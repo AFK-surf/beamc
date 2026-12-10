@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.Extracted.SpecretCandidate
 import BeamcProofs.Opt.Extracted.SpecretLayout
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.Specret
 
@@ -95,7 +96,7 @@ structure Production (p q : ssa.SsaProgram) (wi si : Usize) where
   beforeCleanup : ssa.SsaFunction
   cleaned : ssa.SsaFunction
   rewrittenAt : rewritten.functions.val[si.val]? = some beforeCleanup
-  cleanup : opt.rewrite.cleanup_then_schedule beforeCleanup = ok cleaned
+  cleanup : ValidatedSteps.CleansTo beforeCleanup cleaned
   originalEntry : ssa.SsaBlock
   originalEntryAt : original.blocks.val[0]? = some originalEntry
   parameterStart : Functions
@@ -131,7 +132,7 @@ set_option maxRecDepth 4000 in
 /-- The real successful `spec_return` provides the concrete two-function
 layout, not a reconstructed Lean optimization. -/
 theorem production {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
-    (run : opt.specret.spec_return p facts wi = ok (some si, q, updated)) : Nonempty (Production p q wi si) := by
+    {st st' : opt.OptStats} (run : opt.specret.spec_return p facts wi st = ok (some si, q, updated, st')) : Nonempty (Production p q wi si) := by
   simp only [opt.specret.spec_return, clone_function, bind_ok] at run
   obtain ⟨candidate, accepted, run⟩ := (bind_eq_ok _ _ _).mp run
   cases candidate
@@ -169,7 +170,7 @@ theorem production {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.f
     obtain ⟨seedBlocks, sentinelPush, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨rewritten, fx3, oldWorker⟩, rewrittenRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨beforeCleanup, putWorker⟩, workerOpened, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨cleaned, cleanRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨cleaned, cleanStats⟩, cleanRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨parameterFacts, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨originalEntry, entryRead, run⟩ := (bind_eq_ok _ _ _).mp run
     rw [clone_vals, bind_ok] at run
@@ -229,7 +230,7 @@ theorem production {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.f
     let entry' := { entry with term := .Branch condition slowId (alloc.vec.Vec.new _) fastId (alloc.vec.Vec.new _) }
     let wrapperAfter := { relocated with blocks := putEntry entry' }
     have targetEq : q = { rewritten with functions := putWrapper wrapperAfter } :=
-      (congrArg (fun triple : Option Usize × ssa.SsaProgram × opt.facts.Facts => triple.2.1) returned).symm
+      (congrArg (fun triple : Option Usize × ssa.SsaProgram × opt.facts.Facts × opt.OptStats => triple.2.1) returned).symm
     have fastApp : withFast.val = relocated.blocks.val ++ [fast] := push_ok _ _ _ fastPush
     have slowApp : withSlow.val = relocated.blocks.val ++ [fast, slow] := by
       simp only [push_ok _ _ _ slowPush, fastApp, List.append_assoc]
@@ -303,7 +304,7 @@ theorem production {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.f
       beforeCleanup := beforeCleanup
       cleaned := cleaned
       rewrittenAt := (open_row workerOpened).1
-      cleanup := cleanRun
+      cleanup := ⟨_, _, cleanRun⟩
       originalEntry := originalEntry
       originalEntryAt := read_row entryRead
       parameterStart := putWorker cleaned

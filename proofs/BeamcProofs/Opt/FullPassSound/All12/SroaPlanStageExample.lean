@@ -29,8 +29,11 @@ private theorem execution_checks {source target : Program}
   have beginActual : opt.opt_begin input plan = ok (.Ok begun) := by
     simp only [opt.opt_begin, checked_input, bind_ok,
       core.result.Result.Insts.CoreOpsTry.branch, begin_run]
-  have atBegin : execution.begun = begun :=
+  have atStarted : execution.started = begun :=
     core.result.Result.Ok.inj (ok_injective (execution.beginRun.symm.trans beginActual))
+  have atBegin : execution.begun = begun := by
+    rw [execution.startFold, atStarted]
+    rfl
   have atFold : execution.folded = folded :=
     ok_injective (execution.foldRun.symm.trans (atBegin.symm ▸ fold_run))
   have atFoldChecked : execution.foldChecked = folded :=

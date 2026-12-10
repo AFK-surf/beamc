@@ -2,6 +2,7 @@ import BeamcCore.Opt.Stages
 import BeamcProofs.Opt.FullPassSound.All12.GvnStageExample
 import BeamcProofs.Opt.FullPassSound.All12.PeepholeStageFixture
 import BeamcProofs.Opt.Extracted.KernelEvalHelpers
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -26,11 +27,23 @@ theorem peephole_keeps_constants : opt.fold.peephole input 0#usize facts = ok (i
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem cleanup_keeps_returned_constant : opt.rewrite.cleanup_then_schedule afterFn = ok afterFn := by
+theorem cleanup_core_keeps_returned_constant : opt.rewrite.cleanup afterFn = ok afterFn := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
     with_unfolding_all rfl
+
+theorem schedule_keeps_returned_constant :
+    opt.rewrite.schedule_coalesce_adjacent_arith afterFn = ok (0#u32, afterFn) := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem cleanup_keeps_returned_constant {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.rewrite.cleanup_then_schedule afterFn st = ok (afterFn, st) :=
+  ValidatedSteps.cleanup_then_schedule_off off cleanup_core_keeps_returned_constant
+    schedule_keeps_returned_constant
 
 theorem licm_has_no_loop : opt.licm.licm output 0#usize facts = ok (0#u32, output, facts) := by
   rcases System.Platform.numBits_eq with bits | bits
@@ -83,17 +96,17 @@ private theorem add_zero (x : U32) : x + 0#u32 = ok x := by
 /-- The full extracted post-pass removes the duplicate constant and records
 one GVN deletion. The remaining counters and fact rows retain their values. -/
 theorem scalar_post_removes_duplicate (stats : opt.OptStats) {nextCount : U32}
-    (next : stats.gvn_removed + 1#u32 = ok nextCount) :
+    (next : stats.gvn_removed + 1#u32 = ok nextCount) (off : stats.opt_verify_on = false) :
     opt.scalar_post input facts 0#usize stats =
       ok (output, facts, { stats with gvn_removed := nextCount }) := by
   simp only [opt.scalar_post, peephole_keeps_constants, removed_one, next, read_output,
-    cleanup_keeps_returned_constant, licm_after_writeback, read_after_writeback, sink_has_no_box,
+    cleanup_keeps_returned_constant, off, licm_after_writeback, read_after_writeback, sink_has_no_box,
     bind_ok, k_prod_cases, add_zero]
   rw [writeback]
 
 theorem default_stats_start_at_zero :
     ∃ stats, opt.OptStats.Insts.CoreDefaultDefault.default = ok stats ∧
-      stats.gvn_removed + 1#u32 = ok 1#u32 := by
+      stats.gvn_removed + 1#u32 = ok 1#u32 ∧ stats.opt_verify_on = false := by
   let empty : opt.OptStats := {
     facts_accepted := 0#u32
     facts_rejected := 0#u32
@@ -111,8 +124,14 @@ theorem default_stats_start_at_zero :
     bs_starts_hoisted := 0#u32
     spec_returns := 0#u32
     boxes_sunk := 0#u32
-    fell_back := false }
-  refine ⟨empty, ?_, ?_⟩
+    fell_back := false
+    opt_verify_on := false
+    opt_verify_validated := 0#u32
+    opt_verify_rejected := 0#u32
+    opt_verify_reject_fn := 0#u32
+    opt_verify_reject_pass := 0#u8
+    opt_verify_reject_code := 0#u8 }
+  refine ⟨empty, ?_, ?_, rfl⟩
   all_goals
     conv_lhs => cbv
     with_unfolding_all rfl

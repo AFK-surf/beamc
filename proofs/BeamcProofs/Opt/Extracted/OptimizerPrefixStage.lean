@@ -20,6 +20,12 @@ theorem begin_preserves_lowering {p : ssa.SsaProgram} {plan : witness.ProgramWit
   · rw [same]
   · exact (EscapeFlags.program_projection (EscapeFlags.apply_rows escaped).1 external).symm
 
+theorem Execution.begin_lowering {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports) :
+    CoreToFullSsa.program execution.begun.p external = CoreToFullSsa.program p external := by
+  rw [execution.startFold]
+  exact begin_preserves_lowering execution.beginRun external
+
 end BeamcProofs.Opt.Extracted.OptimizerPrefix
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -43,7 +49,7 @@ theorem ProductionOptStage.ofOptimizeProgramPrefixStatic {contract : ProgramPass
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external) :
     ProductionOptStage contract source target := by
   have begun : CoreToFullSsa.program execution.begun.p external = some source :=
-    (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
+    (execution.begin_lowering external).trans before
   have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using afterFold
   have inlineCode : CoreToFullSsa.program execution.inlined.p external = some target := by
@@ -68,7 +74,7 @@ theorem OptimizerPrefix.foldStage_resumable {World : Type} (runtime : Runtime Wo
     (foldChecks : OptFold.StaticInput execution.begun external) :
     Top.StageResumable runtime external p execution.foldChecked.p := by
   have begun : CoreToFullSsa.program execution.begun.p external = some source :=
-    (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
+    (execution.begin_lowering external).trans before
   have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using afterFold
   have stage : ProductionOptStageR (fun _ => True) source folded :=

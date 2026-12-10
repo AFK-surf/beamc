@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Extracted.PipelineDriverFold
 import BeamcProofs.Opt.Extracted.PipelineDriverInline
 import BeamcProofs.Opt.Extracted.PipelineDriverScalarSites
 import BeamcProofs.Opt.Extracted.PipelineSroa
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -66,7 +67,7 @@ private theorem DualAbiDriverInputs.linked {World : Type} {ctx : DriverProjectio
 production edits and the state or fact evidence consumed by their proofs. -/
 structure ProductionDriverInputs {World : Type} (ctx : DriverProjection World)
     (runtime : Runtime World) : Prop where
-  cleanup : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.rewrite.cleanup_then_schedule f = ok g →
+  cleanup : ∀ {p i f g}, p.functions.val[i.val]? = some f → BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g →
     CleanupSites ctx runtime p i
   fold : ∀ {p q i facts next useExec} (run : FoldExecution p q i facts next useExec),
     Nonempty (FoldSite ctx runtime run)
@@ -74,12 +75,17 @@ structure ProductionDriverInputs {World : Type} (ctx : DriverProjection World)
     Nonempty (ReachableSites runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q)
       (fun related s t => ∀ edit : InlineSite.Production p q facts next key,
         InlineRefinement.Site runtime (ctx.program p) (ctx.program q) edit related s t))
+  /-- `bsm::resume_known_starts` before TCO (dropping a `BsStartMatch` on a value that is a match
+  context on every execution): assumed, a named premise (row 19 of `Top.OptimizerInputs`). -/
+  resume : ∀ {p f g i n}, p.functions.val[i.val]? = some f →
+    opt.bsm.resume_known_starts f = ok (n, g) →
+    Between runtime ctx.program ctx.initial p (replaceFunction p i g)
   tco : ∀ {p q i} (output : TcoOutput p q i), Nonempty (TcoSites ctx runtime output)
   hoist : ∀ {p i source target old new header} (edit : Bsm.Hoist source target old new i header),
       i.val < p.functions.val.length → Nonempty (Bsm.Linked runtime
         (ctx.program (replaceFunction p i source)) (ctx.program (replaceFunction p i target))
         (ctx.initial (replaceFunction p i source)) (ctx.initial (replaceFunction p i target)) edit)
-  finish : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.finish_one f = ok g → f ≠ g →
+  finish : ∀ {p i f g}, p.functions.val[i.val]? = some f → (∃ st st', opt.finish_one f st = ok (g, st')) → f ≠ g →
     FinishSites ctx runtime p i
   sroa : ∀ {p q i arity} (edit : Sroa.AppliedOne p q i arity),
     Nonempty (Sroa.ApplicationLink runtime (ctx.program p) (ctx.program q) (ctx.initial p) (ctx.initial q) edit)
@@ -105,7 +111,7 @@ theorem ProductionDriverInputs.driver {World : Type} {ctx : DriverProjection Wor
     fold := fun ran => fold_refines runtime ran ctx.program ctx.initial
       (fun ran => fold_function_refines ran inputs.fold) cleanup
     inlineTco := fun ran => inline_tco_refines runtime ran ctx.program ctx.initial inline
-      (fun ran => tco_function_refines ran inputs.tco)
+      inputs.resume (fun ran => tco_function_refines ran inputs.tco)
       (fun {p _ _ i _ _ _} selected ran =>
         hoist_function_refines selected ran (fun edit => inputs.hoist (p := p) (i := i) edit
           (List.getElem?_eq_some_iff.mp selected).1)) cleanup

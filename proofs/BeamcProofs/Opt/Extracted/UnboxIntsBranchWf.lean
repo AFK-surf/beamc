@@ -1061,6 +1061,74 @@ private theorem intBranchUnbox_address_taken :
     have hmem : bmem bs1 0 = true := by rw [hbs1m]; simp
     simpa using congrArg Result.ok hmem
 
+/-- The atom-bound sweep of `check_program_globals` (every BIF atom below the table size):
+the fixture has no BIF call, so every row passes. -/
+private theorem intBranchUnbox_atoms_below :
+    opt.wf.check_program_globals_loop2 intBranchUnboxProg.functions
+      intBranchUnboxProg.atom_table.len 0#usize = ok (.Ok ()) := by
+  have h0 : opt.wf.block_atoms_below intBranchUnboxBlk0 3#usize = ok true := by
+    simp only [opt.wf.block_atoms_below, intBranchUnboxBlk0, opt.wf.term_atoms_below, bind_ok,
+      opt.wf.block_atoms_below_loop]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len3,
+      show (0#usize < 3#usize) by decide, k_vec_idx0, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 0#usize 1#usize 1#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len3,
+      show (1#usize < 3#usize) by decide, k_vec_idx1, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 1#usize 1#usize 2#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len3,
+      show (2#usize < 3#usize) by decide, k_vec_idx2, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 2#usize 1#usize 3#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len3,
+      show ¬ (3#usize < 3#usize) by decide, bind_ok]
+  have h1 : opt.wf.block_atoms_below intBranchUnboxBlk1 3#usize = ok true := by
+    simp only [opt.wf.block_atoms_below, intBranchUnboxBlk1, opt.wf.term_atoms_below, bind_ok,
+      opt.wf.block_atoms_below_loop]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len4,
+      show (0#usize < 4#usize) by decide, k_vec_idx0, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 0#usize 1#usize 1#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len4,
+      show (1#usize < 4#usize) by decide, k_vec_idx1, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 1#usize 1#usize 2#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len4,
+      show (2#usize < 4#usize) by decide, k_vec_idx2, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 2#usize 1#usize 3#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len4,
+      show (3#usize < 4#usize) by decide, k_vec_idx3, opt.wf.instr_atoms_below, bind_ok,
+      k_usize_add 3#usize 1#usize 4#usize rfl]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len4,
+      show ¬ (4#usize < 4#usize) by decide, bind_ok]
+  have h2 : opt.wf.block_atoms_below intBranchUnboxBlk2 3#usize = ok true := by
+    simp only [opt.wf.block_atoms_below, intBranchUnboxBlk2, opt.wf.term_atoms_below, bind_ok,
+      opt.wf.block_atoms_below_loop]
+    rw [loop.eq_1]; simp only [opt.wf.block_atoms_below_loop.body, ↓reduceIte, k_vec_len0,
+      show ¬ (0#usize < 0#usize) by decide, bind_ok]
+  have hatoms : intBranchUnboxProg.atom_table.len = 3#usize := rfl
+  have hfns : intBranchUnboxProg.functions.len = 1#usize := rfl
+  have hfn0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      intBranchUnboxProg.functions 0#usize = ok intBranchUnboxFn := rfl
+  have hblks : intBranchUnboxFn.blocks.len = 3#usize := rfl
+  have hblk0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      intBranchUnboxFn.blocks 0#usize = ok intBranchUnboxBlk0 := rfl
+  have hblk1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      intBranchUnboxFn.blocks 1#usize = ok intBranchUnboxBlk1 := rfl
+  have hblk2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      intBranchUnboxFn.blocks 2#usize = ok intBranchUnboxBlk2 := rfl
+  rw [hatoms]
+  unfold opt.wf.check_program_globals_loop2
+  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop2.body, hfns,
+    show (0#usize < 1#usize) by decide, ↓reduceIte, hfn0, bind_ok, opt.wf.function_atoms_below,
+    opt.wf.function_atoms_below_loop]
+  rw [loop.eq_1]; simp only [opt.wf.function_atoms_below_loop.body, ↓reduceIte, hblks,
+    show (0#usize < 3#usize) by decide, hblk0, h0, bind_ok, k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]; simp only [opt.wf.function_atoms_below_loop.body, ↓reduceIte, hblks,
+    show (1#usize < 3#usize) by decide, hblk1, h1, bind_ok, k_usize_add 1#usize 1#usize 2#usize rfl]
+  rw [loop.eq_1]; simp only [opt.wf.function_atoms_below_loop.body, ↓reduceIte, hblks,
+    show (2#usize < 3#usize) by decide, hblk2, h2, bind_ok, k_usize_add 2#usize 1#usize 3#usize rfl]
+  rw [loop.eq_1]; simp only [opt.wf.function_atoms_below_loop.body, ↓reduceIte, hblks,
+    show ¬ (3#usize < 3#usize) by decide, bind_ok, k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop2.body, hfns,
+    show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
+
 set_option maxHeartbeats 800000 in
 theorem intBranchUnbox_wf :
     opt.wf.check_program intBranchUnboxProg = ok (.Ok ()) := by
@@ -1414,7 +1482,8 @@ theorem intBranchUnbox_wf :
     show (0#usize < 1#usize) by decide, ↓reduceIte, hprogExp0, bind_ok, k_prod_cases,
     opt.wf.boxed_export, lift, k_cast_u32_usize 0#u32 0#usize rfl, hprogFnsLen,
     hprogFns0, hfnConv, hccBoxed, k_usize_add 0#usize 1#usize 1#usize rfl]
-  rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
+  rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok,
+    intBranchUnbox_atoms_below]
 
 /-! ### 3. `FactReadScope.IndexBounds intBranchUnboxProg` -/
 

@@ -341,7 +341,7 @@ enum Half {
 
 fn run_step(p: &mut SsaProgram, fx: &mut Facts, i: usize, half: Half, st: &mut OptStats) {
     match half {
-        Half::Fold => opt::fold_one(p, fx, i),
+        Half::Fold => opt::fold_one(p, fx, i, st),
         Half::Tco => opt::tco_one(p, fx, i, st),
         Half::Pre => opt::scalar_pre(p, fx, i, st),
         Half::Post => opt::scalar_post(p, fx, i, st),
@@ -458,7 +458,7 @@ fn par_scalar(
     };
     let shapes_ok = run.fx.vals.len() == n && run.fx.exec.len() == n;
     if threads <= 1 || !shapes_ok {
-        let mut st = OptStats::default();
+        let mut st = local_stats();
         for i in lo..hi {
             if !skipped(i) {
                 run_step(&mut run.p, &mut run.fx, i, half, &mut st);
@@ -536,7 +536,7 @@ fn par_scalar(
     let n_now = n;
     beamc_oracle::parallel::broadcast(threads, &|| {
                 let mut sh = shells.lock().unwrap().pop().expect("one shell per worker");
-                let mut st = OptStats::default();
+                let mut st = local_stats();
                 loop {
                     let item = queue.lock().unwrap().next();
                     let Some((base, fs, vs, es)) = item else { break };
@@ -816,7 +816,9 @@ pub fn begin_prepare_with_rec(prog: &SsaProgram, rec: BitSet) -> BeginPre {
 /// Same `OptRun` as the sequential begin (`parallel_pipeline_matches_sequential_reference`).
 pub fn opt_begin_par(prog: &SsaProgram, witness: &ProgramWitness, fx: Facts) -> OptRun {
     if prog.functions.is_empty() {
-        return opt::opt_begin_with_facts(prog, witness, fx);
+        let mut run = opt::opt_begin_with_facts(prog, witness, fx);
+        run.st.opt_verify_on = opt_verify_enabled();
+        return run;
     }
     opt_begin_from(prog, begin_prepare(prog), witness, fx)
 }
@@ -826,10 +828,12 @@ fn opt_begin_from(prog: &SsaProgram, pre: BeginPre, witness: &ProgramWitness, fx
     use beamc_core::opt::{escape, inline};
     let n = prog.functions.len();
     if n == 0 {
-        return opt::opt_begin_with_facts(prog, witness, fx);
+        let mut run = opt::opt_begin_with_facts(prog, witness, fx);
+        run.st.opt_verify_on = opt_verify_enabled();
+        return run;
     }
     let BeginPre { p, input_bad, rec } = pre;
-    let mut st = OptStats::default();
+    let mut st = local_stats();
     for w in &witness.value_facts {
         let fi = w.func.0 as usize;
         if fi < n && fx.accepted.contains(fi) {
@@ -1243,7 +1247,15 @@ fn optimize_from_cached(
         // Worker shells are only used during `V3.fold`, `V3.tco`, and `V3.scalar_rounds`;
         // release them off the critical path before `V3.finish` and `V3.check_final`.
         crate::drop_in_background(std::mem::take(&mut pool));
-        par_each_function(&mut run.p, Some(&skip), opt::finish_one);
+        let finish_stats = Mutex::new(OptStats::default());
+        par_each_function(&mut run.p, Some(&skip), |g| {
+            let mut s = local_stats();
+            opt::finish_one(g, &mut s);
+            if s.opt_verify_validated != 0 || s.opt_verify_rejected != 0 {
+                opt::add_verify_stats(&mut finish_stats.lock().unwrap(), &s);
+            }
+        });
+        opt::add_verify_stats(&mut run.st, &finish_stats.into_inner().unwrap());
         for (i, s) in slots.into_iter().enumerate() {
             let e = match s {
                 Slot::Hit(e) => *e,
@@ -1877,6 +1889,61 @@ pub fn certified_cache_check(has_cache: bool) -> Result<(), crate::CompileError>
 }
 
 /// `verify_encoded` switch: 0 = from `BEAMC_VERIFY_ENCODED` (default off), 1 = on, 2 = off.
+static STRICT_OPT_VERIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 0: unset (`BEAMC_OPT_VERIFY=1` turns it on), 1: on, 2: off.
+static OPT_VERIFY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Run the Route B translation-validated optimizer steps (`--opt-verify`; default off until
+/// the validators' combined cold-build cost fits the budget).
+pub fn set_opt_verify(on: bool) {
+    OPT_VERIFY.store(if on { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn opt_verify_enabled() -> bool {
+    match OPT_VERIFY.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => {
+            static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *ENV.get_or_init(|| std::env::var("BEAMC_OPT_VERIFY").is_ok_and(|v| v == "1"))
+        }
+    }
+}
+
+/// Per-worker statistics carrying the `opt_verify_on` configuration.
+pub(crate) fn local_stats() -> OptStats {
+    OptStats { opt_verify_on: opt_verify_enabled(), ..OptStats::default() }
+}
+
+/// Make a Route B rejection (`opt_verify`: a changed pass output that did not validate, so the
+/// input function was kept) a compile error instead of a warning (`--strict-opt-verify`).
+pub fn set_strict_opt_verify(on: bool) {
+    STRICT_OPT_VERIFY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Report Route B rejections: one loud line on stderr (the count and the least rejected
+/// function, pass and reason), and an error under `--strict-opt-verify`. A rejection never
+/// changes the output's correctness (the pass's input was kept), only its optimization.
+pub fn opt_verify_report(st: &OptStats) -> Result<(), CompileError> {
+    if st.opt_verify_rejected == 0 {
+        return Ok(());
+    }
+    let pass = match st.opt_verify_reject_pass {
+        beamc_core::opt_verify::PASS_SCHEDULE => "schedule",
+        beamc_core::opt_verify::PASS_REMAT => "remat",
+        _ => "?",
+    };
+    let msg = format!(
+        "opt_verify rejected {} changed pass output(s), input kept; first: function #{}, pass {}, reason {}",
+        st.opt_verify_rejected, st.opt_verify_reject_fn, pass, st.opt_verify_reject_code
+    );
+    if STRICT_OPT_VERIFY.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(CompileError::new("opt_verify", msg));
+    }
+    eprintln!("beamc: warning: {msg}");
+    Ok(())
+}
+
 static VERIFY_ENCODED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Force `verify_encoded` on or off for this process (overrides `BEAMC_VERIFY_ENCODED`).

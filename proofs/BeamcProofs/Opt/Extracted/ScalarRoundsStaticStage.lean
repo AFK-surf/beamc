@@ -62,7 +62,7 @@ prepared finish input. -/
 def FinishHistory (prepared last : opt.OptRun) : Prop :=
   (opt.rounds_enabled prepared = ok false ∧ last = prepared) ∨
     (opt.rounds_enabled prepared = ok true ∧
-      opt.optimize_program_with_stats_loop prepared 0#u32 = ok last ∧
+      opt.optimize_program_with_verify_loop prepared 0#u32 = ok last ∧
       ∃ (round : U32) (history : History prepared last round), StageHistory history)
 
 theorem finish_history_of_reached {prepared last : opt.OptRun}

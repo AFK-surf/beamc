@@ -171,6 +171,12 @@ private theorem opt_wf_check_empty :
     rw [loop.eq_1]
     simp only [opt.wf.check_program_globals_loop1.body, witnessEmptyCoreProg, vec_new_len,
       UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  have hgl2 : opt.wf.check_program_globals_loop2 witnessEmptyCoreProg.functions
+      witnessEmptyCoreProg.atom_table.len 0#usize = ok (.Ok ()) := by
+    unfold opt.wf.check_program_globals_loop2
+    rw [loop.eq_1]
+    simp only [opt.wf.check_program_globals_loop2.body, witnessEmptyCoreProg, vec_new_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
   have hglob : opt.wf.check_program_globals witnessEmptyCoreProg = ok (.Ok ()) := by
     have hglob_aux : ∀ (t1 : Aeneas.Std.Result (core.result.Result Unit BeamcCore.Opt.CompileError))
         (t2 : Usize → Aeneas.Std.Result (core.result.Result Unit BeamcCore.Opt.CompileError)),
@@ -180,9 +186,9 @@ private theorem opt_wf_check_empty :
              witnessEmptyCoreProg.functions witnessEmptyCoreProg.exports witnessEmptyCoreProg.literals
              witnessEmptyCoreProg.on_load witnessEmptyCoreProg.records 0#usize
            if e < witnessEmptyCoreProg.exports.len then t2 e
-           else ok (core.result.Result.Ok ())) = ok (.Ok ()) := by
+           else (opt.wf.check_program_globals_loop2 witnessEmptyCoreProg.functions witnessEmptyCoreProg.atom_table.len 0#usize)) = ok (.Ok ()) := by
       intro t1 t2
-      rw [hgl1]
+      rw [hgl1, hgl2]
       simp only [witnessEmptyCoreProg, vec_new_len, UScalar.lt_equiv,
         UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
     unfold opt.wf.check_program_globals
@@ -406,7 +412,15 @@ theorem witnessEmpty_optimize_program_with_stats :
       opt.optimize_program_with_stats witnessEmptyCoreProg witnessEmptyPlan =
         ok (.Ok (witnessEmptyCoreProg, stats)) ∧
       stats.fell_back = false := by
-  obtain ⟨run, hbegin, hp, hstFb, hempty, hfb⟩ := opt_begin_empty
+  obtain ⟨run0, hbegin, hp0, hstFb0, hempty0, hfb0⟩ := opt_begin_empty
+  unfold opt.optimize_program_with_stats opt.optimize_program_with_verify
+  rw [hbegin, bind_ok]
+  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+  generalize hrun : ({ run0 with st := { run0.st with opt_verify_on := false } } : opt.OptRun) = run
+  have hp : run.p = witnessEmptyCoreProg := by rw [← hrun]; exact hp0
+  have hstFb : run.st.fell_back = false := by rw [← hrun]; exact hstFb0
+  have hempty : run.empty = true := by rw [← hrun]; exact hempty0
+  have hfb : run.fell_back = false := by rw [← hrun]; exact hfb0
   have hskip : opt.skip run = ok true := by
     unfold opt.skip
     simp [hempty, hfb]
@@ -442,10 +456,8 @@ theorem witnessEmpty_optimize_program_with_stats :
     unfold opt.opt_finish
     simp only [hskip64, bind_ok, ↓reduceIte]
     rw [result_empty { run with no_spec := bs64 } witnessEmptyCoreProg true hempty, hp]
-  unfold opt.optimize_program_with_stats
-  rw [hbegin, bind_ok]
-  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
-    hfold, hchk, hinline, hsroa, hprep, hrounds, Bool.false_eq_true, ↓reduceIte, hfin]
+  simp only [hfold, hchk, hinline, hsroa, hprep, hrounds, Bool.false_eq_true, ↓reduceIte, hfin,
+    bind_ok]
   exact ⟨run.st, rfl, hstFb⟩
 
 /-- Pure-symbolic (zero-`cbv`) execution proof of the real Aeneas-extracted
@@ -546,6 +558,7 @@ theorem identity_passFullTraceRefinements {World : Type} (runtime : Runtime Worl
       subst h
       exact .retained (eq_matchStep runtime prog s) (fun hstep => eq_step_progress runtime prog s hstep)
   }⟩
+  resume _ _ := FullTraceRefines.refl runtime prog init
   tco _ := FullTraceRefines.refl runtime prog init
   hoist _ _ := FullTraceRefines.refl runtime prog init
   sroa _ := ⟨{

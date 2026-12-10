@@ -85,6 +85,19 @@ pub struct OptStats {
     pub boxes_sunk: u32,
     /// `true` when a post-pass validation failed and the input was returned unchanged.
     pub fell_back: bool,
+    /// Configuration, not a counter: run the Route B translation-validated wrappers
+    /// (`rewrite::schedule_validated` / `remat_validated`). Off: those passes run unvalidated,
+    /// as before (their proof premises then stay open). Default off (the validators' combined
+    /// cold-build cost budget, owner ruling 2026-12-10).
+    pub opt_verify_on: bool,
+    /// Route B (`opt_verify`): changed outputs of a validated pass invocation that were
+    /// accepted, and rejected (the input function was kept).
+    pub opt_verify_validated: u32,
+    pub opt_verify_rejected: u32,
+    /// The first rejection: function id, pass (`opt_verify::PASS_*`) and reason code.
+    pub opt_verify_reject_fn: u32,
+    pub opt_verify_reject_pass: u8,
+    pub opt_verify_reject_code: u8,
 }
 
 pub fn optimize_program(
@@ -257,9 +270,9 @@ fn skip(run: &OptRun) -> bool {
 
 /// Step 4, one function: interprocedural SCCP application with the certificate's
 /// executable sets. Function-local (see `OptRun`).
-pub fn fold_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize) {
+pub fn fold_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fold::fold_function(p, i, fx, true);
-    rewrite::cleanup_then_schedule(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i], st);
 }
 
 /// Step 4 epilogue (after `fold_one` on every function): reset executable sets, origins.
@@ -283,7 +296,7 @@ pub fn opt_fold(run: &mut OptRun) {
     }
     let mut i = 0;
     while i < run.p.functions.len() {
-        fold_one(&mut run.p, &mut run.fx, i);
+        fold_one(&mut run.p, &mut run.fx, i, &mut run.st);
         i += 1;
     }
     opt_fold_done(run);
@@ -324,11 +337,13 @@ pub fn opt_inline(run: &mut OptRun) {
 /// Step 6, one function: TCO -> loops; binary-match loops start their match context
 /// before the loop. Function-local (see `OptRun`).
 pub fn tco_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
+    // Inlining is over: starts on values already known to be match contexts are identities.
+    bsm::resume_known_starts(&mut p.functions[i]);
     st.tco_loops += tco::tco(p, i, fx);
     let h = bsm::hoist_starts(&mut p.functions[i], fx, i);
     if h > 0 {
         st.bs_starts_hoisted += h;
-        rewrite::cleanup_then_schedule(&mut p.functions[i]);
+        rewrite::cleanup_then_schedule(&mut p.functions[i], st);
     }
 }
 
@@ -440,10 +455,10 @@ pub fn scalar_pre(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut 
     fold::canon_cmps(p, i, fx);
     fold::local_fixpoint(p, i, fx);
     fold::fold_function(p, i, fx, false);
-    rewrite::cleanup_then_schedule(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i], st);
     st.sroa_phis += sroa::sroa_phis(p, i, fx);
     st.unboxed += unbox::unbox(p, i, fx);
-    rewrite::cleanup_then_schedule(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i], st);
 }
 
 /// Round 1 only: speculative loop versioning of function `i` (appends clones, so it runs
@@ -461,7 +476,7 @@ pub fn scalar_spec(run: &mut OptRun, i: usize) {
     }
     run.st.spec_loops += created.len() as u32;
     if !created.is_empty() {
-        rewrite::cleanup_then_schedule(&mut run.p.functions[i]);
+        rewrite::cleanup_then_schedule(&mut run.p.functions[i], &mut run.st);
     }
 }
 
@@ -470,10 +485,37 @@ pub fn scalar_spec(run: &mut OptRun, i: usize) {
 pub fn scalar_post(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fold::peephole(p, i, fx);
     st.gvn_removed += gvn::gvn(p, i);
-    rewrite::cleanup_then_schedule(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i], st);
     st.licm_hoisted += licm::licm(p, i, fx);
-    rewrite::cleanup_then_schedule(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i], st);
     st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);
+}
+
+/// Record a Route B rejection in `st`: the counter, and the least `(function, pass, reason)`
+/// seen (order-independent, so sequential and parallel drivers report the same one).
+pub fn note_verify_reject(st: &mut OptStats, func: u32, pass: u8, code: u8) {
+    let smaller = st.opt_verify_rejected == 0
+        || func < st.opt_verify_reject_fn
+        || (func == st.opt_verify_reject_fn
+            && (pass < st.opt_verify_reject_pass
+                || (pass == st.opt_verify_reject_pass && code < st.opt_verify_reject_code)));
+    if smaller {
+        st.opt_verify_reject_fn = func;
+        st.opt_verify_reject_pass = pass;
+        st.opt_verify_reject_code = code;
+    }
+    st.opt_verify_rejected += 1;
+}
+
+/// Add the Route B validation counters of `src` into `dst`.
+pub fn add_verify_stats(dst: &mut OptStats, src: &OptStats) {
+    if src.opt_verify_rejected > 0 {
+        let n = dst.opt_verify_rejected;
+        note_verify_reject(dst, src.opt_verify_reject_fn, src.opt_verify_reject_pass, src.opt_verify_reject_code);
+        dst.opt_verify_rejected = n + src.opt_verify_rejected;
+    }
+    dst.opt_verify_validated += src.opt_verify_validated;
+    dst.opt_verify_on |= src.opt_verify_on;
 }
 
 /// Add the counters the scalar steps produce (`src`) into `dst`.
@@ -485,6 +527,7 @@ pub fn add_scalar_stats(dst: &mut OptStats, src: &OptStats) {
     dst.boxes_sunk += src.boxes_sunk;
     dst.tco_loops += src.tco_loops;
     dst.bs_starts_hoisted += src.bs_starts_hoisted;
+    add_verify_stats(dst, src);
 }
 
 /// End of scalar round `round`: redirect calls to Dual ABI workers; after round 0,
@@ -510,7 +553,7 @@ pub fn opt_end_round_skipping(
         while i < run.specs.len() {
             let wi = run.specs[i].worker;
             if !keep.contains(wi) {
-                if let Some(si) = specret::spec_return(&mut run.p, &mut run.fx, wi) {
+                if let Some(si) = specret::spec_return(&mut run.p, &mut run.fx, wi, &mut run.st) {
                     let o = run.origin[wi];
                     run.origin.push(o);
                     run.no_spec.insert(si);
@@ -527,10 +570,10 @@ pub fn opt_end_round_skipping(
 /// Final, fact-independent cleanup of one function for the backend: cleanup and scheduler
 /// (`rewrite::cleanup_then_schedule`), trivial-phi forwarding (see
 /// `rewrite::forward_single_pred_params`), cleanup and scheduler again.
-pub fn finish_one(f: &mut crate::ssa::SsaFunction) {
-    rewrite::cleanup_then_schedule(f);
-    rewrite::forward_single_pred_params(f);
-    rewrite::cleanup_then_schedule(f);
+pub fn finish_one(f: &mut crate::ssa::SsaFunction, st: &mut OptStats) {
+    rewrite::cleanup_then_schedule(f, st);
+    rewrite::forward_single_pred_params(f, st);
+    rewrite::cleanup_then_schedule(f, st);
 }
 
 /// Escape-flag sanitizing after `finish_one` on every function.
@@ -586,7 +629,7 @@ pub fn opt_finish(
     }
     let mut i = 0;
     while i < run.p.functions.len() {
-        finish_one(&mut run.p.functions[i]);
+        finish_one(&mut run.p.functions[i], &mut run.st);
         i += 1;
     }
     opt_finish_flags(&mut run, witness);
@@ -625,7 +668,18 @@ pub fn optimize_program_with_stats(
     prog: &SsaProgram,
     witness: &ProgramWitness,
 ) -> Result<(SsaProgram, OptStats), CompileError> {
+    optimize_program_with_verify(prog, witness, false)
+}
+
+/// `optimize_program_with_stats` with the Route B validated wrappers on or off
+/// (`OptStats::opt_verify_on`).
+pub fn optimize_program_with_verify(
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    verify: bool,
+) -> Result<(SsaProgram, OptStats), CompileError> {
     let mut run = opt_begin(prog, witness)?;
+    run.st.opt_verify_on = verify;
     opt_fold(&mut run);
     opt_checkpoint(&mut run);
     opt_inline_tco(&mut run);

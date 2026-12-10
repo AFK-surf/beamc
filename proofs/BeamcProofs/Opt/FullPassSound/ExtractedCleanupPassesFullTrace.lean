@@ -4,6 +4,7 @@ import BeamcProofs.Opt.Extracted.RematConsts
 import BeamcProofs.Opt.Extracted.ScheduleArithmetic
 import BeamcProofs.Opt.FullPassSound.ExtractedCorePassesFullTrace
 import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 /-! # Real Extracted `opt.rewrite.cleanup` (All 4 Sub-Passes) & `RematConsts` → `FullTraceRefines` (Zero `cbv`, Zero `*Cbv`)
 
@@ -183,11 +184,18 @@ theorem extracted_cleanup_fullTraceRefines {World : Type} (runtime : Runtime Wor
       FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
     (swap : ∀ {f g}, ScheduleArithmetic.Swap f g →
       FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
-    {f g : ssa.SsaFunction} (ran : opt.rewrite.cleanup_then_schedule f = ok g) :
+    {f g : ssa.SsaFunction} (ran : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g) :
     FullTraceRefines runtime (code f) (code g) (initial f) (initial g) := by
+  obtain ⟨_, _, ran⟩ := ran
   unfold opt.rewrite.cleanup_then_schedule at ran
   obtain ⟨f5, cleaned, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨⟨_, f6⟩, h6, done⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨⟨_, f6, _⟩, h6, done⟩ := (bind_eq_ok _ _ _).mp ran
+  have scheduled : FullTraceRefines runtime (code f5) (code f6) (initial f5) (initial f6) := by
+    rcases BeamcProofs.Opt.Extracted.ValidatedSteps.schedule_validated_outcome h6 with
+      ⟨_, raw⟩ | same | ⟨_, raw, _⟩
+    · exact extracted_schedule_arith_fullTraceRefines runtime code initial swap raw
+    · subst same; exact .refl runtime _ _
+    · exact extracted_schedule_arith_fullTraceRefines runtime code initial swap raw
   cases ok_injective done
   unfold opt.rewrite.cleanup at cleaned
   obtain ⟨f1, h1, ran⟩ := (bind_eq_ok _ _ _).mp cleaned
@@ -198,8 +206,7 @@ theorem extracted_cleanup_fullTraceRefines {World : Type} (runtime : Runtime Wor
     ((mergeBlocks h2).trans
       ((removeUnreachable h3).trans
         ((dce h4).trans
-          ((dce h5).trans
-            (extracted_schedule_arith_fullTraceRefines runtime code initial swap h6)))))
+          ((dce h5).trans scheduled))))
 
 /-- Discharge `RealOptimizeProgramFullTrace.CleanupFullTraceLink` directly from
 the 4 real cleanup sub-pass `FullTraceRefines` obligations. -/
@@ -329,7 +336,7 @@ discharges the trailing `opt.rewrite.remat_consts` phase directly via
 theorem extracted_forward_rewrite_unroll_remat_fullTraceRefines {World : Type}
     (runtime : Runtime World)
     {before after : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.ForwardsTo before count after)
     (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (forward : ∀ {f n}, ForwardRewrite.Forwarding before f n →
       FullTraceRefines runtime (code before) (code f) (initial before) (initial f))

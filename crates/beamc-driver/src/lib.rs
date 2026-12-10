@@ -29,7 +29,9 @@ pub use cabi_scan::{
     wasm_link_extra_static_nifs,
 };
 pub use pipeline::{
-    certified_build, fresh_build_required, set_certified_build, set_verify_encoded, verified_outputs, verify_encoded_enabled, Timings,
+    certified_build, fresh_build_required, opt_verify_enabled, opt_verify_report, set_certified_build,
+    set_opt_verify, set_strict_opt_verify, set_verify_encoded, verified_outputs, verify_encoded_enabled,
+    Timings,
 };
 
 use std::borrow::Cow;
@@ -805,6 +807,7 @@ fn compile_beams_deferred(
             ) {
                 Ok((p, stats)) => {
                     fbip_verified = stats.escape.inplace_reuse_verified;
+                    pipeline::opt_verify_report(&stats)?;
                     (p, stats.fell_back)
                 }
                 Err(e) => {
@@ -891,6 +894,7 @@ fn compile_beams_deferred(
         drop_in_background(beam);
         let w = ProgramWitness::default();
         let (mut o, st) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        pipeline::opt_verify_report(&st)?;
         v3s.opt_fell_back = st.fell_back;
         let backend_packs = cache.map(backend_cache::DeferredBackendPacks::spawn);
         if let Some(entries) = &original_entries {

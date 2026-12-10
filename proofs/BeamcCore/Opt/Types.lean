@@ -477,6 +477,19 @@ structure opt.cfg.Dedup where
   mark : alloc.vec.Vec Std.U32
   stamp : Std.U32
 
+/-- [beamc_core::opt::util::BitSet]
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+structure opt.util.BitSet where
+  words : alloc.vec.Vec Std.U64
+
+/-- [beamc_core::opt::util::Stack]
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+structure opt.util.Stack (T : Type _) where
+  items : alloc.vec.Vec T
+  len : Std.Usize
+
 /-- [beamc_core::witness::ValFact]
     Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/
@@ -489,12 +502,6 @@ inductive witness.ValFact where
 | Nil : witness.ValFact
 | Tuple : Std.U32 → witness.ValFact
 | Float : witness.ValFact
-
-/-- [beamc_core::opt::util::BitSet]
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-structure opt.util.BitSet where
-  words : alloc.vec.Vec Std.U64
 
 /-- [beamc_core::opt::facts::Facts]
     Source: 'crates/beamc-core/src/opt/facts.rs'
@@ -516,13 +523,6 @@ structure opt.cfg.Cfg where
   idom : alloc.vec.Vec Std.U32
   dom_pre : alloc.vec.Vec Std.U32
   dom_last : alloc.vec.Vec Std.U32
-
-/-- [beamc_core::opt::util::Stack]
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-structure opt.util.Stack (T : Type _) where
-  items : alloc.vec.Vec T
-  len : Std.Usize
 
 /-- [beamc_core::opt::cfg::SegCfg]
     Source: 'crates/beamc-core/src/opt/cfg.rs'
@@ -781,6 +781,34 @@ structure witness.FuncRegAllocWitness where
   frame_size : Std.U32
   assignments : alloc.vec.Vec (ssa.ValId × witness.PhysLoc)
 
+/-- [beamc_core::opt::OptStats]
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+structure opt.OptStats where
+  facts_accepted : Std.U32
+  facts_rejected : Std.U32
+  inlined : Std.U32
+  tco_loops : Std.U32
+  sroa_sites : Std.U32
+  dual_abi : Std.U32
+  gvn_removed : Std.U32
+  licm_hoisted : Std.U32
+  unboxed : Std.U32
+  sroa_phis : Std.U32
+  spec_loops : Std.U32
+  escape : opt.escape.EscapeStats
+  flags_cleared : Std.U32
+  bs_starts_hoisted : Std.U32
+  spec_returns : Std.U32
+  boxes_sunk : Std.U32
+  fell_back : Bool
+  opt_verify_on : Bool
+  opt_verify_validated : Std.U32
+  opt_verify_rejected : Std.U32
+  opt_verify_reject_fn : Std.U32
+  opt_verify_reject_pass : Std.U8
+  opt_verify_reject_code : Std.U8
+
 /-- [beamc_core::opt::spec::Counted]
     Source: 'crates/beamc-core/src/opt/spec.rs' -/
 structure opt.spec.Counted where
@@ -797,6 +825,114 @@ structure opt.spec.Counted where
   bs_bits : Std.U64
   bs_unit : Std.U32
   bs_step : Std.U64
+
+/-- [beamc_core::ssa_sym::sym::Node]
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa_sym.sym.Node where
+| Val : Std.U32 → ssa_sym.sym.Node
+| Int : Std.I64 → ssa_sym.sym.Node
+| AtomC : Std.U32 → ssa_sym.sym.Node
+| NilC : ssa_sym.sym.Node
+| FloatC : Std.U64 → ssa_sym.sym.Node
+| LitC : Std.U32 → ssa_sym.sym.Node
+| I64C : Std.I64 → ssa_sym.sym.Node
+| BoolC : Bool → ssa_sym.sym.Node
+| F64C : Std.U64 → ssa_sym.sym.Node
+| Op : Std.U16 → Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Fails : Std.U16 → Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Imm : Std.U64 → ssa_sym.sym.Node
+| Fresh : Std.U32 → ssa_sym.sym.Node
+| SpEntry : ssa_sym.sym.Node
+| Ctx : ssa_sym.sym.Node
+| Csr : Std.U8 → ssa_sym.sym.Node
+| CallRet : Std.U32 → Std.U8 → ssa_sym.sym.Node
+| CallExc : Std.U32 → ssa_sym.sym.Node
+| Add : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Sub : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| And : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Or : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Xor : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Mul : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Shift : Std.U8 → Std.U32 → Std.U8 → ssa_sym.sym.Node
+| Load : Std.U32 → Std.U32 → ssa_sym.sym.Node
+| SetCC : Std.U8 → Std.U32 → Std.U32 → ssa_sym.sym.Node
+| Literal : Std.U32 → ssa_sym.sym.Node
+| XEntry : Std.U32 → ssa_sym.sym.Node
+| XRet : ssa_sym.sym.Node
+| PrimDesc : Std.U32 → ssa_sym.sym.Node
+| Opaque : Std.U32 → Std.U32 → Std.U32 → ssa_sym.sym.Node
+
+/-- [beamc_core::ssa_sym::sym::Arena]
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+structure ssa_sym.sym.Arena where
+  nodes : alloc.vec.Vec ssa_sym.sym.Node
+  table : alloc.vec.Vec Std.U32
+  fresh : Std.U32
+  overflow : Bool
+
+/-- [beamc_core::ssa::verify::SegGraph]
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+structure ssa.verify.SegGraph where
+  base : alloc.vec.Vec Std.U32
+  ibase : alloc.vec.Vec Std.U32
+  seg : alloc.vec.Vec Std.U32
+  sstart : alloc.vec.Vec Std.U32
+  slist : alloc.vec.Vec Std.U32
+  pstart : alloc.vec.Vec Std.U32
+  plist : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::ssa::verify::DomInfo]
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+structure ssa.verify.DomInfo where
+  def_node : alloc.vec.Vec Std.U32
+  def_pos : alloc.vec.Vec Std.I64
+  pre : alloc.vec.Vec Std.U32
+  post : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::ssa::verify::Defs]
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+structure ssa.verify.Defs where
+  node : alloc.vec.Vec Std.U32
+  pos : alloc.vec.Vec Std.I64
+
+/-- [beamc_core::ssa_sym::ssa::Kind]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa_sym.ssa.Kind where
+| Pure : ssa_sym.ssa.Kind
+| Fallible : ssa_sym.ssa.Kind
+| Raising : ssa_sym.ssa.Kind
+| Effect : ssa_sym.ssa.Kind
+| Marker : ssa_sym.ssa.Kind
+| Unsupported : ssa_sym.ssa.Kind
+
+/-- [beamc_core::ssa_sym::ssa::InstrSym]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+structure ssa_sym.ssa.InstrSym where
+  kind : ssa_sym.ssa.Kind
+  defs : alloc.vec.Vec (ssa.ValId × Std.U32)
+  fails : Std.U32
+  exit : Option ssa.BlockId
+
+/-- [beamc_core::opt_verify::Floated]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+structure opt_verify.Floated where
+  dst : ssa.ValId
+  sym : Std.U32
+  fails : Std.U32
+  exit : Std.U32
+
+/-- [beamc_core::opt_verify::Side]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+structure opt_verify.Side where
+  env : alloc.vec.Vec Std.U32
+  touched : alloc.vec.Vec Std.U32
+  konst : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [beamc_core::opt::rewrite::ConstDefs]
     Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
@@ -920,30 +1056,5 @@ inductive ssa.program.LiftFinishError where
 inductive ssa.verify.CompactError where
 | EmptyFunction : ssa.verify.CompactError
 | DanglingEdge : ssa.verify.CompactError
-
-/-- [beamc_core::ssa::verify::SegGraph]
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-structure ssa.verify.SegGraph where
-  base : alloc.vec.Vec Std.U32
-  ibase : alloc.vec.Vec Std.U32
-  seg : alloc.vec.Vec Std.U32
-  sstart : alloc.vec.Vec Std.U32
-  slist : alloc.vec.Vec Std.U32
-  pstart : alloc.vec.Vec Std.U32
-  plist : alloc.vec.Vec Std.U32
-
-/-- [beamc_core::ssa::verify::Defs]
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-structure ssa.verify.Defs where
-  node : alloc.vec.Vec Std.U32
-  pos : alloc.vec.Vec Std.I64
-
-/-- [beamc_core::ssa::verify::DomInfo]
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-structure ssa.verify.DomInfo where
-  def_node : alloc.vec.Vec Std.U32
-  def_pos : alloc.vec.Vec Std.I64
-  pre : alloc.vec.Vec Std.U32
-  post : alloc.vec.Vec Std.U32
 
 end BeamcCore.Opt

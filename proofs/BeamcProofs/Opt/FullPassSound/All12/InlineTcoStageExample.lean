@@ -84,8 +84,15 @@ theorem checked_fixture {target : Program}
   obtain ⟨rfl, rest⟩ := Prod.mk.inj (ok_injective (actual.symm.trans row_run))
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj rest
   intro row
-  rcases row with ⟨middle, tailFacts, beforeHoist, hoisted, final, tails, starts, tco,
-    selected, hoist, cleanup, result⟩
+  rcases row with ⟨middle, tailFacts, beforeHoist, hoisted, final, tails, starts, original, resumed,
+    resumeCount, tco, selected, hoist, cleanup, result, read, resume⟩
+  have sameOriginal := original_at read
+  subst original
+  obtain ⟨rfl, sameResumed⟩ := Prod.mk.inj (ok_injective (resume.symm.trans resume_run))
+  subst resumed
+  have unchangedSlot : replaceFunction folded.p 0#usize tcoBeforeFn = folded.p :=
+    Cleanup.replace_self read
+  rw [unchangedSlot] at tco
   have tailResult := (Prod.mk.inj (ok_injective (tco.symm.trans tco_run))).2
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj tailResult
   have same := header_at selected
@@ -94,18 +101,22 @@ theorem checked_fixture {target : Program}
   subst starts
   have same : hoisted = withLoopHeader := congrArg Prod.fst rest
   subst hoisted
+  obtain ⟨source, before⟩ := lower_before
   rcases cleanup with ⟨impossible, _⟩ | ⟨_, rfl⟩
   · exact (lt_irrefl _ impossible).elim
   · have stored : replaceFunction converted.p 0#usize withLoopHeader = converted.p :=
       Cleanup.replace_self rfl
     exact ⟨{
+      resumedCode := source
       convertedCode := target
       hoistedCode := target
       resultCode := target
+      resumedLowered := unchangedSlot.symm ▸ before
       convertedLowered := lowered
       hoistedLowered := stored.symm ▸ lowered
       resultLowered := lowered
-      tail := fun _ => tco_checks
+      resume := fun different => (different rfl).elim
+      tail := fun _ => unchangedSlot.symm ▸ tco_checks
       hoist := fun different => (different rfl).elim
       cleanup := fun different => (different rfl).elim }⟩
 

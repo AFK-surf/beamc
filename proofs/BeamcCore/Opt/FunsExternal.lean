@@ -15,4 +15,8 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr.ne (text : String) (literal : 
     Result Bool :=
   Result.ok (!(beamc_core.utf8Bytes text == literal.val))
 
+/-- Rust's bool inequality. -/
+def Bool.Insts.CoreCmpPartialEqBool.ne (x y : Bool) : Result Bool :=
+  Result.ok (x != y)
+
 end BeamcCore.Opt

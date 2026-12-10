@@ -5,6 +5,7 @@ import BeamcProofs.Opt.Extracted.SroaPhisProduction
 import BeamcProofs.Opt.Extracted.SroaSimulation
 import BeamcProofs.Opt.Extracted.SroaViewTerm
 import BeamcProofs.Opt.Extracted.UnboxStaticReplay
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -1032,7 +1033,7 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   firstOriginal : ssa.SsaFunction
   firstClean : ssa.SsaFunction
   firstSelected : folded.functions.val[fi.val]? = some firstOriginal
-  cleanupFirst : opt.rewrite.cleanup_then_schedule firstOriginal = ok firstClean
+  cleanupFirst : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo firstOriginal firstClean
   phiProgram : ssa.SsaProgram
   phiFacts : opt.facts.Facts
   phiCount : U32
@@ -1044,7 +1045,7 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   secondOriginal : ssa.SsaFunction
   secondClean : ssa.SsaFunction
   secondSelected : unboxed.functions.val[fi.val]? = some secondOriginal
-  cleanupSecond : opt.rewrite.cleanup_then_schedule secondOriginal = ok secondClean
+  cleanupSecond : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo secondOriginal secondClean
   install : q = replaceFunction unboxed fi secondClean
 
 theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
@@ -1057,17 +1058,17 @@ theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Fa
   obtain ⟨⟨_, _⟩, folded, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨⟨_, _⟩, read, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨firstSelected, rfl⟩ := function_writeback read
-  obtain ⟨_, firstClean, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨⟨_, _⟩, firstClean, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨⟨_, _, _⟩, phis, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨⟨_, _, _⟩, unbox, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨_, _, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨⟨_, _⟩, read, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨secondSelected, rfl⟩ := function_writeback read
-  obtain ⟨_, secondClean, saved⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨⟨_, _⟩, secondClean, saved⟩ := (bind_eq_ok _ _ _).mp ran
   cases ok_injective saved
-  exact ⟨⟨_, _, _, _, reset, compare, _, _, fixed, _, _, folded, _, _, firstSelected, firstClean,
-    _, _, _, phis, _, _, unbox, _, _, secondSelected, secondClean, rfl⟩⟩
+  exact ⟨⟨_, _, _, _, reset, compare, _, _, fixed, _, _, folded, _, _, firstSelected, ⟨_, _, firstClean⟩,
+    _, _, _, phis, _, _, unbox, _, _, secondSelected, ⟨_, _, secondClean⟩, rfl⟩⟩
 
 private theorem no_phi_edit {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (ran : opt.sroa.sroa_phis p fi facts = ok (0#u32, q, next)) : q = p := by
@@ -1154,7 +1155,7 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
 private theorem clean_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
-    (run : opt.rewrite.cleanup_then_schedule f = ok g)
+    (run : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : (∀ m n a pc, external m n a ≠ .function pc))

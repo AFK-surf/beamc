@@ -43,8 +43,9 @@ private theorem read_folded :
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem fold_one_run : opt.fold_one input initialFacts 0#usize = ok (cleaned, finalFacts) := by
-  simp only [opt.fold_one, fold_run, read_folded, cleanup_removes_raw, bind_ok, k_prod_cases]
+theorem fold_one_run {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.fold_one input initialFacts 0#usize st = ok (cleaned, finalFacts, st) := by
+  simp only [opt.fold_one, fold_run, read_folded, cleanup_removes_raw off, bind_ok, k_prod_cases]
   rfl
 
 private theorem next_slot : (0#usize : Usize) + 1#usize = ok 1#usize := by
@@ -53,23 +54,24 @@ private theorem next_slot : (0#usize : Usize) + 1#usize = ok 1#usize := by
   have same : index = 1#usize := UScalar.eq_of_val_eq (by simpa using value)
   exact same ▸ added
 
-private theorem first_row (stats : opt.OptStats) :
+private theorem first_row (stats : opt.OptStats) (off : stats.opt_verify_on = false) :
     opt.opt_fold_loop.body (initial stats) 0#usize =
       ok (ControlFlow.cont ({ initial stats with p := cleaned, fx := finalFacts }, 1#usize)) := by
   have inside : (0#usize : Usize) < (initial stats).p.functions.len := by
     change (0#usize).val < 1
     decide
-  have run : opt.fold_one (initial stats).p (initial stats).fx 0#usize =
-      ok (cleaned, finalFacts) := fold_one_run
+  have run : opt.fold_one (initial stats).p (initial stats).fx 0#usize (initial stats).st =
+      ok (cleaned, finalFacts, (initial stats).st) := fold_one_run off
   simp only [opt.opt_fold_loop.body, ite_eq_left inside, run, bind_ok, k_prod_cases, next_slot]
 
 /-- Initial SCCP and cleanup execute inside the actual production Fold driver. -/
-theorem opt_fold_run (stats : opt.OptStats) : opt.opt_fold (initial stats) = ok (finished stats) := by
+theorem opt_fold_run (stats : opt.OptStats) (off : stats.opt_verify_on = false) :
+    opt.opt_fold (initial stats) = ok (finished stats) := by
   have doRun : opt.skip (initial stats) = ok false := rfl
   simp only [opt.opt_fold, doRun, bind_ok, Bool.false_eq_true, ite_false]
   unfold opt.opt_fold_loop
   rw [loop.eq_1]
-  simp only [first_row, bind_ok]
+  simp only [first_row stats off, bind_ok]
   rw [loop.eq_1]
   rcases System.Platform.numBits_eq with bits | bits
   all_goals

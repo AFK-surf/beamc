@@ -69,22 +69,22 @@ theorem scalar_rounds_refine {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World)
     (stages : ScalarStageRefinements runtime program initial)
     {run out : opt.OptRun} {round : U32}
-    (ran : opt.optimize_program_with_stats_loop run round = ok out) :
+    (ran : opt.optimize_program_with_verify_loop run round = ok out) :
     Between runtime program initial run.p out.p := by
-  unfold opt.optimize_program_with_stats_loop at ran
+  unfold opt.optimize_program_with_verify_loop at ran
   refine loop_partial _ (fun (current, _) => Between runtime program initial run.p current.p)
     (fun out => Between runtime program initial run.p out.p)
     ?_ _ (refines_refl runtime _ _) _ ran
   rintro ⟨current, index⟩ prior
   constructor
   · intro out stop
-    simp only [opt.optimize_program_with_stats_loop.body] at stop
+    simp only [opt.optimize_program_with_verify_loop.body] at stop
     split at stop
     · simp [bind_eq_ok] at stop
     · cases ok_injective stop
       exact prior
   · rintro ⟨_, _⟩ advanced
-    simp only [opt.optimize_program_with_stats_loop.body] at advanced
+    simp only [opt.optimize_program_with_verify_loop.body] at advanced
     split at advanced
     · obtain ⟨_, step, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced

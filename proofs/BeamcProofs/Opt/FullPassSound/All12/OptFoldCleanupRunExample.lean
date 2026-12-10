@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.All12.FoldLiteralVerifyExample
 import BeamcProofs.Opt.Extracted.KernelEvalHelpers
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -43,7 +44,7 @@ theorem dce_keeps_result : opt.rewrite.dce cleanedFn = ok cleanedFn := by
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem schedule_keeps_result :
+theorem schedule_keeps_result :
     opt.rewrite.schedule_coalesce_adjacent_arith cleanedFn = ok (0#u32, cleanedFn) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
@@ -54,9 +55,9 @@ theorem cleanup_core_removes_raw : opt.rewrite.cleanup afterFn = ok cleanedFn :=
   simp only [opt.rewrite.cleanup, prune_preserves_block, merge_preserves_block, dce_removes_raw,
     dce_keeps_result, bind_ok, k_prod_cases]
 
-theorem cleanup_removes_raw : opt.rewrite.cleanup_then_schedule afterFn = ok cleanedFn := by
-  simp only [opt.rewrite.cleanup_then_schedule, opt.rewrite.cleanup, prune_preserves_block, merge_preserves_block, dce_removes_raw,
-    dce_keeps_result, schedule_keeps_result, bind_ok, k_prod_cases]
+theorem cleanup_removes_raw {st : opt.OptStats} (off : st.opt_verify_on = false) :
+    opt.rewrite.cleanup_then_schedule afterFn st = ok (cleanedFn, st) :=
+  ValidatedSteps.cleanup_then_schedule_off off cleanup_core_removes_raw schedule_keeps_result
 
 theorem cleaned_verified : ssa.verify.verify_code cleanedFn = ok 0#u8 := by
   rcases System.Platform.numBits_eq with bits | bits

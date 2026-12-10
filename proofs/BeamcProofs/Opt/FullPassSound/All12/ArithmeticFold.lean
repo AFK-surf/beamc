@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRun
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerFixture
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.FullPassSound.ProductionDriverStages
 
@@ -16,8 +17,9 @@ attribute [local cbv_opaque] arithAtomTable
 evaluated on the arithmetic fixture: folds `ConstSmall 15 + ConstSmall 12` into
 `ConstSmall 27` and eliminates the dead operand definitions. -/
 theorem arithFold_eval :
-    opt.fold_one arithFoldBeforeProg arithFoldInitFacts 0#usize =
-      ok (arithFoldAfterProg, arithFoldAfterFacts) := by
+    opt.fold_one arithFoldBeforeProg arithFoldInitFacts 0#usize
+        BeamcProofs.Opt.Extracted.ValidatedSteps.offStats =
+      ok (arithFoldAfterProg, arithFoldAfterFacts, BeamcProofs.Opt.Extracted.ValidatedSteps.offStats) := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 end BeamcProofs.Opt.FullPassSound.ProductionDriverStages

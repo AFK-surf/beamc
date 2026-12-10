@@ -17,7 +17,7 @@ theorem sweep_program (rows : RunResult) : resultProgram rows = (finishLoopRun r
 inductive Sweep (initial : ssa.SsaProgram) : ssa.SsaProgram → Usize → Prop where
   | start : Sweep initial initial 0#usize
   | step {p i j f g} : Sweep initial p i →
-      p.functions.val[i.val]? = some f → opt.finish_one f = ok g →
+      p.functions.val[i.val]? = some f → (∃ st st', opt.finish_one f st = ok (g, st')) →
       i + 1#usize = ok j → Sweep initial (replaceFunction p i g) j
 
 theorem sweep_of_run {run : opt.OptRun} {rows : RunResult}
@@ -38,11 +38,11 @@ theorem sweep_of_run {run : opt.OptRun} {rows : RunResult}
     simp only [opt.opt_finish_loop.body] at advanced
     split at advanced
     · obtain ⟨⟨_, put⟩, read, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
-      obtain ⟨_, rewritten, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨⟨_, _⟩, rewritten, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, indexStep, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨selected, rfl⟩ := function_writeback read
       cases ok_injective saved
-      exact .step prior selected rewritten indexStep
+      exact .step prior selected ⟨_, _, rewritten⟩ indexStep
     · cases ok_injective advanced
 
 theorem result_selected {run : opt.OptRun} {original output : ssa.SsaProgram}

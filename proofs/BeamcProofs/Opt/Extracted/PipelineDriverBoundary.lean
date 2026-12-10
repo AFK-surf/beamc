@@ -142,7 +142,7 @@ theorem verify_final_iff (run : opt.OptRun) :
 /-- Semantic links for cleanup at the selected function and for the flag pass. -/
 structure FinishStageRefinements {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop where
-  one : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.finish_one f = ok g →
+  one : ∀ {p i f g}, p.functions.val[i.val]? = some f → (∃ st st', opt.finish_one f st = ok (g, st')) →
     Between runtime program initial p (replaceFunction p i g)
   flags : ∀ {before after plan}, opt.opt_finish_flags before plan = ok after →
     Between runtime program initial before.p after.p
@@ -176,11 +176,11 @@ private theorem finish_loop_refines {World : Type} (runtime : Runtime World)
     simp only [opt.opt_finish_loop.body] at advanced
     split at advanced
     · obtain ⟨⟨_, put⟩, read, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
-      obtain ⟨_, rewritten, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨⟨_, _⟩, rewritten, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp advanced
       obtain ⟨selected, rfl⟩ := function_writeback read
       cases ok_injective saved
-      exact prior.trans (finish.one selected rewritten)
+      exact prior.trans (finish.one selected ⟨_, _, rewritten⟩)
     · cases ok_injective advanced
 
 theorem finish_refines {World : Type} (runtime : Runtime World)

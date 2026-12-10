@@ -10,6 +10,7 @@ import BeamcProofs.Opt.FullPassSound.All12.SroaPlanFinish
 import BeamcProofs.Opt.FullPassSound.All12.OptimizerFixture
 import BeamcProofs.Opt.Extracted.SroaScopePlan
 import BeamcProofs.Opt.Extracted.FinishForwarding
+import BeamcProofs.Opt.Extracted.PipelineFinish
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -77,7 +78,7 @@ theorem stable_round {round : U32} : opt.scalar_round prepared round = ok prepar
   simp only [opt.scalar_round_loop.body, ite_eq_right outside, bind_ok]
   exact end_round_stable round
 
-theorem rounds_run : opt.optimize_program_with_stats_loop prepared 0#u32 = ok prepared :=
+theorem rounds_run : opt.optimize_program_with_verify_loop prepared 0#u32 = ok prepared :=
   OptimizerFixture.threeRounds stable_round stable_round stable_round
 
 private theorem output_slot {fi : Usize} {f : ssa.SsaFunction}
@@ -86,23 +87,17 @@ private theorem output_slot {fi : Usize} {f : ssa.SsaFunction}
   · exact .inl (Option.some.inj (selected.symm.trans rfl))
   · exact .inr (Option.some.inj (selected.symm.trans rfl))
 
-theorem cleanup_stable {fi : Usize} {f : ssa.SsaFunction}
-    (selected : output.functions.val[fi.val]? = some f) : opt.rewrite.cleanup_then_schedule f = ok f := by
+theorem cleanup_stable {fi : Usize} {f g : ssa.SsaFunction}
+    (selected : output.functions.val[fi.val]? = some f) (run : ValidatedSteps.CleansTo f g) : g = f := by
   rcases output_slot selected with rfl | rfl
-  · exact cleanup_wrapper
-  · exact cleanup_worker
+  · exact ValidatedSteps.CleansTo.fixed core_cleanup_wrapper schedule_wrapper run
+  · exact ValidatedSteps.CleansTo.fixed core_cleanup_worker schedule_worker run
 
-theorem forward_stable {fi : Usize} {f : ssa.SsaFunction}
-    (selected : output.functions.val[fi.val]? = some f) :
-    opt.rewrite.forward_single_pred_params f = ok (0#u32, f) := by
+theorem forward_reference {fi : Usize} {f : ssa.SsaFunction}
+    (selected : output.functions.val[fi.val]? = some f) : ValidatedSteps.ForwardsTo f 0#u32 f := by
   rcases output_slot selected with rfl | rfl
-  · exact forward_wrapper
-  · exact forward_worker
-
-theorem finish_one_stable {fi : Usize} {f : ssa.SsaFunction}
-    (selected : output.functions.val[fi.val]? = some f) : opt.finish_one f = ok f := by
-  simp only [opt.finish_one, cleanup_stable selected, forward_stable selected, bind_ok]
-  exact cleanup_stable selected
+  · exact ⟨_, _, forward_wrapper⟩
+  · exact ⟨_, _, forward_worker⟩
 
 private theorem no_counted_loops {f : ssa.SsaFunction}
     (scanned : (do
@@ -122,6 +117,22 @@ theorem forward_static {fi : Usize} {f : ssa.SsaFunction}
     rcases output_slot selected with rfl | rfl
     · exact no_counted_loops unroll_scan_wrapper
     · exact no_counted_loops unroll_scan_worker
-  exact ⟨empty, FinishForwarding.remat_of_run (forward_stable selected) empty⟩
+  refine ⟨empty, ?_⟩
+  rcases output_slot selected with rfl | rfl
+  · exact remat_wrapper
+  · exact remat_worker
+
+theorem forward_stable {fi : Usize} {f g : ssa.SsaFunction} {n : U32}
+    (selected : output.functions.val[fi.val]? = some f) (run : ValidatedSteps.ForwardsTo f n g) :
+    n = 0#u32 ∧ g = f :=
+  FinishForwarding.fixed (forward_reference selected) (forward_static selected) run
+
+theorem finish_one_stable {fi : Usize} {f g : ssa.SsaFunction}
+    (selected : output.functions.val[fi.val]? = some f)
+    (run : ∃ st st', opt.finish_one f st = ok (g, st')) : g = f := by
+  obtain ⟨cleaned, forwarded, _, first, forward, last⟩ := Pipeline.finish_one_stages run
+  cases cleanup_stable selected first
+  cases (forward_stable selected forward).2
+  exact cleanup_stable selected last
 
 end BeamcProofs.Opt.FullPassSound.SroaPlanExample

@@ -90,7 +90,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : OptimizerPrefix.RecordedInput execution external) :
     ∃ _ : OptimizerPrefix.StageHistory execution, ProductionOptStage contract source target := by
-  have begun := (OptimizerPrefix.begin_preserves_lowering execution.beginRun external).trans before
+  have begun := (execution.begin_lowering external).trans before
   obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
   obtain ⟨foldedCode, foldedLowered, folded⟩ := OptFold.cleanup_history_stage (contract := contract)
     phases begun outside checked.fold

@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.ForwardParams
 import BeamcProofs.Opt.Extracted.RewriteSubst
 import BeamcProofs.Opt.Extracted.NativeTco
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.ForwardRewrite
 
@@ -39,15 +40,16 @@ theorem Forwarding.operand_rows {input output : ssa.SsaFunction} {count : U32}
     exact ⟨resolved, actual.1, actual.2.2.2⟩
   · exact (untouched.1 changed).elim
 
-/-- The production entry really executes three separate stages.
-The middle counted-loop transformation has its own input, output and count. -/
-theorem production_stages {input output : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params input = ok (count, output)) :
-    ∃ forwarded unrolled n u r intermediate,
+/-- The production entry really executes three separate stages, the last one through the
+validated wrapper (with the count it reports). -/
+theorem production_runs {input output : ssa.SsaFunction} {count : U32}
+    (run : ValidatedSteps.ForwardsTo input count output) :
+    ∃ forwarded unrolled n u, ∃ (r : U32), ∃ intermediate, ∃ (st st1 : opt.OptStats),
       Nonempty (Forwarding input forwarded n) ∧
       opt.spec.unroll_counted forwarded = ok (u, unrolled) ∧
-      opt.rewrite.remat_consts unrolled = ok (r, output) ∧
+      opt.rewrite.remat_validated unrolled st = ok (r, output, st1) ∧
       n + u = ok intermediate ∧ intermediate + r = ok count := by
+  obtain ⟨st, st', run⟩ := run
   simp only [opt.rewrite.forward_single_pred_params] at run
   obtain ⟨edges, incoming, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨preds, counted, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -56,10 +58,10 @@ theorem production_stages {input output : ssa.SsaFunction} {count : U32}
   obtain ⟨forwarded, forward, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨u, unrolled⟩, unroll, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨intermediate, added, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨r, rematerialized⟩, remat, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨r, rematerialized, st1⟩, remat, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨count', sum, run⟩ := (bind_eq_ok _ _ _).mp run
   cases Result.ok_injective run
-  refine ⟨forwarded, unrolled, n, u, r, intermediate, ⟨⟨edges, preds, initial, rows, table,
+  refine ⟨forwarded, unrolled, n, u, r, intermediate, _, _, ⟨⟨edges, preds, initial, rows, table,
     incoming, counted, identity, scan, ?_⟩⟩, unroll, remat, added, sum⟩
   split at forward
   · rename_i changed
@@ -69,6 +71,20 @@ theorem production_stages {input output : ssa.SsaFunction} {count : U32}
     exact .inl ⟨changed, resolved, applied⟩
   · rename_i untouched
     exact .inr ⟨untouched, (Result.ok_injective forward).symm⟩
+
+/-- The production entry really executes three separate stages.
+The middle counted-loop transformation has its own input, output and count. -/
+theorem production_stages {input output : ssa.SsaFunction} {count : U32}
+    (run : ValidatedSteps.ForwardsTo input count output) :
+    ∃ forwarded unrolled n u, ∃ (r : U32), ∃ intermediate,
+      Nonempty (Forwarding input forwarded n) ∧
+      opt.spec.unroll_counted forwarded = ok (u, unrolled) ∧
+      ValidatedSteps.StepOutcome opt.rewrite.remat_consts unrolled output ∧
+      n + u = ok intermediate ∧ intermediate + r = ok count := by
+  obtain ⟨forwarded, unrolled, n, u, r, intermediate, _, _, forwarding, unroll, remat, added, sum⟩ :=
+    production_runs run
+  exact ⟨forwarded, unrolled, n, u, r, intermediate, forwarding, unroll,
+    ValidatedSteps.remat_validated_outcome remat, added, sum⟩
 
 /-- The projected source edge binds all parameters in parallel. At the
 forwarded edge the target already has the same values under the names
@@ -263,12 +279,12 @@ theorem Forwarding.semantic_refinement {input forwarded : ssa.SsaFunction} {coun
 /-- Compose the three extracted phases in production order. The counted
 unroller is isolated as the middle proof obligation. -/
 theorem semantic_refinement (runtime : Runtime World) {input output : ssa.SsaFunction} {count : U32}
-    (run : opt.rewrite.forward_single_pred_params input = ok (count, output))
+    (run : ValidatedSteps.ForwardsTo input count output)
     (source target : Program) (s₀ t₀ : State World)
-    (cover : ∀ {forwarded unrolled n u r},
+    (cover : ∀ {forwarded unrolled n u},
       Forwarding input forwarded n →
       opt.spec.unroll_counted forwarded = ok (u, unrolled) →
-      opt.rewrite.remat_consts unrolled = ok (r, output) →
+      ValidatedSteps.StepOutcome opt.rewrite.remat_consts unrolled output →
       ∃ p q s t, Refines runtime source p s₀ s ∧ Refines runtime p q s t ∧ Refines runtime q target t t₀) :
     Refines runtime source target s₀ t₀ := by
   obtain ⟨_, _, _, _, _, _, ⟨forward⟩, unroll, remat, _, _⟩ := production_stages run

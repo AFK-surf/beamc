@@ -77,22 +77,22 @@ inductive History (initial : opt.OptRun) : opt.OptRun → U32 → Prop where
       round + 1#u32 = ok next → History initial after next
 
 theorem history_of_run {initial final : opt.OptRun}
-    (run : opt.optimize_program_with_stats_loop initial 0#u32 = ok final) :
+    (run : opt.optimize_program_with_verify_loop initial 0#u32 = ok final) :
     ∃ round, History initial final round := by
-  unfold opt.optimize_program_with_stats_loop at run
+  unfold opt.optimize_program_with_verify_loop at run
   refine loop_partial _ (fun (current, round) => History initial current round)
     (fun result => ∃ round, History initial result round)
     ?_ _ .start _ run
   rintro ⟨current, round⟩ prior
   constructor
   · intro result stop
-    simp only [opt.optimize_program_with_stats_loop.body] at stop
+    simp only [opt.optimize_program_with_verify_loop.body] at stop
     split at stop
     · simp [bind_eq_ok] at stop
     · cases ok_injective stop
       exact ⟨round, prior⟩
   · rintro ⟨after, next⟩ step
-    simp only [opt.optimize_program_with_stats_loop.body] at step
+    simp only [opt.optimize_program_with_verify_loop.body] at step
     split at step
     · rename_i inside
       obtain ⟨_, executed, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -104,7 +104,7 @@ theorem history_of_run {initial final : opt.OptRun}
 def ReachedFinish (prepared final : opt.OptRun) : Prop :=
   (opt.rounds_enabled prepared = ok false ∧ final = prepared) ∨
     (opt.rounds_enabled prepared = ok true ∧
-      opt.optimize_program_with_stats_loop prepared 0#u32 = ok final)
+      opt.optimize_program_with_verify_loop prepared 0#u32 = ok final)
 
 /-- Recover the exact input to finish from the remainder of this invocation.
 The disabled branch uses the prepared state itself. -/

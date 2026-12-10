@@ -100,28 +100,6 @@ structure opt.wf.Ctx where
   f : ssa.SsaFunction
   fid : Std.U32
 
-/-- [beamc_core::opt::OptStats]
-    Source: 'crates/beamc-core/src/opt.rs'
-    Visibility: public -/
-structure opt.OptStats where
-  facts_accepted : Std.U32
-  facts_rejected : Std.U32
-  inlined : Std.U32
-  tco_loops : Std.U32
-  sroa_sites : Std.U32
-  dual_abi : Std.U32
-  gvn_removed : Std.U32
-  licm_hoisted : Std.U32
-  unboxed : Std.U32
-  sroa_phis : Std.U32
-  spec_loops : Std.U32
-  escape : opt.escape.EscapeStats
-  flags_cleared : Std.U32
-  bs_starts_hoisted : Std.U32
-  spec_returns : Std.U32
-  boxes_sunk : Std.U32
-  fell_back : Bool
-
 /-- [beamc_core::witness::ProgramWitness]
     Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/

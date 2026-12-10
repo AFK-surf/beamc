@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Extracted.RematConsts
 import BeamcProofs.Opt.Extracted.ScheduleArithmetic
 import BeamcProofs.Opt.Extracted.UnrollBitstring
 import BeamcProofs.Opt.Extracted.DceStage
+import BeamcProofs.Opt.Extracted.ValidatedSteps
 
 namespace BeamcProofs.Opt.Extracted.Pipeline
 
@@ -155,7 +156,7 @@ private theorem swap_history_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa
       fun _ _ _ done => NativeTco.matched_final_run sites.atSite ⟨[], [], .refl _, .refl _, rfl⟩ sites.entry done⟩
 
 theorem cleanup_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.cleanup_then_schedule f = ok g)
+    (selected : p.functions.val[i.val]? = some f) (ran : BeamcProofs.Opt.Extracted.ValidatedSteps.CleansTo f g)
     (sites : CleanupSites ctx runtime p i) :
     Between runtime ctx.program ctx.initial p (replaceFunction p i g) := by
   let program (fn : ssa.SsaFunction) := ctx.program (replaceFunction p i fn)
@@ -179,7 +180,12 @@ theorem cleanup_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.Ssa
       · have refined := dce_function_refines (replacement_selected selected before) pass same
           (sites.dce (f := before) (g := after))
         simpa only [replaceFunction_twice] using refined)
-    (schedule := fun pass => swap_history_refines sites (ScheduleArithmetic.schedule_history pass))
+    (schedule := fun outcome => by
+      rcases outcome with ⟨_, pass⟩ | same | ⟨_, pass, _⟩
+      · exact swap_history_refines sites (ScheduleArithmetic.schedule_history pass)
+      · subst same
+        exact refines_refl runtime _ _
+      · exact swap_history_refines sites (ScheduleArithmetic.schedule_history pass))
   simpa only [program, initial, replaceFunction_self selected] using result
 
 /-- The middle phase of `finish_one` composes the actual parameter edit,
@@ -207,7 +213,7 @@ structure FinishSites (ctx : DriverProjection World) (runtime : Runtime World)
       (RematConsts.Site runtime (ctx.program (replaceFunction p i f)) (ctx.program (replaceFunction p i g))))
 
 theorem finish_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.finish_one f = ok g)
+    (selected : p.functions.val[i.val]? = some f) (ran : ∃ st st', opt.finish_one f st = ok (g, st'))
     (cleanup : CleanupLink runtime ctx.program ctx.initial) (cover : f ≠ g → FinishSites ctx runtime p i) :
     Between runtime ctx.program ctx.initial p (replaceFunction p i g) := by
   by_cases unchanged : f = g
@@ -221,13 +227,19 @@ theorem finish_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaF
     (cleanup := fun {before _} pass => by
       have refined := cleanup (replacement_selected selected before) pass
       simpa only [replaceFunction_twice] using refined)
-    (forward := fun edit expanded copied => by
+    (forward := fun edit expanded outcome => by
       obtain ⟨edges⟩ := sites.forward edit
-      obtain ⟨literals⟩ := sites.remat copied
-      exact ⟨edit.semantic_refinement runtime _ _ edges.related _ _ edges.entry (fun _ => edges.atSite),
-        UnrollBitstring.semantic_refinement runtime expanded program initial sites.integer sites.bitstring,
-        RematConsts.semantic_refinement runtime copied _ _ literals.related _ _ literals.entry
-          (fun _ _ _ _ _ _ _ _ _ => literals.atSite)⟩)
+      refine ⟨edit.semantic_refinement runtime _ _ edges.related _ _ edges.entry (fun _ => edges.atSite),
+        UnrollBitstring.semantic_refinement runtime expanded program initial sites.integer sites.bitstring, ?_⟩
+      rcases outcome with ⟨_, copied⟩ | same | ⟨_, copied, _⟩
+      · obtain ⟨literals⟩ := sites.remat copied
+        exact RematConsts.semantic_refinement runtime copied _ _ literals.related _ _ literals.entry
+          (fun _ _ _ _ _ _ _ _ _ => literals.atSite)
+      · subst same
+        exact refines_refl runtime _ _
+      · obtain ⟨literals⟩ := sites.remat copied
+        exact RematConsts.semantic_refinement runtime copied _ _ literals.related _ _ literals.entry
+          (fun _ _ _ _ _ _ _ _ _ => literals.atSite))
   simpa only [program, initial, replaceFunction_self selected] using result
 
 end BeamcProofs.Opt.Extracted.Pipeline

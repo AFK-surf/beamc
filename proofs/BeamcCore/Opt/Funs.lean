@@ -1903,73 +1903,78 @@ def lower_rt.bs_match_code (op : ssa.PrimOp) : Result Std.U32 := do
   | ssa.PrimOp.BsCreateBin _ _ => ok core.num.U32.MAX
   | ssa.PrimOp.NifStart => ok core.num.U32.MAX
 
+/-- [beamc_core::ssa::BS_FLAG_DEFAULT_SIZE]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.BS_FLAG_DEFAULT_SIZE : Std.U32 := 256#u32
+
 /-- [beamc_core::lower_rt::bs_var_size_ok]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 def lower_rt.bs_var_size_ok
   (op : ssa.PrimOp) (args : Slice ssa.ValId) : Result Bool := do
-  let (unit, kind_ok) ←
+  let (unit, flags, kind_ok) ←
     match op with
-    | ssa.PrimOp.TypeTest _ => ok (0#u32, false)
-    | ssa.PrimOp.IsFunctionArity => ok (0#u32, false)
-    | ssa.PrimOp.TestArity _ => ok (0#u32, false)
-    | ssa.PrimOp.IsTaggedTuple _ _ => ok (0#u32, false)
-    | ssa.PrimOp.IsNativeRecord _ => ok (0#u32, false)
-    | ssa.PrimOp.IsRecordAccessible => ok (0#u32, false)
-    | ssa.PrimOp.Cmp _ => ok (0#u32, false)
-    | ssa.PrimOp.HasMapFields => ok (0#u32, false)
-    | ssa.PrimOp.TupleSetElement _ => ok (0#u32, false)
-    | ssa.PrimOp.UpdateRecord _ _ _ => ok (0#u32, false)
-    | ssa.PrimOp.MapGetElements => ok (0#u32, false)
-    | ssa.PrimOp.MapPutAssoc => ok (0#u32, false)
-    | ssa.PrimOp.MapPutExact => ok (0#u32, false)
-    | ssa.PrimOp.PutRecord _ _ _ => ok (0#u32, false)
-    | ssa.PrimOp.GetRecordElements _ => ok (0#u32, false)
-    | ssa.PrimOp.GetRecordField _ _ => ok (0#u32, false)
-    | ssa.PrimOp.GetException => ok (0#u32, false)
-    | ssa.PrimOp.CatchValue => ok (0#u32, false)
-    | ssa.PrimOp.BuildStacktrace => ok (0#u32, false)
-    | ssa.PrimOp.RawRaise => ok (0#u32, false)
-    | ssa.PrimOp.ReRaise => ok (0#u32, false)
-    | ssa.PrimOp.Raise _ => ok (0#u32, false)
-    | ssa.PrimOp.FloatFromTerm => ok (0#u32, false)
-    | ssa.PrimOp.FloatUnbox => ok (0#u32, false)
-    | ssa.PrimOp.FloatBox => ok (0#u32, false)
-    | ssa.PrimOp.FloatArith _ => ok (0#u32, false)
-    | ssa.PrimOp.FloatArithUnchecked _ => ok (0#u32, false)
-    | ssa.PrimOp.FloatCmp _ => ok (0#u32, false)
-    | ssa.PrimOp.FloatTrunc _ _ => ok (0#u32, false)
-    | ssa.PrimOp.IntBitOp _ => ok (0#u32, false)
-    | ssa.PrimOp.Bif _ _ _ => ok (0#u32, false)
-    | ssa.PrimOp.CheckTimeout => ok (0#u32, false)
-    | ssa.PrimOp.RecvNext => ok (0#u32, false)
-    | ssa.PrimOp.RecvTimeout => ok (0#u32, false)
-    | ssa.PrimOp.RecvMarkerReserve => ok (0#u32, false)
-    | ssa.PrimOp.RecvMarkerBind => ok (0#u32, false)
-    | ssa.PrimOp.RecvMarkerUse => ok (0#u32, false)
-    | ssa.PrimOp.RecvMarkerClear => ok (0#u32, false)
-    | ssa.PrimOp.BsStartMatch => ok (0#u32, false)
-    | ssa.PrimOp.BsGetPosition => ok (0#u32, false)
-    | ssa.PrimOp.BsSetPosition => ok (0#u32, false)
-    | ssa.PrimOp.BsGetTail => ok (0#u32, false)
-    | ssa.PrimOp.BsTestTail _ => ok (0#u32, false)
-    | ssa.PrimOp.BsTestUnit _ => ok (0#u32, false)
-    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (0#u32, false)
-    | ssa.PrimOp.BsEnsureExactly _ => ok (0#u32, false)
-    | ssa.PrimOp.BsMatchString _ _ => ok (0#u32, false)
-    | ssa.PrimOp.BsEqual _ _ => ok (0#u32, false)
-    | ssa.PrimOp.BsGet bk unit1 _ =>
+    | ssa.PrimOp.TypeTest _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.IsFunctionArity => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.TestArity _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.IsNativeRecord _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.IsRecordAccessible => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.Cmp _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.HasMapFields => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.TupleSetElement _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.MapGetElements => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.MapPutAssoc => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.MapPutExact => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.PutRecord _ _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.GetRecordElements _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.GetRecordField _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.GetException => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.CatchValue => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BuildStacktrace => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RawRaise => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.ReRaise => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.Raise _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatFromTerm => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatUnbox => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatBox => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatArith _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatArithUnchecked _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatCmp _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.FloatTrunc _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.IntBitOp _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.Bif _ _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.CheckTimeout => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RecvNext => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RecvTimeout => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RecvMarkerReserve => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RecvMarkerBind => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RecvMarkerUse => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.RecvMarkerClear => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsStartMatch => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsGetPosition => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsSetPosition => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsGetTail => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsTestTail _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsTestUnit _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsEnsureExactly _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsMatchString _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsEqual _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsGet bk unit1 flags1 =>
       match bk with
-      | ssa.BsKind.Integer => ok (0#u32, false)
-      | ssa.BsKind.Float => ok (0#u32, false)
-      | ssa.BsKind.Binary => ok (unit1, true)
-      | ssa.BsKind.Utf8 => ok (0#u32, false)
-      | ssa.BsKind.Utf16 => ok (0#u32, false)
-      | ssa.BsKind.Utf32 => ok (0#u32, false)
-      | ssa.BsKind.String => ok (0#u32, false)
-      | ssa.BsKind.Append => ok (0#u32, false)
-      | ssa.BsKind.PrivateAppend => ok (0#u32, false)
-    | ssa.PrimOp.BsSkip kind unit1 _ =>
+      | ssa.BsKind.Integer => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.Float => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.Binary => ok (unit1, flags1, true)
+      | ssa.BsKind.Utf8 => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.Utf16 => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.Utf32 => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.String => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.Append => ok (0#u32, 0#u32, false)
+      | ssa.BsKind.PrivateAppend => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsSkip kind unit1 flags1 =>
       do
       let b ←
         match kind with
@@ -1982,22 +1987,26 @@ def lower_rt.bs_var_size_ok
         | ssa.BsKind.String => ok false
         | ssa.BsKind.Append => ok false
         | ssa.BsKind.PrivateAppend => ok false
-      ok (unit1, b)
-    | ssa.PrimOp.BsInitWritable => ok (0#u32, false)
-    | ssa.PrimOp.BsCreateBin _ _ => ok (0#u32, false)
-    | ssa.PrimOp.NifStart => ok (0#u32, false)
+      ok (unit1, flags1, b)
+    | ssa.PrimOp.BsInitWritable => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.BsCreateBin _ _ => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.NifStart => ok (0#u32, 0#u32, false)
   if kind_ok
   then
-    let i := Slice.len args
-    if i = 2#usize
+    let i ← lift (flags &&& ssa.BS_FLAG_DEFAULT_SIZE)
+    if i = 0#u32
     then
-      if unit >= 1#u32
+      let i1 := Slice.len args
+      if i1 = 2#usize
       then
-        if unit <= 256#u32
+        if unit >= 1#u32
         then
-          let i1 ← lift (UScalar.cast .U64 unit)
-          let i2 ← lower_rt.pow2_log i1
-          ok (i2 != core.num.U32.MAX)
+          if unit <= 256#u32
+          then
+            let i2 ← lift (UScalar.cast .U64 unit)
+            let i3 ← lower_rt.pow2_log i2
+            ok (i3 != core.num.U32.MAX)
+          else ok false
         else ok false
       else ok false
     else ok false
@@ -10241,6 +10250,125 @@ def opt.bsm.fail_region_clean
     f.conv f.param_types f.ret_types f.blocks f.val_types stop vals seen1 stack
     true 1#usize
 
+/-- [beamc_core::opt::bsm::known_start]:
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
+def opt.bsm.known_start
+  (instr : ssa.SsaInstr) (is_ctx : Slice Bool) :
+  Result (Option (ssa.ValId × ssa.ValId))
+  := do
+  match instr with
+  | ssa.SsaInstr.ConstSmall _ _ => ok none
+  | ssa.SsaInstr.ConstAtom _ _ => ok none
+  | ssa.SsaInstr.ConstNil _ => ok none
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+  | ssa.SsaInstr.BoxI64 _ _ => ok none
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok none
+  | ssa.SsaInstr.Add _ _ _ _ => ok none
+  | ssa.SsaInstr.Sub _ _ _ _ => ok none
+  | ssa.SsaInstr.Mul _ _ _ _ => ok none
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok none
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok none
+  | ssa.SsaInstr.CmpEq _ _ _ => ok none
+  | ssa.SsaInstr.CmpLt _ _ _ => ok none
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+  | ssa.SsaInstr.TupleGet _ _ _ => ok none
+  | ssa.SsaInstr.MakeCons _ _ _ => ok none
+  | ssa.SsaInstr.ConsHead _ _ => ok none
+  | ssa.SsaInstr.ConsTail _ _ => ok none
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+  | ssa.SsaInstr.Send _ _ _ _ => ok none
+  | ssa.SsaInstr.RecvPeek _ _ => ok none
+  | ssa.SsaInstr.RecvWait _ _ => ok none
+  | ssa.SsaInstr.RecvRemove => ok none
+  | ssa.SsaInstr.RedsCheck _ => ok none
+  | ssa.SsaInstr.HeapCheck _ => ok none
+  | ssa.SsaInstr.Line _ => ok none
+  | ssa.SsaInstr.ConstLiteral _ _ => ok none
+  | ssa.SsaInstr.MakeFun _ _ _ => ok none
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+  | ssa.SsaInstr.Prim dsts po args _ =>
+    match po with
+    | ssa.PrimOp.TypeTest _ => ok none
+    | ssa.PrimOp.IsFunctionArity => ok none
+    | ssa.PrimOp.TestArity _ => ok none
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok none
+    | ssa.PrimOp.IsNativeRecord _ => ok none
+    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.Cmp _ => ok none
+    | ssa.PrimOp.HasMapFields => ok none
+    | ssa.PrimOp.TupleSetElement _ => ok none
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok none
+    | ssa.PrimOp.MapGetElements => ok none
+    | ssa.PrimOp.MapPutAssoc => ok none
+    | ssa.PrimOp.MapPutExact => ok none
+    | ssa.PrimOp.PutRecord _ _ _ => ok none
+    | ssa.PrimOp.GetRecordElements _ => ok none
+    | ssa.PrimOp.GetRecordField _ _ => ok none
+    | ssa.PrimOp.GetException => ok none
+    | ssa.PrimOp.CatchValue => ok none
+    | ssa.PrimOp.BuildStacktrace => ok none
+    | ssa.PrimOp.RawRaise => ok none
+    | ssa.PrimOp.ReRaise => ok none
+    | ssa.PrimOp.Raise _ => ok none
+    | ssa.PrimOp.FloatFromTerm => ok none
+    | ssa.PrimOp.FloatUnbox => ok none
+    | ssa.PrimOp.FloatBox => ok none
+    | ssa.PrimOp.FloatArith _ => ok none
+    | ssa.PrimOp.FloatArithUnchecked _ => ok none
+    | ssa.PrimOp.FloatCmp _ => ok none
+    | ssa.PrimOp.FloatTrunc _ _ => ok none
+    | ssa.PrimOp.IntBitOp _ => ok none
+    | ssa.PrimOp.Bif _ _ _ => ok none
+    | ssa.PrimOp.CheckTimeout => ok none
+    | ssa.PrimOp.RecvNext => ok none
+    | ssa.PrimOp.RecvTimeout => ok none
+    | ssa.PrimOp.RecvMarkerReserve => ok none
+    | ssa.PrimOp.RecvMarkerBind => ok none
+    | ssa.PrimOp.RecvMarkerUse => ok none
+    | ssa.PrimOp.RecvMarkerClear => ok none
+    | ssa.PrimOp.BsStartMatch =>
+      let i := alloc.vec.Vec.len dsts
+      if i = 1#usize
+      then
+        let i1 := alloc.vec.Vec.len args
+        if i1 = 1#usize
+        then
+          let vi ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) args 0#usize
+          let i2 ← lift (UScalar.cast .Usize vi)
+          let i3 := Slice.len is_ctx
+          if i2 < i3
+          then
+            let i4 ← lift (UScalar.cast .Usize vi)
+            let b ← Slice.index_usize is_ctx i4
+            if b
+            then
+              let vi1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) dsts 0#usize
+              ok (some (vi1, vi))
+            else ok none
+          else ok none
+        else ok none
+      else ok none
+    | ssa.PrimOp.BsGetPosition => ok none
+    | ssa.PrimOp.BsSetPosition => ok none
+    | ssa.PrimOp.BsGetTail => ok none
+    | ssa.PrimOp.BsTestTail _ => ok none
+    | ssa.PrimOp.BsTestUnit _ => ok none
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok none
+    | ssa.PrimOp.BsEnsureExactly _ => ok none
+    | ssa.PrimOp.BsMatchString _ _ => ok none
+    | ssa.PrimOp.BsEqual _ _ => ok none
+    | ssa.PrimOp.BsGet _ _ _ => ok none
+    | ssa.PrimOp.BsSkip _ _ _ => ok none
+    | ssa.PrimOp.BsInitWritable => ok none
+    | ssa.PrimOp.BsCreateBin _ _ => ok none
+    | ssa.PrimOp.NifStart => ok none
+
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordRef}::clone]:
     Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
@@ -10634,6 +10762,656 @@ def ssa.SsaInstr.Insts.CoreCloneClone.clone
       core.option.Option.Insts.CoreCloneClone.clone
         ssa.BlockId.Insts.CoreCloneClone __self_3
     ok (ssa.SsaInstr.Prim v po v1 o)
+
+/-- [beamc_core::opt::bsm::resume_block_starts]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
+@[rust_loop_body]
+def opt.bsm.resume_block_starts_loop.body
+  (is_ctx : Slice Bool) (old : alloc.vec.Vec ssa.SsaInstr)
+  (subst : Slice ssa.ValId) (keep : alloc.vec.Vec ssa.SsaInstr) (n : Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((Slice ssa.ValId) × (alloc.vec.Vec ssa.SsaInstr) ×
+    Std.U32 × Std.Usize) ((Slice ssa.ValId) × (alloc.vec.Vec ssa.SsaInstr) ×
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len old
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        old k
+    let o ← opt.bsm.known_start si is_ctx
+    let (subst1, keep1, n1) ←
+      match o with
+      | none =>
+        do
+        let si1 ← ssa.SsaInstr.Insts.CoreCloneClone.clone si
+        let keep2 ← alloc.vec.Vec.push keep si1
+        ok (subst, keep2, n)
+      | some p =>
+        do
+        let (dst, ctx) := p
+        let i1 ← lift (UScalar.cast .Usize dst)
+        let s ← Slice.update subst i1 ctx
+        let n2 ← n + 1#u32
+        ok (s, keep, n2)
+    let k1 ← k + 1#usize
+    ok (cont (subst1, keep1, n1, k1))
+  else ok (done (subst, keep, n))
+
+/-- [beamc_core::opt::bsm::resume_block_starts]: loop 0:
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
+@[rust_loop]
+def opt.bsm.resume_block_starts_loop
+  (is_ctx : Slice Bool) (subst : Slice ssa.ValId)
+  (old : alloc.vec.Vec ssa.SsaInstr) (keep : alloc.vec.Vec ssa.SsaInstr)
+  (n : Std.U32) (k : Std.Usize) :
+  Result ((Slice ssa.ValId) × (alloc.vec.Vec ssa.SsaInstr) × Std.U32)
+  := do
+  loop
+    (fun (subst1, keep1, n1, k1) => opt.bsm.resume_block_starts_loop.body
+      is_ctx old subst1 keep1 n1 k1)
+    (subst, keep, n, k)
+
+/-- [beamc_core::opt::bsm::resume_block_starts]:
+    Source: 'crates/beamc-core/src/opt/bsm.rs' -/
+def opt.bsm.resume_block_starts
+  (f : ssa.SsaFunction) (b : Std.Usize) (is_ctx : Slice Bool)
+  (subst : Slice ssa.ValId) :
+  Result (Std.U32 × ssa.SsaFunction × (Slice ssa.ValId))
+  := do
+  let (sb, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+      ssa.SsaBlock) f.blocks b
+  let (old, v) := core.mem.replace sb.instrs (alloc.vec.Vec.new ssa.SsaInstr)
+  let i := alloc.vec.Vec.len old
+  let keep := alloc.vec.Vec.with_capacity ssa.SsaInstr i
+  let v1 := index_mut_back { sb with instrs := v }
+  let (subst1, keep1, n) ←
+    opt.bsm.resume_block_starts_loop is_ctx subst old keep 0#u32 0#usize
+  let (sb1, index_mut_back1) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+      ssa.SsaBlock) v1 b
+  let v2 := index_mut_back1 { sb1 with instrs := keep1 }
+  ok (n, { f with blocks := v2 }, subst1)
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::contains]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.BitSet.contains
+  (self : opt.util.BitSet) (i : Std.Usize) : Result Bool := do
+  let w ← i / 64#usize
+  let i1 := alloc.vec.Vec.len self.words
+  if w >= i1
+  then ok false
+  else
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        self.words w
+    let i3 ← i % 64#usize
+    let i4 ← i2 >>> i3
+    let i5 ← lift (i4 &&& 1#u64)
+    ok (i5 = 1#u64)
+
+/-- [beamc_core::opt::rewrite::empty_block]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+def opt.rewrite.empty_block : Result ssa.SsaBlock := do
+  ok
+    {
+      id := 0#u32,
+      params := (alloc.vec.Vec.new ssa.ValId),
+      instrs := (alloc.vec.Vec.new ssa.SsaInstr),
+      term := ssa.SsaTerm.Unreachable
+    }
+
+/-- [beamc_core::opt::ir::term_remap_blocks]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.ir.term_remap_blocks_loop.body
+  (map : Slice Std.U32) (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SwitchCase) × Std.Usize)
+    (alloc.vec.Vec ssa.SwitchCase))
+  := do
+  let i := alloc.vec.Vec.len cases
+  if k < i
+  then
+    let sc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let i1 := sc.target
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ← Slice.index_usize map i2
+    let (sc1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let k1 ← k + 1#usize
+    let cases1 := index_mut_back { sc1 with target := i3 }
+    ok (cont (cases1, k1))
+  else ok (done cases)
+
+/-- [beamc_core::opt::ir::term_remap_blocks]: loop 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.ir.term_remap_blocks_loop
+  (map : Slice Std.U32) (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize)
+  :
+  Result (alloc.vec.Vec ssa.SwitchCase)
+  := do
+  loop
+    (fun (cases1, k1) => opt.ir.term_remap_blocks_loop.body map cases1 k1)
+    (cases, k)
+
+/-- [beamc_core::opt::ir::term_remap_blocks]:
+    Source: 'crates/beamc-core/src/opt/ir.rs'
+    Visibility: public -/
+def opt.ir.term_remap_blocks
+  (t : ssa.SsaTerm) (map : Slice Std.U32) : Result ssa.SsaTerm := do
+  match t with
+  | ssa.SsaTerm.Return _ => ok t
+  | ssa.SsaTerm.Jump target v =>
+    let i ← lift (UScalar.cast .Usize target)
+    let i1 ← Slice.index_usize map i
+    ok (ssa.SsaTerm.Jump i1 v)
+  | ssa.SsaTerm.Branch vi then_bb v else_bb v1 =>
+    let i ← lift (UScalar.cast .Usize then_bb)
+    let i1 ← Slice.index_usize map i
+    let i2 ← lift (UScalar.cast .Usize else_bb)
+    let i3 ← Slice.index_usize map i2
+    ok (ssa.SsaTerm.Branch vi i1 v i3 v1)
+  | ssa.SsaTerm.TailCallDirect _ _ => ok t
+  | ssa.SsaTerm.Raise _ _ => ok t
+  | ssa.SsaTerm.Unreachable => ok ssa.SsaTerm.Unreachable
+  | ssa.SsaTerm.Switch vi sk cases default v =>
+    let cases1 ← opt.ir.term_remap_blocks_loop map cases 0#usize
+    let i ← lift (UScalar.cast .Usize default)
+    let i1 ← Slice.index_usize map i
+    ok (ssa.SsaTerm.Switch vi sk cases1 i1 v)
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok t
+  | ssa.SsaTerm.TailCallFun _ _ => ok t
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok t
+
+/-- [beamc_core::opt::ir::set_side_exit]:
+    Source: 'crates/beamc-core/src/opt/ir.rs'
+    Visibility: public -/
+def opt.ir.set_side_exit
+  (i : ssa.SsaInstr) (nb : ssa.BlockId) : Result ssa.SsaInstr := do
+  match i with
+  | ssa.SsaInstr.ConstSmall _ _ => ok i
+  | ssa.SsaInstr.ConstAtom _ _ => ok i
+  | ssa.SsaInstr.ConstNil _ => ok i
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok i
+  | ssa.SsaInstr.BoxI64 _ _ => ok i
+  | ssa.SsaInstr.UnboxI64 vi vi1 _ => ok (ssa.SsaInstr.UnboxI64 vi vi1 nb)
+  | ssa.SsaInstr.Add vi vi1 vi2 e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.Add vi vi1 vi2 (some nb))
+    else ok i
+  | ssa.SsaInstr.Sub vi vi1 vi2 e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.Sub vi vi1 vi2 (some nb))
+    else ok i
+  | ssa.SsaInstr.Mul vi vi1 vi2 e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.Mul vi vi1 vi2 (some nb))
+    else ok i
+  | ssa.SsaInstr.IntDiv vi vi1 vi2 _ => ok (ssa.SsaInstr.IntDiv vi vi1 vi2 nb)
+  | ssa.SsaInstr.IntRem vi vi1 vi2 _ => ok (ssa.SsaInstr.IntRem vi vi1 vi2 nb)
+  | ssa.SsaInstr.CmpEq _ _ _ => ok i
+  | ssa.SsaInstr.CmpLt _ _ _ => ok i
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok i
+  | ssa.SsaInstr.TupleGet _ _ _ => ok i
+  | ssa.SsaInstr.MakeCons _ _ _ => ok i
+  | ssa.SsaInstr.ConsHead _ _ => ok i
+  | ssa.SsaInstr.ConsTail _ _ => ok i
+  | ssa.SsaInstr.CallDirect v fi v1 e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.CallDirect v fi v1 (some nb))
+    else ok i
+  | ssa.SsaInstr.CallBif vi i1 i2 v e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.CallBif vi i1 i2 v (some nb))
+    else ok i
+  | ssa.SsaInstr.CallApply vi vi1 vi2 v e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.CallApply vi vi1 vi2 v (some nb))
+    else ok i
+  | ssa.SsaInstr.Send _ _ _ _ => ok i
+  | ssa.SsaInstr.RecvPeek _ _ => ok i
+  | ssa.SsaInstr.RecvWait o e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.RecvWait o (some nb))
+    else ok i
+  | ssa.SsaInstr.RecvRemove => ok ssa.SsaInstr.RecvRemove
+  | ssa.SsaInstr.RedsCheck _ => ok i
+  | ssa.SsaInstr.HeapCheck _ => ok i
+  | ssa.SsaInstr.Line _ => ok i
+  | ssa.SsaInstr.ConstLiteral _ _ => ok i
+  | ssa.SsaInstr.MakeFun _ _ _ => ok i
+  | ssa.SsaInstr.CallFun vi vi1 v e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.CallFun vi vi1 v (some nb))
+    else ok i
+  | ssa.SsaInstr.Prim v po v1 e =>
+    let b := core.option.Option.is_some e
+    if b
+    then ok (ssa.SsaInstr.Prim v po v1 (some nb))
+    else ok i
+
+/-- [beamc_core::opt::ir::instr_remap_blocks]:
+    Source: 'crates/beamc-core/src/opt/ir.rs'
+    Visibility: public -/
+def opt.ir.instr_remap_blocks
+  (i : ssa.SsaInstr) (map : Slice Std.U32) : Result ssa.SsaInstr := do
+  let o ← opt.ir.instr_side_exit i
+  match o with
+  | none => ok i
+  | some b =>
+    let i1 ← lift (UScalar.cast .Usize b)
+    let i2 ← Slice.index_usize map i1
+    opt.ir.set_side_exit i i2
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::take]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.Stack.take
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
+  (self : opt.util.Stack T) :
+  Result (T × (opt.util.Stack T))
+  := do
+  let i ← self.len - 1#usize
+  let t ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice T) self.items i
+  ok (t, { self with len := i })
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::is_empty]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.Stack.is_empty
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
+  (self : opt.util.Stack T) :
+  Result Bool
+  := do
+  ok (self.len = 0#usize)
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::push]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.Stack.push
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
+  (self : opt.util.Stack T) (x : T) :
+  Result (opt.util.Stack T)
+  := do
+  let i := alloc.vec.Vec.len self.items
+  let v ←
+    if self.len < i
+    then
+      do
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice T)
+          self.items self.len
+      ok (index_mut_back x)
+    else alloc.vec.Vec.push self.items x
+  let i1 ← self.len + 1#usize
+  ok { items := v, len := i1 }
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::new]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.Stack.new
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T) :
+  Result (opt.util.Stack T)
+  := do
+  ok { items := (alloc.vec.Vec.new T), len := 0#usize }
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::insert]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.BitSet.insert
+  (self : opt.util.BitSet) (i : Std.Usize) :
+  Result (Bool × opt.util.BitSet)
+  := do
+  let w ← i / 64#usize
+  let i1 := alloc.vec.Vec.len self.words
+  let v ←
+    if w >= i1
+    then
+      do
+      let i2 ← w + 1#usize
+      alloc.vec.Vec.resize core.clone.CloneU64 self.words i2 0#u64
+    else ok self.words
+  let i2 ← i % 64#usize
+  let mask ← 1#u64 <<< i2
+  let old ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) v w
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64) v w
+  let i3 ← lift (old ||| mask)
+  let i4 ← lift (old &&& mask)
+  let v1 := index_mut_back i3
+  ok (i4 = 0#u64, { words := v1 })
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::new]:
+    Source: 'crates/beamc-core/src/opt/util.rs'
+    Visibility: public -/
+def opt.util.BitSet.new (n : Std.Usize) : Result opt.util.BitSet := do
+  let i ← core.num.Usize.div_ceil n 64#usize
+  let words ←
+    alloc.vec.Vec.resize core.clone.CloneU64 (alloc.vec.Vec.new Std.U64) i
+      0#u64
+  ok { words }
+
+/-- [beamc_core::opt::cfg::all_succs]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
+@[rust_loop_body]
+def opt.cfg.all_succs_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (n : Std.Usize)
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (d : opt.cfg.Dedup)
+  (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec Std.U32)) × opt.cfg.Dedup
+    × Std.Usize) (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+  := do
+  if b < n
+  then
+    let (v4, d1) ←
+      opt.cfg.block_succs_dedup
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } b d
+    let succs1 ← alloc.vec.Vec.push succs v4
+    let b1 ← b + 1#usize
+    ok (cont (succs1, d1, b1))
+  else ok (done succs)
+
+/-- [beamc_core::opt::cfg::all_succs]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
+@[rust_loop]
+def opt.cfg.all_succs_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (n : Std.Usize)
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (d : opt.cfg.Dedup)
+  (b : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (succs1, d1, b1) => opt.cfg.all_succs_loop.body fi i i1 i2 cc v v1 v2
+      v3 n succs1 d1 b1)
+    (succs, d, b)
+
+/-- [beamc_core::opt::cfg::all_succs]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
+def opt.cfg.all_succs
+  (f : ssa.SsaFunction) : Result (alloc.vec.Vec (alloc.vec.Vec Std.U32)) := do
+  let n := alloc.vec.Vec.len f.blocks
+  let succs := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U32) n
+  let d ← opt.cfg.Dedup.new n
+  opt.cfg.all_succs_loop f.id f.mod_atom f.fun_atom f.arity f.conv
+    f.param_types f.ret_types f.blocks f.val_types n succs d 0#usize
+
+/-- [beamc_core::opt::cfg::reachable_set]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.reachable_set_loop0_loop0.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (x : Std.Usize)
+  (seen : opt.util.BitSet) (st : opt.util.Stack Std.U32) (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
+    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) succs x
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let i1 ← lift (UScalar.cast .Usize s)
+    let (b, seen1) ← opt.util.BitSet.insert seen i1
+    let st1 ←
+      if b
+      then opt.util.Stack.push core.marker.CopyU32 st s
+      else ok st
+    let k1 ← k + 1#usize
+    ok (cont (seen1, st1, k1))
+  else ok (done (seen, st))
+
+/-- [beamc_core::opt::cfg::reachable_set]: loop 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.reachable_set_loop0_loop0
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (seen : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) (x : Std.Usize) (k : Std.Usize) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  loop
+    (fun (seen1, st1, k1) => opt.cfg.reachable_set_loop0_loop0.body succs x
+      seen1 st1 k1)
+    (seen, st, k)
+
+/-- [beamc_core::opt::cfg::reachable_set]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.reachable_set_loop0.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (seen : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32))
+    opt.util.BitSet)
+  := do
+  let b ← opt.util.Stack.is_empty core.marker.CopyU32 st
+  if b
+  then ok (done seen)
+  else
+    let (i, st1) ← opt.util.Stack.take core.marker.CopyU32 st
+    let x ← lift (UScalar.cast .Usize i)
+    let (seen1, st2) ←
+      opt.cfg.reachable_set_loop0_loop0 succs seen st1 x 0#usize
+    ok (cont (seen1, st2))
+
+/-- [beamc_core::opt::cfg::reachable_set]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.reachable_set_loop0
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (seen : opt.util.BitSet)
+  (st : opt.util.Stack Std.U32) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (seen1, st1) => opt.cfg.reachable_set_loop0.body succs seen1 st1)
+    (seen, st)
+
+/-- [beamc_core::opt::cfg::reachable_set]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs'
+    Visibility: public -/
+def opt.cfg.reachable_set (f : ssa.SsaFunction) : Result opt.util.BitSet := do
+  let succs ← opt.cfg.all_succs f
+  let n := alloc.vec.Vec.len succs
+  let seen ← opt.util.BitSet.new n
+  if n > 0#usize
+  then
+    let st ← opt.util.Stack.new core.marker.CopyU32
+    let (_, seen1) ← opt.util.BitSet.insert seen 0#usize
+    let st1 ← opt.util.Stack.push core.marker.CopyU32 st 0#u32
+    opt.cfg.reachable_set_loop0 succs seen1 st1
+  else ok seen
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.remove_unreachable_loop0.body
+  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
+  (next : Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Std.U32))
+  := do
+  if b < n
+  then
+    let b1 ← opt.util.BitSet.contains live b
+    let (map1, next1) ←
+      if b1
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) map b
+        let next2 ← next + 1#u32
+        let map2 := index_mut_back next
+        ok (map2, next2)
+      else ok (map, next)
+    let b2 ← b + 1#usize
+    ok (cont (map1, next1, b2))
+  else ok (done (map, next))
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.remove_unreachable_loop0
+  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
+  (next : Std.U32) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Std.U32)
+  := do
+  loop
+    (fun (map1, next1, b1) => opt.rewrite.remove_unreachable_loop0.body live n
+      map1 next1 b1)
+    (map, next, b)
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.remove_unreachable_loop1_loop0.body
+  (map : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × Std.Usize)
+    (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let (si, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) v i
+    let s := alloc.vec.Vec.deref map
+    let si1 ← opt.ir.instr_remap_blocks si s
+    let i2 ← i + 1#usize
+    let v1 := index_mut_back si1
+    ok (cont (v1, i2))
+  else ok (done v)
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]: loop 2:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.remove_unreachable_loop1_loop0
+  (map : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaInstr)
+  := do
+  loop
+    (fun (v1, i1) => opt.rewrite.remove_unreachable_loop1_loop0.body map v1 i1)
+    (v, i)
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.remove_unreachable_loop1.body
+  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (old : alloc.vec.Vec ssa.SsaBlock)
+  (nb : alloc.vec.Vec ssa.SsaBlock) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec ssa.SsaBlock) ×
+    (alloc.vec.Vec ssa.SsaBlock)) (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  if b < n
+  then
+    let b1 ← opt.util.BitSet.contains live b
+    if b1
+    then
+      let (sb, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) old b
+      let sb1 ← opt.rewrite.empty_block
+      let (blk, sb2) := core.mem.replace sb sb1
+      let i ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) map
+          b
+      let old1 := index_mut_back sb2
+      let v ←
+        opt.rewrite.remove_unreachable_loop1_loop0 map blk.instrs 0#usize
+      let s := alloc.vec.Vec.deref map
+      let st ← opt.ir.term_remap_blocks blk.term s
+      let nb1 ←
+        alloc.vec.Vec.push nb { blk with id := i, instrs := v, term := st }
+      let b2 ← b + 1#usize
+      ok (cont (b2, old1, nb1))
+    else let b2 ← b + 1#usize
+         ok (cont (b2, old, nb))
+  else ok (done nb)
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]: loop 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.remove_unreachable_loop1
+  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (old : alloc.vec.Vec ssa.SsaBlock)
+  (nb : alloc.vec.Vec ssa.SsaBlock) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (b1, old1, nb1) => opt.rewrite.remove_unreachable_loop1.body live n
+      map b1 old1 nb1)
+    (b, old, nb)
+
+/-- [beamc_core::opt::rewrite::remove_unreachable]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+def opt.rewrite.remove_unreachable
+  (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
+  let live ← opt.cfg.reachable_set f
+  let n := alloc.vec.Vec.len f.blocks
+  let map ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  let (map1, next) ←
+    opt.rewrite.remove_unreachable_loop0 live n map 0#u32 0#usize
+  let i ← lift (UScalar.cast .Usize next)
+  if i = n
+  then ok f
+  else
+    let (old, _) := core.mem.replace f.blocks (alloc.vec.Vec.new ssa.SsaBlock)
+    let i1 ← lift (UScalar.cast .Usize next)
+    let nb := alloc.vec.Vec.with_capacity ssa.SsaBlock i1
+    let nb1 ← opt.rewrite.remove_unreachable_loop1 live n map1 0#usize old nb
+    ok { f with blocks := nb1 }
 
 /-- Trait implementation: [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::ValId> for beamc_core::ssa::ValId}]
     Source: 'crates/beamc-core/src/ssa/mod.rs' -/
@@ -11119,6 +11897,92 @@ def opt.rewrite.identity_subst
   (n : Std.Usize) : Result (alloc.vec.Vec ssa.ValId) := do
   let s := alloc.vec.Vec.with_capacity ssa.ValId n
   opt.rewrite.identity_subst_loop n s 0#usize
+
+/-- [beamc_core::opt::bsm::resume_known_starts]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.bsm.resume_known_starts_loop.body
+  (is_ctx : alloc.vec.Vec Bool) (f : ssa.SsaFunction)
+  (subst : alloc.vec.Vec ssa.ValId) (n : Std.U32) (b : Std.Usize) :
+  Result (ControlFlow (ssa.SsaFunction × (alloc.vec.Vec ssa.ValId) × Std.U32
+    × Std.Usize) (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv
+    × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValId) × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let s := alloc.vec.Vec.deref is_ctx
+    let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut subst)
+    let (i1, f1, s2) ← opt.bsm.resume_block_starts f b s s1
+    let n1 ← n + i1
+    let b1 ← b + 1#usize
+    let subst1 := deref_mut_back s2
+    ok (cont (f1, subst1, n1, b1))
+  else
+    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
+      f.ret_types, f.blocks, f.val_types, subst, n))
+
+/-- [beamc_core::opt::bsm::resume_known_starts]: loop 0:
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.bsm.resume_known_starts_loop
+  (f : ssa.SsaFunction) (is_ctx : alloc.vec.Vec Bool)
+  (subst : alloc.vec.Vec ssa.ValId) (n : Std.U32) (b : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValId) × Std.U32)
+  := do
+  loop
+    (fun (f1, subst1, n1, b1) => opt.bsm.resume_known_starts_loop.body is_ctx
+      f1 subst1 n1 b1)
+    (f, subst, n, b)
+
+/-- [beamc_core::opt::bsm::resume_known_starts]:
+    Source: 'crates/beamc-core/src/opt/bsm.rs'
+    Visibility: public -/
+def opt.bsm.resume_known_starts
+  (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
+  let is_ctx ← opt.bsm.ctx_values f
+  let i := alloc.vec.Vec.len f.val_types
+  let subst ← opt.rewrite.identity_subst i
+  let (fi, i1, i2, i3, cc, v, v1, v2, v3, subst1, n) ←
+    opt.bsm.resume_known_starts_loop f is_ctx subst 0#u32 0#usize
+  if n > 0#u32
+  then
+    let (s, _) ← lift (alloc.vec.Vec.deref_mut subst1)
+    let (f1, _) ←
+      opt.rewrite.apply_subst
+        {
+          id := fi,
+          mod_atom := i1,
+          fun_atom := i2,
+          arity := i3,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } s
+    let f2 ← opt.rewrite.remove_unreachable f1
+    ok (n, f2)
+  else
+    ok (n,
+      {
+        id := fi,
+        mod_atom := i1,
+        fun_atom := i2,
+        arity := i3,
+        conv := cc,
+        param_types := v,
+        ret_types := v1,
+        blocks := v2,
+        val_types := v3
+      })
 
 /-- [beamc_core::opt::facts::{beamc_core::opt::facts::Facts}::push_val]:
     Source: 'crates/beamc-core/src/opt/facts.rs'
@@ -12242,66 +13106,6 @@ def opt.callgraph.is_nif_stub_loop0
 def opt.callgraph.is_nif_stub (f : ssa.SsaFunction) : Result Bool := do
   opt.callgraph.is_nif_stub_loop0 f false 0#usize
 
-/-- [beamc_core::opt::cfg::all_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
-@[rust_loop_body]
-def opt.cfg.all_succs_loop.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (n : Std.Usize)
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (d : opt.cfg.Dedup)
-  (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec Std.U32)) × opt.cfg.Dedup
-    × Std.Usize) (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
-  := do
-  if b < n
-  then
-    let (v4, d1) ←
-      opt.cfg.block_succs_dedup
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } b d
-    let succs1 ← alloc.vec.Vec.push succs v4
-    let b1 ← b + 1#usize
-    ok (cont (succs1, d1, b1))
-  else ok (done succs)
-
-/-- [beamc_core::opt::cfg::all_succs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
-@[rust_loop]
-def opt.cfg.all_succs_loop
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (n : Std.Usize)
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (d : opt.cfg.Dedup)
-  (b : Std.Usize) :
-  Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (succs1, d1, b1) => opt.cfg.all_succs_loop.body fi i i1 i2 cc v v1 v2
-      v3 n succs1 d1 b1)
-    (succs, d, b)
-
-/-- [beamc_core::opt::cfg::all_succs]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs' -/
-def opt.cfg.all_succs
-  (f : ssa.SsaFunction) : Result (alloc.vec.Vec (alloc.vec.Vec Std.U32)) := do
-  let n := alloc.vec.Vec.len f.blocks
-  let succs := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U32) n
-  let d ← opt.cfg.Dedup.new n
-  opt.cfg.all_succs_loop f.id f.mod_atom f.fun_atom f.arity f.conv
-    f.param_types f.ret_types f.blocks f.val_types n succs d 0#usize
-
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::top_mut]:
     Source: 'crates/beamc-core/src/opt/util.rs'
     Visibility: public -/
@@ -12317,59 +13121,6 @@ def opt.util.Stack.top_mut
   let back := fun t1 => let v := index_mut_back t1
                         { self with items := v }
   ok (t, back)
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::take]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.Stack.take
-  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
-  (self : opt.util.Stack T) :
-  Result (T × (opt.util.Stack T))
-  := do
-  let i ← self.len - 1#usize
-  let t ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice T) self.items i
-  ok (t, { self with len := i })
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::is_empty]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.Stack.is_empty
-  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
-  (self : opt.util.Stack T) :
-  Result Bool
-  := do
-  ok (self.len = 0#usize)
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::push]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.Stack.push
-  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
-  (self : opt.util.Stack T) (x : T) :
-  Result (opt.util.Stack T)
-  := do
-  let i := alloc.vec.Vec.len self.items
-  let v ←
-    if self.len < i
-    then
-      do
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice T)
-          self.items self.len
-      ok (index_mut_back x)
-    else alloc.vec.Vec.push self.items x
-  let i1 ← self.len + 1#usize
-  ok { items := v, len := i1 }
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::new]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.Stack.new
-  {T : Type _} (coremarkerCopyInst : core.marker.Copy T) :
-  Result (opt.util.Stack T)
-  := do
-  ok { items := (alloc.vec.Vec.new T), len := 0#usize }
 
 /-- [beamc_core::opt::cfg::intersect]: loop body 1:
     Source: 'crates/beamc-core/src/opt/cfg.rs' -/
@@ -12503,43 +13254,6 @@ def opt.cfg.reverse_in_place_loop
 def opt.cfg.reverse_in_place (v : Slice Std.U32) : Result (Slice Std.U32) := do
   let m := Slice.len v
   opt.cfg.reverse_in_place_loop v m 0#usize
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::insert]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.BitSet.insert
-  (self : opt.util.BitSet) (i : Std.Usize) :
-  Result (Bool × opt.util.BitSet)
-  := do
-  let w ← i / 64#usize
-  let i1 := alloc.vec.Vec.len self.words
-  let v ←
-    if w >= i1
-    then
-      do
-      let i2 ← w + 1#usize
-      alloc.vec.Vec.resize core.clone.CloneU64 self.words i2 0#u64
-    else ok self.words
-  let i2 ← i % 64#usize
-  let mask ← 1#u64 <<< i2
-  let old ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64) v w
-  let (_, index_mut_back) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64) v w
-  let i3 ← lift (old ||| mask)
-  let i4 ← lift (old &&& mask)
-  let v1 := index_mut_back i3
-  ok (i4 = 0#u64, { words := v1 })
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::new]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.BitSet.new (n : Std.Usize) : Result opt.util.BitSet := do
-  let i ← core.num.Usize.div_ceil n 64#usize
-  let words ←
-    alloc.vec.Vec.resize core.clone.CloneU64 (alloc.vec.Vec.new Std.U64) i
-      0#u64
-  ok { words }
 
 /-- [beamc_core::opt::cfg::post_order]: loop body 0:
     Source: 'crates/beamc-core/src/opt/cfg.rs' -/
@@ -13730,96 +14444,6 @@ def opt.cfg.has_retreating_edge (f : ssa.SsaFunction) : Result Bool := do
     let state1 := index_mut_back 1#u8
     opt.cfg.has_retreating_edge_loop succs false state1 st1
   else ok false
-
-/-- [beamc_core::opt::cfg::reachable_set]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def opt.cfg.reachable_set_loop0_loop0.body
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (x : Std.Usize)
-  (seen : opt.util.BitSet) (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let v ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
-      Std.U32)) succs x
-  let i := alloc.vec.Vec.len v
-  if k < i
-  then
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
-    let i1 ← lift (UScalar.cast .Usize s)
-    let (b, seen1) ← opt.util.BitSet.insert seen i1
-    let st1 ←
-      if b
-      then opt.util.Stack.push core.marker.CopyU32 st s
-      else ok st
-    let k1 ← k + 1#usize
-    ok (cont (seen1, st1, k1))
-  else ok (done (seen, st))
-
-/-- [beamc_core::opt::cfg::reachable_set]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs'
-    Visibility: public -/
-@[rust_loop]
-def opt.cfg.reachable_set_loop0_loop0
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (seen : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (x : Std.Usize) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (seen1, st1, k1) => opt.cfg.reachable_set_loop0_loop0.body succs x
-      seen1 st1 k1)
-    (seen, st, k)
-
-/-- [beamc_core::opt::cfg::reachable_set]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def opt.cfg.reachable_set_loop0.body
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (seen : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32))
-    opt.util.BitSet)
-  := do
-  let b ← opt.util.Stack.is_empty core.marker.CopyU32 st
-  if b
-  then ok (done seen)
-  else
-    let (i, st1) ← opt.util.Stack.take core.marker.CopyU32 st
-    let x ← lift (UScalar.cast .Usize i)
-    let (seen1, st2) ←
-      opt.cfg.reachable_set_loop0_loop0 succs seen st1 x 0#usize
-    ok (cont (seen1, st2))
-
-/-- [beamc_core::opt::cfg::reachable_set]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs'
-    Visibility: public -/
-@[rust_loop]
-def opt.cfg.reachable_set_loop0
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (seen : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) :
-  Result opt.util.BitSet
-  := do
-  loop
-    (fun (seen1, st1) => opt.cfg.reachable_set_loop0.body succs seen1 st1)
-    (seen, st)
-
-/-- [beamc_core::opt::cfg::reachable_set]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs'
-    Visibility: public -/
-def opt.cfg.reachable_set (f : ssa.SsaFunction) : Result opt.util.BitSet := do
-  let succs ← opt.cfg.all_succs f
-  let n := alloc.vec.Vec.len succs
-  let seen ← opt.util.BitSet.new n
-  if n > 0#usize
-  then
-    let st ← opt.util.Stack.new core.marker.CopyU32
-    let (_, seen1) ← opt.util.BitSet.insert seen 0#usize
-    let st1 ← opt.util.Stack.push core.marker.CopyU32 st 0#u32
-    opt.cfg.reachable_set_loop0 succs seen1 st1
-  else ok seen
 
 /-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Cfg}::reachable]:
     Source: 'crates/beamc-core/src/opt/cfg.rs'
@@ -15527,24 +16151,6 @@ def opt.cfg.use_counts
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
       0#u32
   opt.cfg.use_counts_loop0 f.blocks c (alloc.vec.Vec.new ssa.ValId) 0#usize
-
-/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::contains]:
-    Source: 'crates/beamc-core/src/opt/util.rs'
-    Visibility: public -/
-def opt.util.BitSet.contains
-  (self : opt.util.BitSet) (i : Std.Usize) : Result Bool := do
-  let w ← i / 64#usize
-  let i1 := alloc.vec.Vec.len self.words
-  if w >= i1
-  then ok false
-  else
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
-        self.words w
-    let i3 ← i % 64#usize
-    let i4 ← i2 >>> i3
-    let i5 ← lift (i4 &&& 1#u64)
-    ok (i5 = 1#u64)
 
 /-- [beamc_core::opt::cfg::natural_loops]: loop body 1:
     Source: 'crates/beamc-core/src/opt/cfg.rs'
@@ -17374,163 +17980,6 @@ def opt.rewrite.add_unreachable_block
          term := ssa.SsaTerm.Unreachable
        } : ssa.SsaBlock)
   ok (i1, { f with blocks := v })
-
-/-- [beamc_core::opt::ir::term_remap_blocks]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def opt.ir.term_remap_blocks_loop.body
-  (map : Slice Std.U32) (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize)
-  :
-  Result (ControlFlow ((alloc.vec.Vec ssa.SwitchCase) × Std.Usize)
-    (alloc.vec.Vec ssa.SwitchCase))
-  := do
-  let i := alloc.vec.Vec.len cases
-  if k < i
-  then
-    let sc ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        ssa.SwitchCase) cases k
-    let i1 := sc.target
-    let i2 ← lift (UScalar.cast .Usize i1)
-    let i3 ← Slice.index_usize map i2
-    let (sc1, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        ssa.SwitchCase) cases k
-    let k1 ← k + 1#usize
-    let cases1 := index_mut_back { sc1 with target := i3 }
-    ok (cont (cases1, k1))
-  else ok (done cases)
-
-/-- [beamc_core::opt::ir::term_remap_blocks]: loop 0:
-    Source: 'crates/beamc-core/src/opt/ir.rs'
-    Visibility: public -/
-@[rust_loop]
-def opt.ir.term_remap_blocks_loop
-  (map : Slice Std.U32) (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize)
-  :
-  Result (alloc.vec.Vec ssa.SwitchCase)
-  := do
-  loop
-    (fun (cases1, k1) => opt.ir.term_remap_blocks_loop.body map cases1 k1)
-    (cases, k)
-
-/-- [beamc_core::opt::ir::term_remap_blocks]:
-    Source: 'crates/beamc-core/src/opt/ir.rs'
-    Visibility: public -/
-def opt.ir.term_remap_blocks
-  (t : ssa.SsaTerm) (map : Slice Std.U32) : Result ssa.SsaTerm := do
-  match t with
-  | ssa.SsaTerm.Return _ => ok t
-  | ssa.SsaTerm.Jump target v =>
-    let i ← lift (UScalar.cast .Usize target)
-    let i1 ← Slice.index_usize map i
-    ok (ssa.SsaTerm.Jump i1 v)
-  | ssa.SsaTerm.Branch vi then_bb v else_bb v1 =>
-    let i ← lift (UScalar.cast .Usize then_bb)
-    let i1 ← Slice.index_usize map i
-    let i2 ← lift (UScalar.cast .Usize else_bb)
-    let i3 ← Slice.index_usize map i2
-    ok (ssa.SsaTerm.Branch vi i1 v i3 v1)
-  | ssa.SsaTerm.TailCallDirect _ _ => ok t
-  | ssa.SsaTerm.Raise _ _ => ok t
-  | ssa.SsaTerm.Unreachable => ok ssa.SsaTerm.Unreachable
-  | ssa.SsaTerm.Switch vi sk cases default v =>
-    let cases1 ← opt.ir.term_remap_blocks_loop map cases 0#usize
-    let i ← lift (UScalar.cast .Usize default)
-    let i1 ← Slice.index_usize map i
-    ok (ssa.SsaTerm.Switch vi sk cases1 i1 v)
-  | ssa.SsaTerm.TailCallApply _ _ _ => ok t
-  | ssa.SsaTerm.TailCallFun _ _ => ok t
-  | ssa.SsaTerm.TailCallBif _ _ _ => ok t
-
-/-- [beamc_core::opt::ir::set_side_exit]:
-    Source: 'crates/beamc-core/src/opt/ir.rs'
-    Visibility: public -/
-def opt.ir.set_side_exit
-  (i : ssa.SsaInstr) (nb : ssa.BlockId) : Result ssa.SsaInstr := do
-  match i with
-  | ssa.SsaInstr.ConstSmall _ _ => ok i
-  | ssa.SsaInstr.ConstAtom _ _ => ok i
-  | ssa.SsaInstr.ConstNil _ => ok i
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok i
-  | ssa.SsaInstr.BoxI64 _ _ => ok i
-  | ssa.SsaInstr.UnboxI64 vi vi1 _ => ok (ssa.SsaInstr.UnboxI64 vi vi1 nb)
-  | ssa.SsaInstr.Add vi vi1 vi2 e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.Add vi vi1 vi2 (some nb))
-    else ok i
-  | ssa.SsaInstr.Sub vi vi1 vi2 e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.Sub vi vi1 vi2 (some nb))
-    else ok i
-  | ssa.SsaInstr.Mul vi vi1 vi2 e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.Mul vi vi1 vi2 (some nb))
-    else ok i
-  | ssa.SsaInstr.IntDiv vi vi1 vi2 _ => ok (ssa.SsaInstr.IntDiv vi vi1 vi2 nb)
-  | ssa.SsaInstr.IntRem vi vi1 vi2 _ => ok (ssa.SsaInstr.IntRem vi vi1 vi2 nb)
-  | ssa.SsaInstr.CmpEq _ _ _ => ok i
-  | ssa.SsaInstr.CmpLt _ _ _ => ok i
-  | ssa.SsaInstr.MakeTuple _ _ _ => ok i
-  | ssa.SsaInstr.TupleGet _ _ _ => ok i
-  | ssa.SsaInstr.MakeCons _ _ _ => ok i
-  | ssa.SsaInstr.ConsHead _ _ => ok i
-  | ssa.SsaInstr.ConsTail _ _ => ok i
-  | ssa.SsaInstr.CallDirect v fi v1 e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.CallDirect v fi v1 (some nb))
-    else ok i
-  | ssa.SsaInstr.CallBif vi i1 i2 v e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.CallBif vi i1 i2 v (some nb))
-    else ok i
-  | ssa.SsaInstr.CallApply vi vi1 vi2 v e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.CallApply vi vi1 vi2 v (some nb))
-    else ok i
-  | ssa.SsaInstr.Send _ _ _ _ => ok i
-  | ssa.SsaInstr.RecvPeek _ _ => ok i
-  | ssa.SsaInstr.RecvWait o e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.RecvWait o (some nb))
-    else ok i
-  | ssa.SsaInstr.RecvRemove => ok ssa.SsaInstr.RecvRemove
-  | ssa.SsaInstr.RedsCheck _ => ok i
-  | ssa.SsaInstr.HeapCheck _ => ok i
-  | ssa.SsaInstr.Line _ => ok i
-  | ssa.SsaInstr.ConstLiteral _ _ => ok i
-  | ssa.SsaInstr.MakeFun _ _ _ => ok i
-  | ssa.SsaInstr.CallFun vi vi1 v e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.CallFun vi vi1 v (some nb))
-    else ok i
-  | ssa.SsaInstr.Prim v po v1 e =>
-    let b := core.option.Option.is_some e
-    if b
-    then ok (ssa.SsaInstr.Prim v po v1 (some nb))
-    else ok i
-
-/-- [beamc_core::opt::ir::instr_remap_blocks]:
-    Source: 'crates/beamc-core/src/opt/ir.rs'
-    Visibility: public -/
-def opt.ir.instr_remap_blocks
-  (i : ssa.SsaInstr) (map : Slice Std.U32) : Result ssa.SsaInstr := do
-  let o ← opt.ir.instr_side_exit i
-  match o with
-  | none => ok i
-  | some b =>
-    let i1 ← lift (UScalar.cast .Usize b)
-    let i2 ← Slice.index_usize map i1
-    opt.ir.set_side_exit i i2
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 0:
     Source: 'crates/beamc-core/src/opt/rewrite.rs'
@@ -41281,169 +41730,6 @@ def opt.rewrite.dce (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
     opt.rewrite.dce_loop4 v edges live3 1#usize (alloc.vec.Vec.new Bool)
   ok { f with blocks := v1 }
 
-/-- [beamc_core::opt::rewrite::empty_block]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
-def opt.rewrite.empty_block : Result ssa.SsaBlock := do
-  ok
-    {
-      id := 0#u32,
-      params := (alloc.vec.Vec.new ssa.ValId),
-      instrs := (alloc.vec.Vec.new ssa.SsaInstr),
-      term := ssa.SsaTerm.Unreachable
-    }
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.remove_unreachable_loop0.body
-  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
-  (next : Std.U32) (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize)
-    ((alloc.vec.Vec Std.U32) × Std.U32))
-  := do
-  if b < n
-  then
-    let b1 ← opt.util.BitSet.contains live b
-    let (map1, next1) ←
-      if b1
-      then
-        do
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) map b
-        let next2 ← next + 1#u32
-        let map2 := index_mut_back next
-        ok (map2, next2)
-      else ok (map, next)
-    let b2 ← b + 1#usize
-    ok (cont (map1, next1, b2))
-  else ok (done (map, next))
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.remove_unreachable_loop0
-  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
-  (next : Std.U32) (b : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × Std.U32)
-  := do
-  loop
-    (fun (map1, next1, b1) => opt.rewrite.remove_unreachable_loop0.body live n
-      map1 next1 b1)
-    (map, next, b)
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.remove_unreachable_loop1_loop0.body
-  (map : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
-  (i : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × Std.Usize)
-    (alloc.vec.Vec ssa.SsaInstr))
-  := do
-  let i1 := alloc.vec.Vec.len v
-  if i < i1
-  then
-    let (si, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        ssa.SsaInstr) v i
-    let s := alloc.vec.Vec.deref map
-    let si1 ← opt.ir.instr_remap_blocks si s
-    let i2 ← i + 1#usize
-    let v1 := index_mut_back si1
-    ok (cont (v1, i2))
-  else ok (done v)
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.remove_unreachable_loop1_loop0
-  (map : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
-  (i : Std.Usize) :
-  Result (alloc.vec.Vec ssa.SsaInstr)
-  := do
-  loop
-    (fun (v1, i1) => opt.rewrite.remove_unreachable_loop1_loop0.body map v1 i1)
-    (v, i)
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.remove_unreachable_loop1.body
-  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) (old : alloc.vec.Vec ssa.SsaBlock)
-  (nb : alloc.vec.Vec ssa.SsaBlock) :
-  Result (ControlFlow (Std.Usize × (alloc.vec.Vec ssa.SsaBlock) ×
-    (alloc.vec.Vec ssa.SsaBlock)) (alloc.vec.Vec ssa.SsaBlock))
-  := do
-  if b < n
-  then
-    let b1 ← opt.util.BitSet.contains live b
-    if b1
-    then
-      let (sb, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          ssa.SsaBlock) old b
-      let sb1 ← opt.rewrite.empty_block
-      let (blk, sb2) := core.mem.replace sb sb1
-      let i ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) map
-          b
-      let old1 := index_mut_back sb2
-      let v ←
-        opt.rewrite.remove_unreachable_loop1_loop0 map blk.instrs 0#usize
-      let s := alloc.vec.Vec.deref map
-      let st ← opt.ir.term_remap_blocks blk.term s
-      let nb1 ←
-        alloc.vec.Vec.push nb { blk with id := i, instrs := v, term := st }
-      let b2 ← b + 1#usize
-      ok (cont (b2, old1, nb1))
-    else let b2 ← b + 1#usize
-         ok (cont (b2, old, nb))
-  else ok (done nb)
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.remove_unreachable_loop1
-  (live : opt.util.BitSet) (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) (old : alloc.vec.Vec ssa.SsaBlock)
-  (nb : alloc.vec.Vec ssa.SsaBlock) :
-  Result (alloc.vec.Vec ssa.SsaBlock)
-  := do
-  loop
-    (fun (b1, old1, nb1) => opt.rewrite.remove_unreachable_loop1.body live n
-      map b1 old1 nb1)
-    (b, old, nb)
-
-/-- [beamc_core::opt::rewrite::remove_unreachable]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs'
-    Visibility: public -/
-def opt.rewrite.remove_unreachable
-  (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
-  let live ← opt.cfg.reachable_set f
-  let n := alloc.vec.Vec.len f.blocks
-  let map ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      0#u32
-  let (map1, next) ←
-    opt.rewrite.remove_unreachable_loop0 live n map 0#u32 0#usize
-  let i ← lift (UScalar.cast .Usize next)
-  if i = n
-  then ok f
-  else
-    let (old, _) := core.mem.replace f.blocks (alloc.vec.Vec.new ssa.SsaBlock)
-    let i1 ← lift (UScalar.cast .Usize next)
-    let nb := alloc.vec.Vec.with_capacity ssa.SsaBlock i1
-    let nb1 ← opt.rewrite.remove_unreachable_loop1 live n map1 0#usize old nb
-    ok { f with blocks := nb1 }
-
 /-- [beamc_core::opt::rewrite::pred_counts]: loop body 1:
     Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
@@ -46674,6 +46960,14210 @@ def opt.spec.unroll_counted
   let i1 ← lift (UScalar.cast .U32 i)
   ok (i1, f1)
 
+/-- [beamc_core::opt_verify::PASS_REMAT]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.PASS_REMAT : Std.U8 := 2#u8
+
+/-- [beamc_core::opt::rewrite::is_remat_const]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+def opt.rewrite.is_remat_const (i : ssa.SsaInstr) : Result Bool := do
+  match i with
+  | ssa.SsaInstr.ConstSmall _ _ => ok true
+  | ssa.SsaInstr.ConstAtom _ _ => ok true
+  | ssa.SsaInstr.ConstNil _ => ok true
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ _ _ _ => ok false
+
+/-- [beamc_core::opt::rewrite::has_remat_const]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop_body]
+def opt.rewrite.has_remat_const_loop0_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize) (found : Bool)
+  (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i := alloc.vec.Vec.len sb.instrs
+  if k < i
+  then
+    if found
+    then ok (done found)
+    else
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) sb.instrs k
+      let b1 ← opt.rewrite.is_remat_const si
+      let found1 ← if b1
+                     then ok true
+                     else ok found
+      let k1 ← k + 1#usize
+      ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::opt::rewrite::has_remat_const]: loop 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop]
+def opt.rewrite.has_remat_const_loop0_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (found : Bool) (b : Std.Usize)
+  (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, k1) => opt.rewrite.has_remat_const_loop0_loop0.body v b
+      found1 k1)
+    (found, k)
+
+/-- [beamc_core::opt::rewrite::has_remat_const]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop_body]
+def opt.rewrite.has_remat_const_loop0.body
+  (f : ssa.SsaFunction) (found : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    if found
+    then ok (done found)
+    else
+      let found1 ←
+        opt.rewrite.has_remat_const_loop0_loop0 f.blocks found b 0#usize
+      let b1 ← b + 1#usize
+      ok (cont (found1, b1))
+  else ok (done found)
+
+/-- [beamc_core::opt::rewrite::has_remat_const]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop]
+def opt.rewrite.has_remat_const_loop0
+  (f : ssa.SsaFunction) (found : Bool) (b : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, b1) => opt.rewrite.has_remat_const_loop0.body f found1 b1)
+    (found, b)
+
+/-- [beamc_core::opt::rewrite::has_remat_const]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[reducible]
+def opt.rewrite.has_remat_const (f : ssa.SsaFunction) : Result Bool := do
+  opt.rewrite.has_remat_const_loop0 f false 0#usize
+
+/-- [beamc_core::ssa_sym::sym::NONE]
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.sym.NONE : Std.U32 := core.num.U32.MAX
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::clear]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+def ssa_sym.sym.Arena.clear
+  (self : ssa_sym.sym.Arena) : Result ssa_sym.sym.Arena := do
+  let n := alloc.vec.Vec.len self.table
+  let v ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa_sym.sym.NONE
+  ok
+    {
+      nodes := (alloc.vec.Vec.new ssa_sym.sym.Node),
+      table := v,
+      fresh := 0#u32,
+      overflow := false
+    }
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::new]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+def ssa_sym.sym.Arena.new : Result ssa_sym.sym.Arena := do
+  let table ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+      1024#usize ssa_sym.sym.NONE
+  ok
+    {
+      nodes := (alloc.vec.Vec.new ssa_sym.sym.Node),
+      table,
+      fresh := 0#u32,
+      overflow := false
+    }
+
+/-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::seg_of]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.SegGraph.seg_of
+  (self : ssa.verify.SegGraph) (b : Std.Usize) (i : Std.Usize) :
+  Result Std.U32
+  := do
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      self.ibase b
+  let i2 ← lift (UScalar.cast .Usize i1)
+  let i3 ← i2 + i
+  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+    self.seg i3
+
+/-- [beamc_core::ssa::verify::instr_edge]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.instr_edge
+  (ins : ssa.SsaInstr) : Result (Option ssa.BlockId) := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok none
+  | ssa.SsaInstr.ConstAtom _ _ => ok none
+  | ssa.SsaInstr.ConstNil _ => ok none
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok none
+  | ssa.SsaInstr.BoxI64 _ _ => ok none
+  | ssa.SsaInstr.UnboxI64 _ _ fail1 => ok (some fail1)
+  | ssa.SsaInstr.Add _ _ _ overflow => ok overflow
+  | ssa.SsaInstr.Sub _ _ _ overflow => ok overflow
+  | ssa.SsaInstr.Mul _ _ _ overflow => ok overflow
+  | ssa.SsaInstr.IntDiv _ _ _ fail1 => ok (some fail1)
+  | ssa.SsaInstr.IntRem _ _ _ fail1 => ok (some fail1)
+  | ssa.SsaInstr.CmpEq _ _ _ => ok none
+  | ssa.SsaInstr.CmpLt _ _ _ => ok none
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+  | ssa.SsaInstr.TupleGet _ _ _ => ok none
+  | ssa.SsaInstr.MakeCons _ _ _ => ok none
+  | ssa.SsaInstr.ConsHead _ _ => ok none
+  | ssa.SsaInstr.ConsTail _ _ => ok none
+  | ssa.SsaInstr.CallDirect _ _ _ exc => ok exc
+  | ssa.SsaInstr.CallBif _ _ _ _ exc => ok exc
+  | ssa.SsaInstr.CallApply _ _ _ _ exc => ok exc
+  | ssa.SsaInstr.Send _ _ _ _ => ok none
+  | ssa.SsaInstr.RecvPeek _ _ => ok none
+  | ssa.SsaInstr.RecvWait _ timeout_bb => ok timeout_bb
+  | ssa.SsaInstr.RecvRemove => ok none
+  | ssa.SsaInstr.RedsCheck _ => ok none
+  | ssa.SsaInstr.HeapCheck _ => ok none
+  | ssa.SsaInstr.Line _ => ok none
+  | ssa.SsaInstr.ConstLiteral _ _ => ok none
+  | ssa.SsaInstr.MakeFun _ _ _ => ok none
+  | ssa.SsaInstr.CallFun _ _ _ exc => ok exc
+  | ssa.SsaInstr.Prim _ _ _ fail1 => ok fail1
+
+/-- [beamc_core::ssa::verify::term_node]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.term_node
+  (g : ssa.verify.SegGraph) (blk : ssa.SsaBlock) (b : Std.Usize) :
+  Result Std.U32
+  := do
+  let n := alloc.vec.Vec.len blk.instrs
+  if n = 0#usize
+  then
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+      g.base b
+  else
+    let i ← n - 1#usize
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        blk.instrs i
+    let o ← ssa.verify.instr_edge si
+    match o with
+    | none =>
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          g.base b
+      let i2 ← ssa.verify.SegGraph.seg_of g b i
+      i1 + i2
+    | some _ =>
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          g.base b
+      let i2 ← ssa.verify.SegGraph.seg_of g b i
+      let i3 ← i1 + i2
+      i3 + 1#u32
+
+/-- [beamc_core::ssa::verify::VERIFY_NOT_DOMINATED]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.verify.VERIFY_NOT_DOMINATED : Std.U8 := 8#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_USE_BEFORE_DEF]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.verify.VERIFY_USE_BEFORE_DEF : Std.U8 := 7#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_UNDEFINED]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_UNDEFINED : Std.U8 := 6#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_OK]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_OK : Std.U8 := 0#u8
+
+/-- [beamc_core::ssa::verify::NONE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[global_simps, irreducible] def ssa.verify.NONE : Std.U32 := core.num.U32.MAX
+
+/-- [beamc_core::ssa::verify::check_use]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_use
+  (d : ssa.verify.DomInfo) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
+  Result Std.U8
+  := do
+  let vi ← lift (UScalar.cast .Usize v)
+  let i := alloc.vec.Vec.len d.def_node
+  if vi >= i
+  then ok ssa.verify.VERIFY_UNDEFINED
+  else
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        d.def_node vi
+    if i1 = ssa.verify.NONE
+    then ok ssa.verify.VERIFY_UNDEFINED
+    else
+      if i1 = node
+      then
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.I64)
+            d.def_pos vi
+        if i2 >= pos
+        then ok ssa.verify.VERIFY_USE_BEFORE_DEF
+        else ok ssa.verify.VERIFY_OK
+      else
+        let i2 ← lift (UScalar.cast .Usize i1)
+        let dp ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            d.pre i2
+        let i3 ← lift (UScalar.cast .Usize i1)
+        let dq ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            d.post i3
+        let i4 ← lift (UScalar.cast .Usize node)
+        let up ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            d.pre i4
+        let i5 ← lift (UScalar.cast .Usize node)
+        let uq ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            d.post i5
+        if dp = ssa.verify.NONE
+        then ok ssa.verify.VERIFY_NOT_DOMINATED
+        else
+          if up = ssa.verify.NONE
+          then ok ssa.verify.VERIFY_NOT_DOMINATED
+          else
+            if dp >= up
+            then ok ssa.verify.VERIFY_NOT_DOMINATED
+            else
+              if uq >= dq
+              then ok ssa.verify.VERIFY_NOT_DOMINATED
+              else ok ssa.verify.VERIFY_OK
+
+/-- [beamc_core::ssa::verify::check_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_uses_loop.body
+  (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
+  (pos : Std.I64) (e : Std.U8) (u : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := Slice.len uses
+  if u < i
+  then
+    let e1 ←
+      if e = ssa.verify.VERIFY_OK
+      then
+        do
+        let vi ← Slice.index_usize uses u
+        ssa.verify.check_use d vi node pos
+      else ok e
+    let u1 ← u + 1#usize
+    ok (cont (e1, u1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_uses]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_uses_loop
+  (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
+  (pos : Std.I64) (e : Std.U8) (u : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, u1) => ssa.verify.check_uses_loop.body d uses node pos e1 u1)
+    (e, u)
+
+/-- [beamc_core::ssa::verify::check_uses]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[reducible]
+def ssa.verify.check_uses
+  (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
+  (pos : Std.I64) :
+  Result Std.U8
+  := do
+  ssa.verify.check_uses_loop d uses node pos ssa.verify.VERIFY_OK 0#usize
+
+/-- [beamc_core::ssa::verify::VERIFY_EXC_EDGE_PARAMS]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.verify.VERIFY_EXC_EDGE_PARAMS : Std.U8 := 9#u8
+
+/-- [beamc_core::ssa::verify::instr_uses]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.instr_uses
+  (ins : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
+  Result (alloc.vec.Vec ssa.ValId)
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok out
+  | ssa.SsaInstr.ConstAtom _ _ => ok out
+  | ssa.SsaInstr.ConstNil _ => ok out
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok out
+  | ssa.SsaInstr.BoxI64 _ src => alloc.vec.Vec.push out src
+  | ssa.SsaInstr.UnboxI64 _ src _ => alloc.vec.Vec.push out src
+  | ssa.SsaInstr.Add _ lhs rhs _ =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.Sub _ lhs rhs _ =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.Mul _ lhs rhs _ =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.IntDiv _ lhs rhs _ =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.IntRem _ lhs rhs _ =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.CmpEq _ lhs rhs =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.CmpLt _ lhs rhs =>
+    let out1 ← alloc.vec.Vec.push out lhs
+    alloc.vec.Vec.push out1 rhs
+  | ssa.SsaInstr.MakeTuple _ elems _ =>
+    let s := alloc.vec.Vec.deref elems
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaInstr.TupleGet _ tuple _ => alloc.vec.Vec.push out tuple
+  | ssa.SsaInstr.MakeCons _ head tail =>
+    let out1 ← alloc.vec.Vec.push out head
+    alloc.vec.Vec.push out1 tail
+  | ssa.SsaInstr.ConsHead _ list => alloc.vec.Vec.push out list
+  | ssa.SsaInstr.ConsTail _ list => alloc.vec.Vec.push out list
+  | ssa.SsaInstr.CallDirect _ _ args _ =>
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaInstr.CallBif _ _ _ args _ =>
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaInstr.CallApply _ mod_val fun_val args _ =>
+    let out1 ← alloc.vec.Vec.push out mod_val
+    let out2 ← alloc.vec.Vec.push out1 fun_val
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s
+  | ssa.SsaInstr.Send _ pid msg _ =>
+    let out1 ← alloc.vec.Vec.push out pid
+    alloc.vec.Vec.push out1 msg
+  | ssa.SsaInstr.RecvPeek _ _ => ok out
+  | ssa.SsaInstr.RecvWait timeout _ =>
+    match timeout with
+    | none => ok out
+    | some t => alloc.vec.Vec.push out t
+  | ssa.SsaInstr.RecvRemove => ok out
+  | ssa.SsaInstr.RedsCheck _ => ok out
+  | ssa.SsaInstr.HeapCheck _ => ok out
+  | ssa.SsaInstr.Line _ => ok out
+  | ssa.SsaInstr.ConstLiteral _ _ => ok out
+  | ssa.SsaInstr.MakeFun _ _ free =>
+    let s := alloc.vec.Vec.deref free
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaInstr.CallFun _ fun_val args _ =>
+    let out1 ← alloc.vec.Vec.push out fun_val
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out1 s
+  | ssa.SsaInstr.Prim _ _ args _ =>
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+
+/-- [beamc_core::ssa::verify::check_instr_uses]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_instr_uses
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
+  (b : Std.Usize) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let ins ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+      sb.instrs i
+  let uses ← ssa.verify.instr_uses ins (alloc.vec.Vec.new ssa.ValId)
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+      g.base b
+  let i2 ← ssa.verify.SegGraph.seg_of g b i
+  let node ← i1 + i2
+  let s := alloc.vec.Vec.deref uses
+  let i3 ← lift (UScalar.hcast .I64 i)
+  let e ← ssa.verify.check_uses d s node i3
+  if e != ssa.verify.VERIFY_OK
+  then ok e
+  else
+    let o ← ssa.verify.instr_edge ins
+    match o with
+    | none => ok ssa.verify.VERIFY_OK
+    | some t =>
+      let i4 ← lift (UScalar.cast .Usize t)
+      let i5 := alloc.vec.Vec.len f.blocks
+      if i4 >= i5
+      then ok ssa.verify.VERIFY_EXC_EDGE_PARAMS
+      else
+        let i6 ← lift (UScalar.cast .Usize t)
+        let sb1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaBlock) f.blocks i6
+        let b1 ← alloc.vec.Vec.is_empty sb1.params
+        if b1
+        then ok ssa.verify.VERIFY_OK
+        else ok ssa.verify.VERIFY_EXC_EDGE_PARAMS
+
+/-- [beamc_core::ssa::verify::VERIFY_EDGE_TYPE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_TYPE : Std.U8 := 12#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_EDGE_ARITY]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_ARITY : Std.U8 := 11#u8
+
+/-- [beamc_core::ssa::verify::same_type]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.same_type
+  (a : ssa.ValType) (b : ssa.ValType) : Result Bool := do
+  match a with
+  | ssa.ValType.Term =>
+    match b with
+    | ssa.ValType.Term => ok true
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.I64 =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok true
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.F64 =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok true
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.Bool =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok true
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.RawHeapPtr =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok true
+
+/-- [beamc_core::ssa::verify::check_args_types]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_args_types_loop.body
+  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := Slice.len args
+  if k < i
+  then
+    let vi ← Slice.index_usize args k
+    let a ← lift (UScalar.cast .Usize vi)
+    let vi1 ← Slice.index_usize params k
+    let p ← lift (UScalar.cast .Usize vi1)
+    let i1 := Slice.len val_types
+    let e1 ←
+      if a >= i1
+      then ok ssa.verify.VERIFY_EDGE_TYPE
+      else
+        let i2 := Slice.len val_types
+        if p >= i2
+        then ok ssa.verify.VERIFY_EDGE_TYPE
+        else
+          do
+          let vt ← Slice.index_usize val_types a
+          let vt1 ← Slice.index_usize val_types p
+          let b ← ssa.verify.same_type vt vt1
+          if b
+          then ok e
+          else ok ssa.verify.VERIFY_EDGE_TYPE
+    let k1 ← k + 1#usize
+    ok (cont (e1, k1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_args_types]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_args_types_loop
+  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, k1) => ssa.verify.check_args_types_loop.body val_types params
+      args e1 k1)
+    (e, k)
+
+/-- [beamc_core::ssa::verify::check_args_types]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_args_types
+  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
+  (args : Slice ssa.ValId) :
+  Result Std.U8
+  := do
+  let i := Slice.len params
+  let i1 := Slice.len args
+  if i != i1
+  then ok ssa.verify.VERIFY_EDGE_ARITY
+  else
+    ssa.verify.check_args_types_loop val_types params args ssa.verify.VERIFY_OK
+      0#usize
+
+/-- [beamc_core::ssa::verify::VERIFY_EDGE_TARGET]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.verify.VERIFY_EDGE_TARGET : Std.U8 := 10#u8
+
+/-- [beamc_core::ssa::verify::check_edge_args]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_edge_args
+  (f : ssa.SsaFunction) (target : ssa.BlockId) (args : Slice ssa.ValId) :
+  Result Std.U8
+  := do
+  let i ← lift (UScalar.cast .Usize target)
+  let i1 := alloc.vec.Vec.len f.blocks
+  if i >= i1
+  then ok ssa.verify.VERIFY_EDGE_TARGET
+  else
+    let s := alloc.vec.Vec.deref f.val_types
+    let i2 ← lift (UScalar.cast .Usize target)
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks i2
+    let s1 := alloc.vec.Vec.deref sb.params
+    ssa.verify.check_args_types s s1 args
+
+/-- [beamc_core::ssa::verify::check_switch_edges]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_switch_edges_loop.body
+  (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
+  (k : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := Slice.len cases
+  if k < i
+  then
+    let e1 ←
+      if e = ssa.verify.VERIFY_OK
+      then
+        do
+        let sc ← Slice.index_usize cases k
+        let s := alloc.vec.Vec.deref sc.args
+        ssa.verify.check_edge_args f sc.target s
+      else ok e
+    let k1 ← k + 1#usize
+    ok (cont (e1, k1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_switch_edges]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_switch_edges_loop
+  (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
+  (k : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, k1) => ssa.verify.check_switch_edges_loop.body f cases e1 k1)
+    (e, k)
+
+/-- [beamc_core::ssa::verify::check_switch_edges]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[reducible]
+def ssa.verify.check_switch_edges
+  (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) : Result Std.U8 := do
+  ssa.verify.check_switch_edges_loop f cases ssa.verify.VERIFY_OK 0#usize
+
+/-- [beamc_core::ssa::verify::VERIFY_BRANCH_COND]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.verify.VERIFY_BRANCH_COND : Std.U8 := 13#u8
+
+/-- [beamc_core::ssa::verify::check_term_edges]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_term_edges
+  (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Result Std.U8 := do
+  match t with
+  | ssa.SsaTerm.Return _ => ok ssa.verify.VERIFY_OK
+  | ssa.SsaTerm.Jump target args =>
+    let s := alloc.vec.Vec.deref args
+    ssa.verify.check_edge_args f target s
+  | ssa.SsaTerm.Branch cond then_bb then_args else_bb else_args =>
+    let i ← lift (UScalar.cast .Usize cond)
+    let i1 := alloc.vec.Vec.len f.val_types
+    if i >= i1
+    then ok ssa.verify.VERIFY_BRANCH_COND
+    else
+      let i2 ← lift (UScalar.cast .Usize cond)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i2
+      let b ← ssa.verify.same_type vt ssa.ValType.Bool
+      if b
+      then
+        let s := alloc.vec.Vec.deref then_args
+        let e ← ssa.verify.check_edge_args f then_bb s
+        if e != ssa.verify.VERIFY_OK
+        then ok e
+        else
+          let s1 := alloc.vec.Vec.deref else_args
+          ssa.verify.check_edge_args f else_bb s1
+      else ok ssa.verify.VERIFY_BRANCH_COND
+  | ssa.SsaTerm.TailCallDirect _ _ => ok ssa.verify.VERIFY_OK
+  | ssa.SsaTerm.Raise _ _ => ok ssa.verify.VERIFY_OK
+  | ssa.SsaTerm.Unreachable => ok ssa.verify.VERIFY_OK
+  | ssa.SsaTerm.Switch _ _ cases default default_args =>
+    let s := alloc.vec.Vec.deref cases
+    let e ← ssa.verify.check_switch_edges f s
+    if e != ssa.verify.VERIFY_OK
+    then ok e
+    else
+      let s1 := alloc.vec.Vec.deref default_args
+      ssa.verify.check_edge_args f default s1
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok ssa.verify.VERIFY_OK
+  | ssa.SsaTerm.TailCallFun _ _ => ok ssa.verify.VERIFY_OK
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok ssa.verify.VERIFY_OK
+
+/-- [beamc_core::ssa::verify::term_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def ssa.verify.term_uses_loop.body
+  (cases : alloc.vec.Vec ssa.SwitchCase) (out : alloc.vec.Vec ssa.ValId)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Std.Usize) (alloc.vec.Vec
+    ssa.ValId))
+  := do
+  let i := alloc.vec.Vec.len cases
+  if k < i
+  then
+    let sc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let s := alloc.vec.Vec.deref sc.args
+    let out1 ←
+      alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done out)
+
+/-- [beamc_core::ssa::verify::term_uses]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def ssa.verify.term_uses_loop
+  (cases : alloc.vec.Vec ssa.SwitchCase) (out : alloc.vec.Vec ssa.ValId)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec ssa.ValId)
+  := do
+  loop
+    (fun (out1, k1) => ssa.verify.term_uses_loop.body cases out1 k1)
+    (out, k)
+
+/-- [beamc_core::ssa::verify::term_uses]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.term_uses
+  (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.ValId) :
+  Result (alloc.vec.Vec ssa.ValId)
+  := do
+  match t with
+  | ssa.SsaTerm.Return v =>
+    let s := alloc.vec.Vec.deref v
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaTerm.Jump _ args =>
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaTerm.Branch cond _ then_args _ else_args =>
+    let out1 ← alloc.vec.Vec.push out cond
+    let s := alloc.vec.Vec.deref then_args
+    let out2 ←
+      alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out1 s
+    let s1 := alloc.vec.Vec.deref else_args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s1
+  | ssa.SsaTerm.TailCallDirect _ args =>
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaTerm.Raise _ reason => alloc.vec.Vec.push out reason
+  | ssa.SsaTerm.Unreachable => ok out
+  | ssa.SsaTerm.Switch val _ cases _ default_args =>
+    let out1 ← alloc.vec.Vec.push out val
+    let out2 ← ssa.verify.term_uses_loop cases out1 0#usize
+    let s := alloc.vec.Vec.deref default_args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s
+  | ssa.SsaTerm.TailCallApply mod_val fun_val args =>
+    let out1 ← alloc.vec.Vec.push out mod_val
+    let out2 ← alloc.vec.Vec.push out1 fun_val
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s
+  | ssa.SsaTerm.TailCallFun fun_val args =>
+    let out1 ← alloc.vec.Vec.push out fun_val
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out1 s
+  | ssa.SsaTerm.TailCallBif _ _ args =>
+    let s := alloc.vec.Vec.deref args
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+
+/-- [beamc_core::ssa::verify::check_block_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_block_uses_loop.body
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
+  (b : Std.Usize) (e : Std.U8) (i : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) (ssa.FuncId × Std.U32 × Std.U32
+    × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
+    ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType)
+    × Std.U8))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if i < i1
+  then
+    let e1 ←
+      if e = ssa.verify.VERIFY_OK
+      then ssa.verify.check_instr_uses f g d b i
+      else ok e
+    let i2 ← i + 1#usize
+    ok (cont (e1, i2))
+  else
+    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
+      f.ret_types, f.blocks, f.val_types, e))
+
+/-- [beamc_core::ssa::verify::check_block_uses]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_block_uses_loop
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
+  (b : Std.Usize) (e : Std.U8) (i : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.U8)
+  := do
+  loop
+    (fun (e1, i1) => ssa.verify.check_block_uses_loop.body f g d b e1 i1)
+    (e, i)
+
+/-- [beamc_core::ssa::verify::check_block_uses]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_block_uses
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
+  (b : Std.Usize) :
+  Result Std.U8
+  := do
+  let (fi, i, i1, i2, cc, v, v1, v2, v3, e) ←
+    ssa.verify.check_block_uses_loop f g d b ssa.verify.VERIFY_OK 0#usize
+  if e != ssa.verify.VERIFY_OK
+  then ok e
+  else
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v2 b
+    let uses ← ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId)
+    let s := alloc.vec.Vec.deref uses
+    let i3 ← ssa.verify.term_node g blk b
+    let i4 := alloc.vec.Vec.len blk.instrs
+    let i5 ← lift (UScalar.hcast .I64 i4)
+    let e1 ← ssa.verify.check_uses d s i3 i5
+    if e1 != ssa.verify.VERIFY_OK
+    then ok e1
+    else
+      ssa.verify.check_term_edges
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } blk.term
+
+/-- [beamc_core::ssa::verify::check_all_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_all_uses_loop.body
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
+  (e : Std.U8) (b : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let e1 ←
+      if e = ssa.verify.VERIFY_OK
+      then ssa.verify.check_block_uses f g d b
+      else ok e
+    let b1 ← b + 1#usize
+    ok (cont (e1, b1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_all_uses]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_all_uses_loop
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
+  (e : Std.U8) (b : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, b1) => ssa.verify.check_all_uses_loop.body f g d e1 b1)
+    (e, b)
+
+/-- [beamc_core::ssa::verify::check_all_uses]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[reducible]
+def ssa.verify.check_all_uses
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo) :
+  Result Std.U8
+  := do
+  ssa.verify.check_all_uses_loop f g d ssa.verify.VERIFY_OK 0#usize
+
+/-- [beamc_core::ssa::verify::VERIFY_ENTRY_TYPE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_TYPE : Std.U8 := 4#u8
+
+/-- [beamc_core::ssa::verify::check_entry_types]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_entry_types_loop.body
+  (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
+  (params : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := Slice.len params
+  if k < i
+  then
+    let vi ← Slice.index_usize params k
+    let v ← lift (UScalar.cast .Usize vi)
+    let i1 := Slice.len val_types
+    let e1 ←
+      if v >= i1
+      then ok ssa.verify.VERIFY_ENTRY_TYPE
+      else
+        do
+        let vt ← Slice.index_usize val_types v
+        let vt1 ← Slice.index_usize param_types k
+        let b ← ssa.verify.same_type vt vt1
+        if b
+        then ok e
+        else ok ssa.verify.VERIFY_ENTRY_TYPE
+    let k1 ← k + 1#usize
+    ok (cont (e1, k1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_entry_types]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_entry_types_loop
+  (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
+  (params : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, k1) => ssa.verify.check_entry_types_loop.body val_types
+      param_types params e1 k1)
+    (e, k)
+
+/-- [beamc_core::ssa::verify::check_entry_types]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[reducible]
+def ssa.verify.check_entry_types
+  (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
+  (params : Slice ssa.ValId) :
+  Result Std.U8
+  := do
+  ssa.verify.check_entry_types_loop val_types param_types params
+    ssa.verify.VERIFY_OK 0#usize
+
+/-- [beamc_core::ssa::verify::VERIFY_ENTRY_ARITY]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_ARITY : Std.U8 := 3#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_BLOCK_ID]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_BLOCK_ID : Std.U8 := 2#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_NO_BLOCKS]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_NO_BLOCKS : Std.U8 := 1#u8
+
+/-- [beamc_core::ssa::verify::check_header]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_header_loop.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i1 := sb.id
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let e1 ← if i2 != b
+               then ok ssa.verify.VERIFY_BLOCK_ID
+               else ok e
+    let b1 ← b + 1#usize
+    ok (cont (e1, b1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_header]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_header_loop
+  (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, b1) => ssa.verify.check_header_loop.body v e1 b1)
+    (e, b)
+
+/-- [beamc_core::ssa::verify::check_header]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_header (f : ssa.SsaFunction) : Result Std.U8 := do
+  let b ← alloc.vec.Vec.is_empty f.blocks
+  if b
+  then ok ssa.verify.VERIFY_NO_BLOCKS
+  else
+    let e ←
+      ssa.verify.check_header_loop f.blocks ssa.verify.VERIFY_OK 0#usize
+    if e != ssa.verify.VERIFY_OK
+    then ok e
+    else
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks 0#usize
+      let i := alloc.vec.Vec.len sb.params
+      let i1 ← lift (UScalar.cast .Usize f.arity)
+      if i != i1
+      then ok ssa.verify.VERIFY_ENTRY_ARITY
+      else
+        let i2 := alloc.vec.Vec.len f.param_types
+        let i3 ← lift (UScalar.cast .Usize f.arity)
+        if i2 != i3
+        then ok ssa.verify.VERIFY_ENTRY_ARITY
+        else
+          let s := alloc.vec.Vec.deref f.val_types
+          let s1 := alloc.vec.Vec.deref f.param_types
+          let s2 := alloc.vec.Vec.deref sb.params
+          ssa.verify.check_entry_types s s1 s2
+
+/-- [beamc_core::ssa::verify::set_def]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.set_def
+  (d : ssa.verify.Defs) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
+  Result (Bool × ssa.verify.Defs)
+  := do
+  let vi ← lift (UScalar.cast .Usize v)
+  let i := alloc.vec.Vec.len d.node
+  if vi >= i
+  then ok (false, d)
+  else
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        d.node vi
+    if i1 != ssa.verify.NONE
+    then ok (false, d)
+    else
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          d.node vi
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.I64)
+          d.pos vi
+      let v1 := index_mut_back node
+      let v2 := index_mut_back1 pos
+      ok (true, { node := v1, pos := v2 })
+
+/-- [beamc_core::ssa::verify::set_defs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.set_defs_loop.body
+  (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64) (d : ssa.verify.Defs)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (ssa.verify.Defs × Bool × Std.Usize) (Bool ×
+    ssa.verify.Defs))
+  := do
+  let i := Slice.len vs
+  if k < i
+  then
+    let (d1, ok2) ←
+      if ok1
+      then
+        do
+        let vi ← Slice.index_usize vs k
+        let (ok3, d2) ← ssa.verify.set_def d vi node pos
+        ok (d2, ok3)
+      else ok (d, ok1)
+    let k1 ← k + 1#usize
+    ok (cont (d1, ok2, k1))
+  else ok (done (ok1, d))
+
+/-- [beamc_core::ssa::verify::set_defs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.set_defs_loop
+  (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (Bool × ssa.verify.Defs)
+  := do
+  loop
+    (fun (d1, ok2, k1) => ssa.verify.set_defs_loop.body vs node pos d1 ok2 k1)
+    (d, ok1, k)
+
+/-- [beamc_core::ssa::verify::set_defs]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[reducible]
+def ssa.verify.set_defs
+  (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
+  :
+  Result (Bool × ssa.verify.Defs)
+  := do
+  ssa.verify.set_defs_loop d vs node pos true 0#usize
+
+/-- [beamc_core::ssa::verify::instr_defs]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.instr_defs
+  (ins : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
+  Result (alloc.vec.Vec ssa.ValId)
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.ConstAtom dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.ConstNil dst => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.ConstFloatBits dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.BoxI64 dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.UnboxI64 dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.Add dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.Sub dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.Mul dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.IntDiv dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.IntRem dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.CmpEq dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.CmpLt dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.MakeTuple dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.TupleGet dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.MakeCons dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.ConsHead dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.ConsTail dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.CallDirect dsts _ _ _ =>
+    let s := alloc.vec.Vec.deref dsts
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+  | ssa.SsaInstr.CallBif dst _ _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.CallApply dst _ _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.Send dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.RecvPeek dst has_msg =>
+    let out1 ← alloc.vec.Vec.push out dst
+    alloc.vec.Vec.push out1 has_msg
+  | ssa.SsaInstr.RecvWait _ _ => ok out
+  | ssa.SsaInstr.RecvRemove => ok out
+  | ssa.SsaInstr.RedsCheck _ => ok out
+  | ssa.SsaInstr.HeapCheck _ => ok out
+  | ssa.SsaInstr.Line _ => ok out
+  | ssa.SsaInstr.ConstLiteral dst _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.MakeFun dst _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.CallFun dst _ _ _ => alloc.vec.Vec.push out dst
+  | ssa.SsaInstr.Prim dsts _ _ _ =>
+    let s := alloc.vec.Vec.deref dsts
+    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
+
+/-- [beamc_core::ssa::verify::def_instr]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.def_instr
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
+  (b : Std.Usize) (i : Std.Usize) :
+  Result (Bool × ssa.verify.Defs)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let si ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+      sb.instrs i
+  let defs ← ssa.verify.instr_defs si (alloc.vec.Vec.new ssa.ValId)
+  let seg ← ssa.verify.SegGraph.seg_of g b i
+  let si1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+      sb.instrs i
+  let o ← ssa.verify.instr_edge si1
+  match o with
+  | none =>
+    let s := alloc.vec.Vec.deref defs
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        g.base b
+    let i2 ← i1 + seg
+    let i3 ← lift (UScalar.hcast .I64 i)
+    ssa.verify.set_defs d s i2 i3
+  | some _ =>
+    let s := alloc.vec.Vec.deref defs
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        g.base b
+    let i2 ← i1 + seg
+    let i3 ← i2 + 1#u32
+    ssa.verify.set_defs d s i3 (-1)#i64
+
+/-- [beamc_core::ssa::verify::def_block]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.def_block_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (v7 : alloc.vec.Vec Std.U32) (v8 : alloc.vec.Vec Std.U32)
+  (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (d : ssa.verify.Defs) (ok1 : Bool) (i3 : Std.Usize) :
+  Result (ControlFlow (ssa.verify.Defs × Bool × Std.Usize) (Bool ×
+    ssa.verify.Defs))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v2
+      b
+  let i4 := alloc.vec.Vec.len sb.instrs
+  if i3 < i4
+  then
+    let (d1, ok2) ←
+      if ok1
+      then
+        do
+        let (ok3, d2) ←
+          ssa.verify.def_instr
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              conv := cc,
+              param_types := v,
+              ret_types := v1,
+              blocks := v2,
+              val_types := v3
+            }
+            {
+              base := v4,
+              ibase := v5,
+              seg := v6,
+              sstart := v7,
+              slist := v8,
+              pstart := v9,
+              plist := v10
+            } d b i3
+        ok (d2, ok3)
+      else ok (d, ok1)
+    let i5 ← i3 + 1#usize
+    ok (cont (d1, ok2, i5))
+  else ok (done (ok1, d))
+
+/-- [beamc_core::ssa::verify::def_block]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.def_block_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (v7 : alloc.vec.Vec Std.U32) (v8 : alloc.vec.Vec Std.U32)
+  (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec Std.U32)
+  (d : ssa.verify.Defs) (b : Std.Usize) (ok1 : Bool) (i3 : Std.Usize) :
+  Result (Bool × ssa.verify.Defs)
+  := do
+  loop
+    (fun (d1, ok2, i4) => ssa.verify.def_block_loop.body fi i i1 i2 cc v v1 v2
+      v3 v4 v5 v6 v7 v8 v9 v10 b d1 ok2 i4)
+    (d, ok1, i3)
+
+/-- [beamc_core::ssa::verify::def_block]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.def_block
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
+  (b : Std.Usize) :
+  Result (Bool × ssa.verify.Defs)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let s := alloc.vec.Vec.deref sb.params
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+      g.base b
+  let (ok1, d1) ← ssa.verify.set_defs d s i (-1)#i64
+  ssa.verify.def_block_loop f.id f.mod_atom f.fun_atom f.arity f.conv
+    f.param_types f.ret_types f.blocks f.val_types g.base g.ibase g.seg
+    g.sstart g.slist g.pstart g.plist d1 b ok1 0#usize
+
+/-- [beamc_core::ssa::verify::collect_defs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.collect_defs_loop.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (g : ssa.verify.SegGraph)
+  (d : ssa.verify.Defs) (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow (ssa.verify.Defs × Bool × Std.Usize) (ssa.verify.Defs
+    × Bool))
+  := do
+  let i3 := alloc.vec.Vec.len v2
+  if b < i3
+  then
+    let (d1, ok2) ←
+      if ok1
+      then
+        do
+        let (ok3, d2) ←
+          ssa.verify.def_block
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              conv := cc,
+              param_types := v,
+              ret_types := v1,
+              blocks := v2,
+              val_types := v3
+            } g d b
+        ok (d2, ok3)
+      else ok (d, ok1)
+    let b1 ← b + 1#usize
+    ok (cont (d1, ok2, b1))
+  else ok (done (d, ok1))
+
+/-- [beamc_core::ssa::verify::collect_defs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.collect_defs_loop
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (g : ssa.verify.SegGraph)
+  (d : ssa.verify.Defs) (ok1 : Bool) (b : Std.Usize) :
+  Result (ssa.verify.Defs × Bool)
+  := do
+  loop
+    (fun (d1, ok2, b1) => ssa.verify.collect_defs_loop.body fi i i1 i2 cc v v1
+      v2 v3 g d1 ok2 b1)
+    (d, ok1, b)
+
+/-- [beamc_core::ssa::verify::collect_defs]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.collect_defs
+  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) :
+  Result (Option ssa.verify.Defs)
+  := do
+  let nv := alloc.vec.Vec.len f.val_types
+  let v ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nv
+      ssa.verify.NONE
+  let v1 ←
+    alloc.vec.Vec.resize core.clone.CloneI64 (alloc.vec.Vec.new Std.I64) nv
+      0#i64
+  let (d, ok1) ←
+    ssa.verify.collect_defs_loop f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types g { node := v, pos := v1 }
+      true 0#usize
+  if ok1
+  then ok (some d)
+  else ok none
+
+/-- [beamc_core::ssa::verify::first_charge]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def ssa.verify.first_charge_loop.body
+  (v : alloc.vec.Vec ssa.SsaInstr) (n : Std.Usize) (found : Std.Usize)
+  (k : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if k < n
+  then
+    let found1 ←
+      if found = n
+      then
+        do
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) v k
+        match si with
+        | ssa.SsaInstr.ConstSmall _ _ => ok found
+        | ssa.SsaInstr.ConstAtom _ _ => ok found
+        | ssa.SsaInstr.ConstNil _ => ok found
+        | ssa.SsaInstr.ConstFloatBits _ _ => ok found
+        | ssa.SsaInstr.BoxI64 _ _ => ok found
+        | ssa.SsaInstr.UnboxI64 _ _ _ => ok found
+        | ssa.SsaInstr.Add _ _ _ _ => ok found
+        | ssa.SsaInstr.Sub _ _ _ _ => ok found
+        | ssa.SsaInstr.Mul _ _ _ _ => ok found
+        | ssa.SsaInstr.IntDiv _ _ _ _ => ok found
+        | ssa.SsaInstr.IntRem _ _ _ _ => ok found
+        | ssa.SsaInstr.CmpEq _ _ _ => ok found
+        | ssa.SsaInstr.CmpLt _ _ _ => ok found
+        | ssa.SsaInstr.MakeTuple _ _ _ => ok found
+        | ssa.SsaInstr.TupleGet _ _ _ => ok found
+        | ssa.SsaInstr.MakeCons _ _ _ => ok found
+        | ssa.SsaInstr.ConsHead _ _ => ok found
+        | ssa.SsaInstr.ConsTail _ _ => ok found
+        | ssa.SsaInstr.CallDirect _ _ _ _ => ok found
+        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok found
+        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok found
+        | ssa.SsaInstr.Send _ _ _ _ => ok found
+        | ssa.SsaInstr.RecvPeek _ _ => ok found
+        | ssa.SsaInstr.RecvWait _ _ => ok found
+        | ssa.SsaInstr.RecvRemove => ok found
+        | ssa.SsaInstr.RedsCheck cost =>
+          if cost > 0#u32
+          then ok k
+          else ok found
+        | ssa.SsaInstr.HeapCheck _ => ok found
+        | ssa.SsaInstr.Line _ => ok found
+        | ssa.SsaInstr.ConstLiteral _ _ => ok found
+        | ssa.SsaInstr.MakeFun _ _ _ => ok found
+        | ssa.SsaInstr.CallFun _ _ _ _ => ok found
+        | ssa.SsaInstr.Prim _ _ _ _ => ok found
+      else ok found
+    let k1 ← k + 1#usize
+    ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::ssa::verify::first_charge]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def ssa.verify.first_charge_loop
+  (v : alloc.vec.Vec ssa.SsaInstr) (n : Std.Usize) (found : Std.Usize)
+  (k : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (found1, k1) => ssa.verify.first_charge_loop.body v n found1 k1)
+    (found, k)
+
+/-- [beamc_core::ssa::verify::first_charge]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.first_charge (blk : ssa.SsaBlock) : Result Std.Usize := do
+  let n := alloc.vec.Vec.len blk.instrs
+  ssa.verify.first_charge_loop blk.instrs n n 0#usize
+
+/-- [beamc_core::ssa::verify::term_succs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def ssa.verify.term_succs_loop.body
+  (cases : alloc.vec.Vec ssa.SwitchCase)
+  (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (ssa.BlockId × Std.Usize)) × Std.Usize)
+    (alloc.vec.Vec (ssa.BlockId × Std.Usize)))
+  := do
+  let i := alloc.vec.Vec.len cases
+  if k < i
+  then
+    let sc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let i1 := alloc.vec.Vec.len sc.args
+    let out1 ← alloc.vec.Vec.push out (sc.target, i1)
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done out)
+
+/-- [beamc_core::ssa::verify::term_succs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def ssa.verify.term_succs_loop
+  (cases : alloc.vec.Vec ssa.SwitchCase)
+  (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (k : Std.Usize) :
+  Result (alloc.vec.Vec (ssa.BlockId × Std.Usize))
+  := do
+  loop
+    (fun (out1, k1) => ssa.verify.term_succs_loop.body cases out1 k1)
+    (out, k)
+
+/-- [beamc_core::ssa::verify::term_succs]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.term_succs
+  (t : ssa.SsaTerm) (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
+  Result (alloc.vec.Vec (ssa.BlockId × Std.Usize))
+  := do
+  match t with
+  | ssa.SsaTerm.Return _ => ok out
+  | ssa.SsaTerm.Jump target args =>
+    let i := alloc.vec.Vec.len args
+    alloc.vec.Vec.push out (target, i)
+  | ssa.SsaTerm.Branch _ then_bb then_args else_bb else_args =>
+    let i := alloc.vec.Vec.len then_args
+    let out1 ← alloc.vec.Vec.push out (then_bb, i)
+    let i1 := alloc.vec.Vec.len else_args
+    alloc.vec.Vec.push out1 (else_bb, i1)
+  | ssa.SsaTerm.TailCallDirect _ _ => ok out
+  | ssa.SsaTerm.Raise _ _ => ok out
+  | ssa.SsaTerm.Unreachable => ok out
+  | ssa.SsaTerm.Switch _ _ cases default default_args =>
+    let out1 ← ssa.verify.term_succs_loop cases out 0#usize
+    let i := alloc.vec.Vec.len default_args
+    alloc.vec.Vec.push out1 (default, i)
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok out
+  | ssa.SsaTerm.TailCallFun _ _ => ok out
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok out
+
+/-- [beamc_core::ssa::verify::uncharged_succs]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.uncharged_succs_loop0.body
+  (b : ssa.SsaBlock) (first : Std.Usize) (out : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec
+    ssa.SsaInstr) × ssa.SsaTerm × (alloc.vec.Vec Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len b.instrs
+  if k < i
+  then
+    let out1 ←
+      if first >= k
+      then
+        do
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) b.instrs k
+        let o ← ssa.verify.instr_edge si
+        match o with
+        | none => ok out
+        | some t => alloc.vec.Vec.push out t
+      else ok out
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done (b.instrs, b.term, out))
+
+/-- [beamc_core::ssa::verify::uncharged_succs]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.uncharged_succs_loop0
+  (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) (first : Std.Usize)
+  (k : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.SsaInstr) × ssa.SsaTerm × (alloc.vec.Vec
+    Std.U32))
+  := do
+  loop
+    (fun (out1, k1) => ssa.verify.uncharged_succs_loop0.body b first out1 k1)
+    (out, k)
+
+/-- [beamc_core::ssa::verify::uncharged_succs]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.uncharged_succs_loop1.body
+  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (out : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len ts
+  if k < i
+  then
+    let (bi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.BlockId
+        × Std.Usize)) ts k
+    let out1 ← alloc.vec.Vec.push out bi
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done out)
+
+/-- [beamc_core::ssa::verify::uncharged_succs]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.uncharged_succs_loop1
+  (out : alloc.vec.Vec Std.U32) (k : Std.Usize)
+  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (out1, k1) => ssa.verify.uncharged_succs_loop1.body ts out1 k1)
+    (out, k)
+
+/-- [beamc_core::ssa::verify::uncharged_succs]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.uncharged_succs
+  (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let first ← ssa.verify.first_charge b
+  let (v, st, out1) ← ssa.verify.uncharged_succs_loop0 b out first 0#usize
+  let i := alloc.vec.Vec.len v
+  if first >= i
+  then
+    let ts ←
+      ssa.verify.term_succs st (alloc.vec.Vec.new (ssa.BlockId × Std.Usize))
+    ssa.verify.uncharged_succs_loop1 out1 0#usize ts
+  else ok out1
+
+/-- [beamc_core::ssa::verify::VERIFY_CYCLE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_CYCLE : Std.U8 := 14#u8
+
+/-- [beamc_core::ssa::verify::check_positions]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_positions_loop0_loop0.body
+  (pos : Slice Std.U32) (n : Std.Usize) (b : Std.Usize)
+  (s : alloc.vec.Vec Std.U32) (e : Std.U8) (k : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := alloc.vec.Vec.len s
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) s k
+    let t ← lift (UScalar.cast .Usize i1)
+    let e1 ←
+      if t < n
+      then
+        do
+        let i2 ← Slice.index_usize pos b
+        let i3 ← Slice.index_usize pos t
+        if i2 >= i3
+        then ok ssa.verify.VERIFY_CYCLE
+        else ok e
+      else ok e
+    let k1 ← k + 1#usize
+    ok (cont (e1, k1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_positions]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_positions_loop0_loop0
+  (pos : Slice Std.U32) (n : Std.Usize) (e : Std.U8) (b : Std.Usize)
+  (s : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, k1) => ssa.verify.check_positions_loop0_loop0.body pos n b s e1
+      k1)
+    (e, k)
+
+/-- [beamc_core::ssa::verify::check_positions]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_positions_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
+  (e : Std.U8) (b : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  if b < n
+  then
+    let i ← Slice.index_usize pos b
+    let e1 ← if i = ssa.verify.NONE
+               then ok ssa.verify.VERIFY_CYCLE
+               else ok e
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let s ← ssa.verify.uncharged_succs sb (alloc.vec.Vec.new Std.U32)
+    let e2 ← ssa.verify.check_positions_loop0_loop0 pos n e1 b s 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (e2, b1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_positions]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_positions_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
+  (e : Std.U8) (b : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, b1) => ssa.verify.check_positions_loop0.body v pos n e1 b1)
+    (e, b)
+
+/-- [beamc_core::ssa::verify::check_positions]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_positions
+  (f : ssa.SsaFunction) (pos : Slice Std.U32) : Result Std.U8 := do
+  let n := alloc.vec.Vec.len f.blocks
+  ssa.verify.check_positions_loop0 f.blocks pos n ssa.verify.VERIFY_OK 0#usize
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_reductions_loop0_loop0.body
+  (n : Std.Usize) (s : alloc.vec.Vec Std.U32) (indeg : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len s
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) s k
+    let t ← lift (UScalar.cast .Usize i1)
+    let indeg1 ←
+      if t < n
+      then
+        do
+        let (i2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) indeg t
+        let i3 ← i2 + 1#u32
+        ok (index_mut_back i3)
+      else ok indeg
+    let k1 ← k + 1#usize
+    ok (cont (indeg1, k1))
+  else ok (done indeg)
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_reductions_loop0_loop0
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (s : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, k1) => ssa.verify.check_reductions_loop0_loop0.body n s
+      indeg1 k1)
+    (indeg, k)
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_reductions_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (indeg : alloc.vec.Vec Std.U32)
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (alloc.vec.Vec
+    Std.U32)) × Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    (alloc.vec.Vec Std.U32))))
+  := do
+  if b < n
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let s ← ssa.verify.uncharged_succs sb (alloc.vec.Vec.new Std.U32)
+    let indeg1 ← ssa.verify.check_reductions_loop0_loop0 n indeg s 0#usize
+    let succs1 ← alloc.vec.Vec.push succs s
+    let b1 ← b + 1#usize
+    ok (cont (indeg1, succs1, b1))
+  else ok (done (indeg, succs))
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_reductions_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (indeg : alloc.vec.Vec Std.U32)
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+  := do
+  loop
+    (fun (indeg1, succs1, b1) => ssa.verify.check_reductions_loop0.body v n
+      indeg1 succs1 b1)
+    (indeg, succs, b)
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop body 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_reductions_loop1.body
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if b < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) indeg
+        b
+    let (queue1, pos1) ←
+      if i = 0#u32
+      then
+        do
+        let i1 := alloc.vec.Vec.len queue
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) pos b
+        let i2 ← lift (UScalar.cast .U32 i1)
+        let i3 ← lift (UScalar.cast .U32 b)
+        let queue2 ← alloc.vec.Vec.push queue i3
+        let pos2 := index_mut_back i2
+        ok (queue2, pos2)
+      else ok (queue, pos)
+    let b1 ← b + 1#usize
+    ok (cont (b1, queue1, pos1))
+  else ok (done (queue, pos))
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_reductions_loop1
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (b1, queue1, pos1) => ssa.verify.check_reductions_loop1.body n indeg
+      b1 queue1 pos1)
+    (b, queue, pos)
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop body 4:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_reductions_loop2_loop0.body
+  (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
+  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) (k : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let v1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) succs v
+  let i := alloc.vec.Vec.len v1
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1 k
+    let t ← lift (UScalar.cast .Usize i1)
+    let (indeg1, queue1, pos1) ←
+      if t < n
+      then
+        do
+        let (i2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) indeg t
+        let i3 ← i2 - 1#u32
+        let indeg2 := index_mut_back i3
+        let i4 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            indeg2 t
+        let (v2, v3) ←
+          if i4 = 0#u32
+          then
+            do
+            let i5 := alloc.vec.Vec.len queue
+            let (_, index_mut_back1) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) pos t
+            let i6 ← lift (UScalar.cast .U32 i5)
+            let i7 ← lift (UScalar.cast .U32 t)
+            let queue2 ← alloc.vec.Vec.push queue i7
+            let pos2 := index_mut_back1 i6
+            ok (queue2, pos2)
+          else ok (queue, pos)
+        ok (indeg2, v2, v3)
+      else ok (indeg, queue, pos)
+    let k1 ← k + 1#usize
+    ok (cont (indeg1, queue1, pos1, k1))
+  else ok (done (indeg, queue, pos))
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop 4:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_reductions_loop2_loop0
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) (v : Std.Usize)
+  (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
+  := do
+  loop
+    (fun (indeg1, queue1, pos1, k1) =>
+      ssa.verify.check_reductions_loop2_loop0.body n succs v indeg1 queue1 pos1
+      k1)
+    (indeg, queue, pos, k)
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop body 3:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_reductions_loop2.body
+  (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (indeg : alloc.vec.Vec Std.U32) (queue : alloc.vec.Vec Std.U32)
+  (pos : alloc.vec.Vec Std.U32) (qi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec Std.U32))
+  := do
+  let i := alloc.vec.Vec.len queue
+  if qi < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) queue
+        qi
+    let v ← lift (UScalar.cast .Usize i1)
+    let qi1 ← qi + 1#usize
+    let (indeg1, queue1, pos1) ←
+      ssa.verify.check_reductions_loop2_loop0 n indeg succs queue pos v 0#usize
+    ok (cont (indeg1, queue1, pos1, qi1))
+  else ok (done pos)
+
+/-- [beamc_core::ssa::verify::check_reductions]: loop 3:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_reductions_loop2
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32)
+  (qi : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, queue1, pos1, qi1) => ssa.verify.check_reductions_loop2.body
+      n succs indeg1 queue1 pos1 qi1)
+    (indeg, queue, pos, qi)
+
+/-- [beamc_core::ssa::verify::check_reductions]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_reductions (f : ssa.SsaFunction) : Result Std.U8 := do
+  let n := alloc.vec.Vec.len f.blocks
+  let indeg ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  let succs := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U32) n
+  let (indeg1, succs1) ←
+    ssa.verify.check_reductions_loop0 f.blocks n indeg succs 0#usize
+  let pos ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa.verify.NONE
+  let (queue, pos1) ←
+    ssa.verify.check_reductions_loop1 n indeg1 0#usize (alloc.vec.Vec.new
+      Std.U32) pos
+  let pos2 ←
+    ssa.verify.check_reductions_loop2 n indeg1 succs1 queue pos1 0#usize
+  let s := alloc.vec.Vec.deref pos2
+  ssa.verify.check_positions f s
+
+/-- [beamc_core::ssa::verify::VERIFY_DOM_CERTIFICATE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa.verify.VERIFY_DOM_CERTIFICATE : Std.U8 := 15#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_DEF_TWICE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_DEF_TWICE : Std.U8 := 5#u8
+
+/-- [beamc_core::ssa::verify::check_dom_edge]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_dom_edge
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  («from» : Std.Usize) («to» : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len pre
+  if «to» >= i
+  then ok false
+  else
+    let i1 ← Slice.index_usize pre «to»
+    if i1 = ssa.verify.NONE
+    then ok false
+    else
+      if «to» = 0#usize
+      then ok true
+      else
+        let i2 ← Slice.index_usize idom «to»
+        let parent ← lift (UScalar.cast .Usize i2)
+        let i3 := Slice.len pre
+        if parent >= i3
+        then ok false
+        else
+          if parent = «from»
+          then ok true
+          else
+            let i4 ← Slice.index_usize pre parent
+            let i5 ← Slice.index_usize pre «from»
+            if i4 < i5
+            then
+              let i6 ← Slice.index_usize post «from»
+              let i7 ← Slice.index_usize post parent
+              ok (i6 < i7)
+            else ok false
+
+/-- [beamc_core::ssa::verify::check_dom_successors]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_dom_successors_loop.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  («from» : Std.Usize) (ok1 : Bool) (edge : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i ← «from» + 1#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if edge < i2
+  then
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
+        edge
+    let i4 ← lift (UScalar.cast .Usize i3)
+    let b ← ssa.verify.check_dom_edge idom pre post «from» i4
+    let edge1 ← edge + 1#usize
+    ok (cont (ok1 && b, edge1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::verify::check_dom_successors]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_dom_successors_loop
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  («from» : Std.Usize) (ok1 : Bool) (edge : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, edge1) => ssa.verify.check_dom_successors_loop.body v v1 idom
+      pre post «from» ok2 edge1)
+    (ok1, edge)
+
+/-- [beamc_core::ssa::verify::check_dom_successors]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_dom_successors
+  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
+  (post : Slice Std.U32) («from» : Std.Usize) :
+  Result Bool
+  := do
+  let i ← Slice.index_usize pre «from»
+  if i = ssa.verify.NONE
+  then ok true
+  else
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        g.sstart «from»
+    let edge ← lift (UScalar.cast .Usize i1)
+    ssa.verify.check_dom_successors_loop g.sstart g.slist idom pre post
+      «from» true edge
+
+/-- [beamc_core::ssa::verify::check_dom_event]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_dom_event
+  (top : Std.U32) (node : Std.U32) (time : Std.Usize) (idom : Slice Std.U32)
+  (pre : Slice Std.U32) (post : Slice Std.U32) :
+  Result (Std.U32 × Bool)
+  := do
+  if node = ssa.verify.NONE
+  then ok (top, true)
+  else
+    let ni ← lift (UScalar.cast .Usize node)
+    let i ← Slice.index_usize pre ni
+    let i1 ← lift (UScalar.cast .Usize i)
+    if i1 = time
+    then
+      if top = ssa.verify.NONE
+      then
+        if node = 0#u32
+        then let i2 ← Slice.index_usize idom ni
+             ok (node, i2 = 0#u32)
+        else ok (node, false)
+      else
+        if node != 0#u32
+        then let i2 ← Slice.index_usize idom ni
+             ok (node, i2 = top)
+        else ok (node, false)
+    else
+      if top != node
+      then ok (top, false)
+      else
+        if node = 0#u32
+        then ok (ssa.verify.NONE, true)
+        else
+          let parent ← Slice.index_usize idom ni
+          let pi ← lift (UScalar.cast .Usize parent)
+          let i2 := Slice.len post
+          if pi < i2
+          then
+            let i3 ← Slice.index_usize post pi
+            let i4 ← lift (UScalar.cast .Usize i3)
+            ok (parent, time < i4)
+          else ok (parent, false)
+
+/-- [beamc_core::ssa::verify::record_dom_interval]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.record_dom_interval
+  (events : Slice Std.U32) (idom : Slice Std.U32) (pre : Slice Std.U32)
+  (post : Slice Std.U32) (node : Std.Usize) :
+  Result (Bool × (Slice Std.U32))
+  := do
+  let first ← Slice.index_usize pre node
+  let last ← Slice.index_usize post node
+  if first = ssa.verify.NONE
+  then
+    if last = ssa.verify.NONE
+    then let i ← Slice.index_usize idom node
+         ok (i = ssa.verify.NONE, events)
+    else ok (false, events)
+  else
+    if last = ssa.verify.NONE
+    then ok (false, events)
+    else
+      if first >= last
+      then ok (false, events)
+      else
+        let i ← lift (UScalar.cast .Usize last)
+        let i1 := Slice.len events
+        if i >= i1
+        then ok (false, events)
+        else
+          let i2 ← lift (UScalar.cast .Usize first)
+          let i3 ← Slice.index_usize events i2
+          if i3 != ssa.verify.NONE
+          then ok (false, events)
+          else
+            let i4 ← lift (UScalar.cast .Usize last)
+            let i5 ← Slice.index_usize events i4
+            if i5 != ssa.verify.NONE
+            then ok (false, events)
+            else
+              let i6 ← lift (UScalar.cast .Usize first)
+              let i7 ← lift (UScalar.cast .U32 node)
+              let events1 ← Slice.update events i6 i7
+              let i8 ← lift (UScalar.cast .Usize last)
+              let i9 ← lift (UScalar.cast .U32 node)
+              let events2 ← Slice.update events1 i8 i9
+              ok (true, events2)
+
+/-- [beamc_core::ssa::verify::check_dom_tree]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_dom_tree_loop0.body
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  (n : Std.Usize) (events : alloc.vec.Vec Std.U32) (ok1 : Bool)
+  (node : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
+  := do
+  if node < n
+  then
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut events)
+    let (b, s1) ← ssa.verify.record_dom_interval s idom pre post node
+    let node1 ← node + 1#usize
+    let events1 := deref_mut_back s1
+    ok (cont (events1, ok1 && b, node1))
+  else ok (done (events, ok1))
+
+/-- [beamc_core::ssa::verify::check_dom_tree]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_dom_tree_loop0
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  (n : Std.Usize) (events : alloc.vec.Vec Std.U32) (ok1 : Bool)
+  (node : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
+  := do
+  loop
+    (fun (events1, ok2, node1) => ssa.verify.check_dom_tree_loop0.body idom pre
+      post n events1 ok2 node1)
+    (events, ok1, node)
+
+/-- [beamc_core::ssa::verify::check_dom_tree]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_dom_tree_loop1.body
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  (events : alloc.vec.Vec Std.U32) (ok1 : Bool) (top : Std.U32)
+  (time : Std.Usize) :
+  Result (ControlFlow (Bool × Std.U32 × Std.Usize) (Bool × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len events
+  if time < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        events time
+    let (next, valid) ← ssa.verify.check_dom_event top i1 time idom pre post
+    let time1 ← time + 1#usize
+    ok (cont (ok1 && valid, next, time1))
+  else ok (done (ok1, top))
+
+/-- [beamc_core::ssa::verify::check_dom_tree]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_dom_tree_loop1
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
+  (events : alloc.vec.Vec Std.U32) (ok1 : Bool) (top : Std.U32)
+  (time : Std.Usize) :
+  Result (Bool × Std.U32)
+  := do
+  loop
+    (fun (ok2, top1, time1) => ssa.verify.check_dom_tree_loop1.body idom pre
+      post events ok2 top1 time1)
+    (ok1, top, time)
+
+/-- [beamc_core::ssa::verify::check_dom_tree]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_dom_tree
+  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32) :
+  Result Bool
+  := do
+  let n := Slice.len idom
+  if n = 0#usize
+  then ok false
+  else
+    let i ← lift (UScalar.cast .Usize ssa.verify.NONE)
+    if n > i
+    then ok false
+    else
+      let i1 := Slice.len pre
+      if i1 != n
+      then ok false
+      else
+        let i2 := Slice.len post
+        if i2 != n
+        then ok false
+        else
+          let i3 ← Slice.index_usize pre 0#usize
+          if i3 != 0#u32
+          then ok false
+          else
+            let i4 ← n + n
+            let events ←
+              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                Std.U32) i4 ssa.verify.NONE
+            let (events1, ok1) ←
+              ssa.verify.check_dom_tree_loop0 idom pre post n events true
+                0#usize
+            if ok1
+            then
+              let (ok2, top) ←
+                ssa.verify.check_dom_tree_loop1 idom pre post events1 ok1
+                  ssa.verify.NONE 0#usize
+              if ok2
+              then ok (top = ssa.verify.NONE)
+              else ok false
+            else ok false
+
+/-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::nodes]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.SegGraph.nodes
+  (self : ssa.verify.SegGraph) : Result Std.Usize := do
+  let i := alloc.vec.Vec.len self.sstart
+  i - 1#usize
+
+/-- [beamc_core::ssa::verify::check_dom_certificate]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_dom_certificate_loop.body
+  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
+  (post : Slice Std.U32) (ok1 : Bool) (node : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len idom
+  if node < i
+  then
+    let b ← ssa.verify.check_dom_successors g idom pre post node
+    let node1 ← node + 1#usize
+    ok (cont (ok1 && b, node1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::verify::check_dom_certificate]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_dom_certificate_loop
+  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
+  (post : Slice Std.U32) (ok1 : Bool) (node : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, node1) => ssa.verify.check_dom_certificate_loop.body g idom pre
+      post ok2 node1)
+    (ok1, node)
+
+/-- [beamc_core::ssa::verify::check_dom_certificate]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_dom_certificate
+  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
+  (post : Slice Std.U32) :
+  Result Bool
+  := do
+  let i := Slice.len idom
+  let i1 ← ssa.verify.SegGraph.nodes g
+  if i != i1
+  then ok false
+  else
+    let b ← ssa.verify.check_dom_tree idom pre post
+    if b
+    then ssa.verify.check_dom_certificate_loop g idom pre post true 0#usize
+    else ok false
+
+/-- [beamc_core::ssa::verify::dom_intervals]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dom_intervals_loop0.body
+  (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
+  (next_sib : alloc.vec.Vec Std.U32) (v : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if v > 1#usize
+  then
+    let v1 ← v - 1#usize
+    let p ← Slice.index_usize idom v1
+    if p != ssa.verify.NONE
+    then
+      let i ← lift (UScalar.cast .Usize p)
+      if i != v1
+      then
+        let i1 ← lift (UScalar.cast .Usize p)
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            first_child i1
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) next_sib v1
+        let i3 ← lift (UScalar.cast .Usize p)
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) first_child i3
+        let i4 ← lift (UScalar.cast .U32 v1)
+        let first_child1 := index_mut_back1 i4
+        let next_sib1 := index_mut_back i2
+        ok (cont (first_child1, next_sib1, v1))
+      else ok (cont (first_child, next_sib, v1))
+    else ok (cont (first_child, next_sib, v1))
+  else ok (done (first_child, next_sib))
+
+/-- [beamc_core::ssa::verify::dom_intervals]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dom_intervals_loop0
+  (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
+  (next_sib : alloc.vec.Vec Std.U32) (v : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (first_child1, next_sib1, v1) => ssa.verify.dom_intervals_loop0.body
+      idom first_child1 next_sib1 v1)
+    (first_child, next_sib, v)
+
+/-- [beamc_core::ssa::verify::dom_intervals]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dom_intervals_loop1.body
+  (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
+  (pre : alloc.vec.Vec Std.U32) (postn : alloc.vec.Vec Std.U32)
+  (clock : Std.U32) (stack : alloc.vec.Vec (Std.U32 × Std.U32))
+  (sp : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if sp > 0#usize
+  then
+    let i ← sp - 1#usize
+    let (node, child) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) stack i
+    if child != ssa.verify.NONE
+    then
+      let i1 ← lift (UScalar.cast .Usize child)
+      let i2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          next_sib i1
+      let ((i3, _), index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32
+          × Std.U32)) stack i
+      let i4 ← lift (UScalar.cast .Usize child)
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          pre i4
+      let clock1 ← clock + 1#u32
+      let stack1 := index_mut_back (i3, i2)
+      let i5 := alloc.vec.Vec.len stack1
+      let (pre1, stack2) ←
+        if sp < i5
+        then
+          do
+          let i6 ← lift (UScalar.cast .Usize child)
+          let i7 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              first_child i6
+          let (_, index_mut_back2) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (Std.U32 × Std.U32)) stack1 sp
+          let stack3 := index_mut_back2 (child, i7)
+          let pre2 := index_mut_back1 clock
+          ok (pre2, stack3)
+        else
+          do
+          let i6 ← lift (UScalar.cast .Usize child)
+          let i7 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              first_child i6
+          let stack3 ← alloc.vec.Vec.push stack1 (child, i7)
+          let pre2 := index_mut_back1 clock
+          ok (pre2, stack3)
+      let sp1 ← sp + 1#usize
+      ok (cont (pre1, postn, clock1, stack2, sp1))
+    else
+      let i1 ← lift (UScalar.cast .Usize node)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          postn i1
+      let clock1 ← clock + 1#u32
+      let postn1 := index_mut_back clock
+      ok (cont (pre, postn1, clock1, stack, i))
+  else ok (done (pre, postn))
+
+/-- [beamc_core::ssa::verify::dom_intervals]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dom_intervals_loop1
+  (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
+  (pre : alloc.vec.Vec Std.U32) (postn : alloc.vec.Vec Std.U32)
+  (clock : Std.U32) (stack : alloc.vec.Vec (Std.U32 × Std.U32))
+  (sp : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (pre1, postn1, clock1, stack1, sp1) =>
+      ssa.verify.dom_intervals_loop1.body first_child next_sib pre1 postn1
+      clock1 stack1 sp1)
+    (pre, postn, clock, stack, sp)
+
+/-- [beamc_core::ssa::verify::dom_intervals]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.dom_intervals
+  (idom : Slice Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  let n := Slice.len idom
+  let first_child ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa.verify.NONE
+  let (first_child1, next_sib) ←
+    ssa.verify.dom_intervals_loop0 idom first_child first_child n
+  let pre ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa.verify.NONE
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      first_child1 0#usize
+  let stack ←
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × Std.U32)) (0#u32, i)
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) pre
+      0#usize
+  let clock ← 0#u32 + 1#u32
+  let pre1 := index_mut_back 0#u32
+  ssa.verify.dom_intervals_loop1 first_child1 next_sib pre1 pre clock stack
+    1#usize
+
+/-- [beamc_core::ssa::verify::intersect]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.intersect_loop0_loop0.body
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (y : Std.U32) (x : Std.U32)
+  :
+  Result (ControlFlow Std.U32 Std.U32)
+  := do
+  let i ← lift (UScalar.cast .Usize x)
+  let i1 ← Slice.index_usize rpo_idx i
+  let i2 ← lift (UScalar.cast .Usize y)
+  let i3 ← Slice.index_usize rpo_idx i2
+  if i1 > i3
+  then
+    let i4 ← lift (UScalar.cast .Usize x)
+    let x1 ← Slice.index_usize idom i4
+    ok (cont x1)
+  else ok (done x)
+
+/-- [beamc_core::ssa::verify::intersect]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.intersect_loop0_loop0
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
+  :
+  Result Std.U32
+  := do
+  loop
+    (fun x1 => ssa.verify.intersect_loop0_loop0.body idom rpo_idx y x1)
+    x
+
+/-- [beamc_core::ssa::verify::intersect]: loop body 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.intersect_loop0_loop1.body
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
+  :
+  Result (ControlFlow Std.U32 Std.U32)
+  := do
+  let i ← lift (UScalar.cast .Usize y)
+  let i1 ← Slice.index_usize rpo_idx i
+  let i2 ← lift (UScalar.cast .Usize x)
+  let i3 ← Slice.index_usize rpo_idx i2
+  if i1 > i3
+  then
+    let i4 ← lift (UScalar.cast .Usize y)
+    let y1 ← Slice.index_usize idom i4
+    ok (cont y1)
+  else ok (done y)
+
+/-- [beamc_core::ssa::verify::intersect]: loop 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.intersect_loop0_loop1
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
+  :
+  Result Std.U32
+  := do
+  loop
+    (fun y1 => ssa.verify.intersect_loop0_loop1.body idom rpo_idx x y1)
+    y
+
+/-- [beamc_core::ssa::verify::intersect]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.intersect_loop0.body
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
+  :
+  Result (ControlFlow (Std.U32 × Std.U32) Std.U32)
+  := do
+  if x != y
+  then
+    let x1 ← ssa.verify.intersect_loop0_loop0 idom rpo_idx x y
+    let y1 ← ssa.verify.intersect_loop0_loop1 idom rpo_idx x1 y
+    ok (cont (x1, y1))
+  else ok (done x)
+
+/-- [beamc_core::ssa::verify::intersect]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.intersect_loop0
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
+  :
+  Result Std.U32
+  := do
+  loop
+    (fun (x1, y1) => ssa.verify.intersect_loop0.body idom rpo_idx x1 y1)
+    (x, y)
+
+/-- [beamc_core::ssa::verify::intersect]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[reducible]
+def ssa.verify.intersect
+  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (a : Std.U32) (b : Std.U32)
+  :
+  Result Std.U32
+  := do
+  ssa.verify.intersect_loop0 idom rpo_idx a b
+
+/-- [beamc_core::ssa::verify::dominators]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dominators_loop0.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (post : alloc.vec.Vec Std.U32) (visited : alloc.vec.Vec Bool)
+  (stack : alloc.vec.Vec (Std.U32 × Std.U32)) (sp : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) ×
+    (alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize) (alloc.vec.Vec Std.U32))
+  := do
+  if sp > 0#usize
+  then
+    let i ← sp - 1#usize
+    let (v2, k) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) stack i
+    let i1 ← lift (UScalar.cast .Usize v2)
+    let i2 ← i1 + 1#usize
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i2
+    if k < i3
+    then
+      let i4 ← k + 1#u32
+      let ((i5, _), index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32
+          × Std.U32)) stack i
+      let i6 ← lift (UScalar.cast .Usize k)
+      let t ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
+          i6
+      let i7 ← lift (UScalar.cast .Usize t)
+      let b ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+          visited i7
+      if b
+      then
+        let stack1 := index_mut_back (i5, i4)
+        ok (cont (post, visited, stack1, sp))
+      else
+        let i8 ← lift (UScalar.cast .Usize t)
+        let (_, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            visited i8
+        let stack1 := index_mut_back (i5, i4)
+        let i9 := alloc.vec.Vec.len stack1
+        let (visited1, stack2) ←
+          if sp < i9
+          then
+            do
+            let i10 ← lift (UScalar.cast .Usize t)
+            let i11 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) v i10
+            let (_, index_mut_back2) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (Std.U32 × Std.U32)) stack1 sp
+            let stack3 := index_mut_back2 (t, i11)
+            let visited2 := index_mut_back1 true
+            ok (visited2, stack3)
+          else
+            do
+            let i10 ← lift (UScalar.cast .Usize t)
+            let i11 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) v i10
+            let stack3 ← alloc.vec.Vec.push stack1 (t, i11)
+            let visited2 := index_mut_back1 true
+            ok (visited2, stack3)
+        let sp1 ← sp + 1#usize
+        ok (cont (post, visited1, stack2, sp1))
+    else
+      let post1 ← alloc.vec.Vec.push post v2
+      ok (cont (post1, visited, stack, i))
+  else ok (done post)
+
+/-- [beamc_core::ssa::verify::dominators]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dominators_loop0
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (post : alloc.vec.Vec Std.U32) (visited : alloc.vec.Vec Bool)
+  (stack : alloc.vec.Vec (Std.U32 × Std.U32)) (sp : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (post1, visited1, stack1, sp1) => ssa.verify.dominators_loop0.body v
+      v1 post1 visited1 stack1 sp1)
+    (post, visited, stack, sp)
+
+/-- [beamc_core::ssa::verify::dominators]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dominators_loop1.body
+  (post : alloc.vec.Vec Std.U32) (rpo_idx : alloc.vec.Vec Std.U32)
+  (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let i2 := alloc.vec.Vec.len rpo
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) post
+        i1
+    let i4 ← lift (UScalar.cast .Usize i3)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        rpo_idx i4
+    let i5 ← lift (UScalar.cast .U32 i2)
+    let rpo1 ← alloc.vec.Vec.push rpo i3
+    let rpo_idx1 := index_mut_back i5
+    ok (cont (rpo_idx1, rpo1, i1))
+  else ok (done (rpo_idx, rpo))
+
+/-- [beamc_core::ssa::verify::dominators]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dominators_loop1
+  (rpo_idx : alloc.vec.Vec Std.U32) (post : alloc.vec.Vec Std.U32)
+  (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (rpo_idx1, rpo1, i1) => ssa.verify.dominators_loop1.body post rpo_idx1
+      rpo1 i1)
+    (rpo_idx, rpo, i)
+
+/-- [beamc_core::ssa::verify::dominators]: loop body 4:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dominators_loop2_loop0_loop0.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (rpo_idx : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (v2 : Std.Usize) (new_idom : Std.U32) (k : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  let i ← v2 + 1#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if k < i2
+  then
+    let p ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1 k
+    let i3 ← lift (UScalar.cast .Usize p)
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i3
+    let new_idom1 ←
+      if i4 != ssa.verify.NONE
+      then
+        if new_idom = ssa.verify.NONE
+        then ok p
+        else
+          let s := alloc.vec.Vec.deref idom
+          let s1 := alloc.vec.Vec.deref rpo_idx
+          ssa.verify.intersect s s1 p new_idom
+      else ok new_idom
+    let k1 ← k + 1#usize
+    ok (cont (new_idom1, k1))
+  else ok (done new_idom)
+
+/-- [beamc_core::ssa::verify::dominators]: loop 4:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dominators_loop2_loop0_loop0
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (rpo_idx : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (v2 : Std.Usize) (new_idom : Std.U32) (k : Std.Usize) :
+  Result Std.U32
+  := do
+  loop
+    (fun (new_idom1, k1) => ssa.verify.dominators_loop2_loop0_loop0.body v v1
+      rpo_idx idom v2 new_idom1 k1)
+    (new_idom, k)
+
+/-- [beamc_core::ssa::verify::dominators]: loop body 3:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dominators_loop2_loop0.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
+  (idom : alloc.vec.Vec Std.U32) (changed : Bool) (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
+  := do
+  let i := alloc.vec.Vec.len rpo
+  if r < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo r
+    let v2 ← lift (UScalar.cast .Usize i1)
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v v2
+    let k ← lift (UScalar.cast .Usize i2)
+    let new_idom ←
+      ssa.verify.dominators_loop2_loop0_loop0 v v1 rpo_idx idom v2
+        ssa.verify.NONE k
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        v2
+    let (idom1, changed1) ←
+      if new_idom != i3
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) idom v2
+        let idom2 := index_mut_back new_idom
+        ok (idom2, true)
+      else ok (idom, changed)
+    let r1 ← r + 1#usize
+    ok (cont (idom1, changed1, r1))
+  else ok (done (idom, changed))
+
+/-- [beamc_core::ssa::verify::dominators]: loop 3:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dominators_loop2_loop0
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
+  (idom : alloc.vec.Vec Std.U32) (changed : Bool) (r : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
+  := do
+  loop
+    (fun (idom1, changed1, r1) => ssa.verify.dominators_loop2_loop0.body v v1
+      rpo_idx rpo idom1 changed1 r1)
+    (idom, changed, r)
+
+/-- [beamc_core::ssa::verify::dominators]: loop body 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.dominators_loop2.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
+  (idom : alloc.vec.Vec Std.U32) (changed : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if changed
+  then
+    let (idom1, changed1) ←
+      ssa.verify.dominators_loop2_loop0 v v1 rpo_idx rpo idom false 1#usize
+    ok (cont (idom1, changed1))
+  else ok (done idom)
+
+/-- [beamc_core::ssa::verify::dominators]: loop 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.dominators_loop2
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
+  (idom : alloc.vec.Vec Std.U32) (changed : Bool) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (idom1, changed1) => ssa.verify.dominators_loop2.body v v1 rpo_idx rpo
+      idom1 changed1)
+    (idom, changed)
+
+/-- [beamc_core::ssa::verify::dominators]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.dominators
+  (g : ssa.verify.SegGraph) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  let n ← ssa.verify.SegGraph.nodes g
+  let rpo_idx ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa.verify.NONE
+  let post := alloc.vec.Vec.with_capacity Std.U32 n
+  let visited ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      g.sstart 0#usize
+  let stack ←
+    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × Std.U32)) (0#u32, i)
+  let (_, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+      visited 0#usize
+  let visited1 := index_mut_back true
+  let post1 ←
+    ssa.verify.dominators_loop0 g.sstart g.slist post visited1 stack 1#usize
+  let np := alloc.vec.Vec.len post1
+  let rpo := alloc.vec.Vec.with_capacity Std.U32 np
+  let (rpo_idx1, rpo1) ← ssa.verify.dominators_loop1 rpo_idx post1 rpo np
+  let idom ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa.verify.NONE
+  let (_, index_mut_back1) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      idom 0#usize
+  let idom1 := index_mut_back1 0#u32
+  let idom2 ←
+    ssa.verify.dominators_loop2 g.pstart g.plist rpo_idx1 rpo1 idom1 true
+  ok (idom2, rpo_idx1)
+
+/-- [beamc_core::ssa::verify::edge_count]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.edge_count (ins : ssa.SsaInstr) : Result Std.U32 := do
+  let o ← ssa.verify.instr_edge ins
+  match o with
+  | none => ok 0#u32
+  | some _ => ok 1#u32
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
+  (b : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if b < nb
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i := alloc.vec.Vec.len sb.instrs
+    let ninstr1 ← ninstr + i
+    let b1 ← b + 1#usize
+    ok (cont (ninstr1, b1))
+  else ok (done ninstr)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
+  (b : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (ninstr1, b1) => ssa.verify.build_segments_loop0.body v nb ninstr1 b1)
+    (ninstr, b)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop1_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
+  (seg : alloc.vec.Vec Std.U32) (s : Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Std.U32))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i := alloc.vec.Vec.len sb.instrs
+  if k < i
+  then
+    let seg1 ← alloc.vec.Vec.push seg s
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs k
+    let i1 ← ssa.verify.edge_count si
+    let s1 ← s + i1
+    let k1 ← k + 1#usize
+    ok (cont (seg1, s1, k1))
+  else ok (done (seg, s))
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 2:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop1_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
+  (seg : alloc.vec.Vec Std.U32) (s : Std.U32) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Std.U32)
+  := do
+  loop
+    (fun (seg1, s1, k1) => ssa.verify.build_segments_loop1_loop0.body v b seg1
+      s1 k1)
+    (seg, s, k)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop1.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
+  (base : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (seg : alloc.vec.Vec Std.U32) (total : Std.U32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize × (alloc.vec.Vec Std.U32) × Std.U32) ((alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Std.U32))
+  := do
+  if b < nb
+  then
+    let base1 ← alloc.vec.Vec.push base total
+    let i := alloc.vec.Vec.len seg
+    let i1 ← lift (UScalar.cast .U32 i)
+    let ibase1 ← alloc.vec.Vec.push ibase i1
+    let (seg1, s) ←
+      ssa.verify.build_segments_loop1_loop0 v b seg 0#u32 0#usize
+    let i2 ← s + 1#u32
+    let total1 ← total + i2
+    let b1 ← b + 1#usize
+    ok (cont (base1, ibase1, b1, seg1, total1))
+  else ok (done (base, ibase, seg, total))
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop1
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
+  (base : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (seg : alloc.vec.Vec Std.U32) (total : Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × Std.U32)
+  := do
+  loop
+    (fun (base1, ibase1, b1, seg1, total1) =>
+      ssa.verify.build_segments_loop1.body v nb base1 ibase1 b1 seg1 total1)
+    (base, ibase, b, seg, total)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 4:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop2_loop0.body
+  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (blk : ssa.SsaBlock) (sstart : alloc.vec.Vec Std.U32)
+  (slist : alloc.vec.Vec Std.U32) (s : Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)
+    × ssa.SsaTerm))
+  := do
+  let i := alloc.vec.Vec.len blk.instrs
+  if k < i
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        blk.instrs k
+    let o ← ssa.verify.instr_edge si
+    let (sstart1, slist1, s1) ←
+      match o with
+      | none => ok (sstart, slist, s)
+      | some t =>
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            base b
+        let «from» ← i1 + s
+        let i2 ← lift (UScalar.cast .Usize t)
+        let slist2 ←
+          if i2 < nb
+          then
+            do
+            let i3 ← lift (UScalar.cast .Usize t)
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) base i3
+            alloc.vec.Vec.push slist i4
+          else ok slist
+        let i3 ← «from» + 1#u32
+        let slist3 ← alloc.vec.Vec.push slist2 i3
+        let s2 ← s + 1#u32
+        let i4 := alloc.vec.Vec.len slist3
+        let i5 ← lift (UScalar.cast .U32 i4)
+        let sstart2 ← alloc.vec.Vec.push sstart i5
+        ok (sstart2, slist3, s2)
+    let k1 ← k + 1#usize
+    ok (cont (sstart1, slist1, s1, k1))
+  else ok (done (sstart, slist, blk.term))
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 4:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop2_loop0
+  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
+  (blk : ssa.SsaBlock) (s : Std.U32) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × ssa.SsaTerm)
+  := do
+  loop
+    (fun (sstart1, slist1, s1, k1) =>
+      ssa.verify.build_segments_loop2_loop0.body nb base b blk sstart1 slist1
+      s1 k1)
+    (sstart, slist, s, k)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 5:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop2_loop1.body
+  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
+  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize))
+  (slist : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len ts
+  if k < i
+  then
+    let (bi, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.BlockId
+        × Std.Usize)) ts k
+    let t ← lift (UScalar.cast .Usize bi)
+    let slist1 ←
+      if t < nb
+      then
+        do
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            base t
+        alloc.vec.Vec.push slist i1
+      else ok slist
+    let k1 ← k + 1#usize
+    ok (cont (slist1, k1))
+  else ok (done slist)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 5:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop2_loop1
+  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
+  (slist : alloc.vec.Vec Std.U32) (k : Std.Usize)
+  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (slist1, k1) => ssa.verify.build_segments_loop2_loop1.body nb base ts
+      slist1 k1)
+    (slist, k)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 3:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop2.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
+  (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if b < nb
+  then
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i := alloc.vec.Vec.len slist
+    let i1 ← lift (UScalar.cast .U32 i)
+    let sstart1 ← alloc.vec.Vec.push sstart i1
+    let (sstart2, slist1, st) ←
+      ssa.verify.build_segments_loop2_loop0 nb base b sstart1 slist blk 0#u32
+        0#usize
+    let ts ←
+      ssa.verify.term_succs st (alloc.vec.Vec.new (ssa.BlockId × Std.Usize))
+    let slist2 ←
+      ssa.verify.build_segments_loop2_loop1 nb base slist1 0#usize ts
+    let b1 ← b + 1#usize
+    ok (cont (b1, sstart2, slist2))
+  else ok (done (sstart, slist))
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 3:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop2
+  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
+  (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (b1, sstart1, slist1) => ssa.verify.build_segments_loop2.body v nb
+      base b1 sstart1 slist1)
+    (b, sstart, slist)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 6:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop3.body
+  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len slist
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) slist
+        k
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ← i2 + 1#usize
+    let (i4, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart i3
+    let i5 ← i4 + 1#u32
+    let k1 ← k + 1#usize
+    let pstart1 := index_mut_back i5
+    ok (cont (pstart1, k1))
+  else ok (done pstart)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 6:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop3
+  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (pstart1, k1) => ssa.verify.build_segments_loop3.body slist pstart1
+      k1)
+    (pstart, k)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 7:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop4.body
+  (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if v < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart v
+    let i1 ← v + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart i1
+    let i3 ← i2 + i
+    let pstart1 := index_mut_back i3
+    ok (cont (pstart1, i1))
+  else ok (done pstart)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 7:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop4
+  (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (pstart1, v1) => ssa.verify.build_segments_loop4.body n pstart1 v1)
+    (pstart, v)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 9:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop5_loop0.body
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
+  (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize)
+  (fill : alloc.vec.Vec Std.U32) (plist : alloc.vec.Vec Std.U32)
+  (e : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let i ← v + 1#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) sstart
+      i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if e < i2
+  then
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) slist
+        e
+    let t ← lift (UScalar.cast .Usize i3)
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart t
+    let i5 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) fill
+        t
+    let i6 ← i4 + i5
+    let i7 ← lift (UScalar.cast .Usize i6)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        plist i7
+    let i8 ← lift (UScalar.cast .U32 v)
+    let (i9, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        fill t
+    let i10 ← i9 + 1#u32
+    let e1 ← e + 1#usize
+    let fill1 := index_mut_back1 i10
+    let plist1 := index_mut_back i8
+    ok (cont (fill1, plist1, e1))
+  else ok (done (fill, plist))
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 9:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop5_loop0
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
+  (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize)
+  (fill : alloc.vec.Vec Std.U32) (plist : alloc.vec.Vec Std.U32)
+  (e : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (fill1, plist1, e1) => ssa.verify.build_segments_loop5_loop0.body
+      sstart slist pstart v fill1 plist1 e1)
+    (fill, plist, e)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop body 8:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.build_segments_loop5.body
+  (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
+  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (v : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) (alloc.vec.Vec Std.U32))
+  := do
+  if v < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        sstart v
+    let e ← lift (UScalar.cast .Usize i)
+    let (fill1, plist1) ←
+      ssa.verify.build_segments_loop5_loop0 sstart slist pstart v fill plist e
+    let v1 ← v + 1#usize
+    ok (cont (v1, fill1, plist1))
+  else ok (done plist)
+
+/-- [beamc_core::ssa::verify::build_segments]: loop 8:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.build_segments_loop5
+  (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
+  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (v : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (v1, fill1, plist1) => ssa.verify.build_segments_loop5.body n sstart
+      slist pstart v1 fill1 plist1)
+    (v, fill, plist)
+
+/-- [beamc_core::ssa::verify::build_segments]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.build_segments
+  (f : ssa.SsaFunction) : Result ssa.verify.SegGraph := do
+  let nb := alloc.vec.Vec.len f.blocks
+  let base := alloc.vec.Vec.with_capacity Std.U32 nb
+  let i ← nb + 1#usize
+  let ibase := alloc.vec.Vec.with_capacity Std.U32 i
+  let ninstr ← ssa.verify.build_segments_loop0 f.blocks nb 0#usize 0#usize
+  let seg := alloc.vec.Vec.with_capacity Std.U32 ninstr
+  let (base1, ibase1, seg1, total) ←
+    ssa.verify.build_segments_loop1 f.blocks nb base ibase 0#usize seg 0#u32
+  let i1 := alloc.vec.Vec.len seg1
+  let i2 ← lift (UScalar.cast .U32 i1)
+  let ibase2 ← alloc.vec.Vec.push ibase1 i2
+  let n ← lift (UScalar.cast .Usize total)
+  let i3 ← n + 1#usize
+  let sstart := alloc.vec.Vec.with_capacity Std.U32 i3
+  let (sstart1, slist) ←
+    ssa.verify.build_segments_loop2 f.blocks nb base1 0#usize sstart
+      (alloc.vec.Vec.new Std.U32)
+  let i4 := alloc.vec.Vec.len slist
+  let i5 ← lift (UScalar.cast .U32 i4)
+  let sstart2 ← alloc.vec.Vec.push sstart1 i5
+  let i6 ← n + 1#usize
+  let pstart ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i6
+      0#u32
+  let pstart1 ← ssa.verify.build_segments_loop3 slist pstart 0#usize
+  let pstart2 ← ssa.verify.build_segments_loop4 n pstart1 0#usize
+  let fill ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  let i7 := alloc.vec.Vec.len slist
+  let plist ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i7
+      0#u32
+  let plist1 ←
+    ssa.verify.build_segments_loop5 n sstart2 slist pstart2 0#usize fill plist
+  ok
+    {
+      base := base1,
+      ibase := ibase2,
+      seg := seg1,
+      sstart := sstart2,
+      slist,
+      pstart := pstart2,
+      plist := plist1
+    }
+
+/-- [beamc_core::ssa::verify::verify_code]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+def ssa.verify.verify_code (f : ssa.SsaFunction) : Result Std.U8 := do
+  let e ← ssa.verify.check_header f
+  if e != ssa.verify.VERIFY_OK
+  then ok e
+  else
+    let g ← ssa.verify.build_segments f
+    let o ← ssa.verify.collect_defs f g
+    match o with
+    | none => ok ssa.verify.VERIFY_DEF_TWICE
+    | some d =>
+      let (idom, _) ← ssa.verify.dominators g
+      let s := alloc.vec.Vec.deref idom
+      let (pre, post) ← ssa.verify.dom_intervals s
+      let e1 ←
+        ssa.verify.check_all_uses f g
+          { def_node := d.node, def_pos := d.pos, pre, post }
+      if e1 != ssa.verify.VERIFY_OK
+      then ok e1
+      else
+        let s1 := alloc.vec.Vec.deref idom
+        let s2 := alloc.vec.Vec.deref pre
+        let s3 := alloc.vec.Vec.deref post
+        let b ← ssa.verify.check_dom_certificate g s1 s2 s3
+        if b
+        then ssa.verify.check_reductions f
+        else ok ssa.verify.VERIFY_DOM_CERTIFICATE
+
+/-- [beamc_core::ssa_sym::sym::mix]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+def ssa_sym.sym.mix (h : Std.U64) (x : Std.U64) : Result Std.U64 := do
+  let i ← lift (h ^^^ x)
+  let i1 ← lift (core.num.U64.wrapping_mul i 11400714819323198485#u64)
+  ok (core.num.U64.rotate_left i1 23#u32)
+
+/-- [beamc_core::ssa_sym::sym::hash_node]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+def ssa_sym.sym.hash_node (n : ssa_sym.sym.Node) : Result Std.U64 := do
+  match n with
+  | ssa_sym.sym.Node.Val v =>
+    let i ← lift (UScalar.cast .U64 v)
+    ssa_sym.sym.mix 1#u64 i
+  | ssa_sym.sym.Node.Int i =>
+    let i1 ← lift (IScalar.hcast .U64 i)
+    ssa_sym.sym.mix 23#u64 i1
+  | ssa_sym.sym.Node.AtomC a =>
+    let i ← lift (UScalar.cast .U64 a)
+    ssa_sym.sym.mix 24#u64 i
+  | ssa_sym.sym.Node.NilC => ok 25#u64
+  | ssa_sym.sym.Node.FloatC b => ssa_sym.sym.mix 26#u64 b
+  | ssa_sym.sym.Node.LitC n1 =>
+    let i ← lift (UScalar.cast .U64 n1)
+    ssa_sym.sym.mix 27#u64 i
+  | ssa_sym.sym.Node.I64C i =>
+    let i1 ← lift (IScalar.hcast .U64 i)
+    ssa_sym.sym.mix 30#u64 i1
+  | ssa_sym.sym.Node.BoolC b =>
+    let i ← lift (UScalar.cast_fromBool .U64 b)
+    ssa_sym.sym.mix 31#u64 i
+  | ssa_sym.sym.Node.F64C b => ssa_sym.sym.mix 32#u64 b
+  | ssa_sym.sym.Node.Op o a b =>
+    let i ← lift (UScalar.cast .U64 o)
+    let i1 ← ssa_sym.sym.mix 28#u64 i
+    let i2 ← lift (UScalar.cast .U64 a)
+    let i3 ← ssa_sym.sym.mix i1 i2
+    let i4 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i3 i4
+  | ssa_sym.sym.Node.Fails o a b =>
+    let i ← lift (UScalar.cast .U64 o)
+    let i1 ← ssa_sym.sym.mix 29#u64 i
+    let i2 ← lift (UScalar.cast .U64 a)
+    let i3 ← ssa_sym.sym.mix i1 i2
+    let i4 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i3 i4
+  | ssa_sym.sym.Node.Imm c => ssa_sym.sym.mix 2#u64 c
+  | ssa_sym.sym.Node.Fresh i =>
+    let i1 ← lift (UScalar.cast .U64 i)
+    ssa_sym.sym.mix 3#u64 i1
+  | ssa_sym.sym.Node.SpEntry => ok 4#u64
+  | ssa_sym.sym.Node.Ctx => ok 5#u64
+  | ssa_sym.sym.Node.Csr i =>
+    let i1 ← lift (UScalar.cast .U64 i)
+    ssa_sym.sym.mix 6#u64 i1
+  | ssa_sym.sym.Node.CallRet c k =>
+    let i ← lift (UScalar.cast .U64 c)
+    let i1 ← ssa_sym.sym.mix 7#u64 i
+    let i2 ← lift (UScalar.cast .U64 k)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.CallExc c =>
+    let i ← lift (UScalar.cast .U64 c)
+    ssa_sym.sym.mix 8#u64 i
+  | ssa_sym.sym.Node.Add a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 9#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.Sub a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 10#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.And a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 11#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.Or a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 12#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.Xor a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 13#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.Mul a b =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 14#u64 i
+    let i2 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.Shift s a k =>
+    let i ← lift (UScalar.cast .U64 s)
+    let i1 ← ssa_sym.sym.mix 15#u64 i
+    let i2 ← lift (UScalar.cast .U64 a)
+    let i3 ← ssa_sym.sym.mix i1 i2
+    let i4 ← lift (UScalar.cast .U64 k)
+    ssa_sym.sym.mix i3 i4
+  | ssa_sym.sym.Node.Load a e =>
+    let i ← lift (UScalar.cast .U64 a)
+    let i1 ← ssa_sym.sym.mix 16#u64 i
+    let i2 ← lift (UScalar.cast .U64 e)
+    ssa_sym.sym.mix i1 i2
+  | ssa_sym.sym.Node.SetCC c a b =>
+    let i ← lift (UScalar.cast .U64 c)
+    let i1 ← ssa_sym.sym.mix 17#u64 i
+    let i2 ← lift (UScalar.cast .U64 a)
+    let i3 ← ssa_sym.sym.mix i1 i2
+    let i4 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i3 i4
+  | ssa_sym.sym.Node.Literal n1 =>
+    let i ← lift (UScalar.cast .U64 n1)
+    ssa_sym.sym.mix 18#u64 i
+  | ssa_sym.sym.Node.XEntry n1 =>
+    let i ← lift (UScalar.cast .U64 n1)
+    ssa_sym.sym.mix 19#u64 i
+  | ssa_sym.sym.Node.XRet => ok 20#u64
+  | ssa_sym.sym.Node.PrimDesc n1 =>
+    let i ← lift (UScalar.cast .U64 n1)
+    ssa_sym.sym.mix 21#u64 i
+  | ssa_sym.sym.Node.Opaque k a b =>
+    let i ← lift (UScalar.cast .U64 k)
+    let i1 ← ssa_sym.sym.mix 22#u64 i
+    let i2 ← lift (UScalar.cast .U64 a)
+    let i3 ← ssa_sym.sym.mix i1 i2
+    let i4 ← lift (UScalar.cast .U64 b)
+    ssa_sym.sym.mix i3 i4
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop0.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 1:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop0
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop0.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 2:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop1.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 2:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop1
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop1.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 3:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop2.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 3:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop2
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop2.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 4:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop3.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 4:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop3
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop3.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 5:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop4.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 5:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop4
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop4.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 6:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop5.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 6:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop5
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop5.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 7:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop6.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 7:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop6
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop6.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 8:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop7.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 8:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop7
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop7.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 9:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop8.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 9:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop8
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop8.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 10:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop9.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 10:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop9
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop9.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 11:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop10.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 11:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop10
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop10.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 12:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop11.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 12:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop11
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop11.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 13:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop12.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 13:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop12
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop12.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 14:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop13.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 14:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop13
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop13.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 15:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop14.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 15:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop14
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop14.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 16:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop15.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 16:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop15
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop15.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 17:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop16.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 17:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop16
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop16.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 18:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop17.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 18:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop17
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop17.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 19:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop18.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 19:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop18
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop18.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 20:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop19.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 20:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop19
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop19.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 21:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop20.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 21:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop20
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop20.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 22:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop21.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 22:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop21
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop21.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 23:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop22.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 23:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop22
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop22.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 24:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop23.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 24:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop23
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop23.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 25:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop24.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 25:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop24
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop24.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 26:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop25.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 26:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop25
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop25.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 27:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop26.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 27:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop26
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop26.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 28:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop27.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 28:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop27
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop27.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 29:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop28.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 29:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop28
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop28.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 30:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop29.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 30:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop29
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop29.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 31:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0_loop30.body
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v slot
+  if i != ssa_sym.sym.NONE
+  then
+    let i1 ← slot + 1#usize
+    let i2 ← n - 1#usize
+    let slot1 ← lift (i1 &&& i2)
+    ok (cont slot1)
+  else ok (done slot)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 31:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0_loop30
+  (v : alloc.vec.Vec Std.U32) (n : Std.Usize) (slot : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun slot1 => ssa_sym.sym.Arena.grow_loop0_loop30.body v n slot1)
+    slot
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.grow_loop0.body
+  (v : alloc.vec.Vec ssa_sym.sym.Node) (n : Std.Usize) (mask : Std.U64)
+  (v1 : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let n1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa_sym.sym.Node) v i
+    match n1 with
+    | ssa_sym.sym.Node.Val _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop0 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Int _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop1 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.AtomC _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop2 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.NilC =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop3 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.FloatC _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop4 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.LitC _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop5 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.I64C _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop6 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.BoolC _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop7 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.F64C _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop8 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Op _ _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop9 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Fails _ _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop10 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Imm _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop11 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Fresh _ => let i2 ← i + 1#usize
+                                  ok (cont (v1, i2))
+    | ssa_sym.sym.Node.SpEntry =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop12 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Ctx =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop13 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Csr _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop14 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.CallRet _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop15 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.CallExc _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop16 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Add _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop17 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Sub _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop18 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.And _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop19 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Or _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop20 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Xor _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop21 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Mul _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop22 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Shift _ _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop23 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Load _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop24 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.SetCC _ _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop25 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Literal _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop26 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.XEntry _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop27 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.XRet =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop28 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.PrimDesc _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop29 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+    | ssa_sym.sym.Node.Opaque _ _ _ =>
+      let i2 ← ssa_sym.sym.hash_node n1
+      let i3 ← lift (i2 &&& mask)
+      let slot ← lift (UScalar.cast .Usize i3)
+      let slot1 ← ssa_sym.sym.Arena.grow_loop0_loop30 v1 n slot
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          v1 slot1
+      let i4 ← lift (UScalar.cast .U32 i)
+      let i5 ← i + 1#usize
+      let v2 := index_mut_back i4
+      ok (cont (v2, i5))
+  else ok (done v1)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[rust_loop]
+def ssa_sym.sym.Arena.grow_loop0
+  (v : alloc.vec.Vec ssa_sym.sym.Node) (v1 : alloc.vec.Vec Std.U32)
+  (n : Std.Usize) (mask : Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (v2, i1) => ssa_sym.sym.Arena.grow_loop0.body v n mask v2 i1)
+    (v1, i)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::grow]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+def ssa_sym.sym.Arena.grow
+  (self : ssa_sym.sym.Arena) : Result ssa_sym.sym.Arena := do
+  let i := alloc.vec.Vec.len self.table
+  let n ← i * 2#usize
+  let v ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa_sym.sym.NONE
+  let i1 ← n - 1#usize
+  let mask ← lift (UScalar.cast .U64 i1)
+  let v1 ← ssa_sym.sym.Arena.grow_loop0 self.nodes v n mask 0#usize
+  ok { self with table := v1 }
+
+/-- [beamc_core::ssa_sym::sym::{impl core::cmp::PartialEq<beamc_core::ssa_sym::sym::Node> for beamc_core::ssa_sym::sym::Node}::eq]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+def ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq
+  (self : ssa_sym.sym.Node) (other : ssa_sym.sym.Node) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | ssa_sym.sym.Node.Val __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Int __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int __arg1_0 =>
+        lift (core.cmp.impls.PartialEqI64.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.AtomC __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.NilC => ok true
+    | ssa_sym.sym.Node.FloatC __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.LitC __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.I64C __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C __arg1_0 =>
+        lift (core.cmp.impls.PartialEqI64.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.BoolC __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC __arg1_0 =>
+        core.cmp.impls.PartialEqBool.eq __self_0 __arg1_0
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.F64C __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Op __self_0 __self_1 __self_2 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op __arg1_0 __arg1_1 __arg1_2 =>
+        let b ← lift (core.cmp.impls.PartialEqU16.eq __self_0 __arg1_0)
+        if b
+        then
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+          if b1
+          then lift (core.cmp.impls.PartialEqU32.eq __self_2 __arg1_2)
+          else ok false
+        else ok false
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Fails __self_0 __self_1 __self_2 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails __arg1_0 __arg1_1 __arg1_2 =>
+        let b ← lift (core.cmp.impls.PartialEqU16.eq __self_0 __arg1_0)
+        if b
+        then
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+          if b1
+          then lift (core.cmp.impls.PartialEqU32.eq __self_2 __arg1_2)
+          else ok false
+        else ok false
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Imm __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Fresh __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.SpEntry => ok true
+    | ssa_sym.sym.Node.Ctx => ok true
+    | ssa_sym.sym.Node.Csr __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU8.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.CallRet __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU8.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.CallExc __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Add __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Sub __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.And __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Or __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Xor __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Mul __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Shift __self_0 __self_1 __self_2 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift __arg1_0 __arg1_1 __arg1_2 =>
+        let b ← lift (core.cmp.impls.PartialEqU8.eq __self_0 __arg1_0)
+        if b
+        then
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+          if b1
+          then lift (core.cmp.impls.PartialEqU8.eq __self_2 __arg1_2)
+          else ok false
+        else ok false
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Load __self_0 __self_1 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+        else ok false
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.SetCC __self_0 __self_1 __self_2 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC __arg1_0 __arg1_1 __arg1_2 =>
+        let b ← lift (core.cmp.impls.PartialEqU8.eq __self_0 __arg1_0)
+        if b
+        then
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+          if b1
+          then lift (core.cmp.impls.PartialEqU32.eq __self_2 __arg1_2)
+          else ok false
+        else ok false
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Literal __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.XEntry __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.XRet => ok true
+    | ssa_sym.sym.Node.PrimDesc __self_0 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+      | ssa_sym.sym.Node.Opaque _ _ _ => ok true
+    | ssa_sym.sym.Node.Opaque __self_0 __self_1 __self_2 =>
+      match other with
+      | ssa_sym.sym.Node.Val _ => ok true
+      | ssa_sym.sym.Node.Int _ => ok true
+      | ssa_sym.sym.Node.AtomC _ => ok true
+      | ssa_sym.sym.Node.NilC => ok true
+      | ssa_sym.sym.Node.FloatC _ => ok true
+      | ssa_sym.sym.Node.LitC _ => ok true
+      | ssa_sym.sym.Node.I64C _ => ok true
+      | ssa_sym.sym.Node.BoolC _ => ok true
+      | ssa_sym.sym.Node.F64C _ => ok true
+      | ssa_sym.sym.Node.Op _ _ _ => ok true
+      | ssa_sym.sym.Node.Fails _ _ _ => ok true
+      | ssa_sym.sym.Node.Imm _ => ok true
+      | ssa_sym.sym.Node.Fresh _ => ok true
+      | ssa_sym.sym.Node.SpEntry => ok true
+      | ssa_sym.sym.Node.Ctx => ok true
+      | ssa_sym.sym.Node.Csr _ => ok true
+      | ssa_sym.sym.Node.CallRet _ _ => ok true
+      | ssa_sym.sym.Node.CallExc _ => ok true
+      | ssa_sym.sym.Node.Add _ _ => ok true
+      | ssa_sym.sym.Node.Sub _ _ => ok true
+      | ssa_sym.sym.Node.And _ _ => ok true
+      | ssa_sym.sym.Node.Or _ _ => ok true
+      | ssa_sym.sym.Node.Xor _ _ => ok true
+      | ssa_sym.sym.Node.Mul _ _ => ok true
+      | ssa_sym.sym.Node.Shift _ _ _ => ok true
+      | ssa_sym.sym.Node.Load _ _ => ok true
+      | ssa_sym.sym.Node.SetCC _ _ _ => ok true
+      | ssa_sym.sym.Node.Literal _ => ok true
+      | ssa_sym.sym.Node.XEntry _ => ok true
+      | ssa_sym.sym.Node.XRet => ok true
+      | ssa_sym.sym.Node.PrimDesc _ => ok true
+      | ssa_sym.sym.Node.Opaque __arg1_0 __arg1_1 __arg1_2 =>
+        let b ← lift (core.cmp.impls.PartialEqU32.eq __self_0 __arg1_0)
+        if b
+        then
+          let b1 ← lift (core.cmp.impls.PartialEqU32.eq __self_1 __arg1_1)
+          if b1
+          then lift (core.cmp.impls.PartialEqU32.eq __self_2 __arg1_2)
+          else ok false
+        else ok false
+  else ok false
+
+/-- [beamc_core::ssa_sym::sym::MAX_NODES]
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa_sym.sym.MAX_NODES : Result Std.Usize := 1#usize <<< 20#i32
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::intern]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def ssa_sym.sym.Arena.intern_loop.body
+  (v : alloc.vec.Vec ssa_sym.sym.Node) (v1 : alloc.vec.Vec Std.U32)
+  (n : ssa_sym.sym.Node) (size : Std.Usize) (slot : Std.Usize)
+  (found : Std.U32) (searching : Bool) :
+  Result (ControlFlow (Std.Usize × Std.U32 × Bool) (Std.Usize × Std.U32))
+  := do
+  if searching
+  then
+    let e ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
+        slot
+    if e = ssa_sym.sym.NONE
+    then ok (cont (slot, found, false))
+    else
+      let i ← lift (UScalar.cast .Usize e)
+      let n1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa_sym.sym.Node) v i
+      let b ← ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq n1 n
+      if b
+      then ok (cont (slot, e, false))
+      else
+        let i1 ← slot + 1#usize
+        let i2 ← size - 1#usize
+        let slot1 ← lift (i1 &&& i2)
+        ok (cont (slot1, found, searching))
+  else ok (done (slot, found))
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::intern]: loop 0:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+@[rust_loop]
+def ssa_sym.sym.Arena.intern_loop
+  (v : alloc.vec.Vec ssa_sym.sym.Node) (v1 : alloc.vec.Vec Std.U32)
+  (n : ssa_sym.sym.Node) (size : Std.Usize) (slot : Std.Usize)
+  (found : Std.U32) (searching : Bool) :
+  Result (Std.Usize × Std.U32)
+  := do
+  loop
+    (fun (slot1, found1, searching1) => ssa_sym.sym.Arena.intern_loop.body v v1
+      n size slot1 found1 searching1)
+    (slot, found, searching)
+
+/-- [beamc_core::ssa_sym::sym::{beamc_core::ssa_sym::sym::Arena}::intern]:
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
+    Visibility: public -/
+def ssa_sym.sym.Arena.intern
+  (self : ssa_sym.sym.Arena) (n : ssa_sym.sym.Node) :
+  Result (Std.U32 × ssa_sym.sym.Arena)
+  := do
+  let i := alloc.vec.Vec.len self.nodes
+  let i1 ← i * 2#usize
+  let i2 := alloc.vec.Vec.len self.table
+  let self1 ← if i1 >= i2
+                then ssa_sym.sym.Arena.grow self
+                else ok self
+  let size := alloc.vec.Vec.len self1.table
+  let i3 ← ssa_sym.sym.hash_node n
+  let i4 ← size - 1#usize
+  let i5 ← lift (UScalar.cast .U64 i4)
+  let i6 ← lift (i3 &&& i5)
+  let slot ← lift (UScalar.cast .Usize i6)
+  let (slot1, found) ←
+    ssa_sym.sym.Arena.intern_loop self1.nodes self1.table n size slot
+      ssa_sym.sym.NONE true
+  if found != ssa_sym.sym.NONE
+  then ok (found, self1)
+  else
+    let i7 := alloc.vec.Vec.len self1.nodes
+    let i8 ← ssa_sym.sym.MAX_NODES
+    if i7 >= i8
+    then ok (0#u32, { self1 with overflow := true })
+    else
+      let i9 := alloc.vec.Vec.len self1.nodes
+      let id ← lift (UScalar.cast .U32 i9)
+      let v ← alloc.vec.Vec.push self1.nodes n
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          self1.table slot1
+      let v1 := index_mut_back id
+      ok (id, { self1 with nodes := v, table := v1 })
+
+/-- [beamc_core::opt_verify::shape::switch_kind_code]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.switch_kind_code
+  (x : ssa.SwitchKind) : Result Std.U32 := do
+  match x with
+  | ssa.SwitchKind.Exact => ok 0#u32
+  | ssa.SwitchKind.TupleArity => ok 1#u32
+
+/-- [beamc_core::opt_verify::shape::switch_key]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.switch_key
+  (a : ssa.SwitchKey) (b : ssa.SwitchKey) : Result Bool := do
+  match a with
+  | ssa.SwitchKey.Small x =>
+    match b with
+    | ssa.SwitchKey.Small y => ok (x = y)
+    | ssa.SwitchKey.Atom _ => ok false
+  | ssa.SwitchKey.Atom x =>
+    match b with
+    | ssa.SwitchKey.Small _ => ok false
+    | ssa.SwitchKey.Atom y => ok (x = y)
+
+/-- [beamc_core::opt_verify::shape::one_case]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.one_case
+  (x : ssa.SwitchCase) (y : ssa.SwitchCase) : Result Bool := do
+  let keys ← opt_verify.shape.switch_key x.key y.key
+  let i := x.target
+  let i1 := y.target
+  let i2 := alloc.vec.Vec.len x.args
+  let i3 := alloc.vec.Vec.len y.args
+  if keys
+  then if i = i1
+       then ok (i2 = i3)
+       else ok false
+  else ok false
+
+/-- [beamc_core::opt_verify::shape::cases]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop_body]
+def opt_verify.shape.cases_loop.body
+  (a : Slice ssa.SwitchCase) (b : Slice ssa.SwitchCase) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let sc ← Slice.index_usize a i
+      let sc1 ← Slice.index_usize b i
+      let b1 ← opt_verify.shape.one_case sc sc1
+      let same1 ← if b1
+                    then ok same
+                    else ok false
+      let i2 ← i + 1#usize
+      ok (cont (same1, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::opt_verify::shape::cases]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop]
+def opt_verify.shape.cases_loop
+  (a : Slice ssa.SwitchCase) (b : Slice ssa.SwitchCase) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => opt_verify.shape.cases_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::opt_verify::shape::cases]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.cases
+  (a : Slice ssa.SwitchCase) (b : Slice ssa.SwitchCase) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  opt_verify.shape.cases_loop a b (i = i1) 0#usize
+
+/-- [beamc_core::opt_verify::shape::vals]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.vals
+  (a : Slice ssa.ValId) (b : Slice ssa.ValId) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  ok (i = i1)
+
+/-- [beamc_core::opt_verify::shape::fid]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.fid (a : ssa.FuncId) (b : ssa.FuncId) : Result Bool := do
+  ok (a = b)
+
+/-- [beamc_core::opt_verify::shape::bid]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.bid
+  (a : ssa.BlockId) (b : ssa.BlockId) : Result Bool := do
+  ok (a = b)
+
+/-- [beamc_core::opt_verify::shape::same_term_shape]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs'
+    Visibility: public -/
+def opt_verify.shape.same_term_shape
+  (a : ssa.SsaTerm) (b : ssa.SsaTerm) : Result Bool := do
+  match a with
+  | ssa.SsaTerm.Return a_x0 =>
+    match b with
+    | ssa.SsaTerm.Return b_x0 =>
+      let s := alloc.vec.Vec.deref a_x0
+      let s1 := alloc.vec.Vec.deref b_x0
+      opt_verify.shape.vals s s1
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.Jump a_target a_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump b_target b_args =>
+      let b1 ← opt_verify.shape.bid a_target b_target
+      if b1
+      then
+        let s := alloc.vec.Vec.deref a_args
+        let s1 := alloc.vec.Vec.deref b_args
+        opt_verify.shape.vals s s1
+      else ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.Branch _ a_then_bb a_then_args a_else_bb a_else_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ b_then_bb b_then_args b_else_bb b_else_args =>
+      let b1 ← opt_verify.shape.bid a_then_bb b_then_bb
+      if b1
+      then
+        let s := alloc.vec.Vec.deref a_then_args
+        let s1 := alloc.vec.Vec.deref b_then_args
+        let b2 ← opt_verify.shape.vals s s1
+        if b2
+        then
+          let b3 ← opt_verify.shape.bid a_else_bb b_else_bb
+          if b3
+          then
+            let s2 := alloc.vec.Vec.deref a_else_args
+            let s3 := alloc.vec.Vec.deref b_else_args
+            opt_verify.shape.vals s2 s3
+          else ok false
+        else ok false
+      else ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.TailCallDirect a_callee a_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect b_callee b_args =>
+      let b1 ← opt_verify.shape.fid a_callee b_callee
+      if b1
+      then
+        let s := alloc.vec.Vec.deref a_args
+        let s1 := alloc.vec.Vec.deref b_args
+        opt_verify.shape.vals s s1
+      else ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.Raise a_class _ =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise b_class _ => ok (a_class = b_class)
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.Unreachable =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok true
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.Switch _ a_kind a_cases a_default a_default_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ b_kind b_cases b_default b_default_args =>
+      let i ← opt_verify.shape.switch_kind_code a_kind
+      let i1 ← opt_verify.shape.switch_kind_code b_kind
+      if i = i1
+      then
+        let s := alloc.vec.Vec.deref a_cases
+        let s1 := alloc.vec.Vec.deref b_cases
+        let b1 ← opt_verify.shape.cases s s1
+        if b1
+        then
+          let b2 ← opt_verify.shape.bid a_default b_default
+          if b2
+          then
+            let s2 := alloc.vec.Vec.deref a_default_args
+            let s3 := alloc.vec.Vec.deref b_default_args
+            opt_verify.shape.vals s2 s3
+          else ok false
+        else ok false
+      else ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.TailCallApply _ _ a_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ b_args =>
+      let s := alloc.vec.Vec.deref a_args
+      let s1 := alloc.vec.Vec.deref b_args
+      opt_verify.shape.vals s s1
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.TailCallFun _ a_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ b_args =>
+      let s := alloc.vec.Vec.deref a_args
+      let s1 := alloc.vec.Vec.deref b_args
+      opt_verify.shape.vals s s1
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  | ssa.SsaTerm.TailCallBif a_mod_atom a_fun_atom a_args =>
+    match b with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump _ _ => ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif b_mod_atom b_fun_atom b_args =>
+      if a_mod_atom = b_mod_atom
+      then
+        if a_fun_atom = b_fun_atom
+        then
+          let s := alloc.vec.Vec.deref a_args
+          let s1 := alloc.vec.Vec.deref b_args
+          opt_verify.shape.vals s s1
+        else ok false
+      else ok false
+
+/-- [beamc_core::opt_verify::shape::bs_kind_code]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.bs_kind_code (x : ssa.BsKind) : Result Std.U32 := do
+  match x with
+  | ssa.BsKind.Integer => ok 0#u32
+  | ssa.BsKind.Float => ok 1#u32
+  | ssa.BsKind.Binary => ok 2#u32
+  | ssa.BsKind.Utf8 => ok 3#u32
+  | ssa.BsKind.Utf16 => ok 4#u32
+  | ssa.BsKind.Utf32 => ok 5#u32
+  | ssa.BsKind.String => ok 6#u32
+  | ssa.BsKind.Append => ok 7#u32
+  | ssa.BsKind.PrivateAppend => ok 8#u32
+
+/-- [beamc_core::opt_verify::shape::inline_bif_code]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.inline_bif_code (x : ssa.InlineBif) : Result Std.U32 := do
+  match x with
+  | ssa.InlineBif.Element => ok 0#u32
+  | ssa.InlineBif.TupleSize => ok 1#u32
+  | ssa.InlineBif.Hd => ok 2#u32
+  | ssa.InlineBif.Tl => ok 3#u32
+  | ssa.InlineBif.ByteSize => ok 4#u32
+  | ssa.InlineBif.BitSize => ok 5#u32
+  | ssa.InlineBif.MathSqrt => ok 6#u32
+  | ssa.InlineBif.Trunc => ok 7#u32
+  | ssa.InlineBif.Rem => ok 8#u32
+  | ssa.InlineBif.Div => ok 9#u32
+  | ssa.InlineBif.Band => ok 10#u32
+  | ssa.InlineBif.Bor => ok 11#u32
+  | ssa.InlineBif.Bxor => ok 12#u32
+  | ssa.InlineBif.Bsl => ok 13#u32
+  | ssa.InlineBif.Bsr => ok 14#u32
+  | ssa.InlineBif.Bnot => ok 15#u32
+
+/-- [beamc_core::opt_verify::shape::float_op_code]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.float_op_code (x : ssa.FloatOp) : Result Std.U32 := do
+  match x with
+  | ssa.FloatOp.Add => ok 0#u32
+  | ssa.FloatOp.Sub => ok 1#u32
+  | ssa.FloatOp.Mul => ok 2#u32
+  | ssa.FloatOp.Div => ok 3#u32
+  | ssa.FloatOp.Neg => ok 4#u32
+  | ssa.FloatOp.Sqrt => ok 5#u32
+
+/-- [beamc_core::opt_verify::shape::cmp_op_code]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.cmp_op_code (x : ssa.CmpOp) : Result Std.U32 := do
+  match x with
+  | ssa.CmpOp.EqExact => ok 0#u32
+  | ssa.CmpOp.NeExact => ok 1#u32
+  | ssa.CmpOp.Eq => ok 2#u32
+  | ssa.CmpOp.Ne => ok 3#u32
+  | ssa.CmpOp.Lt => ok 4#u32
+  | ssa.CmpOp.Ge => ok 5#u32
+
+/-- [beamc_core::opt_verify::shape::type_test_code]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.type_test_code (x : ssa.TypeTest) : Result Std.U32 := do
+  match x with
+  | ssa.TypeTest.Integer => ok 0#u32
+  | ssa.TypeTest.Float => ok 1#u32
+  | ssa.TypeTest.Number => ok 2#u32
+  | ssa.TypeTest.Atom => ok 3#u32
+  | ssa.TypeTest.Pid => ok 4#u32
+  | ssa.TypeTest.Reference => ok 5#u32
+  | ssa.TypeTest.Port => ok 6#u32
+  | ssa.TypeTest.Nil => ok 7#u32
+  | ssa.TypeTest.Binary => ok 8#u32
+  | ssa.TypeTest.Bitstring => ok 9#u32
+  | ssa.TypeTest.List => ok 10#u32
+  | ssa.TypeTest.NonEmptyList => ok 11#u32
+  | ssa.TypeTest.Tuple => ok 12#u32
+  | ssa.TypeTest.Map => ok 13#u32
+  | ssa.TypeTest.Function => ok 14#u32
+  | ssa.TypeTest.Boolean => ok 15#u32
+  | ssa.TypeTest.AnyNativeRecord => ok 16#u32
+
+/-- [beamc_core::opt_verify::shape::u8s]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop_body]
+def opt_verify.shape.u8s_loop.body
+  (a : Slice Std.U8) (b : Slice Std.U8) (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let i2 ← Slice.index_usize a i
+      let i3 ← Slice.index_usize b i
+      let same1 ← if i2 != i3
+                    then ok false
+                    else ok same
+      let i4 ← i + 1#usize
+      ok (cont (same1, i4))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::opt_verify::shape::u8s]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop]
+def opt_verify.shape.u8s_loop
+  (a : Slice Std.U8) (b : Slice Std.U8) (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => opt_verify.shape.u8s_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::opt_verify::shape::u8s]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.u8s
+  (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  opt_verify.shape.u8s_loop a b (i = i1) 0#usize
+
+/-- [beamc_core::opt_verify::shape::segment]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.segment
+  (a : ssa.BsSegment) (b : ssa.BsSegment) : Result Bool := do
+  let i ← opt_verify.shape.bs_kind_code a.kind
+  let i1 ← opt_verify.shape.bs_kind_code b.kind
+  if i = i1
+  then
+    if a.unit = b.unit
+    then
+      if a.flags = b.flags
+      then
+        let s := alloc.vec.Vec.deref a.bytes
+        let s1 := alloc.vec.Vec.deref b.bytes
+        opt_verify.shape.u8s s s1
+      else ok false
+    else ok false
+  else ok false
+
+/-- [beamc_core::opt_verify::shape::segments]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop_body]
+def opt_verify.shape.segments_loop.body
+  (a : Slice ssa.BsSegment) (b : Slice ssa.BsSegment) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let bs ← Slice.index_usize a i
+      let bs1 ← Slice.index_usize b i
+      let b1 ← opt_verify.shape.segment bs bs1
+      let same1 ← if b1
+                    then ok same
+                    else ok false
+      let i2 ← i + 1#usize
+      ok (cont (same1, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::opt_verify::shape::segments]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop]
+def opt_verify.shape.segments_loop
+  (a : Slice ssa.BsSegment) (b : Slice ssa.BsSegment) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => opt_verify.shape.segments_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::opt_verify::shape::segments]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.segments
+  (a : Slice ssa.BsSegment) (b : Slice ssa.BsSegment) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  opt_verify.shape.segments_loop a b (i = i1) 0#usize
+
+/-- [beamc_core::opt_verify::shape::int_bit_op]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.int_bit_op
+  (a : ssa.IntBitOp) (b : ssa.IntBitOp) : Result Bool := do
+  match a with
+  | ssa.IntBitOp.Band =>
+    match b with
+    | ssa.IntBitOp.Band => ok true
+    | ssa.IntBitOp.Bor => ok false
+    | ssa.IntBitOp.Bxor => ok false
+    | ssa.IntBitOp.Bnot => ok false
+    | ssa.IntBitOp.Shl _ => ok false
+    | ssa.IntBitOp.Sar _ => ok false
+  | ssa.IntBitOp.Bor =>
+    match b with
+    | ssa.IntBitOp.Band => ok false
+    | ssa.IntBitOp.Bor => ok true
+    | ssa.IntBitOp.Bxor => ok false
+    | ssa.IntBitOp.Bnot => ok false
+    | ssa.IntBitOp.Shl _ => ok false
+    | ssa.IntBitOp.Sar _ => ok false
+  | ssa.IntBitOp.Bxor =>
+    match b with
+    | ssa.IntBitOp.Band => ok false
+    | ssa.IntBitOp.Bor => ok false
+    | ssa.IntBitOp.Bxor => ok true
+    | ssa.IntBitOp.Bnot => ok false
+    | ssa.IntBitOp.Shl _ => ok false
+    | ssa.IntBitOp.Sar _ => ok false
+  | ssa.IntBitOp.Bnot =>
+    match b with
+    | ssa.IntBitOp.Band => ok false
+    | ssa.IntBitOp.Bor => ok false
+    | ssa.IntBitOp.Bxor => ok false
+    | ssa.IntBitOp.Bnot => ok true
+    | ssa.IntBitOp.Shl _ => ok false
+    | ssa.IntBitOp.Sar _ => ok false
+  | ssa.IntBitOp.Shl x =>
+    match b with
+    | ssa.IntBitOp.Band => ok false
+    | ssa.IntBitOp.Bor => ok false
+    | ssa.IntBitOp.Bxor => ok false
+    | ssa.IntBitOp.Bnot => ok false
+    | ssa.IntBitOp.Shl y => ok (x = y)
+    | ssa.IntBitOp.Sar _ => ok false
+  | ssa.IntBitOp.Sar x =>
+    match b with
+    | ssa.IntBitOp.Band => ok false
+    | ssa.IntBitOp.Bor => ok false
+    | ssa.IntBitOp.Bxor => ok false
+    | ssa.IntBitOp.Bnot => ok false
+    | ssa.IntBitOp.Shl _ => ok false
+    | ssa.IntBitOp.Sar y => ok (x = y)
+
+/-- [beamc_core::opt_verify::shape::record]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.record
+  (a : ssa.RecordRef) (b : ssa.RecordRef) : Result Bool := do
+  if a.mod_atom = b.mod_atom
+  then ok (a.name_atom = b.name_atom)
+  else ok false
+
+/-- [beamc_core::opt_verify::shape::orecord]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.orecord
+  (a : Option ssa.RecordRef) (b : Option ssa.RecordRef) : Result Bool := do
+  match a with
+  | none => match b with
+            | none => ok true
+            | some _ => ok false
+  | some x =>
+    match b with
+    | none => ok false
+    | some y => opt_verify.shape.record x y
+
+/-- [beamc_core::opt_verify::shape::u32s]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop_body]
+def opt_verify.shape.u32s_loop.body
+  (a : Slice Std.U32) (b : Slice Std.U32) (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let i2 ← Slice.index_usize a i
+      let i3 ← Slice.index_usize b i
+      let same1 ← if i2 != i3
+                    then ok false
+                    else ok same
+      let i4 ← i + 1#usize
+      ok (cont (same1, i4))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::opt_verify::shape::u32s]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+@[rust_loop]
+def opt_verify.shape.u32s_loop
+  (a : Slice Std.U32) (b : Slice Std.U32) (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => opt_verify.shape.u32s_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::opt_verify::shape::u32s]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.u32s
+  (a : Slice Std.U32) (b : Slice Std.U32) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  opt_verify.shape.u32s_loop a b (i = i1) 0#usize
+
+/-- [beamc_core::opt_verify::shape::prim_op]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs'
+    Visibility: public -/
+def opt_verify.shape.prim_op
+  (a : ssa.PrimOp) (b : ssa.PrimOp) : Result Bool := do
+  match a with
+  | ssa.PrimOp.TypeTest a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest b_x0 =>
+      let i ← opt_verify.shape.type_test_code a_x0
+      let i1 ← opt_verify.shape.type_test_code b_x0
+      ok (i = i1)
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.IsFunctionArity =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok true
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.TestArity a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity b_x0 => ok (a_x0 = b_x0)
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.IsTaggedTuple a_arity a_tag_atom =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple b_arity b_tag_atom =>
+      if a_arity = b_arity
+      then ok (a_tag_atom = b_tag_atom)
+      else ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.IsNativeRecord a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord b_x0 => opt_verify.shape.record a_x0 b_x0
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.IsRecordAccessible =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok true
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.Cmp a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp b_x0 =>
+      let i ← opt_verify.shape.cmp_op_code a_x0
+      let i1 ← opt_verify.shape.cmp_op_code b_x0
+      ok (i = i1)
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.HasMapFields =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok true
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.TupleSetElement a_idx =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement b_idx => ok (a_idx = b_idx)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.UpdateRecord a_size a_idxs a_inplace =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord b_size b_idxs b_inplace =>
+      if a_size = b_size
+      then
+        let s := alloc.vec.Vec.deref a_idxs
+        let s1 := alloc.vec.Vec.deref b_idxs
+        let b1 ← opt_verify.shape.u32s s s1
+        if b1
+        then ok (a_inplace = b_inplace)
+        else ok false
+      else ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.MapGetElements =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok true
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.MapPutAssoc =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok true
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.MapPutExact =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok true
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.PutRecord a_record a_create a_keys =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord b_record b_create b_keys =>
+      let b1 ← opt_verify.shape.orecord a_record b_record
+      if b1
+      then
+        if a_create = b_create
+        then
+          let s := alloc.vec.Vec.deref a_keys
+          let s1 := alloc.vec.Vec.deref b_keys
+          opt_verify.shape.u32s s s1
+        else ok false
+      else ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.GetRecordElements a_keys =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements b_keys =>
+      let s := alloc.vec.Vec.deref a_keys
+      let s1 := alloc.vec.Vec.deref b_keys
+      opt_verify.shape.u32s s s1
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.GetRecordField a_record a_field =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField b_record b_field =>
+      let b1 ← opt_verify.shape.orecord a_record b_record
+      if b1
+      then ok (a_field = b_field)
+      else ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.GetException =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok true
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.CatchValue =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok true
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BuildStacktrace =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok true
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RawRaise =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok true
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.ReRaise =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok true
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.Raise a_class =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise b_class => ok (a_class = b_class)
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatFromTerm =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok true
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatUnbox =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok true
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatBox =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok true
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatArith a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith b_x0 =>
+      let i ← opt_verify.shape.float_op_code a_x0
+      let i1 ← opt_verify.shape.float_op_code b_x0
+      ok (i = i1)
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatArithUnchecked a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked b_x0 =>
+      let i ← opt_verify.shape.float_op_code a_x0
+      let i1 ← opt_verify.shape.float_op_code b_x0
+      ok (i = i1)
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatCmp a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp b_x0 =>
+      let i ← opt_verify.shape.cmp_op_code a_x0
+      let i1 ← opt_verify.shape.cmp_op_code b_x0
+      ok (i = i1)
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.FloatTrunc a_mod_atom a_fun_atom =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc b_mod_atom b_fun_atom =>
+      if a_mod_atom = b_mod_atom
+      then ok (a_fun_atom = b_fun_atom)
+      else ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.IntBitOp a_x0 =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp b_x0 => opt_verify.shape.int_bit_op a_x0 b_x0
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.Bif a_bif a_mod_atom a_fun_atom =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif b_bif b_mod_atom b_fun_atom =>
+      let i ← opt_verify.shape.inline_bif_code a_bif
+      let i1 ← opt_verify.shape.inline_bif_code b_bif
+      if i = i1
+      then
+        if a_mod_atom = b_mod_atom
+        then ok (a_fun_atom = b_fun_atom)
+        else ok false
+      else ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.CheckTimeout =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok true
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RecvNext =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok true
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RecvTimeout =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok true
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RecvMarkerReserve =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok true
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RecvMarkerBind =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok true
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RecvMarkerUse =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok true
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.RecvMarkerClear =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok true
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsStartMatch =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok true
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsGetPosition =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok true
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsSetPosition =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok true
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsGetTail =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok true
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsTestTail a_bits =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail b_bits => ok (a_bits = b_bits)
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsTestUnit a_unit =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit b_unit => ok (a_unit = b_unit)
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsEnsureAtLeast a_bits a_unit =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast b_bits b_unit =>
+      if a_bits = b_bits
+      then ok (a_unit = b_unit)
+      else ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsEnsureExactly a_bits =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly b_bits => ok (a_bits = b_bits)
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsMatchString a_bits a_bytes =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString b_bits b_bytes =>
+      if a_bits = b_bits
+      then
+        let s := alloc.vec.Vec.deref a_bytes
+        let s1 := alloc.vec.Vec.deref b_bytes
+        opt_verify.shape.u8s s s1
+      else ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsEqual a_bits a_value =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual b_bits b_value =>
+      if a_bits = b_bits
+      then ok (a_value = b_value)
+      else ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsGet a_kind a_unit a_flags =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet b_kind b_unit b_flags =>
+      let i ← opt_verify.shape.bs_kind_code a_kind
+      let i1 ← opt_verify.shape.bs_kind_code b_kind
+      if i = i1
+      then if a_unit = b_unit
+           then ok (a_flags = b_flags)
+           else ok false
+      else ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsSkip a_kind a_unit a_flags =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip b_kind b_unit b_flags =>
+      let i ← opt_verify.shape.bs_kind_code a_kind
+      let i1 ← opt_verify.shape.bs_kind_code b_kind
+      if i = i1
+      then if a_unit = b_unit
+           then ok (a_flags = b_flags)
+           else ok false
+      else ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsInitWritable =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok true
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.BsCreateBin a_unit a_segments =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin b_unit b_segments =>
+      if a_unit = b_unit
+      then
+        let s := alloc.vec.Vec.deref a_segments
+        let s1 := alloc.vec.Vec.deref b_segments
+        opt_verify.shape.segments s s1
+      else ok false
+    | ssa.PrimOp.NifStart => ok false
+  | ssa.PrimOp.NifStart =>
+    match b with
+    | ssa.PrimOp.TypeTest _ => ok false
+    | ssa.PrimOp.IsFunctionArity => ok false
+    | ssa.PrimOp.TestArity _ => ok false
+    | ssa.PrimOp.IsTaggedTuple _ _ => ok false
+    | ssa.PrimOp.IsNativeRecord _ => ok false
+    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.Cmp _ => ok false
+    | ssa.PrimOp.HasMapFields => ok false
+    | ssa.PrimOp.TupleSetElement _ => ok false
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok false
+    | ssa.PrimOp.MapGetElements => ok false
+    | ssa.PrimOp.MapPutAssoc => ok false
+    | ssa.PrimOp.MapPutExact => ok false
+    | ssa.PrimOp.PutRecord _ _ _ => ok false
+    | ssa.PrimOp.GetRecordElements _ => ok false
+    | ssa.PrimOp.GetRecordField _ _ => ok false
+    | ssa.PrimOp.GetException => ok false
+    | ssa.PrimOp.CatchValue => ok false
+    | ssa.PrimOp.BuildStacktrace => ok false
+    | ssa.PrimOp.RawRaise => ok false
+    | ssa.PrimOp.ReRaise => ok false
+    | ssa.PrimOp.Raise _ => ok false
+    | ssa.PrimOp.FloatFromTerm => ok false
+    | ssa.PrimOp.FloatUnbox => ok false
+    | ssa.PrimOp.FloatBox => ok false
+    | ssa.PrimOp.FloatArith _ => ok false
+    | ssa.PrimOp.FloatArithUnchecked _ => ok false
+    | ssa.PrimOp.FloatCmp _ => ok false
+    | ssa.PrimOp.FloatTrunc _ _ => ok false
+    | ssa.PrimOp.IntBitOp _ => ok false
+    | ssa.PrimOp.Bif _ _ _ => ok false
+    | ssa.PrimOp.CheckTimeout => ok false
+    | ssa.PrimOp.RecvNext => ok false
+    | ssa.PrimOp.RecvTimeout => ok false
+    | ssa.PrimOp.RecvMarkerReserve => ok false
+    | ssa.PrimOp.RecvMarkerBind => ok false
+    | ssa.PrimOp.RecvMarkerUse => ok false
+    | ssa.PrimOp.RecvMarkerClear => ok false
+    | ssa.PrimOp.BsStartMatch => ok false
+    | ssa.PrimOp.BsGetPosition => ok false
+    | ssa.PrimOp.BsSetPosition => ok false
+    | ssa.PrimOp.BsGetTail => ok false
+    | ssa.PrimOp.BsTestTail _ => ok false
+    | ssa.PrimOp.BsTestUnit _ => ok false
+    | ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+    | ssa.PrimOp.BsEnsureExactly _ => ok false
+    | ssa.PrimOp.BsMatchString _ _ => ok false
+    | ssa.PrimOp.BsEqual _ _ => ok false
+    | ssa.PrimOp.BsGet _ _ _ => ok false
+    | ssa.PrimOp.BsSkip _ _ _ => ok false
+    | ssa.PrimOp.BsInitWritable => ok false
+    | ssa.PrimOp.BsCreateBin _ _ => ok false
+    | ssa.PrimOp.NifStart => ok true
+
+/-- [beamc_core::opt_verify::shape::oval]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.oval
+  (a : Option ssa.ValId) (b : Option ssa.ValId) : Result Bool := do
+  match a with
+  | none => match b with
+            | none => ok true
+            | some _ => ok false
+  | some _ => match b with
+              | none => ok false
+              | some _ => ok true
+
+/-- [beamc_core::opt_verify::shape::obid]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.obid
+  (a : Option ssa.BlockId) (b : Option ssa.BlockId) : Result Bool := do
+  match a with
+  | none => match b with
+            | none => ok true
+            | some _ => ok false
+  | some x => match b with
+              | none => ok false
+              | some y => ok (x = y)
+
+/-- [beamc_core::opt_verify::shape::same_instr_shape]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs'
+    Visibility: public -/
+def opt_verify.shape.same_instr_shape
+  (a : ssa.SsaInstr) (b : ssa.SsaInstr) : Result Bool := do
+  match a with
+  | ssa.SsaInstr.ConstSmall _ a_val =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ b_val => ok (a_val = b_val)
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ a_atom_id =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ b_atom_id => ok (a_atom_id = b_atom_id)
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok true
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ a_bits =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ b_bits => ok (a_bits = b_bits)
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok true
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ a_fail =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ b_fail => opt_verify.shape.bid a_fail b_fail
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ a_overflow =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ b_overflow =>
+      opt_verify.shape.obid a_overflow b_overflow
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ a_overflow =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ b_overflow =>
+      opt_verify.shape.obid a_overflow b_overflow
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ a_overflow =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ b_overflow =>
+      opt_verify.shape.obid a_overflow b_overflow
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ a_fail =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ b_fail => opt_verify.shape.bid a_fail b_fail
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ a_fail =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ b_fail => opt_verify.shape.bid a_fail b_fail
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok true
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok true
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ a_elems a_stack_alloc =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ b_elems b_stack_alloc =>
+      let s := alloc.vec.Vec.deref a_elems
+      let s1 := alloc.vec.Vec.deref b_elems
+      let b1 ← opt_verify.shape.vals s s1
+      if b1
+      then ok (a_stack_alloc = b_stack_alloc)
+      else ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ a_idx =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ b_idx => ok (a_idx = b_idx)
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok true
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok true
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok true
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.CallDirect a_dsts a_callee a_args a_exc =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect b_dsts b_callee b_args b_exc =>
+      let s := alloc.vec.Vec.deref a_dsts
+      let s1 := alloc.vec.Vec.deref b_dsts
+      let b1 ← opt_verify.shape.vals s s1
+      if b1
+      then
+        let b2 ← opt_verify.shape.fid a_callee b_callee
+        if b2
+        then
+          let s2 := alloc.vec.Vec.deref a_args
+          let s3 := alloc.vec.Vec.deref b_args
+          let b3 ← opt_verify.shape.vals s2 s3
+          if b3
+          then opt_verify.shape.obid a_exc b_exc
+          else ok false
+        else ok false
+      else ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ a_mod_atom a_fun_atom a_args a_exc =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ b_mod_atom b_fun_atom b_args b_exc =>
+      if a_mod_atom = b_mod_atom
+      then
+        if a_fun_atom = b_fun_atom
+        then
+          let s := alloc.vec.Vec.deref a_args
+          let s1 := alloc.vec.Vec.deref b_args
+          let b1 ← opt_verify.shape.vals s s1
+          if b1
+          then opt_verify.shape.obid a_exc b_exc
+          else ok false
+        else ok false
+      else ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ a_args a_exc =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ b_args b_exc =>
+      let s := alloc.vec.Vec.deref a_args
+      let s1 := alloc.vec.Vec.deref b_args
+      let b1 ← opt_verify.shape.vals s s1
+      if b1
+      then opt_verify.shape.obid a_exc b_exc
+      else ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ a_move_unique =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ b_move_unique =>
+      ok (a_move_unique = b_move_unique)
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok true
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvWait a_timeout a_timeout_bb =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait b_timeout b_timeout_bb =>
+      let b1 ← opt_verify.shape.oval a_timeout b_timeout
+      if b1
+      then opt_verify.shape.obid a_timeout_bb b_timeout_bb
+      else ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvRemove =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok true
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.RedsCheck a_cost =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck b_cost => ok (a_cost = b_cost)
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.HeapCheck a_words =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck b_words => ok (a_words = b_words)
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Line a_line =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line b_line => ok (a_line = b_line)
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ a_lit =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ b_lit => ok (a_lit = b_lit)
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ a_callee a_free =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ b_callee b_free =>
+      let b1 ← opt_verify.shape.fid a_callee b_callee
+      if b1
+      then
+        let s := alloc.vec.Vec.deref a_free
+        let s1 := alloc.vec.Vec.deref b_free
+        opt_verify.shape.vals s s1
+      else ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ a_args a_exc =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ b_args b_exc =>
+      let s := alloc.vec.Vec.deref a_args
+      let s1 := alloc.vec.Vec.deref b_args
+      let b1 ← opt_verify.shape.vals s s1
+      if b1
+      then opt_verify.shape.obid a_exc b_exc
+      else ok false
+    | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim a_dsts a_op a_args a_fail =>
+    match b with
+    | ssa.SsaInstr.ConstSmall _ _ => ok false
+    | ssa.SsaInstr.ConstAtom _ _ => ok false
+    | ssa.SsaInstr.ConstNil _ => ok false
+    | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+    | ssa.SsaInstr.BoxI64 _ _ => ok false
+    | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+    | ssa.SsaInstr.Add _ _ _ _ => ok false
+    | ssa.SsaInstr.Sub _ _ _ _ => ok false
+    | ssa.SsaInstr.Mul _ _ _ _ => ok false
+    | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+    | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+    | ssa.SsaInstr.CmpEq _ _ _ => ok false
+    | ssa.SsaInstr.CmpLt _ _ _ => ok false
+    | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+    | ssa.SsaInstr.TupleGet _ _ _ => ok false
+    | ssa.SsaInstr.MakeCons _ _ _ => ok false
+    | ssa.SsaInstr.ConsHead _ _ => ok false
+    | ssa.SsaInstr.ConsTail _ _ => ok false
+    | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+    | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+    | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    | ssa.SsaInstr.Send _ _ _ _ => ok false
+    | ssa.SsaInstr.RecvPeek _ _ => ok false
+    | ssa.SsaInstr.RecvWait _ _ => ok false
+    | ssa.SsaInstr.RecvRemove => ok false
+    | ssa.SsaInstr.RedsCheck _ => ok false
+    | ssa.SsaInstr.HeapCheck _ => ok false
+    | ssa.SsaInstr.Line _ => ok false
+    | ssa.SsaInstr.ConstLiteral _ _ => ok false
+    | ssa.SsaInstr.MakeFun _ _ _ => ok false
+    | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+    | ssa.SsaInstr.Prim b_dsts b_op b_args b_fail =>
+      let s := alloc.vec.Vec.deref a_dsts
+      let s1 := alloc.vec.Vec.deref b_dsts
+      let b1 ← opt_verify.shape.vals s s1
+      if b1
+      then
+        let b2 ← opt_verify.shape.prim_op a_op b_op
+        if b2
+        then
+          let s2 := alloc.vec.Vec.deref a_args
+          let s3 := alloc.vec.Vec.deref b_args
+          let b3 ← opt_verify.shape.vals s2 s3
+          if b3
+          then opt_verify.shape.obid a_fail b_fail
+          else ok false
+        else ok false
+      else ok false
+
+/-- [beamc_core::opt_verify::has_none]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.has_none_loop.body
+  (xs : Slice Std.U32) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize xs i
+    let found1 ← if i2 = ssa_sym.sym.NONE
+                   then ok true
+                   else ok found
+    let i3 ← i + 1#usize
+    ok (cont (found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::opt_verify::has_none]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.has_none_loop
+  (xs : Slice Std.U32) (found : Bool) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, i1) => opt_verify.has_none_loop.body xs found1 i1)
+    (found, i)
+
+/-- [beamc_core::opt_verify::has_none]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[reducible]
+def opt_verify.has_none (xs : Slice Std.U32) : Result Bool := do
+  opt_verify.has_none_loop xs false 0#usize
+
+/-- [beamc_core::opt_verify::run_end]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.run_end_loop.body
+  (xs : Slice (Std.U32 × Std.U32)) (a : Std.Usize) (e : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i := Slice.len xs
+  if e < i
+  then
+    let (_, i1) ← Slice.index_usize xs e
+    let (_, i2) ← Slice.index_usize xs a
+    if i1 = i2
+    then let e1 ← e + 1#usize
+         ok (cont e1)
+    else ok (done e)
+  else ok (done e)
+
+/-- [beamc_core::opt_verify::run_end]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.run_end_loop
+  (xs : Slice (Std.U32 × Std.U32)) (a : Std.Usize) (e : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun e1 => opt_verify.run_end_loop.body xs a e1)
+    e
+
+/-- [beamc_core::opt_verify::run_end]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[reducible]
+def opt_verify.run_end
+  (xs : Slice (Std.U32 × Std.U32)) (a : Std.Usize) : Result Std.Usize := do
+  opt_verify.run_end_loop xs a a
+
+/-- [beamc_core::opt_verify::REJECT_FLOATING]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_FLOATING : Std.U8 := 4#u8
+
+/-- [beamc_core::opt_verify::VALID]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.VALID : Std.U8 := 0#u8
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop body 2:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.same_exit_runs_loop0_loop0_loop0.body
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (j : Std.Usize) (je : Std.Usize) (a : Std.Usize) (used : alloc.vec.Vec Bool)
+  (hit : Bool) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
+    ((alloc.vec.Vec Bool) × Bool))
+  := do
+  if b < je
+  then
+    let (used1, hit1) ←
+      if hit
+      then ok (used, hit)
+      else
+        do
+        let i ← b - j
+        let b1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) used
+            i
+        if b1
+        then ok (used, hit)
+        else
+          let (i1, _) ← Slice.index_usize gx b
+          let (i2, _) ← Slice.index_usize fx a
+          if i1 = i2
+          then
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Bool) used i
+            let used2 := index_mut_back true
+            ok (used2, true)
+          else ok (used, hit)
+    let b1 ← b + 1#usize
+    ok (cont (used1, hit1, b1))
+  else ok (done (used, hit))
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop 2:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.same_exit_runs_loop0_loop0_loop0
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (j : Std.Usize) (je : Std.Usize) (used : alloc.vec.Vec Bool) (a : Std.Usize)
+  (hit : Bool) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × Bool)
+  := do
+  loop
+    (fun (used1, hit1, b1) => opt_verify.same_exit_runs_loop0_loop0_loop0.body
+      fx gx j je a used1 hit1 b1)
+    (used, hit, b)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop body 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.same_exit_runs_loop0_loop0.body
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (j : Std.Usize) (ie : Std.Usize) (je : Std.Usize) (code : Std.U8)
+  (used : alloc.vec.Vec Bool) (a : Std.Usize) :
+  Result (ControlFlow (Std.U8 × (alloc.vec.Vec Bool) × Std.Usize) Std.U8)
+  := do
+  if a < ie
+  then
+    if code = opt_verify.VALID
+    then
+      let (used1, hit) ←
+        opt_verify.same_exit_runs_loop0_loop0_loop0 fx gx j je used a false j
+      let code1 ← if hit
+                    then ok code
+                    else ok opt_verify.REJECT_FLOATING
+      let a1 ← a + 1#usize
+      ok (cont (code1, used1, a1))
+    else ok (done code)
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.same_exit_runs_loop0_loop0
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (code : Std.U8) (j : Std.Usize) (ie : Std.Usize) (je : Std.Usize)
+  (used : alloc.vec.Vec Bool) (a : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (code1, used1, a1) => opt_verify.same_exit_runs_loop0_loop0.body fx gx
+      j ie je code1 used1 a1)
+    (code, used, a)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop body 4:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.same_exit_runs_loop0_loop1_loop0.body
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (j : Std.Usize) (je : Std.Usize) (a : Std.Usize) (used : alloc.vec.Vec Bool)
+  (hit : Bool) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
+    ((alloc.vec.Vec Bool) × Bool))
+  := do
+  if b < je
+  then
+    let (used1, hit1) ←
+      if hit
+      then ok (used, hit)
+      else
+        do
+        let i ← b - j
+        let b1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) used
+            i
+        if b1
+        then ok (used, hit)
+        else
+          let (i1, _) ← Slice.index_usize gx b
+          let (i2, _) ← Slice.index_usize fx a
+          if i1 = i2
+          then
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Bool) used i
+            let used2 := index_mut_back true
+            ok (used2, true)
+          else ok (used, hit)
+    let b1 ← b + 1#usize
+    ok (cont (used1, hit1, b1))
+  else ok (done (used, hit))
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop 4:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.same_exit_runs_loop0_loop1_loop0
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (j : Std.Usize) (je : Std.Usize) (used : alloc.vec.Vec Bool) (a : Std.Usize)
+  (hit : Bool) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × Bool)
+  := do
+  loop
+    (fun (used1, hit1, b1) => opt_verify.same_exit_runs_loop0_loop1_loop0.body
+      fx gx j je a used1 hit1 b1)
+    (used, hit, b)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop body 3:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.same_exit_runs_loop0_loop1.body
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (j : Std.Usize) (ie : Std.Usize) (je : Std.Usize) (code : Std.U8)
+  (used : alloc.vec.Vec Bool) (a : Std.Usize) :
+  Result (ControlFlow (Std.U8 × (alloc.vec.Vec Bool) × Std.Usize) Std.U8)
+  := do
+  if a < ie
+  then
+    if code = opt_verify.VALID
+    then
+      let (used1, hit) ←
+        opt_verify.same_exit_runs_loop0_loop1_loop0 fx gx j je used a false j
+      let code1 ← if hit
+                    then ok code
+                    else ok opt_verify.REJECT_FLOATING
+      let a1 ← a + 1#usize
+      ok (cont (code1, used1, a1))
+    else ok (done code)
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop 3:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.same_exit_runs_loop0_loop1
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (code : Std.U8) (j : Std.Usize) (ie : Std.Usize) (je : Std.Usize)
+  (used : alloc.vec.Vec Bool) (a : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (code1, used1, a1) => opt_verify.same_exit_runs_loop0_loop1.body fx gx
+      j ie je code1 used1 a1)
+    (code, used, a)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.same_exit_runs_loop0.body
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (code : Std.U8) (i : Std.Usize) (j : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize × Std.Usize) Std.U8)
+  := do
+  if code = opt_verify.VALID
+  then
+    let i1 := Slice.len fx
+    if i < i1
+    then
+      let i2 := Slice.len fx
+      if i >= i2
+      then ok (cont (opt_verify.REJECT_FLOATING, i, j))
+      else
+        let i3 := Slice.len gx
+        if j >= i3
+        then ok (cont (opt_verify.REJECT_FLOATING, i, j))
+        else
+          let ie ← opt_verify.run_end fx i
+          let je ← opt_verify.run_end gx j
+          let (_, i4) ← Slice.index_usize fx i
+          let (_, i5) ← Slice.index_usize gx j
+          if i4 != i5
+          then ok (cont (opt_verify.REJECT_FLOATING, ie, je))
+          else
+            let i6 ← ie - i
+            let i7 ← je - j
+            if i6 != i7
+            then ok (cont (opt_verify.REJECT_FLOATING, ie, je))
+            else
+              let used ←
+                alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new
+                  Bool) i7 false
+              let code1 ←
+                opt_verify.same_exit_runs_loop0_loop0 fx gx code j ie je used i
+              ok (cont (code1, ie, je))
+    else
+      let i2 := Slice.len gx
+      if j < i2
+      then
+        let i3 := Slice.len fx
+        if i >= i3
+        then ok (cont (opt_verify.REJECT_FLOATING, i, j))
+        else
+          let i4 := Slice.len gx
+          if j >= i4
+          then ok (cont (opt_verify.REJECT_FLOATING, i, j))
+          else
+            let ie ← opt_verify.run_end fx i
+            let je ← opt_verify.run_end gx j
+            let (_, i5) ← Slice.index_usize fx i
+            let (_, i6) ← Slice.index_usize gx j
+            if i5 != i6
+            then ok (cont (opt_verify.REJECT_FLOATING, ie, je))
+            else
+              let i7 ← ie - i
+              let i8 ← je - j
+              if i7 != i8
+              then ok (cont (opt_verify.REJECT_FLOATING, ie, je))
+              else
+                let used ←
+                  alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new
+                    Bool) i8 false
+                let code1 ←
+                  opt_verify.same_exit_runs_loop0_loop1 fx gx code j ie je used
+                    i
+                ok (cont (code1, ie, je))
+      else ok (done code)
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::same_exit_runs]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.same_exit_runs_loop0
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32))
+  (code : Std.U8) (i : Std.Usize) (j : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (code1, i1, j1) => opt_verify.same_exit_runs_loop0.body fx gx code1 i1
+      j1)
+    (code, i, j)
+
+/-- [beamc_core::opt_verify::same_exit_runs]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[reducible]
+def opt_verify.same_exit_runs
+  (fx : Slice (Std.U32 × Std.U32)) (gx : Slice (Std.U32 × Std.U32)) :
+  Result Std.U8
+  := do
+  opt_verify.same_exit_runs_loop0 fx gx opt_verify.VALID 0#usize 0#usize
+
+/-- [beamc_core::ssa_sym::ssa::arg]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+def ssa_sym.ssa.arg
+  (args : Slice Std.U32) (i : Std.Usize) : Result Std.U32 := do
+  let i1 := Slice.len args
+  if i < i1
+  then Slice.index_usize args i
+  else ok ssa_sym.sym.NONE
+
+/-- [beamc_core::ssa_sym::ssa::other]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+def ssa_sym.ssa.other
+  (kind : ssa_sym.ssa.Kind) : Result ssa_sym.ssa.InstrSym := do
+  ok
+    {
+      kind,
+      defs := (alloc.vec.Vec.new (ssa.ValId × Std.U32)),
+      fails := ssa_sym.sym.NONE,
+      exit := none
+    }
+
+/-- [beamc_core::ssa_sym::ssa::pure]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+def ssa_sym.ssa.pure
+  (dst : ssa.ValId) (s : Std.U32) : Result ssa_sym.ssa.InstrSym := do
+  let defs ←
+    alloc.vec.Vec.push (alloc.vec.Vec.new (ssa.ValId × Std.U32)) (dst, s)
+  ok
+    {
+      kind := ssa_sym.ssa.Kind.Pure,
+      defs,
+      fails := ssa_sym.sym.NONE,
+      exit := none
+    }
+
+/-- [beamc_core::ssa_sym::ssa::vt]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+def ssa_sym.ssa.vt
+  (f : ssa.SsaFunction) (v : ssa.ValId) : Result ssa.ValType := do
+  let i ← lift (UScalar.cast .Usize v)
+  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+    f.val_types i
+
+/-- [beamc_core::ssa_sym::ssa::all_of]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+@[rust_loop_body]
+def ssa_sym.ssa.all_of_loop.body
+  (f : ssa.SsaFunction) (vs : Slice ssa.ValId) (t : ssa.ValType)
+  (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := Slice.len vs
+  if i < i1
+  then
+    let vi ← Slice.index_usize vs i
+    let vt ← ssa_sym.ssa.vt f vi
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt t
+    if b
+    then ok (done false)
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+  else ok (done true)
+
+/-- [beamc_core::ssa_sym::ssa::all_of]: loop 0:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+@[rust_loop]
+def ssa_sym.ssa.all_of_loop
+  (f : ssa.SsaFunction) (vs : Slice ssa.ValId) (t : ssa.ValType)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => ssa_sym.ssa.all_of_loop.body f vs t i1)
+    i
+
+/-- [beamc_core::ssa_sym::ssa::all_of]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+@[reducible]
+def ssa_sym.ssa.all_of
+  (f : ssa.SsaFunction) (vs : Slice ssa.ValId) (t : ssa.ValType) :
+  Result Bool
+  := do
+  ssa_sym.ssa.all_of_loop f vs t 0#usize
+
+/-- [beamc_core::ssa_sym::ssa::all3]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+def ssa_sym.ssa.all3
+  (f : ssa.SsaFunction) (a : ssa.ValId) (b : ssa.ValId) (c : ssa.ValId)
+  (t : ssa.ValType) :
+  Result Bool
+  := do
+  let vt ← ssa_sym.ssa.vt f a
+  let b1 ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt t
+  if b1
+  then
+    let vt1 ← ssa_sym.ssa.vt f b
+    let b2 ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 t
+    if b2
+    then
+      let vt2 ← ssa_sym.ssa.vt f c
+      ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt2 t
+    else ok false
+  else ok false
+
+/-- [beamc_core::ssa_sym::ssa::cmp_code]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+def ssa_sym.ssa.cmp_code (c : ssa.CmpOp) : Result Std.U16 := do
+  match c with
+  | ssa.CmpOp.EqExact => ok 0#u16
+  | ssa.CmpOp.NeExact => ok 1#u16
+  | ssa.CmpOp.Eq => ok 2#u16
+  | ssa.CmpOp.Ne => ok 3#u16
+  | ssa.CmpOp.Lt => ok 4#u16
+  | ssa.CmpOp.Ge => ok 5#u16
+
+/-- [beamc_core::ssa_sym::ssa::type_test_code]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+def ssa_sym.ssa.type_test_code (t : ssa.TypeTest) : Result Std.U16 := do
+  match t with
+  | ssa.TypeTest.Integer => ok 0#u16
+  | ssa.TypeTest.Float => ok 1#u16
+  | ssa.TypeTest.Number => ok 2#u16
+  | ssa.TypeTest.Atom => ok 3#u16
+  | ssa.TypeTest.Pid => ok 4#u16
+  | ssa.TypeTest.Reference => ok 5#u16
+  | ssa.TypeTest.Port => ok 6#u16
+  | ssa.TypeTest.Nil => ok 7#u16
+  | ssa.TypeTest.Binary => ok 8#u16
+  | ssa.TypeTest.Bitstring => ok 9#u16
+  | ssa.TypeTest.List => ok 10#u16
+  | ssa.TypeTest.NonEmptyList => ok 11#u16
+  | ssa.TypeTest.Tuple => ok 12#u16
+  | ssa.TypeTest.Map => ok 13#u16
+  | ssa.TypeTest.Function => ok 14#u16
+  | ssa.TypeTest.Boolean => ok 15#u16
+  | ssa.TypeTest.AnyNativeRecord => ok 16#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_MUL_I64_WRAP]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa_sym.ssa.OP_MUL_I64_WRAP : Std.U16 := 21#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_SUB_I64_WRAP]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa_sym.ssa.OP_SUB_I64_WRAP : Std.U16 := 20#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_ADD_I64_WRAP]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa_sym.ssa.OP_ADD_I64_WRAP : Std.U16 := 19#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_MUL_TERM]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_MUL_TERM : Std.U16 := 13#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_LIST]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_LIST : Std.U16 := 16#u16
+
+/-- [beamc_core::ssa_sym::ssa::list]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def ssa_sym.ssa.list_loop.body
+  (xs : Slice Std.U32) (ar : ssa_sym.sym.Arena) (acc : Std.U32) (i : Std.Usize)
+  :
+  Result (ControlFlow (ssa_sym.sym.Arena × Std.U32 × Std.Usize) (Std.U32 ×
+    ssa_sym.sym.Arena))
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let i2 ← Slice.index_usize xs i1
+    let (acc1, ar1) ←
+      ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op ssa_sym.ssa.OP_LIST i2
+        acc)
+    ok (cont (ar1, acc1, i1))
+  else ok (done (acc, ar))
+
+/-- [beamc_core::ssa_sym::ssa::list]: loop 0:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[rust_loop]
+def ssa_sym.ssa.list_loop
+  (ar : ssa_sym.sym.Arena) (xs : Slice Std.U32) (acc : Std.U32) (i : Std.Usize)
+  :
+  Result (Std.U32 × ssa_sym.sym.Arena)
+  := do
+  loop
+    (fun (ar1, acc1, i1) => ssa_sym.ssa.list_loop.body xs ar1 acc1 i1)
+    (ar, acc, i)
+
+/-- [beamc_core::ssa_sym::ssa::list]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+def ssa_sym.ssa.list
+  (ar : ssa_sym.sym.Arena) (xs : Slice Std.U32) :
+  Result (Std.U32 × ssa_sym.sym.Arena)
+  := do
+  let i := Slice.len xs
+  ssa_sym.ssa.list_loop ar xs ssa_sym.sym.NONE i
+
+/-- [beamc_core::ssa_sym::ssa::OP_UNBOX_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_UNBOX_I64 : Std.U16 := 18#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_BOX_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_BOX_I64 : Std.U16 := 17#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_MAKE_CONS]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_MAKE_CONS : Std.U16 := 15#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_MAKE_TUPLE]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_MAKE_TUPLE : Std.U16 := 14#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_MUL_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_MUL_I64 : Std.U16 := 12#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_CMP]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_CMP : Std.U16 := 200#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_IS_TAGGED_TUPLE]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def ssa_sym.ssa.OP_IS_TAGGED_TUPLE : Std.U16 := 11#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_TEST_ARITY]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_TEST_ARITY : Std.U16 := 10#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_TYPE_TEST]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_TYPE_TEST : Std.U16 := 100#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_CONS_TAIL]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_CONS_TAIL : Std.U16 := 9#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_CONS_HEAD]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_CONS_HEAD : Std.U16 := 8#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_TUPLE_GET]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_TUPLE_GET : Std.U16 := 7#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_LT_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_LT_I64 : Std.U16 := 6#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_EQ_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_EQ_I64 : Std.U16 := 5#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_SUB_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_SUB_I64 : Std.U16 := 4#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_ADD_I64]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_ADD_I64 : Std.U16 := 3#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_SUB_TERM]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_SUB_TERM : Std.U16 := 2#u16
+
+/-- [beamc_core::ssa_sym::ssa::OP_ADD_TERM]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_ADD_TERM : Std.U16 := 1#u16
+
+/-- [beamc_core::ssa_sym::ssa::instr_sym]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def ssa_sym.ssa.instr_sym_loop.body
+  (dsts : alloc.vec.Vec ssa.ValId) (r : ssa_sym.ssa.InstrSym) (i : Std.Usize) :
+  Result (ControlFlow (ssa_sym.ssa.InstrSym × Std.Usize) ssa_sym.ssa.InstrSym)
+  := do
+  let i1 := alloc.vec.Vec.len dsts
+  if i < i1
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        dsts i
+    let v ← alloc.vec.Vec.push r.defs (vi, ssa_sym.sym.NONE)
+    let i2 ← i + 1#usize
+    ok (cont ({ r with defs := v }, i2))
+  else ok (done r)
+
+/-- [beamc_core::ssa_sym::ssa::instr_sym]: loop 0:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[rust_loop]
+def ssa_sym.ssa.instr_sym_loop
+  (dsts : alloc.vec.Vec ssa.ValId) (r : ssa_sym.ssa.InstrSym) (i : Std.Usize) :
+  Result ssa_sym.ssa.InstrSym
+  := do
+  loop
+    (fun (r1, i1) => ssa_sym.ssa.instr_sym_loop.body dsts r1 i1)
+    (r, i)
+
+/-- [beamc_core::ssa_sym::ssa::instr_sym]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+def ssa_sym.ssa.instr_sym
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr)
+  (args : Slice Std.U32) :
+  Result (ssa_sym.ssa.InstrSym × ssa_sym.sym.Arena)
+  := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall dst val =>
+    let ty ← ssa_sym.ssa.vt f dst
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.Term
+    if b
+    then
+      let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int val)
+      let r ← ssa_sym.ssa.pure dst n
+      ok (r, ar1)
+    else
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.I64
+      if b1
+      then
+        let (n, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.I64C val)
+        let r ← ssa_sym.ssa.pure dst n
+        ok (r, ar1)
+      else
+        let b2 ←
+          ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.Bool
+        if b2
+        then
+          if val = 0#i64
+          then
+            let (n, ar1) ←
+              ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.BoolC (val =
+                1#i64))
+            let r ← ssa_sym.ssa.pure dst n
+            ok (r, ar1)
+          else
+            if val = 1#i64
+            then
+              let (n, ar1) ←
+                ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.BoolC (val =
+                  1#i64))
+              let r ← ssa_sym.ssa.pure dst n
+              ok (r, ar1)
+            else
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+  | ssa.SsaInstr.ConstAtom dst atom_id =>
+    let vt ← ssa_sym.ssa.vt f dst
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+    if b
+    then
+      let (n, ar1) ←
+        ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.AtomC atom_id)
+      let r ← ssa_sym.ssa.pure dst n
+      ok (r, ar1)
+    else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+  | ssa.SsaInstr.ConstNil dst =>
+    let (n, ar1) ← ssa_sym.sym.Arena.intern ar ssa_sym.sym.Node.NilC
+    let r ← ssa_sym.ssa.pure dst n
+    ok (r, ar1)
+  | ssa.SsaInstr.ConstFloatBits dst bits =>
+    let ty ← ssa_sym.ssa.vt f dst
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.F64
+    if b
+    then
+      let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.F64C bits)
+      let r ← ssa_sym.ssa.pure dst n
+      ok (r, ar1)
+    else
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.Term
+      if b1
+      then
+        let (n, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.FloatC bits)
+        let r ← ssa_sym.ssa.pure dst n
+        ok (r, ar1)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+  | ssa.SsaInstr.BoxI64 dst src =>
+    let vt ← ssa_sym.ssa.vt f src
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.I64
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let vt1 ← ssa_sym.ssa.vt f dst
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt1 ssa.ValType.Term
+      if b1
+      then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+      else
+        let i ← ssa_sym.ssa.arg args 0#usize
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_BOX_I64 i ssa_sym.sym.NONE)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
+  | ssa.SsaInstr.UnboxI64 dst src fail1 =>
+    let vt ← ssa_sym.ssa.vt f src
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let vt1 ← ssa_sym.ssa.vt f dst
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt1 ssa.ValType.I64
+      if b1
+      then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+      else
+        let i ← ssa_sym.ssa.arg args 0#usize
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_UNBOX_I64 i ssa_sym.sym.NONE)
+        let r ← ssa_sym.ssa.pure dst s
+        let (i1, ar2) ←
+          ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+            ssa_sym.ssa.OP_UNBOX_I64 i ssa_sym.sym.NONE)
+        ok
+          ({
+             r
+               with
+               kind := ssa_sym.ssa.Kind.Fallible,
+               fails := i1,
+               exit := (some fail1)
+           }, ar2)
+  | ssa.SsaInstr.Add dst lhs rhs overflow =>
+    let a ← ssa_sym.ssa.arg args 0#usize
+    let b ← ssa_sym.ssa.arg args 1#usize
+    let b1 ← ssa_sym.ssa.all3 f dst lhs rhs ssa.ValType.I64
+    if b1
+    then
+      let b2 := core.option.Option.is_some overflow
+      if b2
+      then
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_ADD_I64 a b)
+        let r ← ssa_sym.ssa.pure dst s
+        let (i, ar2) ←
+          ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+            ssa_sym.ssa.OP_ADD_I64 a b)
+        ok
+          ({
+             r
+               with
+               kind := ssa_sym.ssa.Kind.Fallible, fails := i, exit := overflow
+           }, ar2)
+      else
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_ADD_I64_WRAP a b)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
+    else
+      let b2 ← ssa_sym.ssa.all3 f dst lhs rhs ssa.ValType.Term
+      if b2
+      then
+        let b3 := core.option.Option.is_none overflow
+        if b3
+        then
+          let (s, ar1) ←
+            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_ADD_TERM a b)
+          let r ← ssa_sym.ssa.pure dst s
+          let (i, ar2) ←
+            ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+              ssa_sym.ssa.OP_ADD_TERM a b)
+          ok ({ r with kind := ssa_sym.ssa.Kind.Raising, fails := i }, ar2)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+  | ssa.SsaInstr.Sub dst lhs rhs overflow =>
+    let a ← ssa_sym.ssa.arg args 0#usize
+    let b ← ssa_sym.ssa.arg args 1#usize
+    let b1 ← ssa_sym.ssa.all3 f dst lhs rhs ssa.ValType.I64
+    if b1
+    then
+      let b2 := core.option.Option.is_some overflow
+      if b2
+      then
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_SUB_I64 a b)
+        let r ← ssa_sym.ssa.pure dst s
+        let (i, ar2) ←
+          ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+            ssa_sym.ssa.OP_SUB_I64 a b)
+        ok
+          ({
+             r
+               with
+               kind := ssa_sym.ssa.Kind.Fallible, fails := i, exit := overflow
+           }, ar2)
+      else
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_SUB_I64_WRAP a b)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
+    else
+      let b2 ← ssa_sym.ssa.all3 f dst lhs rhs ssa.ValType.Term
+      if b2
+      then
+        let b3 := core.option.Option.is_none overflow
+        if b3
+        then
+          let (s, ar1) ←
+            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_SUB_TERM a b)
+          let r ← ssa_sym.ssa.pure dst s
+          let (i, ar2) ←
+            ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+              ssa_sym.ssa.OP_SUB_TERM a b)
+          ok ({ r with kind := ssa_sym.ssa.Kind.Raising, fails := i }, ar2)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+  | ssa.SsaInstr.Mul dst lhs rhs overflow =>
+    let a ← ssa_sym.ssa.arg args 0#usize
+    let b ← ssa_sym.ssa.arg args 1#usize
+    let b1 ← ssa_sym.ssa.all3 f dst lhs rhs ssa.ValType.I64
+    if b1
+    then
+      let b2 := core.option.Option.is_some overflow
+      if b2
+      then
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_MUL_I64 a b)
+        let r ← ssa_sym.ssa.pure dst s
+        let (i, ar2) ←
+          ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+            ssa_sym.ssa.OP_MUL_I64 a b)
+        ok
+          ({
+             r
+               with
+               kind := ssa_sym.ssa.Kind.Fallible, fails := i, exit := overflow
+           }, ar2)
+      else
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_MUL_I64_WRAP a b)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
+    else
+      let b2 ← ssa_sym.ssa.all3 f dst lhs rhs ssa.ValType.Term
+      if b2
+      then
+        let b3 := core.option.Option.is_none overflow
+        if b3
+        then
+          let (s, ar1) ←
+            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_MUL_TERM a b)
+          let r ← ssa_sym.ssa.pure dst s
+          let (i, ar2) ←
+            ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Fails
+              ssa_sym.ssa.OP_MUL_TERM a b)
+          ok ({ r with kind := ssa_sym.ssa.Kind.Raising, fails := i }, ar2)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+  | ssa.SsaInstr.IntDiv _ _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.IntRem _ _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.CmpEq dst lhs rhs =>
+    let vt ← ssa_sym.ssa.vt f lhs
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.I64
+    if b
+    then
+      let vt1 ← ssa_sym.ssa.vt f rhs
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.I64
+      if b1
+      then
+        let vt2 ← ssa_sym.ssa.vt f dst
+        let b2 ←
+          ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt2 ssa.ValType.Bool
+        if b2
+        then
+          let i ← ssa_sym.ssa.arg args 0#usize
+          let i1 ← ssa_sym.ssa.arg args 1#usize
+          let (s, ar1) ←
+            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_EQ_I64 i i1)
+          let r ← ssa_sym.ssa.pure dst s
+          ok (r, ar1)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+    else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+  | ssa.SsaInstr.CmpLt dst lhs rhs =>
+    let vt ← ssa_sym.ssa.vt f lhs
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.I64
+    if b
+    then
+      let vt1 ← ssa_sym.ssa.vt f rhs
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.I64
+      if b1
+      then
+        let vt2 ← ssa_sym.ssa.vt f dst
+        let b2 ←
+          ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt2 ssa.ValType.Bool
+        if b2
+        then
+          let i ← ssa_sym.ssa.arg args 0#usize
+          let i1 ← ssa_sym.ssa.arg args 1#usize
+          let (s, ar1) ←
+            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_LT_I64 i i1)
+          let r ← ssa_sym.ssa.pure dst s
+          ok (r, ar1)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+    else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+  | ssa.SsaInstr.MakeTuple dst elems stack_alloc =>
+    if stack_alloc
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let vt ← ssa_sym.ssa.vt f dst
+      let b ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+      if b
+      then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+      else
+        let (l, ar1) ← ssa_sym.ssa.list ar args
+        let i := alloc.vec.Vec.len elems
+        let i1 ← lift (UScalar.hcast .I64 i)
+        let (n, ar2) ← ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Int i1)
+        let (s, ar3) ←
+          ssa_sym.sym.Arena.intern ar2 (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_MAKE_TUPLE l n)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar3)
+  | ssa.SsaInstr.TupleGet dst tuple idx =>
+    let vt ← ssa_sym.ssa.vt f tuple
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+    if b
+    then
+      let vt1 ← ssa_sym.ssa.vt f dst
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.Term
+      if b1
+      then
+        let i ← lift (UScalar.hcast .I64 idx)
+        let (i1, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i)
+        let i2 ← ssa_sym.ssa.arg args 0#usize
+        let (s, ar2) ←
+          ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_TUPLE_GET i2 i1)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar2)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+    else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+  | ssa.SsaInstr.MakeCons dst _ _ =>
+    let i ← ssa_sym.ssa.arg args 0#usize
+    let i1 ← ssa_sym.ssa.arg args 1#usize
+    let (s, ar1) ←
+      ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op ssa_sym.ssa.OP_MAKE_CONS
+        i i1)
+    let r ← ssa_sym.ssa.pure dst s
+    ok (r, ar1)
+  | ssa.SsaInstr.ConsHead dst list =>
+    let vt ← ssa_sym.ssa.vt f list
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+    if b
+    then
+      let vt1 ← ssa_sym.ssa.vt f dst
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.Term
+      if b1
+      then
+        let i ← ssa_sym.ssa.arg args 0#usize
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_CONS_HEAD i ssa_sym.sym.NONE)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+    else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+  | ssa.SsaInstr.ConsTail dst list =>
+    let vt ← ssa_sym.ssa.vt f list
+    let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
+    if b
+    then
+      let vt1 ← ssa_sym.ssa.vt f dst
+      let b1 ←
+        ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.Term
+      if b1
+      then
+        let i ← ssa_sym.ssa.arg args 0#usize
+        let (s, ar1) ←
+          ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+            ssa_sym.ssa.OP_CONS_TAIL i ssa_sym.sym.NONE)
+        let r ← ssa_sym.ssa.pure dst s
+        ok (r, ar1)
+      else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+    else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+  | ssa.SsaInstr.CallDirect dsts _ _ exc =>
+    let b := core.option.Option.is_some exc
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let i := alloc.vec.Vec.len dsts
+      if i > 1#usize
+      then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+      else
+        let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Effect
+        let r1 ← ssa_sym.ssa.instr_sym_loop dsts r 0#usize
+        ok (r1, ar)
+  | ssa.SsaInstr.CallBif _ _ _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.CallApply _ _ _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.Send _ _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.RecvPeek _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.RecvWait _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.RecvRemove =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.RedsCheck _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Marker
+    ok (r, ar)
+  | ssa.SsaInstr.HeapCheck _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Marker
+    ok (r, ar)
+  | ssa.SsaInstr.Line _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Marker
+    ok (r, ar)
+  | ssa.SsaInstr.ConstLiteral dst lit =>
+    let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.LitC lit)
+    let r ← ssa_sym.ssa.pure dst n
+    ok (r, ar1)
+  | ssa.SsaInstr.MakeFun _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.CallFun _ _ _ _ =>
+    let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+    ok (r, ar)
+  | ssa.SsaInstr.Prim dsts op pargs fail1 =>
+    let b := core.option.Option.is_some fail1
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let i := alloc.vec.Vec.len dsts
+      if i != 1#usize
+      then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+      else
+        let vi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+            dsts 0#usize
+        let dt ← ssa_sym.ssa.vt f vi
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType dt ssa.ValType.Bool
+        if b1
+        then
+          let b2 ←
+            core.cmp.PartialEq.ne.trait_default
+              ssa.ValType.Insts.CoreCmpPartialEqValType dt ssa.ValType.Term
+          if b2
+          then
+            let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+            ok (r, ar)
+          else
+            let s := alloc.vec.Vec.deref pargs
+            let b3 ← ssa_sym.ssa.all_of f s ssa.ValType.Term
+            if b3
+            then
+              match op with
+              | ssa.PrimOp.TypeTest t =>
+                let i1 := alloc.vec.Vec.len pargs
+                if i1 = 1#usize
+                then
+                  let i2 ← ssa_sym.ssa.type_test_code t
+                  let i3 ← ssa_sym.ssa.OP_TYPE_TEST + i2
+                  let i4 ← ssa_sym.ssa.arg args 0#usize
+                  let (s1, ar1) ←
+                    ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4
+                      ssa_sym.sym.NONE)
+                  let r ← ssa_sym.ssa.pure vi s1
+                  ok (r, ar1)
+                else
+                  let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                  ok (r, ar)
+              | ssa.PrimOp.IsFunctionArity =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.TestArity k =>
+                let i1 := alloc.vec.Vec.len pargs
+                if i1 = 1#usize
+                then
+                  let i2 ← lift (UScalar.hcast .I64 k)
+                  let (i3, ar1) ←
+                    ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i2)
+                  let i4 ← ssa_sym.ssa.arg args 0#usize
+                  let (s1, ar2) ←
+                    ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
+                      ssa_sym.ssa.OP_TEST_ARITY i4 i3)
+                  let r ← ssa_sym.ssa.pure vi s1
+                  ok (r, ar2)
+                else
+                  let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                  ok (r, ar)
+              | ssa.PrimOp.IsTaggedTuple arity tag_atom =>
+                let i1 := alloc.vec.Vec.len pargs
+                if i1 = 1#usize
+                then
+                  let i2 ← lift (UScalar.cast .U64 arity)
+                  let i3 ← i2 <<< 32#i32
+                  let i4 ← lift (UScalar.cast .U64 tag_atom)
+                  let i5 ← lift (i3 ||| i4)
+                  let i6 ← lift (UScalar.hcast .I64 i5)
+                  let (i7, ar1) ←
+                    ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i6)
+                  let i8 ← ssa_sym.ssa.arg args 0#usize
+                  let (s1, ar2) ←
+                    ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
+                      ssa_sym.ssa.OP_IS_TAGGED_TUPLE i8 i7)
+                  let r ← ssa_sym.ssa.pure vi s1
+                  ok (r, ar2)
+                else
+                  let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                  ok (r, ar)
+              | ssa.PrimOp.IsNativeRecord _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.IsRecordAccessible =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.Cmp c =>
+                let i1 := alloc.vec.Vec.len pargs
+                if i1 = 2#usize
+                then
+                  let i2 ← ssa_sym.ssa.cmp_code c
+                  let i3 ← ssa_sym.ssa.OP_CMP + i2
+                  let i4 ← ssa_sym.ssa.arg args 0#usize
+                  let i5 ← ssa_sym.ssa.arg args 1#usize
+                  let (s1, ar1) ←
+                    ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4 i5)
+                  let r ← ssa_sym.ssa.pure vi s1
+                  ok (r, ar1)
+                else
+                  let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                  ok (r, ar)
+              | ssa.PrimOp.HasMapFields =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.TupleSetElement _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.UpdateRecord _ _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.MapGetElements =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.MapPutAssoc =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.MapPutExact =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.PutRecord _ _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.GetRecordElements _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.GetRecordField _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.GetException =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.CatchValue =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BuildStacktrace =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RawRaise =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.ReRaise =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.Raise _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatFromTerm =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatUnbox =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatBox =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatArith _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatArithUnchecked _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatCmp _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.FloatTrunc _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.IntBitOp _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.Bif _ _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.CheckTimeout =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RecvNext =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RecvTimeout =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RecvMarkerReserve =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RecvMarkerBind =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RecvMarkerUse =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.RecvMarkerClear =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsStartMatch =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsGetPosition =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsSetPosition =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsGetTail =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsTestTail _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsTestUnit _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsEnsureExactly _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsMatchString _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsEqual _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsGet _ _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsSkip _ _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsInitWritable =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.BsCreateBin _ _ =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+              | ssa.PrimOp.NifStart =>
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+            else
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+        else
+          let s := alloc.vec.Vec.deref pargs
+          let b2 ← ssa_sym.ssa.all_of f s ssa.ValType.Term
+          if b2
+          then
+            match op with
+            | ssa.PrimOp.TypeTest t =>
+              let i1 := alloc.vec.Vec.len pargs
+              if i1 = 1#usize
+              then
+                let i2 ← ssa_sym.ssa.type_test_code t
+                let i3 ← ssa_sym.ssa.OP_TYPE_TEST + i2
+                let i4 ← ssa_sym.ssa.arg args 0#usize
+                let (s1, ar1) ←
+                  ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4
+                    ssa_sym.sym.NONE)
+                let r ← ssa_sym.ssa.pure vi s1
+                ok (r, ar1)
+              else
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+            | ssa.PrimOp.IsFunctionArity =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.TestArity k =>
+              let i1 := alloc.vec.Vec.len pargs
+              if i1 = 1#usize
+              then
+                let i2 ← lift (UScalar.hcast .I64 k)
+                let (i3, ar1) ←
+                  ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i2)
+                let i4 ← ssa_sym.ssa.arg args 0#usize
+                let (s1, ar2) ←
+                  ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
+                    ssa_sym.ssa.OP_TEST_ARITY i4 i3)
+                let r ← ssa_sym.ssa.pure vi s1
+                ok (r, ar2)
+              else
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+            | ssa.PrimOp.IsTaggedTuple arity tag_atom =>
+              let i1 := alloc.vec.Vec.len pargs
+              if i1 = 1#usize
+              then
+                let i2 ← lift (UScalar.cast .U64 arity)
+                let i3 ← i2 <<< 32#i32
+                let i4 ← lift (UScalar.cast .U64 tag_atom)
+                let i5 ← lift (i3 ||| i4)
+                let i6 ← lift (UScalar.hcast .I64 i5)
+                let (i7, ar1) ←
+                  ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i6)
+                let i8 ← ssa_sym.ssa.arg args 0#usize
+                let (s1, ar2) ←
+                  ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
+                    ssa_sym.ssa.OP_IS_TAGGED_TUPLE i8 i7)
+                let r ← ssa_sym.ssa.pure vi s1
+                ok (r, ar2)
+              else
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+            | ssa.PrimOp.IsNativeRecord _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.IsRecordAccessible =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.Cmp c =>
+              let i1 := alloc.vec.Vec.len pargs
+              if i1 = 2#usize
+              then
+                let i2 ← ssa_sym.ssa.cmp_code c
+                let i3 ← ssa_sym.ssa.OP_CMP + i2
+                let i4 ← ssa_sym.ssa.arg args 0#usize
+                let i5 ← ssa_sym.ssa.arg args 1#usize
+                let (s1, ar1) ←
+                  ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4 i5)
+                let r ← ssa_sym.ssa.pure vi s1
+                ok (r, ar1)
+              else
+                let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+                ok (r, ar)
+            | ssa.PrimOp.HasMapFields =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.TupleSetElement _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.UpdateRecord _ _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.MapGetElements =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.MapPutAssoc =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.MapPutExact =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.PutRecord _ _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.GetRecordElements _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.GetRecordField _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.GetException =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.CatchValue =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BuildStacktrace =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RawRaise =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.ReRaise =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.Raise _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatFromTerm =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatUnbox =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatBox =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatArith _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatArithUnchecked _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatCmp _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.FloatTrunc _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.IntBitOp _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.Bif _ _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.CheckTimeout =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RecvNext =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RecvTimeout =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RecvMarkerReserve =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RecvMarkerBind =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RecvMarkerUse =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.RecvMarkerClear =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsStartMatch =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsGetPosition =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsSetPosition =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsGetTail =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsTestTail _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsTestUnit _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsEnsureAtLeast _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsEnsureExactly _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsMatchString _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsEqual _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsGet _ _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsSkip _ _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsInitWritable =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.BsCreateBin _ _ =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+            | ssa.PrimOp.NifStart =>
+              let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+              ok (r, ar)
+          else
+            let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+            ok (r, ar)
+
+/-- [beamc_core::opt_verify::const_sym]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.const_sym
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) :
+  Result (Std.U32 × ssa_sym.sym.Arena)
+  := do
+  let s := alloc.vec.Vec.deref (alloc.vec.Vec.new Std.U32)
+  let (s1, ar1) ← ssa_sym.ssa.instr_sym ar f ins s
+  let i := alloc.vec.Vec.len s1.defs
+  if i = 1#usize
+  then
+    let (_, i1) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.ValId ×
+        Std.U32)) s1.defs 0#usize
+    ok (i1, ar1)
+  else ok (ssa_sym.sym.NONE, ar1)
+
+/-- [beamc_core::opt_verify::sym_of]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.sym_of
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (s : opt_verify.Side)
+  (v : ssa.ValId) :
+  Result (Std.U32 × ssa_sym.sym.Arena)
+  := do
+  let i ← lift (UScalar.cast .Usize v)
+  let i1 := alloc.vec.Vec.len s.env
+  if i >= i1
+  then ok (ssa_sym.sym.NONE, ar)
+  else
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+        s.env i
+    if i2 != ssa_sym.sym.NONE
+    then ok (i2, ar)
+    else
+      let (i3, i4) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32)) s.konst i
+      if i3 != ssa_sym.sym.NONE
+      then
+        let i5 ← lift (UScalar.cast .Usize i3)
+        let sb ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaBlock) f.blocks i5
+        let i6 ← lift (UScalar.cast .Usize i4)
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) sb.instrs i6
+        opt_verify.const_sym ar f si
+      else ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Val v)
+
+/-- [beamc_core::opt_verify::syms_of]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.syms_of_loop.body
+  (f : ssa.SsaFunction) (s : opt_verify.Side) (vs : Slice ssa.ValId)
+  (ar : ssa_sym.sym.Arena) (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow (ssa_sym.sym.Arena × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × ssa_sym.sym.Arena))
+  := do
+  let i1 := Slice.len vs
+  if i < i1
+  then
+    let vi ← Slice.index_usize vs i
+    let (i2, ar1) ← opt_verify.sym_of ar f s vi
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    ok (cont (ar1, out1, i3))
+  else ok (done (out, ar))
+
+/-- [beamc_core::opt_verify::syms_of]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.syms_of_loop
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (s : opt_verify.Side)
+  (vs : Slice ssa.ValId) (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × ssa_sym.sym.Arena)
+  := do
+  loop
+    (fun (ar1, out1, i1) => opt_verify.syms_of_loop.body f s vs ar1 out1 i1)
+    (ar, out, i)
+
+/-- [beamc_core::opt_verify::syms_of]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.syms_of
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (s : opt_verify.Side)
+  (vs : Slice ssa.ValId) :
+  Result ((alloc.vec.Vec Std.U32) × ssa_sym.sym.Arena)
+  := do
+  let i := Slice.len vs
+  let out := alloc.vec.Vec.with_capacity Std.U32 i
+  opt_verify.syms_of_loop ar f s vs out 0#usize
+
+/-- [beamc_core::opt_verify::env_set]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.env_set
+  (s : opt_verify.Side) (v : Std.Usize) (sym : Std.U32) :
+  Result opt_verify.Side
+  := do
+  let i := alloc.vec.Vec.len s.env
+  if v < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+        s.env v
+    let v1 ←
+      if i1 = ssa_sym.sym.NONE
+      then
+        do
+        let i2 ← lift (UScalar.cast .U32 v)
+        alloc.vec.Vec.push s.touched i2
+      else ok s.touched
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        s.env v
+    let v2 := index_mut_back sym
+    ok { s with env := v2, touched := v1 }
+  else ok s
+
+/-- [beamc_core::opt_verify::is_const]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.is_const (ins : ssa.SsaInstr) : Result Bool := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok true
+  | ssa.SsaInstr.ConstAtom _ _ => ok true
+  | ssa.SsaInstr.ConstNil _ => ok true
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok true
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add _ _ _ _ => ok false
+  | ssa.SsaInstr.Sub _ _ _ _ => ok false
+  | ssa.SsaInstr.Mul _ _ _ _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok true
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ _ _ _ => ok false
+
+/-- [beamc_core::opt_verify::float_one]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.float_one_loop.body
+  (args : alloc.vec.Vec Std.U32) (i : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len args
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) args
+        i
+    let ok2 ← if i2 = ssa_sym.sym.NONE
+                then ok false
+                else ok ok1
+    let i3 ← i + 1#usize
+    ok (cont (i3, ok2))
+  else ok (done ok1)
+
+/-- [beamc_core::opt_verify::float_one]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.float_one_loop
+  (args : alloc.vec.Vec Std.U32) (i : Std.Usize) (ok1 : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (i1, ok2) => opt_verify.float_one_loop.body args i1 ok2)
+    (i, ok1)
+
+/-- [beamc_core::opt_verify::float_one]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.float_one
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (s : opt_verify.Side)
+  (ins : ssa.SsaInstr) :
+  Result ((Option opt_verify.Floated) × ssa_sym.sym.Arena × opt_verify.Side)
+  := do
+  let uses ← ssa.verify.instr_uses ins (alloc.vec.Vec.new ssa.ValId)
+  let s1 := alloc.vec.Vec.deref uses
+  let (args, ar1) ← opt_verify.syms_of ar f s s1
+  let ok1 ← opt_verify.float_one_loop args 0#usize true
+  let (ar2, r) ←
+    if ok1
+    then
+      do
+      let b ← opt_verify.is_const ins
+      if b
+      then
+        let (sym, ar3) ← opt_verify.const_sym ar1 f ins
+        let d ← ssa.verify.instr_defs ins (alloc.vec.Vec.new ssa.ValId)
+        if sym = ssa_sym.sym.NONE
+        then ok (ar3, none)
+        else
+          let i := alloc.vec.Vec.len d
+          let o ←
+            if i != 1#usize
+            then ok none
+            else
+              do
+              let vi ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValId) d 0#usize
+              ok (some
+                ({
+                   dst := vi,
+                   sym,
+                   fails := ssa_sym.sym.NONE,
+                   exit := ssa_sym.sym.NONE
+                 } : opt_verify.Floated))
+          ok (ar3, o)
+      else
+        let s2 := alloc.vec.Vec.deref args
+        let (st, ar3) ← ssa_sym.ssa.instr_sym ar1 f ins s2
+        let (ar4, ok_kind) ←
+          match st.kind with
+          | ssa_sym.ssa.Kind.Pure =>
+            do
+            let b1 := core.option.Option.is_none st.exit
+            let b2 ←
+              if b1
+              then ok (st.fails = ssa_sym.sym.NONE)
+              else ok false
+            ok (ar3, b2)
+          | ssa_sym.ssa.Kind.Fallible =>
+            do
+            let b1 := core.option.Option.is_some st.exit
+            let b2 ←
+              if b1
+              then ok (st.fails != ssa_sym.sym.NONE)
+              else ok false
+            ok (ar3, b2)
+          | ssa_sym.ssa.Kind.Raising => ok (ar3, false)
+          | ssa_sym.ssa.Kind.Effect => ok (ar3, false)
+          | ssa_sym.ssa.Kind.Marker => ok (ar3, false)
+          | ssa_sym.ssa.Kind.Unsupported => ok (ar3, false)
+        let o ←
+          if ok_kind
+          then
+            let i := alloc.vec.Vec.len st.defs
+            if i != 1#usize
+            then ok none
+            else
+              do
+              let (vi, i1) ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  (ssa.ValId × Std.U32)) st.defs 0#usize
+              if i1 = ssa_sym.sym.NONE
+              then ok none
+              else
+                let exit ←
+                  match st.exit with
+                  | none => ok ssa_sym.sym.NONE
+                  | some t => ok t
+                ok (some ({ dst := vi, sym := i1, fails := st.fails, exit } :
+                  opt_verify.Floated))
+          else ok none
+        ok (ar4, o)
+    else ok (ar1, none)
+  match r with
+  | none => ok (none, ar2, s)
+  | some fl =>
+    let i := fl.dst
+    let d ← lift (UScalar.cast .Usize i)
+    let s2 ← opt_verify.env_set s d fl.sym
+    ok (r, ar2, s2)
+
+/-- [beamc_core::opt_verify::REJECT_VALUES]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_VALUES : Std.U8 := 6#u8
+
+/-- [beamc_core::opt_verify::segment]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (b : Std.Usize) (fz : Std.Usize)
+  (ar : ssa_sym.sym.Arena) (sf : opt_verify.Side) (code : Std.U8)
+  (ffl : alloc.vec.Vec opt_verify.Floated) (k : Std.Usize) :
+  Result (ControlFlow (ssa_sym.sym.Arena × opt_verify.Side × Std.U8 ×
+    (alloc.vec.Vec opt_verify.Floated) × Std.Usize) (ssa_sym.sym.Arena ×
+    opt_verify.Side × Std.U8 × (alloc.vec.Vec opt_verify.Floated)))
+  := do
+  if k < fz
+  then
+    if code = opt_verify.VALID
+    then
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v2 b
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) sb.instrs k
+      let (o, ar1, sf1) ←
+        opt_verify.float_one ar
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } sf si
+      let (code1, ffl1) ←
+        match o with
+        | none => ok (opt_verify.REJECT_FLOATING, ffl)
+        | some x => do
+                    let ffl2 ← alloc.vec.Vec.push ffl x
+                    ok (code, ffl2)
+      let k1 ← k + 1#usize
+      ok (cont (ar1, sf1, code1, ffl1, k1))
+    else ok (done (ar, sf, code, ffl))
+  else ok (done (ar, sf, code, ffl))
+
+/-- [beamc_core::opt_verify::segment]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop0
+  (ar : ssa_sym.sym.Arena) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (sf : opt_verify.Side) (b : Std.Usize)
+  (fz : Std.Usize) (code : Std.U8) (ffl : alloc.vec.Vec opt_verify.Floated)
+  (k : Std.Usize) :
+  Result (ssa_sym.sym.Arena × opt_verify.Side × Std.U8 × (alloc.vec.Vec
+    opt_verify.Floated))
+  := do
+  loop
+    (fun (ar1, sf1, code1, ffl1, k1) => opt_verify.segment_loop0.body fi i i1
+      i2 cc v v1 v2 v3 b fz ar1 sf1 code1 ffl1 k1)
+    (ar, sf, code, ffl, k)
+
+/-- [beamc_core::opt_verify::segment]: loop body 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop1.body
+  (g : ssa.SsaFunction) (b : Std.Usize) (gz : Std.Usize)
+  (ar : ssa_sym.sym.Arena) (sg : opt_verify.Side) (code : Std.U8)
+  (k : Std.Usize) (gfl : alloc.vec.Vec opt_verify.Floated) :
+  Result (ControlFlow (ssa_sym.sym.Arena × opt_verify.Side × Std.U8 ×
+    Std.Usize × (alloc.vec.Vec opt_verify.Floated)) (ssa_sym.sym.Arena ×
+    ssa.SsaFunction × opt_verify.Side × Std.U8 × (alloc.vec.Vec
+    opt_verify.Floated)))
+  := do
+  if k < gz
+  then
+    if code = opt_verify.VALID
+    then
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) g.blocks b
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) sb.instrs k
+      let (o, ar1, sg1) ← opt_verify.float_one ar g sg si
+      let (code1, gfl1) ←
+        match o with
+        | none => ok (opt_verify.REJECT_FLOATING, gfl)
+        | some x => do
+                    let gfl2 ← alloc.vec.Vec.push gfl x
+                    ok (code, gfl2)
+      let k1 ← k + 1#usize
+      ok (cont (ar1, sg1, code1, k1, gfl1))
+    else ok (done (ar, g, sg, code, gfl))
+  else ok (done (ar, g, sg, code, gfl))
+
+/-- [beamc_core::opt_verify::segment]: loop 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop1
+  (ar : ssa_sym.sym.Arena) (g : ssa.SsaFunction) (sg : opt_verify.Side)
+  (b : Std.Usize) (gz : Std.Usize) (code : Std.U8) (k : Std.Usize)
+  (gfl : alloc.vec.Vec opt_verify.Floated) :
+  Result (ssa_sym.sym.Arena × ssa.SsaFunction × opt_verify.Side × Std.U8 ×
+    (alloc.vec.Vec opt_verify.Floated))
+  := do
+  loop
+    (fun (ar1, sg1, code1, k1, gfl1) => opt_verify.segment_loop1.body g b gz
+      ar1 sg1 code1 k1 gfl1)
+    (ar, sg, code, k, gfl)
+
+/-- [beamc_core::opt_verify::segment]: loop body 2:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop2.body
+  (old : Std.Usize) (ffl : alloc.vec.Vec opt_verify.Floated)
+  (sg : opt_verify.Side) (code : Std.U8) (i : Std.Usize) :
+  Result (ControlFlow (opt_verify.Side × Std.U8 × Std.Usize) (opt_verify.Side
+    × Std.U8))
+  := do
+  let i1 := alloc.vec.Vec.len ffl
+  if i < i1
+  then
+    if code = opt_verify.VALID
+    then
+      let f ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt_verify.Floated) ffl i
+      let i2 := f.dst
+      let d ← lift (UScalar.cast .Usize i2)
+      let (sg1, code1) ←
+        if d >= old
+        then ok (sg, opt_verify.REJECT_FLOATING)
+        else
+          do
+          let i3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              sg.env d
+          let i4 ←
+            if i3 != f.sym
+            then ok opt_verify.REJECT_FLOATING
+            else ok code
+          ok (sg, i4)
+      let i3 ← i + 1#usize
+      ok (cont (sg1, code1, i3))
+    else ok (done (sg, code))
+  else ok (done (sg, code))
+
+/-- [beamc_core::opt_verify::segment]: loop 2:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop2
+  (sg : opt_verify.Side) (old : Std.Usize) (code : Std.U8)
+  (ffl : alloc.vec.Vec opt_verify.Floated) (i : Std.Usize) :
+  Result (opt_verify.Side × Std.U8)
+  := do
+  loop
+    (fun (sg1, code1, i1) => opt_verify.segment_loop2.body old ffl sg1 code1
+      i1)
+    (sg, code, i)
+
+/-- [beamc_core::opt_verify::segment]: loop body 4:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop3_loop0.body
+  (ffl : alloc.vec.Vec opt_verify.Floated) (d : Std.Usize) (found : Bool)
+  (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len ffl
+  if j < i
+  then
+    let f ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt_verify.Floated) ffl j
+    let i1 := f.dst
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let found1 ← if i2 = d
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::opt_verify::segment]: loop 4:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop3_loop0
+  (ffl : alloc.vec.Vec opt_verify.Floated) (d : Std.Usize) (found : Bool)
+  (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => opt_verify.segment_loop3_loop0.body ffl d found1 j1)
+    (found, j)
+
+/-- [beamc_core::opt_verify::segment]: loop body 3:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop3.body
+  (g : ssa.SsaFunction) (b : Std.Usize) (ga : Std.Usize) (old : Std.Usize)
+  (ffl : alloc.vec.Vec opt_verify.Floated)
+  (gfl : alloc.vec.Vec opt_verify.Floated) (code : Std.U8) (i : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len gfl
+  if i < i1
+  then
+    if code = opt_verify.VALID
+    then
+      let f ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt_verify.Floated) gfl i
+      let i2 := f.dst
+      let d ← lift (UScalar.cast .Usize i2)
+      if d < old
+      then
+        let found ← opt_verify.segment_loop3_loop0 ffl d false 0#usize
+        let code1 ← if found
+                      then ok code
+                      else ok opt_verify.REJECT_VALUES
+        let i3 ← i + 1#usize
+        ok (cont (code1, i3))
+      else
+        let sb ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaBlock) g.blocks b
+        let i3 ← ga + i
+        let si ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) sb.instrs i3
+        let b1 ← opt_verify.is_const si
+        let code1 ← if b1
+                      then ok code
+                      else ok opt_verify.REJECT_VALUES
+        let i4 ← i + 1#usize
+        ok (cont (code1, i4))
+    else ok (done code)
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::segment]: loop 3:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop3
+  (g : ssa.SsaFunction) (b : Std.Usize) (ga : Std.Usize) (old : Std.Usize)
+  (code : Std.U8) (ffl : alloc.vec.Vec opt_verify.Floated)
+  (gfl : alloc.vec.Vec opt_verify.Floated) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (code1, i1) => opt_verify.segment_loop3.body g b ga old ffl gfl code1
+      i1)
+    (code, i)
+
+/-- [beamc_core::opt_verify::segment]: loop body 5:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop4.body
+  (ffl : alloc.vec.Vec opt_verify.Floated) (i : Std.Usize)
+  (fx : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec (Std.U32 × Std.U32)))
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len ffl
+  if i < i1
+  then
+    let f ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt_verify.Floated) ffl i
+    let fx1 ←
+      if f.fails != ssa_sym.sym.NONE
+      then alloc.vec.Vec.push fx (f.fails, f.exit)
+      else ok fx
+    let i2 ← i + 1#usize
+    ok (cont (i2, fx1))
+  else ok (done fx)
+
+/-- [beamc_core::opt_verify::segment]: loop 5:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop4
+  (ffl : alloc.vec.Vec opt_verify.Floated) (i : Std.Usize)
+  (fx : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (i1, fx1) => opt_verify.segment_loop4.body ffl i1 fx1)
+    (i, fx)
+
+/-- [beamc_core::opt_verify::segment]: loop body 6:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.segment_loop5.body
+  (gfl : alloc.vec.Vec opt_verify.Floated) (i : Std.Usize)
+  (gx : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec (Std.U32 × Std.U32)))
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len gfl
+  if i < i1
+  then
+    let f ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt_verify.Floated) gfl i
+    let gx1 ←
+      if f.fails != ssa_sym.sym.NONE
+      then alloc.vec.Vec.push gx (f.fails, f.exit)
+      else ok gx
+    let i2 ← i + 1#usize
+    ok (cont (i2, gx1))
+  else ok (done gx)
+
+/-- [beamc_core::opt_verify::segment]: loop 6:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.segment_loop5
+  (gfl : alloc.vec.Vec opt_verify.Floated) (i : Std.Usize)
+  (gx : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (i1, gx1) => opt_verify.segment_loop5.body gfl i1 gx1)
+    (i, gx)
+
+/-- [beamc_core::opt_verify::segment]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.segment
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (g : ssa.SsaFunction)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) (b : Std.Usize)
+  (fa : Std.Usize) (fz : Std.Usize) (ga : Std.Usize) (gz : Std.Usize) :
+  Result (Std.U8 × ssa_sym.sym.Arena × opt_verify.Side × opt_verify.Side)
+  := do
+  let old := alloc.vec.Vec.len f.val_types
+  let (ar1, sf1, code, ffl) ←
+    opt_verify.segment_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types sf b fz opt_verify.VALID
+      (alloc.vec.Vec.new opt_verify.Floated) fa
+  let (ar2, g1, sg1, code1, gfl) ←
+    opt_verify.segment_loop1 ar1 g sg b gz code ga (alloc.vec.Vec.new
+      opt_verify.Floated)
+  let (sg2, code2) ← opt_verify.segment_loop2 sg1 old code1 ffl 0#usize
+  let code3 ← opt_verify.segment_loop3 g1 b ga old code2 ffl gfl 0#usize
+  if code3 = opt_verify.VALID
+  then
+    let fx ←
+      opt_verify.segment_loop4 ffl 0#usize (alloc.vec.Vec.new (Std.U32 ×
+        Std.U32))
+    let gx ←
+      opt_verify.segment_loop5 gfl 0#usize (alloc.vec.Vec.new (Std.U32 ×
+        Std.U32))
+    let s := alloc.vec.Vec.deref fx
+    let s1 := alloc.vec.Vec.deref gx
+    let code4 ← opt_verify.same_exit_runs s s1
+    ok (code4, ar2, sf1, sg2)
+  else ok (code3, ar2, sf1, sg2)
+
+/-- [beamc_core::opt_verify::same_vals]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.same_vals_loop.body
+  (a : Slice ssa.ValId) (b : Slice ssa.ValId) (same : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let vi ← Slice.index_usize a i
+      let vi1 ← Slice.index_usize b i
+      let same1 ← if vi != vi1
+                    then ok false
+                    else ok same
+      let i2 ← i + 1#usize
+      ok (cont (same1, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::opt_verify::same_vals]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.same_vals_loop
+  (a : Slice ssa.ValId) (b : Slice ssa.ValId) (same : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => opt_verify.same_vals_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::opt_verify::same_vals]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.same_vals
+  (a : Slice ssa.ValId) (b : Slice ssa.ValId) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  opt_verify.same_vals_loop a b (i = i1) 0#usize
+
+/-- [beamc_core::opt_verify::is_i64_arith]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.is_i64_arith
+  (f : ssa.SsaFunction) (ins : ssa.SsaInstr) : Result Bool := do
+  match ins with
+  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstAtom _ _ => ok false
+  | ssa.SsaInstr.ConstNil _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.BoxI64 _ _ => ok false
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add dst lhs rhs _ =>
+    let n := alloc.vec.Vec.len f.val_types
+    let d ← lift (UScalar.cast .Usize dst)
+    let l ← lift (UScalar.cast .Usize lhs)
+    let r ← lift (UScalar.cast .Usize rhs)
+    if d < n
+    then
+      if l < n
+      then
+        if r < n
+        then
+          let vt ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValType) f.val_types d
+          let b ←
+            ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.I64
+          if b
+          then
+            let vt1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValType) f.val_types l
+            let b1 ←
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.I64
+            if b1
+            then
+              let vt2 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValType) f.val_types r
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt2 ssa.ValType.I64
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  | ssa.SsaInstr.Sub dst lhs rhs _ =>
+    let n := alloc.vec.Vec.len f.val_types
+    let d ← lift (UScalar.cast .Usize dst)
+    let l ← lift (UScalar.cast .Usize lhs)
+    let r ← lift (UScalar.cast .Usize rhs)
+    if d < n
+    then
+      if l < n
+      then
+        if r < n
+        then
+          let vt ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValType) f.val_types d
+          let b ←
+            ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.I64
+          if b
+          then
+            let vt1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValType) f.val_types l
+            let b1 ←
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.I64
+            if b1
+            then
+              let vt2 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValType) f.val_types r
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt2 ssa.ValType.I64
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  | ssa.SsaInstr.Mul dst lhs rhs _ =>
+    let n := alloc.vec.Vec.len f.val_types
+    let d ← lift (UScalar.cast .Usize dst)
+    let l ← lift (UScalar.cast .Usize lhs)
+    let r ← lift (UScalar.cast .Usize rhs)
+    if d < n
+    then
+      if l < n
+      then
+        if r < n
+        then
+          let vt ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValType) f.val_types d
+          let b ←
+            ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.I64
+          if b
+          then
+            let vt1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.ValType) f.val_types l
+            let b1 ←
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt1 ssa.ValType.I64
+            if b1
+            then
+              let vt2 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  ssa.ValType) f.val_types r
+              ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt2 ssa.ValType.I64
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok false
+  | ssa.SsaInstr.CmpLt _ _ _ => ok false
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ _ _ => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ _ _ _ => ok false
+
+/-- [beamc_core::opt_verify::is_floating]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.is_floating
+  (f : ssa.SsaFunction) (ins : ssa.SsaInstr) : Result Bool := do
+  let b ← opt_verify.is_const ins
+  if b
+  then ok true
+  else opt_verify.is_i64_arith f ins
+
+/-- [beamc_core::opt_verify::REJECT_TERM]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_TERM : Std.U8 := 5#u8
+
+/-- [beamc_core::opt_verify::REJECT_BARRIER]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_BARRIER : Std.U8 := 3#u8
+
+/-- [beamc_core::opt_verify::block]: loop body 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.block_loop0_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (fi1 : alloc.vec.Vec ssa.SsaInstr)
+  (fe : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i3 := alloc.vec.Vec.len fi1
+  if fe < i3
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        fi1 fe
+    let b ←
+      opt_verify.is_floating
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } si
+    if b
+    then let fe1 ← fe + 1#usize
+         ok (cont fe1)
+    else ok (done fe)
+  else ok (done fe)
+
+/-- [beamc_core::opt_verify::block]: loop 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.block_loop0_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (fi1 : alloc.vec.Vec ssa.SsaInstr)
+  (fe : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun fe1 => opt_verify.block_loop0_loop0.body fi i i1 i2 cc v v1 v2 v3 fi1
+      fe1)
+    fe
+
+/-- [beamc_core::opt_verify::block]: loop body 2:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.block_loop0_loop1.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (gi : alloc.vec.Vec ssa.SsaInstr)
+  (ge : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i3 := alloc.vec.Vec.len gi
+  if ge < i3
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        gi ge
+    let b ←
+      opt_verify.is_floating
+        {
+          id := fi,
+          mod_atom := i,
+          fun_atom := i1,
+          arity := i2,
+          conv := cc,
+          param_types := v,
+          ret_types := v1,
+          blocks := v2,
+          val_types := v3
+        } si
+    if b
+    then let ge1 ← ge + 1#usize
+         ok (cont ge1)
+    else ok (done ge)
+  else ok (done ge)
+
+/-- [beamc_core::opt_verify::block]: loop 2:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.block_loop0_loop1
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (gi : alloc.vec.Vec ssa.SsaInstr)
+  (ge : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun ge1 => opt_verify.block_loop0_loop1.body fi i i1 i2 cc v v1 v2 v3 gi
+      ge1)
+    ge
+
+/-- [beamc_core::opt_verify::block]: loop body 3:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.block_loop0_loop2.body
+  (sx : alloc.vec.Vec Std.U32) (code : Std.U8) (i : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i1 := alloc.vec.Vec.len sx
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) sx i
+    let code1 ←
+      if i2 = ssa_sym.sym.NONE
+      then ok opt_verify.REJECT_BARRIER
+      else ok code
+    let i3 ← i + 1#usize
+    ok (cont (code1, i3))
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::block]: loop 3:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.block_loop0_loop2
+  (code : Std.U8) (sx : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (code1, i1) => opt_verify.block_loop0_loop2.body sx code1 i1)
+    (code, i)
+
+/-- [beamc_core::opt_verify::block]: loop body 4:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.block_loop0_loop3.body
+  (dx : alloc.vec.Vec ssa.ValId) (ar : ssa_sym.sym.Arena)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) (nf : Std.U32) (d : Std.Usize)
+  :
+  Result (ControlFlow (ssa_sym.sym.Arena × opt_verify.Side × opt_verify.Side
+    × Std.U32 × Std.Usize) (ssa_sym.sym.Arena × opt_verify.Side ×
+    opt_verify.Side × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len dx
+  if d < i
+  then
+    let (o, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Fresh nf)
+    let nf1 ← nf + 1#u32
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) dx
+        d
+    let v ← lift (UScalar.cast .Usize vi)
+    let sf1 ← opt_verify.env_set sf v o
+    let sg1 ← opt_verify.env_set sg v o
+    let d1 ← d + 1#usize
+    ok (cont (ar1, sf1, sg1, nf1, d1))
+  else ok (done (ar, sf, sg, nf))
+
+/-- [beamc_core::opt_verify::block]: loop 4:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.block_loop0_loop3
+  (ar : ssa_sym.sym.Arena) (sf : opt_verify.Side) (sg : opt_verify.Side)
+  (nf : Std.U32) (dx : alloc.vec.Vec ssa.ValId) (d : Std.Usize) :
+  Result (ssa_sym.sym.Arena × opt_verify.Side × opt_verify.Side × Std.U32)
+  := do
+  loop
+    (fun (ar1, sf1, sg1, nf1, d1) => opt_verify.block_loop0_loop3.body dx ar1
+      sf1 sg1 nf1 d1)
+    (ar, sf, sg, nf, d)
+
+/-- [beamc_core::opt_verify::block]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.block_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (fi1 : ssa.FuncId) (i3 : Std.U32)
+  (i4 : Std.U32) (i5 : Std.U16) (cc1 : ssa.CallConv)
+  (v4 : alloc.vec.Vec ssa.ValType) (v5 : alloc.vec.Vec ssa.ValType)
+  (v6 : alloc.vec.Vec ssa.SsaBlock) (v7 : alloc.vec.Vec ssa.ValType)
+  (b : Std.Usize) (fi2 : alloc.vec.Vec ssa.SsaInstr)
+  (gi : alloc.vec.Vec ssa.SsaInstr) (ar : ssa_sym.sym.Arena)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) (code : Std.U8)
+  (fp : Std.Usize) (gp : Std.Usize) (nf : Std.U32) (done1 : Bool) :
+  Result (ControlFlow (ssa_sym.sym.Arena × opt_verify.Side × opt_verify.Side
+    × Std.U8 × Std.Usize × Std.Usize × Std.U32 × Bool) (ssa_sym.sym.Arena
+    × opt_verify.Side × opt_verify.Side × Std.U8))
+  := do
+  if done1
+  then ok (done (ar, sf, sg, code))
+  else
+    if code = opt_verify.VALID
+    then
+      let fe ← opt_verify.block_loop0_loop0 fi i i1 i2 cc v v1 v2 v3 fi2 fp
+      let ge ←
+        opt_verify.block_loop0_loop1 fi1 i3 i4 i5 cc1 v4 v5 v6 v7 gi gp
+      let (code1, ar1, sf1, sg1) ←
+        opt_verify.segment ar
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          }
+          {
+            id := fi1,
+            mod_atom := i3,
+            fun_atom := i4,
+            arity := i5,
+            conv := cc1,
+            param_types := v4,
+            ret_types := v5,
+            blocks := v6,
+            val_types := v7
+          } sf sg b fp fe gp ge
+      if code1 = opt_verify.VALID
+      then
+        let i6 := alloc.vec.Vec.len fi2
+        if fe = i6
+        then
+          let i7 := alloc.vec.Vec.len fi2
+          if fe != i7
+          then
+            ok (cont (ar1, sf1, sg1, opt_verify.REJECT_BARRIER, fp, gp, nf,
+              true))
+          else
+            let i8 := alloc.vec.Vec.len gi
+            if ge != i8
+            then
+              ok (cont (ar1, sf1, sg1, opt_verify.REJECT_BARRIER, fp, gp, nf,
+                true))
+            else ok (cont (ar1, sf1, sg1, code1, fp, gp, nf, true))
+        else
+          let i7 := alloc.vec.Vec.len gi
+          if ge = i7
+          then
+            let i8 := alloc.vec.Vec.len fi2
+            if fe != i8
+            then
+              ok (cont (ar1, sf1, sg1, opt_verify.REJECT_BARRIER, fp, gp, nf,
+                true))
+            else
+              let i9 := alloc.vec.Vec.len gi
+              if ge != i9
+              then
+                ok (cont (ar1, sf1, sg1, opt_verify.REJECT_BARRIER, fp, gp, nf,
+                  true))
+              else ok (cont (ar1, sf1, sg1, code1, fp, gp, nf, true))
+          else
+            let x ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.SsaInstr) fi2 fe
+            let y ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                ssa.SsaInstr) gi ge
+            let ux ← ssa.verify.instr_uses x (alloc.vec.Vec.new ssa.ValId)
+            let uy ← ssa.verify.instr_uses y (alloc.vec.Vec.new ssa.ValId)
+            let s := alloc.vec.Vec.deref ux
+            let (sx, ar2) ←
+              opt_verify.syms_of ar1
+                {
+                  id := fi,
+                  mod_atom := i,
+                  fun_atom := i1,
+                  arity := i2,
+                  conv := cc,
+                  param_types := v,
+                  ret_types := v1,
+                  blocks := v2,
+                  val_types := v3
+                } sf1 s
+            let s1 := alloc.vec.Vec.deref uy
+            let (sy, ar3) ←
+              opt_verify.syms_of ar2
+                {
+                  id := fi1,
+                  mod_atom := i3,
+                  fun_atom := i4,
+                  arity := i5,
+                  conv := cc1,
+                  param_types := v4,
+                  ret_types := v5,
+                  blocks := v6,
+                  val_types := v7
+                } sg1 s1
+            let dx ← ssa.verify.instr_defs x (alloc.vec.Vec.new ssa.ValId)
+            let dy ← ssa.verify.instr_defs y (alloc.vec.Vec.new ssa.ValId)
+            let b1 ← opt_verify.shape.same_instr_shape x y
+            if b1
+            then
+              let b2 ←
+                alloc.vec.partial_eq.PartialEqVec.ne core.cmp.PartialEqU32 sx
+                  sy
+              if b2
+              then
+                let fp1 ← fe + 1#usize
+                let gp1 ← ge + 1#usize
+                ok (cont (ar3, sf1, sg1, opt_verify.REJECT_BARRIER, fp1, gp1,
+                  nf, done1))
+              else
+                let s2 := alloc.vec.Vec.deref dx
+                let s3 := alloc.vec.Vec.deref dy
+                let b3 ← opt_verify.same_vals s2 s3
+                if b3
+                then
+                  let code2 ← opt_verify.block_loop0_loop2 code1 sx 0#usize
+                  let (ar4, sf2, sg2, nf1) ←
+                    opt_verify.block_loop0_loop3 ar3 sf1 sg1 nf dx 0#usize
+                  let fp1 ← fe + 1#usize
+                  let gp1 ← ge + 1#usize
+                  ok (cont (ar4, sf2, sg2, code2, fp1, gp1, nf1, done1))
+                else
+                  let fp1 ← fe + 1#usize
+                  let gp1 ← ge + 1#usize
+                  ok (cont (ar3, sf1, sg1, opt_verify.REJECT_BARRIER, fp1, gp1,
+                    nf, done1))
+            else
+              let fp1 ← fe + 1#usize
+              let gp1 ← ge + 1#usize
+              ok (cont (ar3, sf1, sg1, opt_verify.REJECT_BARRIER, fp1, gp1, nf,
+                done1))
+      else ok (cont (ar1, sf1, sg1, code1, fp, gp, nf, done1))
+    else ok (done (ar, sf, sg, code))
+
+/-- [beamc_core::opt_verify::block]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.block_loop0
+  (ar : ssa_sym.sym.Arena) (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U16) (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (fi1 : ssa.FuncId) (i3 : Std.U32)
+  (i4 : Std.U32) (i5 : Std.U16) (cc1 : ssa.CallConv)
+  (v4 : alloc.vec.Vec ssa.ValType) (v5 : alloc.vec.Vec ssa.ValType)
+  (v6 : alloc.vec.Vec ssa.SsaBlock) (v7 : alloc.vec.Vec ssa.ValType)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) (b : Std.Usize)
+  (fi2 : alloc.vec.Vec ssa.SsaInstr) (gi : alloc.vec.Vec ssa.SsaInstr)
+  (code : Std.U8) (fp : Std.Usize) (gp : Std.Usize) (nf : Std.U32)
+  (done1 : Bool) :
+  Result (ssa_sym.sym.Arena × opt_verify.Side × opt_verify.Side × Std.U8)
+  := do
+  loop
+    (fun (ar1, sf1, sg1, code1, fp1, gp1, nf1, done2) =>
+      opt_verify.block_loop0.body fi i i1 i2 cc v v1 v2 v3 fi1 i3 i4 i5 cc1 v4
+      v5 v6 v7 b fi2 gi ar1 sf1 sg1 code1 fp1 gp1 nf1 done2)
+    (ar, sf, sg, code, fp, gp, nf, done1)
+
+/-- [beamc_core::opt_verify::block]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.block
+  (ar : ssa_sym.sym.Arena) (f : ssa.SsaFunction) (g : ssa.SsaFunction)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) (b : Std.Usize) :
+  Result (Std.U8 × ssa_sym.sym.Arena × opt_verify.Side × opt_verify.Side)
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let sb1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      g.blocks b
+  let (ar1, sf1, sg1, code) ←
+    opt_verify.block_loop0 ar f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types g.id g.mod_atom 
+      g.fun_atom g.arity g.conv g.param_types g.ret_types g.blocks g.val_types
+      sf sg b sb.instrs sb1.instrs opt_verify.VALID 0#usize 0#usize 0#u32 false
+  if code = opt_verify.VALID
+  then
+    let sb2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let sb3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        g.blocks b
+    let ux ← ssa.verify.term_uses sb2.term (alloc.vec.Vec.new ssa.ValId)
+    let uy ← ssa.verify.term_uses sb3.term (alloc.vec.Vec.new ssa.ValId)
+    let s := alloc.vec.Vec.deref ux
+    let (sx, ar2) ← opt_verify.syms_of ar1 f sf1 s
+    let s1 := alloc.vec.Vec.deref uy
+    let (sy, ar3) ← opt_verify.syms_of ar2 g sg1 s1
+    let b1 ← opt_verify.shape.same_term_shape sb2.term sb3.term
+    if b1
+    then
+      let b2 ←
+        alloc.vec.partial_eq.PartialEqVec.ne core.cmp.PartialEqU32 sx sy
+      if b2
+      then ok (opt_verify.REJECT_TERM, ar3, sf1, sg1)
+      else
+        let s2 := alloc.vec.Vec.deref sx
+        let b3 ← opt_verify.has_none s2
+        if b3
+        then ok (opt_verify.REJECT_TERM, ar3, sf1, sg1)
+        else ok (code, ar3, sf1, sg1)
+    else ok (opt_verify.REJECT_TERM, ar3, sf1, sg1)
+  else ok (code, ar1, sf1, sg1)
+
+/-- [beamc_core::opt_verify::types_prefix]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.types_prefix_loop.body
+  (a : Slice ssa.ValType) (b : Slice ssa.ValType) (same : Bool) (i : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if same
+  then
+    let i1 := Slice.len a
+    if i < i1
+    then
+      let vt ← Slice.index_usize a i
+      let vt1 ← Slice.index_usize b i
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt vt1
+      let same1 ← if b1
+                    then ok false
+                    else ok same
+      let i2 ← i + 1#usize
+      ok (cont (same1, i2))
+    else ok (done same)
+  else ok (done same)
+
+/-- [beamc_core::opt_verify::types_prefix]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.types_prefix_loop
+  (a : Slice ssa.ValType) (b : Slice ssa.ValType) (same : Bool) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => opt_verify.types_prefix_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::opt_verify::types_prefix]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.types_prefix
+  (a : Slice ssa.ValType) (b : Slice ssa.ValType) (exact : Bool) :
+  Result Bool
+  := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  let same ←
+    if i <= i1
+    then
+      if exact
+      then let i2 := Slice.len a
+           let i3 := Slice.len b
+           ok (i2 = i3)
+      else ok true
+    else ok false
+  opt_verify.types_prefix_loop a b same 0#usize
+
+/-- [beamc_core::opt_verify::same_conv]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.same_conv
+  (a : ssa.CallConv) (b : ssa.CallConv) : Result Bool := do
+  match a with
+  | ssa.CallConv.Boxed =>
+    match b with
+    | ssa.CallConv.Boxed => ok true
+    | ssa.CallConv.UnboxedWorker => ok false
+  | ssa.CallConv.UnboxedWorker =>
+    match b with
+    | ssa.CallConv.Boxed => ok false
+    | ssa.CallConv.UnboxedWorker => ok true
+
+/-- [beamc_core::opt_verify::header_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.header_ok
+  (f : ssa.SsaFunction) (g : ssa.SsaFunction) : Result Bool := do
+  let i := f.id
+  let i1 := g.id
+  if i = i1
+  then
+    if f.mod_atom = g.mod_atom
+    then
+      if f.fun_atom = g.fun_atom
+      then
+        if f.arity = g.arity
+        then
+          let b ← opt_verify.same_conv f.conv g.conv
+          if b
+          then
+            let s := alloc.vec.Vec.deref f.param_types
+            let s1 := alloc.vec.Vec.deref g.param_types
+            let b1 ← opt_verify.types_prefix s s1 true
+            if b1
+            then
+              let s2 := alloc.vec.Vec.deref f.ret_types
+              let s3 := alloc.vec.Vec.deref g.ret_types
+              let b2 ← opt_verify.types_prefix s2 s3 true
+              if b2
+              then
+                let s4 := alloc.vec.Vec.deref f.val_types
+                let s5 := alloc.vec.Vec.deref g.val_types
+                opt_verify.types_prefix s4 s5 false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [beamc_core::opt_verify::INDEX_LIMIT]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[global_simps, irreducible]
+def opt_verify.INDEX_LIMIT : Std.U64 := 4294967295#u64
+
+/-- [beamc_core::opt_verify::size_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.size_ok_loop.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (rows : Std.U64) (b : Std.Usize) :
+  Result (ControlFlow (Std.U64 × Std.Usize) Std.U64)
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i1 := alloc.vec.Vec.len sb.instrs
+    let i2 ← lift (UScalar.cast .U64 i1)
+    let i3 ← i2 + 1#u64
+    let rows1 ← rows + i3
+    let b1 ← b + 1#usize
+    ok (cont (rows1, b1))
+  else ok (done rows)
+
+/-- [beamc_core::opt_verify::size_ok]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.size_ok_loop
+  (v : alloc.vec.Vec ssa.SsaBlock) (rows : Std.U64) (b : Std.Usize) :
+  Result Std.U64
+  := do
+  loop
+    (fun (rows1, b1) => opt_verify.size_ok_loop.body v rows1 b1)
+    (rows, b)
+
+/-- [beamc_core::opt_verify::size_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.size_ok (g : ssa.SsaFunction) : Result Bool := do
+  let i := alloc.vec.Vec.len g.blocks
+  let i1 ← lift (UScalar.cast .U64 i)
+  if i1 >= opt_verify.INDEX_LIMIT
+  then ok false
+  else
+    let i2 := alloc.vec.Vec.len g.val_types
+    let i3 ← lift (UScalar.cast .U64 i2)
+    if i3 >= opt_verify.INDEX_LIMIT
+    then ok false
+    else
+      let rows ← opt_verify.size_ok_loop g.blocks 0#u64 0#usize
+      let i4 ← 2#u64 * rows
+      ok (i4 < opt_verify.INDEX_LIMIT)
+
+/-- [beamc_core::opt_verify::side_new]: loop body 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.side_new_loop0_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize) (b : Std.Usize)
+  (konst : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i := alloc.vec.Vec.len sb.instrs
+  if k < i
+  then
+    let ins ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs k
+    let b1 ← opt_verify.is_const ins
+    let konst1 ←
+      if b1
+      then
+        do
+        let d ← ssa.verify.instr_defs ins (alloc.vec.Vec.new ssa.ValId)
+        let i1 := alloc.vec.Vec.len d
+        if i1 = 1#usize
+        then
+          let vi ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) d 0#usize
+          let i2 ← lift (UScalar.cast .Usize vi)
+          if i2 < n
+          then
+            let i3 ← lift (UScalar.cast .U32 b)
+            let i4 ← lift (UScalar.cast .U32 k)
+            let i5 ← lift (UScalar.cast .Usize vi)
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                (Std.U32 × Std.U32)) konst i5
+            ok (index_mut_back (i3, i4))
+          else ok konst
+        else ok konst
+      else ok konst
+    let k1 ← k + 1#usize
+    ok (cont (konst1, k1))
+  else ok (done konst)
+
+/-- [beamc_core::opt_verify::side_new]: loop 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.side_new_loop0_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (konst : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize) (k : Std.Usize)
+  :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (konst1, k1) => opt_verify.side_new_loop0_loop0.body v n b konst1 k1)
+    (konst, k)
+
+/-- [beamc_core::opt_verify::side_new]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.side_new_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (konst : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    let konst1 ← opt_verify.side_new_loop0_loop0 v n konst b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (konst1, b1))
+  else ok (done konst)
+
+/-- [beamc_core::opt_verify::side_new]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.side_new_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (konst : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (konst1, b1) => opt_verify.side_new_loop0.body v n konst1 b1)
+    (konst, b)
+
+/-- [beamc_core::opt_verify::side_new]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.side_new (f : ssa.SsaFunction) : Result opt_verify.Side := do
+  let n := alloc.vec.Vec.len f.val_types
+  let konst ←
+    alloc.vec.Vec.resize (BuiltinClone (Std.U32 × Std.U32)) (alloc.vec.Vec.new
+      (Std.U32 × Std.U32)) n (ssa_sym.sym.NONE, ssa_sym.sym.NONE)
+  let konst1 ← opt_verify.side_new_loop0 f.blocks n konst 0#usize
+  let env ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa_sym.sym.NONE
+  ok { env, touched := (alloc.vec.Vec.new Std.U32), konst := konst1 }
+
+/-- [beamc_core::opt_verify::env_reset]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop_body]
+def opt_verify.env_reset_loop.body
+  (s : opt_verify.Side) (i : Std.Usize) :
+  Result (ControlFlow (opt_verify.Side × Std.Usize) ((alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec (Std.U32 × Std.U32))))
+  := do
+  let i1 := alloc.vec.Vec.len s.touched
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        s.touched i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        s.env i3
+    let i4 ← i + 1#usize
+    let v := index_mut_back ssa_sym.sym.NONE
+    ok (cont ({ s with env := v }, i4))
+  else ok (done (s.env, s.konst))
+
+/-- [beamc_core::opt_verify::env_reset]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+@[rust_loop]
+def opt_verify.env_reset_loop
+  (s : opt_verify.Side) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  loop
+    (fun (s1, i1) => opt_verify.env_reset_loop.body s1 i1)
+    (s, i)
+
+/-- [beamc_core::opt_verify::env_reset]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs' -/
+def opt_verify.env_reset (s : opt_verify.Side) : Result opt_verify.Side := do
+  let (v, v1) ← opt_verify.env_reset_loop s 0#usize
+  ok { env := v, touched := (alloc.vec.Vec.new Std.U32), konst := v1 }
+
+/-- [beamc_core::opt_verify::REJECT_SIZE]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_SIZE : Std.U8 := 8#u8
+
+/-- [beamc_core::opt_verify::REJECT_VERIFY]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_VERIFY : Std.U8 := 7#u8
+
+/-- [beamc_core::opt_verify::REJECT_BLOCKS]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_BLOCKS : Std.U8 := 2#u8
+
+/-- [beamc_core::opt_verify::REJECT_HEADER]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.REJECT_HEADER : Std.U8 := 1#u8
+
+/-- [beamc_core::opt_verify::validate_same_cfg]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt_verify.validate_same_cfg_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.SsaBlock)
+  (b : Std.Usize) (code : Std.U8) :
+  Result (ControlFlow (Std.Usize × Std.U8) Std.U8)
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    if code = opt_verify.VALID
+    then
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v b
+      let i1 := sb.id
+      let sb1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v1 b
+      let i2 := sb1.id
+      let code1 ←
+        if i1 != i2
+        then ok opt_verify.REJECT_BLOCKS
+        else
+          do
+          let s := alloc.vec.Vec.deref sb.params
+          let s1 := alloc.vec.Vec.deref sb1.params
+          let b1 ← opt_verify.same_vals s s1
+          if b1
+          then ok code
+          else ok opt_verify.REJECT_BLOCKS
+      let b1 ← b + 1#usize
+      ok (cont (b1, code1))
+    else ok (done code)
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::validate_same_cfg]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt_verify.validate_same_cfg_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.SsaBlock)
+  (b : Std.Usize) (code : Std.U8) :
+  Result Std.U8
+  := do
+  loop
+    (fun (b1, code1) => opt_verify.validate_same_cfg_loop0.body v v1 b1 code1)
+    (b, code)
+
+/-- [beamc_core::opt_verify::validate_same_cfg]: loop body 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt_verify.validate_same_cfg_loop1.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (fi1 : ssa.FuncId) (i3 : Std.U32)
+  (i4 : Std.U32) (i5 : Std.U16) (cc1 : ssa.CallConv)
+  (v4 : alloc.vec.Vec ssa.ValType) (v5 : alloc.vec.Vec ssa.ValType)
+  (v6 : alloc.vec.Vec ssa.SsaBlock) (v7 : alloc.vec.Vec ssa.ValType)
+  (b : Std.Usize) (code : Std.U8) (ar : ssa_sym.sym.Arena)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) :
+  Result (ControlFlow (Std.Usize × Std.U8 × ssa_sym.sym.Arena ×
+    opt_verify.Side × opt_verify.Side) Std.U8)
+  := do
+  let i6 := alloc.vec.Vec.len v2
+  if b < i6
+  then
+    if code = opt_verify.VALID
+    then
+      let (code1, ar1, sf1, sg1) ←
+        opt_verify.block ar
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          }
+          {
+            id := fi1,
+            mod_atom := i3,
+            fun_atom := i4,
+            arity := i5,
+            conv := cc1,
+            param_types := v4,
+            ret_types := v5,
+            blocks := v6,
+            val_types := v7
+          } sf sg b
+      let code2 ←
+        if ar1.overflow
+        then ok opt_verify.REJECT_SIZE
+        else ok code1
+      let sf2 ← opt_verify.env_reset sf1
+      let sg2 ← opt_verify.env_reset sg1
+      let ar2 ← ssa_sym.sym.Arena.clear ar1
+      let b1 ← b + 1#usize
+      ok (cont (b1, code2, ar2, sf2, sg2))
+    else ok (done code)
+  else ok (done code)
+
+/-- [beamc_core::opt_verify::validate_same_cfg]: loop 1:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt_verify.validate_same_cfg_loop1
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (fi1 : ssa.FuncId) (i3 : Std.U32)
+  (i4 : Std.U32) (i5 : Std.U16) (cc1 : ssa.CallConv)
+  (v4 : alloc.vec.Vec ssa.ValType) (v5 : alloc.vec.Vec ssa.ValType)
+  (v6 : alloc.vec.Vec ssa.SsaBlock) (v7 : alloc.vec.Vec ssa.ValType)
+  (b : Std.Usize) (code : Std.U8) (ar : ssa_sym.sym.Arena)
+  (sf : opt_verify.Side) (sg : opt_verify.Side) :
+  Result Std.U8
+  := do
+  loop
+    (fun (b1, code1, ar1, sf1, sg1) => opt_verify.validate_same_cfg_loop1.body
+      fi i i1 i2 cc v v1 v2 v3 fi1 i3 i4 i5 cc1 v4 v5 v6 v7 b1 code1 ar1 sf1
+      sg1)
+    (b, code, ar, sf, sg)
+
+/-- [beamc_core::opt_verify::validate_same_cfg]:
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+def opt_verify.validate_same_cfg
+  (f : ssa.SsaFunction) (g : ssa.SsaFunction) : Result Std.U8 := do
+  let b ← opt_verify.header_ok f g
+  if b
+  then
+    let i := alloc.vec.Vec.len f.blocks
+    let i1 := alloc.vec.Vec.len g.blocks
+    if i != i1
+    then ok opt_verify.REJECT_BLOCKS
+    else
+      let code ←
+        opt_verify.validate_same_cfg_loop0 f.blocks g.blocks 0#usize
+          opt_verify.VALID
+      if code != opt_verify.VALID
+      then ok code
+      else
+        let b1 ← opt_verify.size_ok g
+        if b1
+        then
+          let b2 ← opt_verify.size_ok f
+          if b2
+          then
+            let i2 ← ssa.verify.verify_code g
+            if i2 != ssa.verify.VERIFY_OK
+            then ok opt_verify.REJECT_VERIFY
+            else
+              let i3 ← ssa.verify.verify_code f
+              if i3 != ssa.verify.VERIFY_OK
+              then ok opt_verify.REJECT_VERIFY
+              else
+                let ar ← ssa_sym.sym.Arena.new
+                let sf ← opt_verify.side_new f
+                let sg ← opt_verify.side_new g
+                opt_verify.validate_same_cfg_loop1 f.id f.mod_atom f.fun_atom
+                  f.arity f.conv f.param_types f.ret_types f.blocks f.val_types
+                  g.id g.mod_atom g.fun_atom g.arity g.conv g.param_types
+                  g.ret_types g.blocks g.val_types 0#usize code ar sf sg
+          else ok opt_verify.REJECT_SIZE
+        else ok opt_verify.REJECT_SIZE
+  else ok opt_verify.REJECT_HEADER
+
+/-- [beamc_core::opt::note_verify_reject]:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+def opt.note_verify_reject
+  (st : opt.OptStats) (func : Std.U32) (pass : Std.U8) (code : Std.U8) :
+  Result opt.OptStats
+  := do
+  let smaller ←
+    if st.opt_verify_rejected = 0#u32
+    then ok true
+    else
+      if func < st.opt_verify_reject_fn
+      then ok true
+      else
+        if func = st.opt_verify_reject_fn
+        then
+          if pass < st.opt_verify_reject_pass
+          then ok true
+          else
+            if pass = st.opt_verify_reject_pass
+            then ok (code < st.opt_verify_reject_code)
+            else ok false
+        else ok false
+  let (i, i1, i2) ←
+    if smaller
+    then ok (func, pass, code)
+    else
+      ok (st.opt_verify_reject_fn, st.opt_verify_reject_pass,
+        st.opt_verify_reject_code)
+  let i3 ← st.opt_verify_rejected + 1#u32
+  ok
+    {
+      st
+        with
+        opt_verify_rejected := i3,
+        opt_verify_reject_fn := i,
+        opt_verify_reject_pass := i1,
+        opt_verify_reject_code := i2
+    }
+
+/-- [beamc_core::opt::rewrite::take_validated]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+def opt.rewrite.take_validated
+  (f : ssa.SsaFunction) (g : ssa.SsaFunction) (pass : Std.U8)
+  (st : opt.OptStats) :
+  Result (Bool × ssa.SsaFunction × opt.OptStats)
+  := do
+  let code ← opt_verify.validate_same_cfg f g
+  if code = opt_verify.VALID
+  then
+    let i ← st.opt_verify_validated + 1#u32
+    ok (true, g, { st with opt_verify_validated := i })
+  else
+    let i := f.id
+    let st1 ← opt.note_verify_reject st i pass code
+    ok (false, f, st1)
+
 /-- [beamc_core::opt::rewrite::wants_copy]:
     Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 def opt.rewrite.wants_copy
@@ -47444,43 +61934,6 @@ def opt.rewrite.remat_block
     let v1 := index_mut_back1 { sb4 with instrs := merged2 }
     ok (made1, { f2 with blocks := v1 })
 
-/-- [beamc_core::opt::rewrite::is_remat_const]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
-def opt.rewrite.is_remat_const (i : ssa.SsaInstr) : Result Bool := do
-  match i with
-  | ssa.SsaInstr.ConstSmall _ _ => ok true
-  | ssa.SsaInstr.ConstAtom _ _ => ok true
-  | ssa.SsaInstr.ConstNil _ => ok true
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
-  | ssa.SsaInstr.BoxI64 _ _ => ok false
-  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
-  | ssa.SsaInstr.Add _ _ _ _ => ok false
-  | ssa.SsaInstr.Sub _ _ _ _ => ok false
-  | ssa.SsaInstr.Mul _ _ _ _ => ok false
-  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
-  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
-  | ssa.SsaInstr.CmpEq _ _ _ => ok false
-  | ssa.SsaInstr.CmpLt _ _ _ => ok false
-  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
-  | ssa.SsaInstr.TupleGet _ _ _ => ok false
-  | ssa.SsaInstr.MakeCons _ _ _ => ok false
-  | ssa.SsaInstr.ConsHead _ _ => ok false
-  | ssa.SsaInstr.ConsTail _ _ => ok false
-  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
-  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
-  | ssa.SsaInstr.Send _ _ _ _ => ok false
-  | ssa.SsaInstr.RecvPeek _ _ => ok false
-  | ssa.SsaInstr.RecvWait _ _ => ok false
-  | ssa.SsaInstr.RecvRemove => ok false
-  | ssa.SsaInstr.RedsCheck _ => ok false
-  | ssa.SsaInstr.HeapCheck _ => ok false
-  | ssa.SsaInstr.Line _ => ok false
-  | ssa.SsaInstr.ConstLiteral _ _ => ok false
-  | ssa.SsaInstr.MakeFun _ _ _ => ok false
-  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-  | ssa.SsaInstr.Prim _ _ _ _ => ok false
-
 /-- [beamc_core::opt::rewrite::const_defs]: loop body 0:
     Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
@@ -47640,6 +62093,32 @@ def opt.rewrite.remat_consts
       val_types := v3
     })
 
+/-- [beamc_core::opt::rewrite::remat_validated]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+def opt.rewrite.remat_validated
+  (f : ssa.SsaFunction) (st : opt.OptStats) :
+  Result (Std.U32 × ssa.SsaFunction × opt.OptStats)
+  := do
+  if st.opt_verify_on
+  then
+    let b ← opt.rewrite.has_remat_const f
+    if b
+    then
+      let g ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
+      let (n, g1) ← opt.rewrite.remat_consts g
+      if n = 0#u32
+      then ok (0#u32, f, st)
+      else
+        let (b1, f1, st1) ←
+          opt.rewrite.take_validated f g1 opt_verify.PASS_REMAT st
+        if b1
+        then ok (n, f1, st1)
+        else ok (0#u32, f1, st1)
+    else ok (0#u32, f, st)
+  else let (n, f1) ← opt.rewrite.remat_consts f
+       ok (n, f1, st)
+
 /-- [beamc_core::opt::rewrite::forward_single_pred_params]: loop body 1:
     Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
@@ -47783,7 +62262,9 @@ def opt.rewrite.forward_single_pred_params_loop0
     Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.forward_single_pred_params
-  (f : ssa.SsaFunction) : Result (Std.U32 × ssa.SsaFunction) := do
+  (f : ssa.SsaFunction) (st : opt.OptStats) :
+  Result (Std.U32 × ssa.SsaFunction × opt.OptStats)
+  := do
   let edges ← opt.rewrite.in_edges f
   let preds ← opt.rewrite.pred_counts f
   let i := alloc.vec.Vec.len f.val_types
@@ -47801,9 +62282,9 @@ def opt.rewrite.forward_single_pred_params
     else ok { f with blocks := v }
   let (u, f2) ← opt.spec.unroll_counted f1
   let i1 ← n + u
-  let (i2, f3) ← opt.rewrite.remat_consts f2
+  let (i2, f3, st1) ← opt.rewrite.remat_validated f2 st
   let i3 ← i1 + i2
-  ok (i3, f3)
+  ok (i3, f3, st1)
 
 /-- [beamc_core::opt::rewrite::cleanup]:
     Source: 'crates/beamc-core/src/opt/rewrite.rs'
@@ -47814,6 +62295,11 @@ def opt.rewrite.cleanup (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   let f3 ← opt.rewrite.remove_unreachable f2
   let f4 ← opt.rewrite.dce f3
   opt.rewrite.dce f4
+
+/-- [beamc_core::opt_verify::PASS_SCHEDULE]
+    Source: 'crates/beamc-core/src/opt_verify/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def opt_verify.PASS_SCHEDULE : Std.U8 := 1#u8
 
 /-- [beamc_core::opt::rewrite::uses_val]: loop body 0:
     Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
@@ -48343,14 +62829,162 @@ def opt.rewrite.schedule_coalesce_adjacent_arith
       val_types := v3
     })
 
+/-- [beamc_core::opt::rewrite::schedule_candidate]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop_body]
+def opt.rewrite.schedule_candidate_loop0_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (s : alloc.vec.Vec ssa.SsaInstr)
+  (found : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i3 := alloc.vec.Vec.len s
+  if k < i3
+  then
+    if found
+    then ok (done found)
+    else
+      let i4 ← k - 1#usize
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) s i4
+      let o ←
+        opt.rewrite.is_pure_arith_side_eq
+          {
+            id := fi,
+            mod_atom := i,
+            fun_atom := i1,
+            arity := i2,
+            conv := cc,
+            param_types := v,
+            ret_types := v1,
+            blocks := v2,
+            val_types := v3
+          } si
+      let b := core.option.Option.is_some o
+      let found1 ←
+        if b
+        then
+          do
+          let si1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaInstr) s k
+          let o1 ←
+            opt.rewrite.is_pure_arith_side_eq
+              {
+                id := fi,
+                mod_atom := i,
+                fun_atom := i1,
+                arity := i2,
+                conv := cc,
+                param_types := v,
+                ret_types := v1,
+                blocks := v2,
+                val_types := v3
+              } si1
+          let b1 := core.option.Option.is_some o1
+          if b1
+          then ok true
+          else ok found
+        else ok found
+      let k1 ← k + 1#usize
+      ok (cont (found1, k1))
+  else ok (done found)
+
+/-- [beamc_core::opt::rewrite::schedule_candidate]: loop 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop]
+def opt.rewrite.schedule_candidate_loop0_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (found : Bool)
+  (s : alloc.vec.Vec ssa.SsaInstr) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, k1) => opt.rewrite.schedule_candidate_loop0_loop0.body fi i
+      i1 i2 cc v v1 v2 v3 s found1 k1)
+    (found, k)
+
+/-- [beamc_core::opt::rewrite::schedule_candidate]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop_body]
+def opt.rewrite.schedule_candidate_loop0.body
+  (f : ssa.SsaFunction) (found : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    if found
+    then ok (done found)
+    else
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks b
+      let found1 ←
+        opt.rewrite.schedule_candidate_loop0_loop0 f.id f.mod_atom f.fun_atom
+          f.arity f.conv f.param_types f.ret_types f.blocks f.val_types found
+          sb.instrs 1#usize
+      let b1 ← b + 1#usize
+      ok (cont (found1, b1))
+  else ok (done found)
+
+/-- [beamc_core::opt::rewrite::schedule_candidate]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[rust_loop]
+def opt.rewrite.schedule_candidate_loop0
+  (f : ssa.SsaFunction) (found : Bool) (b : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, b1) => opt.rewrite.schedule_candidate_loop0.body f found1 b1)
+    (found, b)
+
+/-- [beamc_core::opt::rewrite::schedule_candidate]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
+@[reducible]
+def opt.rewrite.schedule_candidate (f : ssa.SsaFunction) : Result Bool := do
+  opt.rewrite.schedule_candidate_loop0 f false 0#usize
+
+/-- [beamc_core::opt::rewrite::schedule_validated]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+def opt.rewrite.schedule_validated
+  (f : ssa.SsaFunction) (st : opt.OptStats) :
+  Result (Std.U32 × ssa.SsaFunction × opt.OptStats)
+  := do
+  if st.opt_verify_on
+  then
+    let b ← opt.rewrite.schedule_candidate f
+    if b
+    then
+      let g ← ssa.SsaFunction.Insts.CoreCloneClone.clone f
+      let (n, g1) ← opt.rewrite.schedule_coalesce_adjacent_arith g
+      if n = 0#u32
+      then ok (0#u32, f, st)
+      else
+        let (b1, f1, st1) ←
+          opt.rewrite.take_validated f g1 opt_verify.PASS_SCHEDULE st
+        if b1
+        then ok (n, f1, st1)
+        else ok (0#u32, f1, st1)
+    else ok (0#u32, f, st)
+  else
+    let (n, f1) ← opt.rewrite.schedule_coalesce_adjacent_arith f
+    ok (n, f1, st)
+
 /-- [beamc_core::opt::rewrite::cleanup_then_schedule]:
     Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
 def opt.rewrite.cleanup_then_schedule
-  (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
+  (f : ssa.SsaFunction) (st : opt.OptStats) :
+  Result (ssa.SsaFunction × opt.OptStats)
+  := do
   let f1 ← opt.rewrite.cleanup f
-  let (_, f2) ← opt.rewrite.schedule_coalesce_adjacent_arith f1
-  ok f2
+  let (_, f2, st1) ← opt.rewrite.schedule_validated f1 st
+  ok (f2, st1)
 
 /-- [beamc_core::opt::sink::NO_BLOCK]
     Source: 'crates/beamc-core/src/opt/sink.rs' -/
@@ -58537,8 +73171,10 @@ def opt.specret.spec_return_loop3
     Source: 'crates/beamc-core/src/opt/specret.rs'
     Visibility: public -/
 def opt.specret.spec_return
-  (p : ssa.SsaProgram) (fx : opt.facts.Facts) (wi : Std.Usize) :
-  Result ((Option Std.Usize) × ssa.SsaProgram × opt.facts.Facts)
+  (p : ssa.SsaProgram) (fx : opt.facts.Facts) (wi : Std.Usize)
+  (st : opt.OptStats) :
+  Result ((Option Std.Usize) × ssa.SsaProgram × opt.facts.Facts ×
+    opt.OptStats)
   := do
   let b ← opt.specret.candidate p wi
   if b
@@ -58625,7 +73261,7 @@ def opt.specret.spec_return
     let (sf6, index_mut_back6) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         ssa.SsaFunction) p1.functions si
-    let sf7 ← opt.rewrite.cleanup_then_schedule sf6
+    let (sf7, st1) ← opt.rewrite.cleanup_then_schedule sf6 st
     let v17 := index_mut_back6 sf7
     let fx4 ←
       opt.facts.Facts.reset_exec_one fx3 { p1 with functions := v17 } si
@@ -58736,8 +73372,8 @@ def opt.specret.spec_return
     let v32 := index_mut_back12 { f13 with blocks := v31 }
     let fx11 ←
       opt.facts.Facts.reset_exec_one fx10 { p1 with functions := v32 } wi
-    ok (some si, { p1 with functions := v32 }, fx11)
-  else ok (none, p, fx)
+    ok (some si, { p1 with functions := v32 }, fx11, st1)
+  else ok (none, p, fx, st)
 
 /-- [beamc_core::opt::sroa::tuple_elems]:
     Source: 'crates/beamc-core/src/opt/sroa.rs' -/
@@ -61378,125 +76014,6 @@ def opt.sroa.sroa_phis
   := do
   opt.sroa.sroa_phis_loop0 p fi fx 0#u32 0#i32 true
 
-/-- [beamc_core::ssa::verify::VERIFY_EDGE_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_TYPE : Std.U8 := 12#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_EDGE_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_ARITY : Std.U8 := 11#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_OK]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_OK : Std.U8 := 0#u8
-
-/-- [beamc_core::ssa::verify::same_type]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.same_type
-  (a : ssa.ValType) (b : ssa.ValType) : Result Bool := do
-  match a with
-  | ssa.ValType.Term =>
-    match b with
-    | ssa.ValType.Term => ok true
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.I64 =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok true
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.F64 =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok true
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.Bool =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok true
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.RawHeapPtr =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok true
-
-/-- [beamc_core::ssa::verify::check_args_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_args_types_loop.body
-  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
-  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := Slice.len args
-  if k < i
-  then
-    let vi ← Slice.index_usize args k
-    let a ← lift (UScalar.cast .Usize vi)
-    let vi1 ← Slice.index_usize params k
-    let p ← lift (UScalar.cast .Usize vi1)
-    let i1 := Slice.len val_types
-    let e1 ←
-      if a >= i1
-      then ok ssa.verify.VERIFY_EDGE_TYPE
-      else
-        let i2 := Slice.len val_types
-        if p >= i2
-        then ok ssa.verify.VERIFY_EDGE_TYPE
-        else
-          do
-          let vt ← Slice.index_usize val_types a
-          let vt1 ← Slice.index_usize val_types p
-          let b ← ssa.verify.same_type vt vt1
-          if b
-          then ok e
-          else ok ssa.verify.VERIFY_EDGE_TYPE
-    let k1 ← k + 1#usize
-    ok (cont (e1, k1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_args_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_args_types_loop
-  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
-  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, k1) => ssa.verify.check_args_types_loop.body val_types params
-      args e1 k1)
-    (e, k)
-
-/-- [beamc_core::ssa::verify::check_args_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_args_types
-  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
-  (args : Slice ssa.ValId) :
-  Result Std.U8
-  := do
-  let i := Slice.len params
-  let i1 := Slice.len args
-  if i != i1
-  then ok ssa.verify.VERIFY_EDGE_ARITY
-  else
-    ssa.verify.check_args_types_loop val_types params args ssa.verify.VERIFY_OK
-      0#usize
-
 /-- [beamc_core::opt::tco::is_fitting_self_tail]:
     Source: 'crates/beamc-core/src/opt/tco.rs' -/
 def opt.tco.is_fitting_self_tail
@@ -61522,45 +76039,6 @@ def opt.tco.is_fitting_self_tail
   | ssa.SsaTerm.TailCallApply _ _ _ => ok false
   | ssa.SsaTerm.TailCallFun _ _ => ok false
   | ssa.SsaTerm.TailCallBif _ _ _ => ok false
-
-/-- [beamc_core::ssa::verify::instr_edge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.instr_edge
-  (ins : ssa.SsaInstr) : Result (Option ssa.BlockId) := do
-  match ins with
-  | ssa.SsaInstr.ConstSmall _ _ => ok none
-  | ssa.SsaInstr.ConstAtom _ _ => ok none
-  | ssa.SsaInstr.ConstNil _ => ok none
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok none
-  | ssa.SsaInstr.BoxI64 _ _ => ok none
-  | ssa.SsaInstr.UnboxI64 _ _ fail1 => ok (some fail1)
-  | ssa.SsaInstr.Add _ _ _ overflow => ok overflow
-  | ssa.SsaInstr.Sub _ _ _ overflow => ok overflow
-  | ssa.SsaInstr.Mul _ _ _ overflow => ok overflow
-  | ssa.SsaInstr.IntDiv _ _ _ fail1 => ok (some fail1)
-  | ssa.SsaInstr.IntRem _ _ _ fail1 => ok (some fail1)
-  | ssa.SsaInstr.CmpEq _ _ _ => ok none
-  | ssa.SsaInstr.CmpLt _ _ _ => ok none
-  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
-  | ssa.SsaInstr.TupleGet _ _ _ => ok none
-  | ssa.SsaInstr.MakeCons _ _ _ => ok none
-  | ssa.SsaInstr.ConsHead _ _ => ok none
-  | ssa.SsaInstr.ConsTail _ _ => ok none
-  | ssa.SsaInstr.CallDirect _ _ _ exc => ok exc
-  | ssa.SsaInstr.CallBif _ _ _ _ exc => ok exc
-  | ssa.SsaInstr.CallApply _ _ _ _ exc => ok exc
-  | ssa.SsaInstr.Send _ _ _ _ => ok none
-  | ssa.SsaInstr.RecvPeek _ _ => ok none
-  | ssa.SsaInstr.RecvWait _ timeout_bb => ok timeout_bb
-  | ssa.SsaInstr.RecvRemove => ok none
-  | ssa.SsaInstr.RedsCheck _ => ok none
-  | ssa.SsaInstr.HeapCheck _ => ok none
-  | ssa.SsaInstr.Line _ => ok none
-  | ssa.SsaInstr.ConstLiteral _ _ => ok none
-  | ssa.SsaInstr.MakeFun _ _ _ => ok none
-  | ssa.SsaInstr.CallFun _ _ _ exc => ok exc
-  | ssa.SsaInstr.Prim _ _ _ fail1 => ok fail1
 
 /-- [beamc_core::opt::tco::entry_charge_decision]:
     Source: 'crates/beamc-core/src/opt/tco.rs' -/
@@ -67033,10 +81511,6 @@ def ssa.program.assemble_program
   := do
   ok { atom_table, functions, exports, literals, on_load, records }
 
-/-- [beamc_core::ssa::verify::NONE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[global_simps, irreducible] def ssa.verify.NONE : Std.U32 := core.num.U32.MAX
-
 /-- [beamc_core::ssa::verify::set_instr_edge]:
     Source: 'crates/beamc-core/src/ssa/verify.rs' -/
 def ssa.verify.set_instr_edge
@@ -67137,275 +81611,6 @@ def ssa.verify.set_instr_edge
       let i ← lift (UScalar.cast .Usize b)
       let i1 ← Slice.index_usize map i
       ok (ssa.SsaInstr.Prim v po v1 (some i1))
-
-/-- [beamc_core::ssa::verify::instr_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.instr_defs
-  (ins : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
-  Result (alloc.vec.Vec ssa.ValId)
-  := do
-  match ins with
-  | ssa.SsaInstr.ConstSmall dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.ConstAtom dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.ConstNil dst => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.ConstFloatBits dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.BoxI64 dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.UnboxI64 dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.Add dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.Sub dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.Mul dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.IntDiv dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.IntRem dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.CmpEq dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.CmpLt dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.MakeTuple dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.TupleGet dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.MakeCons dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.ConsHead dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.ConsTail dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.CallDirect dsts _ _ _ =>
-    let s := alloc.vec.Vec.deref dsts
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaInstr.CallBif dst _ _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.CallApply dst _ _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.Send dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.RecvPeek dst has_msg =>
-    let out1 ← alloc.vec.Vec.push out dst
-    alloc.vec.Vec.push out1 has_msg
-  | ssa.SsaInstr.RecvWait _ _ => ok out
-  | ssa.SsaInstr.RecvRemove => ok out
-  | ssa.SsaInstr.RedsCheck _ => ok out
-  | ssa.SsaInstr.HeapCheck _ => ok out
-  | ssa.SsaInstr.Line _ => ok out
-  | ssa.SsaInstr.ConstLiteral dst _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.MakeFun dst _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.CallFun dst _ _ _ => alloc.vec.Vec.push out dst
-  | ssa.SsaInstr.Prim dsts _ _ _ =>
-    let s := alloc.vec.Vec.deref dsts
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-
-/-- [beamc_core::ssa::verify::instr_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.instr_uses
-  (ins : ssa.SsaInstr) (out : alloc.vec.Vec ssa.ValId) :
-  Result (alloc.vec.Vec ssa.ValId)
-  := do
-  match ins with
-  | ssa.SsaInstr.ConstSmall _ _ => ok out
-  | ssa.SsaInstr.ConstAtom _ _ => ok out
-  | ssa.SsaInstr.ConstNil _ => ok out
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok out
-  | ssa.SsaInstr.BoxI64 _ src => alloc.vec.Vec.push out src
-  | ssa.SsaInstr.UnboxI64 _ src _ => alloc.vec.Vec.push out src
-  | ssa.SsaInstr.Add _ lhs rhs _ =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.Sub _ lhs rhs _ =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.Mul _ lhs rhs _ =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.IntDiv _ lhs rhs _ =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.IntRem _ lhs rhs _ =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.CmpEq _ lhs rhs =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.CmpLt _ lhs rhs =>
-    let out1 ← alloc.vec.Vec.push out lhs
-    alloc.vec.Vec.push out1 rhs
-  | ssa.SsaInstr.MakeTuple _ elems _ =>
-    let s := alloc.vec.Vec.deref elems
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaInstr.TupleGet _ tuple _ => alloc.vec.Vec.push out tuple
-  | ssa.SsaInstr.MakeCons _ head tail =>
-    let out1 ← alloc.vec.Vec.push out head
-    alloc.vec.Vec.push out1 tail
-  | ssa.SsaInstr.ConsHead _ list => alloc.vec.Vec.push out list
-  | ssa.SsaInstr.ConsTail _ list => alloc.vec.Vec.push out list
-  | ssa.SsaInstr.CallDirect _ _ args _ =>
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaInstr.CallBif _ _ _ args _ =>
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaInstr.CallApply _ mod_val fun_val args _ =>
-    let out1 ← alloc.vec.Vec.push out mod_val
-    let out2 ← alloc.vec.Vec.push out1 fun_val
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s
-  | ssa.SsaInstr.Send _ pid msg _ =>
-    let out1 ← alloc.vec.Vec.push out pid
-    alloc.vec.Vec.push out1 msg
-  | ssa.SsaInstr.RecvPeek _ _ => ok out
-  | ssa.SsaInstr.RecvWait timeout _ =>
-    match timeout with
-    | none => ok out
-    | some t => alloc.vec.Vec.push out t
-  | ssa.SsaInstr.RecvRemove => ok out
-  | ssa.SsaInstr.RedsCheck _ => ok out
-  | ssa.SsaInstr.HeapCheck _ => ok out
-  | ssa.SsaInstr.Line _ => ok out
-  | ssa.SsaInstr.ConstLiteral _ _ => ok out
-  | ssa.SsaInstr.MakeFun _ _ free =>
-    let s := alloc.vec.Vec.deref free
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaInstr.CallFun _ fun_val args _ =>
-    let out1 ← alloc.vec.Vec.push out fun_val
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out1 s
-  | ssa.SsaInstr.Prim _ _ args _ =>
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-
-/-- [beamc_core::ssa::verify::term_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def ssa.verify.term_uses_loop.body
-  (cases : alloc.vec.Vec ssa.SwitchCase) (out : alloc.vec.Vec ssa.ValId)
-  (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Std.Usize) (alloc.vec.Vec
-    ssa.ValId))
-  := do
-  let i := alloc.vec.Vec.len cases
-  if k < i
-  then
-    let sc ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        ssa.SwitchCase) cases k
-    let s := alloc.vec.Vec.deref sc.args
-    let out1 ←
-      alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-    let k1 ← k + 1#usize
-    ok (cont (out1, k1))
-  else ok (done out)
-
-/-- [beamc_core::ssa::verify::term_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[rust_loop]
-def ssa.verify.term_uses_loop
-  (cases : alloc.vec.Vec ssa.SwitchCase) (out : alloc.vec.Vec ssa.ValId)
-  (k : Std.Usize) :
-  Result (alloc.vec.Vec ssa.ValId)
-  := do
-  loop
-    (fun (out1, k1) => ssa.verify.term_uses_loop.body cases out1 k1)
-    (out, k)
-
-/-- [beamc_core::ssa::verify::term_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.term_uses
-  (t : ssa.SsaTerm) (out : alloc.vec.Vec ssa.ValId) :
-  Result (alloc.vec.Vec ssa.ValId)
-  := do
-  match t with
-  | ssa.SsaTerm.Return v =>
-    let s := alloc.vec.Vec.deref v
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaTerm.Jump _ args =>
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaTerm.Branch cond _ then_args _ else_args =>
-    let out1 ← alloc.vec.Vec.push out cond
-    let s := alloc.vec.Vec.deref then_args
-    let out2 ←
-      alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out1 s
-    let s1 := alloc.vec.Vec.deref else_args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s1
-  | ssa.SsaTerm.TailCallDirect _ args =>
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-  | ssa.SsaTerm.Raise _ reason => alloc.vec.Vec.push out reason
-  | ssa.SsaTerm.Unreachable => ok out
-  | ssa.SsaTerm.Switch val _ cases _ default_args =>
-    let out1 ← alloc.vec.Vec.push out val
-    let out2 ← ssa.verify.term_uses_loop cases out1 0#usize
-    let s := alloc.vec.Vec.deref default_args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s
-  | ssa.SsaTerm.TailCallApply mod_val fun_val args =>
-    let out1 ← alloc.vec.Vec.push out mod_val
-    let out2 ← alloc.vec.Vec.push out1 fun_val
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out2 s
-  | ssa.SsaTerm.TailCallFun fun_val args =>
-    let out1 ← alloc.vec.Vec.push out fun_val
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out1 s
-  | ssa.SsaTerm.TailCallBif _ _ args =>
-    let s := alloc.vec.Vec.deref args
-    alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone out s
-
-/-- [beamc_core::ssa::verify::term_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def ssa.verify.term_succs_loop.body
-  (cases : alloc.vec.Vec ssa.SwitchCase)
-  (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec (ssa.BlockId × Std.Usize)) × Std.Usize)
-    (alloc.vec.Vec (ssa.BlockId × Std.Usize)))
-  := do
-  let i := alloc.vec.Vec.len cases
-  if k < i
-  then
-    let sc ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        ssa.SwitchCase) cases k
-    let i1 := alloc.vec.Vec.len sc.args
-    let out1 ← alloc.vec.Vec.push out (sc.target, i1)
-    let k1 ← k + 1#usize
-    ok (cont (out1, k1))
-  else ok (done out)
-
-/-- [beamc_core::ssa::verify::term_succs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[rust_loop]
-def ssa.verify.term_succs_loop
-  (cases : alloc.vec.Vec ssa.SwitchCase)
-  (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (k : Std.Usize) :
-  Result (alloc.vec.Vec (ssa.BlockId × Std.Usize))
-  := do
-  loop
-    (fun (out1, k1) => ssa.verify.term_succs_loop.body cases out1 k1)
-    (out, k)
-
-/-- [beamc_core::ssa::verify::term_succs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.term_succs
-  (t : ssa.SsaTerm) (out : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
-  Result (alloc.vec.Vec (ssa.BlockId × Std.Usize))
-  := do
-  match t with
-  | ssa.SsaTerm.Return _ => ok out
-  | ssa.SsaTerm.Jump target args =>
-    let i := alloc.vec.Vec.len args
-    alloc.vec.Vec.push out (target, i)
-  | ssa.SsaTerm.Branch _ then_bb then_args else_bb else_args =>
-    let i := alloc.vec.Vec.len then_args
-    let out1 ← alloc.vec.Vec.push out (then_bb, i)
-    let i1 := alloc.vec.Vec.len else_args
-    alloc.vec.Vec.push out1 (else_bb, i1)
-  | ssa.SsaTerm.TailCallDirect _ _ => ok out
-  | ssa.SsaTerm.Raise _ _ => ok out
-  | ssa.SsaTerm.Unreachable => ok out
-  | ssa.SsaTerm.Switch _ _ cases default default_args =>
-    let out1 ← ssa.verify.term_succs_loop cases out 0#usize
-    let i := alloc.vec.Vec.len default_args
-    alloc.vec.Vec.push out1 (default, i)
-  | ssa.SsaTerm.TailCallApply _ _ _ => ok out
-  | ssa.SsaTerm.TailCallFun _ _ => ok out
-  | ssa.SsaTerm.TailCallBif _ _ _ => ok out
 
 /-- [beamc_core::ssa::verify::remap_term]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/verify.rs' -/
@@ -68124,2805 +82329,5 @@ def ssa.verify.compact_and_mark_loops_core
       let out2 ←
         ssa.verify.compact_and_mark_loops_core_loop4 out1 0#usize m header1
       ok (core.result.Result.Ok out2)
-
-/-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::seg_of]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.SegGraph.seg_of
-  (self : ssa.verify.SegGraph) (b : Std.Usize) (i : Std.Usize) :
-  Result Std.U32
-  := do
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-      self.ibase b
-  let i2 ← lift (UScalar.cast .Usize i1)
-  let i3 ← i2 + i
-  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
-    self.seg i3
-
-/-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::nodes]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.SegGraph.nodes
-  (self : ssa.verify.SegGraph) : Result Std.Usize := do
-  let i := alloc.vec.Vec.len self.sstart
-  i - 1#usize
-
-/-- [beamc_core::ssa::verify::edge_count]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.edge_count (ins : ssa.SsaInstr) : Result Std.U32 := do
-  let o ← ssa.verify.instr_edge ins
-  match o with
-  | none => ok 0#u32
-  | some _ => ok 1#u32
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop0.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
-  (b : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
-  := do
-  if b < nb
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v b
-    let i := alloc.vec.Vec.len sb.instrs
-    let ninstr1 ← ninstr + i
-    let b1 ← b + 1#usize
-    ok (cont (ninstr1, b1))
-  else ok (done ninstr)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop0
-  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
-  (b : Std.Usize) :
-  Result Std.Usize
-  := do
-  loop
-    (fun (ninstr1, b1) => ssa.verify.build_segments_loop0.body v nb ninstr1 b1)
-    (ninstr, b)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop1_loop0.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
-  (seg : alloc.vec.Vec Std.U32) (s : Std.U32) (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize)
-    ((alloc.vec.Vec Std.U32) × Std.U32))
-  := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
-      b
-  let i := alloc.vec.Vec.len sb.instrs
-  if k < i
-  then
-    let seg1 ← alloc.vec.Vec.push seg s
-    let si ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-        sb.instrs k
-    let i1 ← ssa.verify.edge_count si
-    let s1 ← s + i1
-    let k1 ← k + 1#usize
-    ok (cont (seg1, s1, k1))
-  else ok (done (seg, s))
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop1_loop0
-  (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
-  (seg : alloc.vec.Vec Std.U32) (s : Std.U32) (k : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × Std.U32)
-  := do
-  loop
-    (fun (seg1, s1, k1) => ssa.verify.build_segments_loop1_loop0.body v b seg1
-      s1 k1)
-    (seg, s, k)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop1.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
-  (base : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) (seg : alloc.vec.Vec Std.U32) (total : Std.U32) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize × (alloc.vec.Vec Std.U32) × Std.U32) ((alloc.vec.Vec Std.U32)
-    × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Std.U32))
-  := do
-  if b < nb
-  then
-    let base1 ← alloc.vec.Vec.push base total
-    let i := alloc.vec.Vec.len seg
-    let i1 ← lift (UScalar.cast .U32 i)
-    let ibase1 ← alloc.vec.Vec.push ibase i1
-    let (seg1, s) ←
-      ssa.verify.build_segments_loop1_loop0 v b seg 0#u32 0#usize
-    let i2 ← s + 1#u32
-    let total1 ← total + i2
-    let b1 ← b + 1#usize
-    ok (cont (base1, ibase1, b1, seg1, total1))
-  else ok (done (base, ibase, seg, total))
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop1
-  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
-  (base : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
-  (b : Std.Usize) (seg : alloc.vec.Vec Std.U32) (total : Std.U32) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32) × Std.U32)
-  := do
-  loop
-    (fun (base1, ibase1, b1, seg1, total1) =>
-      ssa.verify.build_segments_loop1.body v nb base1 ibase1 b1 seg1 total1)
-    (base, ibase, b, seg, total)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop2_loop0.body
-  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (blk : ssa.SsaBlock) (sstart : alloc.vec.Vec Std.U32)
-  (slist : alloc.vec.Vec Std.U32) (s : Std.U32) (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    Std.U32 × Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)
-    × ssa.SsaTerm))
-  := do
-  let i := alloc.vec.Vec.len blk.instrs
-  if k < i
-  then
-    let si ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-        blk.instrs k
-    let o ← ssa.verify.instr_edge si
-    let (sstart1, slist1, s1) ←
-      match o with
-      | none => ok (sstart, slist, s)
-      | some t =>
-        do
-        let i1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            base b
-        let «from» ← i1 + s
-        let i2 ← lift (UScalar.cast .Usize t)
-        let slist2 ←
-          if i2 < nb
-          then
-            do
-            let i3 ← lift (UScalar.cast .Usize t)
-            let i4 ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) base i3
-            alloc.vec.Vec.push slist i4
-          else ok slist
-        let i3 ← «from» + 1#u32
-        let slist3 ← alloc.vec.Vec.push slist2 i3
-        let s2 ← s + 1#u32
-        let i4 := alloc.vec.Vec.len slist3
-        let i5 ← lift (UScalar.cast .U32 i4)
-        let sstart2 ← alloc.vec.Vec.push sstart i5
-        ok (sstart2, slist3, s2)
-    let k1 ← k + 1#usize
-    ok (cont (sstart1, slist1, s1, k1))
-  else ok (done (sstart, slist, blk.term))
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop2_loop0
-  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
-  (blk : ssa.SsaBlock) (s : Std.U32) (k : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × ssa.SsaTerm)
-  := do
-  loop
-    (fun (sstart1, slist1, s1, k1) =>
-      ssa.verify.build_segments_loop2_loop0.body nb base b blk sstart1 slist1
-      s1 k1)
-    (sstart, slist, s, k)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop2_loop1.body
-  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
-  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize))
-  (slist : alloc.vec.Vec Std.U32) (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
-  := do
-  let i := alloc.vec.Vec.len ts
-  if k < i
-  then
-    let (bi, _) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.BlockId
-        × Std.Usize)) ts k
-    let t ← lift (UScalar.cast .Usize bi)
-    let slist1 ←
-      if t < nb
-      then
-        do
-        let i1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            base t
-        alloc.vec.Vec.push slist i1
-      else ok slist
-    let k1 ← k + 1#usize
-    ok (cont (slist1, k1))
-  else ok (done slist)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop2_loop1
-  (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
-  (slist : alloc.vec.Vec Std.U32) (k : Std.Usize)
-  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (slist1, k1) => ssa.verify.build_segments_loop2_loop1.body nb base ts
-      slist1 k1)
-    (slist, k)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop2.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
-  (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32) :
-  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  if b < nb
-  then
-    let blk ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v b
-    let i := alloc.vec.Vec.len slist
-    let i1 ← lift (UScalar.cast .U32 i)
-    let sstart1 ← alloc.vec.Vec.push sstart i1
-    let (sstart2, slist1, st) ←
-      ssa.verify.build_segments_loop2_loop0 nb base b sstart1 slist blk 0#u32
-        0#usize
-    let ts ←
-      ssa.verify.term_succs st (alloc.vec.Vec.new (ssa.BlockId × Std.Usize))
-    let slist2 ←
-      ssa.verify.build_segments_loop2_loop1 nb base slist1 0#usize ts
-    let b1 ← b + 1#usize
-    ok (cont (b1, sstart2, slist2))
-  else ok (done (sstart, slist))
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop2
-  (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
-  (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (b1, sstart1, slist1) => ssa.verify.build_segments_loop2.body v nb
-      base b1 sstart1 slist1)
-    (b, sstart, slist)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop3.body
-  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
-  (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
-  := do
-  let i := alloc.vec.Vec.len slist
-  if k < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) slist
-        k
-    let i2 ← lift (UScalar.cast .Usize i1)
-    let i3 ← i2 + 1#usize
-    let (i4, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        pstart i3
-    let i5 ← i4 + 1#u32
-    let k1 ← k + 1#usize
-    let pstart1 := index_mut_back i5
-    ok (cont (pstart1, k1))
-  else ok (done pstart)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop3
-  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
-  (k : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (pstart1, k1) => ssa.verify.build_segments_loop3.body slist pstart1
-      k1)
-    (pstart, k)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop4.body
-  (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
-  := do
-  if v < n
-  then
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        pstart v
-    let i1 ← v + 1#usize
-    let (i2, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        pstart i1
-    let i3 ← i2 + i
-    let pstart1 := index_mut_back i3
-    ok (cont (pstart1, i1))
-  else ok (done pstart)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop4
-  (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (pstart1, v1) => ssa.verify.build_segments_loop4.body n pstart1 v1)
-    (pstart, v)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 9:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop5_loop0.body
-  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
-  (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize)
-  (fill : alloc.vec.Vec Std.U32) (plist : alloc.vec.Vec Std.U32)
-  (e : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  let i ← v + 1#usize
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) sstart
-      i
-  let i2 ← lift (UScalar.cast .Usize i1)
-  if e < i2
-  then
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) slist
-        e
-    let t ← lift (UScalar.cast .Usize i3)
-    let i4 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        pstart t
-    let i5 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) fill
-        t
-    let i6 ← i4 + i5
-    let i7 ← lift (UScalar.cast .Usize i6)
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        plist i7
-    let i8 ← lift (UScalar.cast .U32 v)
-    let (i9, index_mut_back1) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        fill t
-    let i10 ← i9 + 1#u32
-    let e1 ← e + 1#usize
-    let fill1 := index_mut_back1 i10
-    let plist1 := index_mut_back i8
-    ok (cont (fill1, plist1, e1))
-  else ok (done (fill, plist))
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 9:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop5_loop0
-  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
-  (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize)
-  (fill : alloc.vec.Vec Std.U32) (plist : alloc.vec.Vec Std.U32)
-  (e : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (fill1, plist1, e1) => ssa.verify.build_segments_loop5_loop0.body
-      sstart slist pstart v fill1 plist1 e1)
-    (fill, plist, e)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop body 8:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.build_segments_loop5.body
-  (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
-  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
-  (v : Std.Usize) (fill : alloc.vec.Vec Std.U32)
-  (plist : alloc.vec.Vec Std.U32) :
-  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32)) (alloc.vec.Vec Std.U32))
-  := do
-  if v < n
-  then
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        sstart v
-    let e ← lift (UScalar.cast .Usize i)
-    let (fill1, plist1) ←
-      ssa.verify.build_segments_loop5_loop0 sstart slist pstart v fill plist e
-    let v1 ← v + 1#usize
-    ok (cont (v1, fill1, plist1))
-  else ok (done plist)
-
-/-- [beamc_core::ssa::verify::build_segments]: loop 8:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.build_segments_loop5
-  (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
-  (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
-  (v : Std.Usize) (fill : alloc.vec.Vec Std.U32)
-  (plist : alloc.vec.Vec Std.U32) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (v1, fill1, plist1) => ssa.verify.build_segments_loop5.body n sstart
-      slist pstart v1 fill1 plist1)
-    (v, fill, plist)
-
-/-- [beamc_core::ssa::verify::build_segments]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.build_segments
-  (f : ssa.SsaFunction) : Result ssa.verify.SegGraph := do
-  let nb := alloc.vec.Vec.len f.blocks
-  let base := alloc.vec.Vec.with_capacity Std.U32 nb
-  let i ← nb + 1#usize
-  let ibase := alloc.vec.Vec.with_capacity Std.U32 i
-  let ninstr ← ssa.verify.build_segments_loop0 f.blocks nb 0#usize 0#usize
-  let seg := alloc.vec.Vec.with_capacity Std.U32 ninstr
-  let (base1, ibase1, seg1, total) ←
-    ssa.verify.build_segments_loop1 f.blocks nb base ibase 0#usize seg 0#u32
-  let i1 := alloc.vec.Vec.len seg1
-  let i2 ← lift (UScalar.cast .U32 i1)
-  let ibase2 ← alloc.vec.Vec.push ibase1 i2
-  let n ← lift (UScalar.cast .Usize total)
-  let i3 ← n + 1#usize
-  let sstart := alloc.vec.Vec.with_capacity Std.U32 i3
-  let (sstart1, slist) ←
-    ssa.verify.build_segments_loop2 f.blocks nb base1 0#usize sstart
-      (alloc.vec.Vec.new Std.U32)
-  let i4 := alloc.vec.Vec.len slist
-  let i5 ← lift (UScalar.cast .U32 i4)
-  let sstart2 ← alloc.vec.Vec.push sstart1 i5
-  let i6 ← n + 1#usize
-  let pstart ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i6
-      0#u32
-  let pstart1 ← ssa.verify.build_segments_loop3 slist pstart 0#usize
-  let pstart2 ← ssa.verify.build_segments_loop4 n pstart1 0#usize
-  let fill ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      0#u32
-  let i7 := alloc.vec.Vec.len slist
-  let plist ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i7
-      0#u32
-  let plist1 ←
-    ssa.verify.build_segments_loop5 n sstart2 slist pstart2 0#usize fill plist
-  ok
-    {
-      base := base1,
-      ibase := ibase2,
-      seg := seg1,
-      sstart := sstart2,
-      slist,
-      pstart := pstart2,
-      plist := plist1
-    }
-
-/-- [beamc_core::ssa::verify::intersect]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.intersect_loop0_loop0.body
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (y : Std.U32) (x : Std.U32)
-  :
-  Result (ControlFlow Std.U32 Std.U32)
-  := do
-  let i ← lift (UScalar.cast .Usize x)
-  let i1 ← Slice.index_usize rpo_idx i
-  let i2 ← lift (UScalar.cast .Usize y)
-  let i3 ← Slice.index_usize rpo_idx i2
-  if i1 > i3
-  then
-    let i4 ← lift (UScalar.cast .Usize x)
-    let x1 ← Slice.index_usize idom i4
-    ok (cont x1)
-  else ok (done x)
-
-/-- [beamc_core::ssa::verify::intersect]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.intersect_loop0_loop0
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
-  :
-  Result Std.U32
-  := do
-  loop
-    (fun x1 => ssa.verify.intersect_loop0_loop0.body idom rpo_idx y x1)
-    x
-
-/-- [beamc_core::ssa::verify::intersect]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.intersect_loop0_loop1.body
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
-  :
-  Result (ControlFlow Std.U32 Std.U32)
-  := do
-  let i ← lift (UScalar.cast .Usize y)
-  let i1 ← Slice.index_usize rpo_idx i
-  let i2 ← lift (UScalar.cast .Usize x)
-  let i3 ← Slice.index_usize rpo_idx i2
-  if i1 > i3
-  then
-    let i4 ← lift (UScalar.cast .Usize y)
-    let y1 ← Slice.index_usize idom i4
-    ok (cont y1)
-  else ok (done y)
-
-/-- [beamc_core::ssa::verify::intersect]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.intersect_loop0_loop1
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
-  :
-  Result Std.U32
-  := do
-  loop
-    (fun y1 => ssa.verify.intersect_loop0_loop1.body idom rpo_idx x y1)
-    y
-
-/-- [beamc_core::ssa::verify::intersect]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.intersect_loop0.body
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
-  :
-  Result (ControlFlow (Std.U32 × Std.U32) Std.U32)
-  := do
-  if x != y
-  then
-    let x1 ← ssa.verify.intersect_loop0_loop0 idom rpo_idx x y
-    let y1 ← ssa.verify.intersect_loop0_loop1 idom rpo_idx x1 y
-    ok (cont (x1, y1))
-  else ok (done x)
-
-/-- [beamc_core::ssa::verify::intersect]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.intersect_loop0
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
-  :
-  Result Std.U32
-  := do
-  loop
-    (fun (x1, y1) => ssa.verify.intersect_loop0.body idom rpo_idx x1 y1)
-    (x, y)
-
-/-- [beamc_core::ssa::verify::intersect]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[reducible]
-def ssa.verify.intersect
-  (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (a : Std.U32) (b : Std.U32)
-  :
-  Result Std.U32
-  := do
-  ssa.verify.intersect_loop0 idom rpo_idx a b
-
-/-- [beamc_core::ssa::verify::dominators]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dominators_loop0.body
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (post : alloc.vec.Vec Std.U32) (visited : alloc.vec.Vec Bool)
-  (stack : alloc.vec.Vec (Std.U32 × Std.U32)) (sp : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) ×
-    (alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize) (alloc.vec.Vec Std.U32))
-  := do
-  if sp > 0#usize
-  then
-    let i ← sp - 1#usize
-    let (v2, k) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32)) stack i
-    let i1 ← lift (UScalar.cast .Usize v2)
-    let i2 ← i1 + 1#usize
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i2
-    if k < i3
-    then
-      let i4 ← k + 1#u32
-      let ((i5, _), index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32
-          × Std.U32)) stack i
-      let i6 ← lift (UScalar.cast .Usize k)
-      let t ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
-          i6
-      let i7 ← lift (UScalar.cast .Usize t)
-      let b ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
-          visited i7
-      if b
-      then
-        let stack1 := index_mut_back (i5, i4)
-        ok (cont (post, visited, stack1, sp))
-      else
-        let i8 ← lift (UScalar.cast .Usize t)
-        let (_, index_mut_back1) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
-            visited i8
-        let stack1 := index_mut_back (i5, i4)
-        let i9 := alloc.vec.Vec.len stack1
-        let (visited1, stack2) ←
-          if sp < i9
-          then
-            do
-            let i10 ← lift (UScalar.cast .Usize t)
-            let i11 ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) v i10
-            let (_, index_mut_back2) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                (Std.U32 × Std.U32)) stack1 sp
-            let stack3 := index_mut_back2 (t, i11)
-            let visited2 := index_mut_back1 true
-            ok (visited2, stack3)
-          else
-            do
-            let i10 ← lift (UScalar.cast .Usize t)
-            let i11 ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) v i10
-            let stack3 ← alloc.vec.Vec.push stack1 (t, i11)
-            let visited2 := index_mut_back1 true
-            ok (visited2, stack3)
-        let sp1 ← sp + 1#usize
-        ok (cont (post, visited1, stack2, sp1))
-    else
-      let post1 ← alloc.vec.Vec.push post v2
-      ok (cont (post1, visited, stack, i))
-  else ok (done post)
-
-/-- [beamc_core::ssa::verify::dominators]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dominators_loop0
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (post : alloc.vec.Vec Std.U32) (visited : alloc.vec.Vec Bool)
-  (stack : alloc.vec.Vec (Std.U32 × Std.U32)) (sp : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (post1, visited1, stack1, sp1) => ssa.verify.dominators_loop0.body v
-      v1 post1 visited1 stack1 sp1)
-    (post, visited, stack, sp)
-
-/-- [beamc_core::ssa::verify::dominators]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dominators_loop1.body
-  (post : alloc.vec.Vec Std.U32) (rpo_idx : alloc.vec.Vec Std.U32)
-  (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  if i > 0#usize
-  then
-    let i1 ← i - 1#usize
-    let i2 := alloc.vec.Vec.len rpo
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) post
-        i1
-    let i4 ← lift (UScalar.cast .Usize i3)
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        rpo_idx i4
-    let i5 ← lift (UScalar.cast .U32 i2)
-    let rpo1 ← alloc.vec.Vec.push rpo i3
-    let rpo_idx1 := index_mut_back i5
-    ok (cont (rpo_idx1, rpo1, i1))
-  else ok (done (rpo_idx, rpo))
-
-/-- [beamc_core::ssa::verify::dominators]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dominators_loop1
-  (rpo_idx : alloc.vec.Vec Std.U32) (post : alloc.vec.Vec Std.U32)
-  (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (rpo_idx1, rpo1, i1) => ssa.verify.dominators_loop1.body post rpo_idx1
-      rpo1 i1)
-    (rpo_idx, rpo, i)
-
-/-- [beamc_core::ssa::verify::dominators]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dominators_loop2_loop0_loop0.body
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (rpo_idx : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
-  (v2 : Std.Usize) (new_idom : Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (Std.U32 × Std.Usize) Std.U32)
-  := do
-  let i ← v2 + 1#usize
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i
-  let i2 ← lift (UScalar.cast .Usize i1)
-  if k < i2
-  then
-    let p ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1 k
-    let i3 ← lift (UScalar.cast .Usize p)
-    let i4 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
-        i3
-    let new_idom1 ←
-      if i4 != ssa.verify.NONE
-      then
-        if new_idom = ssa.verify.NONE
-        then ok p
-        else
-          let s := alloc.vec.Vec.deref idom
-          let s1 := alloc.vec.Vec.deref rpo_idx
-          ssa.verify.intersect s s1 p new_idom
-      else ok new_idom
-    let k1 ← k + 1#usize
-    ok (cont (new_idom1, k1))
-  else ok (done new_idom)
-
-/-- [beamc_core::ssa::verify::dominators]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dominators_loop2_loop0_loop0
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (rpo_idx : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
-  (v2 : Std.Usize) (new_idom : Std.U32) (k : Std.Usize) :
-  Result Std.U32
-  := do
-  loop
-    (fun (new_idom1, k1) => ssa.verify.dominators_loop2_loop0_loop0.body v v1
-      rpo_idx idom v2 new_idom1 k1)
-    (new_idom, k)
-
-/-- [beamc_core::ssa::verify::dominators]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dominators_loop2_loop0.body
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
-  (idom : alloc.vec.Vec Std.U32) (changed : Bool) (r : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
-    ((alloc.vec.Vec Std.U32) × Bool))
-  := do
-  let i := alloc.vec.Vec.len rpo
-  if r < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo r
-    let v2 ← lift (UScalar.cast .Usize i1)
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v v2
-    let k ← lift (UScalar.cast .Usize i2)
-    let new_idom ←
-      ssa.verify.dominators_loop2_loop0_loop0 v v1 rpo_idx idom v2
-        ssa.verify.NONE k
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
-        v2
-    let (idom1, changed1) ←
-      if new_idom != i3
-      then
-        do
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) idom v2
-        let idom2 := index_mut_back new_idom
-        ok (idom2, true)
-      else ok (idom, changed)
-    let r1 ← r + 1#usize
-    ok (cont (idom1, changed1, r1))
-  else ok (done (idom, changed))
-
-/-- [beamc_core::ssa::verify::dominators]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dominators_loop2_loop0
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
-  (idom : alloc.vec.Vec Std.U32) (changed : Bool) (r : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × Bool)
-  := do
-  loop
-    (fun (idom1, changed1, r1) => ssa.verify.dominators_loop2_loop0.body v v1
-      rpo_idx rpo idom1 changed1 r1)
-    (idom, changed, r)
-
-/-- [beamc_core::ssa::verify::dominators]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dominators_loop2.body
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
-  (idom : alloc.vec.Vec Std.U32) (changed : Bool) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool) (alloc.vec.Vec
-    Std.U32))
-  := do
-  if changed
-  then
-    let (idom1, changed1) ←
-      ssa.verify.dominators_loop2_loop0 v v1 rpo_idx rpo idom false 1#usize
-    ok (cont (idom1, changed1))
-  else ok (done idom)
-
-/-- [beamc_core::ssa::verify::dominators]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dominators_loop2
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (rpo_idx : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32)
-  (idom : alloc.vec.Vec Std.U32) (changed : Bool) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (idom1, changed1) => ssa.verify.dominators_loop2.body v v1 rpo_idx rpo
-      idom1 changed1)
-    (idom, changed)
-
-/-- [beamc_core::ssa::verify::dominators]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.dominators
-  (g : ssa.verify.SegGraph) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  let n ← ssa.verify.SegGraph.nodes g
-  let rpo_idx ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      ssa.verify.NONE
-  let post := alloc.vec.Vec.with_capacity Std.U32 n
-  let visited ←
-    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
-  let i ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-      g.sstart 0#usize
-  let stack ←
-    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × Std.U32)) (0#u32, i)
-  let (_, index_mut_back) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
-      visited 0#usize
-  let visited1 := index_mut_back true
-  let post1 ←
-    ssa.verify.dominators_loop0 g.sstart g.slist post visited1 stack 1#usize
-  let np := alloc.vec.Vec.len post1
-  let rpo := alloc.vec.Vec.with_capacity Std.U32 np
-  let (rpo_idx1, rpo1) ← ssa.verify.dominators_loop1 rpo_idx post1 rpo np
-  let idom ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      ssa.verify.NONE
-  let (_, index_mut_back1) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-      idom 0#usize
-  let idom1 := index_mut_back1 0#u32
-  let idom2 ←
-    ssa.verify.dominators_loop2 g.pstart g.plist rpo_idx1 rpo1 idom1 true
-  ok (idom2, rpo_idx1)
-
-/-- [beamc_core::ssa::verify::dom_intervals]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dom_intervals_loop0.body
-  (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
-  (next_sib : alloc.vec.Vec Std.U32) (v : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  if v > 1#usize
-  then
-    let v1 ← v - 1#usize
-    let p ← Slice.index_usize idom v1
-    if p != ssa.verify.NONE
-    then
-      let i ← lift (UScalar.cast .Usize p)
-      if i != v1
-      then
-        let i1 ← lift (UScalar.cast .Usize p)
-        let i2 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            first_child i1
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) next_sib v1
-        let i3 ← lift (UScalar.cast .Usize p)
-        let (_, index_mut_back1) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) first_child i3
-        let i4 ← lift (UScalar.cast .U32 v1)
-        let first_child1 := index_mut_back1 i4
-        let next_sib1 := index_mut_back i2
-        ok (cont (first_child1, next_sib1, v1))
-      else ok (cont (first_child, next_sib, v1))
-    else ok (cont (first_child, next_sib, v1))
-  else ok (done (first_child, next_sib))
-
-/-- [beamc_core::ssa::verify::dom_intervals]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dom_intervals_loop0
-  (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
-  (next_sib : alloc.vec.Vec Std.U32) (v : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (first_child1, next_sib1, v1) => ssa.verify.dom_intervals_loop0.body
-      idom first_child1 next_sib1 v1)
-    (first_child, next_sib, v)
-
-/-- [beamc_core::ssa::verify::dom_intervals]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.dom_intervals_loop1.body
-  (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
-  (pre : alloc.vec.Vec Std.U32) (postn : alloc.vec.Vec Std.U32)
-  (clock : Std.U32) (stack : alloc.vec.Vec (Std.U32 × Std.U32))
-  (sp : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
-    ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  if sp > 0#usize
-  then
-    let i ← sp - 1#usize
-    let (node, child) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32)) stack i
-    if child != ssa.verify.NONE
-    then
-      let i1 ← lift (UScalar.cast .Usize child)
-      let i2 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          next_sib i1
-      let ((i3, _), index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32
-          × Std.U32)) stack i
-      let i4 ← lift (UScalar.cast .Usize child)
-      let (_, index_mut_back1) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          pre i4
-      let clock1 ← clock + 1#u32
-      let stack1 := index_mut_back (i3, i2)
-      let i5 := alloc.vec.Vec.len stack1
-      let (pre1, stack2) ←
-        if sp < i5
-        then
-          do
-          let i6 ← lift (UScalar.cast .Usize child)
-          let i7 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              first_child i6
-          let (_, index_mut_back2) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              (Std.U32 × Std.U32)) stack1 sp
-          let stack3 := index_mut_back2 (child, i7)
-          let pre2 := index_mut_back1 clock
-          ok (pre2, stack3)
-        else
-          do
-          let i6 ← lift (UScalar.cast .Usize child)
-          let i7 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              first_child i6
-          let stack3 ← alloc.vec.Vec.push stack1 (child, i7)
-          let pre2 := index_mut_back1 clock
-          ok (pre2, stack3)
-      let sp1 ← sp + 1#usize
-      ok (cont (pre1, postn, clock1, stack2, sp1))
-    else
-      let i1 ← lift (UScalar.cast .Usize node)
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          postn i1
-      let clock1 ← clock + 1#u32
-      let postn1 := index_mut_back clock
-      ok (cont (pre, postn1, clock1, stack, i))
-  else ok (done (pre, postn))
-
-/-- [beamc_core::ssa::verify::dom_intervals]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.dom_intervals_loop1
-  (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
-  (pre : alloc.vec.Vec Std.U32) (postn : alloc.vec.Vec Std.U32)
-  (clock : Std.U32) (stack : alloc.vec.Vec (Std.U32 × Std.U32))
-  (sp : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (pre1, postn1, clock1, stack1, sp1) =>
-      ssa.verify.dom_intervals_loop1.body first_child next_sib pre1 postn1
-      clock1 stack1 sp1)
-    (pre, postn, clock, stack, sp)
-
-/-- [beamc_core::ssa::verify::dom_intervals]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.dom_intervals
-  (idom : Slice Std.U32) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  let n := Slice.len idom
-  let first_child ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      ssa.verify.NONE
-  let (first_child1, next_sib) ←
-    ssa.verify.dom_intervals_loop0 idom first_child first_child n
-  let pre ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      ssa.verify.NONE
-  let i ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-      first_child1 0#usize
-  let stack ←
-    alloc.vec.Vec.push (alloc.vec.Vec.new (Std.U32 × Std.U32)) (0#u32, i)
-  let (_, index_mut_back) ←
-    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) pre
-      0#usize
-  let clock ← 0#u32 + 1#u32
-  let pre1 := index_mut_back 0#u32
-  ssa.verify.dom_intervals_loop1 first_child1 next_sib pre1 pre clock stack
-    1#usize
-
-/-- [beamc_core::ssa::verify::record_dom_interval]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.record_dom_interval
-  (events : Slice Std.U32) (idom : Slice Std.U32) (pre : Slice Std.U32)
-  (post : Slice Std.U32) (node : Std.Usize) :
-  Result (Bool × (Slice Std.U32))
-  := do
-  let first ← Slice.index_usize pre node
-  let last ← Slice.index_usize post node
-  if first = ssa.verify.NONE
-  then
-    if last = ssa.verify.NONE
-    then let i ← Slice.index_usize idom node
-         ok (i = ssa.verify.NONE, events)
-    else ok (false, events)
-  else
-    if last = ssa.verify.NONE
-    then ok (false, events)
-    else
-      if first >= last
-      then ok (false, events)
-      else
-        let i ← lift (UScalar.cast .Usize last)
-        let i1 := Slice.len events
-        if i >= i1
-        then ok (false, events)
-        else
-          let i2 ← lift (UScalar.cast .Usize first)
-          let i3 ← Slice.index_usize events i2
-          if i3 != ssa.verify.NONE
-          then ok (false, events)
-          else
-            let i4 ← lift (UScalar.cast .Usize last)
-            let i5 ← Slice.index_usize events i4
-            if i5 != ssa.verify.NONE
-            then ok (false, events)
-            else
-              let i6 ← lift (UScalar.cast .Usize first)
-              let i7 ← lift (UScalar.cast .U32 node)
-              let events1 ← Slice.update events i6 i7
-              let i8 ← lift (UScalar.cast .Usize last)
-              let i9 ← lift (UScalar.cast .U32 node)
-              let events2 ← Slice.update events1 i8 i9
-              ok (true, events2)
-
-/-- [beamc_core::ssa::verify::check_dom_event]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_dom_event
-  (top : Std.U32) (node : Std.U32) (time : Std.Usize) (idom : Slice Std.U32)
-  (pre : Slice Std.U32) (post : Slice Std.U32) :
-  Result (Std.U32 × Bool)
-  := do
-  if node = ssa.verify.NONE
-  then ok (top, true)
-  else
-    let ni ← lift (UScalar.cast .Usize node)
-    let i ← Slice.index_usize pre ni
-    let i1 ← lift (UScalar.cast .Usize i)
-    if i1 = time
-    then
-      if top = ssa.verify.NONE
-      then
-        if node = 0#u32
-        then let i2 ← Slice.index_usize idom ni
-             ok (node, i2 = 0#u32)
-        else ok (node, false)
-      else
-        if node != 0#u32
-        then let i2 ← Slice.index_usize idom ni
-             ok (node, i2 = top)
-        else ok (node, false)
-    else
-      if top != node
-      then ok (top, false)
-      else
-        if node = 0#u32
-        then ok (ssa.verify.NONE, true)
-        else
-          let parent ← Slice.index_usize idom ni
-          let pi ← lift (UScalar.cast .Usize parent)
-          let i2 := Slice.len post
-          if pi < i2
-          then
-            let i3 ← Slice.index_usize post pi
-            let i4 ← lift (UScalar.cast .Usize i3)
-            ok (parent, time < i4)
-          else ok (parent, false)
-
-/-- [beamc_core::ssa::verify::check_dom_tree]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_dom_tree_loop0.body
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  (n : Std.Usize) (events : alloc.vec.Vec Std.U32) (ok1 : Bool)
-  (node : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
-    ((alloc.vec.Vec Std.U32) × Bool))
-  := do
-  if node < n
-  then
-    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut events)
-    let (b, s1) ← ssa.verify.record_dom_interval s idom pre post node
-    let node1 ← node + 1#usize
-    let events1 := deref_mut_back s1
-    ok (cont (events1, ok1 && b, node1))
-  else ok (done (events, ok1))
-
-/-- [beamc_core::ssa::verify::check_dom_tree]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_dom_tree_loop0
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  (n : Std.Usize) (events : alloc.vec.Vec Std.U32) (ok1 : Bool)
-  (node : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × Bool)
-  := do
-  loop
-    (fun (events1, ok2, node1) => ssa.verify.check_dom_tree_loop0.body idom pre
-      post n events1 ok2 node1)
-    (events, ok1, node)
-
-/-- [beamc_core::ssa::verify::check_dom_tree]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_dom_tree_loop1.body
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  (events : alloc.vec.Vec Std.U32) (ok1 : Bool) (top : Std.U32)
-  (time : Std.Usize) :
-  Result (ControlFlow (Bool × Std.U32 × Std.Usize) (Bool × Std.U32))
-  := do
-  let i := alloc.vec.Vec.len events
-  if time < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        events time
-    let (next, valid) ← ssa.verify.check_dom_event top i1 time idom pre post
-    let time1 ← time + 1#usize
-    ok (cont (ok1 && valid, next, time1))
-  else ok (done (ok1, top))
-
-/-- [beamc_core::ssa::verify::check_dom_tree]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_dom_tree_loop1
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  (events : alloc.vec.Vec Std.U32) (ok1 : Bool) (top : Std.U32)
-  (time : Std.Usize) :
-  Result (Bool × Std.U32)
-  := do
-  loop
-    (fun (ok2, top1, time1) => ssa.verify.check_dom_tree_loop1.body idom pre
-      post events ok2 top1 time1)
-    (ok1, top, time)
-
-/-- [beamc_core::ssa::verify::check_dom_tree]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_dom_tree
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32) :
-  Result Bool
-  := do
-  let n := Slice.len idom
-  if n = 0#usize
-  then ok false
-  else
-    let i ← lift (UScalar.cast .Usize ssa.verify.NONE)
-    if n > i
-    then ok false
-    else
-      let i1 := Slice.len pre
-      if i1 != n
-      then ok false
-      else
-        let i2 := Slice.len post
-        if i2 != n
-        then ok false
-        else
-          let i3 ← Slice.index_usize pre 0#usize
-          if i3 != 0#u32
-          then ok false
-          else
-            let i4 ← n + n
-            let events ←
-              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
-                Std.U32) i4 ssa.verify.NONE
-            let (events1, ok1) ←
-              ssa.verify.check_dom_tree_loop0 idom pre post n events true
-                0#usize
-            if ok1
-            then
-              let (ok2, top) ←
-                ssa.verify.check_dom_tree_loop1 idom pre post events1 ok1
-                  ssa.verify.NONE 0#usize
-              if ok2
-              then ok (top = ssa.verify.NONE)
-              else ok false
-            else ok false
-
-/-- [beamc_core::ssa::verify::check_dom_edge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_dom_edge
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  («from» : Std.Usize) («to» : Std.Usize) :
-  Result Bool
-  := do
-  let i := Slice.len pre
-  if «to» >= i
-  then ok false
-  else
-    let i1 ← Slice.index_usize pre «to»
-    if i1 = ssa.verify.NONE
-    then ok false
-    else
-      if «to» = 0#usize
-      then ok true
-      else
-        let i2 ← Slice.index_usize idom «to»
-        let parent ← lift (UScalar.cast .Usize i2)
-        let i3 := Slice.len pre
-        if parent >= i3
-        then ok false
-        else
-          if parent = «from»
-          then ok true
-          else
-            let i4 ← Slice.index_usize pre parent
-            let i5 ← Slice.index_usize pre «from»
-            if i4 < i5
-            then
-              let i6 ← Slice.index_usize post «from»
-              let i7 ← Slice.index_usize post parent
-              ok (i6 < i7)
-            else ok false
-
-/-- [beamc_core::ssa::verify::check_dom_successors]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_dom_successors_loop.body
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  («from» : Std.Usize) (ok1 : Bool) (edge : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i ← «from» + 1#usize
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i
-  let i2 ← lift (UScalar.cast .Usize i1)
-  if edge < i2
-  then
-    let i3 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
-        edge
-    let i4 ← lift (UScalar.cast .Usize i3)
-    let b ← ssa.verify.check_dom_edge idom pre post «from» i4
-    let edge1 ← edge + 1#usize
-    ok (cont (ok1 && b, edge1))
-  else ok (done ok1)
-
-/-- [beamc_core::ssa::verify::check_dom_successors]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_dom_successors_loop
-  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
-  (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
-  («from» : Std.Usize) (ok1 : Bool) (edge : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, edge1) => ssa.verify.check_dom_successors_loop.body v v1 idom
-      pre post «from» ok2 edge1)
-    (ok1, edge)
-
-/-- [beamc_core::ssa::verify::check_dom_successors]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_dom_successors
-  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
-  (post : Slice Std.U32) («from» : Std.Usize) :
-  Result Bool
-  := do
-  let i ← Slice.index_usize pre «from»
-  if i = ssa.verify.NONE
-  then ok true
-  else
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        g.sstart «from»
-    let edge ← lift (UScalar.cast .Usize i1)
-    ssa.verify.check_dom_successors_loop g.sstart g.slist idom pre post
-      «from» true edge
-
-/-- [beamc_core::ssa::verify::check_dom_certificate]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_dom_certificate_loop.body
-  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
-  (post : Slice Std.U32) (ok1 : Bool) (node : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i := Slice.len idom
-  if node < i
-  then
-    let b ← ssa.verify.check_dom_successors g idom pre post node
-    let node1 ← node + 1#usize
-    ok (cont (ok1 && b, node1))
-  else ok (done ok1)
-
-/-- [beamc_core::ssa::verify::check_dom_certificate]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_dom_certificate_loop
-  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
-  (post : Slice Std.U32) (ok1 : Bool) (node : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, node1) => ssa.verify.check_dom_certificate_loop.body g idom pre
-      post ok2 node1)
-    (ok1, node)
-
-/-- [beamc_core::ssa::verify::check_dom_certificate]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_dom_certificate
-  (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
-  (post : Slice Std.U32) :
-  Result Bool
-  := do
-  let i := Slice.len idom
-  let i1 ← ssa.verify.SegGraph.nodes g
-  if i != i1
-  then ok false
-  else
-    let b ← ssa.verify.check_dom_tree idom pre post
-    if b
-    then ssa.verify.check_dom_certificate_loop g idom pre post true 0#usize
-    else ok false
-
-/-- [beamc_core::ssa::verify::VERIFY_NO_BLOCKS]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_NO_BLOCKS : Std.U8 := 1#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_BLOCK_ID]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_BLOCK_ID : Std.U8 := 2#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_ENTRY_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_ARITY : Std.U8 := 3#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_ENTRY_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_TYPE : Std.U8 := 4#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_DEF_TWICE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_DEF_TWICE : Std.U8 := 5#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_UNDEFINED]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_UNDEFINED : Std.U8 := 6#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_USE_BEFORE_DEF]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def ssa.verify.VERIFY_USE_BEFORE_DEF : Std.U8 := 7#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_NOT_DOMINATED]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def ssa.verify.VERIFY_NOT_DOMINATED : Std.U8 := 8#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_EXC_EDGE_PARAMS]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def ssa.verify.VERIFY_EXC_EDGE_PARAMS : Std.U8 := 9#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_EDGE_TARGET]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def ssa.verify.VERIFY_EDGE_TARGET : Std.U8 := 10#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_BRANCH_COND]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def ssa.verify.VERIFY_BRANCH_COND : Std.U8 := 13#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_CYCLE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_CYCLE : Std.U8 := 14#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_DOM_CERTIFICATE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def ssa.verify.VERIFY_DOM_CERTIFICATE : Std.U8 := 15#u8
-
-/-- [beamc_core::ssa::verify::check_edge_args]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_edge_args
-  (f : ssa.SsaFunction) (target : ssa.BlockId) (args : Slice ssa.ValId) :
-  Result Std.U8
-  := do
-  let i ← lift (UScalar.cast .Usize target)
-  let i1 := alloc.vec.Vec.len f.blocks
-  if i >= i1
-  then ok ssa.verify.VERIFY_EDGE_TARGET
-  else
-    let s := alloc.vec.Vec.deref f.val_types
-    let i2 ← lift (UScalar.cast .Usize target)
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        f.blocks i2
-    let s1 := alloc.vec.Vec.deref sb.params
-    ssa.verify.check_args_types s s1 args
-
-/-- [beamc_core::ssa::verify::check_switch_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_switch_edges_loop.body
-  (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
-  (k : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := Slice.len cases
-  if k < i
-  then
-    let e1 ←
-      if e = ssa.verify.VERIFY_OK
-      then
-        do
-        let sc ← Slice.index_usize cases k
-        let s := alloc.vec.Vec.deref sc.args
-        ssa.verify.check_edge_args f sc.target s
-      else ok e
-    let k1 ← k + 1#usize
-    ok (cont (e1, k1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_switch_edges]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_switch_edges_loop
-  (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
-  (k : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, k1) => ssa.verify.check_switch_edges_loop.body f cases e1 k1)
-    (e, k)
-
-/-- [beamc_core::ssa::verify::check_switch_edges]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[reducible]
-def ssa.verify.check_switch_edges
-  (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) : Result Std.U8 := do
-  ssa.verify.check_switch_edges_loop f cases ssa.verify.VERIFY_OK 0#usize
-
-/-- [beamc_core::ssa::verify::check_term_edges]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_term_edges
-  (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Result Std.U8 := do
-  match t with
-  | ssa.SsaTerm.Return _ => ok ssa.verify.VERIFY_OK
-  | ssa.SsaTerm.Jump target args =>
-    let s := alloc.vec.Vec.deref args
-    ssa.verify.check_edge_args f target s
-  | ssa.SsaTerm.Branch cond then_bb then_args else_bb else_args =>
-    let i ← lift (UScalar.cast .Usize cond)
-    let i1 := alloc.vec.Vec.len f.val_types
-    if i >= i1
-    then ok ssa.verify.VERIFY_BRANCH_COND
-    else
-      let i2 ← lift (UScalar.cast .Usize cond)
-      let vt ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
-          f.val_types i2
-      let b ← ssa.verify.same_type vt ssa.ValType.Bool
-      if b
-      then
-        let s := alloc.vec.Vec.deref then_args
-        let e ← ssa.verify.check_edge_args f then_bb s
-        if e != ssa.verify.VERIFY_OK
-        then ok e
-        else
-          let s1 := alloc.vec.Vec.deref else_args
-          ssa.verify.check_edge_args f else_bb s1
-      else ok ssa.verify.VERIFY_BRANCH_COND
-  | ssa.SsaTerm.TailCallDirect _ _ => ok ssa.verify.VERIFY_OK
-  | ssa.SsaTerm.Raise _ _ => ok ssa.verify.VERIFY_OK
-  | ssa.SsaTerm.Unreachable => ok ssa.verify.VERIFY_OK
-  | ssa.SsaTerm.Switch _ _ cases default default_args =>
-    let s := alloc.vec.Vec.deref cases
-    let e ← ssa.verify.check_switch_edges f s
-    if e != ssa.verify.VERIFY_OK
-    then ok e
-    else
-      let s1 := alloc.vec.Vec.deref default_args
-      ssa.verify.check_edge_args f default s1
-  | ssa.SsaTerm.TailCallApply _ _ _ => ok ssa.verify.VERIFY_OK
-  | ssa.SsaTerm.TailCallFun _ _ => ok ssa.verify.VERIFY_OK
-  | ssa.SsaTerm.TailCallBif _ _ _ => ok ssa.verify.VERIFY_OK
-
-/-- [beamc_core::ssa::verify::first_charge]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def ssa.verify.first_charge_loop.body
-  (v : alloc.vec.Vec ssa.SsaInstr) (n : Std.Usize) (found : Std.Usize)
-  (k : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
-  := do
-  if k < n
-  then
-    let found1 ←
-      if found = n
-      then
-        do
-        let si ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaInstr) v k
-        match si with
-        | ssa.SsaInstr.ConstSmall _ _ => ok found
-        | ssa.SsaInstr.ConstAtom _ _ => ok found
-        | ssa.SsaInstr.ConstNil _ => ok found
-        | ssa.SsaInstr.ConstFloatBits _ _ => ok found
-        | ssa.SsaInstr.BoxI64 _ _ => ok found
-        | ssa.SsaInstr.UnboxI64 _ _ _ => ok found
-        | ssa.SsaInstr.Add _ _ _ _ => ok found
-        | ssa.SsaInstr.Sub _ _ _ _ => ok found
-        | ssa.SsaInstr.Mul _ _ _ _ => ok found
-        | ssa.SsaInstr.IntDiv _ _ _ _ => ok found
-        | ssa.SsaInstr.IntRem _ _ _ _ => ok found
-        | ssa.SsaInstr.CmpEq _ _ _ => ok found
-        | ssa.SsaInstr.CmpLt _ _ _ => ok found
-        | ssa.SsaInstr.MakeTuple _ _ _ => ok found
-        | ssa.SsaInstr.TupleGet _ _ _ => ok found
-        | ssa.SsaInstr.MakeCons _ _ _ => ok found
-        | ssa.SsaInstr.ConsHead _ _ => ok found
-        | ssa.SsaInstr.ConsTail _ _ => ok found
-        | ssa.SsaInstr.CallDirect _ _ _ _ => ok found
-        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok found
-        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok found
-        | ssa.SsaInstr.Send _ _ _ _ => ok found
-        | ssa.SsaInstr.RecvPeek _ _ => ok found
-        | ssa.SsaInstr.RecvWait _ _ => ok found
-        | ssa.SsaInstr.RecvRemove => ok found
-        | ssa.SsaInstr.RedsCheck cost =>
-          if cost > 0#u32
-          then ok k
-          else ok found
-        | ssa.SsaInstr.HeapCheck _ => ok found
-        | ssa.SsaInstr.Line _ => ok found
-        | ssa.SsaInstr.ConstLiteral _ _ => ok found
-        | ssa.SsaInstr.MakeFun _ _ _ => ok found
-        | ssa.SsaInstr.CallFun _ _ _ _ => ok found
-        | ssa.SsaInstr.Prim _ _ _ _ => ok found
-      else ok found
-    let k1 ← k + 1#usize
-    ok (cont (found1, k1))
-  else ok (done found)
-
-/-- [beamc_core::ssa::verify::first_charge]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[rust_loop]
-def ssa.verify.first_charge_loop
-  (v : alloc.vec.Vec ssa.SsaInstr) (n : Std.Usize) (found : Std.Usize)
-  (k : Std.Usize) :
-  Result Std.Usize
-  := do
-  loop
-    (fun (found1, k1) => ssa.verify.first_charge_loop.body v n found1 k1)
-    (found, k)
-
-/-- [beamc_core::ssa::verify::first_charge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.first_charge (blk : ssa.SsaBlock) : Result Std.Usize := do
-  let n := alloc.vec.Vec.len blk.instrs
-  ssa.verify.first_charge_loop blk.instrs n n 0#usize
-
-/-- [beamc_core::ssa::verify::uncharged_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.uncharged_succs_loop0.body
-  (b : ssa.SsaBlock) (first : Std.Usize) (out : alloc.vec.Vec Std.U32)
-  (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec
-    ssa.SsaInstr) × ssa.SsaTerm × (alloc.vec.Vec Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len b.instrs
-  if k < i
-  then
-    let out1 ←
-      if first >= k
-      then
-        do
-        let si ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaInstr) b.instrs k
-        let o ← ssa.verify.instr_edge si
-        match o with
-        | none => ok out
-        | some t => alloc.vec.Vec.push out t
-      else ok out
-    let k1 ← k + 1#usize
-    ok (cont (out1, k1))
-  else ok (done (b.instrs, b.term, out))
-
-/-- [beamc_core::ssa::verify::uncharged_succs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.uncharged_succs_loop0
-  (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) (first : Std.Usize)
-  (k : Std.Usize) :
-  Result ((alloc.vec.Vec ssa.SsaInstr) × ssa.SsaTerm × (alloc.vec.Vec
-    Std.U32))
-  := do
-  loop
-    (fun (out1, k1) => ssa.verify.uncharged_succs_loop0.body b first out1 k1)
-    (out, k)
-
-/-- [beamc_core::ssa::verify::uncharged_succs]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.uncharged_succs_loop1.body
-  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (out : alloc.vec.Vec Std.U32)
-  (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
-  := do
-  let i := alloc.vec.Vec.len ts
-  if k < i
-  then
-    let (bi, _) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.BlockId
-        × Std.Usize)) ts k
-    let out1 ← alloc.vec.Vec.push out bi
-    let k1 ← k + 1#usize
-    ok (cont (out1, k1))
-  else ok (done out)
-
-/-- [beamc_core::ssa::verify::uncharged_succs]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.uncharged_succs_loop1
-  (out : alloc.vec.Vec Std.U32) (k : Std.Usize)
-  (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (out1, k1) => ssa.verify.uncharged_succs_loop1.body ts out1 k1)
-    (out, k)
-
-/-- [beamc_core::ssa::verify::uncharged_succs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.uncharged_succs
-  (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  let first ← ssa.verify.first_charge b
-  let (v, st, out1) ← ssa.verify.uncharged_succs_loop0 b out first 0#usize
-  let i := alloc.vec.Vec.len v
-  if first >= i
-  then
-    let ts ←
-      ssa.verify.term_succs st (alloc.vec.Vec.new (ssa.BlockId × Std.Usize))
-    ssa.verify.uncharged_succs_loop1 out1 0#usize ts
-  else ok out1
-
-/-- [beamc_core::ssa::verify::check_positions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_positions_loop0_loop0.body
-  (pos : Slice Std.U32) (n : Std.Usize) (b : Std.Usize)
-  (s : alloc.vec.Vec Std.U32) (e : Std.U8) (k : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := alloc.vec.Vec.len s
-  if k < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) s k
-    let t ← lift (UScalar.cast .Usize i1)
-    let e1 ←
-      if t < n
-      then
-        do
-        let i2 ← Slice.index_usize pos b
-        let i3 ← Slice.index_usize pos t
-        if i2 >= i3
-        then ok ssa.verify.VERIFY_CYCLE
-        else ok e
-      else ok e
-    let k1 ← k + 1#usize
-    ok (cont (e1, k1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_positions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_positions_loop0_loop0
-  (pos : Slice Std.U32) (n : Std.Usize) (e : Std.U8) (b : Std.Usize)
-  (s : alloc.vec.Vec Std.U32) (k : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, k1) => ssa.verify.check_positions_loop0_loop0.body pos n b s e1
-      k1)
-    (e, k)
-
-/-- [beamc_core::ssa::verify::check_positions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_positions_loop0.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
-  (e : Std.U8) (b : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  if b < n
-  then
-    let i ← Slice.index_usize pos b
-    let e1 ← if i = ssa.verify.NONE
-               then ok ssa.verify.VERIFY_CYCLE
-               else ok e
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v b
-    let s ← ssa.verify.uncharged_succs sb (alloc.vec.Vec.new Std.U32)
-    let e2 ← ssa.verify.check_positions_loop0_loop0 pos n e1 b s 0#usize
-    let b1 ← b + 1#usize
-    ok (cont (e2, b1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_positions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_positions_loop0
-  (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
-  (e : Std.U8) (b : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, b1) => ssa.verify.check_positions_loop0.body v pos n e1 b1)
-    (e, b)
-
-/-- [beamc_core::ssa::verify::check_positions]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_positions
-  (f : ssa.SsaFunction) (pos : Slice Std.U32) : Result Std.U8 := do
-  let n := alloc.vec.Vec.len f.blocks
-  ssa.verify.check_positions_loop0 f.blocks pos n ssa.verify.VERIFY_OK 0#usize
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_reductions_loop0_loop0.body
-  (n : Std.Usize) (s : alloc.vec.Vec Std.U32) (indeg : alloc.vec.Vec Std.U32)
-  (k : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
-  := do
-  let i := alloc.vec.Vec.len s
-  if k < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) s k
-    let t ← lift (UScalar.cast .Usize i1)
-    let indeg1 ←
-      if t < n
-      then
-        do
-        let (i2, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) indeg t
-        let i3 ← i2 + 1#u32
-        ok (index_mut_back i3)
-      else ok indeg
-    let k1 ← k + 1#usize
-    ok (cont (indeg1, k1))
-  else ok (done indeg)
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_reductions_loop0_loop0
-  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (s : alloc.vec.Vec Std.U32)
-  (k : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (indeg1, k1) => ssa.verify.check_reductions_loop0_loop0.body n s
-      indeg1 k1)
-    (indeg, k)
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_reductions_loop0.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
-  (indeg : alloc.vec.Vec Std.U32)
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (alloc.vec.Vec
-    Std.U32)) × Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    (alloc.vec.Vec Std.U32))))
-  := do
-  if b < n
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v b
-    let s ← ssa.verify.uncharged_succs sb (alloc.vec.Vec.new Std.U32)
-    let indeg1 ← ssa.verify.check_reductions_loop0_loop0 n indeg s 0#usize
-    let succs1 ← alloc.vec.Vec.push succs s
-    let b1 ← b + 1#usize
-    ok (cont (indeg1, succs1, b1))
-  else ok (done (indeg, succs))
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_reductions_loop0
-  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
-  (indeg : alloc.vec.Vec Std.U32)
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
-  := do
-  loop
-    (fun (indeg1, succs1, b1) => ssa.verify.check_reductions_loop0.body v n
-      indeg1 succs1 b1)
-    (indeg, succs, b)
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_reductions_loop1.body
-  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) :
-  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  if b < n
-  then
-    let i ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) indeg
-        b
-    let (queue1, pos1) ←
-      if i = 0#u32
-      then
-        do
-        let i1 := alloc.vec.Vec.len queue
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) pos b
-        let i2 ← lift (UScalar.cast .U32 i1)
-        let i3 ← lift (UScalar.cast .U32 b)
-        let queue2 ← alloc.vec.Vec.push queue i3
-        let pos2 := index_mut_back i2
-        ok (queue2, pos2)
-      else ok (queue, pos)
-    let b1 ← b + 1#usize
-    ok (cont (b1, queue1, pos1))
-  else ok (done (queue, pos))
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_reductions_loop1
-  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  loop
-    (fun (b1, queue1, pos1) => ssa.verify.check_reductions_loop1.body n indeg
-      b1 queue1 pos1)
-    (b, queue, pos)
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_reductions_loop2_loop0.body
-  (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  (v : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
-  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) (k : Std.Usize)
-  :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
-  := do
-  let v1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
-      Std.U32)) succs v
-  let i := alloc.vec.Vec.len v1
-  if k < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1 k
-    let t ← lift (UScalar.cast .Usize i1)
-    let (indeg1, queue1, pos1) ←
-      if t < n
-      then
-        do
-        let (i2, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) indeg t
-        let i3 ← i2 - 1#u32
-        let indeg2 := index_mut_back i3
-        let i4 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            indeg2 t
-        let (v2, v3) ←
-          if i4 = 0#u32
-          then
-            do
-            let i5 := alloc.vec.Vec.len queue
-            let (_, index_mut_back1) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                Std.U32) pos t
-            let i6 ← lift (UScalar.cast .U32 i5)
-            let i7 ← lift (UScalar.cast .U32 t)
-            let queue2 ← alloc.vec.Vec.push queue i7
-            let pos2 := index_mut_back1 i6
-            ok (queue2, pos2)
-          else ok (queue, pos)
-        ok (indeg2, v2, v3)
-      else ok (indeg, queue, pos)
-    let k1 ← k + 1#usize
-    ok (cont (indeg1, queue1, pos1, k1))
-  else ok (done (indeg, queue, pos))
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_reductions_loop2_loop0
-  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32) (v : Std.Usize)
-  (k : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32))
-  := do
-  loop
-    (fun (indeg1, queue1, pos1, k1) =>
-      ssa.verify.check_reductions_loop2_loop0.body n succs v indeg1 queue1 pos1
-      k1)
-    (indeg, queue, pos, k)
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_reductions_loop2.body
-  (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  (indeg : alloc.vec.Vec Std.U32) (queue : alloc.vec.Vec Std.U32)
-  (pos : alloc.vec.Vec Std.U32) (qi : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec Std.U32))
-  := do
-  let i := alloc.vec.Vec.len queue
-  if qi < i
-  then
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) queue
-        qi
-    let v ← lift (UScalar.cast .Usize i1)
-    let qi1 ← qi + 1#usize
-    let (indeg1, queue1, pos1) ←
-      ssa.verify.check_reductions_loop2_loop0 n indeg succs queue pos v 0#usize
-    ok (cont (indeg1, queue1, pos1, qi1))
-  else ok (done pos)
-
-/-- [beamc_core::ssa::verify::check_reductions]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_reductions_loop2
-  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
-  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-  (queue : alloc.vec.Vec Std.U32) (pos : alloc.vec.Vec Std.U32)
-  (qi : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (indeg1, queue1, pos1, qi1) => ssa.verify.check_reductions_loop2.body
-      n succs indeg1 queue1 pos1 qi1)
-    (indeg, queue, pos, qi)
-
-/-- [beamc_core::ssa::verify::check_reductions]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_reductions (f : ssa.SsaFunction) : Result Std.U8 := do
-  let n := alloc.vec.Vec.len f.blocks
-  let indeg ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      0#u32
-  let succs := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U32) n
-  let (indeg1, succs1) ←
-    ssa.verify.check_reductions_loop0 f.blocks n indeg succs 0#usize
-  let pos ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      ssa.verify.NONE
-  let (queue, pos1) ←
-    ssa.verify.check_reductions_loop1 n indeg1 0#usize (alloc.vec.Vec.new
-      Std.U32) pos
-  let pos2 ←
-    ssa.verify.check_reductions_loop2 n indeg1 succs1 queue pos1 0#usize
-  let s := alloc.vec.Vec.deref pos2
-  ssa.verify.check_positions f s
-
-/-- [beamc_core::ssa::verify::set_def]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.set_def
-  (d : ssa.verify.Defs) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
-  Result (Bool × ssa.verify.Defs)
-  := do
-  let vi ← lift (UScalar.cast .Usize v)
-  let i := alloc.vec.Vec.len d.node
-  if vi >= i
-  then ok (false, d)
-  else
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        d.node vi
-    if i1 != ssa.verify.NONE
-    then ok (false, d)
-    else
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          d.node vi
-      let (_, index_mut_back1) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.I64)
-          d.pos vi
-      let v1 := index_mut_back node
-      let v2 := index_mut_back1 pos
-      ok (true, { node := v1, pos := v2 })
-
-/-- [beamc_core::ssa::verify::set_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.set_defs_loop.body
-  (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64) (d : ssa.verify.Defs)
-  (ok1 : Bool) (k : Std.Usize) :
-  Result (ControlFlow (ssa.verify.Defs × Bool × Std.Usize) (Bool ×
-    ssa.verify.Defs))
-  := do
-  let i := Slice.len vs
-  if k < i
-  then
-    let (d1, ok2) ←
-      if ok1
-      then
-        do
-        let vi ← Slice.index_usize vs k
-        let (ok3, d2) ← ssa.verify.set_def d vi node pos
-        ok (d2, ok3)
-      else ok (d, ok1)
-    let k1 ← k + 1#usize
-    ok (cont (d1, ok2, k1))
-  else ok (done (ok1, d))
-
-/-- [beamc_core::ssa::verify::set_defs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.set_defs_loop
-  (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
-  (ok1 : Bool) (k : Std.Usize) :
-  Result (Bool × ssa.verify.Defs)
-  := do
-  loop
-    (fun (d1, ok2, k1) => ssa.verify.set_defs_loop.body vs node pos d1 ok2 k1)
-    (d, ok1, k)
-
-/-- [beamc_core::ssa::verify::set_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[reducible]
-def ssa.verify.set_defs
-  (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
-  :
-  Result (Bool × ssa.verify.Defs)
-  := do
-  ssa.verify.set_defs_loop d vs node pos true 0#usize
-
-/-- [beamc_core::ssa::verify::def_instr]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.def_instr
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
-  (b : Std.Usize) (i : Std.Usize) :
-  Result (Bool × ssa.verify.Defs)
-  := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-      f.blocks b
-  let si ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-      sb.instrs i
-  let defs ← ssa.verify.instr_defs si (alloc.vec.Vec.new ssa.ValId)
-  let seg ← ssa.verify.SegGraph.seg_of g b i
-  let si1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-      sb.instrs i
-  let o ← ssa.verify.instr_edge si1
-  match o with
-  | none =>
-    let s := alloc.vec.Vec.deref defs
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        g.base b
-    let i2 ← i1 + seg
-    let i3 ← lift (UScalar.hcast .I64 i)
-    ssa.verify.set_defs d s i2 i3
-  | some _ =>
-    let s := alloc.vec.Vec.deref defs
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        g.base b
-    let i2 ← i1 + seg
-    let i3 ← i2 + 1#u32
-    ssa.verify.set_defs d s i3 (-1)#i64
-
-/-- [beamc_core::ssa::verify::def_block]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.def_block_loop.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (v4 : alloc.vec.Vec Std.U32)
-  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
-  (v7 : alloc.vec.Vec Std.U32) (v8 : alloc.vec.Vec Std.U32)
-  (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec Std.U32) (b : Std.Usize)
-  (d : ssa.verify.Defs) (ok1 : Bool) (i3 : Std.Usize) :
-  Result (ControlFlow (ssa.verify.Defs × Bool × Std.Usize) (Bool ×
-    ssa.verify.Defs))
-  := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v2
-      b
-  let i4 := alloc.vec.Vec.len sb.instrs
-  if i3 < i4
-  then
-    let (d1, ok2) ←
-      if ok1
-      then
-        do
-        let (ok3, d2) ←
-          ssa.verify.def_instr
-            {
-              id := fi,
-              mod_atom := i,
-              fun_atom := i1,
-              arity := i2,
-              conv := cc,
-              param_types := v,
-              ret_types := v1,
-              blocks := v2,
-              val_types := v3
-            }
-            {
-              base := v4,
-              ibase := v5,
-              seg := v6,
-              sstart := v7,
-              slist := v8,
-              pstart := v9,
-              plist := v10
-            } d b i3
-        ok (d2, ok3)
-      else ok (d, ok1)
-    let i5 ← i3 + 1#usize
-    ok (cont (d1, ok2, i5))
-  else ok (done (ok1, d))
-
-/-- [beamc_core::ssa::verify::def_block]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.def_block_loop
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (v4 : alloc.vec.Vec Std.U32)
-  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
-  (v7 : alloc.vec.Vec Std.U32) (v8 : alloc.vec.Vec Std.U32)
-  (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec Std.U32)
-  (d : ssa.verify.Defs) (b : Std.Usize) (ok1 : Bool) (i3 : Std.Usize) :
-  Result (Bool × ssa.verify.Defs)
-  := do
-  loop
-    (fun (d1, ok2, i4) => ssa.verify.def_block_loop.body fi i i1 i2 cc v v1 v2
-      v3 v4 v5 v6 v7 v8 v9 v10 b d1 ok2 i4)
-    (d, ok1, i3)
-
-/-- [beamc_core::ssa::verify::def_block]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.def_block
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
-  (b : Std.Usize) :
-  Result (Bool × ssa.verify.Defs)
-  := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-      f.blocks b
-  let s := alloc.vec.Vec.deref sb.params
-  let i ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
-      g.base b
-  let (ok1, d1) ← ssa.verify.set_defs d s i (-1)#i64
-  ssa.verify.def_block_loop f.id f.mod_atom f.fun_atom f.arity f.conv
-    f.param_types f.ret_types f.blocks f.val_types g.base g.ibase g.seg
-    g.sstart g.slist g.pstart g.plist d1 b ok1 0#usize
-
-/-- [beamc_core::ssa::verify::collect_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.collect_defs_loop.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (g : ssa.verify.SegGraph)
-  (d : ssa.verify.Defs) (ok1 : Bool) (b : Std.Usize) :
-  Result (ControlFlow (ssa.verify.Defs × Bool × Std.Usize) (ssa.verify.Defs
-    × Bool))
-  := do
-  let i3 := alloc.vec.Vec.len v2
-  if b < i3
-  then
-    let (d1, ok2) ←
-      if ok1
-      then
-        do
-        let (ok3, d2) ←
-          ssa.verify.def_block
-            {
-              id := fi,
-              mod_atom := i,
-              fun_atom := i1,
-              arity := i2,
-              conv := cc,
-              param_types := v,
-              ret_types := v1,
-              blocks := v2,
-              val_types := v3
-            } g d b
-        ok (d2, ok3)
-      else ok (d, ok1)
-    let b1 ← b + 1#usize
-    ok (cont (d1, ok2, b1))
-  else ok (done (d, ok1))
-
-/-- [beamc_core::ssa::verify::collect_defs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.collect_defs_loop
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (g : ssa.verify.SegGraph)
-  (d : ssa.verify.Defs) (ok1 : Bool) (b : Std.Usize) :
-  Result (ssa.verify.Defs × Bool)
-  := do
-  loop
-    (fun (d1, ok2, b1) => ssa.verify.collect_defs_loop.body fi i i1 i2 cc v v1
-      v2 v3 g d1 ok2 b1)
-    (d, ok1, b)
-
-/-- [beamc_core::ssa::verify::collect_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.collect_defs
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) :
-  Result (Option ssa.verify.Defs)
-  := do
-  let nv := alloc.vec.Vec.len f.val_types
-  let v ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) nv
-      ssa.verify.NONE
-  let v1 ←
-    alloc.vec.Vec.resize core.clone.CloneI64 (alloc.vec.Vec.new Std.I64) nv
-      0#i64
-  let (d, ok1) ←
-    ssa.verify.collect_defs_loop f.id f.mod_atom f.fun_atom f.arity f.conv
-      f.param_types f.ret_types f.blocks f.val_types g { node := v, pos := v1 }
-      true 0#usize
-  if ok1
-  then ok (some d)
-  else ok none
-
-/-- [beamc_core::ssa::verify::check_use]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_use
-  (d : ssa.verify.DomInfo) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
-  Result Std.U8
-  := do
-  let vi ← lift (UScalar.cast .Usize v)
-  let i := alloc.vec.Vec.len d.def_node
-  if vi >= i
-  then ok ssa.verify.VERIFY_UNDEFINED
-  else
-    let i1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        d.def_node vi
-    if i1 = ssa.verify.NONE
-    then ok ssa.verify.VERIFY_UNDEFINED
-    else
-      if i1 = node
-      then
-        let i2 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.I64)
-            d.def_pos vi
-        if i2 >= pos
-        then ok ssa.verify.VERIFY_USE_BEFORE_DEF
-        else ok ssa.verify.VERIFY_OK
-      else
-        let i2 ← lift (UScalar.cast .Usize i1)
-        let dp ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            d.pre i2
-        let i3 ← lift (UScalar.cast .Usize i1)
-        let dq ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            d.post i3
-        let i4 ← lift (UScalar.cast .Usize node)
-        let up ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            d.pre i4
-        let i5 ← lift (UScalar.cast .Usize node)
-        let uq ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            d.post i5
-        if dp = ssa.verify.NONE
-        then ok ssa.verify.VERIFY_NOT_DOMINATED
-        else
-          if up = ssa.verify.NONE
-          then ok ssa.verify.VERIFY_NOT_DOMINATED
-          else
-            if dp >= up
-            then ok ssa.verify.VERIFY_NOT_DOMINATED
-            else
-              if uq >= dq
-              then ok ssa.verify.VERIFY_NOT_DOMINATED
-              else ok ssa.verify.VERIFY_OK
-
-/-- [beamc_core::ssa::verify::check_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_uses_loop.body
-  (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
-  (pos : Std.I64) (e : Std.U8) (u : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := Slice.len uses
-  if u < i
-  then
-    let e1 ←
-      if e = ssa.verify.VERIFY_OK
-      then
-        do
-        let vi ← Slice.index_usize uses u
-        ssa.verify.check_use d vi node pos
-      else ok e
-    let u1 ← u + 1#usize
-    ok (cont (e1, u1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_uses_loop
-  (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
-  (pos : Std.I64) (e : Std.U8) (u : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, u1) => ssa.verify.check_uses_loop.body d uses node pos e1 u1)
-    (e, u)
-
-/-- [beamc_core::ssa::verify::check_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[reducible]
-def ssa.verify.check_uses
-  (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
-  (pos : Std.I64) :
-  Result Std.U8
-  := do
-  ssa.verify.check_uses_loop d uses node pos ssa.verify.VERIFY_OK 0#usize
-
-/-- [beamc_core::ssa::verify::check_instr_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_instr_uses
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
-  (b : Std.Usize) (i : Std.Usize) :
-  Result Std.U8
-  := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-      f.blocks b
-  let ins ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-      sb.instrs i
-  let uses ← ssa.verify.instr_uses ins (alloc.vec.Vec.new ssa.ValId)
-  let i1 ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
-      g.base b
-  let i2 ← ssa.verify.SegGraph.seg_of g b i
-  let node ← i1 + i2
-  let s := alloc.vec.Vec.deref uses
-  let i3 ← lift (UScalar.hcast .I64 i)
-  let e ← ssa.verify.check_uses d s node i3
-  if e != ssa.verify.VERIFY_OK
-  then ok e
-  else
-    let o ← ssa.verify.instr_edge ins
-    match o with
-    | none => ok ssa.verify.VERIFY_OK
-    | some t =>
-      let i4 ← lift (UScalar.cast .Usize t)
-      let i5 := alloc.vec.Vec.len f.blocks
-      if i4 >= i5
-      then ok ssa.verify.VERIFY_EXC_EDGE_PARAMS
-      else
-        let i6 ← lift (UScalar.cast .Usize t)
-        let sb1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaBlock) f.blocks i6
-        let b1 ← alloc.vec.Vec.is_empty sb1.params
-        if b1
-        then ok ssa.verify.VERIFY_OK
-        else ok ssa.verify.VERIFY_EXC_EDGE_PARAMS
-
-/-- [beamc_core::ssa::verify::term_node]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.term_node
-  (g : ssa.verify.SegGraph) (blk : ssa.SsaBlock) (b : Std.Usize) :
-  Result Std.U32
-  := do
-  let n := alloc.vec.Vec.len blk.instrs
-  if n = 0#usize
-  then
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
-      g.base b
-  else
-    let i ← n - 1#usize
-    let si ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-        blk.instrs i
-    let o ← ssa.verify.instr_edge si
-    match o with
-    | none =>
-      let i1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          g.base b
-      let i2 ← ssa.verify.SegGraph.seg_of g b i
-      i1 + i2
-    | some _ =>
-      let i1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          g.base b
-      let i2 ← ssa.verify.SegGraph.seg_of g b i
-      let i3 ← i1 + i2
-      i3 + 1#u32
-
-/-- [beamc_core::ssa::verify::check_block_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_block_uses_loop.body
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
-  (b : Std.Usize) (e : Std.U8) (i : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) (ssa.FuncId × Std.U32 × Std.U32
-    × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
-    ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType)
-    × Std.U8))
-  := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-      f.blocks b
-  let i1 := alloc.vec.Vec.len sb.instrs
-  if i < i1
-  then
-    let e1 ←
-      if e = ssa.verify.VERIFY_OK
-      then ssa.verify.check_instr_uses f g d b i
-      else ok e
-    let i2 ← i + 1#usize
-    ok (cont (e1, i2))
-  else
-    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
-      f.ret_types, f.blocks, f.val_types, e))
-
-/-- [beamc_core::ssa::verify::check_block_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_block_uses_loop
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
-  (b : Std.Usize) (e : Std.U8) (i : Std.Usize) :
-  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
-    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
-    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.U8)
-  := do
-  loop
-    (fun (e1, i1) => ssa.verify.check_block_uses_loop.body f g d b e1 i1)
-    (e, i)
-
-/-- [beamc_core::ssa::verify::check_block_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_block_uses
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
-  (b : Std.Usize) :
-  Result Std.U8
-  := do
-  let (fi, i, i1, i2, cc, v, v1, v2, v3, e) ←
-    ssa.verify.check_block_uses_loop f g d b ssa.verify.VERIFY_OK 0#usize
-  if e != ssa.verify.VERIFY_OK
-  then ok e
-  else
-    let blk ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v2 b
-    let uses ← ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId)
-    let s := alloc.vec.Vec.deref uses
-    let i3 ← ssa.verify.term_node g blk b
-    let i4 := alloc.vec.Vec.len blk.instrs
-    let i5 ← lift (UScalar.hcast .I64 i4)
-    let e1 ← ssa.verify.check_uses d s i3 i5
-    if e1 != ssa.verify.VERIFY_OK
-    then ok e1
-    else
-      ssa.verify.check_term_edges
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } blk.term
-
-/-- [beamc_core::ssa::verify::check_entry_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_entry_types_loop.body
-  (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
-  (params : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := Slice.len params
-  if k < i
-  then
-    let vi ← Slice.index_usize params k
-    let v ← lift (UScalar.cast .Usize vi)
-    let i1 := Slice.len val_types
-    let e1 ←
-      if v >= i1
-      then ok ssa.verify.VERIFY_ENTRY_TYPE
-      else
-        do
-        let vt ← Slice.index_usize val_types v
-        let vt1 ← Slice.index_usize param_types k
-        let b ← ssa.verify.same_type vt vt1
-        if b
-        then ok e
-        else ok ssa.verify.VERIFY_ENTRY_TYPE
-    let k1 ← k + 1#usize
-    ok (cont (e1, k1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_entry_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_entry_types_loop
-  (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
-  (params : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, k1) => ssa.verify.check_entry_types_loop.body val_types
-      param_types params e1 k1)
-    (e, k)
-
-/-- [beamc_core::ssa::verify::check_entry_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[reducible]
-def ssa.verify.check_entry_types
-  (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
-  (params : Slice ssa.ValId) :
-  Result Std.U8
-  := do
-  ssa.verify.check_entry_types_loop val_types param_types params
-    ssa.verify.VERIFY_OK 0#usize
-
-/-- [beamc_core::ssa::verify::check_header]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_header_loop.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := alloc.vec.Vec.len v
-  if b < i
-  then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v b
-    let i1 := sb.id
-    let i2 ← lift (UScalar.cast .Usize i1)
-    let e1 ← if i2 != b
-               then ok ssa.verify.VERIFY_BLOCK_ID
-               else ok e
-    let b1 ← b + 1#usize
-    ok (cont (e1, b1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_header]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_header_loop
-  (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, b1) => ssa.verify.check_header_loop.body v e1 b1)
-    (e, b)
-
-/-- [beamc_core::ssa::verify::check_header]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_header (f : ssa.SsaFunction) : Result Std.U8 := do
-  let b ← alloc.vec.Vec.is_empty f.blocks
-  if b
-  then ok ssa.verify.VERIFY_NO_BLOCKS
-  else
-    let e ←
-      ssa.verify.check_header_loop f.blocks ssa.verify.VERIFY_OK 0#usize
-    if e != ssa.verify.VERIFY_OK
-    then ok e
-    else
-      let sb ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          ssa.SsaBlock) f.blocks 0#usize
-      let i := alloc.vec.Vec.len sb.params
-      let i1 ← lift (UScalar.cast .Usize f.arity)
-      if i != i1
-      then ok ssa.verify.VERIFY_ENTRY_ARITY
-      else
-        let i2 := alloc.vec.Vec.len f.param_types
-        let i3 ← lift (UScalar.cast .Usize f.arity)
-        if i2 != i3
-        then ok ssa.verify.VERIFY_ENTRY_ARITY
-        else
-          let s := alloc.vec.Vec.deref f.val_types
-          let s1 := alloc.vec.Vec.deref f.param_types
-          let s2 := alloc.vec.Vec.deref sb.params
-          ssa.verify.check_entry_types s s1 s2
-
-/-- [beamc_core::ssa::verify::check_all_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_all_uses_loop.body
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
-  (e : Std.U8) (b : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := alloc.vec.Vec.len f.blocks
-  if b < i
-  then
-    let e1 ←
-      if e = ssa.verify.VERIFY_OK
-      then ssa.verify.check_block_uses f g d b
-      else ok e
-    let b1 ← b + 1#usize
-    ok (cont (e1, b1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_all_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_all_uses_loop
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
-  (e : Std.U8) (b : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, b1) => ssa.verify.check_all_uses_loop.body f g d e1 b1)
-    (e, b)
-
-/-- [beamc_core::ssa::verify::check_all_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[reducible]
-def ssa.verify.check_all_uses
-  (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo) :
-  Result Std.U8
-  := do
-  ssa.verify.check_all_uses_loop f g d ssa.verify.VERIFY_OK 0#usize
-
-/-- [beamc_core::ssa::verify::verify_code]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-def ssa.verify.verify_code (f : ssa.SsaFunction) : Result Std.U8 := do
-  let e ← ssa.verify.check_header f
-  if e != ssa.verify.VERIFY_OK
-  then ok e
-  else
-    let g ← ssa.verify.build_segments f
-    let o ← ssa.verify.collect_defs f g
-    match o with
-    | none => ok ssa.verify.VERIFY_DEF_TWICE
-    | some d =>
-      let (idom, _) ← ssa.verify.dominators g
-      let s := alloc.vec.Vec.deref idom
-      let (pre, post) ← ssa.verify.dom_intervals s
-      let e1 ←
-        ssa.verify.check_all_uses f g
-          { def_node := d.node, def_pos := d.pos, pre, post }
-      if e1 != ssa.verify.VERIFY_OK
-      then ok e1
-      else
-        let s1 := alloc.vec.Vec.deref idom
-        let s2 := alloc.vec.Vec.deref pre
-        let s3 := alloc.vec.Vec.deref post
-        let b ← ssa.verify.check_dom_certificate g s1 s2 s3
-        if b
-        then ssa.verify.check_reductions f
-        else ok ssa.verify.VERIFY_DOM_CERTIFICATE
 
 end BeamcCore.Opt

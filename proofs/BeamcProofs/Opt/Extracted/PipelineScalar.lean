@@ -30,17 +30,17 @@ theorem scalar_pre_refines {World : Type} (runtime : Runtime World)
   obtain ⟨⟨_, _⟩, folded, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
-  obtain ⟨_, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _, _⟩, replaced, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _, _⟩, unboxed, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected', rfl⟩ := function_writeback read
-  obtain ⟨_, final, saved⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, final, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
-  exact (compare compared).trans ((fold folded).trans ((clean selected cleaned).trans
-    ((phis replaced).trans ((unbox unboxed).trans (clean selected' final)))))
+  exact (compare compared).trans ((fold folded).trans ((clean selected ⟨_, _, cleaned⟩).trans
+    ((phis replaced).trans ((unbox unboxed).trans (clean selected' ⟨_, _, final⟩)))))
 
 theorem scalar_spec_refines {World : Type} (runtime : Runtime World)
     {run out : opt.OptRun} {i : Usize} (ran : opt.scalar_spec run i = ok out)
@@ -68,9 +68,9 @@ theorem scalar_spec_refines {World : Type} (runtime : Runtime World)
     exact beforeCleanup
   · obtain ⟨⟨_, _⟩, read, ran⟩ := (bind_eq_ok _ _ _).mp ran
     obtain ⟨selected, rfl⟩ := function_writeback read
-    obtain ⟨_, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp ran
+    obtain ⟨⟨_, _⟩, cleaned, saved⟩ := (bind_eq_ok _ _ _).mp ran
     cases ok_injective saved
-    exact beforeCleanup.trans (clean selected cleaned)
+    exact beforeCleanup.trans (clean selected ⟨_, _, cleaned⟩)
 
 theorem scalar_post_refines {World : Type} (runtime : Runtime World)
     {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {i : Usize} {st stats : opt.OptStats}
@@ -92,18 +92,18 @@ theorem scalar_post_refines {World : Type} (runtime : Runtime World)
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected, rfl⟩ := function_writeback read
-  obtain ⟨_, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨_, _⟩, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, movedProgram, _⟩, moved, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected', rfl⟩ := function_writeback read
-  obtain ⟨cleanedFunction, cleaned', run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨cleanedFunction, _⟩, cleaned', run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨selected'', rfl⟩ := function_writeback (p := replaceFunction movedProgram i cleanedFunction) read
   obtain ⟨⟨_, _⟩, sunk, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
-  exact (peephole reduced).trans ((gvn numbered).trans ((clean selected cleaned).trans
-    ((licm moved).trans ((clean selected' cleaned').trans (sink selected'' sunk)))))
+  exact (peephole reduced).trans ((gvn numbered).trans ((clean selected ⟨_, _, cleaned⟩).trans
+    ((licm moved).trans ((clean selected' ⟨_, _, cleaned'⟩).trans (sink selected'' sunk)))))
 
 end BeamcProofs.Opt.Extracted.Pipeline

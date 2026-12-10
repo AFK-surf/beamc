@@ -20,7 +20,11 @@ structure Execution (p : ssa.SsaProgram) (plan : witness.ProgramWitness)
   specialized : opt.OptRun
   specializationChecked : opt.OptRun
   prepared : opt.OptRun
-  beginRun : opt.opt_begin p plan = ok (.Ok begun)
+  /-- The run `opt_begin` returned; the optimizer folds it with validation off
+  (`optimize_program_with_stats` is `optimize_program_with_verify … false`). -/
+  started : opt.OptRun
+  beginRun : opt.opt_begin p plan = ok (.Ok started)
+  startFold : begun = { started with st := { started.st with opt_verify_on := false } }
   foldRun : opt.opt_fold begun = ok folded
   foldCheck : opt.opt_checkpoint folded = ok foldChecked
   inlineRun : opt.opt_inline_tco foldChecked = ok inlined
@@ -32,7 +36,7 @@ structure Execution (p : ssa.SsaProgram) (plan : witness.ProgramWitness)
     (show Result (core.result.Result (ssa.SsaProgram × opt.OptStats) CompileError) from do
       let enabled ← opt.rounds_enabled prepared
       if enabled then
-        let run ← opt.optimize_program_with_stats_loop prepared 0#u32
+        let run ← opt.optimize_program_with_verify_loop prepared 0#u32
         let result ← opt.opt_finish run p plan
         ok (core.result.Result.Ok result)
       else
@@ -43,13 +47,13 @@ theorem execution_of_run {p output : ssa.SsaProgram} {plan : witness.ProgramWitn
     {stats : opt.OptStats}
     (run : opt.optimize_program_with_stats p plan = ok (.Ok (output, stats))) :
     Nonempty (Execution p plan output stats) := by
-  unfold opt.optimize_program_with_stats at run
+  unfold opt.optimize_program_with_stats opt.optimize_program_with_verify at run
   obtain ⟨started, beginRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases started with
   | Err err =>
     simp [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
-  | Ok begun =>
+  | Ok started =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨folded, foldRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨foldChecked, foldCheck, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -58,8 +62,8 @@ theorem execution_of_run {p output : ssa.SsaProgram} {plan : witness.ProgramWitn
     obtain ⟨specialized, specializeRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨specializationChecked, specializeCheck, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨prepared, prepareRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    exact ⟨⟨begun, folded, foldChecked, inlined, inlineChecked, specialized,
-      specializationChecked, prepared, beginRun, foldRun, foldCheck, inlineRun, inlineCheck,
+    exact ⟨⟨_, folded, foldChecked, inlined, inlineChecked, specialized,
+      specializationChecked, prepared, started, beginRun, rfl, foldRun, foldCheck, inlineRun, inlineCheck,
       specializeRun, specializeCheck, prepareRun, run⟩⟩
 
 /-- Checkpointing and round preparation preserve the actual specialization result. -/
