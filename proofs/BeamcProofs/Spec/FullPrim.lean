@@ -247,36 +247,19 @@ private def divRem (rem raw : Bool) (process : Process World) : List FullVal →
     if raw then .malformed else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | _ => .malformed
 
-/-- The runtime accumulates the base-2^64 magnitude from its most
-significant limb. The limb conversion and the addition each round to
-binary64, so rounding the entire mathematical integer in one step can
-give different bits for a multi-limb magnitude. -/
-private def bignumFloatMagnitude (magnitude : Nat) : Option (BitVec 64) := do
-  let base := 2 ^ 64
-  let limb := Sim.F64.rounded (Rat.ofInt (Int.ofNat (magnitude % base))) false
-  if magnitude < base then
-    return limb
-  else
-    let higher ← bignumFloatMagnitude (magnitude / base)
-    let scaled := Sim.F64.rounded (Sim.F64.decoded higher * Rat.ofInt (Int.ofNat base)) false
-    if Sim.F64.exponent scaled < 2047 then
-      let combined := Sim.F64.rounded (Sim.F64.decoded scaled + Sim.F64.decoded limb) false
-      if Sim.F64.exponent combined < 2047 then some combined else none
-    else
-      none
-termination_by magnitude
-decreasing_by
-  exact Nat.div_lt_self (by omega) (by decide)
-
-/-- Use the native signed conversion for fixnums and the runtime's
-limb-wise rounding for larger integers. Overflow is a conversion failure. -/
+/-- Integer to binary64 conversion as in OTP 29.1.2 `fconv` and
+`erlang:float/1`. Small integers use the C conversion `(double) signed_val`
+(`erts/emulator/beam/emu/float_instrs.tab`, `fconv`), which rounds to nearest,
+ties to even. Bignums use `big_to_double` (`erts/emulator/beam/big.c:2412`),
+which rounds the exact integer once to nearest, ties to even, and fails when
+the magnitude is at least 2^1024 or rounds up to 2^1024. A failure raises
+`badarith`. -/
 private def integerFloatBits (value : Int) : Option UInt64 :=
   if fixMin ≤ value ∧ value ≤ fixMax then
     some (UInt64.ofNat (Sim.F64.ofSigned (BitVec.ofInt 64 value)).toNat)
-  else do
-    let bits ← bignumFloatMagnitude value.natAbs
-    let sign : BitVec 64 := if value < 0 then 0x8000000000000000 else 0
-    return UInt64.ofNat (sign ||| bits).toNat
+  else
+    let bits := Sim.F64.rounded (Rat.ofInt value) false
+    if Sim.F64.exponent bits < 2047 then some (UInt64.ofNat bits.toNat) else none
 
 @[simp] private def evalIndependent (runtime : Runtime World) (process : Process World) :
     Prim → List FullVal → PrimOutcome World

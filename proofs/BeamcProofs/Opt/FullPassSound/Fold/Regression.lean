@@ -339,9 +339,11 @@ private def convertedBits (value : FullVal) (bits : UInt64) : Bool :=
 -- A fixnum halfway between adjacent doubles rounds to the even significand.
 #guard convertedBits (.int (2 ^ 53 + 1)) 0x4340000000000000
 
--- The high limb rounds before the low limb is added. A single rounding of
--- the exact integer would produce the next binary64 value for this input.
-#guard convertedBits (.int (-((2 ^ 53 + 1) * 2 ^ 64 + 1))) 0xC740000000000000
+-- A bignum rounds once from its exact value, as OTP 29.1.2 `big_to_double`.
+-- Rounding the high limb first would give 2^117 for this magnitude; OTP gives
+-- `trunc(float(N)) - (1 bsl 117) =:= 1 bsl 65`.
+#guard convertedBits (.int ((2 ^ 53 + 1) * 2 ^ 64 + 1)) 0x4740000000000001
+#guard convertedBits (.int (-((2 ^ 53 + 1) * 2 ^ 64 + 1))) 0xC740000000000001
 
 private def raisesBadarith : Option Trace → Bool
   | some [.evExit ⟨.error, .atom 6, .nil⟩] => true
