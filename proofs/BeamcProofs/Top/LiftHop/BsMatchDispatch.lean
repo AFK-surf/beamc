@@ -361,21 +361,27 @@ theorem MatchPiecePlacement.edge_lands_from {World : Type} {runtime : Runtime Wo
   rw [same]
   exact found
 
-/-- The lifter's size flag is `0` or `BS_FLAG_DEFAULT_SIZE` (bit 8). -/
-theorem size_flag_cases {state : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {a : beam.BeamArg} {sf : U32}
-    (run : FnLift.bs_default_size_flag state input a = ok sf) : sf.val = 0 ∨ sf.val = 256 := by
+/-- A `bs_match` size flag is `0` (#1039): `bs_match` sizes are words, so the lifter gives no
+default size there (`default = none`); a literal `all` / `undefined` is a compile error, not a
+flag. -/
+theorem size_flag_none {state : FnLift} {input : BeamcCore.Lift.ssa.lift.LiftInput} {a : beam.BeamArg}
+    {idx : Usize} {sf : U32}
+    (run : FnLift.bs_default_size_flag state input a none idx = ok (.Ok sf)) : sf = 0#u32 := by
   unfold FnLift.bs_default_size_flag at run
   obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
   split at run
-  · obtain rfl := (Result.ok_injective run).symm
-    right; first | rfl | with_unfolding_all rfl | simp [ssa.BS_FLAG_DEFAULT_SIZE]
   · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    dsimp only at run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
     split at run
-    · obtain rfl := (Result.ok_injective run).symm
-      right; first | rfl | with_unfolding_all rfl | simp [ssa.BS_FLAG_DEFAULT_SIZE]
-    · obtain rfl := (Result.ok_injective run).symm
-      left; rfl
+    · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+      split at run
+      · obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+        cases Result.ok_injective run
+      · exact (core.result.Result.Ok.inj (Result.ok_injective run)).symm
+  · exact (core.result.Result.Ok.inj (Result.ok_injective run)).symm
 
 /-- Or-ing the size flag keeps the low flag bits. -/
 theorem or_size_low {w sf : U32} (size : sf.val = 0 ∨ sf.val = 256) {k : Nat} (low : k < 8) :
@@ -394,7 +400,7 @@ theorem integer_flags_agree {state : FnLift} {input : BeamcCore.Lift.ssa.lift.Li
     {at' : Usize} {flagsArg sizeArg : beam.BeamArg} {endian : Endian} {signed : Bool} {flags sizeFlag : U32}
     (literal : ∀ i, flagsArg ≠ .LiteralRef i) (decoded : bitsFlags ctx flagsArg = some (endian, signed))
     (flagsRun : FnLift.bs_flags state input flagsArg at' = ok (.Ok flags))
-    (sizeRun : FnLift.bs_default_size_flag state input sizeArg = ok sizeFlag) :
+    (sizeRun : FnLift.bs_default_size_flag state input sizeArg none at' = ok (.Ok sizeFlag)) :
     CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed := by
   have word : ∃ w : U32, FnLift.bs_flags state input flagsArg at' = ok (.Ok w) ∧
       CoreToFullSsa.flagEndian w = endian ∧ w.val.testBit 2 = signed := by
@@ -405,7 +411,7 @@ theorem integer_flags_agree {state : FnLift} {input : BeamcCore.Lift.ssa.lift.Li
     | _ => simp [bitsFlags] at decoded
   obtain ⟨w, run, endianW, signedW⟩ := word
   cases Result.ok_injective (run.symm.trans flagsRun)
-  have size := size_flag_cases sizeRun
+  have size : sizeFlag.val = 0 ∨ sizeFlag.val = 256 := .inl (by rw [size_flag_none sizeRun]; rfl)
   rw [LiftBinaryEvalAgree.flagEndian_eq] at endianW ⊢
   rw [or_size_low size (by omega : 1 < 8), or_size_low size (by omega : 4 < 8),
     or_size_low size (by omega : 2 < 8)]
@@ -585,7 +591,7 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
       (∃ i, flagsArg = .LiteralRef i) →
       bitsFlags piece.site.context flagsArg = some (endian, signed) →
       FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
       CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
     (codeFits : F0CodeFits real)
     (uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none)
@@ -1192,7 +1198,7 @@ theorem MatchPiecePlacement.continuing (piecesDecode : PlacementPieces) (inBlock
       (∃ i, flagsArg = .LiteralRef i) →
       bitsFlags piece.site.context flagsArg = some (endian, signed) →
       FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
-      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
       CoreToFullSsa.flagEndian (flags ||| sizeFlag) = endian ∧ (flags ||| sizeFlag).val.testBit 2 = signed)
     (uncaught : piece.state.hstack.val ≠ [] → s.frame.caught = none)
     (projectionExtended : piece.state.hstack.val ≠ [] → ∀ old, program ≠ .reference old)
