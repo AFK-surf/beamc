@@ -824,7 +824,9 @@ theorem sound_line {n : Aeneas.Std.U32}
   dsimp only at lowered
   simp only [Option.some.injEq] at lowered
   subst lowered
-  exact ⟨[], s.process, rfl⟩
+  refine ⟨[], s.process, fun s' hp => ?_⟩
+  rw [← hp]
+  rfl
 
 theorem sound_redsCheck {n : Aeneas.Std.U32}
     (lowered : instr f base entry (.RedsCheck n) link = some row) :
@@ -834,7 +836,12 @@ theorem sound_redsCheck {n : Aeneas.Std.U32}
   dsimp only at lowered
   simp only [Option.some.injEq] at lowered
   subst lowered
-  exact ⟨(s.charge runtime n.val).1, (s.charge runtime n.val).2.process, rfl⟩
+  refine ⟨(s.charge runtime n.val).1, (s.charge runtime n.val).2.process, fun s' hp => ?_⟩
+  rcases s with ⟨f₀, st₀, pr₀⟩
+  rcases s' with ⟨f₁, st₁, pr₁⟩
+  simp only at hp
+  subst hp
+  rfl
 
 theorem sound_heapCheck {n : Aeneas.Std.U32}
     (lowered : instr f base entry (.HeapCheck n) link = some row) :
@@ -844,7 +851,9 @@ theorem sound_heapCheck {n : Aeneas.Std.U32}
   dsimp only at lowered
   simp only [Option.some.injEq] at lowered
   subst lowered
-  exact ⟨[.evGcSafepoint n.val], s.process, rfl⟩
+  refine ⟨[.evGcSafepoint n.val], s.process, fun s' hp => ?_⟩
+  rw [← hp]
+  rfl
 
 theorem sound_callDirect {dsts id args exc}
     (operands : ArgsDenote ar E entry s.frame.regs
@@ -882,7 +891,12 @@ theorem sound_callDirect {dsts id args exc}
 end Cases
 
 /-- **Group 1 (instructions).** Soundness of `instr_sym` against the `CoreToFullSsa` row of
-the same instruction, at any state whose operand registers the operand symbols denote. -/
+the same instruction, at any state whose operand registers the operand symbols denote.
+
+`bound : ar.length < NONE` is guaranteed by the Rust arena's `MAX_NODES` check (overflow
+is reported as uncovered); the bridge lemma to the extracted `ssa_sym` must derive it from
+that check (rule R3). A `.unsupported` result says nothing (`True`): soundness relies on
+the Rust validators rejecting or falling back on every unsupported instruction. -/
 theorem instrSym_sound (runtime : Runtime World) (p : Program) (s : State World)
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
     {ins : ssa.SsaInstr} {row : Block} {ar : Arena} {E : Env} {syms : List Nat}

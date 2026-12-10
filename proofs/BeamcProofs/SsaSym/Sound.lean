@@ -25,7 +25,9 @@ def callArgs : Term → Option (List Operand × CallMode)
     some (args, mode)
   | _ => none
 
-/-- What `instr_sym`'s result says about the lowered row `row`. -/
+/-- What `instr_sym`'s result says about the lowered row `row`. A `marker` row's trace and
+next process depend only on the process: every state with the same process steps to its
+own next row with that trace and process, whatever its registers, handlers or stack. -/
 def InstrSound (runtime : Runtime World) (p : Program) (s : State World)
     (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (ar : Arena) (E : Env)
     (syms : List Nat) (r : InstrSym) (row : Block) : Prop :=
@@ -55,7 +57,8 @@ def InstrSound (runtime : Runtime World) (p : Program) (s : State World)
       callArgs t = some (args, .keepMany (defs.map fun d => slot entry d.1)) ∧
       args.mapM (Operand.read s.frame.regs) = denoteAll ar E syms
   | .marker, _ =>
-    ∃ tr process, exec runtime p s row = .next tr { s.advance with process }
+    ∃ tr process, ∀ s' : State World, s'.process = s.process →
+      exec runtime p s' row = .next tr { s'.advance with process }
   | .unsupported, _ => True
   | _, _ => False
 
