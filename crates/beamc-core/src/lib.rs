@@ -14,6 +14,7 @@ pub mod ssa_sym;
 pub mod md5;
 pub mod module_reflection;
 pub mod opt;
+pub mod opt_verify;
 pub mod ssa;
 pub mod witness;
 
