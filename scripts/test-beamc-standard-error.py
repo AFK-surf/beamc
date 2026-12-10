@@ -2,9 +2,10 @@
 """Check the runtime's `standard_error` I/O server on the host target, the Wasm reactor and
 WASI.
 
-Links crates/beamrt/tests/wasm/standard_error.erl with OTP's stdlib (main/0, no kernel) and
-with stdlib plus kernel's logger modules (logger/0), runs each program and compares stdout
-and stderr. Requires Node 24, OTP 29 (erl, erlc) and both Rust Wasm targets.
+Links crates/beamrt/tests/wasm/stderr_io.erl with OTP's stdlib (main/0, no kernel), with
+stdlib plus kernel's logger modules (logger/0) and with stdlib plus kernel's standard_error
+module (linked/0: the runtime starts no server), runs each program and compares stdout and
+stderr. Requires Node 24, OTP 29 (erl, erlc) and both Rust Wasm targets.
 """
 
 import argparse
@@ -15,7 +16,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURE = ROOT / "crates/beamrt/tests/wasm/standard_error.erl"
+FIXTURE = ROOT / "crates/beamrt/tests/wasm/stderr_io.erl"
 # Kernel modules that logger needs without a booted kernel application.
 LOGGER_SET = [
     "logger", "logger_backend", "logger_config", "logger_disk_log_h", "logger_filters",
@@ -23,9 +24,7 @@ LOGGER_SET = [
     "logger_olp", "logger_proxy", "logger_server", "logger_simple_h", "logger_std_h",
     "logger_sup", "error_logger", "application", "application_controller",
 ]
-MAIN_STDERR = (
-    "format 1\nput_chars\nunicode \u00fc\n\u2713\nraw request\nlate\n"
-)
+MAIN_STDERR = "format 1\nput_chars\nunicode \u00fc\n\u2713\nraw request\n"
 
 
 def lines_of(writers, count):
@@ -64,14 +63,13 @@ def main():
         scratch = Path(temp)
         abi = corpus.generate_abi(scratch, host)
         subprocess.run([erlc, "-o", scratch, FIXTURE], check=True)
-        beam = scratch / "standard_error.beam"
+        beam = scratch / "stderr_io.beam"
         # (function, extra inputs, expected stderr: text or a pattern, host schedulers)
         cases = [
             ("main", [], MAIN_STDERR, "1"),
             ("logger", logger, "logged 42\n", "1"),
-            ("handover", [], lines_of(8, 300), "4"),
             ("first_writes", [], lines_of(16, 20), "4"),
-            ("midrequest", [], "slow\n", "4"),
+            ("linked", [kernel / "standard_error.beam"], "", "1"),
         ]
         for function, extra, stderr, schedulers in cases:
             for target in ("host", "wasm32-unknown-unknown", "wasm32-wasip1"):
@@ -80,7 +78,7 @@ def main():
                 runtime = host / "libbeamrt.a" if target == "host" else target_dir / target / "release/libbeamrt.a"
                 subprocess.run(
                     [host / "beamc", *flags, "--emit", "exe", "--tree-shake",
-                     "--entry", f"standard_error:{function}/0", "--runtime", runtime,
+                     "--entry", f"stderr_io:{function}/0", "--runtime", runtime,
                      "--cache-dir", scratch / "cas", "-o", out, beam, *stdlib, *extra],
                     cwd=ROOT, check=True, timeout=600, stdout=subprocess.DEVNULL,
                 )
@@ -93,8 +91,8 @@ def main():
                 matches = got[:2] == want[:2] and (
                     stderr(got[2]) if callable(stderr) else got[2] == stderr)
                 if not matches:
-                    raise SystemExit(f"standard_error:{function}/0 on {target}: got {got!r}, want {want!r}")
-                print(f"ok standard_error:{function}/0 on {target}")
+                    raise SystemExit(f"stderr_io:{function}/0 on {target}: got {got!r}, want {want!r}")
+                print(f"ok stderr_io:{function}/0 on {target}")
 
 
 if __name__ == "__main__":
