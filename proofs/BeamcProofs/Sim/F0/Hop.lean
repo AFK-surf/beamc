@@ -70,7 +70,7 @@ theorem boundary_flight (ok : HopOk W arch abi prog cert p code thunkOf unpack e
       ⟨n', iat, sok, rk⟩ |
       ⟨d, ins, sigs, kind, typed, iat, sok, rk⟩ |
       ⟨cost, ops, moves, k, iat, rok, coldOk, rk⟩ |
-      ⟨target, args, b, tat, hb, jok, nodup, typedEdge, rk⟩ |
+      ⟨target, args, b, empty, tat, hb, jok, nodup, typedEdge, rk⟩ |
       ⟨vs, v, tat, hv, rok⟩ |
       ⟨tag, reason, tat, rok⟩ |
       ⟨m, f, args, tat, rok, f0, builtin⟩
