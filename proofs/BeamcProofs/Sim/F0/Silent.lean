@@ -19,6 +19,7 @@ follows a run of silent rows absorbs them as an event-free prefix of that segmen
 prefix. No change to `TemplateSim` is needed.
 -/
 import BeamcProofs.Sim.MachRel
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 
 open Aeneas Aeneas.Std
 
@@ -27,14 +28,9 @@ namespace BeamcProofs.Sim.F0
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot operand instr instrDests slot_injective
-  instr_term_small)
+  instr_term_small instr_i64_small instrExt callEdge rawFailure primitiveBlock lowerPrimitive)
 open MachEv MachRel
 open beamc_core
-
-/-- The private helpers of `CoreToFullSsa`, by name (as in `Opt/FullPassSound/TypedRegs.lean`). -/
-local elab "coreLowering%" helper:ident : term => do
-  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
 variable {W : Type}
 
@@ -76,11 +72,12 @@ theorem machRel_advance (rel : MachRel arch abi prog cert bootSp s t)
     (typed : SsaSym.RegsTyped fc.fn fc.entry regs') :
     MachRel arch abi prog cert bootSp s (t.advance.withRegs regs') := by
   obtain ⟨fc', hfc', hmod, hop, henv, -, -⟩ := rel.here
-  obtain rfl : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
-  have hop' : fc'.opAt (t.advance.withRegs regs').frame.point.pc = some s.m.pc := by
-    show fc'.opAt (t.frame.point.pc + 1) = _
+  have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+  subst fc'
+  have hop' : fc.opAt (t.advance.withRegs regs').frame.point.pc = some s.m.pc := by
+    show fc.opAt (t.frame.point.pc + 1) = _
     rw [opAt]; exact hop
-  exact { rel with here := ⟨fc', hfc, hmod, hop', henv, vals, typed⟩ }
+  exact { rel with here := ⟨fc, hfc, hmod, hop', henv, vals, typed⟩ }
 
 /-- Reading an SSA value after writing another one's slot. -/
 theorem read_write_operand (entry : List ssa.ValId) (regs : RegFile) (id d : ssa.ValId)
@@ -103,23 +100,17 @@ private theorem lowered_nil {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
     instr f base entry (.ConstNil d) link =
       some (.prim ⟨.move, [.constant .nil], [slot entry d], none⟩) := rfl
 
-private theorem lowered_i64 {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : Opt.Extracted.CoreToFullSsa.Link} {d : ssa.ValId} {n : Std.I64}
-    (ty : f.val_types.val[d.val]? = some .I64) :
-    instr f base entry (.ConstSmall d n) link =
-      some (.prim ⟨.move, [.constant (.i64 (Int64.ofInt n.val))], [slot entry d], none⟩) := by
-  have small : (coreLowering% smallValue) f d n.val = some (.i64 (Int64.ofInt n.val)) := by
-    change (match f.val_types.val[d.val]? with
-      | some .Term => some (FullVal.int n.val)
-      | some .I64 => some (FullVal.i64 (Int64.ofInt n.val))
-      | some .Bool => if n.val = 0 then some (.bool false) else if n.val = 1 then some (.bool true)
-          else none
-      | _ => none) = _
-    rw [ty]
-  change ((coreLowering% smallValue) f d n.val).bind
-    (fun value => some ((coreLowering% operation) entry .move d [.constant value] none)) = _
-  rw [small]
-  rfl
+/-- The full-form lowering of a row whose reference lowering is a primitive without a failure
+edge is that primitive. -/
+theorem instrExt_of_prim {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : Opt.Extracted.CoreToFullSsa.Link}
+    {resume : Option Edge} {body : PrimBlock}
+    (noCall : callEdge i = none) (noFail : rawFailure i = none)
+    (h : instr f base entry i link = some (.prim body)) :
+    instrExt names f base entry i link resume = some (.prim body) := by
+  unfold instrExt
+  rw [noCall]
+  simp only [h, primitiveBlock, noFail, Option.bind_none, lowerPrimitive]
 
 theorem int64_ofInt_toInt (n : Int) : Int64.ofInt (BitVec.ofInt 64 n).toInt = Int64.ofInt n := by
   apply Int64.toBitVec_inj.mp
@@ -150,55 +141,60 @@ theorem step_discard (runtime : Runtime W) (code : Program) (t : FullMachine.Sta
 the same Mach state. -/
 theorem silent_line (runtime : Runtime W) (code : Program)
     (rel : MachRel arch abi prog cert bootSp s t) (hfc : cert.funcs s.func = some fc)
-    {n : Std.U32} {link : Opt.Extracted.CoreToFullSsa.Link} {blk : Block}
+    {n : Std.U32} {names : List String} {link : Opt.Extracted.CoreToFullSsa.Link}
+    {resume : Option Edge} {blk : Block}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? = some blk)
-    (lowered : instr fc.fn fc.base fc.entry (.Line n) link = some blk)
+    (lowered : instrExt names fc.fn fc.base fc.entry (.Line n) link resume = some blk)
     (ok : SilentRowOk fc t.frame.point.pc (.Line n)) :
     FullSsa.step runtime code t = .next [] (t.advance.withRegs t.frame.regs) ∧
       MachRel arch abi prog cert bootSp s (t.advance.withRegs t.frame.regs) := by
   have shape : blk = .prim ⟨.discard, [.constant .nil], [], none⟩ :=
-    (Option.some.inj lowered).symm
+    (Option.some.inj ((instrExt_of_prim (names := names) (resume := resume) rfl rfl rfl).symm.trans
+      lowered)).symm
   subst shape
   refine ⟨step_discard runtime code t row, machRel_advance rel hfc ok.empty ?_ ?_⟩
   · obtain ⟨fc', hfc', -, -, -, vals, -⟩ := rel.here
-    obtain rfl : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+    have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+    subst fc'
     intro id x l read hl
     exact vals id x l read (ok.keep id l (by simp [instrDests]) hl)
   · obtain ⟨fc', hfc', -, -, -, -, typed⟩ := rel.here
-    obtain rfl : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+    have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+    subst fc'
     exact typed
 
 /-- A constant row's lowering: one `move` of a value of the destination's type, which `ENC c`
 represents at that type in every heap view. -/
-theorem const_cases {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : Opt.Extracted.CoreToFullSsa.Link} {sigs : SsaSym.Sigs} {d : ssa.ValId}
-    {ins : ssa.SsaInstr} {blk : Block}
+theorem const_cases {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option Edge}
+    {sigs : SsaSym.Sigs} {d : ssa.ValId} {ins : ssa.SsaInstr} {blk : Block}
     (kind : (∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d)
-    (typedRow : SsaSym.RowTyped sigs f ins) (lowered : instr f base entry ins link = some blk) :
+    (typedRow : SsaSym.RowTyped sigs f ins)
+    (lowered : instrExt names f base entry ins link resume = some blk) :
     ∃ v, blk = .prim ⟨.move, [.constant v], [slot entry d], none⟩ ∧ SsaSym.TypedVal f d v ∧
       ∀ w, ImmFor f ins w → ∃ ty, SsaSym.TyIs f d ty ∧ ∀ h, LaneRepr h ty w v := by
   rcases kind with ⟨n, rfl⟩ | ⟨a, rfl⟩ | rfl
   · obtain ⟨ty, intLike, hty⟩ := typedRow
     rcases intLike with rfl | rfl
-    · rw [instr_term_small hty] at lowered
+    · rw [instrExt_of_prim rfl rfl (instr_term_small hty)] at lowered
       refine ⟨_, (Option.some.inj lowered).symm, ⟨.Term, hty, trivial⟩, ?_⟩
       intro w imm
       rcases imm with ⟨_, fix, rfl⟩ | ⟨ty', _⟩
       · exact ⟨.Term, hty, fun _ => fullRepr_small fix⟩
       · have e := Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from ty'))
         cases e
-    · rw [lowered_i64 hty] at lowered
+    · rw [instrExt_of_prim rfl rfl (instr_i64_small hty)] at lowered
       refine ⟨_, (Option.some.inj lowered).symm, ⟨.I64, hty, trivial⟩, ?_⟩
       intro w imm
       rcases imm with ⟨ty', _, _⟩ | ⟨_, rfl⟩
       · have e := Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from ty'))
         cases e
       · exact ⟨.I64, hty, fun _ => by simp only [LaneRepr, int64_ofInt_toInt]⟩
-  · rw [lowered_atom] at lowered
+  · rw [instrExt_of_prim rfl rfl lowered_atom] at lowered
     refine ⟨_, (Option.some.inj lowered).symm, ⟨.Term, typedRow, trivial⟩, ?_⟩
     rintro w ⟨small, rfl⟩
     exact ⟨.Term, typedRow, fun _ => fullRepr_atom small⟩
-  · rw [lowered_nil] at lowered
+  · rw [instrExt_of_prim rfl rfl lowered_nil] at lowered
     refine ⟨_, (Option.some.inj lowered).symm, ⟨.Term, typedRow, trivial⟩, ?_⟩
     rintro w rfl
     exact ⟨.Term, typedRow, fun _ => fullRepr_nil⟩
@@ -211,9 +207,10 @@ theorem silent_const (runtime : Runtime W) (code : Program)
     {sigs : SsaSym.Sigs} {d : ssa.ValId} {ins : ssa.SsaInstr}
     (kind : (∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d)
     (typedRow : SsaSym.RowTyped sigs fc.fn ins)
-    {link : Opt.Extracted.CoreToFullSsa.Link} {blk : Block}
+    {names : List String} {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option Edge}
+    {blk : Block}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? = some blk)
-    (lowered : instr fc.fn fc.base fc.entry ins link = some blk)
+    (lowered : instrExt names fc.fn fc.base fc.entry ins link resume = some blk)
     (ok : SilentRowOk fc t.frame.point.pc ins) :
     ∃ v, FullSsa.step runtime code t =
         .next [] (t.advance.withRegs (t.frame.regs.write (slot fc.entry d) v)) ∧
@@ -224,7 +221,8 @@ theorem silent_const (runtime : Runtime W) (code : Program)
   have dests : instrDests ins = [d] := by
     rcases kind with ⟨_, rfl⟩ | ⟨_, rfl⟩ | rfl <;> rfl
   obtain ⟨fc', hfc', -, -, -, vals, typed⟩ := rel.here
-  obtain rfl : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+  have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+  subst fc'
   refine ⟨v, step_move runtime code t row, machRel_advance rel hfc ok.empty ?_ ?_⟩
   · intro id x l read hl
     rw [read_write_operand] at read

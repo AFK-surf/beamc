@@ -7,10 +7,12 @@ function, stated over the certificate `Cert`, the Mach program `Prog`, the lower
 `p` and its `FullSsa` translation `code`:
 
 * **placement**: the function's SSA source is a function of `p` at its module base
-  (`CoreToFullSsa.ModuleFunctionAt`), its module agrees with `prog.modAtom`, and the `FullSsa`
-  rows from `fc.base` are its lowering with entry parameters `fc.entry` (`lowered`, a
-  `ReferenceFunctionCode`; with `CoreToFullSsa.program p external = some code` it follows from
-  `placed`, but that layout lemma is not written yet, so the field states it);
+  (`CoreToFullSsa.ModuleFunctionAt`), its module agrees with `prog.modAtom`, `fc.entry` is its
+  entry block's parameters, and the `FullSsa` row at each of its points is the full-form
+  (`programExt`, lead ruling 12-10) lowering of the instruction or terminator there
+  (`loweredInstr`, `loweredTerm`: `instrExt` / `termBlockExt`). With
+  `programExt p external = some code` these follow from `placed` by the module layout; that
+  layout lemma is not written yet, so the fields state them;
 * **boundaries**: every certified boundary is a row of the function, every return point follows a
   call row;
 * **completeness**: every value read at a row has a location there, and a location at the next
@@ -22,13 +24,15 @@ function, stated over the certificate `Cert`, the Mach program `Prog`, the lower
   are not pinned; locations across a call in a register are CSRs;
 * **frames**: the target's parity (`frame + raPush ≡ 0 mod 16`, or a frameless function); an
   AArch64 caller has a nonzero frame (so its return address is in the LR slot);
-* **entry**: the first row starts at op 0 and no edge targets the entry block.
+* **entry**: none here. Every boundary is after the function's entry template
+  (`MachRel.entered`): the entry template (`Sim/F0/Entry.lean`) runs from op 0 to the first row's
+  boundary, so a silent first row and the rows after it share that boundary.
 
-`FuncCert.WellFormed.instr_row` / `term_row` turn `lowered` into the `FullSsa` row at a certified
-point, the form the template lemmas take.
+`FuncCert.WellFormed.instr_row` / `term_row` give the `FullSsa` row at a certified point, the
+form the template lemmas take.
 -/
-import BeamcProofs.Sim.MachRel
-import BeamcProofs.Opt.FullPassSound.Gvn.ReferencePaths
+import BeamcProofs.Sim.F0.Moves
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 
 open Aeneas Aeneas.Std
 
@@ -37,8 +41,7 @@ namespace BeamcProofs.Sim.MachRel
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc ModuleFunctionAt programLink instrOperands
-  instrDests)
-open BeamcProofs.Opt.FullPassSound.Gvn (ReferenceFunctionCode)
+  instrDests instrExt termBlockExt)
 open MachEv
 
 /-- The SSA values a terminator reads. -/
@@ -85,15 +88,12 @@ def RowAt (fc : FuncCert) (pc : Nat) : Prop :=
 
 end FuncCert
 
-/-- The bytes of a frame's CSR save area and, on AArch64, its LR slot (`mach.rs` frame layout). -/
-def saveBytes (arch : Arch) (prog : Prog) (g : Nat) : Nat :=
-  8 * ((prog.saved arch g).length + (if arch.lr.isSome then 1 else 0))
-
 /-- A value location the certificate may use in function `g`: a spill slot 8-aligned below the
 save area, a register that is not pinned (SP, `ctx`, heap top, return-address register), or an
 immediate. -/
 def LocOk (arch : Arch) (prog : Prog) (g : Nat) : VLoc → Prop
-  | .at (.slot off) => off % 8 = 0 ∧ off + 8 + saveBytes arch prog g ≤ prog.frameSize g
+  | .at (.slot off) => off % 8 = 0 ∧ off + 8 + F0.saveBytes arch prog g ≤ prog.frameSize g ∧
+    prog.frameSize g < 2 ^ 31
   | .at (.reg r) => r ≠ arch.spReg ∧ r ≠ arch.ctxReg ∧ r ≠ arch.heapReg ∧ arch.raReg ≠ some r
   | .imm _ => True
 
@@ -104,8 +104,14 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (
   member : fc.fn ∈ p.functions.val
   placed : ModuleFunctionAt p fc.fn fc.base
   modAtom : fc.modAtom = fc.fn.mod_atom.val ∧ prog.modAtom g = fc.modAtom
-  lowered : ∃ rc : ReferenceFunctionCode code fc.fn fc.base,
-    rc.entry.params.val = fc.entry ∧ rc.link = programLink p
+  entryParams : ∃ blk, fc.fn.blocks.val.head? = some blk ∧ blk.params.val = fc.entry
+  /-- The `FullSsa` rows are the full-form lowering (`programExt`). -/
+  loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
+    (code.blocks fc.modAtom)[pc]? = some blk ∧
+      instrExt p.atom_table.val fc.fn fc.base fc.entry ins (programLink p) resume = some blk
+  loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ blk,
+    (code.blocks fc.modAtom)[pc]? = some blk ∧
+      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk
   /-- Boundaries are rows; return points follow call rows. -/
   boundaries : ∀ pc k, fc.opAt pc = some k → fc.RowAt pc
   returnPoints : ∀ pc k, fc.retOpAt pc = some k →
@@ -133,10 +139,6 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (
   /-- Frames: the target's parity, and AArch64 callers keep their return address in the frame. -/
   parity : prog.frameSize g = 0 ∨ (prog.frameSize g + arch.raPush) % 16 = 0
   callerFrame : arch.lr.isSome = true → (∃ pc k, fc.retOpAt pc = some k) → prog.frameSize g ≠ 0
-  /-- The entry row starts at op 0 and has no predecessor. -/
-  entryOp : fc.opAt fc.base = some 0
-  entryNoPred : ∀ pc term, fc.TermAt pc term → ∀ target args, (target, args) ∈ termEdges term →
-    target.val ≠ 0
 
 /-- **`Cert.WellFormed`**: every certified function is a function of `prog` and its certificate
 is well-formed. -/
@@ -152,27 +154,16 @@ variable {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g : 
 /-- The `FullSsa` row of a certified instruction is its lowering. -/
 theorem instr_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {ins : ssa.SsaInstr}
     (at_ : fc.InstrAt pc ins) :
-    ∃ blk, (code.blocks fc.modAtom)[pc]? = some blk ∧
-      Opt.Extracted.CoreToFullSsa.instr fc.fn fc.base fc.entry ins (programLink p) = some blk := by
-  obtain ⟨rc, hentry, hlink⟩ := wf.lowered
-  obtain ⟨row, b, col, hb, hi, rfl⟩ := at_
-  obtain ⟨actual, hread, htr⟩ := rc.instruction_at hb hi
-  refine ⟨actual, ?_, ?_⟩
-  · rw [wf.modAtom.1]; exact hread
-  · rw [← hentry, ← hlink]; exact htr
+    ∃ blk resume, (code.blocks fc.modAtom)[pc]? = some blk ∧
+      instrExt p.atom_table.val fc.fn fc.base fc.entry ins (programLink p) resume = some blk :=
+  wf.loweredInstr pc ins at_
 
 /-- The `FullSsa` row of a certified terminator is its lowering. -/
 theorem term_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {term : ssa.SsaTerm}
     (at_ : fc.TermAt pc term) :
-    ∃ actual resolve, (code.blocks fc.modAtom)[pc]? = some (.control actual) ∧
-      Opt.Extracted.CoreToFullSsa.term fc.fn fc.base fc.entry resolve term (programLink p) =
-        some actual := by
-  obtain ⟨rc, hentry, hlink⟩ := wf.lowered
-  obtain ⟨row, b, hb, rfl, rfl⟩ := at_
-  obtain ⟨actual, hread, htr⟩ := rc.terminator_at hb
-  refine ⟨actual, rc.resolve, ?_, ?_⟩
-  · rw [wf.modAtom.1]; exact hread
-  · rw [← hentry, ← hlink]; exact htr
+    ∃ blk, (code.blocks fc.modAtom)[pc]? = some blk ∧
+      termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk :=
+  wf.loweredTerm pc term at_
 
 end FuncCert.WellFormed
 

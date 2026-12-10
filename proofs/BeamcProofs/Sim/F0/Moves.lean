@@ -2,25 +2,25 @@
 # F0 templates: `Moves` runs and finite `MachEv` runs
 
 The linear checker (`mach_verify::linear`, `table.rs` `Pat::Moves`) executes each run of plain
-data moves exactly on an abstract state. This file gives the concrete side of the register part
-of that execution:
+data moves exactly on an abstract state. This file gives the concrete side of that execution:
 
 * `Run`: a finite `MachEv` run with its concatenated trace;
-* `Src` / `srcWord`: where a word came from at the start of a run (a register, an SP-relative
-  stack word, an immediate);
+* `Src` / `srcWord`: where a word came from at the start of a run (a register, a frame slot at
+  an SP offset, a `ctx` x register at a `ctx` offset, an immediate; `none` when a store may have
+  partly overwritten it);
 * `movesSrc`: the backward reading of a run (`back` per op): the word in location `L` at the end
-  is the word in `movesSrc ops L` at the start (`moves_run`);
-* `MoveOk`: the moves this lemma covers: `MovRR` / `MovRI` between GPRs and `Load` from an
-  SP-relative slot, into a register that is not pinned (SP, `ctx`, heap top, return-address
-  register).
+  is the word in `movesSrc arch ops L` at the start (`moves_run`);
+* `MoveOk`: the moves of `table.rs`: `MovRR` / `MovRI` between GPRs, `Load` / `Store` on a frame
+  slot (below the CSR / LR save area) or on a `ctx` x register, never writing a pinned register
+  (SP, `ctx`, heap top, return-address register).
 
-**Not covered here: `Store` (and `X(i)` moves).** A store into a frame slot changes machine
-memory, and `MachRel` has no clause that the process stack is disjoint from the young generation
-(which `heapView` reads from machine memory) or from `ctx`, so no lemma can show that a store
-keeps the representations of live values. Stores are covered once `MachRel` (or `MachEv.Init` and
-an invariant) carries that disjointness.
+A store keeps `heapView` because the frame and the `ctx` words lie outside the young generation
+(`MachEv.Separated`); the step from that to `heapView` is B3's `heapView_write_outside`, taken
+here as the named premise `HeapViewWriteOutside` until it lands. Words outside the frame's slot
+area and the `ctx` x registers are kept (`Untouched`).
 -/
 import BeamcProofs.Sim.MachRel
+import BeamcProofs.Sim.MachToIsa.SpillReadWrite
 
 open Aeneas Aeneas.Std
 
@@ -54,6 +54,166 @@ theorem single {s tr s'} (e : MachEvStep arch abi prog tbl runtime s tr s') :
 
 end Run
 
+/-! ## Words that do not overlap -/
+
+/-- The 8-byte words at `a` and `b` do not overlap (`a - b` is in `[8, 2^64 - 8]`). -/
+def Apart8 (a b : BitVec 64) : Prop := 8 ≤ (a - b).toNat ∧ (a - b).toNat ≤ 2 ^ 64 - 8
+
+theorem mem_write_byte_outside (m : Memory) (b w a : BitVec 64)
+    (h : ∀ i < 8, a ≠ b + BitVec.ofNat 64 i) : (m.write64 b w) a = m a := by
+  unfold Memory.write64
+  have outside : ∀ i ∈ List.range 8, a ≠ b + BitVec.ofNat 64 i :=
+    fun i hi => h i (List.mem_range.mp hi)
+  clear h
+  generalize List.range 8 = l at *
+  induction l generalizing m with
+  | nil => rfl
+  | cons i rest ih =>
+    simp only [List.foldl_cons]
+    rw [ih _ (fun j hj => outside j (List.mem_cons_of_mem _ hj))]
+    exact Function.update_of_ne (outside i (List.mem_cons_self ..)) _ m
+
+theorem apart_byte (a b : BitVec 64) (h : Apart8 a b) (i j : Nat) (hi : i < 8) (hj : j < 8) :
+    a + BitVec.ofNat 64 i ≠ b + BitVec.ofNat 64 j := by
+  intro he
+  have ha : a = b + BitVec.ofNat 64 j - BitVec.ofNat 64 i := eq_sub_of_add_eq he
+  have : a - b = BitVec.ofNat 64 j - BitVec.ofNat 64 i := by rw [ha]; abel
+  unfold Apart8 at h
+  rw [this, BitVec.toNat_sub] at h
+  simp only [BitVec.toNat_ofNat] at h
+  rw [Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show j < 2 ^ 64 by omega)] at h
+  have : (2 ^ 64 - i + j) % 2 ^ 64 = if i ≤ j then j - i else 2 ^ 64 - i + j := by
+    split
+    · rw [show 2 ^ 64 - i + j = (j - i) + 2 ^ 64 by omega, Nat.add_mod_right,
+        Nat.mod_eq_of_lt (by omega)]
+    · exact Nat.mod_eq_of_lt (by omega)
+  rw [this] at h
+  split at h <;> omega
+
+theorem read64_write64_apart (m : Memory) (a b w : BitVec 64) (h : Apart8 a b) :
+    (m.write64 b w).read64 a = m.read64 a := by
+  have keep (i : Nat) (hi : i < 8) :
+      (m.write64 b w) (a + BitVec.ofNat 64 i) = m (a + BitVec.ofNat 64 i) :=
+    mem_write_byte_outside m b w _ (fun j hj => apart_byte a b h i j hi hj)
+  have k0 : (m.write64 b w) a = m a := by simpa using keep 0 (by decide)
+  change (m.write64 b w) (a + BitVec.ofNat 64 7) ++ (m.write64 b w) (a + BitVec.ofNat 64 6) ++
+    (m.write64 b w) (a + BitVec.ofNat 64 5) ++ (m.write64 b w) (a + BitVec.ofNat 64 4) ++
+    (m.write64 b w) (a + BitVec.ofNat 64 3) ++ (m.write64 b w) (a + BitVec.ofNat 64 2) ++
+    (m.write64 b w) (a + BitVec.ofNat 64 1) ++ (m.write64 b w) a =
+    m (a + BitVec.ofNat 64 7) ++ m (a + BitVec.ofNat 64 6) ++ m (a + BitVec.ofNat 64 5) ++
+    m (a + BitVec.ofNat 64 4) ++ m (a + BitVec.ofNat 64 3) ++ m (a + BitVec.ofNat 64 2) ++
+    m (a + BitVec.ofNat 64 1) ++ m a
+  rw [k0, keep 1 (by decide), keep 2 (by decide), keep 3 (by decide), keep 4 (by decide),
+    keep 5 (by decide), keep 6 (by decide), keep 7 (by decide)]
+
+/-- Two words that do not overlap as numbers (and do not wrap) do not overlap. -/
+theorem apart_of_sep {a b : BitVec 64} (h : a.toNat + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ a.toNat)
+    (ha : a.toNat + 8 ≤ 2 ^ 64) (hb : b.toNat + 8 ≤ 2 ^ 64) : Apart8 a b := by
+  unfold Apart8
+  rw [BitVec.toNat_sub]
+  rcases h with h | h
+  · rw [Nat.mod_eq_of_lt (by omega)]; omega
+  · rw [show 2 ^ 64 - b.toNat + a.toNat = (a.toNat - b.toNat) + 2 ^ 64 by omega,
+      Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    omega
+
+/-- Two words at small offsets 8 apart from a common base do not overlap, wrapped or not. -/
+theorem apart_offsets (base o o' : BitVec 64) (ho : o.toNat + 8 ≤ 2 ^ 62)
+    (ho' : o'.toNat + 8 ≤ 2 ^ 62) (h : o.toNat + 8 ≤ o'.toNat ∨ o'.toNat + 8 ≤ o.toNat) :
+    Apart8 (base + o) (base + o') := by
+  have e : base + o - (base + o') = o - o' := by abel
+  have := apart_of_sep (a := o) (b := o') h (by omega) (by omega)
+  unfold Apart8 at this ⊢
+  rw [e]
+  exact this
+
+/-- A word at a small offset from a base that does not wrap. -/
+theorem toNat_add_small (base o : BitVec 64) (h : base.toNat + o.toNat < 2 ^ 64) :
+    (base + o).toNat = base.toNat + o.toNat := by
+  rw [BitVec.toNat_add, Nat.mod_eq_of_lt h]
+
+/-! ## The heap view under stores (B3, named premise) -/
+
+/-- **Named premise (B3, `MachEv.heapView_write_outside`, branch `feat/b3-value-abi`):** a store
+outside the young generation keeps the heap view. -/
+def HeapViewWriteOutside : Prop :=
+  ∀ {W : Type} (arch : Arch) (prog : Prog) (s s' : MachEv.State W) (a w : BitVec 64),
+    s'.m.mem = s.m.mem.write64 a w → s'.proc = s.proc →
+    s'.m.regs arch.heapReg = s.m.regs arch.heapReg → a.toNat + 8 ≤ 2 ^ 64 →
+    (a.toNat + 8 ≤ s.proc.youngLo.toNat ∨ (s.m.regs arch.heapReg).toNat + 7 ≤ a.toNat) →
+    heapView arch prog s' = heapView arch prog s
+
+theorem heapView_eq {arch : Arch} {prog : Prog} {s s' : MachEv.State W}
+    (proc : s'.proc = s.proc) (heap : s'.m.regs arch.heapReg = s.m.regs arch.heapReg)
+    (mem : s'.m.mem = s.m.mem) : heapView arch prog s' = heapView arch prog s := by
+  simp only [heapView, proc, heap, mem]
+
+/-! ## Facts about the ABI constants and the targets -/
+
+/-- The `ctx` fields are distinct 8-byte words at small offsets (`beamc_core::abi`, locked by
+`offset_of!` assertions). -/
+structure AbiOk (abi : Abi) : Prop where
+  apart : ∀ f g, f ≠ g → abi.ctxOff f + 8 ≤ abi.ctxOff g ∨ abi.ctxOff g + 8 ≤ abi.ctxOff f
+  small : ∀ f, abi.ctxOff f + 8 ≤ 2 ^ 31
+  /-- Class word `0` means "no exception" (`EXC_NONE`). -/
+  noClassZero : abi.excClassOf 0 = none
+
+/-- The register facts the template lemmas use. -/
+structure ArchOk (arch : Arch) : Prop where
+  heap_sp : arch.heapReg ≠ arch.spReg
+  heap_csr : arch.heapReg ∉ arch.csrs
+  ret_sp : arch.retReg ≠ arch.spReg
+  ret_csr : arch.retReg ∉ arch.csrs
+  sp_csr : arch.spReg ∉ arch.csrs
+  sp_ctx : arch.spReg ≠ arch.ctxReg
+  ctx_csr : arch.ctxReg ∉ arch.csrs
+  csr_nodup : arch.csrs.Nodup
+  args_sp : arch.spReg ∉ arch.cArgs
+  /-- `GrowStack` keeps the argument registers and the return-address register (R-GROW). -/
+  args_grow : ∀ r ∈ arch.cArgs, r ∈ arch.growKeeps
+  ra_grow : ∀ r, arch.raReg = some r → r ∈ arch.growKeeps
+  /-- `GrowStack` runs at the entry SP. -/
+  grow_align : arch.raPush % arch.callAlign .grow = 0 ∧ 16 % arch.callAlign .grow = 0
+  /-- x86-64: the return address on the stack; AArch64: in the link register, saved in the top
+  word of its frame. -/
+  ra : (arch.raReg = none ∧ arch.lr = none ∧ arch.raPush = 8) ∨
+    ∃ r slot, arch.raReg = some r ∧ arch.lr = some (r, slot) ∧ r ∉ arch.csrs ∧
+      r ≠ arch.spReg ∧ r ≠ arch.heapReg ∧ r ≠ arch.retReg ∧ r ≠ arch.ctxReg ∧
+      (∀ fr, slot fr = fr - 8) ∧ arch.raPush = 0
+
+theorem archOk_x86 : ArchOk Arch.x86 where
+  heap_sp := by decide
+  heap_csr := by decide
+  ret_sp := by decide
+  ret_csr := by decide
+  sp_csr := by decide
+  sp_ctx := by decide
+  ctx_csr := by decide
+  csr_nodup := by decide
+  args_sp := by decide
+  args_grow := by decide
+  ra_grow := by intro r h; cases h
+  grow_align := by decide
+  ra := .inl ⟨rfl, rfl, rfl⟩
+
+theorem archOk_a64 : ArchOk Arch.a64 where
+  heap_sp := by decide
+  heap_csr := by decide
+  ret_sp := by decide
+  ret_csr := by decide
+  sp_csr := by decide
+  sp_ctx := by decide
+  ctx_csr := by decide
+  csr_nodup := by decide
+  args_sp := by decide
+  args_grow := by decide
+  ra_grow := by intro r h; cases h; decide
+  grow_align := by decide
+  ra := .inr ⟨30, fun frame => frame - 8, rfl, rfl, by decide, by decide, by decide, by decide,
+    by decide, fun _ => rfl, rfl⟩
+
+/-! ## Sources -/
+
 /-- The registers a `Moves` run never writes: SP, `ctx`, the heap top and the return-address
 register. -/
 def pinned (arch : Arch) : List Nat :=
@@ -63,30 +223,75 @@ def pinned (arch : Arch) : List Nat :=
 inductive Src where
   | reg (r : Nat)
   | slot (off : BitVec 64)
+  | ctxw (off : BitVec 64)
   | imm (w : BitVec 64)
+  /-- Unknown: a store partly overwrote it. -/
+  | none
   deriving DecidableEq
 
-/-- The word of a source in a machine state: `slot` is relative to the current SP. -/
+/-- The word of a source in a machine state: `slot` is relative to SP, `ctxw` to `ctx`. -/
 def srcWord (arch : Arch) (m : MState) : Src → BitVec 64
   | .reg r => m.regs r
   | .slot off => m.mem.read64 (m.regs arch.spReg + off)
+  | .ctxw off => m.mem.read64 (m.regs arch.ctxReg + off)
   | .imm w => w
+  | .none => 0
+
+/-- Two offsets whose words do not overlap. -/
+def apart (o o' : BitVec 64) : Bool := decide (o.toNat + 8 ≤ o'.toNat ∨ o'.toNat + 8 ≤ o.toNat)
 
 /-- One move read backwards: the source, before the op, of location `L` after it. -/
-def back : mach.MachOp → Src → Src
+def back (arch : Arch) : mach.MachOp → Src → Src
   | .MovRR d s, .reg r => if d.val = r then .reg s.val else .reg r
   | .MovRI d imm, .reg r => if d.val = r then .imm imm.bv else .reg r
-  | .Load d _ off, .reg r => if d.val = r then .slot (off.bv.signExtend 64) else .reg r
+  | .Load d b off, .reg r =>
+    if d.val = r then
+      (if b.val = arch.spReg then .slot (off.bv.signExtend 64) else .ctxw (off.bv.signExtend 64))
+    else .reg r
+  | .Store r b off, .slot o =>
+    if b.val = arch.spReg then
+      (if o = off.bv.signExtend 64 then .reg r.val
+       else if apart o (off.bv.signExtend 64) then .slot o else .none)
+    else .slot o
+  | .Store r b off, .ctxw o =>
+    if b.val = arch.spReg then .ctxw o
+    else
+      (if o = off.bv.signExtend 64 then .reg r.val
+       else if apart o (off.bv.signExtend 64) then .ctxw o else .none)
   | _, l => l
 
 /-- A run read backwards. -/
-def movesSrc (ops : List mach.MachOp) (l : Src) : Src := ops.foldr back l
+def movesSrc (arch : Arch) (ops : List mach.MachOp) (l : Src) : Src := ops.foldr (back arch) l
 
-/-- The moves `moves_run` covers (see the module doc for `Store`). -/
-def MoveOk (arch : Arch) : mach.MachOp → Prop
+/-- The bytes of a frame's CSR save area and, on AArch64, its LR slot (`mach.rs` frame layout). -/
+def saveBytes (arch : Arch) (prog : Prog) (g : Nat) : Nat :=
+  8 * ((prog.saved arch g).length + (if arch.lr.isSome then 1 else 0))
+
+/-- A frame slot of function `g`: below the save area of a frame that fits in 31 bits. -/
+def SlotIn (arch : Arch) (prog : Prog) (g : Nat) (o : BitVec 64) : Prop :=
+  o.toNat + 8 + saveBytes arch prog g ≤ prog.frameSize g ∧ prog.frameSize g < 2 ^ 31
+
+/-- The `ctx` offset of an x register. -/
+def XOff (abi : Abi) (o : BitVec 64) : Prop :=
+  ∃ i, i < abi.xRegs ∧ o.toNat = abi.ctxOff (.xReg i)
+
+/-- A source a certified location or a covered move can name. -/
+def SrcOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) : Src → Prop
+  | .slot o => SlotIn arch prog g o
+  | .ctxw o => XOff abi o
+  | _ => True
+
+/-- A covered memory operand: a frame slot off SP, or a `ctx` x register. -/
+def AddrOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (b : Std.U8) (off : Std.I32) : Prop :=
+  (b.val = arch.spReg ∧ SlotIn arch prog g (off.bv.signExtend 64)) ∨
+  (b.val = arch.ctxReg ∧ XOff abi (off.bv.signExtend 64))
+
+/-- The moves `moves_run` covers. -/
+def MoveOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) : mach.MachOp → Prop
   | .MovRR d s => IsGpr d ∧ IsGpr s ∧ d.val ∉ pinned arch
   | .MovRI d _ => IsGpr d ∧ d.val ∉ pinned arch
-  | .Load d b _ => IsGpr d ∧ IsGpr b ∧ b.val = arch.spReg ∧ d.val ∉ pinned arch
+  | .Load d b off => IsGpr d ∧ IsGpr b ∧ d.val ∉ pinned arch ∧ AddrOk arch abi prog g b off
+  | .Store r b off => IsGpr r ∧ IsGpr b ∧ AddrOk arch abi prog g b off
   | _ => False
 
 /-- The machine effect of a covered move. -/
@@ -94,128 +299,452 @@ def moveEff : mach.MachOp → MState → MState
   | .MovRR d s, m => (m.set d.val (m.regs s.val)).adv
   | .MovRI d imm, m => (m.set d.val imm.bv).adv
   | .Load d b off, m => (m.load64 d.val b.val off).adv
+  | .Store r b off, m => (m.store64 r.val b.val off).adv
   | _, m => m
 
-theorem moveEff_step {arch : Arch} {ops : List mach.MachOp} {m : MState} {op : mach.MachOp}
-    (ok : MoveOk arch op) (at_ : ops[m.pc]? = some op) : MachStep ops m (moveEff op m) := by
+theorem moveEff_step {arch : Arch} {abi : Abi} {prog : Prog} {g : Nat} {ops : List mach.MachOp}
+    {m : MState} {op : mach.MachOp} (ok : MoveOk arch abi prog g op) (at_ : ops[m.pc]? = some op) :
+    MachStep ops m (moveEff op m) := by
   cases op <;> simp only [MoveOk] at ok
   case MovRR d s => exact .movRR at_ ok.1 ok.2.1
   case MovRI d imm => exact .movRI at_ ok.1
   case Load d b off => exact .load at_ ok.1 ok.2.1
+  case Store r b off => exact .store at_ ok.1 ok.2.1
 
-/-- What a covered move keeps and how it moves words. -/
-theorem moveEff_spec {arch : Arch} {m : MState} {op : mach.MachOp} (ok : MoveOk arch op) :
-    (moveEff op m).pc = m.pc + 1 ∧ (moveEff op m).mem = m.mem ∧ (moveEff op m).env = m.env ∧
-    (∀ r ∈ pinned arch, (moveEff op m).regs r = m.regs r) ∧
-    ∀ l, srcWord arch (moveEff op m) l = srcWord arch m (back op l) := by
-  have sp : arch.spReg ∈ pinned arch := by simp [pinned]
+/-! ## The run -/
+
+/-- The `ctx` word of field `f` (as `ctxWord` reads it). -/
+def ctxA (abi : Abi) (s : MachEv.State W) (f : CtxField) : BitVec 64 :=
+  s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)
+
+/-- What a run of moves relies on, and keeps: `ctx` in its register, the frame inside the
+mapped stack, and the separation of the young generation (bounded by `lim`, the `heap_limit` at
+the start) from the stack and the `ctx` words. Every clause reads only what moves keep. -/
+structure MoveEnv (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) (lim : Nat) :
+    Prop where
+  ctx : s.m.regs arch.ctxReg = s.proc.ctxAddr
+  lo : s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat
+  room : (s.m.regs arch.spReg).toNat + prog.frameSize s.func ≤ s.stackTop.toNat
+  heap : (s.m.regs arch.heapReg).toNat ≤ lim
+  stackYoung : s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨ lim + 8 ≤ s.stackLo.toNat
+  ctxw : ∀ f, (ctxA abi s f).toNat + 8 ≤ 2 ^ 64 ∧
+    ((ctxA abi s f).toNat + 8 ≤ s.proc.youngLo.toNat ∨ lim + 8 ≤ (ctxA abi s f).toNat) ∧
+    ((ctxA abi s f).toNat + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ (ctxA abi s f).toNat)
+
+/-- A word no covered store touches: outside the frame's slot area and apart from every `ctx`
+x register. -/
+def Untouched (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) (a : BitVec 64) :
+    Prop :=
+  a.toNat + 8 ≤ 2 ^ 64 ∧
+  (a.toNat + 8 ≤ (s.m.regs arch.spReg).toNat ∨
+    (s.m.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤ a.toNat) ∧
+  ∀ i, i < abi.xRegs → a.toNat + 8 ≤ (ctxA abi s (.xReg i)).toNat ∨
+    (ctxA abi s (.xReg i)).toNat + 8 ≤ a.toNat
+
+theorem MoveEnv.with {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W} {lim : Nat}
+    (env : MoveEnv arch abi prog s lim) {m : MState}
+    (sp : m.regs arch.spReg = s.m.regs arch.spReg) (ctx : m.regs arch.ctxReg = s.m.regs arch.ctxReg)
+    (heap : m.regs arch.heapReg = s.m.regs arch.heapReg) :
+    MoveEnv arch abi prog { s with m := m } lim where
+  ctx := by show m.regs _ = _; rw [ctx]; exact env.ctx
+  lo := by show _ ≤ (m.regs _).toNat; rw [sp]; exact env.lo
+  room := by show (m.regs _).toNat + _ ≤ _; rw [sp]; exact env.room
+  heap := by show (m.regs _).toNat ≤ _; rw [heap]; exact env.heap
+  stackYoung := env.stackYoung
+  ctxw := env.ctxw
+
+/-- An x-register offset as the `ctx` word it names. -/
+theorem xoff_word {abi : Abi} (abiOk : AbiOk abi) {o : BitVec 64} {i : Nat}
+    (h : o.toNat = abi.ctxOff (.xReg i)) : o = BitVec.ofNat 64 (abi.ctxOff (.xReg i)) := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_ofNat, ← h, Nat.mod_eq_of_lt o.isLt]
+
+/-- A frame slot's word, as a number. -/
+theorem slot_toNat {arch : Arch} {prog : Prog} {g : Nat} {sp o : BitVec 64}
+    (slot : SlotIn arch prog g o) (room : sp.toNat + prog.frameSize g < 2 ^ 64) :
+    (sp + o).toNat = sp.toNat + o.toNat :=
+  toNat_add_small sp o (by unfold SlotIn at slot; omega)
+
+/-- One covered move. -/
+theorem moveEff_spec {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W} {lim : Nat}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (env : MoveEnv arch abi prog s lim) {op : mach.MachOp} (ok : MoveOk arch abi prog s.func op) :
+    let m' := moveEff op s.m
+    m'.pc = s.m.pc + 1 ∧ m'.env = s.m.env ∧
+    (∀ r ∈ pinned arch, m'.regs r = s.m.regs r) ∧
+    heapView arch prog { s with m := m' } = heapView arch prog s ∧
+    (∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) ∧
+    ∀ l, SrcOk arch abi prog s.func l → back arch op l ≠ .none →
+      srcWord arch m' l = srcWord arch s.m (back arch op l) := by
+  intro m'
+  have spP : arch.spReg ∈ pinned arch := by simp [pinned]
+  have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
+  have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
+  have stackLt : s.stackTop.toNat < 2 ^ 64 := s.stackTop.isLt
+  -- Register moves.
+  have regMove : ∀ (d : Std.U8) (v : BitVec 64), d.val ∉ pinned arch →
+      m' = (s.m.set d.val v).adv →
+      (∀ r ∈ pinned arch, m'.regs r = s.m.regs r) ∧ m'.mem = s.m.mem ∧
+      ∀ l, (∀ r, l ≠ .reg r) → srcWord arch m' l = srcWord arch s.m l := by
+    intro d v notPinned hm
+    have keep : ∀ r ∈ pinned arch, m'.regs r = s.m.regs r := by
+      intro r hr
+      have : r ≠ d.val := fun h => notPinned (h ▸ hr)
+      rw [hm]; simp [MState.set, MState.adv, Function.update_of_ne this]
+    refine ⟨keep, by rw [hm]; rfl, ?_⟩
+    intro l notReg
+    cases l with
+    | reg r => exact absurd rfl (notReg r)
+    | slot o => simp only [srcWord, keep _ spP]; rw [hm]; rfl
+    | ctxw o => simp only [srcWord, keep _ ctxP]; rw [hm]; rfl
+    | imm w => rfl
+    | none => rfl
+  have regWord : ∀ (d : Std.U8) (v : BitVec 64) (r : Nat), m' = (s.m.set d.val v).adv →
+      m'.regs r = if d.val = r then v else s.m.regs r := by
+    intro d v r hm
+    rw [hm]
+    by_cases h : d.val = r
+    · subst h; simp [MState.set, MState.adv]
+    · simp [MState.set, MState.adv, h, Function.update_of_ne (Ne.symm h)]
   cases op <;> simp only [MoveOk] at ok
-  case MovRR d s =>
-    obtain ⟨_, _, notPinned⟩ := ok
-    have keep : ∀ r ∈ pinned arch, (moveEff (.MovRR d s) m).regs r = m.regs r := by
-      intro r hr
-      have : r ≠ d.val := fun h => notPinned (h ▸ hr)
-      simp [moveEff, MState.set, MState.adv, Function.update_of_ne this]
-    refine ⟨rfl, rfl, rfl, keep, ?_⟩
-    intro l
+  case MovRR d s' =>
+    obtain ⟨keep, mem, other⟩ := regMove d (s.m.regs s'.val) ok.2.2 rfl
+    refine ⟨rfl, rfl, keep, heapView_eq rfl (keep _ heapP) mem, fun a _ => by rw [mem], ?_⟩
+    intro l lok _
     cases l with
     | reg r =>
-      by_cases h : d.val = r
-      · subst h; simp [back, srcWord, moveEff, MState.set, MState.adv]
-      · simp [back, srcWord, moveEff, MState.set, MState.adv, h, Function.update_of_ne (Ne.symm h)]
-    | slot off =>
-      show (moveEff _ m).mem.read64 ((moveEff _ m).regs arch.spReg + off) =
-        m.mem.read64 (m.regs arch.spReg + off)
-      rw [keep _ sp]; rfl
+      rw [srcWord, regWord d _ r rfl]
+      by_cases h : d.val = r <;> simp [back, h, srcWord]
+    | slot o => exact other _ (by simp)
+    | ctxw o => exact other _ (by simp)
     | imm w => rfl
+    | none => rfl
   case MovRI d imm =>
-    obtain ⟨_, notPinned⟩ := ok
-    have keep : ∀ r ∈ pinned arch, (moveEff (.MovRI d imm) m).regs r = m.regs r := by
-      intro r hr
-      have : r ≠ d.val := fun h => notPinned (h ▸ hr)
-      simp [moveEff, MState.set, MState.adv, Function.update_of_ne this]
-    refine ⟨rfl, rfl, rfl, keep, ?_⟩
-    intro l
+    obtain ⟨keep, mem, other⟩ := regMove d imm.bv ok.2 rfl
+    refine ⟨rfl, rfl, keep, heapView_eq rfl (keep _ heapP) mem, fun a _ => by rw [mem], ?_⟩
+    intro l lok _
     cases l with
     | reg r =>
-      by_cases h : d.val = r
-      · subst h; simp [back, srcWord, moveEff, MState.set, MState.adv]
-      · simp [back, srcWord, moveEff, MState.set, MState.adv, h, Function.update_of_ne (Ne.symm h)]
-    | slot off =>
-      show (moveEff _ m).mem.read64 ((moveEff _ m).regs arch.spReg + off) =
-        m.mem.read64 (m.regs arch.spReg + off)
-      rw [keep _ sp]; rfl
+      rw [srcWord, regWord d _ r rfl]
+      by_cases h : d.val = r <;> simp [back, h, srcWord]
+    | slot o => exact other _ (by simp)
+    | ctxw o => exact other _ (by simp)
     | imm w => rfl
+    | none => rfl
   case Load d b off =>
-    obtain ⟨_, _, base, notPinned⟩ := ok
-    have keep : ∀ r ∈ pinned arch, (moveEff (.Load d b off) m).regs r = m.regs r := by
-      intro r hr
-      have : r ≠ d.val := fun h => notPinned (h ▸ hr)
-      simp [moveEff, MState.load64, MState.set, MState.adv, Function.update_of_ne this]
-    refine ⟨rfl, rfl, rfl, keep, ?_⟩
-    intro l
+    obtain ⟨_, _, notPinned, addr⟩ := ok
+    obtain ⟨keep, mem, other⟩ :=
+      regMove d (s.m.mem.read64 (s.m.addr b.val off)) notPinned rfl
+    refine ⟨rfl, rfl, keep, heapView_eq rfl (keep _ heapP) mem, fun a _ => by rw [mem], ?_⟩
+    intro l lok _
     cases l with
     | reg r =>
+      rw [srcWord, regWord d _ r rfl]
       by_cases h : d.val = r
-      · subst h
-        simp [back, srcWord, moveEff, MState.load64, MState.set, MState.adv, MState.addr, base]
-      · simp [back, srcWord, moveEff, MState.load64, MState.set, MState.adv, h,
-          Function.update_of_ne (Ne.symm h)]
-    | slot off' =>
-      show (moveEff _ m).mem.read64 ((moveEff _ m).regs arch.spReg + off') =
-        m.mem.read64 (m.regs arch.spReg + off')
-      rw [keep _ sp]; rfl
+      · rcases addr with ⟨hb, slot⟩ | ⟨hb, x⟩
+        · simp [back, h, hb, srcWord, MState.addr]
+        · have : b.val ≠ arch.spReg := by rw [hb]; exact Ne.symm archOk.sp_ctx
+          simp [back, h, hb, this, srcWord, MState.addr, Ne.symm archOk.sp_ctx]
+      · simp [back, h, srcWord]
+    | slot o => exact other _ (by simp)
+    | ctxw o => exact other _ (by simp)
     | imm w => rfl
+    | none => rfl
+  case Store r b off =>
+    obtain ⟨_, _, addr⟩ := ok
+    have regsEq : m'.regs = s.m.regs := rfl
+    have memEq : m'.mem = s.m.mem.write64 (s.m.addr b.val off) (s.m.regs r.val) := rfl
+    have spLt : (s.m.regs arch.spReg).toNat + prog.frameSize s.func < 2 ^ 64 := by
+      have := env.room; omega
+    -- Where the store writes, as a number.
+    have target : (s.m.addr b.val off).toNat + 8 ≤ 2 ^ 64 ∧
+        ((s.m.addr b.val off).toNat + 8 ≤ s.proc.youngLo.toNat ∨
+          (s.m.regs arch.heapReg).toNat + 7 ≤ (s.m.addr b.val off).toNat) := by
+      rcases addr with ⟨hb, slot⟩ | ⟨hb, i, hi, ho⟩
+      · have e : s.m.addr b.val off = s.m.regs arch.spReg + off.bv.signExtend 64 := by
+          simp [MState.addr, hb]
+        rw [e, slot_toNat slot spLt]
+        have := env.room; have := env.lo; have := env.heap; unfold SlotIn at slot
+        rcases env.stackYoung with h | h
+        · exact ⟨by omega, .inl (by omega)⟩
+        · exact ⟨by omega, .inr (by omega)⟩
+      · have e : s.m.addr b.val off = ctxA abi s (.xReg i) := by
+          simp only [MState.addr, hb, env.ctx, ctxA]; rw [xoff_word abiOk ho]
+        rw [e]
+        obtain ⟨fits, young, -⟩ := env.ctxw (.xReg i)
+        have := env.heap
+        rcases young with h | h
+        · exact ⟨fits, .inl h⟩
+        · exact ⟨fits, .inr (by omega)⟩
+    refine ⟨rfl, rfl, fun _ _ => by rw [regsEq], ?_, ?_, ?_⟩
+    · exact hv arch prog s { s with m := m' } _ _ memEq rfl (by rw [show m'.regs = _ from regsEq])
+        target.1 target.2
+    · intro a ⟨fits, frame, xs⟩
+      rw [memEq]
+      apply read64_write64_apart
+      apply apart_of_sep _ fits target.1
+      rcases addr with ⟨hb, slot⟩ | ⟨hb, i, hi, ho⟩
+      · have e : s.m.addr b.val off = s.m.regs arch.spReg + off.bv.signExtend 64 := by
+          simp [MState.addr, hb]
+        rw [e, slot_toNat slot spLt]
+        unfold SlotIn at slot
+        omega
+      · have e : s.m.addr b.val off = ctxA abi s (.xReg i) := by
+          simp only [MState.addr, hb, env.ctx, ctxA]; rw [xoff_word abiOk ho]
+        rw [e]
+        exact xs i hi
+    · intro l lok notNone
+      rcases addr with ⟨hb, slot⟩ | ⟨hb, i, hi, ho⟩
+      · -- A frame-slot store.
+        have e : s.m.addr b.val off = s.m.regs arch.spReg + off.bv.signExtend 64 := by
+          simp [MState.addr, hb]
+        cases l with
+        | reg r' => simp [srcWord, back, regsEq]
+        | imm w => rfl
+        | none => rfl
+        | slot o =>
+          by_cases same : o = off.bv.signExtend 64
+          · subst same
+            simp only [back, hb, if_true, srcWord, regsEq, memEq, e, MState.addr]
+            exact Memory.read64_write64_same _ _ _
+          · by_cases ap : apart o (off.bv.signExtend 64) = true
+            · simp only [back, hb, if_true, same, if_false, ap, srcWord, regsEq, memEq, e, MState.addr]
+              apply read64_write64_apart
+              apply apart_offsets
+              · unfold SrcOk SlotIn at lok; omega
+              · unfold SlotIn at slot; omega
+              · simpa [apart] using ap
+            · exact absurd (by simp [back, hb, same, ap]) notNone
+        | ctxw o =>
+          obtain ⟨i, hi, ho⟩ := lok
+          simp only [back, hb, if_true, srcWord, regsEq, memEq, e, MState.addr]
+          apply read64_write64_apart
+          have ea : s.m.regs arch.ctxReg + o = ctxA abi s (.xReg i) := by
+            rw [env.ctx, xoff_word abiOk ho]; rfl
+          rw [ea]
+          obtain ⟨fits, -, outside⟩ := env.ctxw (.xReg i)
+          apply apart_of_sep _ fits
+          all_goals
+            rw [slot_toNat slot spLt]
+            have := env.room; have := env.lo; unfold SlotIn at slot
+            omega
+      · -- A `ctx` x-register store.
+        have hbsp : b.val ≠ arch.spReg := by rw [hb]; exact Ne.symm archOk.sp_ctx
+        have hcs : arch.ctxReg ≠ arch.spReg := Ne.symm archOk.sp_ctx
+        have e : s.m.addr b.val off = s.m.regs arch.ctxReg + off.bv.signExtend 64 := by
+          simp [MState.addr, hb]
+        cases l with
+        | reg r' => simp [srcWord, back, regsEq]
+        | imm w => rfl
+        | none => rfl
+        | slot o =>
+          simp only [back, hbsp, if_false, srcWord, regsEq, memEq, e, MState.addr, hb, hcs]
+          apply read64_write64_apart
+          have ea : s.m.regs arch.ctxReg + off.bv.signExtend 64 = ctxA abi s (.xReg i) := by
+            rw [env.ctx, xoff_word abiOk ho]; rfl
+          rw [ea]
+          obtain ⟨fits, -, outside⟩ := env.ctxw (.xReg i)
+          apply apart_of_sep _ _ fits
+          all_goals
+            rw [slot_toNat lok spLt]
+            have := env.room; have := env.lo; unfold SrcOk SlotIn at lok
+            omega
+        | ctxw o =>
+          by_cases same : o = off.bv.signExtend 64
+          · subst same
+            simp only [back, hbsp, if_false, if_true, srcWord, regsEq, memEq, e, MState.addr, hb, hcs]
+            exact Memory.read64_write64_same _ _ _
+          · by_cases ap : apart o (off.bv.signExtend 64) = true
+            · simp only [back, hbsp, if_false, same, ap, if_true, srcWord, regsEq, memEq, e, MState.addr, hb, hcs]
+              apply read64_write64_apart
+              apply apart_offsets
+              · obtain ⟨j, _, hj⟩ := lok; have := abiOk.small (.xReg j); omega
+              · have := abiOk.small (.xReg i); omega
+              · simpa [apart] using ap
+            · exact absurd (by simp [back, hbsp, same, ap]) notNone
+
+/-- A covered move maps a certified source to a certified source. -/
+theorem back_ok {arch : Arch} {abi : Abi} {prog : Prog} {g : Nat} (archOk : ArchOk arch)
+    {op : mach.MachOp} (ok : MoveOk arch abi prog g op) {l : Src} (lok : SrcOk arch abi prog g l) :
+    SrcOk arch abi prog g (back arch op l) := by
+  cases op <;> simp only [MoveOk] at ok
+  case MovRR d s' =>
+    cases l <;> simp only [back] <;> (try split) <;> first | exact lok | trivial
+  case MovRI d imm =>
+    cases l <;> simp only [back] <;> (try split) <;> first | exact lok | trivial
+  case Load d b off =>
+    obtain ⟨_, _, _, addr⟩ := ok
+    cases l <;> simp only [back] <;> first | exact lok | skip
+    split
+    · rcases addr with ⟨hb, slot⟩ | ⟨hb, x⟩
+      · simp only [hb, if_true]; exact slot
+      · have : b.val ≠ arch.spReg := by rw [hb]; exact Ne.symm archOk.sp_ctx
+        simp only [this, if_false]; exact x
+    · trivial
+  case Store r b off =>
+    cases l <;> simp only [back] <;> first | exact lok | skip
+    · split
+      · split
+        · trivial
+        · split
+          · exact lok
+          · trivial
+      · exact lok
+    · split
+      · exact lok
+      · split
+        · trivial
+        · split
+          · exact lok
+          · trivial
+
+theorem movesSrc_none (arch : Arch) : ∀ (ops : List mach.MachOp), movesSrc arch ops .none = .none
+  | [] => rfl
+  | op :: rest => by
+    show back arch op (movesSrc arch rest .none) = .none
+    rw [movesSrc_none arch rest]; cases op <;> rfl
+
+theorem movesSrc_ok {arch : Arch} {abi : Abi} {prog : Prog} {g : Nat} (archOk : ArchOk arch) :
+    ∀ {moves : List mach.MachOp}, (∀ op ∈ moves, MoveOk arch abi prog g op) →
+      ∀ {l : Src}, SrcOk arch abi prog g l → SrcOk arch abi prog g (movesSrc arch moves l)
+  | [], _, _, lok => lok
+  | op :: rest, ok, _, lok =>
+    back_ok archOk (ok op (List.mem_cons_self ..))
+      (movesSrc_ok archOk (fun o h => ok o (List.mem_cons_of_mem _ h)) lok)
 
 /-- **A `Moves` run.** Covered moves laid out from the current op run as local `MachEv` steps
-with no events; only the machine part changes; SP, memory, the pinned registers and the
-constants are kept; and every location's final word is the initial word of its backward
-source. -/
+with no events. Only the machine part changes; the pinned registers, the constants and the heap
+view are kept, every untouched word is kept, and every certified location's final word is the
+initial word of its backward source. -/
 theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
-    {runtime : Runtime W} {ops : List mach.MachOp} :
+    {runtime : Runtime W} {ops : List mach.MachOp} {lim : Nat}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) :
     ∀ (moves : List mach.MachOp) (s : MachEv.State W), s.outcome = .running →
       prog.funcs[s.func]? = some ops →
       (∀ i (h : i < moves.length), ops[s.m.pc + i]? = some moves[i]) →
-      (∀ op ∈ moves, MoveOk arch op) →
+      (∀ op ∈ moves, MoveOk arch abi prog s.func op) →
+      MoveEnv arch abi prog s lim →
       ∃ m', Run arch abi prog tbl runtime s [] { s with m := m' } ∧
-        m'.pc = s.m.pc + moves.length ∧ m'.mem = s.m.mem ∧ m'.env = s.m.env ∧
+        m'.pc = s.m.pc + moves.length ∧ m'.env = s.m.env ∧
         (∀ r ∈ pinned arch, m'.regs r = s.m.regs r) ∧
-        ∀ l, srcWord arch m' l = srcWord arch s.m (movesSrc moves l)
-  | [], s, _, _, _, _ => ⟨s.m, by simpa using Run.refl s, rfl, rfl, rfl, fun _ _ => rfl,
-      fun _ => rfl⟩
-  | op :: rest, s, running, hops, laid, ok => by
-    have okOp : MoveOk arch op := ok op (List.mem_cons_self ..)
+        heapView arch prog { s with m := m' } = heapView arch prog s ∧
+        (∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) ∧
+        ∀ l, SrcOk arch abi prog s.func l → movesSrc arch moves l ≠ .none →
+          srcWord arch m' l = srcWord arch s.m (movesSrc arch moves l)
+  | [], s, _, _, _, _, _ => ⟨s.m, by simpa using Run.refl s, rfl, rfl, fun _ _ => rfl,
+      rfl, fun _ _ => rfl, fun _ _ _ => rfl⟩
+  | op :: rest, s, running, hops, laid, ok, env => by
+    have okOp : MoveOk arch abi prog s.func op := ok op (List.mem_cons_self ..)
     have at0 : ops[s.m.pc]? = some op := by
       have := laid 0 (by simp)
       simpa only [Nat.add_zero, List.getElem_cons_zero] using this
-    obtain ⟨pc1, mem1, env1, keep1, words1⟩ := moveEff_spec (m := s.m) okOp
+    obtain ⟨pc1, env1, keep1, view1, untouched1, words1⟩ :=
+      moveEff_spec archOk abiOk hv env okOp
     let s1 : MachEv.State W := { s with m := moveEff op s.m }
     have e1 : MachEvStep arch abi prog tbl runtime s [] s1 :=
       .localOp running hops (moveEff_step okOp at0)
-    obtain ⟨m', run', pc', mem', env', keep', words'⟩ :=
-      moves_run rest s1 running hops
+    have spP : arch.spReg ∈ pinned arch := by simp [pinned]
+    have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
+    have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
+    have env' : MoveEnv arch abi prog s1 lim :=
+      env.with (keep1 _ spP) (keep1 _ ctxP) (keep1 _ heapP)
+    obtain ⟨m', run', pc', envm', keep', view', untouched', words'⟩ :=
+      moves_run archOk abiOk hv rest s1 running hops
         (fun i h => by
           have := laid (i + 1) (by simp; omega)
           rw [List.getElem_cons_succ] at this
           show ops[(moveEff op s.m).pc + i]? = _
           rw [pc1, Nat.add_assoc, Nat.add_comm 1 i]
           exact this)
-        (fun o h => ok o (List.mem_cons_of_mem _ h))
-    refine ⟨m', ?_, ?_, ?_, ?_, ?_, ?_⟩
+        (fun o h => ok o (List.mem_cons_of_mem _ h)) env'
+    refine ⟨m', ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · simpa using Run.step e1 run'
-    · simp [s1, pc', pc1]; omega
-    · simp [s1, mem', mem1]
-    · simp [s1, env', env1]
+    · rw [pc', show s1.m.pc = s.m.pc + 1 from pc1]; simp; omega
+    · rw [envm']; exact env1
     · intro r hr; rw [keep' r hr]; exact keep1 r hr
-    · intro l
-      rw [words' l]
-      exact words1 _
+    · rw [show heapView arch prog { s with m := m' } = heapView arch prog { s1 with m := m' }
+        from rfl, view']
+      exact view1
+    · intro a ua
+      have ua1 : Untouched arch abi prog s1 a := by
+        have hsp1 : (moveEff op s.m).regs arch.spReg = s.m.regs arch.spReg := keep1 _ spP
+        obtain ⟨fits, frame, xs⟩ := ua
+        exact ⟨fits, by simp only [s1, hsp1]; exact frame, xs⟩
+      rw [untouched' a ua1]
+      exact untouched1 a ua
+    · intro l lok notNone
+      have notNone' : movesSrc arch rest l ≠ .none := by
+        intro h
+        apply notNone
+        show back arch op (movesSrc arch rest l) = .none
+        rw [h]
+        cases op <;> rfl
+      have restOk : SrcOk arch abi prog s.func (movesSrc arch rest l) :=
+        movesSrc_ok archOk (fun o h => ok o (List.mem_cons_of_mem _ h)) lok
+      rw [words' l lok notNone']
+      exact words1 _ restOk notNone
+
+
+/-! ## What `MachRel` gives a run of moves -/
+
+/-- The current SP plus the frame is the entry SP, and the frame fits above `stackLo`. -/
+theorem machRel_spFrame {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
+    {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
+    (rel : MachRel arch abi prog cert bootSp s t) :
+    (s.m.regs arch.spReg).toNat + prog.frameSize s.func = (MachRel.entrySpAt s bootSp 0).toNat ∧
+    s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat := by
+  obtain ⟨_, lo, _, _, fits⟩ := rel.entry
+  have elt := (MachRel.entrySpAt s bootSp 0).isLt
+  rcases rel.entered with h | h
+  · have fits' : s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat :=
+      fits (by simp [MachRel.enteredAt, h])
+    refine ⟨?_, fits'⟩
+    rw [rel.sp, if_pos h, MachRel.bodySp, BitVec.toNat_sub, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt (show prog.frameSize s.func < 2 ^ 64 by omega),
+      show 2 ^ 64 - prog.frameSize s.func + (MachRel.entrySpAt s bootSp 0).toNat =
+        ((MachRel.entrySpAt s bootSp 0).toNat - prog.frameSize s.func) + 2 ^ 64 by omega,
+      Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    omega
+  · have hsp : s.m.regs arch.spReg = MachRel.entrySpAt s bootSp 0 := by
+      rw [rel.sp]; split <;> simp [MachRel.bodySp, h]
+    rw [hsp, h]
+    exact ⟨rfl, by simpa using lo⟩
+
+/-- A boundary state is a valid start of a run of moves. -/
+theorem machRel_moveEnv {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
+    {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
+    (rel : MachRel arch abi prog cert bootSp s t) :
+    MoveEnv arch abi prog s (ctxWord abi s .heapLimit).toNat where
+  ctx := rel.ctx.1
+  lo := by obtain ⟨h1, h2⟩ := machRel_spFrame rel; omega
+  room := by
+    obtain ⟨h1, -⟩ := machRel_spFrame rel
+    obtain ⟨_, _, top, _⟩ := rel.entry
+    omega
+  heap := rel.sep.1
+  stackYoung := rel.sep.2.1
+  ctxw := rel.sep.2.2
+
+/-- A word of the live stack above the frame's slot area is untouched by the moves. -/
+theorem untouched_of_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {lim : Nat} (env : MoveEnv arch abi prog s lim) {a : BitVec 64}
+    (above : (s.m.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤
+      a.toNat)
+    (below : a.toNat + 8 ≤ s.stackTop.toNat) : Untouched arch abi prog s a := by
+  have := s.stackTop.isLt
+  refine ⟨by omega, .inr above, fun i _ => ?_⟩
+  obtain ⟨_, _, outside⟩ := env.ctxw (.xReg i)
+  have := env.lo
+  omega
 
 /-- The backward source of a value location of the current function. -/
 def Src.ofVLoc : MachRel.VLoc → Src
   | .at (.reg r) => .reg r
   | .at (.slot off) => .slot (BitVec.ofNat 64 off)
   | .imm w => .imm w
+
+theorem ofVLoc_ne_none (l : MachRel.VLoc) : Src.ofVLoc l ≠ .none := by
+  rcases l with (r | off) | w <;> simp [Src.ofVLoc]
 
 theorem srcWord_ofVLoc (arch : Arch) (s : MachEv.State W) (l : MachRel.VLoc) :
     srcWord arch s.m (Src.ofVLoc l) = MachRel.vlocWord arch s l := by

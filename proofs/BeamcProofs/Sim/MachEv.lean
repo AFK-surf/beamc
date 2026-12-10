@@ -377,6 +377,22 @@ def ctxWord (abi : Abi) (s : State W) (f : CtxField) : BitVec 64 :=
 def InStack (arch : Arch) (s : State W) (a : Nat) : Prop :=
   (s.m.regs arch.spReg).toNat ≤ a ∧ a + 8 ≤ s.stackTop.toNat
 
+/-- **Separation** (design §1): the young generation, which `heapView` reads from machine memory,
+lies below `ctx.heap_limit` and is disjoint from the process stack `[stackLo, stackTop)` and from
+every `ctx` word; the `ctx` words do not wrap and lie outside the process stack. Compiled code
+stores only into its frame and the `ctx` x registers, so a store keeps `heapView`; the runtime
+rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). -/
+def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
+  (s.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
+  (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
+    (ctxWord abi s .heapLimit).toNat + 8 ≤ s.stackLo.toNat) ∧
+  ∀ f, (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
+    ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.proc.youngLo.toNat ∨
+      (ctxWord abi s .heapLimit).toNat + 8 ≤
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
+    ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
+      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+
 /-- What a term representation may read (design §1): the young generation `[youngLo, heap reg)`
 from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
 from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
@@ -616,7 +632,9 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     else
       s'.proc.world = w₁ ∧ s'.proc.mailbox = s.proc.mailbox ∧
         s'.proc.pendingExit = s.proc.pendingExit) ∧
-    s'.proc.cursor = s.proc.cursor
+    s'.proc.cursor = s.proc.cursor ∧
+    -- The runtime never places the young generation over the stack or `ctx`.
+    (Separated arch abi s → Separated arch abi s')
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -720,7 +738,7 @@ def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=
 the boot return address in place, `ctx` in its register, no pending exit; SP inside the mapped
 stack, entry-aligned (a call's SP plus its pushed return address is 16-aligned), and
 `stack_limit` between the guard above `stackLo` and SP (R-STACK; supplied by the boot trampoline,
-R-RT-BOOT-RET). -/
+R-RT-BOOT-RET), and the young generation separated from the stack and `ctx` (`Separated`). -/
 def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
   s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
   raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
@@ -729,7 +747,8 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
   s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
-  (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat
+  (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  Separated arch abi s
 
 end MachEv
 

@@ -1,0 +1,308 @@
+/-
+# F0 templates: `jump`
+
+Table entry `jump: Moves; Edge; Trap* | Jmp t, or fall into Label t (E(t)[params := args] holds),
+or into unlabelled single-entry t (params = args)` (`table.rs`).
+
+The lowered row of `Jump target args` is `condBr (.constant (.bool true)) e e` with
+`e = CoreToFullSsa.edge … target args` (`termBlockExt`). The source writes the target's
+parameters from the arguments, read together, and goes to the target block (charging a reduction
+on a backward edge: the only possible event is `evYield`, which `eraseRuntimeEvents` drops).
+
+**Certificate** (`JumpRowOk`): the moves, the edge ops (`EdgeOps`: nothing, a `Label`, or a
+`Jmp` to a `Label`), the target's boundary op, and for every value located at the target its
+source before the moves: a parameter's argument, or the value itself.
+
+**Lemma** (`jump_top`): the source steps with no language-level events to the target's first row,
+the Mach state runs the template without events, and `MachRel` holds there.
+-/
+import BeamcProofs.Sim.F0.Boundary
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
+import BeamcProofs.Opt.FullPassSound.Trace
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim.F0
+
+open beamc_core BeamcProofs.Spec FullMachine FullSsa
+open BeamcCore.Opt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot slot_injective blockPc)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open MachEv MachRel
+
+variable {W : Type}
+
+/-! ## The source side -/
+
+theorem charge_spec (slice budget cost : Nat) :
+    ∃ tr reds, Spec.charge slice budget cost = (tr, reds) ∧ eraseRuntimeEvents tr = [] := by
+  unfold Spec.charge
+  split <;> simp [yieldTrace, eraseRuntimeEvents]
+
+/-- A jump is a step to the target row of the same frame, with no language-level events. -/
+theorem jump_spec (runtime : Runtime W) (u : FullMachine.State W) (target : Nat) :
+    ∃ tr u', FullMachine.jump runtime u target = .next tr u' ∧ eraseRuntimeEvents tr = [] ∧
+      u'.frame.point = { u.frame.point with pc := target } ∧ u'.frame.regs = u.frame.regs ∧
+      u'.frame.handlers = u.frame.handlers ∧ u'.frame.caught = u.frame.caught ∧
+      u'.stack = u.stack ∧ u'.process.world = u.process.world ∧
+      u'.process.mailbox = u.process.mailbox := by
+  unfold FullMachine.jump
+  split
+  · obtain ⟨tr, reds, hc, htr⟩ := charge_spec runtime.sliceReds u.process.reds 1
+    simp only [State.charge, hc]
+    exact ⟨_, _, rfl, htr, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Reads of defined operands, gathered by `mapM`. -/
+theorem mapM_reads {regs : RegFile} (g : Nat × Operand → Option (Nat × FullVal))
+    (hg : ∀ q, g q = (q.2.read regs).map (q.1, ·)) :
+    ∀ (qs : List (Nat × Operand)), (∀ q ∈ qs, ∃ v, q.2.read regs = some v) →
+      ∃ vals, qs.mapM g = some vals ∧
+        List.Forall₂ (fun q p => p.1 = q.1 ∧ q.2.read regs = some p.2) qs vals
+  | [], _ => ⟨[], rfl, .nil⟩
+  | q :: qs, defined => by
+    obtain ⟨v, hv⟩ := defined q (List.mem_cons_self ..)
+    obtain ⟨vals, hvals, rel⟩ := mapM_reads g hg qs (fun q' h => defined q' (List.mem_cons_of_mem _ h))
+    refine ⟨(q.1, v) :: vals, ?_, .cons ⟨rfl, hv⟩ rel⟩
+    simp [List.mapM_cons, hg, hv, hvals]
+
+/-- Writes of distinct slots, read back. -/
+theorem foldl_write_out (w : RegFile → Nat × FullVal → RegFile)
+    (hw : ∀ r p, w r p = r.write p.1 p.2) :
+    ∀ (ps : List (Nat × FullVal)) (regs : RegFile) (d : Nat), (∀ p ∈ ps, p.1 ≠ d) →
+      ps.foldl w regs d = regs d
+  | [], _, _, _ => rfl
+  | p :: ps, regs, d, out => by
+    rw [List.foldl_cons, foldl_write_out w hw ps _ d (fun q h => out q (List.mem_cons_of_mem _ h)),
+      hw]
+    simp [RegFile.write, out p (List.mem_cons_self ..)]
+
+theorem foldl_write_in (w : RegFile → Nat × FullVal → RegFile)
+    (hw : ∀ r p, w r p = r.write p.1 p.2) :
+    ∀ (ps : List (Nat × FullVal)) (regs : RegFile), (ps.map Prod.fst).Nodup →
+      ∀ p ∈ ps, ps.foldl w regs p.1 = some p.2
+  | [], _, _, p, h => by cases h
+  | q :: ps, regs, nd, p, hp => by
+    rw [List.foldl_cons]
+    simp only [List.map_cons, List.nodup_cons] at nd
+    rcases List.mem_cons.mp hp with rfl | hp
+    · rw [foldl_write_out w hw ps _ p.1 (fun r hr e => nd.1 (e ▸ List.mem_map_of_mem hr)), hw]
+      simp [RegFile.write]
+    · exact foldl_write_in w hw ps _ nd.2 p hp
+
+/-- An edge whose operands are defined writes their values to its slots and jumps. -/
+theorem execEdge_spec (runtime : Runtime W) (u : FullMachine.State W) (e : Edge)
+    (defined : ∀ q ∈ e.arguments, ∃ v, q.2.read u.frame.regs = some v) :
+    ∃ pairs : List (Nat × FullVal),
+      List.Forall₂ (fun (q : Nat × Operand) (p : Nat × FullVal) =>
+          p.1 = q.1 ∧ q.2.read u.frame.regs = some p.2) e.arguments pairs ∧
+      execEdge runtime u e = FullMachine.jump runtime
+        (u.withRegs (pairs.foldl (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2)
+          u.frame.regs)) e.target := by
+  obtain ⟨pairs, hpairs, related⟩ := mapM_reads (regs := u.frame.regs)
+    (fun q => (q.2.read u.frame.regs).map (q.1, ·)) (fun _ => rfl) e.arguments defined
+  refine ⟨pairs, related, ?_⟩
+  unfold execEdge
+  split
+  · rename_i heq
+    exact absurd (hpairs.symm.trans heq) (by simp)
+  · rename_i args heq
+    obtain rfl : pairs = args := Option.some.inj (hpairs.symm.trans heq)
+    rfl
+
+/-! ## The certificate -/
+
+/-- The edge ops from op `p`: nothing, a fall-through `Label`, or a `Jmp` to a `Label`; the target
+boundary is `kt`. -/
+def EdgeOps (ops : List mach.MachOp) (p kt : Nat) : Prop :=
+  kt = p ∨ (∃ l, ops[p]? = some (.Label l) ∧ kt = p + 1) ∨
+    (∃ l q l', ops[p]? = some (.Jmp l) ∧ LabelAt ops l q ∧ ops[q]? = some (.Label l') ∧ kt = q + 1)
+
+/-- **The certificate of a `Jump target args` row** at `pc` of function `g`, `tpc` the target's
+first row. -/
+structure JumpRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : FuncCert) (pc : Nat)
+    (params args : List ssa.ValId) (tpc : Nat) : Prop where
+  ops : ∃ ops k moves kt, prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
+    (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
+    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    EdgeOps ops (k + moves.length) kt ∧ fc.opAt tpc = some kt ∧
+    ∀ id l', fc.loc tpc id = some l' → ∃ l, SrcOk arch abi prog g (Src.ofVLoc l') ∧
+      movesSrc arch moves (Src.ofVLoc l') = Src.ofVLoc l ∧
+      ((id ∉ params ∧ fc.loc pc id = some l) ∨
+        (∃ (j : Nat) (a : ssa.ValId), params[j]? = some id ∧ args[j]? = some a ∧
+          fc.loc pc a = some l))
+
+/-! ## The template -/
+
+variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
+  {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
+
+/-- The edge ops run as local steps with no events and change only the op. -/
+theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachOp} {m : MState}
+    (running : s.outcome = .running) (hops : prog.funcs[s.func]? = some ops) {kt : Nat}
+    (edge : EdgeOps ops m.pc kt) :
+    ∃ m', Run arch abi prog tbl runtime { s with m := m } [] { s with m := m' } ∧
+      m'.pc = kt ∧ m'.regs = m.regs ∧ m'.mem = m.mem ∧ m'.env = m.env := by
+  rcases edge with rfl | ⟨l, hl, rfl⟩ | ⟨l, q, l', hj, hq, hl', rfl⟩
+  · exact ⟨m, by simpa using Run.refl _, rfl, rfl, rfl, rfl⟩
+  · have e : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
+      .localOp running hops (.label hl)
+    exact ⟨m.adv, by simpa using Run.single e, rfl, rfl, rfl, rfl⟩
+  · have e1 : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.goto q } :=
+      .localOp running hops (.jmp hj hq)
+    have e2 : MachEvStep arch abi prog tbl runtime { s with m := m.goto q } []
+        { s with m := (m.goto q).adv } :=
+      .localOp running hops (.label hl')
+    exact ⟨(m.goto q).adv, by simpa using (Run.single e1).trans (Run.single e2), rfl, rfl, rfl, rfl⟩
+
+/-- **`jump`.** The source steps with no language-level events to the target block's first row,
+whose parameters hold the arguments; the Mach state runs the template without events to the
+target's boundary, and `MachRel` holds there. -/
+theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
+    {params args : List ssa.ValId} {tpc : Nat}
+    (ok : JumpRowOk arch abi prog s.func fc t.frame.point.pc params args tpc)
+    (paramsNodup : params.Nodup) (sameLen : params.length = args.length)
+    (typedEdge : List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
+      args params)
+    (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
+      some (.control (.condBr (.constant (.bool true))
+        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩
+        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)))
+    (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) :
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+      t'.frame.point = { t.frame.point with pc := tpc } ∧
+      ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t' := by
+  obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, locs⟩ := ok.ops
+  obtain ⟨fc', hfc', -, hop, -, vals, typed⟩ := rel.here
+  have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
+  subst fc'
+  obtain rfl : k = s.m.pc := Option.some.inj (hk.symm.trans hop)
+  -- The source step.
+  set qs := (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2)) with hqs
+  have qsDefined : ∀ q ∈ qs, ∃ v, q.2.read t.frame.regs = some v := by
+    intro q hq
+    rw [hqs] at hq
+    obtain ⟨⟨p, a⟩, hpa, rfl⟩ := List.mem_map.mp hq
+    exact defined a (List.of_mem_zip hpa).2
+  obtain ⟨pairs, related, hedge⟩ := execEdge_spec runtime t ⟨tpc, qs⟩ qsDefined
+  set regs' := pairs.foldl (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2)
+    t.frame.regs with hregs'
+  obtain ⟨tr, t', hjump, htr, hpoint, hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
+    jump_spec runtime (t.withRegs regs') tpc
+  have step : FullSsa.step runtime code t = .next tr t' := by
+    rw [← hjump]
+    show _ = FullMachine.jump runtime (t.withRegs regs') (Edge.target ⟨tpc, qs⟩)
+    rw [← hedge]
+    simp only [FullSsa.step, State.currentModule, row, exec, execTerm, Operand.read, if_true]
+  -- What the step does to the registers.
+  have hw : ∀ (r : RegFile) (p : Nat × FullVal),
+      (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2) r p = r.write p.1 p.2 :=
+    fun _ _ => rfl
+  have pairsFst : pairs.map Prod.fst = params.map (slot fc.entry) := by
+    have rel1 := related.imp (fun _ _ h => h.1)
+    have e : List.map Prod.fst pairs = List.map Prod.fst qs := by
+      clear related hedge
+      induction rel1 with
+      | nil => rfl
+      | cons h _ ih => simp [h, ih]
+    rw [e, hqs, List.map_map]
+    rw [show (Prod.fst ∘ fun (q : ssa.ValId × ssa.ValId) => (slot fc.entry q.1, operand fc.entry q.2)) =
+        (slot fc.entry ∘ Prod.fst) from funext fun _ => rfl, ← List.map_map,
+      List.map_fst_zip (by omega)]
+  have slotsNodup : (pairs.map Prod.fst).Nodup := by
+    rw [pairsFst]
+    exact paramsNodup.map (slot_injective fc.entry)
+  have regsOut : ∀ id, id ∉ params → (operand fc.entry id).read regs' =
+      (operand fc.entry id).read t.frame.regs := by
+    intro id notParam
+    show regs' (slot fc.entry id) = t.frame.regs (slot fc.entry id)
+    apply foldl_write_out _ hw
+    intro p hp e
+    have : p.1 ∈ pairs.map Prod.fst := List.mem_map_of_mem hp
+    rw [pairsFst, e] at this
+    obtain ⟨id', hid', same⟩ := List.mem_map.mp this
+    exact notParam (slot_injective fc.entry same ▸ hid')
+  have regsIn : ∀ j id a, params[j]? = some id → args[j]? = some a →
+      (operand fc.entry id).read regs' = (operand fc.entry a).read t.frame.regs := by
+    intro j id a hid ha
+    have hq : qs[j]? = some (slot fc.entry id, operand fc.entry a) := by
+      rw [hqs, List.getElem?_map, List.getElem?_zip_eq_some.mpr ⟨hid, ha⟩]
+      rfl
+    have hjq : j < qs.length := (List.getElem?_eq_some_iff.mp hq).1
+    have hjp : j < pairs.length := related.length_eq ▸ hjq
+    have hrel := List.forall₂_iff_get.mp related
+    have qeq : qs[j] = (slot fc.entry id, operand fc.entry a) :=
+      (List.getElem?_eq_some_iff.mp hq).2
+    obtain ⟨h1, h2⟩ := hrel.2 j hjq hjp
+    simp only [List.get_eq_getElem] at h1 h2
+    rw [qeq] at h1 h2
+    show regs' (slot fc.entry id) = _
+    rw [← h1, hregs', foldl_write_in _ hw pairs t.frame.regs slotsNodup _ (List.getElem_mem hjp)]
+    exact h2.symm
+  -- The Mach side.
+  obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running hops laid
+      movesOk (machRel_moveEnv rel)
+  rw [← pc1] at edgeOps
+  obtain ⟨m2, run2, pc2, regs2, mem2, env2⟩ :=
+    edge_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) rel.running hops edgeOps
+  have words2 : ∀ l, srcWord arch m2 l = srcWord arch m1 l := by
+    intro l; cases l <;> simp [srcWord, regs2, mem2]
+  refine ⟨tr, t', step, htr, by rw [hpoint]; rfl, { s with m := m2 },
+    by simpa only [List.nil_append] using run1.trans run2, ?_⟩
+  apply machRel_after archOk abiOk fits rel top hfc
+    (fun r hr => by rw [regs2]; exact keep1 r hr)
+    (fun a ha => by rw [mem2]; exact untouched1 a ha)
+    (by rw [show heapView arch prog { s with m := m2 } = heapView arch prog { s with m := m1 } from
+      heapView_eq rfl (congrFun regs2 _) mem2]; exact view1)
+    (by rw [env2]; exact env1)
+    (by rw [hpoint]) hstack hhand hcaught hworld hmail
+  · rw [hpoint]; show fc.opAt tpc = some m2.pc; rw [pc2]; exact hkt
+  · -- Values at the target.
+    rw [hregs, hpoint]
+    intro id x l' read hl'
+    obtain ⟨l, srcOk, hsrc, cases⟩ := locs id l' hl'
+    have word : vlocWord arch { s with m := m2 } l' = vlocWord arch s l := by
+      rw [← srcWord_ofVLoc, ← srcWord_ofVLoc]
+      show srcWord arch m2 _ = _
+      rw [words2, words1 _ srcOk (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc]
+    rw [word]
+    rcases cases with ⟨notParam, hl⟩ | ⟨j, a, hid, ha, hl⟩
+    · have read0 : (operand fc.entry id).read t.frame.regs = some x := by
+        rw [← regsOut id notParam]; exact read
+      exact vals id x l read0 hl
+    · have read0 : (operand fc.entry a).read t.frame.regs = some x := by
+        rw [← regsIn j id a hid ha]; exact read
+      obtain ⟨ty, hty, lane⟩ := vals a x l read0 hl
+      obtain ⟨ty', hta, htp⟩ := (List.forall₂_iff_get.mp typedEdge).2 j
+        (List.getElem?_eq_some_iff.mp ha).1 (List.getElem?_eq_some_iff.mp hid).1
+      have e1 : args[j] = a := (List.getElem?_eq_some_iff.mp ha).2
+      have e2 : params[j] = id := (List.getElem?_eq_some_iff.mp hid).2
+      rw [e1] at hta
+      rw [e2] at htp
+      obtain rfl : ty' = ty :=
+        Option.some.inj ((show _ = _ from hta).symm.trans (show _ = _ from hty))
+      exact ⟨ty', htp, lane⟩
+  · -- Typing at the target.
+    rw [hregs]
+    intro id x read
+    by_cases isParam : id ∈ params
+    · obtain ⟨j, hj, e2⟩ := List.getElem_of_mem isParam
+      have hid : params[j]? = some id := List.getElem?_eq_some_iff.mpr ⟨hj, e2⟩
+      have hja : j < args.length := by omega
+      have ha : args[j]? = some args[j] := List.getElem?_eq_getElem hja
+      have read0 : (operand fc.entry args[j]).read t.frame.regs = some x := by
+        rw [← regsIn j id args[j] hid ha]; exact read
+      obtain ⟨ty, hty, repr⟩ := typed _ x read0
+      obtain ⟨ty', hta, htp⟩ := (List.forall₂_iff_get.mp typedEdge).2 j hja hj
+      rw [e2] at htp
+      obtain rfl : ty' = ty :=
+        Option.some.inj ((show _ = _ from hta).symm.trans (show _ = _ from hty))
+      exact ⟨ty', htp, repr⟩
+    · rw [regsOut id isParam] at read
+      exact typed id x read
+
+end BeamcProofs.Sim.F0
