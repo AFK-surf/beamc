@@ -99,6 +99,19 @@ theorem a64_float_condition {order : F64.Comparison} {c : mach.Cond} {r : Bool}
     (h : order.condition c = some r) : condHolds (a64FloatFlags order) (condBits c) = r := by
   cases order <;> cases c <;> simp [F64.Comparison.condition] at h <;> cases h <;> decide
 
+/-- `FCMP Dn, Dm` implements `MachOp::FloatCmp`: the flag source is the comparison order. -/
+theorem a64_float_cmp_block {w a b} (ha : A64Fpr a.val) (hb : A64Fpr b.val)
+    (dec : decodeA64 w = some (.fcmp (a.bv.setWidth 5) (b.bv.setWidth 5))) :
+    BlockA64 [w] (effOp (.FloatCmp a b)) :=
+  block_one dec fun s m h => by
+    refine ⟨_, ExecA64.fcmp, rfl, ?_⟩
+    refine ⟨h.tracked, by simp [effOp, MState.fcmp, MState.setFlags], h.sp, h.mem,
+      by simp [effOp, MState.fcmp, MState.setFlags], ?_, h.x17, h.flagless⟩
+    intro src hs
+    simp only [effOp, MState.fcmp, MState.setFlags, Option.some.injEq] at hs
+    subst hs
+    simp [A64FlagSrcAgree, A64St.adv, A64St.setF, d_rel h ha, d_rel h hb]
+
 /-- The extracted comparison leaves the operand registers intact and sets the
 Arm condition consumed by the floating branch or CSET. -/
 theorem a64_emit_float_cmp (e : A64Emitter) (st : OpsState)

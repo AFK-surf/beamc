@@ -9,6 +9,8 @@ import BeamcProofs.Sim.MachToIsa.X86BlockBitops
 import BeamcProofs.EncodeX86.Bitops
 import BeamcProofs.Sim.MachToIsa.X86BlockDivRem
 import BeamcProofs.Sim.MachToIsa.X86BlockSym
+import BeamcProofs.Sim.MachToIsa.X86BlockLoadIdx
+import BeamcProofs.Sim.MachToIsa.X86BlockFloatNeg
 
 open Aeneas Aeneas.Std Result
 
@@ -215,6 +217,8 @@ def EncodedX86 : mach.MachOp → Prop
   | .FloatToInt d s => d.val < 16 ∧ X86Fpr s.val
   | .SetCC c d => d.val < 16 ∧ MachIntCond c
   | .Jcc c _ => MachIntCond c
+  | .LoadIdx d b i _ => d.val < 16 ∧ b.val < 16 ∧ i.val < 16 ∧ i.val ≠ 4
+  | .FloatCmp a b => X86Fpr a.val ∧ X86Fpr b.val
   | _ => False
 
 /-- The extracted per-op emitter appends bytes that implement an encoded straight op. -/
@@ -224,16 +228,28 @@ theorem x86_emit_op_block (e : Em) (st : encode.x86_64.OpsState)
     (h : e.buf.val.length + 10 ≤ U32.max) :
     ∃ e' bs, encode.x86_64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
       e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) (EffPre op) := by
-  obtain ⟨e', bs, run, bytes, _, block⟩ := x86_emit_op_straight e st ops i pb op hop hs (by cases op <;> exact hf) h
-  exact ⟨e', bs, run, bytes, block⟩
+  cases op
+  case LoadIdx d b x size =>
+    obtain ⟨e', bs, run, bytes, _, block⟩ :=
+      x86_emit_loadIdx e st ops i pb d b x size hop hf.1 hf.2.1 hf.2.2.1 hf.2.2.2 (by omega)
+    exact ⟨e', bs, run, bytes, block⟩
+  case FloatCmp a b =>
+    obtain ⟨bytes, ⟨e', he, hbytes⟩, _, dec⟩ := ucomisd_spec e a b (by omega)
+    exact ⟨e', bytes, by simp only [encode.x86_64.emit_op, slice_index_ok' ops i _ hop, bind_ok, he],
+      hbytes, x86_float_cmp_block hf.1 hf.2 dec⟩
+  all_goals
+    obtain ⟨e', bs, run, bytes, _, block⟩ := x86_emit_op_straight e st ops i pb _ hop hs hf h
+    exact ⟨e', bs, run, bytes, block⟩
 
 /-- Ops whose block lemma runs on the bytes after the encoder's fixups are patched (the field
 values `verify_encoded` checks), enabled by the Mach env agreeing with those values:
 `x86_divrem_block` (`env.div = some ⟨10, 11, true⟩`), `x86_leaSym_block` (`env.syms`), `x86_primDesc_block`
-(`env.prims`, bytes of `emit_primitive_id`). -/
+(`env.prims`, bytes of `emit_primitive_id`), `x86_emit_floatNeg` (`env.fneg = some ⟨some 47⟩`:
+the sign mask is built in `fs1`). -/
 def EncodedPatchedX86 : mach.MachOp → Prop
   | .DivRem _ => True
   | .LeaSym d _ | .PrimDesc d _ => d.val < 16
+  | .FloatNeg d s => X86Fpr d.val ∧ X86Fpr s.val
   | _ => False
 
 end BeamcProofs.Sim

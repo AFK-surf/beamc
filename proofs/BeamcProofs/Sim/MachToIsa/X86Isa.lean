@@ -13,45 +13,48 @@ open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
 
 /-- The integer flags read by the modeled branches. CF records a borrow after subtraction.
 Flags left undefined by an instruction (such as `OF` after multi-bit shifts, `SF`/`ZF` after
-`imul`, and `PF` outside `UCOMISD`) are represented as `none`. -/
+`imul`, `PF` outside `UCOMISD`, and all six after `IDIV`) are represented as `none`; a
+condition that reads one has no truth value (`x86CondHolds = none`), so the model takes no step
+there. This keeps `ExecX86` deterministic; the native progress obligation (`BackendSim.progress`)
+is what rules out generated code reading an undefined flag. -/
 structure X86Flags where
   sf : Option Bool
   zf : Option Bool
-  cf : Bool
+  cf : Option Bool
   overflow : Option Bool
   parity : Option Bool
   deriving DecidableEq
 
 def x86SubFlags (a b : BitVec 64) : X86Flags :=
   let f := subFlags a b
-  ⟨some f.n, some f.z, !f.c, some f.v, none⟩
+  ⟨some f.n, some f.z, some !f.c, some f.v, none⟩
 
 def x86AluFlags (op : mach.AluOp) (a b : BitVec 64) : X86Flags :=
   let r := aluVal op a b
   match op with
-  | .Add => let f := addFlags a b; ⟨some f.n, some f.z, f.c, some f.v, none⟩
+  | .Add => let f := addFlags a b; ⟨some f.n, some f.z, some f.c, some f.v, none⟩
   | .Sub => x86SubFlags a b
-  | .Mul => let ov := mulOverflow64 a b; ⟨none, none, ov, some ov, none⟩
-  | _ => ⟨some r.msb, some (decide (r = 0)), false, some false, none⟩
+  | .Mul => let ov := mulOverflow64 a b; ⟨none, none, some ov, some ov, none⟩
+  | _ => ⟨some r.msb, some (decide (r = 0)), some false, some false, none⟩
 
 /-- UCOMISD writes ZF/PF/CF and clears OF/SF. -/
 def x86FloatFlags : F64.Comparison → X86Flags
-  | .less => ⟨some false, some false, true, some false, some false⟩
-  | .equal => ⟨some false, some true, false, some false, some false⟩
-  | .greater => ⟨some false, some false, false, some false, some false⟩
-  | .unordered => ⟨some false, some true, true, some false, some true⟩
+  | .less => ⟨some false, some false, some true, some false, some false⟩
+  | .equal => ⟨some false, some true, some false, some false, some false⟩
+  | .greater => ⟨some false, some false, some false, some false, some false⟩
+  | .unordered => ⟨some false, some true, some true, some false, some true⟩
 
 /-- Evaluate an x86-64 condition code; returns `none` whenever a required flag is undefined. -/
 def x86CondHolds (f : X86Flags) (cc : BitVec 8) : Option Bool :=
   match cc.toNat with
   | 0 => f.overflow
   | 1 => f.overflow.map (! ·)
-  | 2 => some f.cf
-  | 3 => some (!f.cf)
+  | 2 => f.cf
+  | 3 => f.cf.map (! ·)
   | 4 => f.zf
   | 5 => f.zf.map (! ·)
-  | 6 => f.zf.map (f.cf || ·)
-  | 7 => f.zf.map (!f.cf && ! ·)
+  | 6 => do let cf ← f.cf; let zf ← f.zf; some (cf || zf)
+  | 7 => do let cf ← f.cf; let zf ← f.zf; some (!cf && !zf)
   | 10 => f.parity
   | 11 => f.parity.map (! ·)
   | 12 => do let sf ← f.sf; let ov ← f.overflow; some (!(sf == ov))
@@ -83,6 +86,15 @@ def X86St.xmm (s : X86St) (r : BitVec 4) : BitVec 64 := s.r (32 + r.toNat)
 
 def X86St.writeXmm (s : X86St) (r : BitVec 4) (v : BitVec 64) : X86St :=
   { s with r := Function.update s.r (32 + r.toNat) v }
+
+/-- `[base + index + disp]`. -/
+def X86St.addrIdx (s : X86St) (base index : BitVec 4) (disp : BitVec 32) : BitVec 64 :=
+  s.r base.toNat + s.r index.toNat + disp.signExtend 64
+
+/-- Low lane of `PCMPEQD`: each doubleword all ones when equal, zero otherwise. -/
+def pcmpeqdLow (a b : BitVec 64) : BitVec 64 :=
+  (if a.extractLsb' 32 32 = b.extractLsb' 32 32 then BitVec.allOnes 32 else 0) ++
+    (if a.extractLsb' 0 32 = b.extractLsb' 0 32 then BitVec.allOnes 32 else 0)
 
 def X86St.writeLow8 (s : X86St) (d : BitVec 4) (v : BitVec 8) : X86St :=
   s.write d ((s.r d.toNat &&& ~~~(255#64)) ||| v.setWidth 64)
@@ -127,7 +139,7 @@ def X86St.shift (s : X86St) (op : mach.ShiftOp) (d : BitVec 4) (amt : BitVec 8) 
         | .Shr => a.msb
         | .Sar => false)
       else none
-    { s.write d r with flags := ⟨some r.msb, some (decide (r = 0)), cf, ov, none⟩ }
+    { s.write d r with flags := ⟨some r.msb, some (decide (r = 0)), some cf, ov, none⟩ }
 
 /-- `ROR r/m64, imm8`: the count is masked to six bits; a zero count changes nothing.
 Otherwise CF is the result's MSB, OF is defined only for a count of one (MSB xor bit 62),
@@ -137,7 +149,7 @@ def X86St.ror (s : X86St) (d : BitVec 4) (amt : BitVec 8) : X86St :=
   let r := (s.r d.toNat).rotateRight n
   if n = 0 then s else
     { s.write d r with flags := { s.flags with
-        cf := r.msb, overflow := if n = 1 then some (r.msb != r.getLsbD 62) else none } }
+        cf := some r.msb, overflow := if n = 1 then some (r.msb != r.getLsbD 62) else none } }
 
 def X86St.alu (s : X86St) (op : mach.AluOp) (d : BitVec 4) (b : BitVec 64) : X86St :=
   let a := s.r d.toNat
@@ -180,6 +192,18 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | sqrtSD {n s d r} : F64.sqrtEnabled (s.xmm r) →
       ExecX86 n s ⟨0xF2, false, [0x0F, 0x51], d, some (.reg r), []⟩
         ((s.writeXmm d (F64.sqrtWord (s.xmm r))).adv n)
+  /-- `PCMPEQD xmm, xmm` (`66 0F 76 /r`, SDM vol. 2B, PCMPEQB/PCMPEQW/PCMPEQD): per-doubleword
+  equality masks (modelled on the low 64-bit lane, which is all the model keeps); flags are
+  unchanged. -/
+  | pcmpeqd {n s d r} : ExecX86 n s ⟨0x66, false, [0x0F, 0x76], d, some (.reg r), []⟩
+      ((s.writeXmm d (pcmpeqdLow (s.xmm d) (s.xmm r))).adv n)
+  /-- `PSLLQ xmm, imm8` (`66 0F 73 /6 ib`, SDM vol. 2B, PSLLW/PSLLD/PSLLQ): each quadword
+  shifted left; a count above 63 clears it; flags are unchanged. -/
+  | psllq {n s r amt} : ExecX86 n s ⟨0x66, false, [0x0F, 0x73], 6, some (.reg r), [amt]⟩
+      ((s.writeXmm r (if amt.toNat < 64 then s.xmm r <<< amt.toNat else 0)).adv n)
+  /-- `XORPD xmm, xmm` (`66 0F 57 /r`, SDM vol. 2B, XORPD): bitwise xor; flags are unchanged. -/
+  | xorpd {n s d r} : ExecX86 n s ⟨0x66, false, [0x0F, 0x57], d, some (.reg r), []⟩
+      ((s.writeXmm d (s.xmm d ^^^ s.xmm r)).adv n)
   | xorpsSelf {n s d} : ExecX86 n s ⟨0, false, [0x0F, 0x57], d, some (.reg d), []⟩
       ((s.writeXmm d 0).adv n)
   | cvtsi2sd {n s d r} : ExecX86 n s ⟨0xF2, true, [0x0F, 0x2A], d, some (.reg r), []⟩
@@ -214,6 +238,24 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
         ((s.writeLow8 d (if r then 1 else 0)).adv n)
   | movzx8 {n s d r} : ExecX86 n s ⟨0, true, [0x0F, 0xB6], d, some (.reg r), []⟩
       ((s.write d (((s.r r.toNat).setWidth 8).setWidth 64)).adv n)
+  /-- `MOV r64, [base + index + disp]` (`REX.W 8B /r`, SDM vol. 2A, MOV). -/
+  | loadIdx64 {n s d b i off} :
+      ExecX86 n s ⟨0, true, [0x8B], d, some (.memIdx b i off), []⟩
+        ((s.write d (s.mem.read64 (s.addrIdx b i off))).adv n)
+  /-- `MOV r32, [base + index + disp]` (`8B /r` without `REX.W`): a 32-bit destination is
+  zero-extended to 64 bits (SDM vol. 1, §3.4.1.1). -/
+  | loadIdx32 {n s d b i off} :
+      ExecX86 n s ⟨0, false, [0x8B], d, some (.memIdx b i off), []⟩
+        ((s.write d (s.mem.read32 (s.addrIdx b i off))).adv n)
+  /-- `MOVZX r32, byte [base + index + disp]` (`0F B6 /r`, SDM vol. 2B, MOVZX), zero-extended
+  to 64 bits. -/
+  | movzxIdx8 {n s d b i off} :
+      ExecX86 n s ⟨0, false, [0x0F, 0xB6], d, some (.memIdx b i off), []⟩
+        ((s.write d (s.mem.read8 (s.addrIdx b i off))).adv n)
+  /-- `MOVZX r32, word [base + index + disp]` (`0F B7 /r`). -/
+  | movzxIdx16 {n s d b i off} :
+      ExecX86 n s ⟨0, false, [0x0F, 0xB7], d, some (.memIdx b i off), []⟩
+        ((s.write d (s.mem.read16 (s.addrIdx b i off))).adv n)
   | load64 {n s d b off} :
       ExecX86 n s ⟨0, true, [0x8B], d, some (.mem b off), []⟩
         ((s.write d (s.mem.read64 (s.addr b off))).adv n)
@@ -248,11 +290,11 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   /-- `IDIV r/m64` (`REX.W F7 /7`, SDM vol. 2A, IDIV): `RDX:RAX` divided by the signed operand,
   truncated toward zero; `RAX` := quotient, `RDX` := remainder (with the dividend's sign). A zero
   divisor or a quotient outside the signed 64-bit range raises `#DE`, which has no step here.
-  CF, OF, SF, ZF, AF and PF are undefined: CF takes any value, the others are unknown. -/
-  | idiv {n s r cf} : (s.r r.toNat).toInt ≠ 0 →
+  CF, OF, SF, ZF, AF and PF are undefined (`none`). -/
+  | idiv {n s r} : (s.r r.toNat).toInt ≠ 0 →
       -2 ^ 63 ≤ s.dividend.tdiv (s.r r.toNat).toInt → s.dividend.tdiv (s.r r.toNat).toInt < 2 ^ 63 →
       ExecX86 n s ⟨0, true, [0xF7], 7, some (.reg r), []⟩
-        ((({ s with flags := ⟨none, none, cf, none, none⟩ }.write 0
+        ((({ s with flags := ⟨none, none, none, none, none⟩ }.write 0
           (BitVec.ofInt 64 (s.dividend.tdiv (s.r r.toNat).toInt))).write 2
           (BitVec.ofInt 64 (s.dividend.tmod (s.r r.toNat).toInt))).adv n)
   /-- `LEA r64, [rip + disp32]` (`REX.W 8D /r` with `mod = 00`, `r/m = 101`; SDM vol. 2A, LEA,
@@ -269,6 +311,15 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | ret {s} : ExecX86 1 s ⟨0, false, [0xC3], 0, none, []⟩ s.ret
   | jmp {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0xE9], 0, none, [a, b, c, d]⟩ { s with pc := t }
+  /-- `JMP rel8` (`EB cb`, emitted by `x86_relax`). -/
+  | jmp8 {n s a t} : x86Target s.pc n (a.signExtend 32) = some t →
+      ExecX86 n s ⟨0, false, [0xEB], 0, none, [a]⟩ { s with pc := t }
+  /-- `Jcc rel8` (`70+cc cb`, emitted by `x86_relax`). -/
+  | jcc8Taken {n s cc a t} : cc.toNat < 16 → x86CondHolds s.flags cc = some true →
+      x86Target s.pc n (a.signExtend 32) = some t →
+      ExecX86 n s ⟨0, false, [0x70 ||| cc], 0, none, [a]⟩ { s with pc := t }
+  | jcc8Not {n s cc a} : cc.toNat < 16 → x86CondHolds s.flags cc = some false →
+      ExecX86 n s ⟨0, false, [0x70 ||| cc], 0, none, [a]⟩ (s.adv n)
   | jccTaken {n s cc a b c d t} : cc.toNat < 16 → x86CondHolds s.flags cc = some true →
       x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0x0F, 0x80 ||| cc], 0, none, [a, b, c, d]⟩ { s with pc := t }

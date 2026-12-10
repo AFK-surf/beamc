@@ -72,14 +72,14 @@ def divRemSaved (mem : Memory) (rsp rax rdx : BitVec 64) : Memory :=
 
 /-- `push rax; push rdx; mov rax, r10; cqo; idiv r11; mov r10, rdx|rax; pop rdx; pop rax`
 leaves every register but `r10` as it was, `r10` the quotient or remainder, the two saved words
-below `RSP`, and the arithmetic flags undefined (`cf` is whatever `idiv` left). -/
-theorem x86_divrem_run (code : List Std.U8) (s : X86St) (rem cf : Bool)
+below `RSP`, and the arithmetic flags undefined (`none`). -/
+theorem x86_divrem_run (code : List Std.U8) (s : X86St) (rem : Bool)
     (hb : X86BytesAt code s.pc (divRemBytes rem)) (hz : s.r 11 ≠ 0)
     (hov : s.r 10 ≠ BitVec.intMin 64 ∨ s.r 11 ≠ -1) :
     ∃ t, Star (x86LTS code) s [] t ∧ t.pc = s.pc + 15 ∧
       t.r = Function.update s.r 10 (divRemVal rem (s.r 10) (s.r 11)) ∧
       t.mem = divRemSaved s.mem (s.r 4) (s.r 0) (s.r 2) ∧
-      t.flags = ⟨none, none, cf, none, none⟩ := by
+      t.flags = ⟨none, none, none, none, none⟩ := by
   -- the intermediate states, in the shapes the `ExecX86` rules produce
   let s1 := (s.push (s.r (0 : BitVec 4).toNat)).adv 1
   let s2 := (s1.push (s1.r (2 : BitVec 4).toNat)).adv 1
@@ -87,7 +87,7 @@ theorem x86_divrem_run (code : List Std.U8) (s : X86St) (rem cf : Bool)
   let s4 := (s3.write 2 (if (s3.r 0).msb then -1 else 0)).adv 2
   let q := s4.dividend.tdiv (s4.r 11).toInt
   let r := s4.dividend.tmod (s4.r 11).toInt
-  let s5 := ((({ s4 with flags := ⟨none, none, cf, none, none⟩ } : X86St).write 0
+  let s5 := ((({ s4 with flags := ⟨none, none, none, none, none⟩ } : X86St).write 0
     (BitVec.ofInt 64 q)).write 2 (BitVec.ofInt 64 r)).adv 3
   let src : BitVec 4 := if rem then 2 else 0
   let s6 := (s5.write 10 (s5.r src.toNat)).adv 3
@@ -196,7 +196,7 @@ theorem x86_divrem_run (code : List Std.U8) (s : X86St) (rem cf : Bool)
         run_cons h3 decode_mov_rax_r10 ExecX86.movRR rfl fun h4 =>
         run_cons h4 decode_cqo ExecX86.cqo rfl fun h5 =>
         run_cons h5 decode_idiv_r11
-          (ExecX86.idiv (cf := cf) (show (s4.r 11).toInt ≠ 0 by rw [div4]; exact hz') qlo qhi) rfl fun h6 =>
+          (ExecX86.idiv (show (s4.r 11).toInt ≠ 0 by rw [div4]; exact hz') qlo qhi) rfl fun h6 =>
         run_cons h6 decode_mov_r10_rax ExecX86.movRR rfl fun h7 =>
         run_cons h7 decode_pop_rdx ExecX86.pop rfl fun h8 =>
         run_last h8 decode_pop_rax ExecX86.pop
@@ -208,7 +208,7 @@ theorem x86_divrem_run (code : List Std.U8) (s : X86St) (rem cf : Bool)
         run_cons h3 decode_mov_rax_r10 ExecX86.movRR rfl fun h4 =>
         run_cons h4 decode_cqo ExecX86.cqo rfl fun h5 =>
         run_cons h5 decode_idiv_r11
-          (ExecX86.idiv (cf := cf) (show (s4.r 11).toInt ≠ 0 by rw [div4]; exact hz') qlo qhi) rfl fun h6 =>
+          (ExecX86.idiv (show (s4.r 11).toInt ≠ 0 by rw [div4]; exact hz') qlo qhi) rfl fun h6 =>
         run_cons h6 decode_mov_r10_rdx ExecX86.movRR rfl fun h7 =>
         run_cons h7 decode_pop_rdx ExecX86.pop rfl fun h8 =>
         run_last h8 decode_pop_rax ExecX86.pop
@@ -217,13 +217,13 @@ theorem x86_divrem_run (code : List Std.U8) (s : X86St) (rem cf : Bool)
   · rw [show s8.mem = s7.mem by simp [s8, X86St.adv, X86St.pop, X86St.write], mem7, mem2]
   · simp [s8, s7, s6, s5, X86St.adv, X86St.pop, X86St.write]
 
-/-- `MachOp::DivRem` on x86-64 for **every** value `idiv` leaves in the undefined CF: whichever
-of `ExecX86.idiv`'s outcomes the hardware takes, the run ends related to the Mach effect. -/
-theorem x86_divrem_block_every_cf (rem cf : Bool) {code : List Std.U8} {s : X86St} {m : MState}
+/-- `MachOp::DivRem` on x86-64 from a related state: the (unique, `x86_exec_det`) run ends related
+to the Mach effect, with every arithmetic flag undefined (`idiv` leaves them `none`). -/
+theorem x86_divrem_run_rel (rem : Bool) {code : List Std.U8} {s : X86St} {m : MState}
     (hb : X86BytesAt code s.pc (divRemBytes rem)) (hr : RegsRelX86 m s)
     (hdef : EffPre (.DivRem rem) m) (henv : m.env.div = some ⟨10, 11, true⟩) :
     ∃ t, Star (x86LTS code) s [] t ∧ t.pc = s.pc + (divRemBytes rem).length ∧
-      t.flags.cf = cf ∧ RegsRelX86 (effOp (.DivRem rem) m) t := by
+      t.flags.cf = none ∧ RegsRelX86 (effOp (.DivRem rem) m) t := by
   have h0 : s.r 0 = m.regs 0 := hr.regs 0 (by decide)
   have h2 : s.r 2 = m.regs 2 := hr.regs 2 (by decide)
   have h4 : s.r 4 = m.regs 4 := hr.regs 4 (by decide)
@@ -233,7 +233,7 @@ theorem x86_divrem_block_every_cf (rem cf : Bool) {code : List Std.U8} {s : X86S
     true_and] at hdef
   obtain ⟨hz, hov⟩ := hdef
   obtain ⟨t, run, pc, regs, mem, flags⟩ :=
-    x86_divrem_run code s rem cf hb (by rw [h11]; exact hz) (by rw [h10, h11]; exact hov)
+    x86_divrem_run code s rem hb (by rw [h11]; exact hz) (by rw [h10, h11]; exact hov)
   refine ⟨t, run, by rw [pc, divRemBytes_length], by rw [flags], ?_⟩
   simp only [effOp, MState.divRem, MState.divCfg, henv, Option.getD_some, ite_true]
   refine ⟨fun r hr' => ?_, fun a b hab => ?_, ?_, fun ov hov' => ?_, fun src hs => ?_⟩
@@ -246,13 +246,12 @@ theorem x86_divrem_block_every_cf (rem cf : Bool) {code : List Std.U8} {s : X86S
   · simp [MState.set, MState.setFlags] at hov'
   · simp [MState.set, MState.setFlags] at hs
 
-/-- `MachOp::DivRem` on x86-64 as a block (the run with CF cleared; `x86_divrem_block_every_cf`
-gives every CF). -/
+/-- `MachOp::DivRem` on x86-64 as a block. -/
 theorem x86_divrem_block (rem : Bool) :
     BlockX86 (divRemBytes rem) (effOp (.DivRem rem))
       (fun m => EffPre (.DivRem rem) m ∧ m.env.div = some ⟨10, 11, true⟩) := by
   intro code s m hb hr ⟨hdef, henv⟩
-  obtain ⟨t, run, pc, -, rel⟩ := x86_divrem_block_every_cf rem false hb hr hdef henv
+  obtain ⟨t, run, pc, -, rel⟩ := x86_divrem_run_rel rem hb hr hdef henv
   exact ⟨t, run, pc, rel⟩
 
 end BeamcProofs.Sim

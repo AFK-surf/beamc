@@ -81,6 +81,12 @@ theorem sim_a64_of_layout {ops code addr pending} (h : A64Layout ops code addr p
       exact a64_straight_match h hl trivial hs trivial
     | divRem hl hdef =>
       exact a64_straight_match h hl trivial hs hdef
+    | loadIdx hl _ _ _ hsz =>
+      exact a64_straight_match h hl trivial hs hsz
+    | floatNeg hl _ _ hdef =>
+      exact a64_straight_match h hl trivial hs hdef
+    | floatCmp hl _ _ =>
+      exact a64_straight_match h hl trivial hs trivial
     | floatBin hl _ _ _ hen =>
       exact a64_straight_match h hl trivial hs hen
     | floatSqrt hl _ _ hen =>

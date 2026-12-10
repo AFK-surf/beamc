@@ -22,8 +22,7 @@ theorem alu_rr3_block (e : encode.aarch64.A64Emitter) (op : mach.AluOp) (d n sr 
     · simp only [A64St.adv, A64St.setF, wz_r5 s d hd.1, ↓reduceIte, Bool.false_eq_true,
         shiftReg_zero]
       rw [ra, rb]
-      exact rel_congr (rel_write hr hd _ none (addFlags (m.regs n.val) (m.regs sr.val))
-        (by simp [aluFlags])) rfl rfl
+      exact rel_congr (rel_alu hr hd .Add _ _ _ (addFlags_ok _ _)) rfl rfl
   · refine ⟨_, ExecA64.addSubReg (by decide), ?_, ?_⟩
     · simp [A64St.adv, A64St.setF, wz_r5 s d hd.1]
     · simp only [A64St.adv, A64St.setF, wz_r5 s d hd.1, ↓reduceIte, shiftReg_zero]
@@ -35,19 +34,19 @@ theorem alu_rr3_block (e : encode.aarch64.A64Emitter) (op : mach.AluOp) (d n sr 
     · simp only [A64St.adv, wz_r5 s d hd.1, shiftReg_zero, show ((0 : BitVec 2) = 3) = False by decide,
         ↓reduceIte, ite_false]
       rw [ra, rb]
-      exact rel_congr (rel_write hr hd _ none s.nzcv (by simp [aluFlags])) (by simp [logicOp, aluVal]) rfl
+      exact rel_congr (rel_alu hr hd _ _ _ s.nzcv trivial) (by simp [logicOp, aluVal]) rfl
   · refine ⟨_, ExecA64.logicReg, ?_, ?_⟩
     · simp [A64St.adv, wz_r5 s d hd.1]
     · simp only [A64St.adv, wz_r5 s d hd.1, shiftReg_zero, show ((1 : BitVec 2) = 3) = False by decide,
         ↓reduceIte, ite_false]
       rw [ra, rb]
-      exact rel_congr (rel_write hr hd _ none s.nzcv (by simp [aluFlags])) (by simp [logicOp, aluVal]) rfl
+      exact rel_congr (rel_alu hr hd _ _ _ s.nzcv trivial) (by simp [logicOp, aluVal]) rfl
   · refine ⟨_, ExecA64.logicReg, ?_, ?_⟩
     · simp [A64St.adv, wz_r5 s d hd.1]
     · simp only [A64St.adv, wz_r5 s d hd.1, shiftReg_zero, show ((2 : BitVec 2) = 3) = False by decide,
         ↓reduceIte, ite_false]
       rw [ra, rb]
-      exact rel_congr (rel_write hr hd _ none s.nzcv (by simp [aluFlags])) (by simp [logicOp, aluVal]) rfl
+      exact rel_congr (rel_alu hr hd _ _ _ s.nzcv trivial) (by simp [logicOp, aluVal]) rfl
   · refine ⟨_, ExecA64.mulAdd, ?_, ?_⟩
     · simp [A64St.adv, wz_r5 s d hd.1]
     · simp only [A64St.adv, wz_r5 s d hd.1, ↓reduceIte, Bool.false_eq_true]
@@ -82,8 +81,10 @@ theorem alu_ri3_addsub_block (e : encode.aarch64.A64Emitter) (sub : Bool) (d n :
     refine ⟨e', [w], he, by simp [hb], by simp, block_one hdw fun s m hr => ?_⟩
     obtain ⟨s', hx, hpc, hxs, hn, hsp, hmem⟩ := exec_addsub_imm3 s m hr sub d n hd hnreg (imm.bv.setWidth 12)
     rw [imm12_pos imm hp.1 hp.2] at hxs hn
-    refine ⟨s', hx, hpc, rel_congr (rel_write hr hd _ _ s'.nzcv ?_) ?_ rfl hsp hmem⟩
-    · intro x y hxy; rw [hn]; exact hfl m _ x y hxy
+    refine ⟨s', hx, hpc, rel_congr (rel_alu hr hd (addSubOp sub) _ _ s'.nzcv ?_) ?_ rfl hsp hmem⟩
+    · rw [hn]; cases sub
+      · exact addFlags_ok _ _
+      · rfl
     · rw [hxs]; cases sub <;> simp [aluVal, addSubOp]
   by_cases hn : imm.val < 0 ∧ -4096 < imm.val
   · obtain ⟨e', w, he, hb, hdw⟩ := alu_ri3_addsub_neg_spec e sub d n imm hn.1 hn.2 (by omega)
@@ -94,15 +95,32 @@ theorem alu_ri3_addsub_block (e : encode.aarch64.A64Emitter) (sub : Bool) (d n :
     have hkn : ((BitVec.ofNat 12 (-imm.val).toNat).setWidth 64).toNat = (-imm.val).toNat := by
       simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat]; omega
     rw [hk] at hxs hnz
-    refine ⟨s', hx, hpc, rel_congr (rel_write hr hd _ _ s'.nzcv ?_) ?_ rfl hsp hmem⟩
-    · intro x y hxy; rw [hnz]
+    refine ⟨s', hx, hpc, rel_congr (rel_alu hr hd (addSubOp sub) _ _ s'.nzcv ?_) ?_ rfl hsp hmem⟩
+    · rw [hnz]
+      have k0 : 0 < (-(imm.bv.signExtend 64)).toNat := by rw [← hk, hkn]; omega
+      have k1 : (-(imm.bv.signExtend 64)).toNat < 2 ^ 63 := by rw [← hk, hkn]; omega
       cases sub
-      · simp [aluFlags, addSubOp] at hxy
-      · simp only [aluFlags, addSubOp, Option.some.injEq, Prod.mk.injEq] at hxy
-        obtain ⟨rfl, rfl⟩ := hxy
-        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-        rw [addFlags_eq_subFlags_neg _ _ (by rw [← hk, hkn]; omega) (by rw [← hk, hkn]; omega),
-          BitVec.neg_neg]
+      · simp only [Bool.not_false, ↓reduceIte, addSubOp]
+        generalize imm.bv.signExtend 64 = x at k0 k1
+        have hxmin : x ≠ BitVec.intMin 64 := by
+          intro e; subst e
+          have : (-(BitVec.intMin 64)).toNat = 2 ^ 63 := by decide
+          omega
+        have hneg : (-x).toInt = - x.toInt := BitVec.toInt_neg_of_ne_intMin hxmin
+        refine ⟨?_, ?_⟩
+        · rw [subFlags_z]
+          congr 1
+          apply propext
+          constructor
+          · intro e; rw [e]; simp
+          · intro e; exact eq_neg_of_add_eq_zero_left e
+        · rw [subFlags_v, hneg, sub_neg_eq_add]
+          congr 1
+          apply propext
+          constructor <;> intro e <;> omega
+      · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, addSubOp]
+        show addFlags _ _ = subFlags _ _
+        rw [addFlags_eq_subFlags_neg _ _ k0 k1, BitVec.neg_neg]
     · rw [hxs]; cases sub <;> simp [aluVal, addSubOp, BitVec.sub_eq_add_neg]
   · obtain ⟨e', ws, hr, hb, hl, hblk⟩ := large_block_off
       (eff := effAluRI3 (addSubOp sub) d.val n.val imm)
@@ -111,7 +129,10 @@ theorem alu_ri3_addsub_block (e : encode.aarch64.A64Emitter) (sub : Bool) (d n :
         · simp [A64St.adv, A64St.setF, wz_r5 s d hd.1]
         · simp only [A64St.adv, A64St.setF, wz_r5 s d hd.1, ↓reduceIte, shiftReg_zero, rz16,
             h16, rel_reg hr hnreg]
-          exact rel_congr (rel_write hr hd _ _ _ (fun x y hxy => hfl m _ x y hxy))
+          exact rel_congr (rel_alu hr hd (addSubOp sub) _ _ _ (by
+              cases sub
+              · exact addFlags_ok _ _
+              · rfl))
             (by cases sub <;> simp [aluVal, addSubOp]) rfl)
     exact ⟨e', ws, hr, hb, hl, hblk⟩
 
@@ -133,14 +154,16 @@ theorem alu_ri3_logic_block (e : encode.aarch64.A64Emitter) (op : mach.AluOp) (o
     refine ⟨_, ExecA64.logicImm hbm, ?_, ?_⟩
     · rw [ite_eq_right h3]; simp [A64St.adv, wsp_r5 s d hd.1]
     · simp only [A64St.adv, h3, ↓reduceIte, wsp_r5 s d hd.1, rel_reg hr hn, hlo]
-      exact rel_congr (rel_write hr hd _ _ s.nzcv (by simp [hf])) rfl rfl
+      exact rel_congr (rel_alu hr hd op _ _ s.nzcv (by
+        cases op <;> simp [logicOpc] at hop <;> trivial)) rfl rfl
   · exact large_block_off hL fun s m hr h16 => by
       obtain ⟨hlo, h3, hf⟩ := logicOp_of op opc hop (m.regs n.val) (imm.bv.signExtend 64)
       refine ⟨_, ExecA64.logicReg, ?_, ?_⟩
       · rw [ite_eq_right h3]; simp [A64St.adv, wz_r5 s d hd.1]
       · simp only [A64St.adv, h3, ↓reduceIte, wz_r5 s d hd.1, rel_reg hr hn, shiftReg_zero, rz16,
           h16, hlo]
-        exact rel_congr (rel_write hr hd _ _ s.nzcv (by simp [hf])) rfl rfl
+        exact rel_congr (rel_alu hr hd op _ _ s.nzcv (by
+        cases op <;> simp [logicOpc] at hop <;> trivial)) rfl rfl
 
 /-- `AluRI Mul d, imm`: `mov_imm x16, sext(imm)` + `madd d, d, x16, xzr`. -/
 theorem alu_ri3_mul_block (e : encode.aarch64.A64Emitter) (d n : Std.U8) (imm : Std.I32)

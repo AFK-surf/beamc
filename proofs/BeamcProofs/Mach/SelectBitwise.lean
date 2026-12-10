@@ -60,7 +60,7 @@ theorem emit_bif_xor_tag_hot {s out : mach.Sel} {reg : U8}
   have emit : mach.emit s (.AluRI .Or reg 15#i32) = ok out := by
     simpa only [mach.emit_bif_xor_tag, ite_true] using run
   refine ⟨(emit_hot_append hot emit).1, fun m => ?_⟩
-  simp only [effOp, effAluRI, effAluRI3, aluVal, MState.setFlags, MState.set, Function.update_self]
+  simp only [effOp, effAluRI, effAluRI3, MState.alu_regs, aluVal, Function.update_self]
   rfl
 
 private theorem copy_hot

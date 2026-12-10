@@ -151,7 +151,7 @@ theorem make_cons_register_effect (m : MState) (head tail heap result : U8)
       out.regs result.val = m.regs heap.val + 1#64 ∧
       out.regs heap.val = m.regs heap.val + 16#64 := by
   simp [fragmentState, effOp, MState.store64, MState.addr, MState.set, MState.adv,
-    MState.setFlags, BeamcProofs.Sim.effAluRI, BeamcProofs.Sim.effAluRI3,
+    MState.setFlags, BeamcProofs.Sim.effAluRI, BeamcProofs.Sim.effAluRI3, MState.alu_regs, MState.alu_mem,
     BeamcProofs.Sim.aluVal, distinct, Ne.symm distinct]
 
 end BeamcProofs.Mach.SelectRefinement

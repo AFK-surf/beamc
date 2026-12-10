@@ -30,7 +30,7 @@ COMPOSE_PREMISES = [
     "binding the ENCODE witness opAddr to the image layout the selection's groups run over (B2, V1.9: verify_encoded soundness supplies the real opAddr and non-empty byte spans; until then opAddr is a free witness and an empty span meets block)",
     "using gc_preserves_full with the coverage GcCovered hands over",
     "binding the Mach env (prims, syms, div configuration) to the image's tables and patched fields (B2, V1.9 field checks; V2 for the call/ret env switch in MachEv)",
-    "x86 LTS is nondeterministic since ExecX86.idiv (undefined CF): the native simulation needs every ISA run matched, so BlockX86's one-run form is not enough for rules with havoc (x86_divrem_block_every_cf covers DivRem for every CF; Front B to make the block shape universal with the V1.2 xflags work)",
+    "using ISA determinism to match every native run: x86/A64 LTS are deterministic within the EffPre fragment (x86_step_det / a64_step_det; the only nondeterministic rules, the NaN self-subtractions, are excluded by binEnabled: x86_floatSD_not_nanSelf / a64_fpBin_not_nanSelf), and star_nil_comparable turns a block's run into every run",
 ]
 # Layer 3: optimizer stages expanded. The input premises of proved passes are read from
 # `Top/OptimizerInputs.lean` (mechanical: every row names a Lean field resolved at build time);
@@ -89,7 +89,7 @@ DRIVER_ITEMS = [
 ]
 # Mach -> ISA (the ENCODE scope). MachOp constructors split five ways (EffectOp and EnvEffectOp
 # are read from Top/Obligations.lean); the script checks the split is a partition of the
-# extracted MachOp. EnvEffectOp ops (DivRem, LeaSym, PrimDesc) have an effOp meaning and block
+# extracted MachOp. EnvEffectOp ops (DivRem, LeaSym, PrimDesc, FloatNeg) have an effOp meaning and block
 # lemmas whose premise is the Mach env agreeing with the target and the image's patched fields
 # (EncodedPatched*); one row per (op, ISA) until Top's block takes that premise (V5). ENCODE quantifies over EffectOp only; per-op block lemmas are read from
 # FragX86 / FragA64 (the per-op lemmas on the extracted emit_op, which production calls op by op).
@@ -100,10 +100,11 @@ MACH_CONTROL = ["Label", "Jmp", "Jcc"]
 # rt-thunk, grow, sites and shared stubs cover the unextracted expected bytes.
 MACH_EVENT_OPS = ["CallFunc", "CallRt", "TailJmpFunc", "GrowStack", "FrameEnter", "FrameExit", "Ret",
                   "Trap", "CallInd", "TailJmpInd"]
-# Data ops effOp does not model yet: one row per (op, ISA) for effOp semantics + block lemma.
+# Data ops effOp does not model yet: one row per (op, ISA) for effOp semantics + block lemma
+# (empty since V1.2 gave LoadIdx, FloatNeg and FloatCmp their effOp meaning).
 # (LeaSym's relocation and PrimDesc's patched ID are now the env-premise rows above; their
 # unextracted parts are B2's opaque rows sym-names, prim and witness-prims.)
-MACH_DATA_NO_EFFECT = ["LoadIdx", "FloatNeg", "FloatCmp"]
+MACH_DATA_NO_EFFECT = []
 # Byte facts of the production encoder that the per-op lemmas do not give.
 ENCODE_GAPS = [
     "ENC-X86-REL8 (Front B, V1.R1): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved)",

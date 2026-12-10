@@ -12,11 +12,10 @@ theorem update_update (f : Nat → BitVec 64) (d : Nat) (a b : BitVec 64) :
   funext k; by_cases h : k = d <;> simp [Function.update, h]
 
 def effAluRR3 (op : mach.AluOp) (d n sr : Nat) (m : MState) : MState :=
-  (m.set d (aluVal op (m.regs n) (m.regs sr))).setFlags (aluFlags op (m.regs n) (m.regs sr))
+  m.alu op d (m.regs n) (m.regs sr)
 
 def effAluRI3 (op : mach.AluOp) (d n : Nat) (imm : Std.I32) (m : MState) : MState :=
-  (m.set d (aluVal op (m.regs n) (imm.bv.signExtend 64))).setFlags
-    (aluFlags op (m.regs n) (imm.bv.signExtend 64))
+  m.alu op d (m.regs n) (imm.bv.signExtend 64)
 
 def effAluRR (op : mach.AluOp) (d sr : Nat) := effAluRR3 op d d sr
 
@@ -40,6 +39,9 @@ def effOp : mach.MachOp → MState → MState
   | .DivRem rem, m => m.divRem rem
   | .LeaSym d sym, m => m.set d.val (m.env.syms sym)
   | .PrimDesc d l, m => m.set d.val (m.env.prims l)
+  | .LoadIdx d b i size, m => m.set d.val (m.mem.readSized (m.regs b.val + m.regs i.val) size.val)
+  | .FloatNeg d s, m => m.floatNeg d.val s.val
+  | .FloatCmp a b, m => m.fcmp a.val b.val
   | .FloatBin op d a b, m => m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))
   | .FloatSqrt d a, m => m.set d.val (F64.sqrtWord (m.regs a.val))
   | .IntToFloat d s, m => m.set d.val (F64.ofSigned (m.regs s.val))
@@ -54,8 +56,17 @@ def effOp : mach.MachOp → MState → MState
 
 theorem MState.divRem_pc (m : MState) (rem : Bool) : (m.divRem rem).pc = m.pc := rfl
 
+theorem MState.floatNeg_pc (m : MState) (d s : Nat) : (m.floatNeg d s).pc = m.pc := by
+  unfold MState.floatNeg; split <;> rfl
+
 @[simp] theorem effOp_pc (op : mach.MachOp) (m : MState) : (effOp op m).pc = m.pc := by
-  cases op <;> first | rfl | (simp only [effOp]; split <;> rfl) | exact MState.divRem_pc _ _
+  cases op
+  case AluRR => exact MState.alu_pc _ _ _ _ _
+  case AluRI => exact MState.alu_pc _ _ _ _ _
+  case Shift => exact MState.shift_pc _ _ _ _ _
+  case FloatNeg => exact MState.floatNeg_pc _ _ _
+  case DivRem => exact MState.divRem_pc _ _
+  all_goals first | rfl | (simp only [effOp]; split <;> rfl)
 
 /-- A SetCC source step requires a condition whose truth value is defined. -/
 def EffPre (op : mach.MachOp) (m : MState) : Prop :=
@@ -65,6 +76,8 @@ def EffPre (op : mach.MachOp) (m : MState) : Prop :=
   | .FloatSqrt _ a => F64.sqrtEnabled (m.regs a.val)
   | .FloatToInt _ s => F64.truncInRange (m.regs s.val)
   | .DivRem _ => m.divDefined
+  | .LoadIdx _ _ _ size => LoadIdxSize size
+  | .FloatNeg d s => m.fnegDefined d.val s.val
   | _ => True
 
 /-- Straight-line ops (no label, no branch). -/

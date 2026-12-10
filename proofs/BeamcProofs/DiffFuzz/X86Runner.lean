@@ -46,14 +46,14 @@ private def toHexFixed (n : Nat) (digits : Nat) : String :=
 private def u8ToStd (b : UInt8) : Std.U8 := ⟨BitVec.ofNat 8 b.toNat⟩
 
 private def flagsOfMask (mask : Nat) : X86Flags where
-  cf := mask.testBit 0
+  cf := some (mask.testBit 0)
   parity := some (mask.testBit 2)
   zf := some (mask.testBit 6)
   sf := some (mask.testBit 7)
   overflow := some (mask.testBit 11)
 
 private def flagsToMask (f : X86Flags) : Nat :=
-  (if f.cf then 0x001 else 0) +
+  (if f.cf.getD false then 0x001 else 0) +
   (if f.parity.getD false then 0x004 else 0) +
   (if f.zf.getD false then 0x040 else 0) +
   (if f.sf.getD false then 0x080 else 0) +

@@ -17,21 +17,21 @@ theorem shift3_block (e : encode.aarch64.A64Emitter) (op : mach.ShiftOp) (d n am
     obtain ⟨e', w, he, hb, hw⟩ := shift3_lsl_spec e d n amt h
     refine ⟨e', w, he, hb, block_one hw fun s m hr => ⟨_, ExecA64.bitfieldLsl, ?_, ?_⟩⟩
     · simp [A64St.adv, wz_r5 s d hd.1]
-    · simp only [A64St.adv, wz_r5 s d hd.1, rel_reg hr hn, amount, MState.shift, shiftVal]
+    · simp only [A64St.adv, wz_r5 s d hd.1, rel_reg hr hn, amount, MState.shift, shiftVal, hr.flagless.2, Bool.false_eq_true, false_and, ite_false]
       exact rel_congr (rel_write hr hd _ none s.nzcv (by simp)) rfl rfl
   | Shr =>
     obtain ⟨e', w, he, hb, hw⟩ := shift3_right_spec e false d n amt h
     refine ⟨e', w, he, hb, block_one hw fun s m hr => ⟨_, ExecA64.bitfieldRight, ?_, ?_⟩⟩
     · simp [A64St.adv, wz_r5 s d hd.1]
     · simp only [A64St.adv, Bool.false_eq_true, ↓reduceIte, wz_r5 s d hd.1,
-        rel_reg hr hn, amount, MState.shift, shiftVal]
+        rel_reg hr hn, amount, MState.shift, shiftVal, hr.flagless.2, Bool.false_eq_true, false_and, ite_false]
       exact rel_congr (rel_write hr hd _ none s.nzcv (by simp)) rfl rfl
   | Sar =>
     obtain ⟨e', w, he, hb, hw⟩ := shift3_right_spec e true d n amt h
     refine ⟨e', w, he, hb, block_one hw fun s m hr => ⟨_, ExecA64.bitfieldRight, ?_, ?_⟩⟩
     · simp [A64St.adv, wz_r5 s d hd.1]
     · simp only [A64St.adv, ↓reduceIte, wz_r5 s d hd.1,
-        rel_reg hr hn, amount, MState.shift, shiftVal]
+        rel_reg hr hn, amount, MState.shift, shiftVal, hr.flagless.2, Bool.false_eq_true, false_and, ite_false]
       exact rel_congr (rel_write hr hd _ none s.nzcv (by simp)) rfl rfl
 
 end BeamcProofs.Sim

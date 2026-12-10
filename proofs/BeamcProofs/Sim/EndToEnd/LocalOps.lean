@@ -56,12 +56,19 @@ theorem select_alu {ops : List mach.MachOp} {m : MState} {d a b : U8} {op : mach
     (hd : IsGpr d) (ha : IsGpr a) (hb : IsGpr b) (hn : b.val ≠ d.val) :
     let x := m.regs a.val
     let y := m.regs b.val
-    Star (machLTS ops) m [] (((m.set d.val (aluVal op x y)).setFlags (aluFlags op x y)).adv.adv) := by
+    Star (machLTS ops) m [] ((m.alu op d.val x y).adv.adv) := by
   let mid := (m.set d.val (m.regs a.val)).adv
   have hm : (machLTS ops).step m none mid := ⟨rfl, .movRR h0 hd ha⟩
   have hh : MachStep ops mid _ := MachStep.aluRR h1 hd hb
-  refine Star.step (e := none) hm (Star.single (e := none) ⟨rfl, ?_⟩)
-  simpa [mid, MState.adv, MState.set, MState.setFlags, Function.update, hn] using hh
+  have e1 : mid.regs d.val = m.regs a.val := by simp [mid, MState.adv, MState.set]
+  have e2 : mid.regs b.val = m.regs b.val := by
+    simp [mid, MState.adv, MState.set, Function.update, hn]
+  rw [e1, e2] at hh
+  have e3 : (mid.alu op d.val (m.regs a.val) (m.regs b.val)).adv =
+      (m.alu op d.val (m.regs a.val) (m.regs b.val)).adv.adv := by
+    simp only [mid, MState.alu_adv, MState.alu_set_same]
+  rw [e3] at hh
+  exact Star.step (e := none) hm (Star.single (e := none) ⟨rfl, hh⟩)
 
 theorem select_cmp_branch {ops : List mach.MachOp} {m : MState} {a b : U8}
     {c : mach.Cond} {label : U32} {target : Nat} {take : Bool}
@@ -77,7 +84,7 @@ theorem select_cmp_branch {ops : List mach.MachOp} {m : MState} {a b : U8}
     subst c
     cases hc
   have hcond : mid.condition c = some take := by
-    rw [mid.condition_cmp c hcmp]
+    rw [mid.condition_of_flags c hcmp (a := m.regs a.val) (b := m.regs b.val) rfl]
     exact hc
   cases take
   · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccNot h1 hcond⟩)
