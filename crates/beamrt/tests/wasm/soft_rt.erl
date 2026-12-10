@@ -308,7 +308,9 @@ oom_groups() ->
          expect(system_limit, fun(N) -> unicode:characters_to_binary(binary:copy(Text, N)) end)},
         {replace_48, fun() -> 3 * ?MIB end,
          expect(system_limit, fun(N) -> binary:replace(binary:copy(Text, N), <<"f0">>, <<"F0">>, [global]) end)},
-        {gc_heap_1m, fun() -> 1000000 end, expect(retried, fun heap_hog/1)},
+        %% 1.2 M cells: the middle of where the fullsweep needs the exact-size space on both
+        %% Linux x86-64 and macOS aarch64 builds (1.1-1.5 M and 1.0-1.3 M measured).
+        {gc_heap_1200k, fun() -> 1200000 end, expect(retried, fun heap_hog/1)},
         {gc_heap_2m, fun() -> 2000000 end, expect(killed, fun heap_hog/1)},
         {gc_alloc_shortfall, fun() -> 10000 end, everywhere(killed, fun alloc_shortfall/1)}
     ].
@@ -363,10 +365,12 @@ alloc_shortfall(N) ->
     N = length(Big),
     ok.
 
-%% A list of N cells kept live while a binary comprehension makes binary-pressure collections.
+%% A list of N cells kept live through a fullsweep. (A binary comprehension used to force
+%% fullsweeps here by binary pressure, but only because every append charged the whole binary.)
 heap_hog(N) ->
     erlang:process_flag(max_heap_size, 0),
     Big = dup(N, {N, 1}, []),
+    true = erlang:garbage_collect(),
     P = << <<((I * 31 + 7) rem 256)>> || I <- sequence(60000, []) >>,
     {N, 60000} = {length(Big), byte_size(P)},
     ok.
@@ -409,7 +413,9 @@ bulk_groups() ->
          fun(B) -> binary_to_term(B) end},
         {phash2, fun() -> binary:copy(Text, 4 * ?MIB) end, fun(B) -> erlang:phash2(B) end},
         {unicode, fun() -> binary:copy(Text, 2 * ?MIB) end,
-         fun(B) -> unicode:characters_to_binary(B) end}
+         fun(B) -> unicode:characters_to_binary(B) end},
+        {append_shared_limit, fun() -> binary:copy(<<"a short line of text here\n">>, 5042) end,
+         fun(Doc) -> {size, 126050} = append_limited(binary:split(Doc, <<"\n">>, [global])) end}
     ].
 
 bulk(Group, Input, Fun) ->
@@ -605,3 +611,15 @@ pair_calls(_, 0) -> ok;
 pair_calls(Server, N) ->
     N = call(Server, N),
     pair_calls(Server, N - 1).
+
+%% Appends Lines to one binary in a process whose 64 MiB max_heap_size counts shared
+%% binaries: each append is charged for the bytes it adds, so the process is not killed.
+append_limited(Lines) ->
+    Append = fun() -> exit({size, byte_size(append_all(Lines, <<>>))}) end,
+    {Pid, Ref} = spawn_opt(Append, [monitor, {max_heap_size, #{size => 8388608, kill => true,
+                                                                 error_logger => false,
+                                                                 include_shared_binaries => true}}]),
+    receive {'DOWN', Ref, process, Pid, Reason} -> Reason end.
+
+append_all([], Acc) -> Acc;
+append_all([L | Lines], Acc) -> append_all(Lines, <<Acc/binary, L/binary>>).

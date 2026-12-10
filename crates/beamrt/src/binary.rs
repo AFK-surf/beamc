@@ -1366,8 +1366,10 @@ pub(crate) enum BsOutput {
     },
     Refc(OwnedRcBinary),
     Owned(BitWriter),
+    /// `original`, `from` bytes long, extended in place to `len` bytes.
     Appended {
         original: Eterm,
+        from: usize,
         len: usize,
     },
 }
@@ -1387,10 +1389,14 @@ impl BsOutput {
                 heap::make_refc_binary(a, rc, len)
             }
             Self::Owned(w) => w.finish(a),
-            Self::Appended { original, len } => {
+            Self::Appended { original, from, len } => {
                 let rc = original.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
                 unsafe { RcBinary::inc(rc) };
-                heap::make_refc_binary(a, rc, len)
+                // Charge the process only for the words the append added, as OTP's
+                // `update_wb_overhead` (erl_bits.c) does: the buffer's first `from` bytes
+                // were charged when the binary this one extends was made. Charging every
+                // append its whole length added up to the square of the final size.
+                heap::make_refc_binary_charged(a, rc, len, (len / 8 - from / 8) * 8)
             }
         }
     }
@@ -1524,7 +1530,7 @@ fn bs_append(
                 if let Some(written) = write_aligned_tail(tail.clone(), dst)? {
                     let len = size + written;
                     reservation.end = len;
-                    return Ok(Some(BsOutput::Appended { original: bin, len }));
+                    return Ok(Some(BsOutput::Appended { original: bin, from: size, len }));
                 }
             }
         }
@@ -1562,7 +1568,7 @@ fn copy_append(
             input?.write_bits(&mut packed);
         }
         if let Some(len) = append_packed_tail(bin, size, &packed.bytes) {
-            return Ok(Some(BsOutput::Appended { original: bin, len }));
+            return Ok(Some(BsOutput::Appended { original: bin, from: size, len }));
         }
         Some(packed.bytes)
     };
@@ -2311,6 +2317,28 @@ mod tests {
             };
             assert_eq!(bs_create(&mut f, &[int]), Err(BsError::BadArg));
         }
+    }
+
+    /// Appending in place charges the process for the appended bytes only, so 5,000
+    /// appends of 26 bytes add up to about the final size, not to the sum of every
+    /// intermediate size (`max_heap_size` with `include_shared_binaries` counts it).
+    #[test]
+    fn bs_append_in_place_charges_the_appended_bytes() {
+        let mut p = crate::process::Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let line = crate::heap::make_binary(&mut p, &[b'x'; 26]);
+        let mut acc = crate::heap::make_binary(&mut p, &[b'y'; 100]);
+        for _ in 0..5_000 {
+            acc = bs_create(&mut p, &[whole(acc), whole(line)]).unwrap();
+        }
+        let size = as_bytes(acc).unwrap().len();
+        assert_eq!(size, 100 + 5_000 * 26);
+        let charged = p.heap.binary_words();
+        assert!(charged <= 3 * size / 8, "{charged} words charged for {size} bytes");
     }
 
     use crate::heap::HeapFrag;

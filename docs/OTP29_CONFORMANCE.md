@@ -193,3 +193,9 @@ The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime B
 | `net_kernel` | 1/1 | 0 | 1/1 (100.0%) |
 | `string` | 1/1 | 0 | 1/1 (100.0%) |
 | **Total** | **554/556 (99.6%)** | **2** | **556/556 (100.0%)** |
+
+## Off-heap binaries under `max_heap_size`
+
+With `include_shared_binaries => true`, `max_heap_size` also counts the refc binaries a process references, as OTP counts `bin_old_vheap` and the off-heap overhead (`erl_gc.c`, `has_reached_max_heap_size`). A binary grown in place by `<<Acc/binary, X/binary>>` is charged for the bytes each append adds, as OTP's `update_wb_overhead` does (`erl_bits.c`), so appending up to N bytes charges about N bytes.
+
+One difference remains: OTP keeps one `BinRef` per buffer and points every binary that extends it at that `BinRef`, while beamc gives each of them its own ProcBin. After a collection, beamc counts every live one at its full size. A process that keeps many of the intermediate binaries of one buffer alive (each `Acc` of a fold, say) is therefore counted for each of them, where OTP counts the buffer once.
