@@ -146,14 +146,14 @@ INPUT_OWNERS = {
 # owner, the closing PR, as the lines reported them. A field without
 # an entry here fails the census.
 SCOPE_FRAGMENT_OWNERS = {
-    "frame": "F1 frame (13, 136, 172; 14/15 rejected by the OTP 29 loader): F-A PR-1",
-    "typeTests": "F2 type tests: F-A PR-1",
+    "frame": "F1 frame (13, 136, 172; 14/15 refused at decode, E1 DECODE row): reference semantics in #1051; LoaderShape => GroupLowers proved (Top/LoaderShape.lean shape_lowers); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
+    "typeTests": "F2 type tests: reference semantics in #1051; LoaderShape => GroupLowers proved (shape_lowers; 159 with arity 0 and 186/187/190 with a literal operand are outside LoaderShape, as OTP does not load them); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
     "floats": "F3 floats incl. FReg (96-102; 94/95 rejected by the OTP 29 loader): F-B 'float register opcodes'",
     "tupleRecord": "F4 set_tuple_element / get_record_field: F-B 'set_tuple_element, get_record_field and OTP record model'",
     "bits": "F5 bit syntax (118, 133, 138-143): F-B 'UTF, float and writable bitstring opcodes'",
-    "timeout": "F6 timeout: F-A PR-1",
+    "timeout": "F6 timeout: reference semantics in #1051; LoaderShape => GroupLowers proved (shape_lowers); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
     "metadata": "F7 nif_start / on_load: F-A PR-3",
-    "testHeap": "S1 test_heap with an allocation list: F-A PR-1",
+    "testHeap": "S1 test_heap with an allocation list: reference semantics in #1051; LoaderShape => GroupLowers proved (shape_lowers); closes with compile_program Ok => LoaderShape (E1, 12-11 03:00 UTC)",
     "startMatch": "S2 bs_start_match4 fail atom resume: F-B bitstring PR",
     "bitFlags": "S3 native / unusual flags: F-B bitstring PR",
     "createBin": "S4 bs_create_bin unit / all / system_limit: F-B bitstring PR",
