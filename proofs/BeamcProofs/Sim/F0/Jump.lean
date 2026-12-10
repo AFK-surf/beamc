@@ -146,7 +146,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 
 /-- The edge ops run as local steps with no events and change only the op. -/
 theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachOp} {m : MState}
-    (running : s.outcome = .running) (hops : prog.funcs[s.func]? = some ops) {kt : Nat}
+    (pok : ProgOk prog) (running : s.outcome = .running) (hops : prog.funcs[s.func]? = some ops) {kt : Nat}
     (edge : EdgeOps ops m.pc kt) :
     ∃ m', Run arch abi prog tbl runtime { s with m := m } [] { s with m := m' } ∧
       m'.pc = kt ∧ m'.regs = m.regs ∧ m'.mem = m.mem ∧ m'.env = m.env := by
@@ -154,19 +154,23 @@ theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachO
   · exact ⟨m, by simpa using Run.refl _, rfl, rfl, rfl, rfl⟩
   · have e : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
       .localOp running hops (.label hl)
-    exact ⟨m.adv, by simpa using Run.single e, rfl, rfl, rfl, rfl⟩
+    exact ⟨m.adv, by simpa using Run.single e (step_local' (s := { s with m := m }) pok running hops (.label hl)), rfl, rfl,
+      rfl, rfl⟩
   · have e1 : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.goto q } :=
       .localOp running hops (.jmp hj hq)
     have e2 : MachEvStep arch abi prog tbl runtime { s with m := m.goto q } []
         { s with m := (m.goto q).adv } :=
       .localOp running hops (.label hl')
-    exact ⟨(m.goto q).adv, by simpa using (Run.single e1).trans (Run.single e2), rfl, rfl, rfl, rfl⟩
+    have de2 : Det arch abi prog tbl runtime { s with m := m.goto q } []
+        { s with m := (m.goto q).adv } :=
+      step_local' (s := { s with m := m.goto q }) pok running hops (.label hl')
+    exact ⟨(m.goto q).adv, by simpa using (Run.single e1 (step_local' (s := { s with m := m }) pok running hops (.jmp hj hq))).trans (Run.single e2 de2), rfl, rfl, rfl, rfl⟩
 
 /-- **`jump`.** The source steps with no language-level events to the target block's first row,
 whose parameters hold the arguments; the Mach state runs the template without events to the
 target's boundary, and `MachRel` holds there. -/
 theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {params args : List ssa.ValId} {tpc : Nat}
@@ -180,7 +184,7 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)))
     (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) :
     ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
-      t'.frame.point = { t.frame.point with pc := tpc } ∧
+      t'.frame.point = { t.frame.point with pc := tpc } ∧ t'.stack = t.stack ∧
       ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t' := by
   obtain ⟨ops, k, moves, kt, hops, hk, laid, movesOk, edgeOps, hkt, locs⟩ := ok.ops
   obtain ⟨fc', hfc', -, hop, -, vals, typed⟩ := rel.here
@@ -252,14 +256,14 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     exact h2.symm
   -- The Mach side.
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running hops laid
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running hops laid
       movesOk (machRel_moveEnv rel)
   rw [← pc1] at edgeOps
   obtain ⟨m2, run2, pc2, regs2, mem2, env2⟩ :=
-    edge_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) rel.running hops edgeOps
+    edge_run (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime) pok rel.running hops edgeOps
   have words2 : ∀ l, srcWord arch m2 l = srcWord arch m1 l := by
     intro l; cases l <;> simp [srcWord, regs2, mem2]
-  refine ⟨tr, t', step, htr, by rw [hpoint]; rfl, { s with m := m2 },
+  refine ⟨tr, t', step, htr, by rw [hpoint]; rfl, hstack, { s with m := m2 },
     by simpa only [List.nil_append] using run1.trans run2, ?_⟩
   apply machRel_after archOk abiOk fits rel top hfc
     (fun r hr => by rw [regs2]; exact keep1 r hr)
