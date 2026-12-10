@@ -968,7 +968,10 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
         | .ok fields =>
           .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
         | .error exception => .failed exception process
-      else .failed badarg process
+      -- Source decoding creates through `putRecord` only by an atom id of the caller's own
+      -- module, where the layout is always accessible. A creation that cannot see the record
+      -- raises `{badrecord, {M, N}}`, as `erl_create_native_record` does.
+      else .failed (taggedError atomBadrecord (.tuple [.atom layout.modAtom, .atom layout.nameAtom])) process
     -- OTP 29.1.2 `erl_update_native_record` (`erl_record.c:381`) ignores the id.
     | false, .record modAtom nameAtom visibility fields :: vals =>
       if vals.length ≠ keys.length then .malformed
