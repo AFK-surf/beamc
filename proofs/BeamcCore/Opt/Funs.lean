@@ -33082,6 +33082,13 @@ def opt.gvn.ordered
     let i1 ← lift (UScalar.cast .U64 x)
     ok (i, i1)
 
+/-- [beamc_core::opt::gvn::exit_code]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs' -/
+def opt.gvn.exit_code (exit : Option ssa.BlockId) : Result Std.U64 := do
+  match exit with
+  | none => ok 0#u64
+  | some _ => ok 1#u64
+
 /-- [beamc_core::opt::gvn::key_of]:
     Source: 'crates/beamc-core/src/opt/gvn.rs' -/
 def opt.gvn.key_of
@@ -33110,19 +33117,22 @@ def opt.gvn.key_of
     let i1 ← opt.gvn.tc tys dst
     let i2 ← lift (UScalar.cast .U64 src)
     ok (some ({ op := 6#u8, ty := i1, a := i2, b := 0#u64, c := 0#u64 }, dst))
-  | ssa.SsaInstr.Add dst lhs rhs _ =>
+  | ssa.SsaInstr.Add dst lhs rhs overflow =>
     let (a, b) ← opt.gvn.ordered lhs rhs
     let i1 ← opt.gvn.tc tys dst
-    ok (some ({ op := 7#u8, ty := i1, a, b, c := 0#u64 }, dst))
-  | ssa.SsaInstr.Sub dst lhs rhs _ =>
+    let i2 ← opt.gvn.exit_code overflow
+    ok (some ({ op := 7#u8, ty := i1, a, b, c := i2 }, dst))
+  | ssa.SsaInstr.Sub dst lhs rhs overflow =>
     let i1 ← opt.gvn.tc tys dst
     let i2 ← lift (UScalar.cast .U64 lhs)
     let i3 ← lift (UScalar.cast .U64 rhs)
-    ok (some ({ op := 8#u8, ty := i1, a := i2, b := i3, c := 0#u64 }, dst))
-  | ssa.SsaInstr.Mul dst lhs rhs _ =>
+    let i4 ← opt.gvn.exit_code overflow
+    ok (some ({ op := 8#u8, ty := i1, a := i2, b := i3, c := i4 }, dst))
+  | ssa.SsaInstr.Mul dst lhs rhs overflow =>
     let (a, b) ← opt.gvn.ordered lhs rhs
     let i1 ← opt.gvn.tc tys dst
-    ok (some ({ op := 9#u8, ty := i1, a, b, c := 0#u64 }, dst))
+    let i2 ← opt.gvn.exit_code overflow
+    ok (some ({ op := 9#u8, ty := i1, a, b, c := i2 }, dst))
   | ssa.SsaInstr.IntDiv dst lhs rhs _ =>
     let i1 ← opt.gvn.tc tys dst
     let i2 ← lift (UScalar.cast .U64 lhs)

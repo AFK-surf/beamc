@@ -50,7 +50,8 @@ theorem production_key_components {types : Slice ssa.ValType} {instruction : ssa
     keyOperands instruction = some (key.op, key.a, key.b) ∧
       opt.gvn.tc types destination = ok key.ty := by
   cases instruction <;>
-    simp only [opt.gvn.key_of, production_sortedOperands, keyOperands, lift, bind_ok, bind_eq_ok] at actual ⊢
+    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_sortedOperands, keyOperands, lift,
+      bind_ok, bind_eq_ok] at actual ⊢
   all_goals
     first
     | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
@@ -71,7 +72,7 @@ theorem production_key_destination {types : Slice ssa.ValType} {instruction : ss
     (actual : opt.gvn.key_of types instruction = ok (some (key, destination))) :
     opt.ir.instr_defs instruction defs = alloc.vec.Vec.push defs destination := by
   cases instruction <;>
-    simp only [opt.gvn.key_of, lift, bind_ok, bind_eq_ok] at actual
+    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, lift, bind_ok, bind_eq_ok] at actual
   all_goals
     first
     | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
@@ -92,6 +93,43 @@ theorem production_keys_same_operands {types : Slice ssa.ValType} {first second 
     (right : opt.gvn.key_of types second = ok (some (key, secondDestination))) :
     keyOperands first = keyOperands second :=
   (production_key_components left).1.trans (production_key_components right).1.symm
+
+/-- The exit component of a production key: whether a checked `Add`, `Sub`
+or `Mul` has an overflow exit, `0` for every other keyed instruction. -/
+def keyExit (i : ssa.SsaInstr) : Std.U64 :=
+  match i with
+  | .Add _ _ _ exit | .Sub _ _ _ exit | .Mul _ _ _ exit => Extracted.Gvn.exitCode exit
+  | _ => 0#u64
+
+theorem production_key_exit {types : Slice ssa.ValType} {instruction : ssa.SsaInstr}
+    {key : opt.gvn.Key} {destination : ssa.ValId}
+    (actual : opt.gvn.key_of types instruction = ok (some (key, destination))) :
+    key.c = keyExit instruction := by
+  cases instruction <;>
+    simp only [opt.gvn.key_of, Extracted.Gvn.exit_code_eq, production_sortedOperands, keyExit, lift,
+      bind_ok, bind_eq_ok] at actual ⊢
+  all_goals
+    first
+    | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, destination) :=
+        Result.ok_injective actual
+      cases impossible
+    | try
+        generalize sortedOperands _ _ = inputs at actual
+        rcases inputs with ⟨low, high⟩
+        change Std.bind (opt.gvn.tc types _) _ = _ at actual
+        rw [bind_eq_ok] at actual
+      obtain ⟨_, _, actual⟩ := actual
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+      rfl
+
+/-- Equal production keys of two checked operations of the same kind agree on
+whether each has an overflow exit. -/
+theorem production_keys_same_exit {types : Slice ssa.ValType} {first second : ssa.SsaInstr}
+    {key : opt.gvn.Key} {firstDestination secondDestination : ssa.ValId}
+    (left : opt.gvn.key_of types first = ok (some (key, firstDestination)))
+    (right : opt.gvn.key_of types second = ok (some (key, secondDestination))) :
+    keyExit first = keyExit second :=
+  (production_key_exit left).symm.trans (production_key_exit right)
 
 private theorem same_type_code {first second : ssa.ValType}
     (same : opt.gvn.ty_code first = opt.gvn.ty_code second) : first = second := by
@@ -151,6 +189,27 @@ private theorem ordered_same_inputs {left right left' right' : ssa.ValId} {low h
   · exact .inl ⟨UScalar.eq_of_val_eq (l.symm.trans l'), UScalar.eq_of_val_eq (r.symm.trans r')⟩
 
 private theorem ordered_key_operands {types : Slice ssa.ValType} {tag : Std.U8}
+    {dst left right : ssa.ValId} {code : Result Std.U64} {key : opt.gvn.Key}
+    (numbered : (do
+      let (a, b) ← opt.gvn.ordered left right
+      let ty ← opt.gvn.tc types dst
+      let c ← code
+      ok (some (({ op := tag, ty, a, b, c } : opt.gvn.Key), dst))) =
+        ok (some (key, dst))) :
+    opt.gvn.ordered left right = ok (key.a, key.b) := by
+  rw [bind_eq_ok] at numbered
+  obtain ⟨⟨low, high⟩, ordered, numbered⟩ := numbered
+  change Std.bind (opt.gvn.tc types dst) _ = _ at numbered
+  rw [bind_eq_ok] at numbered
+  obtain ⟨ty, _, numbered⟩ := numbered
+  rw [bind_eq_ok] at numbered
+  obtain ⟨c, _, matched⟩ := numbered
+  have same : ({ op := tag, ty, a := low, b := high, c } : opt.gvn.Key) = key :=
+    congrArg Prod.fst (Option.some.inj (Result.ok_injective matched))
+  subst key
+  exact ordered
+
+private theorem ordered_plain_key_operands {types : Slice ssa.ValType} {tag : Std.U8}
     {dst left right : ssa.ValId} {key : opt.gvn.Key}
     (numbered : (do
       let (a, b) ← opt.gvn.ordered left right
@@ -172,7 +231,8 @@ private theorem add_key_operands {types : Slice ssa.ValType} {dst left right : s
     {failure : Option ssa.BlockId} {key : opt.gvn.Key}
     (numbered : opt.gvn.key_of types (.Add dst left right failure) = ok (some (key, dst))) :
     opt.gvn.ordered left right = ok (key.a, key.b) :=
-  ordered_key_operands (types := types) (tag := 7#u8) (dst := dst) numbered
+  ordered_key_operands (types := types) (tag := 7#u8) (dst := dst)
+    (code := opt.gvn.exit_code failure) numbered
 
 /-- Two additions that produce the same key in the extracted Rust pass
 compute the same boxed value for any environment of their typed SSA inputs. -/
@@ -203,8 +263,10 @@ theorem production_mul_key_agrees {types : Slice ssa.ValType}
     Prim.eval runtime modAtom process (.checkedI64 .mul) [.i64 (raw left), .i64 (raw right)] =
       Prim.eval runtime modAtom process (.checkedI64 .mul) [.i64 (raw left'), .i64 (raw right')] := by
   have same := ordered_same_inputs
-    (ordered_key_operands (types := types) (tag := 9#u8) (dst := dst) first)
-    (ordered_key_operands (types := types) (tag := 9#u8) (dst := dst') second)
+    (ordered_key_operands (types := types) (tag := 9#u8) (dst := dst)
+      (code := opt.gvn.exit_code failure) first)
+    (ordered_key_operands (types := types) (tag := 9#u8) (dst := dst')
+      (code := opt.gvn.exit_code failure') second)
   rcases same with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨rfl, rfl⟩
   · exact ⟨(boxed_add_mul_operand_order runtime modAtom process _ _).2,
@@ -231,8 +293,8 @@ theorem production_raw_equality_key_agrees {types : Slice ssa.ValType}
     Prim.eval runtime modAtom process .cmpI64Eq [.i64 (raw left), .i64 (raw right)] =
       Prim.eval runtime modAtom process .cmpI64Eq [.i64 (raw left'), .i64 (raw right')] := by
   have same := ordered_same_inputs
-    (ordered_key_operands (types := types) (tag := 12#u8) (dst := dst) first)
-    (ordered_key_operands (types := types) (tag := 12#u8) (dst := dst') second)
+    (ordered_plain_key_operands (types := types) (tag := 12#u8) (dst := dst) first)
+    (ordered_plain_key_operands (types := types) (tag := 12#u8) (dst := dst') second)
   rcases same with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · rfl
   · exact raw_eq_operand_order runtime modAtom process _ _
