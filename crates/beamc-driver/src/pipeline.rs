@@ -1374,6 +1374,110 @@ pub fn select_program_par(
     select_program_par_with_external(low, target, regalloc, &[])
 }
 
+/// V2 `verify_selection` gate (`BEAMC_VERIFY_SELECTION`): `off` (the default); `report` (verify,
+/// count and report, never fail);
+/// `on` (a mismatch in a covered function is a `CompileError`; functions with forms the
+/// validator has no rules for yet are counted as uncovered and accepted); `strict` (`on`, and an
+/// uncovered function is a `CompileError` too).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VerifySelectionMode {
+    Off,
+    Report,
+    On,
+    /// `On`, and a function the validator does not cover is rejected too (the target mode
+    /// once coverage is 100%).
+    Strict,
+}
+
+pub fn verify_selection_mode() -> VerifySelectionMode {
+    static MODE: std::sync::OnceLock<VerifySelectionMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("BEAMC_VERIFY_SELECTION").as_deref() {
+        Ok("on") | Ok("1") => VerifySelectionMode::On,
+        Ok("strict") => VerifySelectionMode::Strict,
+        Ok("off") | Ok("0") => VerifySelectionMode::Off,
+        Ok("report") => VerifySelectionMode::Report,
+        // Default `off`: the validator still has known false rejects; it runs in our own gates
+        // (`report`/`on`). Changing the default is a separate, announced change.
+        Ok("") | Err(_) => VerifySelectionMode::Off,
+        // A value we do not know (a typo of `strict`, `ON`, `true`…) never weakens checking.
+        Ok(other) => {
+            eprintln!("beamc: unknown BEAMC_VERIFY_SELECTION={other:?}; using `strict`");
+            VerifySelectionMode::Strict
+        }
+    })
+}
+
+/// A `verify_selection` failure is a `CompileError` (`on` / `strict`).
+fn verify_selection_fail_closed() -> bool {
+    matches!(
+        verify_selection_mode(),
+        VerifySelectionMode::On | VerifySelectionMode::Strict
+    )
+}
+
+/// Some fail-closed validator is on, so no cached artifact may be reused: everything is
+/// produced (and validated) in this build. The single predicate every cache read consults
+/// (to be replaced by B2's structural cache-key / credential scheme).
+pub fn fresh_build_required() -> bool {
+    verify_encoded_enabled() || verify_selection_fail_closed()
+}
+
+/// Counters of the selection validator (report mode).
+pub static VERIFY_SELECTION_STATS: [std::sync::atomic::AtomicU64; 3] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// Run the selection validator on one selected function (no-op when the gate is off).
+pub fn verify_selected_function(
+    low: &beamc_core::lower_rt::LowProgram,
+    i: usize,
+    target: beamc_core::Target,
+    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
+    nothrow: &[bool],
+    match_ctx: u64,
+) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
+    let mode = verify_selection_mode();
+    let f = selected?;
+    if mode == VerifySelectionMode::Off {
+        return Ok(f);
+    }
+    use std::sync::atomic::Ordering::Relaxed;
+    // The validator runs by default: a bug in it must not abort a `report` build.
+    let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        beamc_core::mach_verify::verify_selection_fn(low, i, target, &f, nothrow, match_ctx)
+    }))
+    .unwrap_or_else(|_| {
+        Err(CompileError::new(
+            "verify_selection",
+            "verify_selection: validator panicked".to_string(),
+        ))
+    });
+    match verdict {
+        Ok(v) if v.covered => {
+            VERIFY_SELECTION_STATS[0].fetch_add(1, Relaxed);
+        }
+        Ok(v) => {
+            VERIFY_SELECTION_STATS[1].fetch_add(1, Relaxed);
+            if mode == VerifySelectionMode::Strict {
+                let mut m = String::from("function not covered by the selection validator (form ");
+                m.push_str(beamc_core::mach_verify::form_name(v.form));
+                m.push(')');
+                return Err(CompileError::new("verify_selection", m));
+            }
+        }
+        Err(e) => {
+            VERIFY_SELECTION_STATS[2].fetch_add(1, Relaxed);
+            if mode == VerifySelectionMode::On || mode == VerifySelectionMode::Strict {
+                return Err(e);
+            }
+            eprintln!("beamc: {}", e.message);
+        }
+    }
+    Ok(f)
+}
+
 pub fn select_program_par_with_external(
     low: &beamc_core::lower_rt::LowProgram,
     target: beamc_core::Target,
@@ -1385,7 +1489,7 @@ pub fn select_program_par_with_external(
     let match_ctx_params = beamc_core::mach::compute_match_ctx_params_with_external(low, extra_external);
     let idx: Vec<usize> = (0..low.functions.len()).collect();
     let selected = par_map(&idx, |_, &i| {
-        beamc_core::mach::select_function_with_match_ctx(
+        let f = beamc_core::mach::select_function_with_match_ctx(
             low,
             i,
             target,
@@ -1393,7 +1497,8 @@ pub fn select_program_par_with_external(
             &nothrow,
             compact_cold[i],
             match_ctx_params[i],
-        )
+        );
+        verify_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {

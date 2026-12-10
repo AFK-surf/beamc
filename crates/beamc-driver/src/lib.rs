@@ -26,7 +26,9 @@ pub use cabi_scan::{
     link_extra_needs_cabi_wrappers, link_extra_static_nifs, should_emit_cabi_wrappers,
     wasm_link_extra_static_nifs,
 };
-pub use pipeline::{set_verify_encoded, verified_outputs, verify_encoded_enabled, Timings};
+pub use pipeline::{
+    fresh_build_required, set_verify_encoded, verified_outputs, verify_encoded_enabled, Timings,
+};
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -2334,9 +2336,9 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
     let mut salted = program_salt.to_vec();
     encode_func_masks_salt(func_masks, &mut salted);
     let program_key = program_cache_key(raw, target, emit_cabi_wrappers, &salted);
-    // With `verify_encoded` on, a cached whole-program object is not reused: it was not
+    // With a fail-closed validator on, a cached whole-program object is not reused: it was not
     // validated in this build (it is still written back below).
-    let reuse = !pipeline::verify_encoded_enabled();
+    let reuse = !pipeline::fresh_build_required();
     if let Some(bytes) = cache.get_checked(&program_key).filter(|_| reuse) {
         if let Some(pre) = predecoded {
             drop_in_background(pre);

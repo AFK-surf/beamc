@@ -540,9 +540,11 @@ fn main() {
                 strip_exec_symbols,
                 bundle: &bundle.cache_salt(),
             });
-            // With `verify_encoded` on, a cached object is not reused (it was not validated in this
-            // build); it is still written below.
-            let cached = cas.get_checked(&key).filter(|_| !beamc_driver::verify_encoded_enabled());
+            // With a fail-closed validator on, a cached object is not reused (it was not validated
+            // in this build); it is still written below.
+            let cached = cas
+                .get_checked(&key)
+                .filter(|_| !beamc_driver::fresh_build_required());
             timings.mark("cas.pre_treeshake_lookup");
             if let Some(bytes) = cached {
                 if has_entry && !target.is_wasm() {
@@ -682,10 +684,10 @@ fn main() {
                     let program_key =
                         program_cache_key(&slices, core_target, emit_cabi_wrappers, &exe_salt);
                     let exe_key = beamc_driver::cas::build_key(b"exe-object", &[&program_key.0]);
-                    // Not reused with `verify_encoded` on (see the pre-tree-shake lookup).
+                    // Not reused with a fail-closed validator on (see the pre-tree-shake lookup).
                     let cached = cas
                         .get_checked(&exe_key)
-                        .filter(|_| !beamc_driver::verify_encoded_enabled());
+                        .filter(|_| !beamc_driver::fresh_build_required());
                     timings.mark("cas.exe_object_lookup");
                     if let Some((&flag, bytes)) = cached.as_deref().and_then(<[u8]>::split_first) {
                         if let Some(pre) = predecoded.take() {
@@ -895,6 +897,31 @@ fn main() {
     timings.mark(if emit_exe { "write_link" } else { "write_file" });
     if timings.enabled {
         eprint!("{}", timings.report());
+    }
+    if beamc_driver::pipeline::verify_selection_mode() != beamc_driver::pipeline::VerifySelectionMode::Off {
+        use std::sync::atomic::Ordering::Relaxed;
+        let st = &beamc_driver::pipeline::VERIFY_SELECTION_STATS;
+        eprintln!(
+            "beamc: verify_selection: {} functions verified, {} uncovered, {} mismatches",
+            st[0].load(Relaxed),
+            st[1].load(Relaxed),
+            st[2].load(Relaxed)
+        );
+        if st[2].load(Relaxed) > 0 {
+            eprintln!(
+                "beamc: WARNING: verify_selection: {} functions FAILED validation (validator \
+                 false rejects or miscompiles); BEAMC_VERIFY_SELECTION=on makes them errors.",
+                st[2].load(Relaxed)
+            );
+        }
+        if st[1].load(Relaxed) > 0 {
+            eprintln!(
+                "beamc: WARNING: verify_selection: {} functions were NOT checked (uncovered forms); \
+                 they are outside the selection-correctness theorem. Use \
+                 BEAMC_VERIFY_SELECTION=strict to reject them.",
+                st[1].load(Relaxed)
+            );
+        }
     }
     let cache_note = cache_note.trim_start_matches(", ");
     if cache_note.is_empty() {
