@@ -84,7 +84,7 @@ theorem sel_arith_i64_reg
     change Std.bind (mach.i64_register_arithmetic op work right false) _ = _
     rw [alu, bind_ok, emit, bind_ok]
   · intro m
-    simp only [effOp, BeamcProofs.Sim.effAluRR, BeamcProofs.Sim.effAluRR3,
+    simp only [effOp, BeamcProofs.Sim.effAluRR, BeamcProofs.Sim.effAluRR3, MState.alu_regs, MState.alu_mem,
       MState.setFlags, MState.set, Function.update_self]
 
 /-- The I64 sub and mul constructors enter the wrapping integer selector. -/

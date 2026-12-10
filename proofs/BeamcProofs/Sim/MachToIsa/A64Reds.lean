@@ -14,7 +14,8 @@ def a64WrittenReg : Inst → Option Reg
   | .addExt d _ _ | .logicReg _ _ d _ _ _ | .logicImm _ d _ _
   | .mulAdd _ d _ _ _ | .bitfield _ d _ _ _ | .smulh d _ _ | .sdiv d _ _ | .csinc d _ _ _
   | .rev _ d _ | .extr d _ _ _ | .adr _ d _ _ => some d
-  | .ldStImm true false d _ _ | .ldStUnscaled true false d _ _ | .ldStReg true false d _ _ => some d
+  | .ldStImm true false d _ _ | .ldStUnscaled true false d _ _ | .ldStReg true false d _ _
+  | .ldrRegNarrow _ d _ _ => some d
   | .fmovXD d _ | .fcvtzs d _ => some d
   | _ => none
 
@@ -51,7 +52,7 @@ private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenRe
   cases he
   case ldStImmD | ldStUnscaledD | ldStRegD =>
     exact transferD_keep_reds _ _ _ _
-  case fmovDD | fmovDX | scvtf | fpBin | fsqrt | fsubNonfiniteSelf =>
+  case fmovDD | fmovDX | scvtf | fpBin | fsqrt | fsubNonfiniteSelf | fneg =>
     exact wd_keep_reds _ _ _
   case branchLink => simp [A64St.wz, Function.update]
   case fmovXD | fcvtzs =>

@@ -265,6 +265,19 @@ theorem x86_emit_float_cmp (e : Em) (st : encode.x86_64.OpsState)
     have step := x86_step atPC dec ExecX86.ucomisd
     simpa only [next, order, xmm_rel related ha, xmm_rel related hb] using step
 
+/-- `UCOMISD a, b` implements `MachOp::FloatCmp`: the flag source is the comparison order. -/
+theorem x86_float_cmp_block {bs a b} (ha : X86Fpr a.val) (hb : X86Fpr b.val)
+    (dec : decodeX86 (bs.map (·.bv)) = some
+      ⟨0x66, false, [0x0F, 0x2E], a.bv.setWidth 4, some (.reg (b.bv.setWidth 4)), []⟩) :
+    BlockX86 bs (effOp (.FloatCmp a b)) := by
+  intro code s m hf h _
+  refine ⟨_, x86_run_one hf dec ExecX86.ucomisd, rfl, h.tracked, by simp [effOp, MState.fcmp,
+    MState.setFlags], h.mem, by simp [effOp, MState.fcmp, MState.setFlags], ?_⟩
+  intro src hs
+  simp only [effOp, MState.fcmp, MState.setFlags, Option.some.injEq] at hs
+  subst hs
+  simp [X86FlagSrcAgree, X86St.adv, xmm_rel h ha, xmm_rel h hb]
+
 /-- SUBSD after the selector's MOVAPS copy implements self-subtraction.
 The scratch and input must be distinct because both are named in SUBSD. -/
 theorem x86_run_self_difference {code s first second} (dst src : Std.U8)

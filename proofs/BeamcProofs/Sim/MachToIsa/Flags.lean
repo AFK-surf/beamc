@@ -111,6 +111,18 @@ theorem subFlags_v (a b : BitVec 64) :
   apply propext
   omega
 
+theorem addFlags_z (a b : BitVec 64) : (addFlags a b).z = decide (a + b = 0) := by
+  simp [addFlags, awcFlags]
+
+theorem addFlags_v (a b : BitVec 64) :
+    (addFlags a b).v = decide ((a + b).toInt ≠ a.toInt + b.toInt) := by
+  simp [addFlags, awcFlags]
+
+theorem subFlags_zero_n (r : BitVec 64) : (subFlags r 0).n = r.msb := by
+  simp only [subFlags, awcFlags, ↓reduceIte, sub_res]
+  congr 1
+  exact BitVec.sub_zero r
+
 theorem subFlags_c (a b : BitVec 64) : (subFlags a b).c = decide (b.toNat ≤ a.toNat) := by
   simp only [subFlags, awcFlags, ↓reduceIte, BitVec.toNat_not]
   have := b.isLt

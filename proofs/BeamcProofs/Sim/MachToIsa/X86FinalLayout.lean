@@ -80,14 +80,12 @@ theorem x86_layout_after_patch {ops start finish} (h : X86History ops ops.length
       omega
   · intro i l hj
     obtain ⟨d, hw, _, ht⟩ := branch i none l hj
-    refine ⟨x86BranchBytes none d, d.setWidth 8, (d >>> 8).setWidth 8, (d >>> 16).setWidth 8,
-      (d >>> 24).setWidth 8, hw, x86_decode_branch none d, ?_⟩
+    refine ⟨x86BranchBytes none d, _, hw, .rel32 (x86_decode_branch none d), ?_⟩
     rw [le32val_le32]
     exact ht
   · intro i c l hj
     obtain ⟨d, hw, hn, ht⟩ := branch i (some c) l hj
-    refine ⟨x86BranchBytes (some c) d, d.setWidth 8, (d >>> 8).setWidth 8, (d >>> 16).setWidth 8,
-      (d >>> 24).setWidth 8, hw, x86_decode_branch (some c) d, hn, ?_⟩
+    refine ⟨x86BranchBytes (some c) d, _, hw, .rel32 (x86_decode_branch (some c) d), hn, ?_⟩
     rw [le32val_le32]
     exact ht
 

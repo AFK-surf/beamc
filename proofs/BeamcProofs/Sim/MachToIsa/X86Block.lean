@@ -14,8 +14,9 @@ def X86Tracked (r : Nat) : Prop := r < 16 ∨ X86Fpr r
 
 /-- The flags a non-compare flag source leaves on x86-64. -/
 def X86FlagSrcAgree : FlagSrc → X86Flags → Prop
-  | .add a b, f => f = x86AluFlags .Add a b
-  | .logic r, f => f.sf = some r.msb ∧ f.zf = some (decide (r = 0))
+  | .add a b, f => f.zf = some (decide (a + b = 0)) ∧
+      f.overflow = some (decide ((a + b).toInt ≠ a.toInt + b.toInt))
+  | .zero r, f => f.zf = some (decide (r = 0))
   | .fcmp order, f => f = x86FloatFlags order
 
 /-- The register file, flags and memory of an x86-64 state agree with the Mach state on the
@@ -94,19 +95,65 @@ theorem x86_movRI_block {bs i d v} (hd : d.val < 16)
   exact ⟨_, x86_run_one hf hdec (ExecX86.movRI hpfx himm), rfl,
     x86_write_regs hm d v.bv hd, hm.cmp, hm.mem, hm.overflow, hm.xflags⟩
 
+/-- x86-64 `and`/`or`/`xor` leave exactly the flags of `cmp r, 0`. -/
+theorem x86_logic_flags (op : mach.AluOp) (hop : op = .And ∨ op = .Or ∨ op = .Xor) (a b : BitVec 64) :
+    x86AluFlags op a b = x86SubFlags (aluVal op a b) 0 := by
+  have hc : (subFlags (aluVal op a b) 0).c = true := by
+    rw [subFlags_c]; simp
+  have hv : (subFlags (aluVal op a b) 0).v = false := by
+    rw [subFlags_v]; simp
+  have hz := subFlags_z (aluVal op a b) 0
+  have hn := subFlags_zero_n (aluVal op a b)
+  rcases hop with rfl | rfl | rfl <;>
+    simp only [x86AluFlags, x86SubFlags, hc, hv, hz, hn, Bool.not_true]
+
 theorem x86_alu_rel {m s} (h : RegsRelX86 m s) (op : mach.AluOp)
     (d : Std.U8) (hd : d.val < 16) (b : BitVec 64) (n : Nat) :
-    RegsRelX86 ((m.set d.val (aluVal op (m.regs d.val) b)).setFlags
-      (aluFlags op (m.regs d.val) b)) ((s.alu op (d.bv.setWidth 4) b).adv n) := by
-  refine ⟨?_, ?_, h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
-  · intro r hr
-    simpa only [MState.setFlags, X86St.adv, X86St.alu, x86_reg4 d hd, h.regs d.val hd] using
+    RegsRelX86 (m.alu op d.val (m.regs d.val) b) ((s.alu op (d.bv.setWidth 4) b).adv n) := by
+  have regs : ∀ r, X86Tracked r →
+      ((s.alu op (d.bv.setWidth 4) b).adv n).r r = (m.set d.val (aluVal op (m.regs d.val) b)).regs r := by
+    intro r hr
+    simpa only [X86St.adv, X86St.alu, x86_reg4 d hd, h.regs d.val hd] using
       x86_write_regs h d (aluVal op (m.regs d.val) b) hd r hr
-  · intro a z hz
-    change aluFlags op (m.regs d.val) b = some (a, z) at hz
-    cases op <;> simp only [aluFlags, reduceCtorEq, Option.some.injEq] at hz
+  have hflags : ((s.alu op (d.bv.setWidth 4) b).adv n).flags = x86AluFlags op (m.regs d.val) b := by
+    simp only [X86St.adv, X86St.alu, x86_reg4 d hd, h.regs d.val hd]
+  have logic (hop : op = .And ∨ op = .Or ∨ op = .Xor) :
+      RegsRelX86 (m.alu op d.val (m.regs d.val) b) ((s.alu op (d.bv.setWidth 4) b).adv n) := by
+    have hf : aluFlags op (m.regs d.val) b = none := by rcases hop with rfl | rfl | rfl <;> rfl
+    have hm : m.alu op d.val (m.regs d.val) b =
+        if m.env.logicFlags then ((m.set d.val (aluVal op (m.regs d.val) b)).setFlags none).setFlags
+          (some (aluVal op (m.regs d.val) b, 0))
+        else (m.set d.val (aluVal op (m.regs d.val) b)).setFlags none := by
+      rw [← hf]; rcases hop with rfl | rfl | rfl <;> rfl
+    rw [hm]
+    split
+    · refine ⟨regs, ?_, h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
+      intro a z hz
+      simp only [MState.setFlags, Option.some.injEq, Prod.mk.injEq] at hz
+      obtain ⟨rfl, rfl⟩ := hz
+      rw [hflags, x86_logic_flags op hop]
+    · exact ⟨regs, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
+  cases op with
+  | Add =>
+    refine ⟨regs, by simp [MState.alu, MState.setFlags, aluFlags], h.mem,
+      by simp [MState.alu, MState.setFlags], ?_⟩
+    intro src hsrc
+    simp only [MState.alu, MState.setFlags, Option.some.injEq] at hsrc
+    subst hsrc
+    rw [hflags]
+    exact ⟨by simp [x86AluFlags, addFlags_z], by simp [x86AluFlags, addFlags_v]⟩
+  | Sub =>
+    refine ⟨regs, ?_, h.mem, by simp [MState.alu, MState.setFlags], by simp [MState.alu, MState.setFlags]⟩
+    intro a z hz
+    simp only [MState.alu, MState.setFlags, aluFlags, Option.some.injEq, Prod.mk.injEq] at hz
     obtain ⟨rfl, rfl⟩ := hz
-    simp only [X86St.adv, X86St.alu, x86AluFlags, x86_reg4 d hd, h.regs d.val hd]
+    rw [hflags]; rfl
+  | Mul =>
+    exact ⟨regs, by simp [MState.alu, MState.setFlags, aluFlags], h.mem,
+      by simp [MState.alu, MState.setFlags], by simp [MState.alu, MState.setFlags]⟩
+  | And => exact logic (.inl rfl)
+  | Or => exact logic (.inr (.inl rfl))
+  | Xor => exact logic (.inr (.inr rfl))
 
 theorem x86_aluRR_block {bs op d r} (hd : d.val < 16) (hr : r.val < 16)
     (hdec : decodeX86 (bs.map (·.bv)) = some (x86RegAlu op (d.bv.setWidth 4) (r.bv.setWidth 4))) :

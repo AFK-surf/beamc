@@ -16,6 +16,14 @@ theorem x86_decode_branch (cc : Option mach.Cond) (d : BitVec 32) :
     cases c <;> simp (config := {decide := true}) [x86BranchBytes, x86BranchOpcode, condX86,
       decodeX86, kind, le32]
 
+/-- The relaxed `rel8` branch bytes decode to the short-form instruction. -/
+theorem x86_decode_branch8 (cc : Option mach.Cond) (a : BitVec 8) :
+    decodeX86 (x86Branch8Opcode cc ++ [a]) = some ⟨0, false, x86Branch8Opcode cc, 0, none, [a]⟩ := by
+  cases cc with
+  | none => simp (config := {decide := true}) [x86Branch8Opcode, decodeX86, kind]
+  | some c =>
+    cases c <;> simp (config := {decide := true}) [x86Branch8Opcode, condX86, decodeX86, kind]
+
 theorem X86Plan.branch_bytes {ops start finish} {h : X86History ops ops.length start finish}
     (r : X86Plan h) {code} (hp : X86Patched r finish.2.fix_pos.val.length code)
     (k : Fin finish.2.fix_pos.val.length) :

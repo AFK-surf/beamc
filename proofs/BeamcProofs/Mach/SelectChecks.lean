@@ -316,16 +316,16 @@ theorem reds_check_fast_path {s out : mach.Sel} {cost : U32} {m : MState} {tail 
   obtain ⟨slow, back, _, _, _, rows, outHot, _, _⟩ := sel_instr_reds_check hot retained run
   have valid : FragmentFallsThrough m (redsCheckOps s.ri.reds debit slow back) := by
     refine ⟨reds, ?_, trivial, trivial⟩
-    simpa only [FallsThrough, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
+    simpa only [FallsThrough, effOp, effAluRI, BeamcProofs.Sim.effAluRI3, MState.alu,
       MState.adv, MState.setFlags, MState.condition, BeamcProofs.Sim.cmpCond,
       BeamcProofs.Sim.aluFlags, Option.bind_some] using congrArg some enough
   obtain ⟨trace, pc⟩ := fallthrough_fragment (rest := tail) (congrArg (· ++ tail) rows) entry valid
   refine ⟨_, trace, by simpa only [rows, List.length_append] using pc, ?_, ?_, ?_, outHot⟩
-  · simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
+  · simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3, MState.alu,
       BeamcProofs.Sim.aluVal, MState.adv, MState.setFlags, MState.set]
   · rfl
   · intro r untouched
-    simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
+    simp [redsCheckOps, fragmentState, effOp, effAluRI, BeamcProofs.Sim.effAluRI3, MState.alu,
       MState.adv, MState.setFlags, MState.set, untouched]
 
 def heapCheckPrep (ri : mach.RegInfo) (bytes : I32) : List mach.MachOp :=
@@ -564,7 +564,7 @@ theorem reds_check_cold_path {s out : mach.Sel} {cost : U32} {m : MState}
   rw [oldCold] at coldRows
   have valid : FragmentFallsThrough m prep := ⟨reds, trivial⟩
   have taken : (fragmentState m prep).condition .Le = some true := by
-    simpa only [prep, fragmentState, List.foldl_cons, List.foldl_nil, effOp, effAluRI, BeamcProofs.Sim.effAluRI3,
+    simpa only [prep, fragmentState, List.foldl_cons, List.foldl_nil, effOp, effAluRI, BeamcProofs.Sim.effAluRI3, MState.alu,
       MState.adv, MState.setFlags, MState.condition, BeamcProofs.Sim.cmpCond,
       BeamcProofs.Sim.aluFlags, Option.bind_some] using congrArg some spent
   obtain ⟨stub, trace, pc, atLabel, atCall, atJump, atBack⟩ := coldCheckTaken

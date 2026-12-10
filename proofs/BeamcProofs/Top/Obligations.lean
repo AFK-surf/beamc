@@ -43,26 +43,25 @@ modelled by `effOp`. Excluded, and accounted for elsewhere in `top-obligations.s
   `GrowStack`, `FrameEnter`, `FrameExit`, `Ret`, `Trap`, `CallInd`, `TailJmpInd`): their meaning
   is part of the Mach event semantics `MachEv` (G1) in `BACKEND-COMPOSE`;
 * data ops whose effect reads the function's constants (`EnvEffectOp`: `DivRem`, `LeaSym`,
-  `PrimDesc`), whose block lemmas need the env premise (see there);
-* data ops `effOp` does not model yet (`LoadIdx`, `FloatNeg`, `FloatCmp`): `effOp` is the identity on them (`effOp_of_not_effectOp`), so `ENCODE` over them
-  would hold vacuously (an empty byte span at a freely chosen `opAddr` meets it) and hide that
-  their bytes are not covered. All excluded ops are counted by `top-obligations.sh`. -/
+  `PrimDesc`, `FloatNeg`), whose block lemmas need the env premise (see there).
+Every other op has the identity effect (`effOp_of_not_effectOp`). All excluded ops are counted
+by `top-obligations.sh`. -/
 def EffectOp : beamc_core.mach.MachOp → Prop
   | .MovRR .. | .MovRI .. | .Load .. | .Store .. | .Lea .. | .AluRR .. | .AluRI .. | .MulOvf ..
   | .Shift .. | .Bswap .. | .RorRI .. | .FloatBin .. | .FloatSqrt .. | .IntToFloat ..
-  | .FloatToInt .. | .CmpRR .. | .CmpRI .. | .SetCC .. => True
+  | .FloatToInt .. | .CmpRR .. | .CmpRI .. | .SetCC .. | .LoadIdx .. | .FloatCmp .. => True
   | _ => False
 
-/-- Data ops whose `effOp` reads the function's constants (`MState.env`: the `DivRem` target
-configuration, `syms`, `prims`). Their block lemmas (`x86_divrem_block`, `x86_leaSym_block`,
-`x86_primDesc_block` and the AArch64 ones, listed as `EncodedPatchedX86` / `EncodedPatchedA64`)
+/-- Data ops whose `effOp` reads the function's constants (`MState.env`: the `DivRem` and
+`FloatNeg` target configurations, `syms`, `prims`). Their block lemmas (`x86_divrem_block`,
+`x86_leaSym_block`, `x86_primDesc_block`, `x86_emit_floatNeg` and the AArch64 ones, listed as `EncodedPatchedX86` / `EncodedPatchedA64`)
 are enabled by the env agreeing with the target and the image's patched fields, and `LeaSym`'s
 depends on its address. `block` below is position-free with `EffPre` only, and `RegsRel*` does
 not constrain `m.env`, so these ops stay out of `EffectOp` (an `ENCODE` over them could not be
 met) until `block` carries the position and that agreement. Counted apart by
 `top-obligations.sh`. -/
 def EnvEffectOp : beamc_core.mach.MachOp → Prop
-  | .DivRem .. | .LeaSym .. | .PrimDesc .. => True
+  | .DivRem .. | .LeaSym .. | .PrimDesc .. | .FloatNeg .. => True
   | _ => False
 
 /-- `EffectOp` and `EnvEffectOp` are exactly where `effOp` is not the identity's default case:
@@ -143,7 +142,7 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   per-op ISA lemmas of Front B V1.x): the bytes at the address of every effect op (`EffectOp`)
   the selector produced implement it. No fragment predicate: an op whose `block` lemma does not
   exist yet keeps this open. Control, call, runtime and frame ops are part of `MachEv` (G1)
-  inside `BACKEND-COMPOSE`; data ops without an `effOp` meaning are counted apart. -/
+  inside `BACKEND-COMPOSE`; env-reading data ops (`EnvEffectOp`) are counted apart. -/
   encodedOps : ∀ i f k op, st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
     EffectOp op → block img.text (opAddr i k) op
   /-- [G] `REDS-SITE` (Front B / B2): every reduction-check site recorded in the image decodes as

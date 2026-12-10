@@ -25,21 +25,25 @@ private theorem modrm_append {rex : BitVec 4} {bytes tail rest : List (BitVec 8)
       rcases bytes with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, bytes⟩⟩⟩⟩ <;> cases parsed
       rfl
     simp only [regMode, ripMode, ite_false] at parsed ⊢
-    let disp (b : BitVec 3) (r : List (BitVec 8)) :=
+    let disp (b : BitVec 3) (idx : Option (BitVec 4)) (r : List (BitVec 8)) :=
       let reg := rex.extractLsb' 2 1 ++ m.extractLsb' 3 3
       let base := rex.extractLsb' 0 1 ++ b
+      let operand (dv : BitVec 32) : RM :=
+        match idx with
+        | none => .mem base dv
+        | some i => .memIdx base i dv
       if m &&& 0xC0#8 = 0x40#8 then
         match r with
-        | d :: rest => some (reg, RM.mem base (d.signExtend 32), rest)
+        | d :: rest => some (reg, operand (d.signExtend 32), rest)
         | [] => none
       else if m &&& 0xC0#8 = 0x80#8 then
         match r with
-        | a :: b :: c :: d :: rest => some (reg, RM.mem base (le32val a b c d), rest)
+        | a :: b :: c :: d :: rest => some (reg, operand (le32val a b c d), rest)
         | _ => none
       else if b = 5#3 then none
-      else some (reg, RM.mem base 0, r)
-    have mode {base input} (h : disp base input = some (reg, operand, rest)) :
-        disp base (input ++ tail) = some (reg, operand, rest ++ tail) := by
+      else some (reg, operand 0, r)
+    have mode {base idx input} (h : disp base idx input = some (reg, operand, rest)) :
+        disp base idx (input ++ tail) = some (reg, operand, rest ++ tail) := by
       dsimp only [disp] at h ⊢
       by_cases short : m &&& 0xC0#8 = 0x40#8
       · simp only [short, ite_true] at h ⊢
@@ -62,12 +66,16 @@ private theorem modrm_append {rex : BitVec 4} {bytes tail rest : List (BitVec 8)
       | cons index bytes =>
         simp only [List.cons_append]
         by_cases valid : (!rex.getLsbD 1) = true ∧ index &&& 0x38#8 = 0x20#8
-        · simp only [valid] at parsed ⊢
-          exact mode parsed
-        · simp only [valid, ite_false] at parsed
-          cases parsed
+        · simp only [valid, and_self, ite_true] at parsed ⊢
+          exact mode (base := index.extractLsb' 0 3) (idx := none) (input := bytes) parsed
+        · by_cases scale : index &&& 0xC0#8 = 0x00#8
+          · simp only [valid, scale, ite_false, ite_true] at parsed ⊢
+            exact mode (base := index.extractLsb' 0 3)
+              (idx := some (rex.extractLsb' 1 1 ++ index.extractLsb' 3 3)) (input := bytes) parsed
+          · simp only [valid, scale, ite_false] at parsed
+            cases parsed
     · simp only [sib, ite_false] at parsed ⊢
-      exact mode parsed
+      exact mode (base := m.extractLsb' 0 3) (idx := none) (input := bytes) parsed
 
 
 /-- The tail of `decodeX86`, after it consumes prefixes and the opcode. -/

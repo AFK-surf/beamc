@@ -19,13 +19,15 @@ Intel SDM Vol. 2A Table 2-3: SIB index = `100` means "no index" only when `REX.X
 With `REX.X = 1` (`0x4A`), `4a 8b 04 23` encodes `mov (%rbx, %r12), %rax`, NOT `mov (%rbx), %rax`.
 -/
 
-theorem rex_x_sib_counterexample_rejected :
-    decodeX86 [0x4A#8, 0x8B#8, 0x04#8, 0x23#8] = none := by
+theorem rex_x_sib_counterexample_indexed :
+    decodeX86 [0x4A#8, 0x8B#8, 0x04#8, 0x23#8] =
+      some ⟨0, true, [0x8B], 0, some (.memIdx 3 12 0), []⟩ := by
   decide
 
-theorem rex_x_sib_modrm_rejected (s : BitVec 8) :
-    modrm 0xA#4 [0x04#8, s] = none := by
-  simp [modrm]
+/-- With `REX.X = 1` a SIB byte never decodes as the no-index form. -/
+theorem rex_x_sib_modrm_indexed (s : BitVec 8) (reg b : BitVec 4) (d : BitVec 32)
+    (rest : List (BitVec 8)) : modrm 0xA#4 [0x04#8, s] ≠ some (reg, .mem b d, rest) := by
+  by_cases hs : s &&& 0xC0#8 = 0#8 <;> simp (config := {decide := true}) [modrm, hs] <;> split <;> simp
 
 /-! ## Regression 2: `mod = 00`, `r/m = 100` (SIB), `SIB.base = 5` (`[disp32]`, no base)
 

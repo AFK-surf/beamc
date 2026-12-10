@@ -138,7 +138,7 @@ theorem FinalLayout.toCfgRefines {source final map} {target : Target} {sp : U8}
       | keep found _ => exact found
 
 /-- For every modeled invertible condition, the production negation
-    flips a defined branch test. Float flags have no local model here. -/
+    flips a defined branch test (compare operands or a flag source). -/
 theorem condition_negated {m : MState} {cc neg : mach.Cond} {b : Bool}
     (allowed : mach.peephole.cond_invertible cc = ok true)
     (negated : mach.negate_cond cc = ok neg) (test : m.condition cc = some b) :
@@ -146,7 +146,18 @@ theorem condition_negated {m : MState} {cc neg : mach.Cond} {b : Bool}
   cases cc <;> simp [mach.peephole.cond_invertible, mach.negate_cond, bind_ok] at allowed negated
   all_goals subst neg
   all_goals cases flags : m.flags with
-  | none => simp [MState.condition, flags] at test
+  | none =>
+    cases hx : m.xflags with
+    | none => simp [MState.condition, flags, hx] at test
+    | some src =>
+      simp only [MState.condition, flags, hx, Option.bind_some] at test ⊢
+      cases src with
+      | fcmp o =>
+        cases o <;> simp only [BeamcProofs.Sim.FlagSrc.condition, BeamcProofs.Sim.F64.Comparison.condition] at test ⊢ <;>
+          first | contradiction | (rw [← Option.some.inj test]; simp) | simp_all
+      | _ =>
+        simp only [BeamcProofs.Sim.FlagSrc.condition] at test ⊢
+        first | contradiction | (rw [← Option.some.inj test]; simp)
   | some p =>
     rcases p with ⟨a, c⟩
     simp only [MState.condition, flags, Option.bind_some, cmpCond] at test ⊢

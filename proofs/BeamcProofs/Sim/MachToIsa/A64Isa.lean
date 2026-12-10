@@ -123,6 +123,11 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
         (s.transfer64 load rt (s.rsp rn + off.signExtend 64)).adv
   | ldStReg {s load rt rn rm} :
       ExecA64 s (.ldStReg load false rt rn rm) (s.transfer64 load rt (s.rsp rn + s.rz rm)).adv
+  /-- `LDRB`/`LDRH`/`LDR Wt, [Xn|SP, Xm]` (Arm ARM C6.2, LDRB/LDRH/LDR (register)): the
+  `2^size`-byte load zero-extended into `Xt`. -/
+  | ldrRegNarrow {s size rt rn rm} : size.toNat < 3 →
+      ExecA64 s (.ldrRegNarrow size rt rn rm)
+        (s.wz rt (s.mem.readSized (s.rsp rn + s.rz rm) (2 ^ size.toNat))).adv
   | ldStImmD {s load rt rn off} :
       ExecA64 s (.ldStImm load true rt rn off) (s.transferD load rt (s.rsp rn + off.setWidth 64 * 8)).adv
   | ldStUnscaledD {s load rt rn off} :
@@ -137,6 +142,8 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
   | fpBin {s op rd rn rm} : F64.binEnabled op (s.d rn) (s.d rm) →
       ExecA64 s (.fpBin (fpOpcode op) rd rn rm)
         (s.wd rd (F64.binWord op (s.d rn) (s.d rm))).adv
+  /-- `FNEG Dd, Dn` (Arm ARM C7.2, FNEG (scalar)): the sign bit inverted, NaNs included. -/
+  | fneg {s rd rn} : ExecA64 s (.fneg rd rn) (s.wd rd (s.d rn ^^^ signMask)).adv
   | fsqrt {s rd rn} : F64.sqrtEnabled (s.d rn) →
       ExecA64 s (.fsqrt rd rn) (s.wd rd (F64.sqrtWord (s.d rn))).adv
   | scvtf {s rd rn} : ExecA64 s (.scvtf rd rn) (s.wd rd (F64.ofSigned (s.rz rn))).adv

@@ -25,13 +25,14 @@ theorem effFusedMove_aluRR (op : mach.AluOp) (d a s : Std.U8) (h : s ≠ d ∨ a
   funext m
   have hr := move_source m d a s h
   simp only [effFusedMove, effOp, effAluRR, effAluRR3, hr]
-  simp only [MState.set, MState.setFlags, Function.update_self, update_update]
+  simp only [MState.set, Function.update_self]
+  exact MState.alu_set_same m op d.val _ _ _
 
 theorem effFusedMove_aluRI (op : mach.AluOp) (d a : Std.U8) (imm : Std.I32) :
     effFusedMove d a (.AluRI op d imm) = effAluRI3 op d.val a.val imm := by
   funext m
-  simp only [effFusedMove, effOp, effAluRI, effAluRI3, MState.set, MState.setFlags,
-    Function.update_self, update_update]
+  simp only [effFusedMove, effOp, effAluRI, effAluRI3, MState.set, Function.update_self]
+  exact MState.alu_set_same m op d.val _ _ _
 
 theorem effFusedMove_shift (op : mach.ShiftOp) (d a amt : Std.U8) :
     effFusedMove d a (.Shift op d amt) = (fun m => m.shift op d.val a.val amt) := by

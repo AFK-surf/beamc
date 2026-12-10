@@ -309,7 +309,8 @@ theorem sel_instr_add_i64_in_place_rhs {s read out : mach.Sel}
     change Std.bind (mach.emit read (.AluRR .Add right left)) _ = _
     rw [emit, bind_ok]
   · intro m
-    simp only [effOp, effAluRR, effAluRR3, aluVal, MState.setFlags, MState.set, Function.update_self]
+    simp only [effOp, effAluRR, effAluRR3, MState.alu, aluVal, MState.setFlags, MState.set,
+      Function.update_self]
     exact BitVec.add_comm _ _
 
 end BeamcProofs.Mach.SelectRefinement

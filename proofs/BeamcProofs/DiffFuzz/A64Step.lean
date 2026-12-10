@@ -209,6 +209,20 @@ def execA64Step (s : A64St) (i : A64.Inst) : Option A64St :=
       | none => none
     else some s.adv
   | .nop => some s.adv
+  | .ldrRegNarrow size rt rn rm =>
+    if size.toNat < 3 then
+      some (s.wz rt (s.mem.readSized (s.rsp rn + s.rz rm) (2 ^ size.toNat))).adv
+    else none
+  | .fneg rd rn => some (s.wd rd (s.d rn ^^^ signMask)).adv
+  | .rev wide rd rn => some (s.wz rd (bswapVal wide (s.rz rn))).adv
+  | .extr rd rn rm lsb =>
+    if rn = rm then some (s.wz rd ((s.rz rn).rotateRight lsb.toNat)).adv else none
+  | .sdiv rd rn rm =>
+    some (s.wz rd (BitVec.ofInt 64 ((s.rz rn).toInt.tdiv (s.rz rm).toInt))).adv
+  | .adr page rd lo hi =>
+    some (s.wz rd (if page then (BitVec.ofNat 64 s.pc &&& ~~~0xFFF#64) + ((hi ++ lo).signExtend 64 <<< 12)
+      else BitVec.ofNat 64 s.pc + (hi ++ lo).signExtend 64)).adv
+  | .br rn => some { s with pc := (s.rz rn).toNat }
   | _ => none
 
 set_option maxHeartbeats 1200000 in
@@ -336,7 +350,118 @@ theorem execA64Step_sound {s s' : A64St} {i : A64.Inst}
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; dsimp only at h; cases h; exact ExecA64.bcondTaken hc ht
   | nop => dsimp only [execA64Step] at h; cases h; exact ExecA64.nop
+  | ldrRegNarrow size rt rn rm =>
+    dsimp only [execA64Step] at h
+    split at h
+    · next hsz => cases h; exact ExecA64.ldrRegNarrow hsz
+    · cases h
+  | fneg rd rn => dsimp only [execA64Step] at h; cases h; exact ExecA64.fneg
+  | rev wide rd rn => dsimp only [execA64Step] at h; cases h; exact ExecA64.rev
+  | extr rd rn rm lsb =>
+    dsimp only [execA64Step] at h
+    split at h
+    · next heq => subst heq; cases h; exact ExecA64.extrRor
+    · cases h
+  | sdiv rd rn rm => dsimp only [execA64Step] at h; cases h; exact ExecA64.sdiv
+  | adr page rd lo hi => dsimp only [execA64Step] at h; cases h; exact ExecA64.adr
+  | br rn => dsimp only [execA64Step] at h; cases h; exact ExecA64.br
   | _ => dsimp only [execA64Step] at h; cases h
+
+/-- The one nondeterministic `ExecA64` case: `FSUB Dd, Dn, Dn` on a nonfinite `Dn`
+(`ExecA64.fsubNonfiniteSelf`), whose result is an arbitrary NaN. -/
+def _root_.BeamcProofs.Sim.A64NanSelf (s : A64St) (i : A64.Inst) : Prop :=
+  ∃ d a, i = .fpBin (fpOpcode .Sub) d a a ∧ ¬ F64.finite (s.d a)
+
+private theorem pow_window_unique {a b X : Nat} (ha : 2 ^ a ≤ X) (ha' : X < 2 ^ (a + 1))
+    (hb : 2 ^ b ≤ X) (hb' : X < 2 ^ (b + 1)) : a = b := by
+  rcases Nat.lt_trichotomy a b with h | h | h
+  · have := Nat.pow_le_pow_right (show 0 < 2 by omega) (show a + 1 ≤ b by omega); omega
+  · exact h
+  · have := Nat.pow_le_pow_right (show 0 < 2 by omega) (show b + 1 ≤ a by omega); omega
+
+/-- Completeness of `decodeArmBitMask`: it decodes every Arm logical immediate. -/
+theorem decodeArmBitMask_complete {bm : BitVec 13} {imm : BitVec 64}
+    (h : ArmBitMask bm.toNat imm) : decodeArmBitMask bm = some imm := by
+  cases hd : decodeArmBitMask bm with
+  | some v => rw [armBitMask_unique (decodeArmBitMask_sound hd) h]
+  | none =>
+    exfalso
+    obtain ⟨len, h1, h6, hlo, hhi, hne, -⟩ := h
+    have h2 : 2 ≤ 2 ^ len := by
+      have := Nat.pow_le_pow_right (show 0 < 2 by omega) h1; simpa using this
+    unfold decodeArmBitMask at hd
+    cases hlen : armBitMaskLen bm.toNat with
+    | none =>
+      unfold armBitMaskLen at hlen
+      dsimp only at hlen
+      split_ifs at hlen
+      omega
+    | some len' =>
+      simp only [hlen] at hd
+      split at hd
+      · next hs =>
+        have hbounds : 2 ^ len' ≤ bm.toNat / 4096 % 2 * 64 + (63 - bm.toNat % 64) ∧
+            bm.toNat / 4096 % 2 * 64 + (63 - bm.toNat % 64) < 2 ^ (len' + 1) := by
+          have : bm.toNat / 4096 % 2 < 2 := Nat.mod_lt _ (by decide)
+          unfold armBitMaskLen at hlen
+          dsimp only at hlen
+          split_ifs at hlen <;> cases hlen <;> omega
+        have := pow_window_unique hlo hhi hbounds.1 hbounds.2
+        subst this
+        exact hne hs
+      · cases hd
+
+private theorem decA64BinEnabled_complete {op : mach.FloatBin} {a b : BitVec 64}
+    (h : F64.binEnabled op a b) : decA64BinEnabled op a b = true := by
+  obtain ⟨ha, hb, hc⟩ := h
+  unfold decA64BinEnabled
+  cases op <;> simp_all
+
+private theorem decA64SqrtEnabled_complete {a : BitVec 64}
+    (h : F64.sqrtEnabled a) : decA64SqrtEnabled a = true := by
+  unfold decA64SqrtEnabled
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact h
+
+private theorem decA64TruncInRange_complete {a : BitVec 64}
+    (h : F64.truncInRange a) : decA64TruncInRange a = true := by
+  unfold decA64TruncInRange
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨⟨h.1, h.2.1⟩, h.2.2⟩
+
+/-- Completeness of `execA64Step`: outside the arbitrary-NaN `FSUB` case it computes every
+`ExecA64` transition. -/
+theorem execA64Step_complete {s s' : A64St} {i : A64.Inst}
+    (h : ExecA64 s i s') (hn : ¬ A64NanSelf s i) : execA64Step s i = some s' := by
+  cases h
+  case movWide opc rd imm hw y hmov =>
+    simp only [MovStep] at hmov
+    rcases hmov with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  case addSubReg sub flags sh rd rn rm amt hsh => simp only [execA64Step.eq_def, hsh, ↓reduceIte]
+  case logicImm opc rd rn bm imm hbm => simp only [execA64Step.eq_def, decodeArmBitMask_complete hbm]; rfl
+  case ldrRegNarrow size rt rn rm hsz => simp only [execA64Step.eq_def, hsz, ↓reduceIte]
+  case fsubNonfiniteSelf d a nan hnf hnan => exact absurd ⟨d, a, rfl, hnf⟩ hn
+  case fpBin op rd rn rm hen =>
+    have hf := hen.1
+    cases op <;>
+      simp [execA64Step.eq_def, fpOpcode, decodeFpBinOp, hf, decA64BinEnabled_complete hen]
+  case fsqrt rd rn hen => simp [execA64Step.eq_def, decA64SqrtEnabled_complete hen]
+  case fcvtzs rd rn htr => simp [execA64Step.eq_def, decA64TruncInRange_complete htr]
+  case bitfieldLsl rd rn n =>
+    by_cases hn0 : n = 0
+    · subst hn0
+      simp [execA64Step.eq_def]
+    · have hne : 63#6 - n ≠ 63#6 := by
+        intro h
+        apply hn0
+        bv_omega
+      simp [execA64Step.eq_def, hne]
+  case extrRor rd rn lsb => simp [execA64Step.eq_def]
+  case branch imm t ht => simp [execA64Step.eq_def, ht]
+  case branchLink imm t ht => simp [execA64Step.eq_def, ht]
+  case bcondTaken cond imm t hc ht => simp [execA64Step.eq_def, hc, ht]
+  case bcondNot cond imm hc => simp [execA64Step.eq_def, hc]
+  all_goals rfl
 
 /-- Single step of the executable AArch64 semantics over a code buffer. -/
 def a64StepExec (code : List Std.U8) (s : A64St) : Option A64St :=

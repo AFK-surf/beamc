@@ -10,6 +10,8 @@ import BeamcProofs.Sim.MachToIsa.A64BlockSetCC
 import BeamcProofs.Sim.MachToIsa.A64BlockFloat
 import BeamcProofs.Sim.MachToIsa.A64BlockBitops
 import BeamcProofs.Sim.MachToIsa.A64BlockSym
+import BeamcProofs.Sim.MachToIsa.A64BlockLoadIdx
+import BeamcProofs.Sim.MachToIsa.A64BlockFloatNeg
 
 open Aeneas Aeneas.Std Result
 
@@ -200,6 +202,8 @@ def EncodedA64 : mach.MachOp → Prop
   | .FloatToInt d s => A64Reg d.val ∧ A64Fpr s.val
   | .SetCC c d => A64Reg d.val ∧ MachIntCond c
   | .Jcc c _ => MachIntCond c
+  | .LoadIdx d b i _ => A64Reg d.val ∧ A64Base b.val ∧ A64Reg i.val
+  | .FloatCmp a b => A64Fpr a.val ∧ A64Fpr b.val
   | _ => False
 
 /-- The extracted per-op emitter appends words that implement an encoded straight op. -/
@@ -211,16 +215,28 @@ theorem a64_emit_op_block (e : encode.aarch64.A64Emitter) (st : encode.aarch64.O
     (h : e.buf.val.length + 20 ≤ U32.max) :
     ∃ e' ws, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
       e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ BlockA64 ws (effOp op) (EffPre op) := by
-  obtain ⟨e', ws, run, bytes, _, block⟩ := emit_op_straight e st ops i pb op hop hs (by cases op <;> exact hf) hnf h
-  exact ⟨e', ws, run, bytes, block⟩
+  cases op
+  case LoadIdx d b x size =>
+    obtain ⟨e', w, run, bytes, block⟩ :=
+      a64_emit_loadIdx e st ops i pb d b x size hop hf.1 hf.2.1 hf.2.2 (by omega)
+    exact ⟨e', [w], run, by simpa using bytes, block⟩
+  case FloatCmp a b =>
+    obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
+      (rfl : floatInst (.FloatCmp a b) = some _) (by omega)
+    exact ⟨e', [w], he, by simpa using bytes, a64_float_cmp_block hf.1 hf.2 dec⟩
+  all_goals
+    obtain ⟨e', ws, run, bytes, _, block⟩ := emit_op_straight e st ops i pb _ hop hs hf hnf h
+    exact ⟨e', ws, run, bytes, block⟩
 
 /-- Ops whose block lemma runs on the words after the encoder's fixups are patched (the field
 values `verify_encoded` checks), enabled by the Mach env agreeing with those values:
 `a64_divrem_block` (`env.div = some ⟨17, 15, false⟩`), `a64_leaSym_block` (`env.syms`),
-`a64_primDesc_block` (`env.prims`, words of `emit_primitive_id`). -/
+`a64_primDesc_block` (`env.prims`, words of `emit_primitive_id`), `a64_emit_floatNeg`
+(`env.fneg = some ⟨none⟩`). -/
 def EncodedPatchedA64 : mach.MachOp → Prop
   | .DivRem _ => True
   | .LeaSym d _ | .PrimDesc d _ => A64Reg d.val
+  | .FloatNeg d s => A64Fpr d.val ∧ A64Fpr s.val
   | _ => False
 
 end BeamcProofs.Sim

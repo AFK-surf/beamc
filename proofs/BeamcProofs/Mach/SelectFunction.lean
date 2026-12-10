@@ -281,9 +281,25 @@ theorem remap_mach_step {raw final : List mach.MachOp} {pcMap : Nat → Nat}
     exact .jmp (find atOp) (target _ _ (.inl atOp) atLabel)
   case jccTaken atOp cond atLabel =>
     exact .jccTaken (find atOp) cond (target _ _ (.inr ⟨_, atOp⟩) atLabel)
+  case aluRR atOp hd hs =>
+    have h := MachStep.aluRR (m := m.goto (pcMap m.pc)) (find atOp) hd hs
+    convert h using 1
+    simp [MState.goto, MState.adv, MState.alu_pc, advancePC, MState.alu_with_pc]
+  case aluRI atOp hd =>
+    have h := MachStep.aluRI (m := m.goto (pcMap m.pc)) (find atOp) hd
+    convert h using 1
+    simp [MState.goto, MState.adv, MState.alu_pc, advancePC, MState.alu_with_pc]
+  case shift atOp hd =>
+    have h := MachStep.shift (m := m.goto (pcMap m.pc)) (find atOp) hd
+    convert h using 1
+    simp [MState.goto, MState.adv, MState.shift_pc, advancePC, MState.shift_with_pc]
+  case floatNeg atOp hd hs hdef =>
+    have h := MachStep.floatNeg (m := m.goto (pcMap m.pc)) (find atOp) hd hs hdef
+    convert h using 1
+    simp [MState.goto, MState.adv, MState.floatNeg_pc, advancePC, MState.floatNeg_with_pc]
   all_goals
-    simp only [MState.adv, MState.set, MState.setFlags, MState.mulOvf,
-      MState.shift, MState.load64, MState.store64, MState.goto, MState.divRem, advancePC]
+    simp only [MState.adv, MState.set, MState.setFlags, MState.mulOvf, MState.fcmp,
+      MState.load64, MState.store64, MState.goto, MState.divRem, advancePC]
     first
     | exact MachStep.label (find ‹_›)
     | exact MachStep.movRR (find ‹_›) ‹_› ‹_›
@@ -312,6 +328,9 @@ theorem remap_mach_step {raw final : List mach.MachOp} {pcMap : Nat → Nat}
     | exact MachStep.cmpRR (find ‹_›) ‹_› ‹_›
     | exact MachStep.cmpRI (find ‹_›) ‹_›
     | exact MachStep.setCC (find ‹_›) ‹_› ‹_›
+    | exact MachStep.loadIdx (find ‹_›) ‹_› ‹_› ‹_› ‹_›
+    | exact MachStep.floatNeg (find ‹_›) ‹_› ‹_› ‹_›
+    | exact MachStep.floatCmp (find ‹_›) ‹_› ‹_›
     | exact MachStep.jccNot (find ‹_›) ‹_›
 
 private theorem relocate_mach_step {raw final before after body cold : List mach.MachOp}
@@ -332,7 +351,8 @@ private theorem relocate_mach_step {raw final before after body cold : List mach
   case jmp atOp atLabel => exact targets _ _ _ inBody (.inl atOp) atLabel
   case jccTaken atOp cond atLabel => exact targets _ _ _ inBody (.inr ⟨_, atOp⟩) atLabel
   all_goals
-    change before.length ≤ m.pc + 1
+    simp only [MState.adv, MState.alu_pc, MState.shift_pc, MState.floatNeg_pc, MState.fcmp,
+      MState.setFlags, MState.set, MState.mulOvf, MState.load64, MState.store64, MState.divRem]
     omega
 
 theorem relocate_mach_trace {raw final before after body cold : List mach.MachOp}

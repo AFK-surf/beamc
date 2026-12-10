@@ -57,7 +57,7 @@ private theorem run_mul_ovf (d r : Std.U8) (hd : A64Reg d.val) (hr : A64Reg r.va
   refine ⟨s3, star_trans0 (star_trans0 run1 run2) run3, by simp [s3, hpc2], ?_⟩
   have hkeep := rel_write_keep hm1 (.inl hd) low
   refine ⟨hkeep.tracked, by simp [effOp, MState.mulOvf], hkeep.sp, hkeep.mem, ?_,
-    by simp [effOp, MState.mulOvf], hkeep.x17⟩
+    by simp [effOp, MState.mulOvf], hkeep.x17, hkeep.flagless⟩
   intro ov hov
   have : mulOverflow64 a b = ov := Option.some.inj hov
   exact (mul_flag a b).trans this

@@ -302,10 +302,10 @@ theorem select_heap_then_box_fixture (m : MState) (entry : m.pc = 0)
         (by unfold guardedConstructorStart fixtureState answerBlockSel mach.X86_REGS; decide)).trans word
       constructor
       · simp [guardedBoxOps, boxSmallOps, FragmentFallsThrough, FallsThrough, Sim.IsGpr,
-          effOp, Sim.effCmp, Sim.cmpCond, Sim.shiftVal, MState.shift, MState.adv,
+          effOp, Sim.effCmp, Sim.cmpCond, Sim.shiftVal, MState.shift_regs, MState.shift_flags, MState.shift_mulOverflow, MState.adv,
           MState.set, MState.setFlags, MState.condition, value]
       · simp [guardedBoxOps, boxSmallOps, fragmentState, effOp, Sim.effCmp, Sim.shiftVal,
-          Sim.effAluRI, Sim.effAluRI3, Sim.aluVal, MState.shift, MState.adv,
+          Sim.effAluRI, Sim.effAluRI3, Sim.aluVal, MState.shift_regs, MState.shift_flags, MState.shift_mulOverflow, MState.adv,
           MState.set, MState.setFlags, mem, hp, value])
   exact ⟨finish, trace, pc, effect⟩
 

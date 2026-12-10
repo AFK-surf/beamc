@@ -20,15 +20,23 @@ theorem x86_shift_block {bs op d amt} (hd : d.val < 16)
     simp only [X86St.shift]
     split <;> rfl
   refine ⟨_, x86_run_one hf dec ExecX86.shift, congrArg (· + bs.length) hp, ?_⟩
-  simp only [effOp, MState.shift, X86St.shift, hn, x86_reg4 d hd, h.regs _ hd]
-  split
-  · rename_i hzero
+  simp only [effOp, X86St.shift, hn, x86_reg4 d hd, h.regs _ hd]
+  by_cases hzero : amt.val % 64 = 0
+  · have heq : shiftVal op (m.regs d.val) 0 = m.regs d.val := by
+      cases op <;> simp [shiftVal]
+    simp only [hzero, ite_true, MState.shift, ne_eq, not_true_eq_false, and_false, ite_false]
+    rw [heq]
     refine ⟨?_, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
     intro r hr
-    have heq : shiftVal op (m.regs d.val) (amt.val % 64) = m.regs d.val := by
-      rw [hzero]
-      cases op <;> simp [shiftVal]
-    simpa [heq, X86St.adv, MState.set, MState.setFlags, Function.update] using h.tracked r hr
-  · exact ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
+    simpa [X86St.adv, MState.set, MState.setFlags, Function.update] using h.tracked r hr
+  · simp only [hzero, ite_false, MState.shift, ne_eq, not_false_eq_true, and_true]
+    split
+    · refine ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], ?_⟩
+      intro src hsrc
+      simp only [MState.setFlags, Option.some.injEq] at hsrc
+      subst hsrc
+      simp [X86FlagSrcAgree, X86St.adv]
+    · exact ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags],
+        by simp [MState.setFlags]⟩
 
 end BeamcProofs.Sim

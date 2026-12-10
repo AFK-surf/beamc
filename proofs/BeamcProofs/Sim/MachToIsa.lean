@@ -27,14 +27,28 @@ open beamc_core BeamcProofs.Spec.Mach
 /-! ## Machine-level semantics -/
 
 /-- Flags left by an operation other than a compare or subtraction (read by later
-`MachStep` rules; `none` = no such flags). -/
+`MachStep` rules through `FlagSrc.condition`; `none` = no such flags). A logical op on a target
+whose `and`/`or`/`xor` set the flags leaves exactly the flags of `cmp r, 0`, so it is recorded in
+`MState.flags` as `(r, 0)` instead (`MachConsts.logicFlags`). -/
 inductive FlagSrc where
-  /-- `a + b` (signed overflow and carry readable). -/
+  /-- `a + b`: zero and signed overflow readable (`Eq`/`Ne`/`Ovf`/`NoOvf`). -/
   | add (a b : BitVec 64)
-  /-- A logical or shift result `r` (zero and sign readable). -/
-  | logic (r : BitVec 64)
-  /-- A binary64 comparison. -/
+  /-- A shift result `r` by a nonzero count: only zero readable (`Eq`/`Ne`). -/
+  | zero (r : BitVec 64)
+  /-- A binary64 comparison (`Comparison.condition`: `Unord`/`Ord`/`Ult`/`Uge`). -/
   | fcmp (order : F64.Comparison)
+
+/-- The conditions each flag source answers (`none`: the condition reads a flag the source does
+not define). -/
+def FlagSrc.condition : FlagSrc → mach.Cond → Option Bool
+  | .add a b, .Eq => some (decide (a + b = 0))
+  | .add a b, .Ne => some (decide (a + b ≠ 0))
+  | .add a b, .Ovf => some (decide ((a + b).toInt ≠ a.toInt + b.toInt))
+  | .add a b, .NoOvf => some (decide ((a + b).toInt = a.toInt + b.toInt))
+  | .zero r, .Eq => some (decide (r = 0))
+  | .zero r, .Ne => some (decide (r ≠ 0))
+  | .fcmp order, c => order.condition c
+  | _, _ => none
 
 /-- The scratch pair of `DivRem` (`S0 = S0 / S1`) and whether the expansion leaves saved words
 below RSP: x86-64 `⟨10, 11, true⟩` (`r10`, `r11`, `push rax; push rdx`), AArch64
@@ -49,8 +63,15 @@ structure DivConfig where
   `encode/x86_64.rs` `classify_call_outline_op`). -/
   save : Bool
 
+/-- How the target expands `FloatNeg`: x86-64 builds the sign mask in its FP scratch `fs1`
+(`⟨some 47⟩`, `pcmpeqd`/`psllq`, so `fs1` holds the mask afterwards); AArch64 uses `fneg` and
+clobbers nothing (`⟨none⟩`). -/
+structure FnegConfig where
+  scratch : Option Nat
+
 /-- Constants of the current function's machine code: global primitive-descriptor ids, symbol
-addresses, and the scratch registers of `DivRem`. -/
+addresses, the `DivRem` and `FloatNeg` target configurations, and which ALU/shift ops set the
+flags on the target. -/
 structure MachConsts where
   /-- Global primitive-descriptor id of each of the current function's local descriptors
   (`PrimTable` patches it into `emit_primitive_id`'s immediate). -/
@@ -59,6 +80,15 @@ structure MachConsts where
   /-- The target's `DivRem` configuration. There is no default: a state whose function has no
   configured target takes no `DivRem` step. -/
   div : Option DivConfig := none
+  /-- The target's `FloatNeg` expansion; no default, as for `div`. -/
+  fneg : Option FnegConfig := none
+  /-- `and`/`or`/`xor` set the flags `cmp r, 0` would (x86-64: `true`, `peephole.rs`
+  `CmpZeroFlags::All`; AArch64 `and`/`orr`/`eor`: `false`). `false` is the conservative
+  default: the flags are then unknown. -/
+  logicFlags : Bool := false
+  /-- A shift by a nonzero count sets ZF from the result (x86-64: `true`, `CmpZeroFlags::ZeroOnly`;
+  AArch64 `ubfm`/`sbfm`: `false`). -/
+  shiftFlags : Bool := false
 
 instance : Inhabited MachConsts := ⟨{}⟩
 
@@ -149,8 +179,123 @@ def MState.divRem (m : MState) (rem : Bool) : MState :=
         (m.mem.write64 (m.regs 4 - 8) (m.regs 0)).write64 (m.regs 4 - 8 - 8) (m.regs 2)
       else m.mem }
 
+/-- The binary64 sign bit. -/
+def signMask : BitVec 64 := 0x8000000000000000#64
+
+/-- The scratch register `FloatNeg` leaves the sign mask in (`none` on AArch64). -/
+def MState.fnegScratch (m : MState) : Option Nat := m.env.fneg.bind (·.scratch)
+
+/-- `FloatNeg` needs a configured target and operands other than the scratch register
+(`mach.rs`: "neither operand is `fs1`"). -/
+def MState.fnegDefined (m : MState) (d s : Nat) : Prop :=
+  m.env.fneg.isSome ∧ ∀ f, m.fnegScratch = some f → d ≠ f ∧ s ≠ f
+
+/-- `FloatNeg`: `d := s` with the sign bit flipped (also for NaNs: both `xorpd` and AArch64
+`FNEG` flip the bit), and the sign mask left in the target's scratch register. -/
+def MState.floatNeg (m : MState) (d s : Nat) : MState :=
+  let r := m.set d (m.regs s ^^^ signMask)
+  match m.fnegScratch with
+  | some f => r.set f signMask
+  | none => r
+
+theorem MState.floatNeg_with_pc (m : MState) (k d s : Nat) :
+    ({ m with pc := k } : MState).floatNeg d s = { m.floatNeg d s with pc := k } := by
+  unfold MState.floatNeg MState.fnegScratch
+  cases m.env.fneg.bind (·.scratch) <;> rfl
+
+theorem MState.floatNeg_env (m : MState) (d s : Nat) : (m.floatNeg d s).env = m.env := by
+  unfold MState.floatNeg; split <;> rfl
+
+/-- The sizes `MachOp::LoadIdx` is defined for (both encoders' `ldr`/`movzx` forms). -/
+def LoadIdxSize (size : Std.U8) : Prop := size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8
+
 def MState.shift (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) : MState :=
-  (m.set d (shiftVal op (m.regs n) (amt.val % 64))).setFlags none
+  let r := shiftVal op (m.regs n) (amt.val % 64)
+  let base := (m.set d r).setFlags none
+  if m.env.shiftFlags ∧ amt.val % 64 ≠ 0 then { base with xflags := some (.zero r) } else base
+
+/-- `AluRR`/`AluRI` `d := a op b`: `Sub` leaves the flags of `cmp a, b`; `Add` the flags of
+`a + b` (both targets: x86-64 `add`, AArch64 `adds`/`subs` of the negated immediate); a logical
+op the flags of `cmp r, 0` where the target sets them (`env.logicFlags`); `Mul` none. -/
+def MState.alu (m : MState) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) : MState :=
+  let r := aluVal op a b
+  let base := (m.set d r).setFlags (aluFlags op a b)
+  match op with
+  | .Add => { base with xflags := some (.add a b) }
+  | .And | .Or | .Xor => if m.env.logicFlags then base.setFlags (some (r, 0)) else base
+  | _ => base
+
+@[simp] theorem MState.alu_pc (m : MState) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) :
+    (m.alu op d a b).pc = m.pc := by
+  cases op <;> simp only [MState.alu] <;> (try split) <;> rfl
+
+theorem MState.alu_env (m : MState) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) :
+    (m.alu op d a b).env = m.env := by
+  cases op <;> simp only [MState.alu] <;> (try split) <;> rfl
+
+/-- `alu` overwrites `d`: an earlier write of `d` is forgotten. -/
+theorem MState.alu_set_same (m : MState) (op : mach.AluOp) (d : Nat) (v a b : BitVec 64) :
+    (m.set d v).alu op d a b = m.alu op d a b := by
+  cases op <;> simp only [MState.alu, MState.set, MState.setFlags, Function.update_idem]
+
+/-- `shift` overwrites `d`. -/
+theorem MState.shift_set_same (m : MState) (op : mach.ShiftOp) (d n : Nat) (v : BitVec 64)
+    (amt : Std.U8) (hn : (m.set d v).regs n = m.regs n) :
+    (m.set d v).shift op d n amt = m.shift op d n amt := by
+  simp only [MState.shift, hn]
+  simp only [MState.set, MState.setFlags, Function.update_idem]
+
+theorem MState.alu_adv (m : MState) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) :
+    m.adv.alu op d a b = (m.alu op d a b).adv := by
+  by_cases h : m.env.logicFlags <;>
+    cases op <;> simp [MState.alu, MState.adv, MState.set, MState.setFlags, h]
+
+@[simp] theorem MState.alu_regs (m : MState) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) :
+    (m.alu op d a b).regs = Function.update m.regs d (aluVal op a b) := by
+  cases op <;> simp only [MState.alu, MState.set, MState.setFlags] <;> (try split) <;> rfl
+
+@[simp] theorem MState.alu_mem (m : MState) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) :
+    (m.alu op d a b).mem = m.mem := by
+  cases op <;> simp only [MState.alu, MState.set, MState.setFlags] <;> (try split) <;> rfl
+
+@[simp] theorem MState.shift_regs (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).regs = Function.update m.regs d (shiftVal op (m.regs n) (amt.val % 64)) := by
+  simp only [MState.shift, MState.set, MState.setFlags]; split <;> rfl
+
+@[simp] theorem MState.shift_mem (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).mem = m.mem := by
+  simp only [MState.shift, MState.set, MState.setFlags]; split <;> rfl
+
+@[simp] theorem MState.shift_flags (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).flags = none := by
+  simp only [MState.shift, MState.set, MState.setFlags]; split <;> rfl
+
+@[simp] theorem MState.shift_mulOverflow (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).mulOverflow = none := by
+  simp only [MState.shift, MState.set, MState.setFlags]; split <;> rfl
+
+/-- The ALU, shift and `FloatNeg` effects do not read the op index. -/
+theorem MState.alu_with_pc (m : MState) (k : Nat) (op : mach.AluOp) (d : Nat) (a b : BitVec 64) :
+    ({ m with pc := k } : MState).alu op d a b = { m.alu op d a b with pc := k } := by
+  by_cases h : m.env.logicFlags <;>
+    cases op <;> simp [MState.alu, MState.set, MState.setFlags, h]
+
+theorem MState.shift_with_pc (m : MState) (k : Nat) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    ({ m with pc := k } : MState).shift op d n amt = { m.shift op d n amt with pc := k } := by
+  by_cases h1 : m.env.shiftFlags <;> by_cases h2 : amt.val % 64 = 0 <;>
+    simp [MState.shift, MState.set, MState.setFlags, h1, h2]
+
+@[simp] theorem MState.shift_pc (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).pc = m.pc := by
+  simp only [MState.shift]; split <;> rfl
+
+@[simp] theorem MState.shift_env (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).env = m.env := by
+  simp only [MState.shift]; split <;> rfl
+
+/-- `FloatCmp a b`: the comparison order of the two binary64 words. -/
+def MState.fcmp (m : MState) (a b : Nat) : MState :=
+  { m.setFlags none with xflags := some (.fcmp (F64.compareWords (m.regs a) (m.regs b))) }
 
 def MState.mulOvf (m : MState) (d src : Nat) : MState :=
   let result := m.set d (m.regs d * m.regs src)
@@ -161,11 +306,27 @@ def MState.mulOvf (m : MState) (d src : Nat) : MState :=
 
 def MState.condition (m : MState) : mach.Cond → Option Bool
   | .MulOvf => m.mulOverflow
-  | c => m.flags.bind (fun (a, b) => cmpCond c a b)
+  | c =>
+    match m.flags with
+    | some (a, b) => cmpCond c a b
+    | none => m.xflags.bind (·.condition c)
 
-theorem MState.condition_cmp (m : MState) (c : mach.Cond) (h : c ≠ .MulOvf) :
+/-- **Unchanged without a flag source**: with `xflags = none` the condition is the one before
+`FlagSrc` existed (compare operands, or the multiply overflow). -/
+theorem MState.condition_cmp (m : MState) (c : mach.Cond) (h : c ≠ .MulOvf)
+    (hx : m.xflags = none) :
     m.condition c = m.flags.bind (fun (a, b) => cmpCond c a b) := by
-  cases c <;> first | rfl | contradiction
+  cases c <;> first | contradiction |
+    (simp only [MState.condition]; split <;> simp_all)
+
+/-- A compare's operands take precedence: `setFlags` clears the flag source. -/
+theorem MState.condition_of_flags (m : MState) (c : mach.Cond) (h : c ≠ .MulOvf) {a b}
+    (hf : m.flags = some (a, b)) : m.condition c = cmpCond c a b := by
+  cases c <;> first | contradiction | (simp only [MState.condition, hf])
+
+theorem MState.condition_of_xflags (m : MState) (c : mach.Cond) (h : c ≠ .MulOvf) {src}
+    (hf : m.flags = none) (hx : m.xflags = some src) : m.condition c = src.condition c := by
+  cases c <;> first | contradiction | (simp only [MState.condition, hf, hx, Option.bind_some])
 
 def MachIntCond (c : mach.Cond) : Prop :=
   c = .MulOvf ∨ ∀ a b, (cmpCond c a b).isSome
@@ -206,11 +367,9 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   | lea {m d b off} : ops[m.pc]? = some (.Lea d b off) → IsGpr d → IsGpr b →
       MachStep ops m (m.set d.val (m.addr b.val off)).adv
   | aluRR {m op d s} : ops[m.pc]? = some (.AluRR op d s) → IsGpr d → IsGpr s →
-      MachStep ops m ((m.set d.val (aluVal op (m.regs d.val) (m.regs s.val))).setFlags
-        (aluFlags op (m.regs d.val) (m.regs s.val))).adv
+      MachStep ops m (m.alu op d.val (m.regs d.val) (m.regs s.val)).adv
   | aluRI {m op d imm} : ops[m.pc]? = some (.AluRI op d imm) → IsGpr d →
-      MachStep ops m ((m.set d.val (aluVal op (m.regs d.val) (imm.bv.signExtend 64))).setFlags
-        (aluFlags op (m.regs d.val) (imm.bv.signExtend 64))).adv
+      MachStep ops m (m.alu op d.val (m.regs d.val) (imm.bv.signExtend 64)).adv
   | mulOvf {m d r} : ops[m.pc]? = some (.MulOvf d r) → IsGpr d → IsGpr r →
       MachStep ops m (m.mulOvf d.val r.val).adv
   | shift {m op d amt} : ops[m.pc]? = some (.Shift op d amt) → IsGpr d →
@@ -220,6 +379,11 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   /-- The rotate forgets the flags: x86-64 `ror` rewrites CF (and OF for a count of one). -/
   | rorRI {m d amt} : ops[m.pc]? = some (.RorRI d amt) → IsGpr d →
       MachStep ops m ((m.set d.val (rorVal (m.regs d.val) amt)).setFlags none).adv
+  | loadIdx {m d b i size} : ops[m.pc]? = some (.LoadIdx d b i size) → IsGpr d → IsGpr b →
+      IsGpr i → LoadIdxSize size →
+      MachStep ops m (m.set d.val (m.mem.readSized (m.regs b.val + m.regs i.val) size.val)).adv
+  | floatNeg {m d s} : ops[m.pc]? = some (.FloatNeg d s) → IsFpr d → IsFpr s →
+      m.fnegDefined d.val s.val → MachStep ops m (m.floatNeg d.val s.val).adv
   | divRem {m rem} : ops[m.pc]? = some (.DivRem rem) → m.divDefined →
       MachStep ops m (m.divRem rem).adv
   /-- The symbol's address is a constant of the function (`env.syms`). -/
@@ -228,6 +392,8 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   /-- The descriptor's global id is a constant of the function (`env.prims`). -/
   | primDesc {m d l} : ops[m.pc]? = some (.PrimDesc d l) → IsGpr d →
       MachStep ops m (m.set d.val (m.env.prims l)).adv
+  | floatCmp {m a b} : ops[m.pc]? = some (.FloatCmp a b) → IsFpr a → IsFpr b →
+      MachStep ops m (m.fcmp a.val b.val).adv
   | floatBin {m op d a b} : ops[m.pc]? = some (.FloatBin op d a b) →
       IsFpr d → IsFpr a → IsFpr b → F64.binEnabled op (m.regs a.val) (m.regs b.val) →
       MachStep ops m (m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))).adv
@@ -255,7 +421,8 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
 entered (`MachEv` switches them on call / return / tail edges). -/
 theorem MachStep.env_eq {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops m m') :
     m'.env = m.env := by
-  cases h <;> rfl
+  cases h <;> first | rfl | exact MState.floatNeg_env _ _ _ | exact MState.alu_env _ _ _ _ _ |
+    exact MState.shift_env _ _ _ _ _
 
 /-- The local machine program as an LTS. Return and scheduler observations enter at its boundary. -/
 def machLTS (ops : List mach.MachOp) : LTS where

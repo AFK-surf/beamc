@@ -81,7 +81,7 @@ theorem sel_instr_unbox_i64
 theorem unbox_small_payload (word : U8) (m : MState) (x : BitVec 60)
     (input : m.regs word.val = taggedSmall x) :
     ((effOp (.Shift .Sar word 4#u8) m).regs word.val).toInt = x.toInt := by
-  simp only [effOp, MState.shift, MState.set, MState.setFlags, BeamcProofs.Sim.shiftVal]
+  simp only [effOp, MState.shift_regs, MState.shift_flags, MState.shift_mulOverflow, MState.set, MState.setFlags, BeamcProofs.Sim.shiftVal]
   rw [Function.update_self, input]
   simpa using tagged_small_shift_right x 0
 
@@ -216,7 +216,7 @@ theorem box_small_guard (word scratch : U8) (big done : U32) (m : MState)
     (separate : word.val ≠ scratch.val) :
     (fragmentState m ((boxSmallOps word scratch big done).take 4)).condition .Ne =
       some (decide (((m.regs word.val <<< 4).sshiftRight 4) ≠ m.regs word.val)) := by
-  simp [boxSmallOps, fragmentState, effOp, MState.shift, MState.condition, MState.set,
+  simp [boxSmallOps, fragmentState, effOp, MState.shift_regs, MState.shift_flags, MState.shift_mulOverflow, MState.condition, MState.set,
     MState.setFlags, MState.adv, BeamcProofs.Sim.effCmp, BeamcProofs.Sim.shiftVal,
     BeamcProofs.Sim.cmpCond, Function.update, separate]
 
@@ -226,9 +226,9 @@ theorem box_small_register_value (word scratch : U8) (big done : U32) (m : MStat
     (separate : word.val ≠ scratch.val) :
     (fragmentState m (boxSmallOps word scratch big done)).regs word.val =
       (m.regs word.val <<< 4) ||| 15#64 := by
-  simp [boxSmallOps, fragmentState, effOp, MState.shift, MState.set, MState.setFlags, MState.adv,
+  simp [boxSmallOps, fragmentState, effOp, MState.shift_regs, MState.shift_flags, MState.shift_mulOverflow, MState.set, MState.setFlags, MState.adv,
     BeamcProofs.Sim.shiftVal, BeamcProofs.Sim.effCmp, BeamcProofs.Sim.effAluRI,
-    BeamcProofs.Sim.effAluRI3, BeamcProofs.Sim.aluVal, Function.update, separate]
+    BeamcProofs.Sim.effAluRI3, MState.alu_regs, MState.alu_mem, BeamcProofs.Sim.aluVal, Function.update, separate]
 
 /-- The machine encoding is the shared fixnum representation of the low
     60 payload bits. The guard establishes that the payload fits. -/

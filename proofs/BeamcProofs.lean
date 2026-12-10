@@ -430,6 +430,15 @@ import BeamcProofs.Sim.EndToEnd.Example
 import BeamcProofs.Sim.EndToEnd.ExampleOps
 import BeamcProofs.Sim.EndToEnd.Yield
 import BeamcProofs.Sim.MachToIsa.X86DecodeBoundary
+import BeamcProofs.Sim.MachToIsa.X86Det
+import BeamcProofs.Sim.MachToIsa.A64Det
+import BeamcProofs.Sim.MachToIsa.X86BlockFloatNeg
+import BeamcProofs.Sim.MachToIsa.A64BlockFloatNeg
+import BeamcProofs.EncodeAArch64.LoadIdx
+import BeamcProofs.EncodeX86.LoadIdx
+import BeamcProofs.Sim.MachToIsa.X86BlockLoadIdx
+import BeamcProofs.Sim.MachToIsa.A64BlockLoadIdx
+import BeamcProofs.Sim.MachToIsa.Trap
 import BeamcProofs.Sim.SsaToMach.ColdStack
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.SsaSym.Fails

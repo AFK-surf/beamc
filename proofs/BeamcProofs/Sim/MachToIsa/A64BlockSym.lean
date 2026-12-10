@@ -140,7 +140,8 @@ theorem a64_divrem_block (rem : Bool) {w1 w2 : BitVec 32}
   refine ⟨t, run, by simp [pc, hp], ?_⟩
   simp only [effOp, MState.divRem, MState.divCfg, henv, Option.getD_some, Bool.false_eq_true,
     ite_false]
-  refine ⟨fun r hr' => ?_, fun a b hab => ?_, ?_, ?_, fun ov hov' => ?_, fun src hs => ?_, ?_⟩
+  refine ⟨fun r hr' => ?_, fun a b hab => ?_, ?_, ?_, fun ov hov' => ?_, fun src hs => ?_, ?_,
+    hr.flagless⟩
   · have h16 : r ≠ 16 := by rcases hr' with ⟨_, h, _⟩ | ⟨h, _⟩ <;> omega
     have h17' : r ≠ 17 := by rcases hr' with ⟨_, _, h⟩ | ⟨h, _⟩ <;> omega
     rw [regs]

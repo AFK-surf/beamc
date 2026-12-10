@@ -16,7 +16,7 @@ theorem wsp_rel {m s} (hr : RegsRel m s) (d : Std.U8) (hd : A64Base d.val) (v : 
       (by rw [r5_toNat d (by omega), hd]; rfl)
     simp only [he, A64St.wsp, ↓reduceIte, hd]
     refine ⟨?_, hr.cmp, by simp [MState.set], hr.mem, hr.overflow, hr.xflags,
-      by simp [MState.set, Function.update, hd, hr.x17]⟩
+      by simp [MState.set, Function.update, hd, hr.x17], hr.flagless⟩
     intro r h
     have hne : r ≠ 31 := by
       rcases h with hg | hf
