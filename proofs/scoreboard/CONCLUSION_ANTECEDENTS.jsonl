@@ -1,0 +1,8 @@
+# Hypotheses inside the conclusion (read from Top.lean): "domain" rows only range the statement
+# over its subject; "premise" rows are guaranteed outside the proof and counted in PREMISES.
+#kind dict tuple
+["model.boot", ["domain", "every process the loader starts"]]
+["call.args.length", ["domain", "every argument list the runtime accepts (at most CTX_X_MAX_ARGS)"]]
+["obj.entries", ["domain", "every exported entry of the image (each one can be booted; that the table is complete is BOOT-ENTRY)"]]
+["SourceBoot", ["domain", "every source entry of that process"]]
+["SafeFrom", ["premise", "the source has defined behavior from the entry across every block and wake-up (guaranteed by the user: the BEAM program)"]]

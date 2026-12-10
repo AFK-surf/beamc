@@ -1,0 +1,2 @@
+#kind scalar
+"LIFT-COVER-NEW: source instructions newly modelled by the reference semantics (F3 96-102, F4 67/191 and 189's {M,N} creation of another module's record (createRecord, resolved by projectModules), F5 118/133/138-143) have no continuing or stop sites in LiftReverse.Coverage (owner: Front C; split from liftHop L2-L4)"

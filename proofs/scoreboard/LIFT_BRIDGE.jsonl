@@ -1,0 +1,5 @@
+# Next to LIFT-HOP: FullSsa saves a protected call's exception edge on the continuation
+# (Continuation.callHandler); LiftSsaExt still keeps it in the saved frame and reads it back through the
+# program-dependent `returnCaller` (Sim/BeamToSsa/LiftSsaExt.lean). The two encodings are not yet bridged.
+#kind scalar
+"LIFT-CAUGHTCALL-BRIDGE: relate LiftSsaExt's caughtCall encoding (handler in the saved frame, returnCaller) to FullSsa's (Continuation.callHandler)"

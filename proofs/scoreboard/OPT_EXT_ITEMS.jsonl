@@ -1,0 +1,33 @@
+# OPT-EXT (rule R8): production optimizer pass theorems whose closed form covers
+# only reference programs (no `FullSsa.Block.ext` row, no saved protected call). Weight = number of rows.
+# Paths are under proofs/BeamcProofs/; each row cites the line of the restricting statement or definition.
+#   [SA]  StateAgreement premise (ProgramSimulation FrameAgreement / ContinuationAgreement.plain)
+#   [CR]  reachability from `CoreToFullSsa.program` (reference_code_shape: ReferenceBlock is False on ext)
+#   [REL] the pass relation's own definition
+#kind list tuple
+["Dce", "CR/SA", "Opt/FullPassSound/Dce/WholeExecution.lean:98 (empty_reference_handlers); Opt/FullPassSound/ExtractedCorePassesFullTrace.lean:299"]
+["Tco", "REL", "Opt/Extracted/TcoBridge.lean:349 (TcoFrameRel), :391 (TcoContRel)"]
+["Fold (OptFoldStatic / Peephole / FoldLiteral)", "CR", "Opt/Extracted/OptFoldStaticStage.lean:139-140; Opt/Extracted/PeepholeStage.lean:189-190; Opt/Extracted/FoldLiteralStage.lean:211-212"]
+["Gvn", "CR", "Opt/FullPassSound/Gvn/ActivationHistory.lean:420 (NoReferenceHandlers)"]
+["Licm", "CR", "Opt/FullPassSound/Licm/RoundRelation.lean:183 (empty_reference_handlers)"]
+["Sink", "REL", "Opt/Extracted/SinkLock.lean:49-51; Opt/Extracted/SinkLockCode.lean:75 (ReferenceBlock)"]
+["Sroa", "REL", "Opt/Extracted/SroaLock.lean:102-103; Opt/Extracted/SroaLockTerm.lean:181 / SroaViewTerm.lean:295 (MovedBlock ext = False)"]
+["SroaPhis", "CR", "Opt/Extracted/SroaPhisRefinement.lean:114-115"]
+["MergeBlocks", "REL/CR", "Opt/Extracted/MergeBlocksMotionStep.lean:42-43; Opt/Extracted/MergeBlocksMotionProgram.lean (CallsFixed ext = False)"]
+["Bsm / Hoist", "REL/CR", "Opt/Extracted/BsmRefinement.lean:3893 (HoistContRel); Opt/Extracted/BsmProgramInstantiation.lean:159-160"]
+["RemoveUnreachable", "REL", "Opt/Extracted/RemoveUnreachableBridge.lean:106 (RuFrameRel), :130 (RuContRel.plain)"]
+["UnboxInts", "REL", "Opt/Extracted/UnboxIntsBridge.lean:1050, :1148"]
+["UnboxFloats", "REL", "Opt/Extracted/UnboxFloatsBridge.lean:902, :957"]
+["SpecLoop", "CR", "Opt/Extracted/SpecLoopRefinement.lean:139-140"]
+["Escape / LocalFixpoint", "CR", "Opt/FullPassSound/ExtractedEscapeFullTrace.lean:37"]
+["CanonCmps (closed)", "CR", "Opt/Extracted/CanonCmpsRefinement.lean:54"]
+# Rows below share one root: preemption_of_core_lowering (Opt/FullPassSound/All12/AutoBoundary.lean:13)
+# -> Gvn.reference_preemption (Opt/FullPassSound/Gvn/ReferencePreemption.lean:484), proved for reference
+# code only. A preemption certificate for programs with ext rows removes all 7 rows together.
+["Inline (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1500"]
+["Specret (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1637"]
+["DualAbi (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1863, :1902"]
+["ForwardRewrite (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1725"]
+["InlineResolve (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1542"]
+["NativeTco (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1592"]
+["UnrollCounted (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:2104"]

@@ -1,0 +1,22 @@
+# Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
+#kind list
+"OPT-BLOCK (pass proofs that borrow reference_step_unblocked; need .blocked branches once programExt has receive rows; P2 lists the files)"
+"OPT-EXT-DOMAIN (review of #1073): the stage proofs marked closed (All12 / CR families, ProductionOptStageR.stageResumable) still assume the old CoreToFullSsa.program of both sides, so on a program with extended rows (every real whole program) they give nothing; restate each on programExt (ext rows as barriers, C3 barrier / relocation lemmas; per-pass plan with Front K)"
+# OPT-OUT-LINK (C3, D1): forms only the optimizer produces
+"OPT-OUT-LINK FloatArith(Sqrt) (opt/unbox.rs:300) [spec: Front C]"
+"OPT-OUT-LINK FloatCmp (opt/unbox.rs:121) [spec: Front C]"
+"OPT-OUT-LINK FloatTrunc (opt/unbox.rs:385) [spec: Front C]"
+"OPT-OUT-LINK IntBitOp (opt/spec.rs:620,656; opt/unbox.rs:822,837) [spec: Front C]"
+# RESUME-SCOPE optimizer, split by pass family: proved families whose resumable hop
+# is not handed over yet; the 7 families P2-a/b migrated (identity, GVN, DCE, Fold, Forward,
+# RU, merge) are not listed
+"RESUME-SCOPE TCO (P2)"
+"RESUME-SCOPE Licm (P2)"
+"RESUME-SCOPE Peephole (P2)"
+"RESUME-SCOPE Cfg (P2)"
+"RESUME-SCOPE Sink (P2)"
+"RESUME-SCOPE UnboxFloats (P2)"
+"RESUME-SCOPE UnboxInts (P2)"
+"RESUME-SCOPE Bsm (P2)"
+"RESUME-SCOPE Sroa (P2)"
+"RESUME-SCOPE FullTrace bypass (P2)"
