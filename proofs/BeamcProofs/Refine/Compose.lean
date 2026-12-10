@@ -70,13 +70,14 @@ theorem RankedSimulationRel.path_segment {X Y : Type} {e : X → Trace → X →
     rw [← List.append_assoc, projected, List.append_assoc, same]
 
 /-- **Progress through two hops.** From related entries, every state the target reaches takes a
-step, ends, or is at a permitted terminal (`failStop`: an instance-level failure such as a failed
-runtime call, or a resource terminal such as an exhausted stack reservation, which the target
-reports rather than steps out of), provided:
+step, ends, or is at a fail-stop (`failStop`, e.g. `EventABI.failStopAt`: an instance-level
+failure such as an out-of-memory runtime call, which the target reports rather than steps out
+of), provided:
 * `local_`: the first hop's local progress — a target state related to a middle state that takes
   a step, ends or is at a permitted middle terminal (`midStop`: `MachEv.Halts`,
-  `MachEv.StackExit`), and satisfies `guard`, itself takes a step, ends or is at a permitted
-  terminal;
+  `MachEv.StackExit`), and satisfies `guard`, itself takes a step, ends or fail-stops (how a
+  middle `StackExit` maps to the target's terminals is the first hop's business, settled with the
+  top-level statement);
 * `deadEnd`: the second hop's matching of dead ends — a middle state related to a source state
   that neither steps, nor ends, nor is at a permitted middle terminal, is matched by a source run
   reaching a stuck state (permitted middle terminals have no source counterpart and need none);
