@@ -28,6 +28,7 @@ private def runtime : Runtime Unit where
     | 27, 22, [reason] => (.raised ⟨.throw, reason, .cons (.int 17) .nil⟩, world)
     | _, _, _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, world)
   send := fun world _ _ msg => (.returned msg, world)
+  fetch := fun world _ => ([], world)
   wait := fun world _ _ => (.blocked, world)
 
 def pid : EntityId := ⟨0, 0, 1, 0⟩

@@ -20,6 +20,7 @@ private def runtime : Runtime Unit where
   invokeBif := fun world request =>
     (if request.callerMod = some 50 then .raised failure else .returned (.atom atomBadarg), world)
   send := fun world _ _ msg => (.returned msg, world)
+  fetch := fun world _ => ([], world)
   wait := fun world _ duration =>
     (if duration = some 5 then .arrived [(false, .atom 90), (false, .atom 91)]
      else .blocked, world)

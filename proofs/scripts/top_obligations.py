@@ -567,7 +567,7 @@ def main(obligations_file):
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
          % sum(n for _, n in malformed), 1, "mechanical count, one row"),
         ("IMAGE-DATA: compiler data sections outside Image", 1, "non-mechanical"),
-        ("RT-RECVWAIT: native wait agrees with runtime.wait (moved out of TCB-ORACLE)", 1, "non-mechanical"),
+        ("RT-RECVWAIT: native peek / wait agree with runtime.fetch / runtime.wait (moved out of TCB-ORACLE)", 1, "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),

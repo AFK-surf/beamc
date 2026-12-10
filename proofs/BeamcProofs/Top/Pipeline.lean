@@ -265,12 +265,13 @@ events go through the ABI relation `abi.otherEvent`, the source's through `runti
 mailbox, so the two must agree:
 * a native send changes the world exactly as `runtime.send` does and is accepted by it;
 * taking a message out of the mailbox (`evRecv`) leaves the world unchanged, as in the source
-  (`FullPrim.lean:432`): arrivals happen only through the runtime's wait;
+  (`FullPrim.lean:432`): arrivals happen only through the runtime's fetch and wait;
 * calls through `apply` / a fun (`evApply`, `evFunCall`) leave the world unchanged.
-The arrival of messages while waiting (`runtime.wait`) has no native event of its own in
-`EventEdge` yet: the native wait is a runtime call whose ABI V2's `R-RT-RecvWait` contract will
-fix. Until then "the native wait agrees with `runtime.wait`" stays in `TCB-ORACLE`; it becomes a
-clause here once that contract names the native edge. -/
+The arrival of messages (`runtime.fetch` at a receive peek or wait, `runtime.wait` while
+waiting) has no native event of its own in `EventEdge` yet: the native peek and wait are runtime
+calls whose ABI V2's `R-RT-RecvWait` contract will fix. Until then "the native peek and wait agree
+with `runtime.fetch` / `runtime.wait`" is the open row `RT-RECVWAIT`; it becomes a clause here
+once that contract names the native edges. -/
 def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop :=
   (∀ s pid destination message world next t,
     model.abi.otherEvent s (.evSend pid destination message) world next t →

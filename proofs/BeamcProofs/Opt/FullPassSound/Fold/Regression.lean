@@ -78,6 +78,7 @@ private def runtime : Runtime Unit := {
   sliceReds := 1
   invokeBif := fun _ _ => (.returned .nil, ())
   send := fun _ _ _ message => (.returned message, ())
+  fetch := fun world _ => ([], world)
   wait := fun _ _ _ => (.blocked, ())
 }
 

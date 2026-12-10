@@ -23,6 +23,7 @@ def runtime : Runtime Scenario where
   allAtom := Receive.runtime.allAtom
   invokeBif := fun world _ => (.returned .nil, world)
   send := fun world _ _ value => (.returned value, world)
+  fetch := fun world _ => ([], world)
   wait := fun world _ _ => (match world with
     | .blocked => .blocked
     | .timedOut => .timedOut

@@ -810,9 +810,11 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     | .returned _ => .values [msg] { process with world } [.evSend process.pid destination msg]
     | .raised exception => .failed exception { process with world }
   | .recvMarkerReserve, [] =>
-    -- beamrt fetches the arrived messages before placing the marker; this does not. No run can
-    -- tell: the reserve comes before the `make_ref` it guards, so no message arrived by then can
-    -- carry that ref, and an earlier marker only makes the receive scan a few more messages.
+    -- beamrt fetches the arrived messages before placing the marker (`prim.rs:1396`); this does
+    -- not. No run can tell: the reserve comes before the `make_ref` it guards, so no message
+    -- arrived by then can carry that ref, and an earlier marker only makes the receive scan a
+    -- few more messages. The longer scan costs reductions, so a yield can come at another
+    -- point; yields are not observable (`eraseRuntimeEvents` drops `evYield`).
     let (id, mailbox) := process.mailbox.reserve runtime.markerSlots
     .values [.int id] { process with mailbox }
   | .recvMarkerBind, [.int id, .ref ref] =>

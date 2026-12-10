@@ -32,6 +32,7 @@ private def runtime : Runtime Unit where
   sliceReds := 1
   invokeBif := fun w _ => (.returned .nil, w)
   send := fun w _ _ m => (.returned m, w)
+  fetch := fun w _ => ([], w)
   wait := fun w _ _ => (.blocked, w)
 
 private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 0, #[], {}, ()⟩

@@ -4,5 +4,4 @@
 #kind list keyed
 ["IsRecordAccessible", "IsRecordAccessible (lift.rs:3143): the scope is a load-time literal in the source but a runtime operand in lift (N-A1, RC); the other type tests are in programExt (Prim.typeTest)"]
 ["GetRecordField", "GetRecordField / PutRecord incl. anonymous update (lift.rs:3677/3804) [F-B F4]"]
-["RecvTimeout", "RecvTimeout (lift.rs:2992) [F-A F6]"]
 ["NifStart", "NifStart query [M,F,A]: needs a runtime oracle (Front C) (lift.rs:2625); the old marker [] is in programExt (#1007)"]

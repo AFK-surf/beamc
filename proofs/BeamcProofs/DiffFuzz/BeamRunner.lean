@@ -864,6 +864,53 @@ private def pureRequests (names : List String) (tr : Trace) :
       if worldBif (names[m]?.getD "") (names[f]?.getD "") then none else some (m, f, args, out)
     | _ => none
 
+/-- The runtime the differential runner executes the reference semantics with: one process,
+whose self-sent messages queue in `pending` until a fetch or a wait takes them. -/
+def fuzzRuntime (names : List String) (atomOf : String → Nat) : Runtime FuzzWorld where
+  atoms := ⟨atomOf "erlang", atomOf "load_nif"⟩
+  tryClauseAtom := atomOf "try_clause"
+  exceptionExitAtom := atomOf "EXIT"
+  infinityAtom := atomOf "infinity"
+  timeoutValueAtom := atomOf "timeout_value"
+  allAtom := atomOf "all"
+  invokeBif := oracleBif names
+  send := fun world sender dest msg =>
+    match dest with
+    | .pid destPid =>
+      if destPid = sender then
+        (.returned msg, { world with pending := world.pending ++ [(false, msg)] })
+      else (.returned msg, world)
+    | _ => (.raised badargExc, world)
+  fetch := fun world _ => (world.pending, { world with pending := [] })
+  wait := fun world _ duration =>
+    if !world.pending.isEmpty then
+      (.arrived world.pending, { world with pending := [] })
+    else if duration.isSome then
+      (.timedOut, world)
+    else (.blocked, world)
+
+/-- R10 witness: the runner's runtime meets `Runtime.MailboxCoherent`. -/
+theorem fuzzRuntime_mailboxCoherent (names : List String) (atomOf : String → Nat) :
+    (fuzzRuntime names atomOf).MailboxCoherent where
+  fetch_idle world _ empty := by
+    change world.pending = [] at empty
+    change { world with pending := [] } = world
+    cases world
+    simp_all
+  fetch_drains _ _ := rfl
+  wait_after_fetch world _ duration arrived := by
+    change world.pending ≠ [] at arrived
+    change (if !world.pending.isEmpty then _ else _) =
+      (WaitOutcome.arrived world.pending, { world with pending := [] })
+    simp [arrived]
+  self_delivery world pid msg outcome next sent := by
+    change (if pid = pid then _ else _) = (outcome, next) at sent
+    simp only [if_true, Prod.mk.injEq] at sent
+    refine ⟨false, ?_⟩
+    change (false, msg) ∈ next.pending
+    rw [← sent.2]
+    simp
+
 /-- One program. `RAW <id> <entry fun hex> <module hex>[,<module hex>…] [<arg>…]`: the first
 module holds the entry, called with the given arguments. `answers` are OTP's outcomes for
 its pure BIF calls (`V …` / `X …` lines, in call order); past them `evalBif` answers
@@ -928,29 +975,7 @@ private def runLine (answers : List (String × String)) (line : String) : String
       let atomOf := fun (n : String) => (names.idxOf? n).getD (names.length + 1000)
       let modAtom := (names.idxOf? m.«name»).getD 0
       let funAtom := (names.idxOf? entryFun).getD 0
-      let runtime : Runtime FuzzWorld := {
-        atoms := ⟨atomOf "erlang", atomOf "load_nif"⟩
-        tryClauseAtom := atomOf "try_clause"
-        exceptionExitAtom := atomOf "EXIT"
-        infinityAtom := atomOf "infinity"
-        timeoutValueAtom := atomOf "timeout_value"
-        allAtom := atomOf "all"
-        invokeBif := oracleBif names
-        send := fun world sender dest msg =>
-          match dest with
-          | .pid destPid =>
-            if destPid == sender then
-              (.returned msg, { world with pending := world.pending ++ [(false, msg)] })
-            else (.returned msg, world)
-          | _ => (.raised badargExc, world)
-        fetch := fun world _ => (world.pending, { world with pending := [] })
-        wait := fun world _ duration =>
-          if !world.pending.isEmpty then
-            (.arrived world.pending, { world with pending := [] })
-          else if duration.isSome then
-            (.timedOut, world)
-          else (.blocked, world)
-      }
+      let runtime := fuzzRuntime names atomOf
       -- `SourceBoot` looks the entry up in `source.tables.exports`.
       match program.tables.exports modAtom funAtom entryArgs.length with
       | .function pc =>
