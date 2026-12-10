@@ -12,6 +12,16 @@ in the vocabulary of the shared symbolic layer (`SsaSym`: `instrSym`, `Node`, `A
 the extracted verifier (`ssa.verify.instr_uses` / `instr_defs` / `term_uses`); nothing below
 mentions the validator's own bookkeeping (`Side`, `touched`, interning order).
 
+**Which Rust this restates.** `opt_verify::validate_same_cfg` is not on `main` yet: the contract is
+written against `feat/front-k-m1b@3846619`. Front K re-checks it field by field against the Rust
+when that branch lands on `main` (and against any later change of the validator); LV0 then proves
+it from the extracted run.
+
+**Dead destinations at exits.** The two sides may define different values before a side exit
+(rows float within a segment, `g` adds constants). That a value one side has written and the
+other has not is dead at the exit block rests on dominance in *both* functions (`verifiedF` and
+`verifiedG`): LV2 uses both directions.
+
 **One arena per block.** The validator interns the symbols of both sides of a block into one
 arena, cleared after the block. Interning only appends and deduplicates (`SsaSym.intern_prefix`,
 `denote_prefix`), so every index the validator compares is an index into the block's *final*
@@ -89,7 +99,10 @@ def setEnv (f : ssa.SsaFunction) (env : Nat → Option Nat) (d : ssa.ValId) (s :
     Nat → Option Nat :=
   if d.val < f.val_types.val.length then Function.update env d.val (some s) else env
 
-/-- A floating row's symbolic result: a pure definition, or a fallible one with an exit. -/
+/-- A floating row's symbolic result: a pure definition, or a fallible one with an exit.
+
+Not a check of the Rust validator: it is what `instrSym` returns on the rows `isFloating`
+accepts, an obligation LV0 proves from `instrSym`'s definition. -/
 def FloatShape (r : InstrSym) : Prop :=
   (r.kind = .pure ∧ r.exit = none ∧ r.fails = NONE) ∨
     (r.kind = .fallible ∧ r.exit.isSome ∧ r.fails ≠ NONE)
@@ -144,7 +157,8 @@ structure SideRun (ar : Arena) (f : ssa.SsaFunction) (rows : List ssa.SsaInstr) 
   args : Nat → List Nat
   argsSym : ∀ k (_h : k < rows.length), List.Forall₂ (SymOf ar f (env k)) (uses k) (args k)
   argsSome : ∀ k (_h : k < rows.length), NONE ∉ args k
-  /-- A floating row is one `instrSym` call defining one value. -/
+  /-- A floating row is one `instrSym` call defining one value. `FloatShape` and the single
+  definition are LV0's obligations from `instrSym` on the floating rows, not Rust checks. -/
   res : Nat → InstrSym
   float : ∀ k (h : k < rows.length), isFloating f rows[k] = true →
     SymCall ar f rows[k] (args k) (res k) ∧ FloatShape (res k) ∧
@@ -210,7 +224,9 @@ structure BlockCert (f g : ssa.SsaFunction) (zero : Slice ssa.ValId) (fb gb : ss
     SameShape zero fb.instrs.val[F.bars[j]] gb.instrs.val[G.bars[j]] ∧
       F.defs F.bars[j] = G.defs G.bars[j] ∧ F.args F.bars[j] = G.args G.bars[j] ∧
       ∀ i, F.freshNum F.bars[j] i = G.freshNum G.bars[j] i ∧ F.fresh F.bars[j] i = G.fresh G.bars[j] i
-  /-- Every old value `f` defines in segment `j`, `g` defines there with the same symbol. -/
+  /-- For every old value `f` defines in segment `j` with symbol `s`, `g`'s environment at the end
+  of segment `j` maps it to `s`. (Where in the block `g` defined it is not stated here; that `g`
+  defines it in segment `j` follows from `segNew` and single assignment in `f`.) -/
   segDefs : ∀ j, j ≤ F.bars.length → ∀ d s, (d, s) ∈ F.segDefs j →
     d.val < f.val_types.val.length ∧ G.env (G.segEnd j) d.val = some s
   /-- `g` defines in segment `j` only those values, or new values by constants. -/
@@ -238,7 +254,9 @@ structure Valid (f g : ssa.SsaFunction) : Prop where
   valTypes : f.val_types.val <+: g.val_types.val
   blocks : List.Forall₂ (fun a b : ssa.SsaBlock => a.id = b.id ∧ a.params = b.params)
     f.blocks.val g.blocks.val
-  rows : RowsFit g.blocks.val
+  /-- Rust `size_ok` on both sides: the rows and blocks fit the verifier's 32-bit numbering. -/
+  rowsF : RowsFit f.blocks.val
+  rowsG : RowsFit g.blocks.val
   verifiedF : VerifiedFacts f
   verifiedG : VerifiedFacts g
   block : ∃ zero : Slice ssa.ValId,
