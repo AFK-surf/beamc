@@ -1714,30 +1714,30 @@ impl EncodedSegment {
                 Self::Integer(v, bits, little)
             }
             BS_FLOAT => {
-                let f = if v.is_float() {
-                    v.float_value()
-                } else {
-                    crate::bignum::to_f64(v).ok_or(BadArg)?
-                };
-                match explicit.unwrap_or(64) {
-                    64 => {
-                        let b = f.to_bits();
-                        Self::Bits(if little { b.swap_bytes() } else { b }, 64)
-                    }
-                    32 => {
-                        let value = f as f32;
-                        if value.is_infinite() && f.is_finite() {
-                            return Err(BadArg);
-                        }
-                        let b = value.to_bits();
-                        Self::Bits(if little { b.swap_bytes() } else { b } as u64, 32)
-                    }
-                    16 => {
-                        let b = f32_to_f16(f as f32);
-                        Self::Bits(if little { b.swap_bytes() } else { b } as u64, 16)
-                    }
+                // As OTP's `erts_bs_put_float` (`erl_bits.c:1341-1452`): a small integer
+                // rounds once to binary32 (`(float) signed_val`), and to binary64 first
+                // otherwise (`(double) signed_val`; for binary16 that changes nothing, as no
+                // small integer that rounds there is a finite binary16); a bignum rounds
+                // to binary64 first (`big_to_double`, which fails past the largest double)
+                // and then to the width; a float rounds once. A result past the width's
+                // largest finite value is infinity, not an error.
+                use crate::float_round::{round, round_f64, Width};
+                let width = match explicit.unwrap_or(64) {
+                    64 => Width::F64,
+                    32 => Width::F32,
+                    16 => Width::F16,
                     _ => return Err(BadArg),
-                }
+                };
+                let b = if let (Some(n), Width::F32) = (v.as_small(), width) {
+                    round(n < 0, &[n.unsigned_abs()], 0, width)
+                } else if v.is_float() {
+                    round_f64(v.float_value(), width)
+                } else {
+                    round_f64(crate::bignum::to_f64(v).ok_or(BadArg)?, width)
+                };
+                let bits = width.bits();
+                let encoded = if little { b.swap_bytes() >> (64 - bits) } else { b };
+                Self::Bits(encoded, bits)
             }
             BS_BINARY => {
                 if explicit.is_none() && v.is_boxed() && v.subtag() == abi::HDR_REFC_BIN {
@@ -1857,29 +1857,6 @@ impl EncodedSegment {
 fn refc_data(bin: Eterm) -> *const u8 {
     let rc = bin.word(REFC_BIN_BLOB - 1) as *const RcBinary;
     unsafe { (*rc).data() }
-}
-
-fn f32_to_f16(f: f32) -> u16 {
-    let b = f.to_bits();
-    let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xFF) as i32;
-    let man = b & 0x7F_FFFF;
-    if exp == 0xFF {
-        return sign | 0x7C00 | if man != 0 { 0x200 } else { 0 };
-    }
-    let e = exp - 127 + 15;
-    if e >= 0x1F {
-        sign | 0x7C00
-    } else if e <= 0 {
-        if e < -10 {
-            sign
-        } else {
-            let m = (man | 0x80_0000) >> (1 - e + 13);
-            sign | m as u16
-        }
-    } else {
-        sign | ((e as u16) << 10) | (man >> 13) as u16
-    }
 }
 
 fn f16_to_f64(h: u16) -> f64 {

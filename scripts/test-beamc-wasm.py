@@ -174,6 +174,7 @@ FLOAT_CASES = [float_case(test, module) for test, module in [
     ("t12a_float_chain_e2e_matches_otp", "float_chain"),
     ("t12a_bs_var_size_web_e2e_matches_otp", "bs_var"),
     ("t9a_bs_web_escape_mark_survives_union", "bs_web"),
+    ("float_segments_round_as_otp", "float_seg"),
 ]]
 FLOAT_CASES += [float_case("t10a_eex_like_and_wide_ops_e2e_match_otp", module, TESTS / "t10a_fixtures", flags)
                 for module in ("eex_like", "wide_ops") for flags in ((), NO_OPT)]

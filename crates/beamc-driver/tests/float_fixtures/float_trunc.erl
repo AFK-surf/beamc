@@ -27,6 +27,16 @@ main() ->
     %% Integers converted to floats (exact and rounded), then truncated.
     out([tf(?MODULE:id(X)) || X <- [0, 7, -7, 576460752303423487, -576460752303423488, 1 bsl 59,
                                     (1 bsl 63) - 1, -(1 bsl 63), 1 bsl 64, -(1 bsl 70)]]),
+    %% Bignums rounded once, to nearest, ties to even (OTP `big_to_double`): above half an
+    %% ulp, ties with an even and an odd mantissa, a sticky bit in a far word, negative, the
+    %% largest finite, then rounding up to 2^1024 and 1025 bits (`badarith`).
+    out([tf(?MODULE:id(X)) || X <- [(1 bsl 117) + (1 bsl 64) + 1, (1 bsl 117) + (1 bsl 64),
+                                    (1 bsl 117) + (1 bsl 65) + (1 bsl 64),
+                                    (1 bsl 600) + (1 bsl 547) + 1,
+                                    -((1 bsl 117) + (1 bsl 64) + 1),
+                                    (1 bsl 1024) - (1 bsl 970) - 1]]),
+    out([try tf(?MODULE:id(X)) catch error:E -> E end
+         || X <- [(1 bsl 1024) - (1 bsl 970), -((1 bsl 1024) - (1 bsl 970)), 1 bsl 1024]]),
     out(live_loop(?MODULE:id(3000), ?MODULE:id(0.5), 0.0, 0)),
     out(select(?MODULE:id(42), ?MODULE:id(200000), 0)),
     ok.
