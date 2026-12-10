@@ -912,10 +912,13 @@ class ReactorCore<Env> implements Reactor<Env> {
       try {
         this.#applySetenv(key, value);
       } catch (error) {
-        // A trap, or memory the instance does not have, ends the instance. A variable the
-        // runtime refuses is a RangeError: thrown to the caller when setenv runs at once,
-        // but when it was deferred during a step it surfaces in the run loop, which then
-        // fails the instance as for any error there.
+        // The variable was checked above, when setenv was called, by the runtime's own rules
+        // (a nonempty name without '=' or NUL, a value without NUL; TextEncoder only makes
+        // valid UTF-8), so the runtime refuses nothing here for its content. What can fail
+        // is the host or the runtime: a trap or memory the instance does not have ends the
+        // instance, and a refusal (a defect) is a RangeError, thrown to the caller when this
+        // runs at once and, when deferred during a step, failing the instance from the run
+        // loop.
         if (error instanceof RangeError) throw error;
         this.#fail(error);
       }
