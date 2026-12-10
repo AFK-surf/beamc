@@ -191,6 +191,21 @@ def testPrim : ssa.PrimOp → Option Prim
   | .HasMapFields => some .hasMapFields
   | .BsMatchString bits bytes => some (.bsMatchBits (matchStringBits bits bytes))
   | .BsEqual bits value => some (.bsMatchBits (BitSlice.encodeInteger .big bits.val value.val))
+  -- Type tests (`Prim.typeTest`): the source `is_*` instructions and the SSA tests share it.
+  | .TypeTest .Integer => some (.typeTest .integer)
+  | .TypeTest .Number => some (.typeTest .number)
+  | .TypeTest .Pid => some (.typeTest .pid)
+  | .TypeTest .Reference => some (.typeTest .reference)
+  | .TypeTest .Port => some (.typeTest .port)
+  | .TypeTest .Binary => some (.typeTest .binary)
+  | .TypeTest .Bitstring => some (.typeTest .bitstring)
+  | .TypeTest .List => some (.typeTest .list)
+  | .TypeTest .Function => some (.typeTest .function)
+  | .TypeTest .Boolean => some (.typeTest .boolean)
+  | .TypeTest .AnyNativeRecord => some (.typeTest .anyNativeRecord)
+  | .IsTaggedTuple arity tag => some (.typeTest (.taggedTuple arity.val tag.val))
+  | .IsFunctionArity => some (.typeTest .functionArity)
+  | .IsNativeRecord ref => some (.typeTest (.nativeRecord ref.mod_atom.val ref.name_atom.val))
   | _ => none
 
 /-- The result representation of a Boolean primitive, from the type of its one
@@ -269,7 +284,12 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
         | .NifStart, [], none =>
           if dsts.val.isEmpty then some (.prim ⟨.discard, [.constant .nil], [], none⟩) else none
         -- A Boolean test, in the representation of its destination.
-        | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _ => do
+        | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _
+        | .TypeTest .Integer, _, _ | .TypeTest .Number, _, _ | .TypeTest .Pid, _, _
+        | .TypeTest .Reference, _, _ | .TypeTest .Port, _, _ | .TypeTest .Binary, _, _
+        | .TypeTest .Bitstring, _, _ | .TypeTest .List, _, _ | .TypeTest .Function, _, _
+        | .TypeTest .Boolean, _, _ | .TypeTest .AnyNativeRecord, _, _
+        | .IsTaggedTuple _ _, _, _ | .IsFunctionArity, _, _ | .IsNativeRecord _, _, _ => do
           let test ← testPrim op
           let boxed ← boolRep f dsts.val
           let failure ← continuation f base fail

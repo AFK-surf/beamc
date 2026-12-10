@@ -36,6 +36,13 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
   case HasMapFields => simp [testPrim] at notTest
   case BsMatchString => simp [testPrim] at notTest
   case BsEqual => simp [testPrim] at notTest
+  case IsTaggedTuple => simp [testPrim] at notTest
+  case IsFunctionArity => simp [testPrim] at notTest
+  case IsNativeRecord => simp [testPrim] at notTest
+  case TypeTest t =>
+    cases t <;> first
+      | (simp [testPrim] at notTest; done)
+      | simp_all [instrExt, callEdge, instr, CoreToFullSsa.Internal.continuation, primitiveBlock]
   all_goals simp_all [instrExt, callEdge, instr, CoreToFullSsa.Internal.continuation, primitiveBlock]
 
 /-- A production primitive outside the domain of `instr`, with an ordinary
@@ -74,6 +81,13 @@ theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base 
   case HasMapFields => simp [testPrim] at notTest
   case BsMatchString => simp [testPrim] at notTest
   case BsEqual => simp [testPrim] at notTest
+  case IsTaggedTuple => simp [testPrim] at notTest
+  case IsFunctionArity => simp [testPrim] at notTest
+  case IsNativeRecord => simp [testPrim] at notTest
+  case TypeTest t =>
+    cases t <;> first
+      | (simp [testPrim] at notTest; done)
+      | simp [lowered, exit, plain]
   all_goals simp [lowered, exit, plain]
 
 /-- An arity test with an ordinary failure edge. -/
@@ -249,7 +263,11 @@ theorem instrExt_test {names : List String} {f : ssa.SsaFunction} {base : Nat}
       .ext (.primitive (.test test boxed) (args.val.map (operand entry)) (dsts.val.map (slot entry))
         failure) := by
     simp only [primitiveBlock, ordinary, lowerPrimitive]
-  cases op <;> simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested
+  cases op
+  case TypeTest t =>
+    cases t <;> simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested <;> subst tested <;>
+      cases fail <;> simp_all [instrExt, callEdge, instr, prim, testPrim]
+  all_goals simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested
   all_goals
     subst tested
     cases fail <;> simp_all [instrExt, callEdge, instr, prim, testPrim]

@@ -295,7 +295,12 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
           else none
         -- A Boolean test, in the representation of its destination
         -- (same branch as `CoreToFullSsa.instrExt`).
-        | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _ => do
+        | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _
+        | .TypeTest .Integer, _, _ | .TypeTest .Number, _, _ | .TypeTest .Pid, _, _
+        | .TypeTest .Reference, _, _ | .TypeTest .Port, _, _ | .TypeTest .Binary, _, _
+        | .TypeTest .Bitstring, _, _ | .TypeTest .List, _, _ | .TypeTest .Function, _, _
+        | .TypeTest .Boolean, _, _ | .TypeTest .AnyNativeRecord, _, _
+        | .IsTaggedTuple _ _, _, _ | .IsFunctionArity, _, _ | .IsNativeRecord _, _, _ => do
           let test ← testPrim op
           let boxed ← boolRep f dsts.val
           let failure ← (coreLowering% continuation) f base fail

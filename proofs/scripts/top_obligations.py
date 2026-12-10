@@ -234,8 +234,7 @@ LOWHOP_OPEN = [
 # (inputLinks is stated on programExt; D1 a-d, #1007 and #1019 cover the rest). One row per group; the spec owner
 # of the matching source-side group is in brackets (SCOPE-FRAGMENT counts the source side apart).
 OPT_IN_LINK_OPEN = [
-    "TypeTest: the other 11 kinds (lift.rs:3079) [F-A F2]",
-    "IsFunctionArity / IsTaggedTuple / IsNativeRecord / IsRecordAccessible (lift.rs:3100/3112/3124/3138) [F-A F2]",
+    "IsRecordAccessible (lift.rs:3138): the scope is a load-time literal in the source but a runtime operand in lift (N-A1, RC); the other type tests are in programExt (Prim.typeTest)",
     "TupleSetElement (lift.rs:3245) [F-B F4]",
     "GetRecordField / PutRecord incl. anonymous update (lift.rs:3670/3807) [F-B F4]",
     "FloatArith Add/Sub/Mul/Div/Neg (lift.rs:3415, 3426) [F-B F3]",
