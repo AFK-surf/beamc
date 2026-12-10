@@ -292,7 +292,31 @@ it when the VM ends (`reactor.exited.then(close, close)`); `handleRequest` and
 The request body is read from the client only within the handler's credit, and a streamed
 response is sent only as the client reads it, so a 100 MB upload or download holds about a
 window of memory. When the client goes away, the host ends the port with `econnreset`, which
-ends a handler that does not trap exits: an SSE loop stops within a slice.
+ends a handler that does not trap exits. How soon the host learns that the client went away
+depends on the server:
+
+| Server | A streamed response's handler ends | Shown by |
+| --- | --- | --- |
+| Node (`toNodeListener`), Bun (`Bun.serve`) | within a slice of the client closing the connection | e2e: under 500 ms |
+| workerd, client closes (FIN) | at the next write, which fails | e2e: an event every 2 s ends 1–3 s after |
+| workerd, client resets (RST) | at once | probe only |
+| `wrangler dev` | observed: after a reset at the next write, after a close at the write after it | probe only |
+
+The difference is how a server reads a FIN. Node and Bun take it as the end of the connection.
+workerd takes it as a half-close, which HTTP/1.1 allows (a client may stop sending and still
+read), so it learns of the disconnect only when a write fails. The hop from a Worker to a
+Durable Object adds nothing: a Worker that returns its own stream waits for the next write just
+the same, and passing `request.signal` to the stub's `fetch`, or piping the body through the
+Worker with that signal, does not end it sooner. An aborted `fetch` in Node closes with a FIN
+when nothing it was sent is unread, and resets the connection otherwise.
+
+On workerd, then, a handler that sends nothing for a while keeps its process until it next
+writes: send a keepalive, such as an SSE comment line (`:` and a blank line), as often as the
+latency you accept for reclaiming it (every 15 s means up to 15 s; under `wrangler dev`, where
+a close is noticed one write later, up to two intervals). The e2e rows run in CI (`test/run-e2e.mjs`); the probe rows were measured once
+locally with workerd 2026-11-29 (compatibility date 2026-11-29), wrangler 4.170.0 (miniflare
+5.20261129.0-beta), Node 24.22 and Bun 1.4.4. On the Cloudflare network there is more between
+the client and the Worker, and we have not tested it there.
 
 ```erlang
 main() ->

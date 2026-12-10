@@ -265,7 +265,9 @@ def main():
                   f"{download['rss_baseline_mib']} -> {download['rss_peak_mib']}/"
                   f"{download['rss_peak_after_400mb_mib']}/{download['rss_peak_after_700mb_mib']}{live}{control}; "
                   f"413 before the body; Range 206, "
-                  f"SSE handler ended with econnreset within {report['results']['sse_handler_exit']['observed_within_ms']} ms"
+                  f"SSE handler ended with econnreset within {results['sse_handler_exit']['observed_within_ms']} ms "
+                  f"(an event every 20 ms) and {results['sse_handler_exit']['every_2s_observed_within_ms']} ms "
+                  f"(every 2 s)"
                   + (", handleRequest" if server == "workerd" else ""))
             passed.add(f"e2e-{server}")
 

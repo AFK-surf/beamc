@@ -371,10 +371,14 @@ route(<<"/download">>, Query, #{headers := Headers} = Req) ->
     Block = pattern(65536 + 256),
     ok = send_range(Req, Block, Start, End),
     beamc_wasm_ingress:finish(Req);
-route(<<"/sse">>, _, Req) ->
+route(<<"/sse">>, Query, Req) ->
+    Every = case Query of
+                <<>> -> 20;
+                _ -> binary_to_integer(query(Query, <<"every">>))
+            end,
     sse_watch ! {watch, self()},
     ok = beamc_wasm_ingress:stream_reply(Req, 200, [{<<"content-type">>, <<"text/event-stream">>}]),
-    sse_loop(Req, 0);
+    sse_loop(Req, Every, 0);
 route(<<"/sse-stats">>, _, Req) ->
     sse_watch ! {stats, self()},
     receive {sse_stats, Last, Count} ->
@@ -416,10 +420,11 @@ send_range(Req, Block, At, End) ->
     ok = beamc_wasm_ingress:send(Req, binary:part(Block, At rem 256, N)),
     send_range(Req, Block, At + N, End).
 
-sse_loop(Req, N) ->
+%% An event every Every ms until sending fails or the port exits (econnreset).
+sse_loop(Req, Every, N) ->
     ok = beamc_wasm_ingress:send(Req, [<<"data: tick ">>, integer_to_binary(N), <<"\n\n">>]),
-    receive after 20 -> ok end,
-    sse_loop(Req, N + 1).
+    receive after Every -> ok end,
+    sse_loop(Req, Every, N + 1).
 
 %% Remembers how the last SSE handler ended.
 sse_watch(Last, Count) ->
