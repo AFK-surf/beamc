@@ -367,6 +367,17 @@ theorem scanShape_closure_captures {before after : alloc.vec.Vec ssa.SsaBlock}
   have captures := congrArg (fun shape => shape.2.2.2.map (fun item => item.2.2.2)) (Option.some.inj both)
   simpa only [blockShape, List.map_map, Function.comp_def, instructionShape] using captures
 
+/-- Blocks with the same scan skeleton have the same id, parameters and terminator. -/
+theorem scanShape_block_frame {before after : alloc.vec.Vec ssa.SsaBlock}
+    {row : Nat} {source target : ssa.SsaBlock}
+    (shape : scanShape before = scanShape after)
+    (sourceAt : before.val[row]? = some source) (targetAt : after.val[row]? = some target) :
+    source.id = target.id ∧ source.params = target.params ∧ source.term = target.term := by
+  have both := congrArg (fun all => all[row]?) shape
+  simp only [scanShape, List.getElem?_map, sourceAt, targetAt, Option.map_some] at both
+  have e := Option.some.inj both
+  exact ⟨congrArg Prod.fst e, congrArg (fun x => x.2.1) e, congrArg (fun x => x.2.2.1) e⟩
+
 private theorem scan_vector_read {α : Type} {vec : alloc.vec.Vec α} {index : Std.Usize} {value : α}
     (found : vec.val[index.val]? = some value) :
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) vec index = ok value := by

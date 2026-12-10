@@ -305,82 +305,6 @@ theorem hoist_struct {before after : ssa.SsaFunction} {facts next : opt.facts.Fa
     rw [hinsHeader]
     exact hinsEq k (Nat.lt_trans hk hidxLt)
 
-private theorem resolve_path_fixed {s : Slice ssa.ValId} {n steps : Usize} {start finish : ssa.ValId}
-    (hfixed : ∀ target, s.val[start.val]? = some target → target = start)
-    (run : opt.rewrite.resolve_subst_loop0_loop0 s n start steps = ok finish) :
-    finish = start := by
-  unfold opt.rewrite.resolve_subst_loop0_loop0 at run
-  refine loop_partial _ (fun state : ssa.ValId × Usize => state.1 = start)
-    (fun result => result = start) ?_ (start, steps) rfl finish run
-  rintro ⟨current, used⟩ hcur
-  dsimp only at hcur
-  subst current
-  have stepCase : ∀ result, opt.rewrite.resolve_subst_loop0_loop0.body s n start used = ok result →
-      match result with
-      | .done value => value = start
-      | .cont (value, _) => value = start := by
-    intro result step
-    simp only [opt.rewrite.resolve_subst_loop0_loop0.body, lift, bind_ok] at step
-    split at step
-    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨allowed, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      cases allowed <;> simp only [Bool.false_eq_true, ↓reduceIte] at step
-      · cases Result.ok_injective step; rfl
-      · split at step
-        · obtain ⟨replacement, read, step⟩ := (bind_eq_ok _ _ _).mp step
-          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
-          cases Result.ok_injective step
-          obtain ⟨_, readAt⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
-          have entry : s.val[(UScalar.cast .Usize start).val]? = some replacement := by simp [readAt]
-          rw [cast_usize] at entry
-          exact hfixed replacement entry
-        · cases Result.ok_injective step; rfl
-    · cases Result.ok_injective step; rfl
-  exact ⟨fun x h => stepCase (.done x) h, fun x h => stepCase (.cont x) h⟩
-
-private theorem resolve_subst_idempotent {table resolved : Slice ssa.ValId}
-    (hidem : ∀ (i : Nat) (x : ssa.ValId), table.val[i]? = some x →
-      ∀ y, table.val[x.val]? = some y → y = x)
-    (run : opt.rewrite.resolve_subst table = ok resolved) :
-    resolved = table := by
-  unfold opt.rewrite.resolve_subst opt.rewrite.resolve_subst_loop0 at run
-  refine loop_partial _ (fun state : Slice ssa.ValId × Usize => state.1 = table)
-    (fun result => result = table) ?_ _ rfl resolved run
-  rintro ⟨current, i⟩ hcur
-  dsimp only at hcur
-  subst current
-  constructor
-  · intro result stopped
-    simp only [opt.rewrite.resolve_subst_loop0.body] at stopped
-    split at stopped
-    · simp [bind_eq_ok] at stopped
-    · cases Result.ok_injective stopped; rfl
-  · intro next advance
-    simp only [opt.rewrite.resolve_subst_loop0.body] at advance
-    split at advance
-    · obtain ⟨start, read, advance⟩ := (bind_eq_ok _ _ _).mp advance
-      obtain ⟨finish, follow, advance⟩ := (bind_eq_ok _ _ _).mp advance
-      obtain ⟨updated, update, advance⟩ := (bind_eq_ok _ _ _).mp advance
-      obtain ⟨_, _, advance⟩ := (bind_eq_ok _ _ _).mp advance
-      cases Result.ok_injective advance
-      obtain ⟨inside, selected⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
-      have hstartAt : table.val[i.val]? = some start := by
-        rw [List.getElem?_eq_getElem inside, selected]
-      have hfinEq : finish = start :=
-        resolve_path_fixed (hidem i.val start hstartAt) follow
-      obtain ⟨newTable, stored, set⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-        (Slice.update_spec table i finish inside)
-      have sameTable : updated = table.set i finish :=
-        (Result.ok_injective (update.symm.trans stored)).trans set
-      rw [sameTable, hfinEq]
-      dsimp only
-      have hval : (table.set i start).val = table.val := by
-        rw [Slice.set_val_eq]
-        simp [selected]
-      ext : 1
-      exact hval
-    · cases Result.ok_injective advance
-
 /-- Constructively derives `edit.rest = (edit.substitution.set (UScalar.cast .Usize edit.result) edit.parameter).slice`,
 whence `edit.rest.val[edit.result.val]?.getD edit.result = edit.parameter` and
 `∀ id ≠ edit.result, edit.rest.val[id.val]?.getD id = id` (requires only `edit.parameter ≠ edit.result`
@@ -420,7 +344,7 @@ theorem hoist_rest_alias {before after : ssa.SsaFunction} {facts next : opt.fact
         intro hEq
         exact hi (hiVal.symm.trans (congrArg UScalar.val (hxId.symm.trans hEq)))
     exact hotherSlot x y hxNeRes hy
-  have hrestEq : edit.rest = tbl.slice := resolve_subst_idempotent hidem hresolve
+  have hrestEq : edit.rest = tbl.slice := FullPassSound.Gvn.resolve_subst_idempotent hidem hresolve
   rw [hrestEq]
   refine ⟨?_, ?_⟩
   · change tbl.val[edit.result.val]?.getD edit.result = edit.parameter

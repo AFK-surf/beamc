@@ -54,7 +54,7 @@ def optimizerInputPremises : List InputPremise := [
   ⟨13, ``BeamcProofs.Opt.FullPassSound.Licm.HoistRoundDomain.checked,
     "licm: each round's input passes verify_code"⟩,
   ⟨14, ``BeamcProofs.Opt.Extracted.ScalarPost.StaticInput.second,
-    "second cleanup and sink: the LICM output function has VerifiedFacts and RowsFit (sink derives its facts by cleanup_preserves)"⟩,
+    "second cleanup and sink: the LICM output function has VerifiedFacts and RowsFit (sink derives its facts by cleanup_preserves); closing it needs LICM to preserve both, per round, and a RowsFit source for the LICM input (row 13 gives only verify_code)"⟩,
   -- Rows 15–16 (#925, K2 02:48): uncounted while the default chain had to leave the code
   -- unchanged; with the resumable stage instances and Route B the forwarding and peephole
   -- rewrites run, and then these are real premises with no source yet.

@@ -411,3 +411,5 @@ import BeamcProofs.Opt.Preserve.ScheduleStep
 import BeamcProofs.Opt.Preserve.PruneUses
 import BeamcProofs.Opt.Preserve.CleanupFacts
 import BeamcProofs.Opt.Preserve.TcoFacts
+import BeamcProofs.Opt.Preserve.DeleteFacts
+import BeamcProofs.Opt.Preserve.GvnFacts

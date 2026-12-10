@@ -75,7 +75,10 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
       (production_licm_rounds phases.licm)
   /-- The verifier facts of the second cleanup's input (the LICM output), needed when the second
   cleanup or sink changes the function; they serve both (sink through `cleanup_preserves`).
-  The `RowsFit` half is not yet established at runtime: an open premise. -/
+  The `RowsFit` half is not yet established at runtime: an open premise. Deriving this field
+  needs a LICM preservation lemma for both halves (`VerifiedFacts` and `RowsFit`, per round) and
+  a `RowsFit` source for the LICM input: `HoistRoundDomain.checked` (row 13) gives only
+  `verify_code`. -/
   second : phases.beforeSecond ≠ phases.secondClean ∨ phases.secondClean ≠ phases.sunk →
     BeamcProofs.Opt.Preserve.VerifiedFacts phases.beforeSecond ∧
       BeamcProofs.Opt.Preserve.RowsFit phases.beforeSecond.blocks.val
