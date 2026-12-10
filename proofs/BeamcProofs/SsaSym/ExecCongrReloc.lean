@@ -205,4 +205,58 @@ theorem exec_congr_reloc (runtime : Runtime World) (source target : Program) (la
     directionNext] at congr
   exact stepAgreementAfter_of_after congr
 
+/-! ## One machine step -/
+
+/-- The target state of `StateAgreement` sits at the relocated point of the source state. -/
+theorem stateAgreement_point {layout : PcLayout} {omitted : Nat → Bool}
+    {masks : List (Nat → Bool)} {s t : State World}
+    (same : StateAgreement layout omitted masks s t) :
+    t.frame.point = layout.point s.frame.point := by
+  obtain ⟨_, frame, _⟩ := stateAgreement_iff.mp same
+  exact ((frameRel_iff.mp frame).2.1).symm
+
+/-- **Relocated congruence of a machine step.** If the target program holds, at the relocated
+point, the source row relocated and rewritten, then one `FullSsa.step` of each side agrees as in
+`exec_congr_reloc`. The programs are arbitrary: in particular `CoreToFullSsa.programExt`
+outputs, extended rows included. -/
+theorem step_congr_reloc (runtime : Runtime World) (source target : Program) (layout : PcLayout)
+    (exports : target.exports = layout.exports source.exports)
+    (funs : target.funs = layout.closures source.funs)
+    {omitted : Nat → Bool} {masks : List (Nat → Bool)} {s t : State World}
+    (same : StateAgreement layout omitted masks s t)
+    (b : Block) (fetched : (source.blocks s.currentModule)[s.frame.point.pc]? = some b)
+    (read : Operand → Operand)
+    (placed : (target.blocks s.currentModule)[layout s.currentModule s.frame.point.pc]? =
+      some (rewriteBlock (layout s.currentModule) read b))
+    (reads : ∀ o ∈ blockReads b, (read o).read t.frame.regs = o.read s.frame.regs)
+    (adjacent : layout s.currentModule (s.frame.point.pc + 1) =
+      layout s.currentModule s.frame.point.pc + 1)
+    (direction : ∀ pc, layout s.currentModule pc ≤ layout s.currentModule s.frame.point.pc ↔
+      pc ≤ s.frame.point.pc)
+    (directionNext : (∃ e, b = .ext e ∧ e.waits) → ∀ pc,
+      layout s.currentModule pc ≤ layout s.currentModule (s.frame.point.pc + 1) ↔
+        pc ≤ s.frame.point.pc + 1) :
+    StepAgreementAfter layout omitted masks (step runtime source s) (step runtime target t) := by
+  have point := stateAgreement_point same
+  have module : t.currentModule = s.currentModule := by
+    simp only [State.currentModule, point, PcLayout.point]
+  have pc : t.frame.point.pc = layout s.currentModule s.frame.point.pc := by
+    simp only [State.currentModule, point, PcLayout.point]
+  unfold step
+  rw [fetched, module, pc, placed]
+  exact exec_congr_reloc runtime source target layout exports funs same b read reads adjacent
+    direction directionNext
+
+/-! ## The layout premises are satisfiable (R10)
+
+The premises on `layout` (`adjacent`, `direction`, `directionNext`) hold for the identity layout
+at every state and row, so `exec_congr_reloc` / `step_congr_reloc` are not vacuous. -/
+
+theorem identity_layout_premises (m pc : Nat) :
+    (fun (_ : Nat) (p : Nat) => p) m (pc + 1) = (fun (_ : Nat) (p : Nat) => p) m pc + 1 ∧
+      (∀ q, (fun (_ : Nat) (p : Nat) => p) m q ≤ (fun (_ : Nat) (p : Nat) => p) m pc ↔ q ≤ pc) ∧
+      (∀ q, (fun (_ : Nat) (p : Nat) => p) m q ≤ (fun (_ : Nat) (p : Nat) => p) m (pc + 1) ↔
+        q ≤ pc + 1) :=
+  ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl⟩
+
 end BeamcProofs.SsaSym
