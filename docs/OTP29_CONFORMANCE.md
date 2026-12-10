@@ -328,3 +328,13 @@ emits them; they only occur in hand-built `.beam` files:
 
 Atom names are compared as names: an AtU8 table that repeats a name is accepted, as by the
 loader. The unit tests in `beam/validate.rs` build one counterexample for each row.
+
+## Modules the OTP validator rejects
+
+The reference semantics treat as malformed every instruction shape that the OTP 29.1.2 loader refuses, and also the shapes that only the compiler's validator (`beam_validator.erl`) refuses (`Top/LoaderShape.lean`); the decoder refuses them in turn (`beam::validate`, the checks of the DECODE row; until each check lands, beamc may still compile such a module). OTP's loader does not run the validator, so a hand-written `.beam` that `erlc` would never produce can load in OTP and still be refused by beamc:
+- a type test whose fail label is 0 (`beam_validator.erl:1917-1921`);
+- `trim N Remaining` with `N + Remaining` beyond the frame (`:620-626`);
+- `init_yregs` naming a register that is not a Y register (`:429-437`);
+- a `select_val` / `select_tuple_arity` choice list with a trailing unpaired entry (`:2112-2125`, `:2205-2214`).
+
+beamc compiles a closed world of modules ahead of time, so it takes the validator's word as the definition of a well-formed module.

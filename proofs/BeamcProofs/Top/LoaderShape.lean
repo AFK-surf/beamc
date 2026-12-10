@@ -1,5 +1,6 @@
 /-
-`LoaderShape`: the operand shapes OTP 29.1.2 loads, for the SCOPE-FRAGMENT groups `F1` frame,
+`LoaderShape`: the operand shapes the OTP 29.1.2 loader and validator both accept, for the
+SCOPE-FRAGMENT groups `F1` frame,
 `F2` type tests, `F6` timeout and `S1` test_heap with an allocation list.
 
 A group's row closes when two facts are proved and its `GroupLowers` field leaves `InFragment`:
@@ -7,9 +8,13 @@ A group's row closes when two facts are proved and its `GroupLowers` field leave
    shape; DECODE row, E1);
 2. `LoaderShape` implies the group's `GroupLowers` (`shape_lowers` below, F-A).
 
-Each clause cites the OTP source that refuses the other shapes. That `LoaderShape` agrees with
-OTP's loader is part of `TCB-REFSEM`; SF's module-level differential covers it with modules OTP
-refuses.
+Each clause cites the OTP source that refuses the other shapes: the loader (`beam_load.c`,
+`beam_file.c`, `emu/ops.tab`) or the compiler's validator (`beam_validator.erl`). OTP's loader does
+not run the validator, so beamc refuses a hand-written `.beam` that the loader would load but the
+validator rejects (a type test with fail label 0, `trim` past the frame, `init_yregs` naming a
+non-Y register). Under closed-world AOT compilation that is acceptable; `docs/OTP29_CONFORMANCE.md`
+records it. That `LoaderShape` agrees with OTP is part of `TCB-REFSEM`; SF's module-level
+differential covers it with modules OTP refuses.
 
 Operand resolution (a label operand names a label of the module, a source operand is a register
 below 1024 or an immediate that resolves, an atom operand indexes the atom table) is stated with
@@ -93,7 +98,7 @@ def testHeapShape (ins : BeamInstr) : Prop :=
   | 16, [heap, .Unsigned _] => (Frontend.heapNeed heap).isSome
   | _, _ => False
 
-/-- Every instruction of the four groups has a shape OTP 29.1.2 loads. Like `GroupLowers`, it
+/-- Every instruction of the four groups has a shape the OTP 29.1.2 loader and validator accept. Like `GroupLowers`, it
 ranges over all of `m.code`, reachable or not. -/
 def LoaderShape (link : Frontend.Linkage) (m : BeamModule)
     (literals : List (Option FullVal)) : Prop :=
@@ -292,7 +297,7 @@ theorem testHeap_lowers (h : testHeapShape ins) (mem : ins.opcode.val ∈ Fragme
 
 end Lowers
 
-/-- Clause 2: a module whose instructions have the shapes OTP loads satisfies the four
+/-- Clause 2: a module whose instructions have the shapes OTP accepts satisfies the four
 `GroupLowers` fields `frame`, `typeTests`, `timeout` and `testHeap` of `InFragment`. -/
 theorem shape_lowers {link : Frontend.Linkage} {m : BeamModule}
     {literals : List (Option FullVal)} (h : LoaderShape link m literals) :

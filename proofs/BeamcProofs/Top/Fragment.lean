@@ -29,8 +29,9 @@ for (measured on OTP 29.1.2: modules of `stdlib` / of all OTP applications using
 /-- `F1` frame: `allocate_heap` 13, `trim` 136, `init_yregs` 172 (stdlib 89/98 use one). -/
 def frameOps : List Nat := [13, 136, 172]
 -- `allocate_zero` 14 and `allocate_heap_zero` 15 are obsolete (`genop.tab:113,124`): the
--- OTP 29.1.2 loader refuses a module that uses them (`beam_load.c:593-605`). The decoder is to
--- refuse them as well (E1's DECODE row), so no `InFragment` field covers them.
+-- OTP 29.1.2 loader refuses a module that uses them (`beam_load.c:593-605`), and so does
+-- `beam::validate` (`OpInfo.obsolete`). No `InFragment` field covers them; that a refused module
+-- has no `CompileSpec` is part of the DECODE row's `compile_program Ok => LoaderShape`.
 /-- `F2` type tests: `is_integer` 45, `is_float` 46, `is_number` 47, `is_pid` 49,
 `is_reference` 50, `is_port` 51, `is_binary` 53, `is_list` 55, `is_function` 77,
 `is_boolean` 114, `is_function2` 115, `is_bitstr` 129, `is_tagged_tuple` 159,
