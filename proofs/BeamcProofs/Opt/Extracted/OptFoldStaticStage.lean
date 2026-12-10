@@ -80,22 +80,22 @@ private theorem row_stage {contract : ProgramPassContract}
     (checks : RowChecks row external)
     (before : CoreToFullSsa.program p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
-    ProductionOptStage contract source checks.resultCode := by
-  have folded : ProductionOptStage contract source checks.foldedCode := by
+    ProductionOptStageR contract source checks.resultCode := by
+  have folded : ProductionOptStageR contract source checks.foldedCode := by
     by_cases same : p = row.folded
     · exact .ofIdentity contract (Option.some.inj ((same ▸ before).symm.trans checks.foldedLowered))
     · obtain ⟨domain⟩ := checks.fold same
       exact .ofFoldLiteralInputsWithBitmap row.foldRun domain.selected before checks.foldedLowered
         outside domain.declarations domain.checked domain.structural domain.bounds domain.shapes
         domain.static domain.ranges domain.literal (.inr domain.active)
-  have cleaned : ProductionOptStage contract checks.foldedCode checks.resultCode := by
+  have cleaned : ProductionOptStageR contract checks.foldedCode checks.resultCode := by
     have after : CoreToFullSsa.program (replaceFunction row.folded fi row.cleaned) external =
         some checks.resultCode := row.output ▸ checks.resultLowered
     by_cases same : row.beforeCleanup = row.cleaned
     · rw [← same, Cleanup.replace_self row.selected] at after
       exact .ofIdentity contract (Option.some.inj (checks.foldedLowered.symm.trans after))
     · exact .ofScheduledCleanupExecution phases row.selected checks.foldedLowered after outside (checks.cleanup same phases)
-  exact ⟨fun runtime valid => (folded.sound runtime valid).trans (cleaned.sound runtime valid)⟩
+  exact folded.trans cleaned
 
 theorem cleanup_history_stage {contract : ProgramPassContract}
     {initial : opt.OptRun} {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
@@ -104,15 +104,14 @@ theorem cleanup_history_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStage contract source code := by
+    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStageR contract source code := by
   induction cleanup with
   | start => exact ⟨source, before, .ofIdentity contract rfl⟩
   | @step _ _ _ _ _ _ prior inBounds actual _ _ row phases ih =>
     obtain ⟨middle, lowered, earlier⟩ := ih
     obtain ⟨checks⟩ := checked prior inBounds actual row
     have next := row_stage (contract := contract) row phases checks lowered outside
-    exact ⟨checks.resultCode, checks.resultLowered,
-      ⟨fun runtime valid => (earlier.sound runtime valid).trans (next.sound runtime valid)⟩⟩
+    exact ⟨checks.resultCode, checks.resultLowered, earlier.trans next⟩
 
 theorem history_stage {contract : ProgramPassContract}
     {initial : opt.OptRun} {p : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
@@ -121,7 +120,7 @@ theorem history_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program initial.p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : StaticInput initial external) :
-    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStage contract source code :=
+    ∃ code, CoreToFullSsa.program p external = some code ∧ ProductionOptStageR contract source code :=
   cleanup_history_stage history.with_cleanup before outside checked
 
 end BeamcProofs.Opt.Extracted.OptFold
@@ -133,6 +132,19 @@ open Spec FullMachine FullSsa Extracted
 
 /-- Compose the checked literal Fold and Cleanup phases of every slot in
 the real initial Fold sweep. The optimizer epilogue preserves the resulting code. -/
+theorem ProductionOptStageR.ofOptFoldStatic {contract : ProgramPassContract}
+    {initial out : opt.OptRun} {external : Exports} {source target : Program}
+    (run : opt.opt_fold initial = ok out)
+    (before : CoreToFullSsa.program initial.p external = some source)
+    (after : CoreToFullSsa.program out.p external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : OptFold.StaticInput initial external) :
+    ProductionOptStageR contract source target := by
+  obtain ⟨_, _, history⟩ := OptFold.history_of_run run
+  obtain ⟨code, lowered, stage⟩ := OptFold.history_stage (contract := contract) history before outside checked
+  cases Option.some.inj (lowered.symm.trans after)
+  exact stage
+
 theorem ProductionOptStage.ofOptFoldStatic {contract : ProgramPassContract}
     {initial out : opt.OptRun} {external : Exports} {source target : Program}
     (run : opt.opt_fold initial = ok out)
@@ -140,10 +152,7 @@ theorem ProductionOptStage.ofOptFoldStatic {contract : ProgramPassContract}
     (after : CoreToFullSsa.program out.p external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : OptFold.StaticInput initial external) :
-    ProductionOptStage contract source target := by
-  obtain ⟨_, _, history⟩ := OptFold.history_of_run run
-  obtain ⟨code, lowered, stage⟩ := OptFold.history_stage (contract := contract) history before outside checked
-  cases Option.some.inj (lowered.symm.trans after)
-  exact stage
+    ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofOptFoldStatic run before after outside checked).toProductionOptStage
 
 end BeamcProofs.Opt.FullPassSound

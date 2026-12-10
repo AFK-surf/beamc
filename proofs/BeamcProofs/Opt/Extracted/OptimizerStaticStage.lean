@@ -111,7 +111,8 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
   have roundStages := ScalarRounds.finish_history_of_reached reached
   obtain ⟨finishCode, atFinish, rounds⟩ := ScalarRounds.finish_history_sound (contract := contract)
     roundStages checked.prepareLowered outside checked.rounds preparedSpecs
-  have foldedToCheckpoint : ProductionOptStage contract source checked.foldedCode := sameFolded ▸ folded
+  have foldedToCheckpoint : ProductionOptStage contract source checked.foldedCode :=
+    sameFolded ▸ folded.toProductionOptStage
   have earlier : ProductionOptStage contract source finishCode :=
     ⟨fun runtime valid => (foldedToCheckpoint.sound runtime valid).trans
       ((inlined.sound runtime valid).trans ((sroa.sound runtime valid).trans (rounds.sound runtime valid)))⟩
