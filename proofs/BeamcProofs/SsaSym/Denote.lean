@@ -8,7 +8,7 @@ import BeamcProofs.SsaSym.Mirror
 the values of SSA values (`E.val`), effect results (`E.fresh`) and the literal pool
 (`E.literal`). Operation nodes are interpreted through `pureEval`, which is
 `Prim.eval` restricted to the value-numberable primitives with the process removed
-(`SsaSym/Statements.lean`, group 2, relates the two).
+(`SsaSym/Pure.lean`, `eval_pure`, relates the two).
 -/
 
 namespace BeamcProofs.SsaSym
@@ -89,22 +89,21 @@ def pureEval : Prim → List FullVal → PureOutcome
   | _, _ => .malformed
 
 /-- The primitive and argument list an `Op(o, a, b)` node stands for, given the values
-of its operands (`b` absent for unary operations). -/
+of its operands (`b` absent for unary operations). The codes are `OP_*` in `Mirror.lean`. -/
 def opRow (o : Nat) (a : FullVal) (b : Option FullVal) : Option (Prim × List FullVal) :=
-  if o = OP_ADD_TERM then b.map fun b => (.add, [a, b])
-  else if o = OP_SUB_TERM then b.map fun b => (.sub, [a, b])
-  else if o = OP_ADD_I64 then b.map fun b => (.checkedI64 .add, [a, b])
-  else if o = OP_SUB_I64 then b.map fun b => (.checkedI64 .sub, [a, b])
-  else if o = OP_MUL_I64 then b.map fun b => (.checkedI64 .mul, [a, b])
-  else if o = OP_EQ_I64 then b.map fun b => (.cmpI64Eq, [a, b])
-  else if o = OP_LT_I64 then b.map fun b => (.cmpI64Lt, [a, b])
-  else if o = OP_TUPLE_GET then
-    match b with
-    | some (.int i) => if 0 ≤ i then some (.tupleGet i.toNat, [a]) else none
-    | _ => none
-  else if o = OP_CONS_HEAD then if b.isNone then some (.consHead, [a]) else none
-  else if o = OP_CONS_TAIL then if b.isNone then some (.consTail, [a]) else none
-  else none
+  match o, b with
+  | 1, some b => some (.add, [a, b])
+  | 2, some b => some (.sub, [a, b])
+  | 3, some b => some (.checkedI64 .add, [a, b])
+  | 4, some b => some (.checkedI64 .sub, [a, b])
+  | 5, some b => some (.cmpI64Eq, [a, b])
+  | 6, some b => some (.cmpI64Lt, [a, b])
+  | 7, some (.int i) => if 0 ≤ i then some (.tupleGet i.toNat, [a]) else none
+  | 8, none => some (.consHead, [a])
+  | 9, none => some (.consTail, [a])
+  | 12, some b => some (.checkedI64 .mul, [a, b])
+  | 13, some b => some (.mul, [a, b])
+  | _, _ => none
 
 /-- Value of a successful `Op` (`none` when the operation fails or is ill-typed). -/
 def evalOp (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=

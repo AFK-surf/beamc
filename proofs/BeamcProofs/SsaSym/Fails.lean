@@ -121,6 +121,17 @@ private theorem failed_sub {args : List FullVal} {exc : Exception}
   all_goals (try split at h)
   all_goals (cases h <;> rfl)
 
+private theorem failed_mul {args : List FullVal} {exc : Exception}
+    (h : pureEval .mul args = .failed exc) : exc = badarithExc := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, r⟩⟩⟩
+  all_goals (try (cases h; done))
+  all_goals (try (cases a <;> (try (cases h; done))))
+  all_goals (try (cases b <;> (try (cases h; done))))
+  all_goals (simp only [pureEval, pureArith] at h)
+  all_goals (try split_ifs at h)
+  all_goals (try split at h)
+  all_goals (cases h <;> rfl)
+
 private theorem failed_checked (op : I64Op) {args : List FullVal} {exc : Exception}
     (h : pureEval (.checkedI64 op) args = .failed exc) : exc = badarithExc := by
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, r⟩⟩⟩
@@ -187,27 +198,25 @@ private theorem failed_consTail {args : List FullVal} {exc : Exception}
   all_goals (try split at h)
   all_goals (cases h)
 
-/-- The partial `Op` codes fail only with `badarith`, whatever the operands; the others
+/-- The partial `Op` codes (`OP_ADD_*`, `OP_SUB_*`, `OP_MUL_*`) fail only with `badarith`, whatever the operands; the others
 never fail. -/
 theorem failsOp_exception {o : Nat} {a : FullVal} {b : Option FullVal} {p : Prim}
     {args : List FullVal} {exc : Exception}
     (row : opRow o a b = some (p, args)) (failed : pureEval p args = .failed exc) :
-    exc = badarithExc ∧ o ∈ [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64] := by
+    exc = badarithExc ∧ o ∈ [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64, OP_MUL_TERM] := by
   unfold opRow at row
-  repeat' split at row
+  split at row <;> (try split_ifs at row)
   all_goals
     first
-    | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at row
-       obtain ⟨_, _, rfl, rfl⟩ := row)
     | (simp only [Option.some.injEq, Prod.mk.injEq] at row
        obtain ⟨rfl, rfl⟩ := row)
     | (simp at row)
   all_goals
     first
-    | exact ⟨failed_add failed, by simp_all [OP_ADD_TERM]⟩
-    | exact ⟨failed_sub failed, by simp_all [OP_SUB_TERM]⟩
-    | exact ⟨failed_checked _ failed, by
-        simp_all [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64]⟩
+    | exact ⟨failed_add failed, by decide⟩
+    | exact ⟨failed_sub failed, by decide⟩
+    | exact ⟨failed_mul failed, by decide⟩
+    | exact ⟨failed_checked _ failed, by decide⟩
     | exact (failed_cmpEq failed).elim
     | exact (failed_cmpLt failed).elim
     | exact (failed_tupleGet _ failed).elim
