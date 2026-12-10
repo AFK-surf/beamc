@@ -1,0 +1,177 @@
+import BeamcProofs.SsaSym.Mirror
+
+/-!
+# Denotation of symbolic values
+
+`denote ar E i` is the `FullVal` that arena node `i` stands for under the environment `E`
+(`⟦·⟧`). The denotation reads no runtime, process or module state. The only inputs are
+the values of SSA values (`E.val`), effect results (`E.fresh`) and the literal pool
+(`E.literal`). Operation nodes are interpreted through `pureEval`, which is
+`Prim.eval` restricted to the value-numberable primitives with the process removed
+(`SsaSym/Statements.lean`, group 2, relates the two).
+-/
+
+namespace BeamcProofs.SsaSym
+
+open Spec FullMachine
+
+/-- What the symbols of one function's arena range over. -/
+structure Env where
+  /-- `Val(v)`: the value of SSA value `v` (`regs (slot entry v)` in the lowered code). -/
+  val : Nat → Option FullVal
+  /-- `Fresh(k)`: the result of the `k`-th effect on the path. -/
+  fresh : Nat → Option FullVal := fun _ => none
+  /-- `LitC(n)`: literal-pool node `n` (`CoreToFullSsa.Link.literal`). -/
+  literal : Nat → Option FullVal := fun _ => none
+
+/-- `Prim.eval` outcome of a primitive that neither reads nor changes the process. -/
+inductive PureOutcome where
+  | values (values : List FullVal)
+  | failed (exception : Exception)
+  | malformed
+
+def PureOutcome.at (process : Process World) : PureOutcome → PrimOutcome World
+  | .values vs => .values vs process
+  | .failed exc => .failed exc process
+  | .malformed => .malformed
+
+def badarithExc : Exception := ⟨.error, .atom atomBadarith, .nil⟩
+
+def pureArith (f : Int → Int → Int) : List FullVal → PureOutcome
+  | [.int a, .int b] => .values [.int (f a b)]
+  | [_, _] => .failed badarithExc
+  | _ => .malformed
+
+def pureDivRem (rem raw : Bool) : List FullVal → PureOutcome
+  | [.int lhs, .int rhs] =>
+    if raw then .malformed
+    else if rhs = 0 then .failed badarithExc
+    else .values [.int (if rem then lhs.tmod rhs else lhs.tdiv rhs)]
+  | [.i64 lhs, .i64 rhs] =>
+    if !raw then .malformed
+    else if rhs.toInt = 0 ∨
+      (rem = false ∧ lhs.toInt = Int64.minValue.toInt ∧ rhs.toInt = -1) then
+      .failed badarithExc
+    else
+      let result := if rem then lhs.toInt.tmod rhs.toInt else lhs.toInt.tdiv rhs.toInt
+      .values [.i64 (Int64.ofInt result)]
+  | [_, _] => if raw then .malformed else .failed badarithExc
+  | _ => .malformed
+
+/-- `Prim.eval` on the value-numberable primitives (`Prim.valueNumberable`), without the
+process. Every other primitive is `malformed` here. -/
+def pureEval : Prim → List FullVal → PureOutcome
+  | .move, [value] => .values [value]
+  | .add, args => pureArith (· + ·) args
+  | .sub, args => pureArith (· - ·) args
+  | .mul, args => pureArith (· * ·) args
+  | .intDiv raw, args => pureDivRem false raw args
+  | .intRem raw, args => pureDivRem true raw args
+  | .unboxI64, [.int value] =>
+    if fixMin ≤ value ∧ value ≤ fixMax then .values [.i64 (Int64.ofInt value)]
+    else .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .unboxI64, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .checkedI64 op, [.i64 a, .i64 b] =>
+    let result := op.eval a.toInt b.toInt
+    if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then
+      .values [.i64 (Int64.ofInt result)]
+    else .failed badarithExc
+  | .cmpI64Lt, [.i64 a, .i64 b] => .values [.bool (decide (a < b))]
+  | .cmpI64Eq, [.i64 a, .i64 b] => .values [.bool (a == b)]
+  | .cmpI64LtTerm, [.i64 a, .i64 b] => .values [.atom (if a < b then atomTrue else atomFalse)]
+  | .cmpI64EqTerm, [.i64 a, .i64 b] => .values [.atom (if a == b then atomTrue else atomFalse)]
+  | .tupleGet index, [.tuple values] =>
+    match values[index]? with
+    | some value => .values [value]
+    | none => .malformed
+  | .consHead, [.cons head _] => .values [head]
+  | .consTail, [.cons _ tail] => .values [tail]
+  | _, _ => .malformed
+
+/-- The primitive and argument list an `Op(o, a, b)` node stands for, given the values
+of its operands (`b` absent for unary operations). -/
+def opRow (o : Nat) (a : FullVal) (b : Option FullVal) : Option (Prim × List FullVal) :=
+  if o = OP_ADD_TERM then b.map fun b => (.add, [a, b])
+  else if o = OP_SUB_TERM then b.map fun b => (.sub, [a, b])
+  else if o = OP_ADD_I64 then b.map fun b => (.checkedI64 .add, [a, b])
+  else if o = OP_SUB_I64 then b.map fun b => (.checkedI64 .sub, [a, b])
+  else if o = OP_MUL_I64 then b.map fun b => (.checkedI64 .mul, [a, b])
+  else if o = OP_EQ_I64 then b.map fun b => (.cmpI64Eq, [a, b])
+  else if o = OP_LT_I64 then b.map fun b => (.cmpI64Lt, [a, b])
+  else if o = OP_TUPLE_GET then
+    match b with
+    | some (.int i) => if 0 ≤ i then some (.tupleGet i.toNat, [a]) else none
+    | _ => none
+  else if o = OP_CONS_HEAD then if b.isNone then some (.consHead, [a]) else none
+  else if o = OP_CONS_TAIL then if b.isNone then some (.consTail, [a]) else none
+  else none
+
+/-- Value of a successful `Op` (`none` when the operation fails or is ill-typed). -/
+def evalOp (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
+  match opRow o a b with
+  | some (p, args) =>
+    match pureEval p args with
+    | .values [v] => some v
+    | _ => none
+  | none => none
+
+/-- Truth value of `Fails(o, a, b)` (`none` when the operation is ill-typed). -/
+def failsOp (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
+  match opRow o a b with
+  | some (p, args) =>
+    match pureEval p args with
+    | .values [_] => some false
+    | .failed _ => some true
+    | _ => none
+  | none => none
+
+/-- `⟦i⟧`: the value arena node `i` denotes. -/
+def denote (ar : Arena) (E : Env) (i : Nat) : Option FullVal :=
+  match ar[i]? with
+  | some (.val v) => E.val v
+  | some (.int n) => some (.int n)
+  | some (.i64C n) => some (.i64 (Int64.ofInt n))
+  | some (.boolC b) => some (.bool b)
+  | some (.atomC a) => some (.atom a)
+  | some .nilC => some .nil
+  | some (.floatC bits) => some (.floatBits (UInt64.ofNat bits))
+  | some (.f64C bits) => some (.f64 (UInt64.ofNat bits))
+  | some (.litC n) => E.literal n
+  | some (.fresh k) => E.fresh k
+  | some (.op o a b) =>
+    if a < i then
+      match denote ar E a with
+      | none => none
+      | some va =>
+        if b = NONE then evalOp o va none
+        else if b < i then
+          match denote ar E b with
+          | none => none
+          | some vb => evalOp o va (some vb)
+        else none
+    else none
+  | some (.fails ..) | some .word | none => none
+termination_by i
+
+/-- `⟦i⟧` for a failure node `Fails(o, a, b)`. -/
+def denoteFails (ar : Arena) (E : Env) (i : Nat) : Option Bool :=
+  match ar[i]? with
+  | some (.fails o a b) =>
+    if a < i then
+      match denote ar E a with
+      | none => none
+      | some va =>
+        if b = NONE then failsOp o va none
+        else if b < i then
+          match denote ar E b with
+          | none => none
+          | some vb => failsOp o va (some vb)
+        else none
+    else none
+  | _ => none
+
+/-- The values of a list of symbols, all defined. -/
+def denoteAll (ar : Arena) (E : Env) (syms : List Nat) : Option (List FullVal) :=
+  syms.mapM (denote ar E)
+
+end BeamcProofs.SsaSym

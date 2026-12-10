@@ -426,3 +426,5 @@ import BeamcProofs.Sim.EndToEnd.ExampleOps
 import BeamcProofs.Sim.EndToEnd.Yield
 import BeamcProofs.Sim.MachToIsa.X86DecodeBoundary
 import BeamcProofs.Sim.SsaToMach.ColdStack
+import BeamcProofs.SsaSym.Arena
+import BeamcProofs.SsaSym.Fails
