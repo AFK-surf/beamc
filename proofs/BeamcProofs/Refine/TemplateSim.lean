@@ -109,18 +109,19 @@ theorem sim_related (h : TemplateSim midEdge midEnds low R Rin bound) {m : M} {s
     (boundary : R m s) : h.sim.related m s [] :=
   ⟨0, h.enter boundary⟩
 
-/-- **Dead ends.** If an in-flight middle state that neither steps nor ends sits over a source
-state that is stuck now or after one step, the dead end is matched by a stuck source run (the
-`deadEnd` premise of `progress_of_hops`). -/
-theorem deadEnd (h : TemplateSim midEdge midEnds low R Rin bound)
+/-- **Dead ends.** If an in-flight middle state that neither steps, nor ends, nor is at a permitted
+middle terminal (`midStop`) sits over a source state that is stuck now or after one step, the dead
+end is matched by a stuck source run (the `deadEnd` premise of `progress_of_hops`). -/
+theorem deadEnd (h : TemplateSim midEdge midEnds low R Rin bound) (midStop : M → Prop)
     (stuckLocal : ∀ {m s k owed}, Rin m s k owed → (¬ ∃ trace m', midEdge m trace m') →
-      (¬ ∃ last final, midEnds m last final) →
+      (¬ ∃ last final, midEnds m last final) → ¬ midStop m →
       low s = .stuck ∨ ∃ trace s', resumeStep low s = .next trace s' ∧ low s' = .stuck)
     {m : M} {s : S} {owed : Trace} (related : h.sim.related m s owed)
-    (noStep : ¬ ∃ trace m', midEdge m trace m') (noEnd : ¬ ∃ last final, midEnds m last final) :
+    (noStep : ¬ ∃ trace m', midEdge m trace m') (noEnd : ¬ ∃ last final, midEnds m last final)
+    (noStop : ¬ midStop m) :
     ∃ n trace s', Segment (resumeStep low) s n trace s' ∧ low s' = .stuck := by
   obtain ⟨k, hk⟩ := related
-  rcases stuckLocal hk noStep noEnd with now | ⟨trace, s', next, later⟩
+  rcases stuckLocal hk noStep noEnd noStop with now | ⟨trace, s', next, later⟩
   · exact ⟨0, [], s, .nil s, now⟩
   · exact ⟨1, trace ++ [], s', .cons next (.nil s'), later⟩
 
