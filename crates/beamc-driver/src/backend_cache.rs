@@ -63,32 +63,25 @@ pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v19";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
-/// Identity of the running compiler build: its executable's path, size and modification
-/// time. Cached machine code is only valid for the compiler that produced it (the crate
-/// version never changes between commits), and any rebuild relinks the executable.
+/// Identity of the running compiler build: the SHA-256 of its executable's bytes
+/// (`compiler_id::compiler_digest`). Cached machine code is only valid for the compiler that
+/// produced it (the crate version never changes between commits). Content, not path, size or
+/// modification time: an installed copy that does not keep the mtime (a CI cache restore, a
+/// fresh download) is the same compiler, and two different builds can share all three.
+///
+/// Without a content identity (`compiler_digest` is `None`) the id is unique to this process,
+/// so no entry is shared across processes; the command line does not use its cache at all then.
 pub fn build_id() -> &'static [u8; 32] {
     static ID: OnceLock<[u8; 32]> = OnceLock::new();
     ID.get_or_init(|| {
         let mut h = Sha256::new();
-        h.update(b"beamc-build-id-v1");
+        h.update(b"beamc-build-id-v2");
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        match crate::target::current_executable().and_then(|p| {
-            let m = std::fs::metadata(&p).ok()?;
-            Some((p, m))
-        }) {
-            Some((p, m)) => {
-                h.update(p.to_string_lossy().as_bytes());
-                h.update(&m.len().to_le_bytes());
-                let t = m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0);
-                h.update(&t.to_le_bytes());
-            }
+        match crate::compiler_id::compiler_digest() {
+            Some(d) => h.update(d),
             None => {
                 // No identity: never share entries across processes.
+                h.update(b"process");
                 h.update(&std::process::id().to_le_bytes());
                 let t = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

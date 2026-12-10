@@ -623,7 +623,7 @@ fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
 
 /// `beamc --emit exe --cache-dir`: an unchanged rebuild reuses the cached object and the
 /// cached link, and a change to anything either depends on (a constant in a module, the
-/// entry, an option, the runtime archive's path or contents) misses.
+/// entry, an option, the runtime archive's contents) misses.
 #[test]
 fn e2e_cli_executable_cache_hits_only_on_identical_inputs() {
     let work = TempDir::new("e2e-exe-cache");
@@ -682,12 +682,12 @@ fn e2e_cli_executable_cache_hits_only_on_identical_inputs() {
         }
     }
 
+    // The link cache names the runtime archive by its contents (`link_cache_key`), not by
+    // its path or modification time: a copy elsewhere, or the same bytes written again later
+    // (a rebuild that changed nothing), still hits. Changed contents miss
+    // (`link::tests::link_cache_key_follows_nif_archive_contents_not_identity`).
     let (_, note) = build(&runtime_copy, &[], &v1);
-    assert!(note.contains("exe-object-hit") && !note.contains("link-hit"), "runtime path: {note}");
-    let (_, note) = build(&runtime_copy, &[], &v1);
-    assert!(note.contains("link-hit"), "same runtime copy: {note}");
-    // A rebuilt runtime archive (here: the same bytes, written a minute later) is linked
-    // again.
+    assert!(note.contains("exe-object-hit, link-hit"), "runtime copy: {note}");
     let later = std::fs::metadata(&runtime_copy).unwrap().modified().unwrap()
         + std::time::Duration::from_secs(60);
     std::fs::File::options()
@@ -697,7 +697,7 @@ fn e2e_cli_executable_cache_hits_only_on_identical_inputs() {
         .set_modified(later)
         .unwrap();
     let (relinked, note) = build(&runtime_copy, &[], &v1);
-    assert!(!note.contains("link-hit"), "rebuilt runtime: {note}");
+    assert!(note.contains("link-hit"), "re-touched runtime: {note}");
     assert_eq!(lines(&run_exe(&relinked, &[])), ["1"]);
 }
 

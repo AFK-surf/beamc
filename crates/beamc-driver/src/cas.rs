@@ -286,7 +286,7 @@ fn target_tag(t: Target) -> &'static str {
     }
 }
 
-fn keyed(parts: &[&[u8]]) -> CacheKey {
+pub(crate) fn keyed(parts: &[&[u8]]) -> CacheKey {
     let mut h = Sha256::new();
     for p in parts {
         h.update(&(p.len() as u64).to_le_bytes());

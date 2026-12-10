@@ -468,8 +468,21 @@ fn main() {
     let strip_exec_symbols = standalone && !keep_symbols;
     let mut exports_nifs = false;
     beamc_driver::fbip_stats_path(cache_dir.is_some()).unwrap_or_else(|e| fail(e.message));
+    // Every cache key names the compiler by the bytes of its executable: without that
+    // identity (an unreadable executable, OpenBSD) no entry can be shared, so the cache is
+    // not used at all.
     let cas = cache_dir
         .as_ref()
+        .filter(|_| {
+            let known = beamc_driver::compiler_id::compiler_digest().is_some();
+            if !known {
+                eprintln!(
+                    "beamc: warning: --cache-dir ignored: the compiler executable cannot be \
+                     identified by its contents"
+                );
+            }
+            known
+        })
         .map(|dir| Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}"))));
 
     let wasm_stress_gc = target.is_wasm()
@@ -874,7 +887,7 @@ fn main() {
             .map(|m| m.is_file())
             .unwrap_or(true);
         let link_key = cas.as_ref().filter(|_| cacheable_out).and_then(|cas| {
-            link_cache_key(&link_opts, &link_config, &object)
+            link_cache_key(&link_opts, &link_config, &object, Some(cas))
                 .ok()
                 .map(|key| (cas, key))
         });
