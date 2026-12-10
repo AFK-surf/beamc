@@ -19,6 +19,7 @@ mod otp_boot;
 pub mod pipeline;
 pub mod treeshake;
 pub mod v3_cache;
+pub mod compiler_id;
 pub mod wasm;
 
 pub use cabi_scan::{
@@ -321,6 +322,16 @@ pub struct V3CacheStats {
     pub misses: usize,
     /// New entries written.
     pub stored: usize,
+    /// Entries found under a key but not used (digest mismatch or malformed): misses.
+    pub rejected: usize,
+    /// Functions computed by the function-local runner (`v3_cache::run_local`).
+    pub local: usize,
+    /// Functions that ran on the global path (only a marker is cached).
+    pub global: usize,
+    /// Of those, the ones whose marker came from the cache (`run_local` skipped).
+    pub known_global: usize,
+    /// How many local runs reached `spec_loops`, `redirect_all` and the worker check.
+    pub steps: v3_cache::LocalCounts,
 }
 
 /// The full multi-core pipeline (`pipeline`), each stage timed into `t`.
@@ -536,6 +547,8 @@ fn compile_beams_deferred(
     // `backend_packs` (~450+ MiB at OTP scale) is intentionally deferred until after V3 finishes
     // (overlapped with `regalloc` instead) so it never stacks on top of the V3 memory peak.
     let front_packs = cache.filter(|_| use_oracle).map(|c| {
+        // The V3 key's compiler identity (`compiler_id`), hashed while the front end runs.
+        compiler_id::prefetch();
         let c = c.clone();
         JoinOnDrop::new(std::thread::spawn(move || {
             std::thread::scope(|s| {
@@ -659,6 +672,11 @@ fn compile_beams_deferred(
                     hits: c.hits,
                     misses: c.misses,
                     stored: c.stored,
+                    rejected: c.rejected,
+                    local: c.local,
+                    global: c.global,
+                    known_global: c.known_global,
+                    steps: c.steps,
                 };
             }
             opt

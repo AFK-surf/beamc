@@ -11,7 +11,10 @@
 //!   `beamc_core::opt::OptRun`), so each worker swaps the functions it owns into a private
 //!   *shell* program (same function count, empty bodies elsewhere, shared read-only
 //!   literals and return facts), runs the step there and swaps them back; the
-//!   order-dependent `opt::scalar_spec` (it appends clones) stays sequential;
+//!   order-dependent `opt::scalar_spec` (it appends clones) stays sequential. Since Route B
+//!   P3 every function's three rounds + `finish_one` first run as one unit from its keyed
+//!   context (`v3_cache::run_local`, in a neutral shell, or a V3 cache hit); only the
+//!   functions that append clones take the round-by-round path below;
 //! * IRC register allocation (already per function, `beamc_oracle::parallel`);
 //! * V4 `lower_rt`: one function per task;
 //! * V5 isel + validation: `compute_nothrow` once, then `mach::select_function` per task
@@ -568,7 +571,8 @@ fn par_scalar(
 /// One scalar round; same result as the sequential `scalar_pre`/`scalar_spec`/
 /// `scalar_post` loop of `opt::optimize_program_with_stats`.
 ///
-/// `skip`: functions whose whole rounds + `finish_one` come from the V3 cache (Track 11B);
+/// `skip`: functions whose whole rounds + `finish_one` come from the local phase (Route B P3:
+/// `v3_cache::run_local` or a V3 cache hit);
 /// `versioned[i]` is set for every function round 1's `scalar_spec` appended clones of, and
 /// every Dual ABI worker round 0's `spec_return` gave an unboxed-return clone (the cache
 /// stores neither: their rounds are not function-local).
@@ -874,21 +878,40 @@ pub fn optimize_program_prepared(
 /// (new entries are recorded in it; the caller flushes it) and this build's counts.
 pub struct V3Cache<'a> {
     pub pack: &'a crate::cas::Pack,
+    /// `compiler_id::compiler_digest()`; `None` (unreadable executable): the cache is not used.
+    pub compiler: Option<[u8; 32]>,
     /// Functions whose rounds + `finish_one` were replayed from the pack.
     pub hits: usize,
     /// Functions computed in this build (present at the start of the rounds).
     pub misses: usize,
     /// New entries recorded in the pack.
     pub stored: usize,
+    /// Stored bytes found under a key but not used (digest mismatch or malformed entry):
+    /// counted as misses.
+    pub rejected: usize,
+    /// Functions computed by the function-local runner (`v3_cache::run_local`).
+    pub local: usize,
+    /// Functions that left the function-local fragment (global path; only a marker is cached).
+    pub global: usize,
+    /// Of those, the ones whose marker came from the pack (`run_local` skipped).
+    pub known_global: usize,
+    /// How many local runs reached `spec_loops`, `redirect_all` and the worker check.
+    pub steps: crate::v3_cache::LocalCounts,
 }
 
 impl<'a> V3Cache<'a> {
     pub fn new(pack: &'a crate::cas::Pack) -> Self {
         V3Cache {
             pack,
+            compiler: crate::compiler_id::compiler_digest().copied(),
             hits: 0,
             misses: 0,
             stored: 0,
+            rejected: 0,
+            local: 0,
+            global: 0,
+            known_global: 0,
+            steps: Default::default(),
         }
     }
 }
@@ -908,39 +931,148 @@ pub fn optimize_program_prepared_cached(
     optimize_from(run, prog, witness, cache, t)
 }
 
-/// Per-function V3 cache state of one run, decided at the start of the scalar rounds.
-struct V3Plan<'p> {
-    keys: Vec<crate::cas::CacheKey>,
-    /// The cached entry of every hit (decoded while the misses' rounds run).
-    raw: Vec<Option<&'p [u8]>>,
-    hit: BitSet,
+/// What the local phase decided for one function present at the start of the rounds.
+enum Slot {
+    /// Replayed from the pack.
+    Hit(Box<crate::v3_cache::V3Entry>),
+    /// Computed by `run_local`; the stored bytes when the cache is on.
+    Local(Box<crate::v3_cache::V3Entry>, Option<(crate::cas::CacheKey, Vec<u8>)>),
+    /// Runs on the global path (with its marker to store, when computed by `run_local` with
+    /// the cache on; `None` when the marker was read from the pack).
+    Global(Option<(crate::cas::CacheKey, Vec<u8>)>),
 }
 
-fn v3_plan<'p>(run: &OptRun, pack: &'p crate::cas::Pack) -> V3Plan<'p> {
-    use crate::v3_cache;
+/// The local phase (Route B P3): every function present at the start of the scalar rounds
+/// gets its keyed context; with the cache on, an intact entry under its key is a hit; every
+/// other function runs `v3_cache::run_local` in a neutral shell built from that context alone
+/// (functions in order of their shell's function-table length, so each worker's shell only
+/// grows). Hits and local results never read the program again.
+fn v3_local_phase(run: &OptRun, cache: Option<&mut V3Cache<'_>>) -> Vec<Slot> {
+    use crate::v3_cache::{self, KeyedContext, LocalCounts, NeutralShell, Outcome, ProgramView, SpecRoles};
     let n = run.p.functions.len();
-    let roles = v3_cache::SpecRoles::new(n, &run.specs);
-    let id = crate::backend_cache::build_id();
-    let pairs = par_map(&run.p.functions, |i, _| {
-        let k = v3_cache::v3_key(&run.p, &run.fx, &run.specs, &roles, i, id);
-        (k, pack.get(&k))
-    });
-    let mut keys = Vec::with_capacity(n);
-    let mut raw = Vec::with_capacity(n);
-    let mut hit = BitSet::new(n);
-    for (i, (k, r)) in pairs.into_iter().enumerate() {
-        if r.is_some() {
-            hit.insert(i);
+    let roles = SpecRoles::new(n, &run.specs);
+    let pack = cache.as_ref().and_then(|c| c.compiler.map(|d| (c.pack, d)));
+    let view = ProgramView {
+        p: &run.p,
+        fx: &run.fx,
+        specs: &run.specs,
+        roles: &roles,
+        compiler: pack.map(|(_, d)| d).unwrap_or([0; 32]),
+    };
+    // Contexts, keys and hits (each entry checked against its key's digest, then decoded).
+    let idx: Vec<usize> = (0..n).collect();
+    // Per function: the context (kept for a miss), the key, a hit's outcome, a rejected entry.
+    type First<'c> = (Option<KeyedContext<'c>>, Option<crate::cas::CacheKey>, Option<Outcome>, bool);
+    let first: Vec<First<'_>> =
+        par_map(&idx, |_, &i| {
+            let ctx = v3_cache::keyed_context(&view, i);
+            let Some((pk, _)) = pack else {
+                return (Some(ctx), None, None, false);
+            };
+            let key = ctx.key();
+            match pk.get(&key).map(|b| v3_cache::decode_outcome(b, &key, i)) {
+                Some(Ok(o)) => (None, Some(key), Some(o), false),
+                Some(Err(_)) => (Some(ctx), Some(key), None, true),
+                None => (Some(ctx), Some(key), None, false),
+            }
+        });
+    let mut slots: Vec<Option<Slot>> = Vec::with_capacity(n);
+    let mut misses: Vec<(usize, usize)> = Vec::new();
+    let mut ctxs: Vec<Option<(KeyedContext<'_>, Option<crate::cas::CacheKey>)>> = Vec::with_capacity(n);
+    let mut rejected = 0;
+    let mut known_global = 0;
+    for (i, (ctx, key, hit, bad)) in first.into_iter().enumerate() {
+        rejected += bad as usize;
+        match (hit, ctx) {
+            (Some(Outcome::Local(e)), _) => {
+                slots.push(Some(Slot::Hit(e)));
+                ctxs.push(None);
+            }
+            (Some(Outcome::Global), _) => {
+                known_global += 1;
+                slots.push(Some(Slot::Global(None)));
+                ctxs.push(None);
+            }
+            (None, Some(c)) => {
+                misses.push((c.table_len(), i));
+                slots.push(None);
+                ctxs.push(Some((c, key)));
+            }
+            (None, None) => unreachable!("a miss keeps its context"),
         }
-        keys.push(k);
-        raw.push(r);
     }
-    V3Plan { keys, raw, hit }
+    misses.sort_unstable();
+    let order: Vec<usize> = misses.into_iter().map(|(_, i)| i).collect();
+    // Run the misses on all cores, one neutral shell per worker. The shells' atom table and
+    // literal pool reach just past the largest in-range id any of these contexts names (no
+    // larger than the program's, so an id out of the program's range stays out of the
+    // shell's; `META-V3-RUNNER`'s residual, checked by `audit_keyed_context`'s padding).
+    let (mut atoms, mut lits) = (0usize, 0usize);
+    for &i in &order {
+        let (c, _) = ctxs[i].as_ref().expect("a miss keeps its context");
+        for (a, name) in &c.atoms {
+            if name.is_some() {
+                atoms = atoms.max(*a as usize + 1);
+            }
+        }
+        for (l, node) in &c.literals {
+            if node.is_some() {
+                lits = lits.max(*l as usize + 1);
+            }
+        }
+    }
+    let threads = worker_threads().min(order.len().div_ceil(8)).max(1);
+    let chunk = work_chunk(order.len(), threads).min(16);
+    let cursor = AtomicUsize::new(0);
+    let results: Mutex<Vec<(usize, Slot)>> = Mutex::new(Vec::with_capacity(order.len()));
+    let counts = Mutex::new(LocalCounts::default());
+    let ctxs = &ctxs;
+    let order = &order;
+    let job = || {
+        let mut sh = NeutralShell::new(atoms, lits);
+        let mut c = LocalCounts::default();
+        let mut local: Vec<(usize, Slot)> = Vec::new();
+        loop {
+            let start = cursor.fetch_add(chunk, Ordering::Relaxed);
+            if start >= order.len() {
+                break;
+            }
+            for &i in &order[start..(start + chunk).min(order.len())] {
+                let (ctx, key) = ctxs[i].as_ref().expect("a miss keeps its context");
+                let o = v3_cache::run_local(&mut sh, ctx, &mut c);
+                let stored = key.map(|k| (k, v3_cache::encode_outcome(&k, &o)));
+                let slot = match o {
+                    Outcome::Local(e) => Slot::Local(e, stored),
+                    Outcome::Global => Slot::Global(stored),
+                };
+                local.push((i, slot));
+            }
+        }
+        results.lock().unwrap().extend(local);
+        counts.lock().unwrap().add(&c);
+        crate::drop_in_background(sh);
+    };
+    if !order.is_empty() {
+        beamc_oracle::parallel::broadcast(threads, &job);
+    }
+    for (i, slot) in results.into_inner().unwrap() {
+        slots[i] = Some(slot);
+    }
+    let slots: Vec<Slot> = slots.into_iter().map(|s| s.expect("every function decided")).collect();
+    if let Some(c) = cache {
+        if c.compiler.is_some() {
+            let hits = slots.iter().filter(|s| matches!(s, Slot::Hit(_))).count();
+            c.hits += hits;
+            c.misses += n - hits;
+            c.rejected += rejected;
+            c.known_global += known_global;
+        }
+        c.local += slots.iter().filter(|s| matches!(s, Slot::Local(..))).count();
+        c.global += slots.iter().filter(|s| matches!(s, Slot::Global(_))).count();
+        c.steps.add(&counts.into_inner().unwrap());
+    }
+    slots
 }
-
-/// A V3 cache entry that does not decode (a foreign or damaged pack segment): the build is
-/// redone without the cache.
-struct V3CacheCorrupt;
 
 /// V3 after `opt_begin` (each stage timed into `t`).
 fn optimize_from(
@@ -950,18 +1082,7 @@ fn optimize_from(
     cache: Option<&mut V3Cache<'_>>,
     t: &mut Timings,
 ) -> Result<(SsaProgram, OptStats), CompileError> {
-    match optimize_from_cached(run, prog, witness, cache, t) {
-        Ok(out) => Ok(out),
-        Err(V3CacheCorrupt) => {
-            // Redo V3 from scratch without the cache (the input was not modified).
-            let fx = facts_check_par(prog, &witness.value_facts);
-            let run = opt_begin_par(prog, witness, fx);
-            match optimize_from_cached(run, prog, witness, None, t) {
-                Ok(out) => Ok(out),
-                Err(V3CacheCorrupt) => unreachable!("no cache, no cache entries"),
-            }
-        }
-    }
+    Ok(optimize_from_cached(run, prog, witness, cache, t))
 }
 
 /// V3 from `opt_begin` up to the scalar rounds: fold, inlining, TCO, SROA / Dual ABI and
@@ -1009,87 +1130,55 @@ fn optimize_from_cached(
     witness: &ProgramWitness,
     mut cache: Option<&mut V3Cache<'_>>,
     t: &mut Timings,
-) -> Result<(SsaProgram, OptStats), V3CacheCorrupt> {
+) -> (SsaProgram, OptStats) {
     let mut pool = ShellPool::default();
     v3_until_rounds(&mut run, &mut pool, witness, t);
-    let plan = match (&cache, opt::rounds_enabled(&run)) {
-        (Some(c), true) => {
-            let pl = v3_plan(&run, c.pack);
-            t.mark("V3.cache_keys");
-            Some(pl)
-        }
-        _ => None,
-    };
-    let skip = plan.as_ref().map(|pl| &pl.hit);
-    if let Some(hit) = skip {
-        // A hit's input body is never read again (its steps are skipped and its final body
-        // is installed after the rounds); emptying it keeps `opt_end_round`'s whole-program
-        // `redirect_all` from rewriting stale bodies (~0.4 s at OTP scale). Its signature
-        // (`ret_types`, read when a miss's call to a Dual ABI wrapper is redirected to the
-        // worker) stays.
-        let mut stale: Vec<Vec<beamc_core::ssa::SsaBlock>> = Vec::new();
-        for (i, f) in run.p.functions.iter_mut().enumerate() {
-            if hit.contains(i) {
-                stale.push(std::mem::take(&mut f.blocks));
-            }
-        }
-        crate::drop_in_background(stale);
-    }
-    let mut versioned = BitSet::new(0);
-    // The hits decode on the other cores while this thread runs the misses' rounds.
-    let entries: Vec<Option<crate::v3_cache::V3Entry>> = std::thread::scope(|s| {
-        let dec = plan.as_ref().map(|pl| {
-            s.spawn(move || {
-                par_map(&pl.raw, |i, r| r.map(|b| crate::v3_cache::decode_entry(b, i)))
-                    .into_iter()
-                    .map(|e| e.map(|e| e.ok_or(V3CacheCorrupt)).transpose())
-                    .collect::<Result<Vec<_>, V3CacheCorrupt>>()
-            })
-        });
-        if opt::rounds_enabled(&run) {
-            for round in 0..opt::SCALAR_ROUNDS {
-                scalar_round_par(&mut run, &mut pool, round, skip, &mut versioned);
-            }
-        }
-        match dec {
-            Some(h) => h.join().expect("V3 cache decode panicked"),
-            None => Ok(Vec::new()),
-        }
-    })?;
-    t.mark("V3.scalar_rounds");
-    // Worker shells are only used during `V3.fold`, `V3.tco`, and `V3.scalar_rounds`;
-    // release them off the critical path before `V3.finish` and `V3.check_final`.
-    crate::drop_in_background(pool);
     let mut valid = true;
     let mut new_entries: Vec<(crate::cas::CacheKey, Vec<u8>)> = Vec::new();
     if opt::rounds_enabled(&run) {
-        par_each_function(&mut run.p, skip, opt::finish_one);
-        if let Some(pl) = plan.as_ref() {
-            // Replay the hits (post-`finish_one` bodies, final facts) and record the misses
-            // whose rounds were function-local (see `v3_cache`).
-            for (i, e) in entries.into_iter().enumerate() {
-                if let Some(e) = e {
-                    run.p.functions[i] = e.f;
-                    run.fx.vals[i] = e.vals;
-                    run.fx.exec[i] = e.exec;
-                }
-            }
-            let store: Vec<usize> = (0..pl.keys.len())
-                .filter(|&i| !pl.hit.contains(i) && !versioned.contains(i))
-                .collect();
-            let r = &run;
-            new_entries = par_map(&store, |_, &i| {
-                (
-                    pl.keys[i],
-                    crate::v3_cache::encode_entry(&r.p.functions[i], &r.fx.vals[i], &r.fx.exec[i]),
-                )
-            });
-            if let Some(c) = cache.as_mut() {
-                let hits = pl.hit.words.iter().map(|w| w.count_ones() as usize).sum::<usize>();
-                c.hits += hits;
-                c.misses += pl.keys.len() - hits;
+        // Route B P3: every function's rounds + `finish_one` come from its keyed context
+        // (`v3_cache::run_local`, or the pack); only the functions that leave the
+        // function-local fragment (loop versioning, speculative unboxed returns) run the
+        // global rounds below, on a program whose other bodies are emptied (their signatures
+        // stay: a redirected call reads its worker's return types).
+        let slots = v3_local_phase(&run, cache.as_deref_mut());
+        t.mark("V3.local");
+        let mut skip = BitSet::new(slots.len());
+        let mut stale: Vec<Vec<beamc_core::ssa::SsaBlock>> = Vec::new();
+        for (i, s) in slots.iter().enumerate() {
+            if !matches!(s, Slot::Global(_)) {
+                skip.insert(i);
+                stale.push(std::mem::take(&mut run.p.functions[i].blocks));
             }
         }
+        crate::drop_in_background(stale);
+        let mut versioned = BitSet::new(0);
+        for round in 0..opt::SCALAR_ROUNDS {
+            scalar_round_par(&mut run, &mut pool, round, Some(&skip), &mut versioned);
+        }
+        t.mark("V3.scalar_rounds");
+        // Worker shells are only used during `V3.fold`, `V3.tco`, and `V3.scalar_rounds`;
+        // release them off the critical path before `V3.finish` and `V3.check_final`.
+        crate::drop_in_background(std::mem::take(&mut pool));
+        par_each_function(&mut run.p, Some(&skip), opt::finish_one);
+        for (i, s) in slots.into_iter().enumerate() {
+            let e = match s {
+                Slot::Hit(e) => *e,
+                Slot::Local(e, stored) => {
+                    new_entries.extend(stored);
+                    *e
+                }
+                Slot::Global(stored) => {
+                    new_entries.extend(stored);
+                    continue;
+                }
+            };
+            run.p.functions[i] = e.f;
+            run.fx.vals[i] = e.vals;
+            run.fx.exec[i] = e.exec;
+            crate::v3_cache::add_stats(&mut run.st, &e.stats);
+        }
+        t.mark("V3.install");
         finish_flags_par(&mut run, witness);
         t.mark("V3.finish");
         // The verified core's final checks run on every function, cached or not.
@@ -1154,7 +1243,7 @@ fn optimize_from_cached(
         }
     }
     t.mark("V3.check_final");
-    Ok(out)
+    out
 }
 
 /// `beamc_core::opt::escape::verify_noescape` with every claim checked on all cores against

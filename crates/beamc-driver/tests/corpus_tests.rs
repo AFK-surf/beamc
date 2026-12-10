@@ -1000,7 +1000,7 @@ fn v3_scalar_steps_read_only_keyed_context() {
 }
 
 fn audit_program(files: &[PathBuf]) {
-    use beamc_driver::v3_cache::{audit_keyed_context, SpecRoles};
+    use beamc_driver::v3_cache::audit_keyed_context;
     let bytes = read_all(files);
     let beam = BeamProgram {
         modules: bytes.iter().map(|b| decode_module(b).unwrap()).collect(),
@@ -1012,7 +1012,6 @@ fn audit_program(files: &[PathBuf]) {
     let n = run.p.functions.len();
     assert!(n > 64, "enough functions: {n}");
     eprintln!("auditing {n} functions of {} modules", files.len());
-    let roles = SpecRoles::new(n, &run.specs);
     let bad: Vec<String> = beamc_driver::pipeline::par_map(&(0..n).collect::<Vec<_>>(), |_, &i| {
         // The entry codec is exact on every real function, too.
         let f = &run.p.functions[i];
@@ -1020,12 +1019,92 @@ fn audit_program(files: &[PathBuf]) {
         if beamc_driver::v3_cache::decode_function(&enc).as_ref() != Some(f) {
             return Some(format!("function {i}: codec round trip differs"));
         }
-        audit_keyed_context(&run.p, &run.fx, &run.specs, &roles, i).err()
+        audit_keyed_context(&run, i).err()
     })
     .into_iter()
     .flatten()
     .collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Route B P3 (`META-V3-BIND`): a V3 entry is bound to its key by `SHA-256(key ‖ entry)`. A
+/// segment that is intact as a file but holds altered entries (valid segment checksum) gives
+/// no hit: each such entry is counted as rejected and recomputed, and the object is exact.
+#[test]
+fn v3_entry_bound_to_key_rejects_altered_entries() {
+    use beamc_driver::cas::{Cas, Pack};
+    use beamc_driver::v3_cache::{keyed_context, ProgramView, SpecRoles};
+    use beamc_driver::{compile_beams_timed, write_object, Timings};
+    let units = bundled_units();
+    let mut files = units.iter().find(|u| u.name == "all-fixtures").unwrap().files.clone();
+    files.push(fixture("crates/beamc-driver/tests/warm_fixtures/base/warm_mod.beam"));
+    let b = read_all(&files);
+    let bs: Vec<&[u8]> = b.iter().map(|v| v.as_slice()).collect();
+    let target = Target::LinuxX86_64;
+    let build = |c: Option<&Cas>| compile_beams_timed(&bs, target, true, c, &mut Timings::default()).unwrap();
+    let cold = write_object(&build(None).program).unwrap();
+    let dir = work_dir("v3-bind");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = Cas::open(&dir).unwrap();
+    let seed = build(Some(&cas));
+    assert!(seed.v3.stored > 0);
+    // The keys of this program (the test binary is the compiler: same digest).
+    let beam = BeamProgram { modules: bs.iter().map(|b| decode_module(b).unwrap()).collect() };
+    let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+    let w = beamc_oracle::plan_program(&beam, &ssa);
+    let run = beamc_driver::pipeline::v3_rounds_start(&ssa, &w);
+    let roles = SpecRoles::new(run.p.functions.len(), &run.specs);
+    let compiler = *beamc_driver::compiler_id::compiler_digest().unwrap();
+    let view = ProgramView { p: &run.p, fx: &run.fx, specs: &run.specs, roles: &roles, compiler };
+    let keys: Vec<_> = (0..run.p.functions.len()).map(|i| keyed_context(&view, i).key()).collect();
+    let pack = Pack::load(&cas, beamc_driver::v3_cache::V3_PACK);
+    let stored: Vec<_> = keys.iter().filter_map(|k| pack.get(k).map(|b| (*k, b.to_vec()))).collect();
+    assert_eq!(stored.len(), seed.v3.stored, "every stored entry is found under its key");
+    drop(pack);
+    // Replace the pack with one whose entries each have one byte flipped (a fresh, intact
+    // segment as far as the segment checksum goes).
+    std::fs::remove_dir_all(dir.join("packs")).unwrap();
+    let fresh = Pack::load(&cas, beamc_driver::v3_cache::V3_PACK);
+    for (k, mut v) in stored.clone() {
+        let at = v.len() / 3;
+        v[at] ^= 0x01;
+        fresh.put(k, v);
+    }
+    fresh.flush().unwrap();
+    let altered = build(Some(&cas));
+    eprintln!("altered: {:?}", altered.v3);
+    assert_eq!(altered.v3.hits, 0, "no altered entry is used");
+    assert_eq!(altered.v3.rejected, stored.len(), "each altered entry is rejected");
+    assert_eq!(write_object(&altered.program).unwrap(), cold);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Route B P3: on the bundled corpus (and `BEAMC_V3_AUDIT_LIST` programs), the local runner
+/// reaches each whole-program step it reproduces (`spec_loops` without clones, `redirect_all`,
+/// the worker's `spec_return` check), so the cache on / off / cold / warm byte-identity tests
+/// cover them; the counts are printed.
+#[test]
+fn v3_local_runner_reaches_every_step() {
+    use beamc_driver::cas::Cas;
+    use beamc_driver::{compile_beams_timed, Timings};
+    let units = bundled_units();
+    let mut files = units.iter().find(|u| u.name == "all-fixtures").unwrap().files.clone();
+    files.push(fixture("crates/beamc-driver/tests/warm_fixtures/base/warm_mod.beam"));
+    files.push(fixture("crates/beamc-driver/tests/v3_fixtures/v3_user.beam"));
+    files.push(fixture("crates/beamc-driver/tests/v3_fixtures/base/v3_mod.beam"));
+    let b = read_all(&files);
+    let bs: Vec<&[u8]> = b.iter().map(|v| v.as_slice()).collect();
+    let dir = work_dir("v3-steps");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = Cas::open(&dir).unwrap();
+    let out = compile_beams_timed(&bs, Target::LinuxX86_64, true, Some(&cas), &mut Timings::default()).unwrap();
+    let v3 = out.v3;
+    eprintln!("v3 local phase: {v3:?}");
+    assert!(v3.local > 0 && v3.local + v3.global == v3.misses, "{v3:?}");
+    assert!(v3.steps.spec_tried > 0, "spec_loops reached: {v3:?}");
+    assert!(v3.steps.redirected > 0, "redirect_all reached: {v3:?}");
+    assert!(v3.steps.worker_checked > 0, "spec_return check reached: {v3:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Pack segments as the V3 / IRC / backend caches use them: appended once per build,
@@ -1070,9 +1149,9 @@ fn pack_append_roundtrip_and_corruption_safety() {
     assert!(damaged.v3.stored > 0, "entries are written again: {:?}", damaged.v3);
     let healed = build(Some(&cas));
     assert_eq!(
-        (healed.v3.hits, healed.v3.stored),
+        (healed.v3.hits + healed.v3.known_global, healed.v3.stored),
         (damaged.v3.stored, 0),
-        "every rewritten entry hits: {:?}",
+        "every rewritten entry (or global marker) hits: {:?}",
         healed.v3
     );
     assert_eq!(write_object(&healed.program).unwrap(), cold);
