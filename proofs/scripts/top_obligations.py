@@ -450,6 +450,7 @@ PREMISE_EVIDENCE = {
     "coherent": (None, "not instantiated: needs a NativeModel built from the runtime oracle (V2 / RC)"),
     "linked": (None, "not instantiated: needs the atom table of a real compiled object against a loader model (C3 / RC)"),
     "booting": (None, "not instantiated: needs an ExportBoot for the target's register representation FullRepr (V2)"),
+    "interned": ("BeamcProofs.Top.RuntimeLinkedWitness.echo_agrees", "the runtime ids of erlang / load_nif (25 / 33) on the echo fixture's real lifted atom table; no_load_nif_agrees for the table without load_nif (#1086); the runtime side (beamrt registers the program's atoms first) is RC's test, row 24'' of F0.md"),
     "fragment": (None, "not instantiated: E1 adds an InFragment witness on the decoded f0.beam outside the Top closure"),
     "SafeFrom": (None, "user premise about the BEAM program; a witness on f0.beam's module_info/0 comes with V2's F0 simulates"),
 }
