@@ -1,0 +1,6 @@
+# diff_beam.py --seed 20261201 --count 1080: accepted spec mismatches
+#SF executed=926 skipped=154
+# id	OTP	Lean	beamc	label
+# Once the `timeout` opcode is lowered, 84 selective-receive modules (spec: `waitTimeout` with
+# timeout 0 never asks the world for messages) execute and disagree with OTP and beamc; they
+# are recorded with that change, and must turn FIXED with the spec fix.

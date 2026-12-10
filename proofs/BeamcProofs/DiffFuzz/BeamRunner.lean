@@ -6,10 +6,18 @@ Reads serialized `BeamModule` + decoded `EtfTerm` records produced by
 `tools/diff-fuzz/beamc-fuzz-helper decode-beam` (which calls the exact
 `beamc_core::beam::decode_module` and `beamc_core::beam::etf::decode_etf`
 functions extracted into `BeamcCore.Beam.Funs`), then executes the real
-Lean `BeamcProofs.Frontend.etfValue`, `BeamcProofs.Frontend.projectModule`,
-and `BeamcProofs.Spec.FullBeam.step` / `TracedStep.run`.
+Lean `BeamcProofs.Frontend.etfValue` and the source program of the top-level theorem
+(`Top/Pipeline.lean` `SourceProgramOf`): the extracted `lift_prepare` on the module, then
+`LiftSourceNames.projectModules` and `canonicalModules`, run by `LiftGuard.sourceStep`.
+
+Differences from the theorem's statement, which the reports state: the module bytes are
+decoded and the literal table is decoded to ETF terms by the same extracted
+`decode_module` / `decode_etf` compiled natively in the helper (not their Lean models),
+the program is the single generated module, and `TracedStep.run` with bounded fuel stands
+for the theorem's observation through `resumeStep`.
 -/
 import BeamcProofs.Frontend.DecodeToFullBeam
+import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
 
 open Aeneas Aeneas.Std
 open beamc_core beam
@@ -632,7 +640,9 @@ private def diagnoseSkip (link : Linkage) (m : BeamModule) (lits : List (Option 
         match ctx.offsets[i]? with
         | none => acc
         | some pc =>
-          match lowerInstruction ctx pc ins with
+          -- The source semantics of the top-level theorem: the reference lowering
+          -- plus the `LiftGuard` source extensions (type guards, data moves, selects, …).
+          match Sim.BeamToSsa.LiftGuard.lowerSource ctx pc ins with
           | some _ => acc
           | none =>
             let op := ins.opcode.val
@@ -640,7 +650,7 @@ private def diagnoseSkip (link : Linkage) (m : BeamModule) (lits : List (Option 
       if !badOps.isEmpty then
         let csv := ",".intercalate (badOps.map toString)
         s!"unsupported_opcodes:{csv}"
-      else "exports_or_duplicate"
+      else "project_modules_failed"
 
 private def uniqueOpcodes (m : BeamModule) : String :=
   let ops := m.code.val.foldl (fun acc ins =>
@@ -648,34 +658,84 @@ private def uniqueOpcodes (m : BeamModule) : String :=
     if acc.contains op then acc else acc ++ [op]) []
   ",".intercalate ((ops.toArray.qsort (· < ·)).toList.map toString)
 
+/-- The atoms of the decoded literal terms, for the atom table. -/
+private def etfAtoms (lits : List (alloc.vec.Vec Std.U8)) : List (Option etf.EtfTerm) :=
+  lits.map fun bytes =>
+    match (etf.decode_etf bytes.slice).match with
+    | .ok (.Ok term) => some term
+    | _ => none
+
+/-- A `RAW <id> <entry fun hex> <module bytes hex>` line: the module is decoded by the
+extracted `decode_module` (as `SourceOfModules` does) with its reflection chunks dropped
+(`stripReflection`), and its literal table by `Frontend.literalValues`. -/
+private def decodeRaw (bytesHex : String) : Except String BeamModule :=
+  match parseHexBytes bytesHex >>= fun bs => mkVec (bs.map u8Of) with
+  | none => .error "bad_hex"
+  | some v =>
+    match (beam.decode_module v.slice).match with
+    | .ok (.Ok m) =>
+      .ok { m with attr_chunk := alloc.vec.Vec.new Std.U8, cinf_chunk := alloc.vec.Vec.new Std.U8 }
+    | .ok (.Err _) => .error "decode_module_rejected"
+    | _ => .error "decode_module_failed"
+
 private def runLine (line : String) : String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
-  match parseModuleRecord.run ⟨toks.toArray, 0⟩ with
-  | none => "PARSE_ERR"
-  | some ((id, entryFun, m, etfLits), _) =>
-    let names := buildAtomNames m etfLits
-    let link : Linkage := {
-      names := names
-      builtin := fun mId fId arity =>
-        supportedBif (names[mId]?.getD "") (names[fId]?.getD "") arity
-    }
-    let lits : List (Option FullVal) := etfLits.map fun opt =>
-      opt.bind fun term => etfValue link term term.nodes.length term.root.val
+  match toks with
+  | ["RAW", id, entryHex, bytesHex] =>
+    match decodeHexString entryHex, decodeRaw bytesHex with
+    | none, _ => s!"PARSE_ERR {id}"
+    | _, .error reason => s!"SKIP {id} {reason} -"
+    | some entryFun, .ok m =>
     let opsCsv := uniqueOpcodes m
-    match projectModule link m lits with
-    | none =>
-      let reason := diagnoseSkip link m lits
+    -- `SourceProgramOf`: lift_prepare; the atom namespace is the lifter's atom table (the
+    -- one `preparedModule` checks module atoms against); literalValues, projectModules,
+    -- canonicalModules.
+    let prepared? : Except String (List String × Linkage × List (Option FullVal) ×
+        Sim.BeamToSsa.LiftGuard.SourceProgram) :=
+      match mkVec [m] with
+      | none => .error "program_vec"
+      | some mods =>
+        -- `Result` is an interaction tree; `Result.match` observes its head.
+        match (BeamcCore.Lift.ssa.program.lift_prepare ⟨mods⟩).match with
+        | .ok (.Ok plan) =>
+          let names := plan.ctx.atoms.names.val
+          let link : Linkage := {
+            names := names
+            builtin := fun mId fId arity =>
+              supportedBif (names[mId]?.getD "") (names[fId]?.getD "") arity
+          }
+          match (literalValues link m.literals.val).match with
+          | .ok lits =>
+            match Sim.BeamToSsa.LiftSourceNames.projectModules link plan
+                (fun i => if i = 0 then lits else []) with
+            | some (raw, modNames) =>
+              .ok (names, link, lits, Sim.BeamToSsa.LiftSourceNames.canonicalModules modNames raw)
+            | none => .error (diagnoseSkip link m lits)
+          | _ => .error "literal_values_failed"
+        | .ok (.Err _) => .error "lift_prepare_rejected"
+        | _ => .error "lift_prepare_failed"
+    let source? := prepared?.map fun (_, _, _, p) => p
+    -- Atoms the runtime record names but the program never mentions get fresh ids after
+    -- the lifter's table, so that results print them by name.
+    let names := match prepared? with
+      | .ok (n, _, _, _) =>
+        n ++ (["erlang", "load_nif", "try_clause", "EXIT", "infinity", "timeout_value", "all"].filter
+          fun a => !n.contains a)
+      | .error _ => []
+    let atomOf := fun (n : String) => (names.idxOf? n).getD (names.length + 1000)
+    match source? with
+    | .error reason =>
       s!"SKIP {id} {reason} {opsCsv}"
-    | some program =>
+    | .ok program =>
       let modAtom := (names.idxOf? m.«name»).getD 0
       let funAtom := (names.idxOf? entryFun).getD 0
       let runtime : Runtime FuzzWorld := {
-        atoms := ⟨25, 26⟩
-        tryClauseAtom := 27
-        exceptionExitAtom := 28
-        infinityAtom := 29
-        timeoutValueAtom := 30
-        allAtom := 31
+        atoms := ⟨atomOf "erlang", atomOf "load_nif"⟩
+        tryClauseAtom := atomOf "try_clause"
+        exceptionExitAtom := atomOf "EXIT"
+        infinityAtom := atomOf "infinity"
+        timeoutValueAtom := atomOf "timeout_value"
+        allAtom := atomOf "all"
         invokeBif := evalBif names
         send := fun world sender dest msg =>
           match dest with
@@ -691,10 +751,11 @@ private def runLine (line : String) : String :=
             (.timedOut, world)
           else (.blocked, world)
       }
-      match program.exports modAtom funAtom 0 with
+      -- `SourceBoot` looks the entry up in `source.tables.exports`.
+      match program.tables.exports modAtom funAtom 0 with
       | .function pc =>
         let init : State FuzzWorld := State.initial ⟨modAtom, pc⟩ ⟨selfPid, 4000, #[], {}, {}⟩ []
-        let (tr, res) := TracedStep.run (FullBeam.step runtime program) 20000 init
+        let (tr, res) := TracedStep.run (Sim.BeamToSsa.LiftGuard.sourceStep runtime program) 20000 init
         let trSum := fmtTraceSummary tr
         match res with
         | none => s!"STUCK {id} {trSum} {opsCsv}"
@@ -704,6 +765,7 @@ private def runLine (line : String) : String :=
         | some (.inl (.exited exc)) =>
           s!"EXC {id} {fmtExcClass exc.cls} {fmtValFuel names 64 exc.reason} {trSum} {opsCsv}"
       | _ => s!"NO_ENTRY {id} {opsCsv}"
+  | _ => "PARSE_ERR"
 
 end BeamcProofs.DiffFuzz.BeamRunner
 
@@ -714,7 +776,10 @@ def BeamcProofs.DiffFuzz.BeamRunner.runMain : IO Unit := do
   for line in content.splitOn "\n" do
     let trimmed := line.trimAscii.toString
     if !trimmed.isEmpty then
-      if trimmed.startsWith "DECODE_ERR " then
+      if trimmed.startsWith "#" then
+        -- The stream header (seed, count, digest) is echoed for diff_beam.py to check.
+        stdout.putStrLn trimmed
+      else if trimmed.startsWith "DECODE_ERR " then
         stdout.putStrLn trimmed
       else
         stdout.putStrLn (BeamcProofs.DiffFuzz.BeamRunner.runLine trimmed)

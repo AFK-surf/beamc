@@ -2,7 +2,8 @@
 """
 Pipeline B: 3-Way Differential Fuzzing of:
   1. Real OTP 29.1.2 `erl` (`beam.smp`)
-  2. Lean `beam_diff_runner` (`beamc_core::beam::decode_module` + `DecodeBridge` + `FullBeamSpec`)
+  2. Lean `beam_diff_runner` (`beamc_core::beam::decode_module` + the top-level theorem's source
+     semantics `LiftGuard.projectSource` / `sourceStep`)
   3. Native `beamc` + `libbeamrt.a` executables
 
 Generates diverse, valid OTP 29 Erlang modules, compiles them once with OTP 29.1.2
@@ -840,9 +841,20 @@ def main():
     ap.add_argument("--otp-bin", type=Path, required=True)
     ap.add_argument("--beamc-bin", type=Path, required=True)
     ap.add_argument("--beamrt-lib", type=Path, required=True)
-    ap.add_argument("--helper-bin", type=Path, required=True)
-    ap.add_argument("--lean-runner", type=Path, required=True)
+    ap.add_argument("--helper-bin", type=Path, default=None, help="unused (the runner decodes modules)")
+    ap.add_argument("--lean-runner", type=Path, default=None,
+                    help="beam_diff_runner executable (not needed with --lean-out)")
     ap.add_argument("--json-out", type=Path, default=None)
+    ap.add_argument("--known", type=Path, default=None,
+                    help="TSV of accepted spec mismatches (id, OTP, Lean, label) for this seed and "
+                         "count: exit 1 only on other mismatches, changed results or fixed entries")
+    ap.add_argument("--write-known", type=Path, default=None,
+                    help="write the current 3-way mismatches as such a TSV (label column: -)")
+    ap.add_argument("--dump-decoded", type=Path, default=None,
+                    help="also write the decoded module stream (input of the Lean runner) here")
+    ap.add_argument("--lean-out", type=Path, default=None,
+                    help="read the Lean runner output from this file instead of running it "
+                         "(the runner ran elsewhere on the --dump-decoded stream)")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -914,13 +926,28 @@ def main():
 
         # 3. Engine 2: Run all .beam files through `beamc-fuzz-helper decode-beam` -> `beam_diff_runner`
         t_lean0 = time.time()
-        decode_input = "".join(f"{idx} {tmp / f'{mod}.beam'} run\n" for idx, mod, _, _ in modules)
-        decoded_stream = subprocess.check_output(
-            [str(args.helper_bin), "decode-beam"], input=decode_input, text=True
-        )
-        lean_out = subprocess.check_output(
-            [str(args.lean_runner)], input=decoded_stream, text=True
-        )
+        # The runner decodes the raw module bytes itself with the extracted decode_module,
+        # as the top-level theorem's `SourceOfModules` does.
+        decoded_stream = "".join(
+            f"RAW {idx} {'run'.encode().hex()} {(tmp / f'{mod}.beam').read_bytes().hex()}\n"
+            for idx, mod, _, _ in modules)
+        import hashlib
+        stream_header = (f"#SF diff_beam seed={args.seed} count={args.count} "
+                         f"sha256={hashlib.sha256(decoded_stream.encode()).hexdigest()}")
+        if args.dump_decoded:
+            args.dump_decoded.write_text(stream_header + "\n" + decoded_stream)
+        if args.lean_out:
+            lean_out = args.lean_out.read_text()
+            # The runner echoes the stream header: the output must belong to this very
+            # stream (same seed, count and decoded modules).
+            if stream_header not in lean_out.splitlines():
+                sys.exit(f"--lean-out was not produced from this decoded stream ({stream_header})")
+        elif args.lean_runner is None:
+            sys.exit("--lean-runner or --lean-out is required")
+        else:
+            lean_out = subprocess.check_output(
+                [str(args.lean_runner)], input=decoded_stream, text=True
+            )
         lean_results = {}
         lean_skips = collections.Counter()
         skip_opcode_hist = collections.Counter()
@@ -1153,7 +1180,48 @@ def main():
         if args.json_out:
             args.json_out.write_text(json.dumps(report, indent=2))
 
-        fail = (len(three_way_mismatches) + len(two_way_mismatches) + len(beamc_batch_errors)) > 0
+        def key_of(m):
+            return json.dumps(m.get("erl")), json.dumps(m.get("lean")), json.dumps(m.get("beamc"))
+
+        if args.write_known:
+            with open(args.write_known, "w") as fh:
+                fh.write(f"# diff_beam.py --seed {args.seed} --count {args.count}: accepted spec mismatches\n"
+                         f"#SF executed={three_way_executed} skipped={two_way_skipped_by_bridge}\n"
+                         "# id\tOTP\tLean\tbeamc\tlabel\n")
+                for m in three_way_mismatches:
+                    e, l, b = key_of(m)
+                    fh.write(f"{m['id']}\t{e}\t{l}\t{b}\t-\n")
+        if args.known:
+            known, counts = {}, None
+            for line in args.known.read_text().splitlines():
+                if line.startswith("#SF "):
+                    counts = dict(kv.split("=") for kv in line.split()[1:])
+                elif line and not line.startswith("#"):
+                    kid, e, l, b, _label = line.split("\t")
+                    if int(kid) in known:
+                        sys.exit(f"--known: duplicate id {kid}")
+                    known[int(kid)] = (e, l, b)
+            if counts is None:
+                sys.exit("--known: missing '#SF executed=N skipped=N' line")
+            found = {m["id"]: key_of(m) for m in three_way_mismatches}
+            new = [m for m in three_way_mismatches if known.get(m["id"]) != key_of(m)]
+            # Every recorded entry must recur with the same OTP, Lean and beamc results; one
+            # that now agrees, is skipped or no longer runs fails as well.
+            gone = sorted(i for i in known if found.get(i) != known[i])
+            coverage = (int(counts["executed"]) != three_way_executed
+                        or int(counts["skipped"]) != two_way_skipped_by_bridge)
+            for m in new:
+                print("  NEW 3-WAY MISMATCH:", json.dumps({k: v for k, v in m.items() if k != "src"}))
+            if gone:
+                print(f"  RECORDED BUT NOT REPRODUCED (fixed, skipped or changed): {gone}")
+            if coverage:
+                print(f"  COVERAGE CHANGED: executed {three_way_executed} (recorded {counts['executed']}), "
+                      f"skipped {two_way_skipped_by_bridge} (recorded {counts['skipped']})")
+            print(f"  known: {len(three_way_mismatches) - len(new)} accepted, {len(new)} new or changed, "
+                  f"{len(gone)} not reproduced")
+            fail = bool(new or gone or coverage or two_way_mismatches or beamc_batch_errors)
+        else:
+            fail = (len(three_way_mismatches) + len(two_way_mismatches) + len(beamc_batch_errors)) > 0
         sys.exit(1 if fail else 0)
 
 
