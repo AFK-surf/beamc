@@ -10,6 +10,10 @@ Accepted certificate replays contain it: every value live before position `k` is
 replay set `R k`, and every value live into a block (minus its parameters) is in the block's
 certificate entry. Hence every GC-traced value live across an instruction is a root of each of
 the instruction's safepoint entries.
+
+The `side` rule does not remove the instruction's definitions: an instruction that leaves
+through its side exit has written none of its results (`FullSsaShape.extWrites`), so a value it
+would define stays live on that edge if the target needs it.
 -/
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Top
 

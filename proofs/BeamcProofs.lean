@@ -229,6 +229,7 @@ import BeamcProofs.Sim.SsaToMach.LowerRtResumable
 import BeamcProofs.Sim.SsaToMach.CycleReductionsSound
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Lowering
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Semantics
+import BeamcProofs.Sim.SsaToMach.StackMapCheck.LiveStep
 import BeamcProofs.Sim.SsaToMach.GCBridge
 import BeamcProofs.Sim.SsaToMach.LowerRtEmitted
 import BeamcProofs.Sim.SsaToMach.LowerRtBackedge
