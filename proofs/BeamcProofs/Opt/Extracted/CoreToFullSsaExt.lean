@@ -150,6 +150,20 @@ def createBinWithUtf {α : Type} : List ssa.BsSegment → List α → Option (Li
     let (suffix, operands) ← createBinWithUtf tail remaining
     return (op :: suffix, kept ++ operands)
 
+/-- The code-point encoding of a UTF bit-syntax row; UTF-16 and UTF-32 take
+their byte order from the flags as integer reads do. -/
+def utfEncoding (kind : ssa.BsKind) (flags : U32) : UtfEncoding :=
+  match kind with
+  | .Utf16 => .utf16 (flagEndian flags)
+  | .Utf32 => .utf32 (flagEndian flags)
+  | _ => .utf8
+
+/-- A float read takes its byte order from the flags. A default-size mark
+(`BS_FLAG_DEFAULT_SIZE`, bit 8) has no float meaning in OTP: such a row is
+not translated. -/
+def getFloat (unit flags : U32) : Option Prim :=
+  if flags.val.testBit 8 then none else some (.bsGetFloat unit.val (flagEndian flags))
+
 /-- An integer read with its byte order and signedness taken from the flags. -/
 def getInteger (unit flags : U32) : Option ExtPrim :=
   some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2)))
@@ -174,7 +188,20 @@ def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
     | .TestArity n => some (.tupleArity n.val)
     | .BsGet .Integer unit flags => getInteger unit flags
     | .BsGet .Binary unit _ => some (.reference (.bsGetBinary unit.val))
+    | .BsGet .Float unit flags => (getFloat unit flags).map .reference
+    | .BsGet .Utf8 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf8 flags) false))
+    | .BsGet .Utf16 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf16 flags) false))
+    | .BsGet .Utf32 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf32 flags) false))
     | .BsSkip .Integer unit _ => some (.bsSkipInteger unit.val)
+    | .BsSkip .Utf8 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf8 flags) true))
+    | .BsSkip .Utf16 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf16 flags) true))
+    | .BsSkip .Utf32 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf32 flags) true))
+    | .FloatArith .Add => some (.reference (.floatArith .add))
+    | .FloatArith .Sub => some (.reference (.floatArith .sub))
+    | .FloatArith .Mul => some (.reference (.floatArith .mul))
+    | .FloatArith .Div => some (.reference (.floatArith .div))
+    | .FloatArith .Neg => some (.reference .floatNegate)
+    | .TupleSetElement index => some (.reference (.tupleSet index.val))
     | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
     -- The unit test reads a live match context. A zero lower bound tests
     -- only divisibility and returns the unboxed flag used by the branch.

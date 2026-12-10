@@ -30,7 +30,7 @@ inductive Primitive where
 /-! The production helpers shared with `CoreToFullSsa.programExt` have one
 definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
 export BeamcProofs.Opt.Extracted.CoreToFullSsa (exceptionClass createBinSegment utfBinSegment
-  createBinWithUtf flagEndian switchKey afterReductionHeader handlerAt exceptionTarget callEdge
+  createBinWithUtf flagEndian utfEncoding getFloat switchKey afterReductionHeader handlerAt exceptionTarget callEdge
   rawFailure rawFailure_eq matchStringBits testPrim boolRep)
 export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 
@@ -53,7 +53,20 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TestArity n => some (.tupleArity n.val)
     | .BsGet .Integer unit flags => getInteger unit flags
     | .BsGet .Binary unit _ => some (.reference (.bsGetBinary unit.val))
+    | .BsGet .Float unit flags => (getFloat unit flags).map .reference
+    | .BsGet .Utf8 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf8 flags) false))
+    | .BsGet .Utf16 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf16 flags) false))
+    | .BsGet .Utf32 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf32 flags) false))
     | .BsSkip .Integer unit _ => some (.bsSkipInteger unit.val)
+    | .BsSkip .Utf8 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf8 flags) true))
+    | .BsSkip .Utf16 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf16 flags) true))
+    | .BsSkip .Utf32 _ flags => some (.reference (.bsGetUtf (utfEncoding .Utf32 flags) true))
+    | .FloatArith .Add => some (.reference (.floatArith .add))
+    | .FloatArith .Sub => some (.reference (.floatArith .sub))
+    | .FloatArith .Mul => some (.reference (.floatArith .mul))
+    | .FloatArith .Div => some (.reference (.floatArith .div))
+    | .FloatArith .Neg => some (.reference .floatNegate)
+    | .TupleSetElement index => some (.reference (.tupleSet index.val))
     | .BsTestTail width | .BsEnsureExactly width => some (.bsTestTail width.val)
     -- The unit test reads a live match context. A zero lower bound tests
     -- only divisibility and returns the unboxed flag used by the branch.
