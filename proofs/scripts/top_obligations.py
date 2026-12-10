@@ -155,7 +155,7 @@ ENCODE_GAPS = [
     "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits; and of the V1.4 frame lemmas: frame != 0 and 8 * |saved CSRs| <= frame are proved for the frames the extracted mach::frame_size_for_csr computes from content + 80 <= U32.max (x86FrameOk_production, R10 on the production function); what is left is frame < 2^31 (MAX_FRAME_BYTES), saved_csr_mask < 8 and content + 80 <= U32.max (content is built with saturating_add, mach.rs:10395), from the selector, and that the FrameEnter / FrameExit operand is this result (finish_frame_ops)",
     "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits; and of the V1.4 frame lemmas: A64FrameOk (frame % 16 = 0, i.e. SP stays 16-aligned for the SP-based STP/LDP, 8 * (|saved| + 1) <= frame <= 32768) is proved for the frames the extracted mach::frame_size_for_csr computes below 32768 from content + 80 <= U32.max (a64FrameOk_production, with count_ones = |selCsrs| for a 7-bit mask: a64_count_ones); what is left is frame <= 32768 (MAX_FRAME_BYTES), saved_csr_mask < 128 and content + 80 <= U32.max (content is built with saturating_add, mach.rs:10395), from the selector, and that the FrameEnter / FrameExit operand is this result (finish_frame_ops)",
     "EV-BRIDGE (Front B + V2; marker only: covers 5 ops x 2 ISAs = 10 bridges (FrameEnter, FrameExit, Ret, GrowStack, Trap on x86-64 and AArch64), counted in the simulates weight): all 10 are proved: FrameEnter / FrameExit (x86_frameEnter_machEv, x86_frameExit_machEv, a64_emit_frameEnter_machEv, a64_emit_frameExit_machEv), Ret (x86_ret_machEv, a64_ret_machEv: RetPost at the ISA address raOf arch m, which the ret edge requires to be prog.retAddr fr.func fr.retOp; on AArch64 the caller's constants are flagless, as RegsRel requires; as for the call ops, no theorem yet builds the MachEvStep.ret edge itself from the layout witness; retTop / xret / xretTop: x86_retTop_machEv, x86_xret_machEv, a64_retTop_machEv, a64_xret_machEv, the beamc_xret trampoline itself being R-RT-XENTRY), Trap (x86_trap_machEv, a64_trap_machEv: the trap edge to .fault, and no ISA step at ud2 / brk #0) and GrowStack (x86_growStack_machEv, a64_growStack_machEv: the MachEvStep.rtCall edge with the .grow row, RowSat proved, not assumed, on the production path: x86 setup-site call -> shared stub mov r10, frame; jmp -> thunk; AArch64 mov x10, x30; bl -> shared stub mov x9, frame; b -> thunk; premises: the site / stub bytes (ENC-STUB-BYTES; on AArch64 the stub's effect A64GrowStub is assumed, not derived from its bytes), the R-GROW thunk contract X86GrowThunk / A64GrowThunk (META-RT, not instantiated: beamrt naked_asm; consistency witnesses x86GrowThunk_consistent / a64GrowThunk_consistent), Separated, CallSiteOk's SP bounds and alignment, on x86-64 stackLo + 8 <= SP (the return-address slot lies in the process stack; true at a GrowStack site, entry SP >= stack_limit - 8, not yet derived), real ctx words apart from stack_limit / saved_sp (hapart, true by the offset_of! layout, not yet derived from AbiOk), runtime-owned memory separated (R-RT-SEPARATED); only the returning case is bridged: the system_limit exit (MachEv.StackExit) has no ISA bridge). The call / tail ops are bridged to CallPost / TailPost as well (V1.5: x86_callFunc_machEv, x86_callInd_machEv, a64_callInd_machEv, ...), under layout premises the layout witness (B2 V1.9) must supply: the return address is Prog.retAddr (hra) and the rel32 / imm26 target or the target register is the callee's funcAt entry (hent / htgt / hentry); no theorem yet builds the MachEvStep edge from them. CallRt: production emits a CallFunc to its native thunk (native::runtime_call), so its bytes are the CallFunc ones (x86_callFunc_machEv / a64_callFunc_machEv up to the thunk entry; setup sites that fold argument moves into a stub are B2's sites row); the runtime call itself is the trusted rtCall row",
-    "ENC-STUB-BYTES (Front B + B2): op cases production encodes through a stub, a setup site or a paired instruction instead of emit_op's own arm (Front B's R11 audit): AArch64 FrameEnter with frame 16 and no CSRs (a64_pairs stp xzr, lr); FrameExit followed by Ret through the FrameExitRet stub (x86: frame >= 128 or CSRs; AArch64: frame > 16 or CSRs) or the 16/0 ldp pair, and the Propagate stubs; the ret / ud2 inside those stubs; Trap after a table dispatch; TailJmpInd of a table dispatch (emit_switch_table, B3 SWITCH-TABLE); CallRt merged into a setup site (Yield, Prim, BifCmp, MakeFun, RecvWait, BsMatch, cold Yield / GcAlloc); GrowStack (x86 setup site, AArch64 shared stub; V1.6b). The MachEv byte-fact rows of these ops count only their direct emit_op path (EVIDENCE on-path); these cases stay open here. Straight ops have the same split (only their direct emit_op path is an ENCODE row with on-path): x86 emit_mem_pair fusions (MovRI+Store, Load+CmpRI, AluRI / AluRR / CmpRR / MovRR forms), cold_copies frame-slot copies and setup-site argument moves, PrimDesc through emit_primitive_id, and AArch64 a64_pairs ldp / stp and fused forms; where B2's opaque rows a64-pair / sites already cover a case it is counted there, not here",
+    "ENC-STUB-BYTES (Front B + B2): op cases production encodes through a stub, a setup site or a paired instruction instead of emit_op's own arm (Front B's R11 audit): AArch64 FrameEnter with frame 16 and no CSRs (a64_pairs stp xzr, lr); FrameExit followed by Ret through the FrameExitRet stub (x86: frame >= 128 or CSRs; AArch64: frame > 16 or CSRs) or the 16/0 ldp pair, and the Propagate stubs; the ret / ud2 inside those stubs; Trap after a table dispatch; TailJmpInd of a table dispatch (emit_switch_table, B3 SWITCH-TABLE); CallRt merged into a setup site (Yield, Prim, BifCmp, MakeFun, RecvWait, BsMatch, cold Yield / GcAlloc); GrowStack (x86 setup site, AArch64 shared stub; V1.6b). The MachEv byte-fact rows of these ops count only their direct emit_op path (EVIDENCE on-path); these cases stay open here. Straight ops have the same split (only their direct emit_op path is an ENCODE row with on-path): x86 emit_mem_pair fusions (MovRI+Store, Load+CmpRI, AluRI / AluRR / CmpRR / MovRR forms), cold_copies frame-slot copies and setup-site argument moves, and AArch64 a64_pairs ldp / stp and fused forms; where B2's opaque rows a64-pair / sites already cover a case it is counted there, not here",
 ]
 # Owners of the optimizer input premise rows: K2's per-pass preservation line
 # shrinks; rows on Route B's path move to Front K; rows with no work in flight are orphans.
@@ -256,6 +256,16 @@ RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is
 # Keys: "ENCODE <isa> <op>", "ENCODE-ENV <isa> <op>", "MACHEV <isa> <op>", "FIELD <name>" (proved
 # top-level field), "SPINE <name>" (open spine item). A missing key counts as (None, None).
 EVIDENCE = {
+    # ENCODE-ENV ops (B3's R11 audit; FloatNeg by V5 from the source). PrimDesc is encoded through
+    # emit_primitive_id, not emit_op's arm. Witnesses (MState.divDefined etc. on a real compiled op) pending.
+    "ENCODE-ENV x86_64 DivRem": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:599"),
+    "ENCODE-ENV x86_64 LeaSym": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:698"),
+    "ENCODE-ENV x86_64 PrimDesc": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1049 -> crates/beamc-core/src/encode/x86_64.rs:798"),
+    "ENCODE-ENV x86_64 FloatNeg": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:732"),
+    "ENCODE-ENV aarch64 DivRem": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:895"),
+    "ENCODE-ENV aarch64 LeaSym": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1019"),
+    "ENCODE-ENV aarch64 PrimDesc": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1342 -> crates/beamc-core/src/encode/aarch64.rs:1117"),
+    "ENCODE-ENV aarch64 FloatNeg": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1404 -> crates/beamc-core/src/encode/aarch64.rs:1047"),
     # ENCODE straight ops (V5, from the source): compile_program_certified -> compile_program_with ->
     # encode_program -> encode_witness -> encode_function's default arm -> emit_op's arm for the op.
     # Witnesses (real compiled ops satisfying the Encoded* premises) are Front B's to supply.
@@ -431,6 +441,15 @@ CONCLUSION_ANTECEDENTS = {
     "SafeFrom": ("premise", "the source has defined behavior from the entry across every block and wake-up (guaranteed by the user: the BEAM program)"),
 }
 CONCLUSION_PREMISES = [(k, v[1]) for k, v in CONCLUSION_ANTECEDENTS.items() if v[0] == "premise"]
+# R10 for the premises: a Lean witness on a real compiled object (theorem name), or a registration
+# "not instantiated: <why>". Every premise must have an entry; a witness must be a theorem in proofs/.
+PREMISE_EVIDENCE = {
+    "coherent": (None, "not instantiated: needs a NativeModel built from the runtime oracle (V2 / RC)"),
+    "linked": (None, "not instantiated: needs the atom table of a real compiled object against a loader model (C3 / RC)"),
+    "booting": (None, "not instantiated: needs an ExportBoot for the target's register representation FullRepr (V2)"),
+    "fragment": (None, "not instantiated: E1 adds an InFragment witness on the decoded f0.beam outside the Top closure"),
+    "SafeFrom": (None, "user premise about the BEAM program; a witness on f0.beam's module_info/0 comes with V2's F0 simulates"),
+}
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
     ("META-LOAD", "ExportBoot.entered is the state of the compiled code's entry after beamrt's spawn trampoline (start_compiled, make_process, copy_args, the boxed entry of spawn_compiled) for at most CTX_X_MAX_ARGS arguments, and every beamrt start at an exported function goes through it; a spawn whose argument copy collects and leaves a pending exit never reaches the entry (the process exits before running); that boot has the ExportBoot shape at the ISA's pc is the premise booting, that the export table is complete is BOOT-ENTRY; closure starts are the open item BOOT-CLOSURE"),
@@ -693,7 +712,8 @@ def evidence_check(root):
     for path in glob.glob(root + "/BeamcProofs/**/*.lean", recursive=True):
         theorems.update(re.findall(r"^(?:private |protected )?theorem ([\w.'?!]+)", open(path).read(), re.M))
     bad = []
-    for key, (wit, path) in EVIDENCE.items():
+    rows = list(EVIDENCE.items()) + [("PREMISE " + k, (w, None)) for k, (w, _) in PREMISE_EVIDENCE.items()]
+    for key, (wit, path) in rows:
         if wit is not None and wit.split(".")[-1] not in {t.split(".")[-1] for t in theorems}:
             bad.append("%s: witness %s is not a theorem in proofs/" % (key, wit))
         if path is not None:
@@ -827,6 +847,11 @@ def main(obligations_file):
     print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
     evidence_check(root)
+    premise_names = premises_list + [k for k, _ in CONCLUSION_PREMISES]
+    if sorted(PREMISE_EVIDENCE) != sorted(premise_names):
+        fail("PREMISE_EVIDENCE must name exactly the premises: %s" % ", ".join(premise_names))
+    print("PREMISES witnessed on a real object (R10): %d / %d" % (
+        sum(PREMISE_EVIDENCE[k][0] is not None for k in premise_names), len(premise_names)))
     proved = (["ENCODE %s %s" % (isa, o) for isa, c in covered.items() for o in effect if o in c]
               + ["ENCODE-ENV %s %s" % (isa, o) for isa in covered for o in env_ops if o in PATCHED.get(isa, [])]
               + ["MACHEV %s %s" % (isa, o) for isa in covered for o in EV_COVERED.get(isa, [])]
@@ -934,10 +959,9 @@ def main(obligations_file):
     for i, d, need in ASSUMED_DRIVER:
         print("  %-20s %s\n  %-20s to prove: %s" % (i, d, "", need))
     print("\n== PREMISES of compile_program_sound_x86_64 / _aarch64 (explicit, guaranteed outside the proof) ==")
-    for b in premises_list:
-        print("  %-20s %s" % (b, THEOREM_BINDERS[b][1]))
-    for n, d in CONCLUSION_PREMISES:
-        print("  %-20s %s" % (n, d))
+    for n, d in [(b, THEOREM_BINDERS[b][1]) for b in premises_list] + CONCLUSION_PREMISES:
+        w, why = PREMISE_EVIDENCE[n]
+        print("  %-20s %s\n  %-20s R10: %s" % (n, d, "", ("witness " + w) if w else why))
     print("\n== TCB (trusted, permanent, not counted) ==")
     for i, d in TCB:
         print("  %-20s %s" % (i, d))
