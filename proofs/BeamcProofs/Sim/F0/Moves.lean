@@ -173,8 +173,9 @@ theorem heapView_eq {arch : Arch} {prog : Prog} {s s' : MachEv.State W}
 /-- The `ctx` fields are distinct 8-byte words at small offsets (`beamc_core::abi`, locked by
 `offset_of!` assertions). -/
 structure AbiOk (abi : Abi) : Prop where
-  apart : ∀ f g, f ≠ g → abi.ctxOff f + 8 ≤ abi.ctxOff g ∨ abi.ctxOff g + 8 ≤ abi.ctxOff f
-  small : ∀ f, abi.ctxOff f + 8 ≤ 2 ^ 31
+  apart : ∀ f g, f ≠ g → CtxReal abi f → CtxReal abi g →
+    abi.ctxOff f + 8 ≤ abi.ctxOff g ∨ abi.ctxOff g + 8 ≤ abi.ctxOff f
+  small : ∀ f, CtxReal abi f → abi.ctxOff f + 8 ≤ 2 ^ 31
   /-- Class word `0` means "no exception" (`EXC_NONE`). -/
   noClassZero : abi.excClassOf 0 = none
 
@@ -347,7 +348,7 @@ structure MoveEnv (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) (
   room : (s.m.regs arch.spReg).toNat + prog.frameSize s.func ≤ s.stackTop.toNat
   heap : (s.m.regs arch.heapReg).toNat ≤ lim
   stackYoung : s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨ lim ≤ s.stackLo.toNat
-  ctxw : ∀ f, (ctxA abi s f).toNat + 8 ≤ 2 ^ 64 ∧
+  ctxw : ∀ f, CtxReal abi f → (ctxA abi s f).toNat + 8 ≤ 2 ^ 64 ∧
     ((ctxA abi s f).toNat + 8 ≤ s.proc.youngLo.toNat ∨ lim ≤ (ctxA abi s f).toNat) ∧
     ((ctxA abi s f).toNat + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ (ctxA abi s f).toNat)
 
@@ -491,7 +492,7 @@ theorem moveEff_spec {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W
       · have e : s.m.addr b.val off = ctxA abi s (.xReg i) := by
           simp only [MState.addr, hb, env.ctx, ctxA]; rw [xoff_word abiOk ho]
         rw [e]
-        obtain ⟨fits, young, -⟩ := env.ctxw (.xReg i)
+        obtain ⟨fits, young, -⟩ := env.ctxw (.xReg i) hi
         have := env.heap
         rcases young with h | h
         · exact ⟨fits, .inl h⟩
@@ -542,7 +543,7 @@ theorem moveEff_spec {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W
           have ea : s.m.regs arch.ctxReg + o = ctxA abi s (.xReg i) := by
             rw [env.ctx, xoff_word abiOk ho]; rfl
           rw [ea]
-          obtain ⟨fits, -, outside⟩ := env.ctxw (.xReg i)
+          obtain ⟨fits, -, outside⟩ := env.ctxw (.xReg i) hi
           apply apart_of_sep _ fits
           all_goals
             rw [slot_toNat slot spLt]
@@ -563,7 +564,7 @@ theorem moveEff_spec {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W
           have ea : s.m.regs arch.ctxReg + off.bv.signExtend 64 = ctxA abi s (.xReg i) := by
             rw [env.ctx, xoff_word abiOk ho]; rfl
           rw [ea]
-          obtain ⟨fits, -, outside⟩ := env.ctxw (.xReg i)
+          obtain ⟨fits, -, outside⟩ := env.ctxw (.xReg i) hi
           apply apart_of_sep _ _ fits
           all_goals
             rw [slot_toNat lok spLt]
@@ -578,8 +579,8 @@ theorem moveEff_spec {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W
             · simp only [back, hbsp, if_false, same, ap, if_true, srcWord, regsEq, memEq, e, MState.addr, hb, hcs]
               apply read64_write64_apart
               apply apart_offsets
-              · obtain ⟨j, _, hj⟩ := lok; have := abiOk.small (.xReg j); omega
-              · have := abiOk.small (.xReg i); omega
+              · obtain ⟨j, hjx, hj⟩ := lok; have := abiOk.small (.xReg j) hjx; omega
+              · have := abiOk.small (.xReg i) hi; omega
               · simpa [apart] using ap
             · exact absurd (by simp [back, hbsp, same, ap]) notNone
 
@@ -752,8 +753,8 @@ theorem untouched_of_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.S
       a.toNat)
     (below : a.toNat + 8 ≤ s.stackTop.toNat) : Untouched arch abi prog s a := by
   have := s.stackTop.isLt
-  refine ⟨by omega, .inr above, fun i _ => ?_⟩
-  obtain ⟨_, _, outside⟩ := env.ctxw (.xReg i)
+  refine ⟨by omega, .inr above, fun i hi => ?_⟩
+  obtain ⟨_, _, outside⟩ := env.ctxw (.xReg i) hi
   have := env.lo
   omega
 
