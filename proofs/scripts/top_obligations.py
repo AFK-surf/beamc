@@ -273,9 +273,12 @@ def mach_ops(root):
         src = open(root + path).read()
         d = None
         for name in names:
+            if re.search(r"^def %s\b" % name, src, re.M) is None:
+                continue
             d = re.search(r"^def %s : .*?\n(.*?)\n\n" % name, src, re.S | re.M)
-            if d:
-                break
+            if d is None:
+                fail("%s is defined in %s but the census cannot parse it" % (name, path))
+            break
         if not d:
             fail("neither %s found in %s" % (" nor ".join(names), path))
         d = d.group(1)
