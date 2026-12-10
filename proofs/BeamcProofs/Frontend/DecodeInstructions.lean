@@ -256,6 +256,14 @@ def Context.externalLayout (ctx : Context) (modAtom nameAtom : Nat) :
   if modAtom = ctx.modAtom then some ((ctx.layoutNamed nameAtom).filter exported)
   else ctx.records.map fun table => (table modAtom nameAtom).filter exported
 
+/-- Without the program's declaration table, a creation that names another
+module's record is not lowered: the projection rejects it instead of
+choosing a declaration. -/
+theorem Context.externalLayout_foreign_unknown (ctx : Context) {modAtom nameAtom : Nat}
+    (single : ctx.records = none) (foreign : modAtom ≠ ctx.modAtom) :
+    ctx.externalLayout modAtom nameAtom = none := by
+  simp [Context.externalLayout, single, foreign]
+
 private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
   match op, args with
