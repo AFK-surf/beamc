@@ -50,10 +50,16 @@ theorem RelSeg.append {M : Type} {edge : M → Trace → M → Prop} {a b c : M}
 
 /-- **A ranked simulation whose source is a relation.** Every target step from a related state is
 matched by a counted path of middle steps with the same language-level events, the rank dropping
-when the middle does not move; every target end by a middle path ending in the same result. -/
+when the middle does not move; every target end by a middle path ending in the same result.
+
+`guard` is a fact about the middle state the hop may assume at the start of each matched step
+without maintaining it itself (default: none). `compose` discharges it from the next hop's
+relation (`hop.related m s → guard m`): a precondition of a middle edge (a runtime call site's
+well-formedness) that only the next hop's relation knows. It holds at the start `m` of a matched
+segment only, not at the middle states inside it. -/
 structure RankedSimulationRel {T M : Type} (edge : T → Trace → T → Prop)
     (ends : T → Trace → Final → Prop) (midEdge : M → Trace → M → Prop)
-    (midEnds : M → Trace → Final → Prop) where
+    (midEnds : M → Trace → Final → Prop) (guard : M → Prop := fun _ => True) where
   related : T → M → Prop
   Rank : Type
   lt : Rank → Rank → Prop
@@ -61,10 +67,10 @@ structure RankedSimulationRel {T M : Type} (edge : T → Trace → T → Prop)
   trans : ∀ {a b c}, lt a b → lt b c → lt a c
   total : ∀ a b, lt a b ∨ a = b ∨ lt b a
   rank : T → M → Rank
-  continuing : ∀ {t m}, related t m → ∀ {output t'}, edge t output t' →
+  continuing : ∀ {t m}, related t m → guard m → ∀ {output t'}, edge t output t' →
     ∃ k trace m', RelSeg midEdge m k trace m' ∧ related t' m' ∧
       eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ (k = 0 → lt (rank t' m') (rank t m))
-  finished : ∀ {t m}, related t m → ∀ {output final}, ends t output final →
+  finished : ∀ {t m}, related t m → guard m → ∀ {output final}, ends t output final →
     ∃ k before m' last, RelSeg midEdge m k before m' ∧ midEnds m' last final ∧
       eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents output
 
@@ -98,8 +104,8 @@ theorem RankedSimulation.replayRel (hop : RankedSimulation midEdge midEnds sourc
     exact ⟨n + k, early ++ late, finish, beforeSegment.append suffix, final, projection,
       fun zero => .inr (rankDrops zero), fun zero _ => rankDrops zero⟩
 
-variable (hop : RankedSimulation midEdge midEnds source)
-  (outer : RankedSimulationRel edge ends midEdge midEnds)
+variable {guard : M → Prop} (hop : RankedSimulation midEdge midEnds source)
+  (outer : RankedSimulationRel edge ends midEdge midEnds guard)
 
 /-- The composite's order: lexicographic on (hop rank, outer rank). -/
 def RankedSimulationRel.lexLt : hop.Rank × outer.Rank → hop.Rank × outer.Rank → Prop :=
@@ -190,8 +196,10 @@ theorem RankedSimulationRel.leastScore_spec (anchor : M) {n : T} {s : S}
 middle relation followed by a ranked simulation of the middle relation by `source` is a ranked
 simulation of the target by `source`; its relation is the relational composition and its rank the
 least lexicographic (hop rank, outer rank) over the middle states in between. `anchor` is any
-middle state (only the type has to be inhabited). -/
-noncomputable def RankedSimulationRel.compose (anchor : M) : RankedSimulation edge ends source where
+middle state (only the type has to be inhabited); `hopGuard` discharges the outer hop's `guard`
+from the next hop's relation. -/
+noncomputable def RankedSimulationRel.compose (anchor : M)
+    (hopGuard : ∀ {m s}, hop.related m s → guard m) : RankedSimulation edge ends source where
   related n s := ∃ m, outer.related n m ∧ hop.related m s
   Rank := hop.Rank × outer.Rank
   lt := RankedSimulationRel.lexLt hop outer
@@ -203,7 +211,7 @@ noncomputable def RankedSimulationRel.compose (anchor : M) : RankedSimulation ed
     intro n s related output n' executed
     obtain ⟨⟨m, lastAt, firstAt, minimal⟩, _⟩ :=
       RankedSimulationRel.leastScore_spec hop outer anchor related
-    obtain ⟨j, middleTrace, m', path, lastAfter, observed, lastDrop⟩ := outer.continuing lastAt executed
+    obtain ⟨j, middleTrace, m', path, lastAfter, observed, lastDrop⟩ := outer.continuing lastAt (hopGuard firstAt) executed
     obtain ⟨k, trace, s', replayed, firstAfter, projected, _, firstDrop⟩ := hop.replayRel path firstAt
     refine ⟨k, trace, s', replayed, ⟨m', lastAfter, firstAfter⟩, projected.trans observed, ?_⟩
     intro zero
@@ -231,7 +239,7 @@ noncomputable def RankedSimulationRel.compose (anchor : M) : RankedSimulation ed
     intro n s related output final executed
     obtain ⟨m, lastAt, firstAt⟩ := related
     obtain ⟨j, middleTrace, m', middleLast, path, middleDone, observation⟩ :=
-      outer.finished lastAt executed
+      outer.finished lastAt (hopGuard firstAt) executed
     obtain ⟨k, trace, s', replayed, firstAfter, projected, _, _⟩ := hop.replayRel path firstAt
     obtain ⟨k', suffix, last, halt, replayLast, finish, observed⟩ := hop.finished firstAfter middleDone
     refine ⟨k + k', trace ++ suffix, last, halt, replayed.append replayLast, finish, ?_⟩
@@ -251,11 +259,12 @@ variable {T M S : Type} {edge : T → Trace → T → Prop} {ends : T → Trace 
 /-- **The composed simulation, related at the entries** (`BackendSim.simulates`'s shape): the two
 hops, each related at its entry, give a ranked simulation of the target into the resumed source
 related at the outer entries. -/
-theorem composeAt (outer : RankedSimulationRel edge ends midEdge midEnds)
+theorem composeAt {guard : M → Prop} (outer : RankedSimulationRel edge ends midEdge midEnds guard)
     (hop : RankedSimulation midEdge midEnds (resumeStep low))
+    (hopGuard : ∀ {m s}, hop.related m s → guard m)
     {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀) (startHop : hop.related m₀ s₀) :
     ∃ sim : RankedSimulation edge ends (resumeStep low), sim.related t₀ s₀ :=
-  ⟨outer.compose hop m₀, m₀, startOuter, startHop⟩
+  ⟨outer.compose hop m₀ hopGuard, m₀, startOuter, startHop⟩
 
 /-- A target path from a related state is matched by a source segment, ending related. -/
 theorem RankedSimulation.path_segment {X Y : Type} {e : X → Trace → X → Prop}
@@ -275,13 +284,15 @@ theorem RankedSimulation.path_segment {X Y : Type} {e : X → Trace → X → Pr
 /-- **Progress through two hops** (`BackendSim.progress`'s shape). From related entries, every
 state the target reaches takes a step or ends, provided:
 * `local_`: the first hop's local progress — a target state related to a middle state that takes
-  a step or ends, itself takes a step or ends;
+  a step or ends (and satisfies `guard`), itself takes a step or ends;
 * `deadEnd`: the second hop's matching of dead ends — a middle state related to a source state
   that neither steps nor ends is matched by a source run reaching a stuck state;
 * `safe`: the source never gets stuck from its entry. -/
-theorem progress_of_hops (outer : RankedSimulationRel edge ends midEdge midEnds)
+theorem progress_of_hops {guard : M → Prop}
+    (outer : RankedSimulationRel edge ends midEdge midEnds guard)
     (hop : RankedSimulation midEdge midEnds (resumeStep low))
-    (local_ : ∀ {t m}, outer.related t m →
+    (hopGuard : ∀ {m s}, hop.related m s → guard m)
+    (local_ : ∀ {t m}, outer.related t m → guard m →
       ((∃ trace m', midEdge m trace m') ∨ ∃ last final, midEnds m last final) →
       (∃ events t', edge t events t') ∨ ∃ last final, ends t last final)
     (deadEnd : ∀ {m s}, hop.related m s → (¬ ∃ trace m', midEdge m trace m') →
@@ -293,8 +304,8 @@ theorem progress_of_hops (outer : RankedSimulationRel edge ends midEdge midEnds)
       (∃ events t', edge t events t') ∨ ∃ last final, ends t last final := by
   intro trace t path
   obtain ⟨k, sourceTrace, s, segment, _, m, related, hopRelated⟩ :=
-    RankedSimulation.path_segment (outer.compose hop m₀) ⟨m₀, startOuter, startHop⟩ path
-  apply local_ related
+    RankedSimulation.path_segment (outer.compose hop m₀ hopGuard) ⟨m₀, startOuter, startHop⟩ path
+  apply local_ related (hopGuard hopRelated)
   by_contra neither
   obtain ⟨n, rest, s', tail, sourceStuck⟩ :=
     deadEnd hopRelated (fun h => neither (.inl h)) (fun h => neither (.inr h))
