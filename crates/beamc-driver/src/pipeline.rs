@@ -667,10 +667,55 @@ pub fn wf_check_par(p: &SsaProgram) -> Result<(), CompileError> {
     beamc_core::opt::wf::check_program_globals(p)
 }
 
-/// `opt::opt_checkpoint` on all cores.
-fn checkpoint_par(run: &mut OptRun) {
-    if opt::rounds_enabled(run) && wf_check_par(&run.p).is_err() {
+/// Warn that the optimizer returns its input for the whole program (`opt::opt_result` on a
+/// failed checkpoint or final validation): nothing of the program is optimized.
+pub fn warn_whole_program_fallback(why: &str) {
+    eprintln!("beamc: warning: optimizer falls back for the whole program ({why}); the whole program is compiled unoptimized");
+}
+
+/// `m:f/a (func i)` of the function a `wf` message names (`... (func i)`), for warnings.
+fn named_function(p: &SsaProgram, message: &str) -> String {
+    let index = message.rsplit("func ").next().and_then(|r| r.trim_end_matches(')').parse::<usize>().ok());
+    match index.and_then(|i| p.functions.get(i)) {
+        Some(f) => {
+            let atom = |a: u32| p.atom_table.get(a as usize).map(String::as_str).unwrap_or("?");
+            format!(" = {}:{}/{}", atom(f.mod_atom), atom(f.fun_atom), f.arity)
+        }
+        None => String::new(),
+    }
+}
+
+/// `opt::opt_checkpoint` on all cores (`stage`: the stage just run, for the warning).
+fn checkpoint_par(run: &mut OptRun, stage: &str) {
+    if !opt::rounds_enabled(run) {
+        return;
+    }
+    if let Err(e) = wf_check_par(&run.p) {
+        let who = named_function(&run.p, &e.message);
+        warn_whole_program_fallback(&format!("IR contract after {stage}: {}{who}", e.message));
         opt::opt_fail(run);
+    }
+}
+
+/// The first failing function of the final validation, for the warning (only computed on a
+/// failure).
+fn final_failure(run: &OptRun) -> String {
+    let p = &run.p;
+    for i in 0..p.functions.len() {
+        if let Err(e) = beamc_core::opt::wf::check_function(p, i) {
+            return format!("IR contract: {}{}", e.message, named_function(p, &e.message));
+        }
+        if let Err(e) = beamc_core::ssa::verify_function(&p.functions[i]) {
+            return format!("CoreSSA verifier: {}", e.message);
+        }
+        if !opt::soft_rt_ok_one(run, i) {
+            let f = &p.functions[i];
+            return format!("soft real-time (func {i}, fun atom {})", f.fun_atom);
+        }
+    }
+    match beamc_core::opt::wf::check_program_globals(p) {
+        Err(e) => format!("IR contract (globals): {}", e.message),
+        Ok(()) => "unknown".to_string(),
     }
 }
 
@@ -1119,7 +1164,7 @@ fn v3_until_rounds(run: &mut OptRun, pool: &mut ShellPool, witness: &ProgramWitn
         opt::opt_fold_done(run);
     }
     t.mark("V3.fold");
-    checkpoint_par(run);
+    checkpoint_par(run, "fold");
     t.mark("V3.check_stages");
     opt::opt_inline(run);
     t.mark("V3.inline");
@@ -1129,11 +1174,11 @@ fn v3_until_rounds(run: &mut OptRun, pool: &mut ShellPool, witness: &ProgramWitn
         opt::opt_tco_done(run);
     }
     t.mark("V3.tco");
-    checkpoint_par(run);
+    checkpoint_par(run, "inline/tco");
     t.mark("V3.check_stages");
     opt::opt_sroa_dualabi(run, witness);
     t.mark("V3.sroa_dualabi");
-    checkpoint_par(run);
+    checkpoint_par(run, "sroa/dualabi");
     t.mark("V3.check_stages");
     opt::opt_prepare_rounds(run);
 }
@@ -1244,6 +1289,9 @@ fn optimize_from_cached(
             ok.load(Ordering::Relaxed)
         };
         valid = funcs_ok && beamc_core::opt::wf::check_program_globals(p).is_ok();
+        if !valid {
+            warn_whole_program_fallback(&format!("final validation: {}", final_failure(&run)));
+        }
     }
     // The facts (no longer read) are freed off the critical path (Track 11B: tens of milliseconds
     // at OTP scale).
