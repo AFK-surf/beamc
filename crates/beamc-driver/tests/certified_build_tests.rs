@@ -44,6 +44,7 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
         .collect();
 
     beamc_driver::set_certified_build(true);
+    let checked_before = beamc_driver::checked_objects();
     let mut results = Vec::new();
     for raw in &raws {
         let refs = [raw.as_slice()];
@@ -112,8 +113,14 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
         Target::LinuxX86_64,
         &ProgramWitness::default(),
     );
+    let checked = beamc_driver::checked_objects() - checked_before;
     beamc_driver::set_certified_build(false);
     let _ = std::fs::remove_dir_all(&dir);
+    // Every object serialized in the certified build had its stack-map and line tables
+    // decoded and checked against the compiled program's (`verify_object_tables`). The CLI
+    // object below goes through the same `write_object`.
+    let written = results.iter().map(|(a, b, c)| usize::from(a.is_ok()) + usize::from(b.is_ok()) + usize::from(!c.is_empty())).sum::<usize>();
+    assert_eq!(checked as usize, written, "a certified write_object checks the object's tables");
 
     for (a, b, c) in results {
         let a = a.expect("certified build");

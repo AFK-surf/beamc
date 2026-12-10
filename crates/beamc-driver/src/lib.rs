@@ -29,7 +29,7 @@ pub use cabi_scan::{
     wasm_link_extra_static_nifs,
 };
 pub use pipeline::{
-    certified_build, fresh_build_required, opt_verify_enabled, opt_verify_report, set_certified_build,
+    certified_build, checked_objects, fresh_build_required, opt_verify_enabled, opt_verify_report, set_certified_build,
     set_opt_verify, set_strict_opt_verify, set_verify_encoded, verified_outputs, verify_encoded_enabled,
     Timings,
 };
@@ -148,11 +148,17 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         Target::LinuxX86_64 | Target::LinuxAArch64 => obj_elf::write_elf(p),
         Target::MacOSAArch64 => obj_macho::write_macho(p),
     }?;
-    // With `verify_encoded` on, the tables the runtime reads from the written object (after
-    // `obj_stackmap` / `obj_pcln` repacked them) must decode to the validated ones (V1.7d).
-    if pipeline::verify_encoded_enabled() {
+    // With `verify_encoded` on, and always in a certified build, the serialized object bytes
+    // (before they are written to disk: the same buffer, unchanged) are decoded: the stack-map
+    // and line tables found at their symbols, after `obj_stackmap` / `obj_pcln` repacked them,
+    // must decode to the compiled program's validated tables (V1.7d-a). With a program
+    // descriptor the runtime reaches the tables through its relocated pointers, not by symbol:
+    // that it reads these bytes closes with the relocation check of V1.7d-b.
+    if pipeline::verify_encoded_enabled() || pipeline::certified_build() {
+        let what = if pipeline::certified_build() { "certified object-table check" } else { "object-table check" };
         beamc_core::encode::verify::objtab::verify_object_tables(p, &obj)
-            .map_err(|e| format!("[{}] {}", e.stage, e.message))?;
+            .map_err(|e| format!("{what} ({:?}): [{}] {}", p.target, e.stage, e.message))?;
+        pipeline::note_checked_object();
     }
     Ok(obj)
 }
