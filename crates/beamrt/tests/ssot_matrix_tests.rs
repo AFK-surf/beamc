@@ -613,7 +613,14 @@ fn binary_bs_create_checked_arithmetic_no_panic() {
         },
     ];
     for seg in bad_cases {
-        assert_eq!(bs_create(&mut frag, &[seg]), Err(BsError::BadArg), "seg={seg:?}");
+        // A positive size whose bits with the unit are not a signed 64-bit number is
+        // `system_limit`, as in OTP (`<<B:(1 bsl 58)/binary-unit:32>>`); every other bad size
+        // is `badarg`.
+        let overflows = Eterm(seg.size).as_small().is_some_and(|n| {
+            n > 0 && (n as u64).checked_mul(u64::from(seg.unit)).is_none_or(|bits| bits > i64::MAX as u64)
+        });
+        let want = if overflows { BsError::SystemLimit } else { BsError::BadArg };
+        assert_eq!(bs_create(&mut frag, &[seg]), Err(want), "seg={seg:?}");
     }
     // Sanity: zero-size segment still succeeds.
     let zero_seg = BsSegment {

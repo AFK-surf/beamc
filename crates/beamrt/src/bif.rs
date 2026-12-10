@@ -618,11 +618,17 @@ fn b_tuple_size(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(Eterm::small(a[0].tuple_elems().len() as i64))
 }
+/// `size/1`: a tuple's arity, or a bitstring's whole bytes. Unlike `byte_size/1`, a partial
+/// last byte does not count (`size(<<0:17>>)` is 2): OTP's `size_1` returns
+/// `BYTE_SIZE(bitstring_size(..))`, the bit size divided by 8 (`erl_bif_guard.c:317-335`).
 fn b_size(p: &mut Process, a: &[Eterm]) -> BifResult {
     if a[0].is_tuple() {
         return b_tuple_size(p, a);
     }
-    b_byte_size(p, a)
+    if !a[0].is_bitstring() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::small((crate::binary::bit_size(a[0]) / 8) as i64))
 }
 struct TupleListState {
     end: usize,

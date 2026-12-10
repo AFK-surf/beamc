@@ -1,6 +1,8 @@
-//! Rounding to IEEE 754 binary16, binary32 and binary64: the one conversion behind every
-//! integer-to-float and float-narrowing step of the runtime (`bignum::Int::to_f64`, and the
-//! `float` segments of binary construction).
+//! Rounding to IEEE 754 binary16, binary32 and binary64 for the runtime's bignum-to-float
+//! conversion (`bignum::Int::to_f64`) and the `float` segments of binary construction.
+//! Integers of up to 64 or 128 bits elsewhere (`bignum::to_f64`'s small path, `ets/ms.rs`,
+//! `term.rs`, `ets/pterm.rs`) use Rust's `as`, which rounds once by the same rule, so the
+//! results agree.
 //!
 //! A value `±mag × 2^exp` (any number of 64-bit words) is rounded once, to nearest, ties to
 //! even, as OTP's `big_to_double` (`erts/emulator/beam/big.c:2412-2529`) and its binary16
