@@ -16,6 +16,15 @@
 #    cap explicit heartbeat settings at 3,000,000 for the proof tree or selected modules.
 # 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
+#
+# R10 witness exceptions (allow-list; each entry is a ruling, add one only with it): a witness of a
+# Top premise on a real compiled object may evaluate with `cbv` when the kernel cannot reduce the
+# extracted code by `decide` / `rfl` alone, provided that
+#   - the file is a witness file outside the Top import closure (`lake build BeamcProofs` does not
+#     load it) and no module of the closure imports it;
+#   - its declarations still depend only on the three axioms above (step 3; no native_decide).
+# Entries:
+#   - the `InFragment` witness on the decoded `f0.beam` (E1, scoreboard PREMISE_EVIDENCE "fragment").
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
