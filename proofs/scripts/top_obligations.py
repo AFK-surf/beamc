@@ -156,6 +156,12 @@ SCOPE_VERIFY = [
     "SCOPE-VERIFY-SELECTION (V2): verify_selection (#973) is off by default (BEAMC_VERIFY_SELECTION=report|on|strict); it covers about 31% of stdlib functions and 9% of ops so far (stdlib, 98 modules), so turning it on by default also needs coverage; cold build cost +1.9..2.7% wall",
     "SCOPE-VERIFY-ENCODED (B2): verify_encoded (V1.7a) is off by default (--verify-encoded / BEAMC_VERIFY_ENCODED=1; README R-CACHE-0); with it on, cache hits for encoded code are not used until V1.7b covers the cache path",
 ]
+# Fail-stop model gaps (non-mechanical): where the fail-stop clause of the conclusion (EventABI.failStopAt)
+# says less than it seems to, or more than the runtime does.
+FAILSTOP_GAPS = [
+    "FAILSTOP-SCOPE (V5 with V2, one definition with MachEv's Halts): the conclusion allows a native run to stop at any fail-stop state, and nothing bounds when compiled code reaches one: a binary that calls the runtime's fatal exit at entry satisfies the theorem, and so does one that compiles a tail call as a non-tail call (the stack grows until memory runs out) or asks gc_alloc for an absurd number of words. Close by (a) a quantitative bound on every resource request, relative to the related source state (live data plus a constant per instruction, stack depth a function of the source call depth), or the conditional form 'with resources >= R(source) no fail-stop happens'; and (b) failStopAt holding only at a runtime call whose ABI preconditions hold (argument registers, heap_top alignment), so that progress cannot be met there when the ordinary gcAt / bifAt edge does not exist",
+    "FAILSTOP-HANG (RC): the model says the instance ends at every fail-stop state, and since #1025 a panic hook ends the instance before unwinding on every target and Rust-native processes no longer exit through unwinding; what is left is the fail-stop line on stderr, written only when poll reports the descriptor writable: if a pipe fills between poll and write, or a flow-controlled tty cannot take the whole line, write can wait and the instance hangs instead of ending. Closes with a write that cannot block (O_NONBLOCK, or dropping the line); the archive panic profile is unified by RC's follow-up PR, which does not change the outcome",
+]
 # Spec / production mismatches found by the lines (non-mechanical): the Lean semantics disagrees
 # with what production does; each closes by changing the spec or by an invariant every pass keeps.
 SPEC_MISMATCH = [
@@ -292,7 +298,7 @@ TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
-    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4)"),
+    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress (since Front B V1.2 the x86 CF is an Option Bool and reading it undefined, after idiv, is stuck: that this stuck state counts relies on this clause); abi.failStopAt marks exactly the states at which beamrt ends the instance and nothing else: the FatalBlock exits (fatal::out_of_memory: native _exit(75), Wasm FatalBlock kind 1, from the allocator, heap-block, stack-slab, mailbox-node, GC-space and NIF-binary failures; fatal::collection_short and the explicit runtime aborts: native abort(), Wasm kind 2) and the runtime panics on every target (a panic hook ends the instance before any unwinding: native abort(), Wasm FatalBlock kind 2, #1025); the list is the runtime line's audit of the fail-stop exits at the #972 merge. A fail-stop can cut a runtime primitive in the middle: the trace keeps the events emitted before it, and effects of that primitive outside the instance (data a host port already accepted, a prim_file offset already advanced, a message already queued to one of several receivers) are not events and are not covered; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4)"),
     ("TCB-COMPILER-ID", "the V3 key's compiler identity compiler_id::compiler_digest() (SHA-256 of the running image's bytes: Linux /proc/self/exe; other Unix the own path with (dev, ino, size, mtime) checked before and after hashing, else no cache; OpenBSD no cache) is the binary actually running; residual on non-Linux: a replacement between exec and the first digest request (was META-V3-ID; not provable in Lean; backend_cache::build_id: B2 V1.7b)"),
     ("TCB-CACHE-DIR", "the v3_cache / backend_cache directories are written only by beamc processes (premise of META-V3-BIND: the entry digest has no secret, so it does not stop another writer)"),
     ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits"),
@@ -595,6 +601,7 @@ def main(obligations_file):
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
+        ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
         ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known.tsv, %d cases)" % sum(n for _, n in known),
          len(known), "mechanical (classes of %s)" % KNOWN_TSV),
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
@@ -679,6 +686,9 @@ def main(obligations_file):
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
+        print("    " + p)
+    print("  FAILSTOP items:")
+    for p in FAILSTOP_GAPS:
         print("    " + p)
     print("  SPEC-OTP classes (owner F-B; a class closes when known.tsv has no case of it):")
     for cls, n in known:

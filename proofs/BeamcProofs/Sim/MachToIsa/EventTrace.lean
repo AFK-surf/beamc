@@ -22,6 +22,13 @@ structure EventABI (S World : Type) where
   exitAt : S → Exception → Prop
   returnAt : S → FullVal → Prop
   otherEvent : S → Event → World → World → S → Prop
+  /-- States at which the runtime ends the whole instance (fail-stop): resource exhaustion
+  (`fatal::out_of_memory`) or a runtime invariant violation (`fatal::collection_short`, an
+  `abort`). It is not a final state: the run stops there with the events emitted so far, as OTP
+  stops the node. Nothing here enforces that the instance really ends there or that no edge leaves
+  such a state: that `failStopAt` marks exactly the runtime's fail-stop exits is trusted
+  (`META-RT`); its open parts are the `FAILSTOP-*` rows of `top-obligations.sh`. -/
+  failStopAt : S → Prop
 
 structure EventState (S World : Type) where
   cpu : S

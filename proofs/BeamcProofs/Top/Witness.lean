@@ -6,6 +6,8 @@ contradict each other on some kind of program would make the top-level theorem v
 
 `blocking_satisfiable`: a source that blocks at once (a receive with no message) and a native
 machine that waits in a silent loop satisfy every clause, `diverges` through its blocking branch.
+`failStop_satisfiable`: a native machine that stops at once at a runtime fail-stop state satisfies
+every clause against any source.
 -/
 import BeamcProofs.Top.Resumable
 
@@ -24,6 +26,7 @@ def silentAbi (World : Type) : EventABI Unit World where
   exitAt _ _ := False
   returnAt _ _ := False
   otherEvent _ _ _ _ _ := False
+  failStopAt _ := False
 
 /-- A native machine that waits: one silent step from its only state to itself. -/
 def waitEdge (World : Type) : EventState Unit World → Trace → EventState Unit World → Prop :=
@@ -91,6 +94,26 @@ theorem blocking_satisfiable_resumed {World : Type} (start : State World) (nativ
     have silent : ∀ n, events n = [] := fun n => (run.2 n).1
     refine .inl ⟨fun _ => start, fun _ => [], ⟨rfl, fun _ => rfl⟩, fun visible => ?_⟩
     rw [silent_visible (fun _ => rfl), silent_visible silent]
+
+/-- The fail-stop case: a native machine that stops at once at a runtime fail-stop state, with no
+events and no final state, satisfies the conclusion against any source. The prefix it emitted is
+empty, so the statement allows the instance to end there. -/
+def stopAbi (World : Type) : EventABI Unit World :=
+  { silentAbi World with failStopAt := fun _ => True }
+
+theorem failStop_satisfiable {World : Type} (step : State World → TracedStep (State World))
+    (start : State World) (native : EventState Unit World) :
+    NativeRefines (fun _ _ _ => False) (stopAbi World) native step start where
+  prefixes trace _ path := by
+    cases path with
+    | refl => exact ⟨0, by simp [eraseRuntimeEvents]⟩
+    | step edge _ => exact edge.elim
+  terminal _ _ _ _ _ ended := by
+    cases ended with
+    | exited h => exact (h : False).elim
+    | returned h => exact (h : False).elim
+  progress _ _ _ := .inr (.inr trivial)
+  diverges _ _ run := (run.2 0).elim
 
 /-- The silent ABI is coherent with any runtime: it has no message events at all. -/
 theorem silentAbi_coherent {World : Type} (runtime : Runtime World) (link : Frontend.Linkage)

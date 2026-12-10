@@ -225,7 +225,9 @@ def DivergeMatch {S : Type} (step : S → TracedStep S) (start : S) (events : Na
 /-- **The conclusion.** Every native execution from `native` emits, up to scheduler yields and
 GC safepoint events, a prefix of what some source execution from `start` emits; a native exit
 or return is reached by a source run with the same result and the same events; the native
-machine never gets stuck (every reachable state steps or ends); and an infinite native execution
+machine never gets stuck (every reachable state steps, ends, or is a fail-stop state of the
+runtime, `EventABI.failStopAt`, where the whole instance ends after the events emitted so far,
+which `prefixes` covers); and an infinite native execution
 is matched by an infinite source run with the same language-level events, or by a source run that
 blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
 while the source would emit more or terminate.
@@ -244,7 +246,8 @@ structure NativeRefines {S World : Type} (edge : EventState S World → Trace �
     ∃ fuel events, TracedStep.run step fuel start = (events, some (.inl final)) ∧
       eraseRuntimeEvents events = eraseRuntimeEvents (trace ++ last)
   progress : ∀ trace reached, EventPath edge native trace reached →
-    (∃ events next, edge reached events next) ∨ ∃ last final, EventFinal abi reached last final
+    (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
+        abi.failStopAt reached.cpu
   diverges : ∀ states events, NativeInfiniteRun edge native states events →
     DivergeMatch step start events
 

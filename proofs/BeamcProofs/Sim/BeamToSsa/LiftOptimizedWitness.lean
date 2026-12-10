@@ -24,6 +24,7 @@ private def abi : EventABI X86St Unit where
   exitAt := fun _ _ => False
   returnAt := fun _ _ => False
   otherEvent := fun _ _ _ _ _ => False
+  failStopAt := fun _ => False
 
 private def branchBytes : List U8 := [233#u8, 251#u8, 255#u8, 255#u8, 255#u8]
 
