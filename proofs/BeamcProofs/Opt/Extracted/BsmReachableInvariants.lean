@@ -311,6 +311,19 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     · cases h
     · rw [(returnValues_next_heap h).1]
 
+/-- A test row keeps the heap of its primitive, or the original heap when it fails. -/
+private theorem test_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
+    (op : Prim) (boxed : Bool) (args : List FullVal) :
+    (∀ defs proc' tr, (ExtPrim.test op boxed).eval runtime caller proc args = .values defs proc' tr →
+      proc.heap.size ≤ proc'.heap.size) ∧
+    (∀ exc proc' tr, (ExtPrim.test op boxed).eval runtime caller proc args = .failed exc proc' tr →
+      proc.heap.size ≤ proc'.heap.size) := by
+  have values := (primEval_heap_mono runtime caller proc op args).1
+  simp only [ExtPrim.eval]
+  split <;> refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;> cases h
+  · exact values _ _ _ (by assumption)
+  · exact Nat.le_refl _
+
 private theorem extPrimEval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
     (op : ExtPrim) (args : List FullVal) :
     (∀ defs proc' tr, op.eval runtime caller proc args = .values defs proc' tr →
@@ -321,6 +334,7 @@ private theorem extPrimEval_heap_mono (runtime : Runtime World) (caller : Nat) (
   split
   all_goals first
     | exact primEval_heap_mono runtime caller proc _ _
+    | exact test_heap_mono runtime caller proc _ _ args
     | (refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
         (repeat' split at h) <;> (first | (cases h; exact Nat.le_refl _) | cases h))
 

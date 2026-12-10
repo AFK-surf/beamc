@@ -15,6 +15,14 @@ open private primitiveHasNoTerminal eval_terminal prepend_terminal
 open private execPrimitive execCaughtCall installCallHandler
   from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
+/-- A test row records the events of its primitive, or none when it fails. -/
+private theorem test_eval_terminal (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (op : Spec.Prim) (boxed : Bool) (args : List FullVal) :
+    primitiveHasNoTerminal ((Primitive.test op boxed).eval runtime caller process args) := by
+  have h := eval_terminal runtime caller process op args
+  simp only [Primitive.eval]
+  split <;> simp_all [primitiveHasNoTerminal] <;> rfl
+
 private theorem primitive_eval_terminal (runtime : Runtime World) (caller : Nat)
     (process : Process World) (op : Primitive) (args : List FullVal) :
     primitiveHasNoTerminal (op.eval runtime caller process args) := by
@@ -26,6 +34,7 @@ private theorem primitive_eval_terminal (runtime : Runtime World) (caller : Nat)
     | rfl
     | trivial
     | (split <;> (first | rfl | trivial))
+    | exact test_eval_terminal runtime caller process _ _ args
 
 private theorem primitive_terminal (runtime : Runtime World) (s : State World) (op : Primitive)
     (args : List FullSsa.Operand) (writes : List Nat)
