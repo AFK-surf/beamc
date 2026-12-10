@@ -175,6 +175,12 @@ theorem LinkedReference.programPass_apply (linked : LinkedReference edit source 
     (linked.programPass replay).apply source = target :=
   applyLinked_at _ _
 
+/-- The replay behind `LinkedGvn.programPass`, exposed so that the stage can hand over its
+simulation (`Gvn/ReplayHop.lean`). -/
+theorem LinkedGvn.replay (linked : LinkedGvn run source target) (domain : GvnInputDomain run)
+    (runtime : Runtime World) : ReferenceReplay linked.reference runtime :=
+  LinkedGvn.source_replay (linked.scan_sound domain runtime)
+
 /-- Applying this certificate at the linked GVN source gives its actual result. -/
 noncomputable def LinkedGvn.programPass (linked : LinkedGvn run source target) (domain : GvnInputDomain run) :
     ProgramPass :=

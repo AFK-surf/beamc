@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.ProgramPassUnder
 import BeamcProofs.Opt.Extracted.ForwardRewrite
+import BeamcProofs.Refine.Stage
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -121,6 +122,118 @@ theorem ProductionOptStage.ofRefines {contract : ProgramPassContract}
         (refines runtime valid linked call process validCall ht hs).1
       infinite := progress.infinite runtime valid
       preemption := progress.preemption runtime valid }
+
+/-! ## Resumable stages
+
+`ProductionOptStage.sound` is stated from the entry states (`ProgramPipelineSound`) and so forgets
+how the two programs' states relate after a process blocks and is woken up. A resumable stage also
+hands over, from every valid exported call, the stage's own state relation as a `SafeHop`
+(`Refine/Resumable.lean`): a ranked simulation of the resumed semantics (`resumeStep`) under which
+a stuck target is matched by a stuck source. `ProductionOptStageR` is the migration form; once every
+production constructor provides it, it replaces `ProductionOptStage`.
+
+Note: `CoreToFullSsa` lowers no receive wait today (`Licm.reference_step_unblocked`), so on
+lowered programs the `suspended` case of these simulations is not yet exercised. No instance may
+assume that: each one is proved for a target that does block. -/
+
+/-- The resumable obligation of a stage: from every valid exported call, a `SafeHop` between the
+entry states, for every runtime satisfying the stage's contract. -/
+def StageHop (contract : ProgramPassContract) (source target : FullSsa.Program) : Prop :=
+  ∀ {World : Type} (runtime : Runtime World), contract runtime → source.RuntimeLinked runtime →
+    ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+      call.ValidFor source → call.entry target = some t → call.entry source = some s →
+      Top.SafeHop (FullSsa.step runtime target) (FullSsa.step runtime source)
+        (State.initial t process call.args) (State.initial s process call.args)
+
+/-- A production stage that also hands over its simulation, resumably. -/
+structure ProductionOptStageR (contract : ProgramPassContract)
+    (source target : FullSsa.Program) : Prop extends ProductionOptStage contract source target where
+  hop : StageHop contract source target
+
+/-- The identity simulation of a step function. -/
+def StutteringSimulation.identity {S : Type} (step : StepFn S) : StutteringSimulation step step where
+  related := fun t s => t = s
+  rank := fun _ _ => 0
+  continuing := by
+    intro t s related output t' executed
+    subst related
+    exact ⟨1, output ++ [], t', .cons executed (.nil _), rfl, by simp, by omega⟩
+  finished := by
+    intro t s related output final executed
+    subst related
+    exact ⟨0, [], output, t, .nil _, executed, by simp⟩
+  suspended := by
+    intro t s related output t' executed
+    subst related
+    exact ⟨0, [], output, t, t', .nil _, executed, rfl, by simp⟩
+
+theorem safeHop_refl {S : Type} (step : StepFn S) (start : S) : Top.SafeHop step step start start :=
+  fun _ => ⟨Top.ResumableHop.ofStuttering (StutteringSimulation.identity step) rfl
+    (fun {t s} related stuck => ⟨0, [], s, .nil _, by
+      change t = s at related
+      subst related
+      exact stuck⟩)⟩
+
+theorem StageHop.refl (contract : ProgramPassContract) (program : FullSsa.Program) :
+    StageHop contract program program := by
+  intro World runtime _ _ call process t s _ ht hs
+  rw [ht] at hs
+  cases hs
+  exact safeHop_refl _ _
+
+theorem StageHop.weakenContract {c c' : ProgramPassContract} {source target : FullSsa.Program}
+    (weaken : ∀ {World : Type} (runtime : Runtime World), c' runtime → c runtime)
+    (hop : StageHop c source target) : StageHop c' source target :=
+  fun runtime valid => hop runtime (weaken runtime valid)
+
+/-- Hops compose along a stage chain: the middle entry exists, is valid and is linked by the
+first stage's boundary (`ProgramPipelineSound`), and `SafeHop.trans` transfers source safety. -/
+theorem StageHop.trans {contract : ProgramPassContract} {a b c : FullSsa.Program}
+    (ab : ProductionOptStage contract a b) (bc : ProductionOptStage contract b c)
+    (hopAB : StageHop contract a b) (hopBC : StageHop contract b c) : StageHop contract a c := by
+  intro World runtime valid linked call process u s validCall hu hs
+  have first := ab.sound runtime valid
+  have second := bc.sound runtime valid
+  have present : (call.entry b).isSome := by rw [← second.exports call, hu]; rfl
+  obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp present
+  have midValid : call.ValidFor b := by
+    simpa only [ExportedCall.ValidFor, first.signatures] using validCall
+  have midLinked := FullSsa.Program.runtimeLinked_of_atoms first.atoms linked
+  exact Top.SafeHop.trans (hopAB runtime valid linked call process validCall hm hs)
+    (hopBC runtime valid midLinked call process midValid hu hm)
+
+theorem ProductionOptStageR.ofIdentity (contract : ProgramPassContract)
+    {source target : FullSsa.Program} (same : source = target) :
+    ProductionOptStageR contract source target := by
+  subst same
+  exact ⟨.ofIdentity contract rfl, StageHop.refl contract source⟩
+
+theorem ProductionOptStageR.weakenContract {c c' : ProgramPassContract}
+    {source target : FullSsa.Program}
+    (weaken : ∀ {World : Type} (runtime : Runtime World), c' runtime → c runtime)
+    (stage : ProductionOptStageR c source target) : ProductionOptStageR c' source target :=
+  ⟨stage.toProductionOptStage.weakenContract weaken, StageHop.weakenContract weaken stage.hop⟩
+
+theorem ProductionOptStageR.trans {contract : ProgramPassContract} {a b c : FullSsa.Program}
+    (ab : ProductionOptStageR contract a b) (bc : ProductionOptStageR contract b c) :
+    ProductionOptStageR contract a c :=
+  ⟨⟨fun runtime valid => (ab.sound runtime valid).trans (bc.sound runtime valid)⟩,
+    StageHop.trans ab.toProductionOptStage bc.toProductionOptStage ab.hop bc.hop⟩
+
+open BeamcCore.Opt in
+/-- A resumable stage between two lowered programs is the stage obligation of `Top`
+(`StageResumable`, `Refine/Stage.lean`) for every runtime meeting its contract. -/
+theorem ProductionOptStageR.stageResumable {contract : ProgramPassContract} {World : Type}
+    {runtime : Runtime World} (valid : contract runtime) {external : Exports}
+    {a b : ssa.SsaProgram} {source target : FullSsa.Program}
+    (before : CoreToFullSsa.program a external = some source)
+    (after : CoreToFullSsa.program b external = some target)
+    (stage : ProductionOptStageR contract source target) :
+    Top.StageResumable runtime external a b := by
+  have sound := stage.sound runtime valid
+  refine ⟨source, target, before, after, sound.atoms, sound.signatures, sound.exports, ?_⟩
+  intro call process s t linked validCall hs ht
+  exact stage.hop runtime valid linked call process validCall ht hs
 
 /-- A finite, sequentially composed chain of verified production optimization
 stages under a shared runtime contract. -/

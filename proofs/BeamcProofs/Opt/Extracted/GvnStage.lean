@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPass
 import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
+import BeamcProofs.Opt.FullPassSound.Gvn.ReplayHop
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -42,10 +43,10 @@ theorem GvnExecution.verified_stage {contract : ProgramPassContract}
     (sourceLink : CoreToFullSsa.program p external = some source)
     (targetLink : CoreToFullSsa.program q (run.pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries p external) :
-    ProductionOptStage contract source target := by
+    ProductionOptStageR contract source target := by
   obtain ⟨linked⟩ := run.linked_after sourceLink targetLink entries
-  rw [← linked.programPass_apply domain]
-  exact ProductionOptStage.ofProgramPass contract (linked.programPass domain) source
+  exact .ofReplay fun runtime _ =>
+    .of linked.reference (linked.replay domain runtime)
 
 /-- A successful production GVN invocation on verified input produces a
 lowerable whole program and a stage with its actual relocated exports. -/
@@ -57,7 +58,7 @@ theorem verified_lowering_stage {contract : ProgramPassContract} {World : Type}
     (entries : ReferenceExternalEntries p external) :
     ∃ (run : GvnExecution p q fi n) (target : Program),
       CoreToFullSsa.program q (run.pcLayout.exports external) = some target ∧
-      ProductionOptStage contract source target := by
+      ProductionOptStageR contract source target := by
   obtain ⟨run⟩ := production_gvn_execution executed
   have domain := verified.domain run
   obtain ⟨target, targetLink⟩ := run.reference_lowering (runtime := runtime) sourceLink
@@ -74,14 +75,14 @@ open Spec FullMachine FullSsa Extracted
 /-- With no external code pointers, the driver's external resolver stays
 fixed across the actual GVN edit. Internal exports are relocated by the
 reference lowering. -/
-theorem ProductionOptStage.ofGvnVerified {contract : ProgramPassContract}
+theorem ProductionOptStageR.ofGvnVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
     (executed : opt.gvn.gvn p fi = ok (n, q)) (verified : Gvn.VerifiedInput p fi)
     {external : Exports} {source target : Program}
     (sourceLink : CoreToFullSsa.program p external = some source)
     (targetLink : CoreToFullSsa.program q external = some target)
     (noExternal : ∀ modAtom funAtom arity pc, external modAtom funAtom arity = .function pc → False) :
-    ProductionOptStage contract source target := by
+    ProductionOptStageR contract source target := by
   obtain ⟨run⟩ := Gvn.production_gvn_execution executed
   have same : run.pcLayout.exports external = external := by
     funext m f a
@@ -92,5 +93,15 @@ theorem ProductionOptStage.ofGvnVerified {contract : ProgramPassContract}
   refine run.verified_stage (verified.domain run) sourceLink (same.symm ▸ targetLink) ?_
   intro m f a pc entry
   exact (noExternal m f a pc entry).elim
+
+theorem ProductionOptStage.ofGvnVerified {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
+    (executed : opt.gvn.gvn p fi = ok (n, q)) (verified : Gvn.VerifiedInput p fi)
+    {external : Exports} {source target : Program}
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program q external = some target)
+    (noExternal : ∀ modAtom funAtom arity pc, external modAtom funAtom arity = .function pc → False) :
+    ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofGvnVerified executed verified sourceLink targetLink noExternal).toProductionOptStage
 
 end BeamcProofs.Opt.FullPassSound
