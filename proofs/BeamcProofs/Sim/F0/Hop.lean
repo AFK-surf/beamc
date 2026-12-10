@@ -65,21 +65,34 @@ theorem boundary_flight (ok : HopOk W arch abi prog cert p code thunkOf unpack e
     have at_ : At arch abi prog cert bootSp runtime code s t fc := ⟨rel, stk, safe, hfc⟩
     have ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank :=
       fun t' hr' lt => ihn _ (by omega) t' rfl hr'
+    have wf := (ok.certWf s.func fc hfc).2
     rcases rows _ _ at_.op with
-      ⟨n', blk, names, link, resume, row, lowered, sok, rk⟩ |
-      ⟨d, ins, sigs, blk, names, link, resume, kind, typed, row, lowered, sok, rk⟩ |
-      ⟨cost, ops, moves, k, row, rok, coldOk, rk⟩ |
-      ⟨params, args, tpc, row, jok, nodup, len, typedEdge, rk⟩ |
-      ⟨v, row, rok⟩ |
-      ⟨cls, reason, row, rok⟩ |
-      ⟨m, f, args, row, rok, f0, builtin⟩
-    · exact flight_line at_ ih row lowered sok rk
-    · exact flight_const at_ ih kind typed row lowered sok rk
-    · exact flight_reds ok hHalt at_ ih row rok coldOk rk
-    · exact flight_jump ok at_ ih row jok nodup len typedEdge rk
-    · exact flight_return ok at_ row rok
-    · exact flight_raise ok erased hHalt hTrace at_ row rok
-    · exact flight_tail ok erased hHalt at_ row rok f0 builtin
+      ⟨n', iat, sok, rk⟩ |
+      ⟨d, ins, sigs, kind, typed, iat, sok, rk⟩ |
+      ⟨cost, ops, moves, k, iat, rok, coldOk, rk⟩ |
+      ⟨target, args, b, tat, hb, jok, nodup, typedEdge, rk⟩ |
+      ⟨vs, v, tat, hv, rok⟩ |
+      ⟨tag, reason, tat, rok⟩ |
+      ⟨m, f, args, tat, rok, f0, builtin⟩
+    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
+      exact flight_line at_ ih row lowered sok rk
+    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
+      exact flight_const at_ ih kind typed row lowered sok rk
+    · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
+      rw [lowered_reds lowered] at row
+      exact flight_reds ok hHalt at_ ih row rok coldOk rk
+    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+      obtain ⟨len, rfl⟩ := lowered_jump hb lowered
+      exact flight_jump ok at_ ih row jok nodup len typedEdge rk
+    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+      rw [lowered_return lowered, hv] at row
+      exact flight_return ok at_ row rok
+    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+      obtain ⟨cls, hc, rfl⟩ := lowered_raise lowered
+      exact flight_raise ok erased hHalt hTrace at_ row (rok cls hc)
+    · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
+      rw [lowered_tail lowered] at row
+      exact flight_tail ok erased hHalt at_ row rok f0 builtin
 
 /-- The boot facts of the entry template (`entry_body`'s premises on the arguments, the
 mailbox and the world; `MachRel`'s header, "Left to the top theorem's premises"). -/
