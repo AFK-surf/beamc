@@ -657,9 +657,8 @@ fn x86_rule(
     if step.kind == STEP_RT {
         return x86_rule_rt(f, step, em, sites, relocs, rsp_shift);
     }
-    if step.kind == STEP_GROW {
-        return x86_rule_grow(f, step, em, sites, relocs, rsp_shift);
-    }
+    // x86-64 never records `STEP_GROW`: every `GrowStack` is a cold setup site
+    // (`Sites::sync`), checked by `x86_rule_sites`. A grow step is rejected (no rule).
     if step.kind == STEP_TABLE {
         return x86_rule_table(f, step, em, sites, relocs, rsp_shift);
     }
@@ -726,29 +725,8 @@ fn x86_rule_rt(
 ) -> Result<usize, CompileError> {
     match &f.ops[step.first as usize] {
         MachOp::CallRt { sym, safepoint } => {
-            let lowered = [super::native::runtime_call(*sym, *safepoint)];
+            let lowered = [super::thunk_calls::runtime_call(*sym, *safepoint)];
             Ok(x86::emit_op(&mut em.e, &mut em.st, &lowered, 0, 0))
-        }
-        _ => Ok(0),
-    }
-}
-
-fn x86_rule_grow(
-    f: &PhysMachFunction,
-    step: &Step,
-    em: &mut X86Em,
-    sites: &mut super::native::cold_copies::Sites,
-    relocs: &mut Vec<super::Relocation>,
-    rsp_shift: bool,
-) -> Result<usize, CompileError> {
-    match &f.ops[step.first as usize] {
-        MachOp::GrowStack { frame } => {
-            let expanded = super::native::x86_grow_stack(*frame);
-            let mut j = 0;
-            while j < expanded.len() {
-                j += x86::emit_op(&mut em.e, &mut em.st, &expanded, j, 0);
-            }
-            Ok(1)
         }
         _ => Ok(0),
     }

@@ -1989,6 +1989,7 @@ use core::mem::{offset_of, size_of};
 
 mod literals;
 mod native;
+mod thunk_calls;
 pub mod verify;
 mod pcln;
 mod prim_table;

@@ -357,7 +357,7 @@ fn rule_pair(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut Stat
 fn rule_rt(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut State, wide: bool) -> Result<usize, CompileError> {
     match &f.ops[step.first as usize] {
         MachOp::CallRt { sym, safepoint } => {
-            let lowered = [super::super::native::runtime_call(*sym, *safepoint)];
+            let lowered = [super::super::thunk_calls::runtime_call(*sym, *safepoint)];
             Ok(a64::emit_op(&mut em.e, &mut em.st, &lowered, 0, 0))
         }
         _ => Ok(0),

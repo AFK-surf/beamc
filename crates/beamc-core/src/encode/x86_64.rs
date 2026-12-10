@@ -1079,14 +1079,14 @@ fn encode_function(
                         kind = super::verify::STEP_TABLE;
                     }
                     MachOp::CallRt { sym, safepoint } => {
-                        let lowered = [super::native::runtime_call(sym, safepoint)];
+                        let lowered = [super::thunk_calls::runtime_call(sym, safepoint)];
                         emit_op(&mut p.e, &mut st, &lowered, 0, 0);
                         consumed = 1;
                         kind = super::verify::STEP_RT;
                     }
                     MachOp::GrowStack { frame } => {
                         kind = super::verify::STEP_GROW;
-                        let expanded = super::native::x86_grow_stack(frame);
+                        let expanded = super::thunk_calls::x86_grow_stack(frame);
                         let mut j = 0;
                         while j < expanded.len() {
                             j += emit_op(&mut p.e, &mut st, &expanded, j, 0);

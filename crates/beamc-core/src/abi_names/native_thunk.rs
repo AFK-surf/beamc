@@ -48,8 +48,6 @@ macro_rules! native_thunk_ids {
         impl NativeThunk {
             const ALL: &'static [Self] =
                 &[Self::$grow, $(Self::$rt,)* $(Self::$native,)*];
-            const SYMBOLS: &'static [&'static str] =
-                &[stringify!($grow_name), $(stringify!($name),)* $(stringify!($native_name),)*];
             const FIRST_FUNC_ID: u32 = u32::MAX - (Self::ALL.len() as u32 - 1);
 
             pub(crate) fn from_index(idx: u8) -> Option<Self> {
@@ -74,8 +72,28 @@ macro_rules! native_thunk_ids {
             }
 
             pub(crate) fn func_symbol(func: u32) -> Option<&'static str> {
-                let index = func.checked_sub(Self::FIRST_FUNC_ID)?;
-                Self::SYMBOLS.get(index as usize).copied()
+                if func < Self::FIRST_FUNC_ID {
+                    return None;
+                }
+                // Written out per thunk (no slice of names) for the Aeneas extraction.
+                let index = func - Self::FIRST_FUNC_ID;
+                let mut i: u32 = 0;
+                if index == i {
+                    return Some(stringify!($grow_name));
+                }
+                $(
+                    i += 1;
+                    if index == i {
+                        return Some(stringify!($name));
+                    }
+                )*
+                $(
+                    i += 1;
+                    if index == i {
+                        return Some(stringify!($native_name));
+                    }
+                )*
+                None
             }
         }
     };
@@ -109,6 +127,41 @@ pub const FUN_HDR_SUBTAG: i32 = crate::abi::HDR_FUN as i32;
 pub const LEAF_MAX_FRAME_NO_GROW: u32 = 512;
 
 /// `NativeThunk::func_symbol` as an owned name (no `'static` borrow in extracted callers).
+// A `match`, not `.map(String::from)`: Aeneas does not take a function item as a value.
+#[allow(clippy::manual_map)]
 pub(crate) fn thunk_symbol(func: u32) -> Option<alloc::string::String> {
-    NativeThunk::func_symbol(func).map(alloc::string::String::from)
+    match NativeThunk::func_symbol(func) {
+        Some(name) => Some(alloc::string::String::from(name)),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NativeThunk;
+
+    /// The thunk names in declaration order, from the same list `native_thunk_ids` expands.
+    macro_rules! thunk_names {
+        ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*
+            @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
+            [stringify!($grow_name), $(stringify!($name),)* $(stringify!($native_name),)*]
+        };
+    }
+
+    /// `func_symbol` (one `if` per thunk) names each reserved id as the declaration order says,
+    /// and nothing outside the reserved range.
+    #[test]
+    fn func_symbol_follows_the_declaration_order() {
+        let names = crate::native_thunks!(thunk_names);
+        assert_eq!(names.len(), NativeThunk::ALL.len());
+        let mut i = 0;
+        while i < names.len() {
+            let thunk = NativeThunk::ALL[i];
+            assert_eq!(thunk.func_id(), NativeThunk::FIRST_FUNC_ID + i as u32);
+            assert_eq!(NativeThunk::func_symbol(thunk.func_id()), Some(names[i]));
+            i += 1;
+        }
+        assert_eq!(NativeThunk::func_symbol(NativeThunk::FIRST_FUNC_ID - 1), None);
+        assert_eq!(NativeThunk::func_symbol(0), None);
+    }
 }
