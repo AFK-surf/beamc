@@ -908,8 +908,8 @@ const LINK_ENV: &[&str] = &[
 const DRIVER_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Run `cmd` with stdin closed and stdout and stderr captured, for at most
-/// `DRIVER_QUERY_TIMEOUT` (then killed). `None`: it could not run, failed or timed out.
-fn query(mut cmd: Command) -> Option<(Vec<u8>, Vec<u8>)> {
+/// `DRIVER_QUERY_TIMEOUT` (then killed). `Err`: why it could not run, failed or timed out.
+fn query(mut cmd: Command) -> Result<(Vec<u8>, Vec<u8>), String> {
     use std::io::Read;
     use std::process::Stdio;
     let mut child = cmd
@@ -917,9 +917,9 @@ fn query(mut cmd: Command) -> Option<(Vec<u8>, Vec<u8>)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .ok()?;
-    let mut out = child.stdout.take()?;
-    let mut err = child.stderr.take()?;
+        .map_err(|e| format!("cannot run it: {e}"))?;
+    let mut out = child.stdout.take().ok_or("no stdout pipe")?;
+    let mut err = child.stderr.take().ok_or("no stderr pipe")?;
     let reader = std::thread::spawn(move || {
         let mut o = Vec::new();
         let mut e = Vec::new();
@@ -937,15 +937,27 @@ fn query(mut cmd: Command) -> Option<(Vec<u8>, Vec<u8>)> {
             Ok(None) if start.elapsed() < DRIVER_QUERY_TIMEOUT => {
                 std::thread::sleep(std::time::Duration::from_millis(5))
             }
-            _ => {
+            Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err(format!("no answer within {DRIVER_QUERY_TIMEOUT:?}"));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("cannot wait for it: {e}"));
             }
         }
     };
-    let (o, e) = reader.join().ok()??;
-    status.success().then_some((o, e))
+    let (o, e) = reader
+        .join()
+        .ok()
+        .flatten()
+        .ok_or("cannot read its output")?;
+    if !status.success() {
+        return Err(format!("it exited with {status}"));
+    }
+    Ok((o, e))
 }
 
 /// The program on the last command line a driver prints for `-###` (GCC and Clang: one line
@@ -968,14 +980,16 @@ fn last_command_program(listing: &str) -> Option<PathBuf> {
 /// `object` is not written yet: `/dev/null` stands for it. `Err`: the driver cannot say, and
 /// the link is not cached.
 fn driver_linkers(cmd: &Command, object: &OsStr) -> Result<Vec<PathBuf>, String> {
-    let fail = || format!("{}: cannot tell which linker it runs", Path::new(cmd.get_program()).display());
+    let program = Path::new(cmd.get_program()).display().to_string();
+    let fail = || format!("{program}: cannot tell which linker it runs");
+    let failed = |why: String| format!("{program}: cannot tell which linker it runs ({why})");
     let args: Vec<&OsStr> = cmd
         .get_args()
         .map(|a| if a == object { OsStr::new("/dev/null") } else { a })
         .collect();
     let mut q = Command::new(cmd.get_program());
     q.arg("-###").args(&args);
-    let (_, err) = query(q).ok_or_else(fail)?;
+    let (_, err) = query(q).map_err(failed)?;
     let listing = String::from_utf8(err).map_err(|_| fail())?;
     let program = last_command_program(&listing).ok_or_else(fail)?;
     let resolve = |p: &Path| -> Option<PathBuf> {
@@ -992,7 +1006,7 @@ fn driver_linkers(cmd: &Command, object: &OsStr) -> Result<Vec<PathBuf>, String>
     let name = if args.iter().any(|a| *a == "-fuse-ld=lld") { "ld.lld" } else { "ld" };
     let mut q = Command::new(cmd.get_program());
     q.args(&args).arg(format!("-print-prog-name={name}"));
-    let (out, _) = query(q).ok_or_else(fail)?;
+    let (out, _) = query(q).map_err(failed)?;
     let printed = String::from_utf8(out).map_err(|_| fail())?;
     let printed = printed.trim();
     if printed.is_empty() || printed.contains('\n') {
@@ -1353,6 +1367,21 @@ mod tests {
         assert_eq!(key(&a), key(&a));
     }
 
+    /// Wait until a script just written can be executed. Another test thread's fork may
+    /// still hold the descriptor it was written through until that child execs, and an exec
+    /// meanwhile fails with `ETXTBSY`; once one exec gets through, no one holds it any more.
+    fn settle_script(path: &Path) {
+        for _ in 0..500 {
+            match Command::new(path).arg("-###").output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                _ => return,
+            }
+        }
+        panic!("{} stays busy", path.display());
+    }
+
     /// Make `path` a fake C driver whose link (`-###`) runs `linker`.
     fn sh_driver(path: &Path, linker: &str) {
         use std::os::unix::fs::PermissionsExt;
@@ -1362,6 +1391,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        settle_script(path);
     }
 
     /// A fake C driver: for `-###` it lists a link run by `ld_a` when its arguments include
@@ -1379,6 +1409,7 @@ mod tests {
         );
         std::fs::write(&cc, script).unwrap();
         std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        settle_script(&cc);
         cc
     }
 
