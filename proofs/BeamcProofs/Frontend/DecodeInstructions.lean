@@ -361,6 +361,8 @@ private def lowerFrameAndTypes (ctx : Context) (op : Nat) (args : List BeamArg) 
     let scopeName ← atomName ctx.module scope
     typeTest ctx (.recordAccessible (if scopeName = "external" then none else some ctx.modAtom))
       fail [← registerOperand src]
+  | _, _ => none
+
 -- F-B: float group (OTP 29.1.2 genop 96–102; 94/95 are obsolete and rejected).
 
 /-- Float registers `{fr,N}` with `N < MAX_REG` (`beam_file.c`, tag `z`/2)
