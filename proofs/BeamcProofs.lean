@@ -223,7 +223,7 @@ import BeamcProofs.Sim.MachToIsa.FunctionFixup
 import BeamcProofs.Sim.MachToIsa.FloatBox
 import BeamcProofs.Sim.MachToIsa.PrimIdEmit
 import BeamcProofs.Opt.PassSound
-import BeamcProofs.Opt.Extracted.CoreToFullSsaExtRows
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtReceive
 import BeamcProofs.Opt.Extracted.LiftAssembly
 import BeamcProofs.Opt.Extracted.LiftBlock
 import BeamcProofs.Opt.Extracted.LiftBridge
