@@ -123,7 +123,7 @@ theorem direct_return_value_at {before returning after : State World} {trace : T
     (read : (operand code.entry.params.val dst).read after.frame.regs = some value) :
     gamma (directReturnFact facts.rets.deref callee.val index) (factValue value) := by
   let slots := dsts.val.map (slot code.entry.params.val)
-  have stacked : returning.stack = ⟨before.advance.frame, 0, some slots⟩ :: before.stack := stack
+  have stacked : returning.stack = ⟨before.advance.frame, 0, some slots, none⟩ :: before.stack := stack
   have committed : before.frame.regs.writeMany slots values = some after.frame.regs := by
     cases written : before.advance.frame.regs.writeMany slots values with
     | none => simp [returnValues, stacked, written] at returned

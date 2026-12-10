@@ -971,6 +971,7 @@ inductive UnboxContRel (env : UnboxEnv edit hpwf hsrc htgt) : Continuation → C
       cS.workerDsts = cT.workerDsts →
       cS.workerDsts.getD [cS.dst] = ds.map (CoreToFullSsa.slot env.entry) →
       (∀ d ∈ ds, d.val < edit.original.val_types.val.length ∧ ¬ Known edit.certain d) →
+      cS.callHandler = none → cT.callHandler = none →
       UnboxContRel env cS cT
 
 /-- Whole-state simulation relation for `opt.unbox.unbox_floats`. -/

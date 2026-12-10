@@ -175,7 +175,8 @@ theorem ReusedPreheader.advance {insertion : LinkedInsertion linked} (reused : R
         (match (source.blocks round.source.mod_atom.val)[old.frame.point.pc]? with
          | none => []
          | some (.prim body) => primitiveSuccessors old.frame.point.pc [] body
-         | some (.control control) => controlSuccessors old.frame.point.pc [] control)
+         | some (.control control) => controlSuccessors old.frame.point.pc [] control
+         | some (.ext body) => extSuccessors old.frame.point.pc [] body)
       rw [atTerm, original, address]
       have names : (params.zip operands).map Prod.fst = params := by
         exact List.map_fst_zip (Nat.le_of_eq widthSlots)

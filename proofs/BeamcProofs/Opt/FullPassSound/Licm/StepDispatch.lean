@@ -25,6 +25,7 @@ theorem RoundPhase.step {insertion : LinkedInsertion linked}
     obtain ⟨body, read, _⟩ := active.location
     have supported := reference_code_shape linked.lowerSource read
     cases body with
+    | ext _ => exact False.elim supported
     | prim body =>
       exact active.primitive_step rows conditions callers same facts retained ordinary oldReached newReached read
     | control term =>

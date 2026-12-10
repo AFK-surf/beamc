@@ -42,7 +42,7 @@ theorem CallSite.enter {p : Program} {s : State World} {operands : List Operand}
     rw [code]
   cases site with
   | @localCall dst dsts code =>
-    let saved : Continuation := ⟨s.advance.frame, 0, some dsts⟩
+    let saved : Continuation := ⟨s.advance.frame, 0, some dsts, none⟩
     let entered : State World :=
       ⟨⟨⟨s.currentModule, dst⟩, fun slot => values[slot]?, [], none⟩,
         saved :: s.stack, (s.charge runtime 1).2.process⟩
@@ -53,7 +53,7 @@ theorem CallSite.enter {p : Program} {s : State World} {operands : List Operand}
   | @worker dst params dsts args code workerRead allowed =>
     have same := Option.some.inj (workerRead.symm.trans read)
     subst args
-    let saved : Continuation := ⟨s.advance.frame, 0, some dsts⟩
+    let saved : Continuation := ⟨s.advance.frame, 0, some dsts, none⟩
     let entered : State World :=
       ⟨⟨⟨s.currentModule, dst⟩, fun slot => values[slot]?, [], none⟩,
         saved :: s.stack, (s.charge runtime 1).2.process⟩
@@ -65,7 +65,7 @@ theorem CallSite.enter {p : Program} {s : State World} {operands : List Operand}
   | @imported m n entry dsts args code externalRead linked =>
     have same := Option.some.inj (externalRead.symm.trans read)
     subst args
-    let saved : Continuation := ⟨s.advance.frame, 0, some dsts⟩
+    let saved : Continuation := ⟨s.advance.frame, 0, some dsts, none⟩
     let entered : State World :=
       ⟨⟨⟨m, entry⟩, fun slot => values[slot]?, [], none⟩,
         saved :: s.stack, (s.charge runtime 1).2.process⟩

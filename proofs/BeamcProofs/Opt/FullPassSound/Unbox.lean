@@ -43,6 +43,7 @@ theorem unboxLiterals_step (runtime : Runtime World) (program : Program) (state 
   | some block =>
     cases block with
     | prim body => exact unboxLiteralPrim_exec runtime state body
+    | ext body => exact execExt_congr runtime state body rfl rfl
     | control term => cases term <;> rfl
 
 theorem unboxLiterals_localPoint (program : Program) :

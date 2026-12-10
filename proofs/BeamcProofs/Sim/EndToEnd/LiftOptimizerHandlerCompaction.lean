@@ -223,6 +223,7 @@ private theorem linked_protected_call {core : ssa.SsaProgram} {external : Export
   | none => simp [lower] at projected
   | some body =>
     cases body with
+    | ext _ => exact absurd lower CoreToFullSsa.instr_not_ext
     | prim _ => simp [lower] at projected
     | control call =>
       simp only [lower, handler] at projected

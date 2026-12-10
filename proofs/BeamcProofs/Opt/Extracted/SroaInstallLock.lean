@@ -206,6 +206,7 @@ theorem AppliedOne.body_lock (consistent : CaptureConsistent p)
       simp only [State.currentModule]
       rw [shifted]
       exact ⟨rg.1, rg.2.1.trans hereFlat.symm, rg.2.2⟩
+    | ext body => exact absurd shape (by simp [ReferenceBlock])
     | control term =>
       have controlShape := instruction_control lowered
       have form : rewriteBlock (out.layout out.module) id

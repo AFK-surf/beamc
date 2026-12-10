@@ -162,7 +162,7 @@ theorem CallEdit.edited_call (entries : ReferenceExternalEntries { p0 with funct
       obtain ⟨b, stack, flag⟩ := related.stack
       let chargedT := (t.charge runtime 1).2
       let t' : State World := ⟨⟨⟨chargedT.currentModule, edit.layout p0 edit.module W⟩, fun reg => values[reg]?, [],
-        none⟩, ⟨chargedT.advance.frame, 0, some (edit.resultRegs entry)⟩ :: chargedT.stack, chargedT.process⟩
+        none⟩, ⟨chargedT.advance.frame, 0, some (edit.resultRegs entry), none⟩ :: chargedT.stack, chargedT.process⟩
       have stepT' : step runtime target t = .next ((t.charge runtime 1).1 ++ []) t' := by
         rw [stepT]
         simp only [FullSsa.execTerm]
@@ -171,7 +171,7 @@ theorem CallEdit.edited_call (entries : ReferenceExternalEntries { p0 with funct
         rfl
       let chargedS := (s.charge runtime 1).2
       let s1 : State World := ⟨⟨⟨chargedS.currentModule, wB⟩, fun reg => values[reg]?, [], none⟩,
-        ⟨chargedS.advance.frame, 0, some [CoreToFullSsa.slot entry tuple]⟩ :: chargedS.stack, chargedS.process⟩
+        ⟨chargedS.advance.frame, 0, some [CoreToFullSsa.slot entry tuple], none⟩ :: chargedS.stack, chargedS.process⟩
       have readCall : (source.blocks s.currentModule)[s.frame.point.pc]? = some (.control (.callDirect wB
           (edit.args.val.map (CoreToFullSsa.operand entry)) (.keepMany [CoreToFullSsa.slot entry tuple]))) := by
         change (source.blocks s.frame.point.modAtom)[s.frame.point.pc]? = _
@@ -185,7 +185,7 @@ theorem CallEdit.edited_call (entries : ReferenceExternalEntries { p0 with funct
         rfl
       let charged1 := (s1.charge runtime 1).2
       let s2 : State World := ⟨⟨⟨charged1.currentModule, W⟩, fun reg => values[reg]?, [], none⟩,
-        ⟨charged1.advance.frame, 0, some resW⟩ :: charged1.stack, charged1.process⟩
+        ⟨charged1.advance.frame, 0, some resW, none⟩ :: charged1.stack, charged1.process⟩
       have s1Module : s1.currentModule = edit.module := by
         change s.frame.point.modAtom = _
         exact moduleAt
@@ -237,14 +237,14 @@ theorem CallEdit.edited_call (entries : ReferenceExternalEntries { p0 with funct
         · intro c member
           change c ∈ _ :: _ :: s.stack at member
           rcases List.mem_cons.mp member with rfl | member
-          · rfl
+          · exact ⟨rfl, rfl⟩
           rcases List.mem_cons.mp member with rfl | later
-          · exact related.frame.handlers
+          · exact ⟨related.frame.handlers, rfl⟩
           · exact related.saved c later
         · intro c member
           change c ∈ _ :: t.stack at member
           rcases List.mem_cons.mp member with rfl | later
-          · exact related.frame.targetHandlers
+          · exact ⟨related.frame.targetHandlers, rfl⟩
           · exact related.savedTarget c later
       · simp only [List.append_nil]
         rw [eraseRuntimeEvents_append, charge_erased, charge_erased, charge_erased]

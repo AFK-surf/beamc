@@ -74,7 +74,7 @@ theorem InstalledActivation.resume_direct {caller returning after : State World}
     ∃ resumed : InstalledActivation core facts runtime program after,
       resumed.fi = active.fi ∧ resumed.fn = active.fn ∧ resumed.base = active.base := by
   let dsts := destinations.val.map (slot active.code.entry.params.val)
-  let saved : Continuation := ⟨caller.advance.frame, 0, some dsts⟩
+  let saved : Continuation := ⟨caller.advance.frame, 0, some dsts, none⟩
   have stacked : returning.stack = saved :: caller.stack := stack
   have checked : InstalledFrame core facts active.code active.fi active.table after := by
     cases active.checked with
@@ -180,7 +180,7 @@ theorem InstalledActivation.write_builtin_result {caller : State World}
     ∃ resumed : InstalledActivation core facts runtime program
       ({ caller with process }.advance.withRegs (caller.frame.regs.write dst value)),
       resumed.fi = active.fi ∧ resumed.fn = active.fn ∧ resumed.base = active.base := by
-  let saved : Continuation := ⟨caller.advance.frame, dst, none⟩
+  let saved : Continuation := ⟨caller.advance.frame, dst, none, none⟩
   let returning : State World := { caller with process, stack := saved :: caller.stack }
   have written : returnValues returning [value] =
       .next [] ({ caller with process }.advance.withRegs (caller.frame.regs.write dst value)) := rfl

@@ -255,8 +255,8 @@ theorem local_call_steps (runtime : Runtime World) (beamProgram : FullBeam.Progr
       targetNext.frame.point = ⟨target.currentModule, targetPc⟩ ∧
       sourceNext.currentModule = targetNext.currentModule ∧
       sourceNext.frame.regs = (fun i => values[i]?) ∧ targetNext.frame.regs = sourceNext.frame.regs ∧
-      sourceNext.stack = ⟨source.advance.frame, 0, none⟩ :: source.stack ∧
-      targetNext.stack = ⟨target.advance.frame, 0, some [destination]⟩ :: target.stack ∧
+      sourceNext.stack = ⟨source.advance.frame, 0, none, none⟩ :: source.stack ∧
+      targetNext.stack = ⟨target.advance.frame, 0, some [destination], none⟩ :: target.stack ∧
       sourceNext.process = charged.process ∧ targetNext.process = charged.process := by
   simp only [FullBeam.step, sourceCode, FullBeam.exec, sourceRead,
     FullSsa.step, targetCode, FullSsa.exec, FullSsa.execTerm, targetRead]
@@ -276,8 +276,8 @@ theorem return_to_caller_steps (runtime : Runtime World) (beamProgram : FullBeam
       some (.control (.retMany [operand])))
     (sourceRead : source.frame.regs 0 = some value)
     (targetRead : operand.read target.frame.regs = some value)
-    (sourceStack : source.stack = ⟨beamCaller, 0, none⟩ :: beamStack)
-    (targetStack : target.stack = ⟨ssaCaller, 0, some [destination]⟩ :: ssaStack) :
+    (sourceStack : source.stack = ⟨beamCaller, 0, none, none⟩ :: beamStack)
+    (targetStack : target.stack = ⟨ssaCaller, 0, some [destination], none⟩ :: ssaStack) :
     FullBeam.step runtime beamProgram source =
       .next [] ⟨{ beamCaller with regs := beamCaller.regs.write 0 value }, beamStack, source.process⟩ ∧
     FullSsa.step runtime ssaProgram target =

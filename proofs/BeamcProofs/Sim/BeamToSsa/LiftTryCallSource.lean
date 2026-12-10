@@ -59,7 +59,7 @@ def beamCallRegs (value : FullVal) : RegFile := (beamSavedRegs value).write 0 .n
 
 def sourceHandler : Handler := ⟨1025, 11, .tryHandler⟩
 
-def sourceCaller (value : FullVal) : Continuation := ⟨⟨⟨31, 8⟩, beamCallRegs value, [sourceHandler], none⟩, 0, none⟩
+def sourceCaller (value : FullVal) : Continuation := ⟨⟨⟨31, 8⟩, beamCallRegs value, [sourceHandler], none⟩, 0, none, none⟩
 
 def beamCaught (value : FullVal) (extra : Nat) : State Unit :=
   ⟨LiftSsaExt.handlerLanding (sourceCaller value).frame sourceHandler [] badarith, [], process (extra + 3)⟩

@@ -80,6 +80,7 @@ theorem reference_transition_next {core : BeamcCore.Opt.ssa.SsaProgram} {externa
     have supported := reference_code_shape built fetched
     rw [step, fetched] at taken
     cases block with
+    | ext _ => exact False.elim supported
     | prim body => exact local_transition fetched rfl (local_primitive runtime before handlers body) taken
     | control term =>
       change execTerm runtime program before term = .next trace after at taken

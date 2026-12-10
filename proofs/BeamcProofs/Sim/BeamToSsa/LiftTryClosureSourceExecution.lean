@@ -34,7 +34,7 @@ private def enteredState (capture saved : Int) : State Unit :=
   let start := initial 2 capture saved
   let regs := (start.frame.regs.write 1024 (.int saved)).write 0
     (.fn (.local 31 1 0) [.int capture])
-  let caller : Continuation := ⟨⟨⟨31, 8⟩, regs, [sourceHandler], none⟩, 0, none⟩
+  let caller : Continuation := ⟨⟨⟨31, 8⟩, regs, [sourceHandler], none⟩, 0, none, none⟩
   { State.initial ⟨31, 18⟩ { start.process with reds := 9 } [.int capture] with stack := [caller] }
 
 /-- Reuse the actual call prefix for every checkpoint and both outcomes. -/

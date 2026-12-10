@@ -693,11 +693,13 @@ theorem ScopedNumericFacts.commit_checked_instruction
       cases kind with
       | small _ =>
         cases actual with
+        | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
         | prim body => exact ⟨body, rfl⟩
         | control _ => obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered; cases h
       | atom | nil | tuple => cases Option.some.inj lowered; exact ⟨_, rfl⟩
       | literal =>
         cases actual with
+        | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
         | prim body => exact ⟨body, rfl⟩
         | control _ =>
           simp only [CoreToFullSsa.instr] at lowered
@@ -765,6 +767,7 @@ theorem ScopedNumericFacts.commit_checked_instruction
       (fun destination scope read => returns rfl destination scope read)
   | Prim dsts op operands fail =>
     cases actual with
+    | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
     | prim body =>
       exact fun {_ _} => known.commit_generic_primitive verified fits rows types found lowered current adjacent
         inModule edge transfer checked

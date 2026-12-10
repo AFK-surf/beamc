@@ -67,7 +67,12 @@ private theorem unwind_renamed (rename : Rename) (p : Process World) (exc : Exce
   | cons caller rest ih =>
     rw [unwind.eq_def, unwind.eq_def]
     cases onFrame : f.handlers with
-    | nil => simpa only [frame, onFrame, List.map_cons, continuation] using ih caller.frame
+    | nil =>
+      cases edge : caller.callHandler with
+      | none => simpa only [frame, onFrame, List.map_cons, continuation, edge] using ih caller.frame
+      | some handler =>
+        simp only [frame, onFrame, List.map_cons, continuation, edge, outcomeWith, stateWith]
+        rfl
     | cons handler handlers =>
       simp only [frame, onFrame, outcomeWith, stateWith]
       rfl

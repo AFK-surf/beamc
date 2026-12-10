@@ -40,6 +40,46 @@ OPTIMIZER_ITEMS = (
 )
 
 
+# OPT-EXT (rule R8, lead / V5 2026-12-10): production optimizer pass theorems whose closed form covers
+# only reference programs (no `FullSsa.Block.ext` row, no saved protected call). Weight = number of rows.
+# Paths are under proofs/BeamcProofs/; each row cites the line of the restricting statement or definition.
+#   [SA]  StateAgreement premise (ProgramSimulation FrameAgreement / ContinuationAgreement.plain)
+#   [CR]  reachability from `CoreToFullSsa.program` (reference_code_shape: ReferenceBlock is False on ext)
+#   [REL] the pass relation's own definition
+OPT_EXT_ITEMS = [
+    ("Dce", "CR/SA", "Opt/FullPassSound/Dce/WholeExecution.lean:98 (empty_reference_handlers); Opt/FullPassSound/ExtractedCorePassesFullTrace.lean:299"),
+    ("Tco", "REL", "Opt/Extracted/TcoBridge.lean:349 (TcoFrameRel), :391 (TcoContRel)"),
+    ("Fold (OptFoldStatic / Peephole / FoldLiteral)", "CR", "Opt/Extracted/OptFoldStaticStage.lean:139-140; Opt/Extracted/PeepholeStage.lean:189-190; Opt/Extracted/FoldLiteralStage.lean:211-212"),
+    ("Gvn", "CR", "Opt/FullPassSound/Gvn/ActivationHistory.lean:420 (NoReferenceHandlers)"),
+    ("Licm", "CR", "Opt/FullPassSound/Licm/RoundRelation.lean:183 (empty_reference_handlers)"),
+    ("Sink", "REL", "Opt/Extracted/SinkLock.lean:49-51; Opt/Extracted/SinkLockCode.lean:75 (ReferenceBlock)"),
+    ("Sroa", "REL", "Opt/Extracted/SroaLock.lean:102-103; Opt/Extracted/SroaLockTerm.lean:181 / SroaViewTerm.lean:295 (MovedBlock ext = False)"),
+    ("SroaPhis", "CR", "Opt/Extracted/SroaPhisRefinement.lean:114-115"),
+    ("MergeBlocks", "REL/CR", "Opt/Extracted/MergeBlocksMotionStep.lean:42-43; Opt/Extracted/MergeBlocksMotionProgram.lean (CallsFixed ext = False)"),
+    ("Bsm / Hoist", "REL/CR", "Opt/Extracted/BsmRefinement.lean:3893 (HoistContRel); Opt/Extracted/BsmProgramInstantiation.lean:159-160"),
+    ("RemoveUnreachable", "REL", "Opt/Extracted/RemoveUnreachableBridge.lean:106 (RuFrameRel), :130 (RuContRel.plain)"),
+    ("UnboxInts", "REL", "Opt/Extracted/UnboxIntsBridge.lean:1050, :1148"),
+    ("UnboxFloats", "REL", "Opt/Extracted/UnboxFloatsBridge.lean:902, :957"),
+    ("SpecLoop", "CR", "Opt/Extracted/SpecLoopRefinement.lean:139-140"),
+    ("Escape / LocalFixpoint", "CR", "Opt/FullPassSound/ExtractedEscapeFullTrace.lean:37"),
+    ("CanonCmps (closed)", "CR", "Opt/Extracted/CanonCmpsRefinement.lean:54"),
+    # Rows below share one root: preemption_of_core_lowering (Opt/FullPassSound/All12/AutoBoundary.lean:13)
+    # -> Gvn.reference_preemption (Opt/FullPassSound/Gvn/ReferencePreemption.lean:484), proved for reference
+    # code only. A preemption certificate for programs with ext rows removes all 7 rows together.
+    ("Inline (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1500"),
+    ("Specret (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1637"),
+    ("DualAbi (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1863, :1902"),
+    ("ForwardRewrite (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1725"),
+    ("InlineResolve (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1542"),
+    ("NativeTco (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:1592"),
+    ("UnrollCounted (closed)", "CR, preemption root", "Opt/FullPassSound/All12/ExtractedStages.lean:2104"),
+]
+# Next to LIFT-HOP: FullSsa saves a protected call's exception edge on the continuation
+# (Continuation.callHandler); LiftSsaExt still keeps it in the saved frame and reads it back through the
+# program-dependent `returnCaller` (Sim/BeamToSsa/LiftSsaExt.lean). The two encodings are not yet bridged.
+LIFT_BRIDGE = "LIFT-CAUGHTCALL-BRIDGE: relate LiftSsaExt's caughtCall encoding (handler in the saved frame, returnCaller) to FullSsa's (Continuation.callHandler)"
+
+
 # Layer 4: DRIVER expanded (non-mechanical).
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
@@ -236,6 +276,9 @@ def main(obligations_file):
         ("optimizer: 7 Route B validators + forward wiring", len(OPTIMIZER_ITEMS), "non-mechanical"),
         ("optimizer: items absorbed by the stage instances (%s)" % ", ".join(OPTIMIZER_ABSORBED),
          len(OPTIMIZER_ABSORBED), "non-mechanical, until K2 / Route B decomposition"),
+        ("OPT-EXT: optimizer pass theorems restricted to reference programs", len(OPT_EXT_ITEMS),
+         "non-mechanical, rows with file:line"),
+        (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
@@ -269,6 +312,10 @@ def main(obligations_file):
     print("  optimizer items:")
     for p in OPTIMIZER_ITEMS:
         print("    " + p)
+    print("  OPT-EXT rows:")
+    for name, kind, where in OPT_EXT_ITEMS:
+        print("    %-46s [%s] %s" % (name, kind, where))
+    print("  " + LIFT_BRIDGE)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)

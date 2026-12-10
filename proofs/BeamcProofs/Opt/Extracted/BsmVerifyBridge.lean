@@ -439,7 +439,7 @@ theorem hoistSourceStaticWf_selfLocalTarget_of_program {p : ssa.SsaProgram} {fi 
 private theorem bsm_raise_empty_not_next {World : Type} {s s' : State World}
     {exc : Exception} {tr : Trace}
     (hf : s.frame.handlers = [])
-    (hs : ∀ c ∈ s.stack, c.frame.handlers = [])
+    (hs : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (h : s.raise exc = .next tr s') : False := by
   cases s with
   | mk frame stack process =>
@@ -453,7 +453,8 @@ private theorem bsm_raise_empty_not_next {World : Type} {s s' : State World}
     | cons c rest ih =>
       unfold unwind at h
       rw [hf] at h
-      exact ih c.frame (hs c (List.mem_cons_self ..)) (fun x hx => hs x (List.mem_cons_of_mem _ hx)) h
+      simp only [(hs c (List.mem_cons_self ..)).2] at h
+      exact ih c.frame (hs c (List.mem_cons_self ..)).1 (fun x hx => hs x (List.mem_cons_of_mem _ hx)) h
 
 private theorem bsm_jump_next {World : Type} {runtime : Runtime World} {s s' : State World}
     {tgt : Nat} {tr : Trace} (h : jump runtime s tgt = .next tr s') :
@@ -686,11 +687,11 @@ private theorem bsm_enterCall_stackPres {World : Type} {source target : Program}
     {s s0 s' : State World} {pt : Point} {args : List FullVal} {mode : CallMode} {tr : Trace}
     (hfr : s0.frame = s.frame) (hst : s0.stack = s.stack)
     (hhS : s.frame.handlers = [])
-    (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [])
+    (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (hadv : mode ≠ .tail → ¬ InFuncPc lay s.advance.frame.point)
     (he : enterCall s0 pt args mode = .next tr s') :
     s'.frame.handlers = [] ∧
-    (∀ c ∈ s'.stack, c.frame.handlers = []) ∧
+    (∀ c ∈ s'.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧
     (∀ c ∈ s'.stack, c ∈ s.stack ∨ ¬ InFuncPc lay c.frame.point) := by
   have hadv0 : mode ≠ .tail → ¬ InFuncPc lay s0.advance.frame.point := by
     intro hm; have h1 := hadv hm
@@ -730,14 +731,14 @@ private theorem bsm_invokeExport_stackPres {World : Type} {source target : Progr
     {mode : CallMode} {tr : Trace}
     (hfr : s0.frame = s.frame) (hst : s0.stack = s.stack)
     (hhS : s.frame.handlers = [])
-    (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [])
+    (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (hadv : mode ≠ .tail → ¬ InFuncPc lay s.advance.frame.point)
     (he : invokeExport runtime source.exports s0 m n args mode = .next tr s') :
     s'.frame.handlers = [] ∧
-    (∀ c ∈ s'.stack, c.frame.handlers = []) ∧
+    (∀ c ∈ s'.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧
     (∀ c ∈ s'.stack, c ∈ s.stack ∨ ¬ InFuncPc lay c.frame.point) := by
   have hh0 : s0.frame.handlers = [] := by rw [hfr]; exact hhS
-  have hstk0 : ∀ c ∈ s0.stack, c.frame.handlers = [] := fun c hc => hstkS c (hst ▸ hc)
+  have hstk0 : ∀ c ∈ s0.stack, c.frame.handlers = [] ∧ c.callHandler = none := fun c hc => hstkS c (hst ▸ hc)
   cases hexp : source.exports m n args.length with
   | function pc =>
     unfold invokeExport at he; rw [hexp] at he
@@ -756,7 +757,7 @@ private theorem bsm_invokeExport_stackPres {World : Type} {source target : Progr
         split at hrv
         · simp only [TracedStep.next.injEq] at hrv; obtain ⟨_, rfl⟩ := hrv
           have hcMem : c ∈ s.stack := hst ▸ hst0 ▸ List.mem_cons_self ..
-          exact ⟨hstkS c hcMem,
+          exact ⟨(hstkS c hcMem).1,
             fun x hx => hstkS x (hst ▸ hst0 ▸ List.mem_cons_of_mem _ hx),
             fun x hx => Or.inl (hst ▸ hst0 ▸ List.mem_cons_of_mem _ hx)⟩
         · cases hrv
@@ -781,15 +782,15 @@ theorem hoistSourceStaticWf_externalStackPres_of_program {World : Type}
       ¬ InFuncPc lay s.frame.point →
       ¬ InFuncPc lay s'.frame.point →
       s.frame.handlers = [] →
-      (∀ c ∈ s.stack, c.frame.handlers = []) →
+      (∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) →
       s'.frame.handlers = [] ∧
-      (∀ c ∈ s'.stack, c.frame.handlers = []) ∧
+      (∀ c ∈ s'.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧
       (∀ c ∈ s'.stack, c ∈ s.stack ∨ ¬ InFuncPc lay c.frame.point) := by
   intro s tr s' hstep hnotIn _ hhS hstkS
   have hchFr : (s.charge runtime 1).2.frame = s.frame := rfl
   have hchSt : (s.charge runtime 1).2.stack = s.stack := rfl
   have hhCh : (s.charge runtime 1).2.frame.handlers = [] := hhS
-  have hstkCh : ∀ c ∈ (s.charge runtime 1).2.stack, c.frame.handlers = [] := hstkS
+  have hstkCh : ∀ c ∈ (s.charge runtime 1).2.stack, c.frame.handlers = [] ∧ c.callHandler = none := hstkS
   unfold step at hstep
   cases hblkAt : (source.blocks s.currentModule)[s.frame.point.pc]? with
   | none => rw [hblkAt] at hstep; cases hstep
@@ -806,6 +807,9 @@ theorem hoistSourceStaticWf_externalStackPres_of_program {World : Type}
         · have h1 := hdisjLt hm hlt; omega
         · have h1 := hdisjGe hm hlt; omega
       cases blk with
+      | ext _ => first
+        | exact absurd hinsSome CoreToFullSsa.instr_not_ext
+        | (simp_all; done)
       | prim pb =>
         simp only [exec, execPrim] at hstep
         split at hstep
@@ -902,7 +906,7 @@ theorem hoistSourceStaticWf_externalStackPres_of_program {World : Type}
             | none => rw [hwr] at hstep; cases hstep
             | some regs =>
               rw [hwr] at hstep; simp only [TracedStep.next.injEq] at hstep; obtain ⟨_, rfl⟩ := hstep
-              exact ⟨hstkS c (List.mem_cons_self ..),
+              exact ⟨(hstkS c (List.mem_cons_self ..)).1,
                 fun x hx => hstkS x (List.mem_cons_of_mem _ hx),
                 fun x hx => Or.inl (hst.symm ▸ List.mem_cons_of_mem _ hx)⟩
       · simp only [execTerm] at hstep
@@ -918,7 +922,7 @@ theorem hoistSourceStaticWf_externalStackPres_of_program {World : Type}
             | none => rw [hwr] at hstep; cases hstep
             | some regs =>
               rw [hwr] at hstep; simp only [TracedStep.next.injEq] at hstep; obtain ⟨_, rfl⟩ := hstep
-              exact ⟨hstkS c (List.mem_cons_self ..),
+              exact ⟨(hstkS c (List.mem_cons_self ..)).1,
                 fun x hx => hstkS x (List.mem_cons_of_mem _ hx),
                 fun x hx => Or.inl (hst.symm ▸ List.mem_cons_of_mem _ hx)⟩
       · simp only [execTerm] at hstep
@@ -994,7 +998,7 @@ private theorem bsm_enterCall_entry {World : Type} {source target : Program}
     (∃ args' : List FullVal, args'.length = lay.proj.entryBlkS.params.val.length ∧
       s'.frame.regs = fun i => args'[i]?) ∧
     s'.frame.handlers = [] ∧
-    (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = []) := by
+    (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [] ∧ c.callHandler = none) := by
   have hadv0 : mode ≠ .tail → ¬ InFuncPc lay s0.advance.frame.point := by
     intro hm; have h1 := hadv hm
     simpa [State.advance, State.atPc, hfr] using h1
@@ -1005,10 +1009,10 @@ private theorem bsm_enterCall_entry {World : Type} {source target : Program}
     exact ⟨hpc, ⟨args, hlen, rfl⟩, rfl, Or.inl hst⟩
   | keep dst =>
     simp only [TracedStep.next.injEq] at he; obtain ⟨_, rfl⟩ := he
-    exact ⟨hpc, ⟨args, hlen, rfl⟩, rfl, Or.inr ⟨⟨s0.advance.frame, dst, none⟩, by rw [hst], hadv0 (by intro hc; cases hc), by simpa [State.advance, State.atPc, hfr] using hhS⟩⟩
+    exact ⟨hpc, ⟨args, hlen, rfl⟩, rfl, Or.inr ⟨⟨s0.advance.frame, dst, none, none⟩, by rw [hst], hadv0 (by intro hc; cases hc), by simpa [State.advance, State.atPc, hfr] using hhS⟩⟩
   | keepMany dsts =>
     simp only [TracedStep.next.injEq] at he; obtain ⟨_, rfl⟩ := he
-    exact ⟨hpc, ⟨args, hlen, rfl⟩, rfl, Or.inr ⟨⟨s0.advance.frame, 0, some dsts⟩, by rw [hst], hadv0 (by intro hc; cases hc), by simpa [State.advance, State.atPc, hfr] using hhS⟩⟩
+    exact ⟨hpc, ⟨args, hlen, rfl⟩, rfl, Or.inr ⟨⟨s0.advance.frame, 0, some dsts, none⟩, by rw [hst], hadv0 (by intro hc; cases hc), by simpa [State.advance, State.atPc, hfr] using hhS⟩⟩
 
 private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
     {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
@@ -1021,19 +1025,19 @@ private theorem bsm_invokeExport_entry {World : Type} {source target : Program}
     (hfr : s0.frame = s.frame) (hst : s0.stack = s.stack)
     (hinS' : InFuncPc lay s'.frame.point)
     (hhS : s.frame.handlers = [])
-    (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [])
+    (hstkS : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (hadv : mode ≠ .tail → ¬ InFuncPc lay s.advance.frame.point)
     (he : invokeExport runtime source.exports s0 m n args mode = .next tr s') :
     (s'.frame.point.pc = lay.proj.baseBefore ∧
       (∃ args' : List FullVal, args'.length = lay.proj.entryBlkS.params.val.length ∧
         s'.frame.regs = fun i => args'[i]?) ∧
       s'.frame.handlers = [] ∧
-      (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [])) ∨
+      (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [] ∧ c.callHandler = none)) ∨
     (∃ c rest vals, s.stack = c :: rest ∧ s'.stack = rest ∧
       s'.frame.point = c.frame.point ∧ s'.frame.handlers = c.frame.handlers ∧
       c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) vals = some s'.frame.regs) := by
   have hh0 : s0.frame.handlers = [] := by rw [hfr]; exact hhS
-  have hstk0 : ∀ c ∈ s0.stack, c.frame.handlers = [] := fun c hc => hstkS c (hst ▸ hc)
+  have hstk0 : ∀ c ∈ s0.stack, c.frame.handlers = [] ∧ c.callHandler = none := fun c hc => hstkS c (hst ▸ hc)
   have hadv0 : mode ≠ .tail → ¬ InFuncPc lay s0.advance.frame.point := by
     intro hm; have h1 := hadv hm
     simpa [State.advance, State.atPc, hfr] using h1
@@ -1083,12 +1087,12 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
       ¬ InFuncPc lay s.frame.point →
       InFuncPc lay s'.frame.point →
       s.frame.handlers = [] →
-      (∀ c ∈ s.stack, c.frame.handlers = []) →
+      (∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) →
       (s'.frame.point.pc = lay.proj.baseBefore ∧
         (∃ args : List FullVal, args.length = lay.proj.entryBlkS.params.val.length ∧
           s'.frame.regs = fun i => args[i]?) ∧
         s'.frame.handlers = [] ∧
-        (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [])) ∨
+        (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [] ∧ c.callHandler = none)) ∨
       (∃ c rest vals, s.stack = c :: rest ∧ s'.stack = rest ∧
         s'.frame.point = c.frame.point ∧ s'.frame.handlers = c.frame.handlers ∧
         c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) vals = some s'.frame.regs) := by
@@ -1096,7 +1100,7 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
   have hchFr : (s.charge runtime 1).2.frame = s.frame := rfl
   have hchSt : (s.charge runtime 1).2.stack = s.stack := rfl
   have hhCh : (s.charge runtime 1).2.frame.handlers = [] := hhS
-  have hstkCh : ∀ c ∈ (s.charge runtime 1).2.stack, c.frame.handlers = [] := hstkS
+  have hstkCh : ∀ c ∈ (s.charge runtime 1).2.stack, c.frame.handlers = [] ∧ c.callHandler = none := hstkS
   have hselfExp := hoistSourceStaticWf_selfExportsArity_of_program hpwf lay hrep hbaseEq harrSzEq
   have hselfFun := hoistSourceStaticWf_selfFunsArity_of_program hpwf lay hrep hbaseEq harrSzEq
   unfold step at hstep
@@ -1136,6 +1140,9 @@ theorem hoistSourceStaticWf_externalEntry_of_program {World : Type}
     · have hadvOut : ¬ InFuncPc lay s.advance.frame.point :=
         hnotInOfG (s.frame.point.pc + 1) (by rw [hpcS]; omega) (by rw [hpcS]; omega)
       cases blk with
+      | ext _ => first
+        | exact absurd hinsSome CoreToFullSsa.instr_not_ext
+        | (simp_all; done)
       | prim pb =>
         simp only [exec, execPrim] at hstep
         split at hstep

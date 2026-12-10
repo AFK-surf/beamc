@@ -374,13 +374,14 @@ theorem arithmetic_steps (runtime : Runtime World) (source : LiftGuard.SourcePro
 
 private theorem unwind_unhandled (process : Process World) (exception : Exception)
     (frame : Frame) (stack : List Continuation) (unhandled : frame.handlers = [])
-    (savedUnhandled : ∀ caller ∈ stack, caller.frame.handlers = []) :
+    (savedUnhandled : ∀ caller ∈ stack, caller.frame.handlers = [] ∧ caller.callHandler = none) :
     unwind process exception frame stack = .done [.evExit exception] (.exited exception) := by
   induction stack generalizing frame with
   | nil => simp [unwind, unhandled]
   | cons caller rest ih =>
     rw [unwind, unhandled]
-    exact ih caller.frame (savedUnhandled caller (List.mem_cons_self))
+    simp only [(savedUnhandled caller (List.mem_cons_self)).2]
+    exact ih caller.frame (savedUnhandled caller (List.mem_cons_self)).1
       (fun c mem => savedUnhandled c (List.mem_cons_of_mem _ mem))
 
 /-- With no handler in either active or saved frame, the corresponding
@@ -398,8 +399,8 @@ theorem unhandled_badarith (runtime : Runtime World) (source : LiftGuard.SourceP
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some [lhs, rhs])
     (nonInteger : ∀ x y, lhs ≠ .int x ∨ rhs ≠ .int y)
     (noSourceHandler : s.frame.handlers = []) (noTargetHandler : t.frame.handlers = [])
-    (noSourceSaved : ∀ caller ∈ s.stack, caller.frame.handlers = [])
-    (noTargetSaved : ∀ caller ∈ t.stack, caller.frame.handlers = []) :
+    (noSourceSaved : ∀ caller ∈ s.stack, caller.frame.handlers = [] ∧ caller.callHandler = none)
+    (noTargetSaved : ∀ caller ∈ t.stack, caller.frame.handlers = [] ∧ caller.callHandler = none) :
     let exception : Exception := ⟨.error, .atom atomBadarith, .nil⟩
     LiftGuard.sourceStep runtime source s = .done [.evExit exception] (.exited exception) ∧
     LiftSsaExt.step runtime program t = .done [.evExit exception] (.exited exception) := by
@@ -512,8 +513,8 @@ def afterCall (s : State World) (point : Point) (values : List FullVal) (mode : 
   ⟨⟨point, fun i => values[i]?, [], none⟩,
     match mode with
     | .tail => s.stack
-    | .keep dst => ⟨s.advance.frame, dst, none⟩ :: s.stack
-    | .keepMany dest => ⟨s.advance.frame, 0, some dest⟩ :: s.stack,
+    | .keep dst => ⟨s.advance.frame, dst, none, none⟩ :: s.stack
+    | .keepMany dest => ⟨s.advance.frame, 0, some dest, none⟩ :: s.stack,
     s.process⟩
 
 /-- Ordinary and tail entries preserve the same passed values with their
@@ -578,11 +579,11 @@ theorem stack_reset_step (runtime : Runtime World) (source : LiftGuard.SourcePro
 theorem return_to_caller (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program) (s t : State World)
     {beamCaller : Frame} {ssaCaller : Continuation} {beamStack ssaStack : List Continuation}
-    {dst : Nat} {operand : FullSsa.Operand} {value : FullVal}
+    {dst : Nat} {operand : FullSsa.Operand} {value : FullVal} {callerHandler : Option Handler}
     (sourceAt : source.fetch s.frame.point = some (.reference (.ret (.reg 0))))
     (targetAt : program.fetch t.frame.point = some (.reference (.control (.retMany [operand]))))
     (sourceRead : s.frame.regs 0 = some value) (targetRead : operand.read t.frame.regs = some value)
-    (sourceStack : s.stack = ⟨beamCaller, 0, none⟩ :: beamStack)
+    (sourceStack : s.stack = ⟨beamCaller, 0, none, callerHandler⟩ :: beamStack)
     (targetStack : t.stack = ssaCaller :: ssaStack)
     (targetDsts : ssaCaller.workerDsts.getD [ssaCaller.dst] = [dst]) :
     LiftGuard.sourceStep runtime source s =
@@ -1103,10 +1104,12 @@ theorem production_normal_handler_end_site {core : ssa.SsaProgram} {source targe
 saved call on both sides. The BEAM keeps its own Y slot and outer handlers. -/
 inductive SavedCallProtection (source target : Continuation) : Prop
   | unprotected : source.frame.handlers = [] → target.frame.handlers = [] →
+      source.callHandler = none → target.callHandler = none →
       SavedCallProtection source target
   | guarded (beam ssa : Handler) (outer : List Handler) :
       source.frame.handlers = beam :: outer → target.frame.handlers = [ssa] →
-      beam.kind = ssa.kind → SavedCallProtection source target
+      beam.kind = ssa.kind → source.callHandler = none → target.callHandler = none →
+      SavedCallProtection source target
 
 /-- An exception arriving at a linked landing can still be in a synthetic
 catch row, before the usual paired bytecode and compiler cursor resumes. The
@@ -1163,19 +1166,19 @@ theorem paired_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Progra
   | @cons beam ssa beamRest ssaRest head tail ih =>
     obtain ⟨_, _, _, _, _, protection⟩ := head
     cases protection with
-    | unprotected beamClear ssaClear =>
+    | unprotected beamClear ssaClear beamPlain ssaPlain =>
       rw [unwind.eq_def] at ran
-      simp only [sourceClear] at ran
+      simp only [sourceClear, beamPlain] at ran
       obtain ⟨next, moved, landing, suffix, beamProcess, ssaProcess⟩ :=
         ih beam.frame ssa.frame beamClear ssaClear ran
       refine ⟨next, ?_, landing, suffix, beamProcess, ssaProcess⟩
       rw [unwind.eq_def]
-      simpa only [targetClear] using moved
-    | guarded beamHandler ssaHandler outer beamHandlers ssaHandlers kind =>
+      simpa only [targetClear, ssaPlain] using moved
+    | guarded beamHandler ssaHandler outer beamHandlers ssaHandlers kind beamPlain ssaPlain =>
       have beamRun := LiftSsaExt.unwind_to_saved_handler leftProcess exception sourceFrame []
-        beamRest beam beamHandler outer sourceClear (by simp) beamHandlers
+        beamRest beam beamHandler outer sourceClear (by simp) (by simp) beamPlain beamHandlers
       have ssaRun := LiftSsaExt.unwind_to_saved_handler rightProcess exception targetFrame []
-        ssaRest ssa ssaHandler [] targetClear (by simp) ssaHandlers
+        ssaRest ssa ssaHandler [] targetClear (by simp) (by simp) ssaPlain ssaHandlers
       simp only [List.nil_append] at beamRun ssaRun
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran beamRun
       exact ⟨_, ssaRun, ⟨beamHandler, ssaHandler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩,
@@ -1183,10 +1186,10 @@ theorem paired_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Progra
 
 inductive CallContinuationsAgree (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (s t : State World) : CallMode → CallMode → Prop
   | tail : CallContinuationsAgree core program s t .tail .tail
-  | resume (dst : Nat) : SavedFramesAgree core program ⟨s.advance.frame, 0, none⟩
-      ⟨t.advance.frame, 0, some [dst]⟩ → CallContinuationsAgree core program s t (.keep 0) (.keepMany [dst])
-  | resumeSingle (dst : Nat) : SavedFramesAgree core program ⟨s.advance.frame, 0, none⟩
-      ⟨t.advance.frame, dst, none⟩ → CallContinuationsAgree core program s t (.keep 0) (.keep dst)
+  | resume (dst : Nat) : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
+      ⟨t.advance.frame, 0, some [dst], none⟩ → CallContinuationsAgree core program s t (.keep 0) (.keepMany [dst])
+  | resumeSingle (dst : Nat) : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
+      ⟨t.advance.frame, dst, none, none⟩ → CallContinuationsAgree core program s t (.keep 0) (.keep dst)
 
 theorem call_preserves_agreement {core : ssa.SsaProgram} {program : LiftSsaExt.Program} (runtime : Runtime World)
     (s t : State World) (sourceEntry targetEntry : Point) (values : List FullVal)
@@ -1209,7 +1212,7 @@ actual return value. The machine budgets need not agree. -/
 theorem return_preserves_agreement {core : ssa.SsaProgram} {program : LiftSsaExt.Program} (s t : State World)
     {beamCaller : Frame} {ssaCaller : Continuation} {beamStack ssaStack : List Continuation}
     {dst : Nat} (value : FullVal) (agreement : StatesAgree core program s t)
-    (sourceStack : s.stack = ⟨beamCaller, 0, none⟩ :: beamStack)
+    (sourceStack : s.stack = ⟨beamCaller, 0, none, none⟩ :: beamStack)
     (targetStack : t.stack = ssaCaller :: ssaStack)
     (targetDsts : ssaCaller.workerDsts.getD [ssaCaller.dst] = [dst]) :
     StatesAgree core program ⟨{ beamCaller with regs := beamCaller.regs.write 0 value }, beamStack, s.process⟩
@@ -1304,7 +1307,7 @@ theorem matched_return (runtime : Runtime World) {core : ssa.SsaProgram} (source
     (sourceAt : source.fetch s.frame.point = some (.reference (.ret (.reg 0))))
     (targetAt : program.fetch t.frame.point = some (.reference (.control (.retMany [operand]))))
     (sourceRead : s.frame.regs 0 = some value) (targetRead : operand.read t.frame.regs = some value)
-    (sourceStack : s.stack = ⟨beamCaller, 0, none⟩ :: beamStack)
+    (sourceStack : s.stack = ⟨beamCaller, 0, none, none⟩ :: beamStack)
     (targetStack : t.stack = ssaCaller :: ssaStack)
     (targetDsts : ssaCaller.workerDsts.getD [ssaCaller.dst] = [dst])
     (agreement : StatesAgree core program s t) :
@@ -2175,7 +2178,7 @@ theorem matched_protected_call_from_entry {runtime : Runtime World} {core : ssa.
     {sourceEntry targetEntry : Point} {dst : Nat} {workerDsts : Option (List Nat)}
     (site : ProtectedCallSite source program s t edge values sourceEntry targetEntry dst workerDsts left right)
     (clear : t.frame.handlers = []) (agreement : StatesAgree core program s t)
-    (saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none⟩
+    (saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       (LiftSsaExt.protectedContinuation t edge dst workerDsts))
     (callee : CalleeEntry core program ⟨sourceEntry, fun i => values[i]?, [], none⟩
       ⟨targetEntry, fun i => values[i]?, [], none⟩) :
@@ -2535,8 +2538,12 @@ theorem matched_return_site {runtime : Runtime World} {core : ssa.SsaProgram}
     | cons targetSaved targetRest =>
       rw [targetStack] at pairedStack
       obtain ⟨savedPair, _⟩ := List.forall₂_cons.mp pairedStack
-      obtain ⟨dst, sourceDst, sourceMode, targetMode, _⟩ := savedPair
-      have sourceFrame : s.stack = ⟨saved.frame, 0, none⟩ :: rest := by
+      obtain ⟨dst, sourceDst, sourceMode, targetMode, _, protection⟩ := savedPair
+      have sourcePlain : saved.callHandler = none := by
+        cases protection with
+        | unprotected _ _ plain _ => exact plain
+        | guarded _ _ _ _ _ _ plain _ => exact plain
+      have sourceFrame : s.stack = ⟨saved.frame, 0, none, none⟩ :: rest := by
         rw [sourceStack]
         cases saved
         simp_all only
@@ -3213,12 +3220,16 @@ theorem paired_saved_exit {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
     rw [unwind.eq_def]
     simp only [ssaClear]
     cases protection with
-    | unprotected beamHandlers ssaHandlers => exact ih _ _ beamHandlers ssaHandlers exits
-    | guarded handler _ outer beamHandlers _ _ =>
+    | unprotected beamHandlers ssaHandlers beamPlain ssaPlain =>
+      simp only [beamPlain] at exits
+      simp only [ssaPlain]
+      exact ih _ _ beamHandlers ssaHandlers exits
+    | guarded handler _ outer beamHandlers _ _ beamPlain _ =>
       have runs := LiftSsaExt.unwind_to_saved_handler lp exception lf [] beamRest beam handler outer
-        beamClear (by simp) beamHandlers
+        beamClear (by simp) (by simp) beamPlain beamHandlers
       rw [unwind.eq_def] at runs
-      simp only [beamClear, List.nil_append] at runs
+      simp only [beamClear, List.nil_append, beamPlain] at runs
+      simp only [beamPlain] at exits
       rw [exits] at runs
       cases runs
 
@@ -3366,7 +3377,7 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       {sourceEntry targetEntry : Point} {dst : Nat} {workerDsts : Option (List Nat)} {left right : Trace} :
       ProtectedCallSite source program s t edge values sourceEntry targetEntry dst workerDsts left right →
       t.frame.handlers = [] →
-      SavedFramesAgree core program ⟨s.advance.frame, 0, none⟩
+      SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
         (LiftSsaExt.protectedContinuation t edge dst workerDsts) →
       CalleeEntry core program ⟨sourceEntry, fun i => values[i]?, [], none⟩
         ⟨targetEntry, fun i => values[i]?, [], none⟩ →

@@ -76,6 +76,8 @@ private theorem rewrite_identity (block : Block) : rewriteBlock id id block = bl
   · rename_i term
     cases term <;> unfold_rewrite_control
     rw [edgeIdentity, edgeIdentity]
+  · rename_i body
+    exact rewriteBlock_id_id (.ext body)
 
 /-- Reachability supplies the execution history of the current reference
 activation. Reusing the identity edit retains the actual calls and returns. -/

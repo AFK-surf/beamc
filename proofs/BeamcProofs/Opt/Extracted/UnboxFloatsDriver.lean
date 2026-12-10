@@ -1649,8 +1649,8 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
           ⟨t.frame.point.modAtom, t.frame.point.pc + 1⟩) →
         match mode with
         | .tail => True
-        | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none⟩ ⟨t1.advance.frame, d, none⟩
-        | .keepMany dsts => UnboxContRel env ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩ := by
+        | .keep d => UnboxContRel env ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+        | .keepMany dsts => UnboxContRel env ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩ := by
       intro s1 t1 mode hfS hfT hadv
       cases mode with
       | tail => trivial
@@ -1662,7 +1662,7 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
           by simp [State.advance, State.atPc, hfT, hhsT],
           by simp [State.advance, State.atPc, hfS, hcS],
           by simp [State.advance, State.atPc, hfT, hcT]⟩,
-          List.Forall₂.cons rfl .nil⟩
+          List.Forall₂.cons rfl .nil, ⟨rfl, rfl⟩⟩
       | keepMany dsts =>
         refine UnboxContRel.external ⟨⟨
           by simpa [State.advance, State.atPc, hfS, hfT] using hadv (by intro h; cases h),
@@ -1671,7 +1671,7 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
           by simp [State.advance, State.atPc, hfT, hhsT],
           by simp [State.advance, State.atPc, hfS, hcS],
           by simp [State.advance, State.atPc, hfT, hcT]⟩,
-          List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩⟩
+          List.forall₂_iff_get.mpr ⟨rfl, fun _ _ _ => rfl⟩, ⟨rfl, rfl⟩⟩
     -- Now case-split on `hrelBlk` (all 8 constructors of `Bsm.HoistRelocatedBlock`)!
     generalize hblkSEq : (arrGS[off]'(hsize.symm ▸ hoff)) = blkS at hrelBlk hcodeS
     generalize hblkTEq : (arrGT[off]'hoff) = blkT at hrelBlk hcodeT
@@ -1834,8 +1834,8 @@ theorem unbox_site_external (runtime : Runtime World) (env : UnboxEnv edit hpwf 
       have hpushStack : ∀ (s1 t1 : State World), s1.frame = s.frame → t1.frame = t.frame →
           s1.stack = s.stack → t1.stack = t.stack →
           List.Forall₂ (UnboxContRel env)
-            (match mode with | .tail => s1.stack | .keep d => ⟨s1.advance.frame, d, none⟩ :: s1.stack | .keepMany ds => ⟨s1.advance.frame, 0, some ds⟩ :: s1.stack)
-            (match mode with | .tail => t1.stack | .keep d => ⟨t1.advance.frame, d, none⟩ :: t1.stack | .keepMany ds => ⟨t1.advance.frame, 0, some ds⟩ :: t1.stack) := by
+            (match mode with | .tail => s1.stack | .keep d => ⟨s1.advance.frame, d, none, none⟩ :: s1.stack | .keepMany ds => ⟨s1.advance.frame, 0, some ds, none⟩ :: s1.stack)
+            (match mode with | .tail => t1.stack | .keep d => ⟨t1.advance.frame, d, none, none⟩ :: t1.stack | .keepMany ds => ⟨t1.advance.frame, 0, some ds, none⟩ :: t1.stack) := by
         intro s1 t1 hfS hfT hsS hsT
         have hc := hmkExtCont s1 t1 mode hfS hfT hadv
         cases mode with

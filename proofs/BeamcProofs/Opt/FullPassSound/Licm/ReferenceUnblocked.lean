@@ -82,6 +82,7 @@ private theorem reference_exec_unblocked (runtime : Runtime World) (program : Pr
     (supported : ReferenceBlock block) :
     Unblocked (exec runtime program state block) := by
   cases block with
+  | ext _ => exact False.elim supported
   | prim body =>
     simp only [exec, execPrim]
     repeat' first

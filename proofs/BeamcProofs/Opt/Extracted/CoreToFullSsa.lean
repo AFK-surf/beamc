@@ -343,6 +343,20 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
   | .Line _, _ => some (.prim ⟨.discard, [.constant .nil], [], none⟩)
   | _, _ => none
 
+/-- The reference translation of an instruction never produces an extended row. -/
+theorem instr_not_ext {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {op : ssa.SsaInstr} {body : ExtBlock} : instr f base entry op link ≠ some (.ext body) := by
+  intro h
+  cases op <;> simp only [instr, operation, arith, divide] at h <;> (repeat' split at h)
+  all_goals first
+    | (simp [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h; done)
+    | (simp_all; done)
+    | (obtain ⟨kind, _, h⟩ := Option.bind_eq_some_iff.mp h
+       cases kind <;> simp [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h)
+    | (simp only [Option.bind_eq_some_iff] at h
+       obtain ⟨kind, _, h⟩ := h
+       cases kind <;> simp [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h)
+
 theorem instr_bsEnsureAtLeast_bool {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {dsts args : alloc.vec.Vec ssa.ValId}
     {dst context : ssa.ValId} {bits : U64} {unit : U32}
@@ -427,6 +441,71 @@ def function (f : ssa.SsaFunction) (base : Nat)
   let entry ← f.blocks.val.head?
   let blocks ← f.blocks.val.mapM fun b => block f base entry.params.val localEntry b link
   return blocks.flatten.toArray
+
+private theorem mapM_some_mem {α β : Type} {g : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM g = some ys) : ∀ y ∈ ys, ∃ x ∈ xs, g x = some y := by
+  induction xs generalizing ys with
+  | nil =>
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    simp
+  | cons x xs ih =>
+    simp only [List.mapM_cons] at h
+    cases hx : g x with
+    | none => simp [hx] at h
+    | some y0 =>
+      cases hxs : List.mapM g xs with
+      | none => simp [hx, hxs] at h
+      | some ys' =>
+        simp only [hx, hxs, Option.pure_def, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at h
+        subst h
+        intro y hy
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact ⟨x, List.mem_cons_self, hx⟩
+        · obtain ⟨x', hx', hg⟩ := ih hxs y hy
+          exact ⟨x', List.mem_cons_of_mem _ hx', hg⟩
+
+/-- A translated block has no extended rows. -/
+theorem block_not_ext {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {b : ssa.SsaBlock} {link : Link} {rows : List Block}
+    (lowered : block f base entry localEntry b link = some rows) :
+    ∀ row ∈ rows, ∀ body, row ≠ .ext body := by
+  intro row member body same
+  subst same
+  unfold block at lowered
+  cases hbody : List.mapM (fun i => instr f base entry i link) b.instrs.val with
+  | none => simp [hbody] at lowered
+  | some body' =>
+    cases hlast : term f base entry localEntry b.term link with
+    | none => simp [hbody, hlast] at lowered
+    | some last =>
+      simp only [hbody, hlast, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+        Option.some.injEq] at lowered
+      subst lowered
+      rcases List.mem_append.mp member with inBody | inLast
+      · obtain ⟨i, _, translated⟩ := mapM_some_mem hbody _ inBody
+        exact instr_not_ext translated
+      · simp at inLast
+
+/-- A translated function has no extended rows. -/
+theorem function_not_ext {f : ssa.SsaFunction} {base : Nat} {localEntry : ssa.FuncId → Option Nat}
+    {link : Link} {compiled : Array Block} (lowered : function f base localEntry link = some compiled) :
+    ∀ row ∈ compiled, ∀ body, row ≠ .ext body := by
+  intro row member body same
+  unfold function at lowered
+  cases hentry : f.blocks.val.head? with
+  | none => simp [hentry] at lowered
+  | some entry =>
+    cases hblocks : List.mapM (fun b => block f base entry.params.val localEntry b link) f.blocks.val with
+    | none => simp [hentry, hblocks] at lowered
+    | some blocks =>
+      simp only [hentry, hblocks, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+        Option.some.injEq] at lowered
+      subst lowered
+      simp only [List.mem_toArray, List.mem_flatten] at member
+      obtain ⟨rows, rowsMember, rowMember⟩ := member
+      obtain ⟨b, _, translated⟩ := mapM_some_mem hblocks _ rowsMember
+      exact block_not_ext translated row rowMember body same
 
 private def placeFunctions : List ssa.SsaFunction → Nat → List (ssa.SsaFunction × Nat)
   | [], _ => []
@@ -900,6 +979,7 @@ theorem fold_program_trace_refine (runtime : Runtime World) (source target : Pro
       | some body =>
         cases body with
         | prim _ => rfl
+        | ext body => exact execExt_congr runtime s body exports funEntries
         | control term => cases term <;> simp [exec, execTerm, exports, funEntries]
     · have sourceCode := site.sourceCode.trans (congrArg some site.sourcePrimitive)
       have targetCode := site.targetCode.trans (congrArg some site.targetPrimitive)

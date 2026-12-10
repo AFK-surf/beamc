@@ -265,6 +265,8 @@ structure ContinuationAgreement (layout : Relocation) (source target : Continuat
   destinations : List.Forall₂
     (fun left right => layout.slots source.frame.point target.frame.point left = some right)
     (source.workerDsts.getD [source.dst]) (target.workerDsts.getD [target.dst])
+  /-- Reference code saves no protected call's exception edge. -/
+  plain : source.callHandler = none ∧ target.callHandler = none
 
 def SameProcess (source target : Process World) : Prop :=
   { source with reds := 0 } = { target with reds := 0 }
@@ -359,8 +361,8 @@ private theorem charge_events (slice budget cost : Nat) :
 after the call with the original destination convention. -/
 def callStack (s : State World) : CallMode → List Continuation
   | .tail => s.stack
-  | .keep dst => ⟨s.advance.frame, dst, none⟩ :: s.stack
-  | .keepMany dsts => ⟨s.advance.frame, 0, some dsts⟩ :: s.stack
+  | .keep dst => ⟨s.advance.frame, dst, none, none⟩ :: s.stack
+  | .keepMany dsts => ⟨s.advance.frame, 0, some dsts, none⟩ :: s.stack
 
 private theorem charged_entry (runtime : Runtime World) {layout : Relocation} {s t : State World}
     {sourceStep : State World → TracedStep (State World)} {sp tp : Point} {args : List FullVal}
@@ -634,26 +636,28 @@ theorem primitive_match (runtime : Runtime World) (source target : Program)
 
 private theorem unwind_no_handlers (process : Process World) (exc : Exception)
     (frame : Frame) (stack : List Continuation) (noneHere : frame.handlers = [])
-    (noneSaved : ∀ c ∈ stack, c.frame.handlers = []) :
+    (noneSaved : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none) :
     unwind process exc frame stack = .done [.evExit exc] (.exited exc) := by
   induction stack generalizing frame with
   | nil => rw [unwind, noneHere]
   | cons caller rest ih =>
     rw [unwind, noneHere]
-    exact ih caller.frame (noneSaved caller (List.mem_cons_self ..))
+    simp only [(noneSaved caller (List.mem_cons_self ..)).2]
+    exact ih caller.frame (noneSaved caller (List.mem_cons_self ..)).1
       (fun c member => noneSaved c (List.mem_cons_of_mem caller member))
 
 private theorem saved_handlers_empty {layout : Relocation} {left right : List Continuation}
     (saved : List.Forall₂ (ContinuationAgreement layout) left right) :
-    (∀ c ∈ left, c.frame.handlers = []) ∧ (∀ c ∈ right, c.frame.handlers = []) := by
+    (∀ c ∈ left, c.frame.handlers = [] ∧ c.callHandler = none) ∧
+      (∀ c ∈ right, c.frame.handlers = [] ∧ c.callHandler = none) := by
   induction saved with
   | nil => simp
   | cons paired _ ih =>
     obtain ⟨lh, rh⟩ := ih
     exact ⟨fun c member => (List.mem_cons.mp member).elim
-      (fun same => same ▸ paired.frame.sourceHandlers) (lh c),
+      (fun same => same ▸ ⟨paired.frame.sourceHandlers, paired.plain.1⟩) (lh c),
       fun c member => (List.mem_cons.mp member).elim
-        (fun same => same ▸ paired.frame.targetHandlers) (rh c)⟩
+        (fun same => same ▸ ⟨paired.frame.targetHandlers, paired.plain.2⟩) (rh c)⟩
 
 private def builtinRequest (runtime : Runtime World) (s : State World)
     (m n : Nat) (args : List FullVal) : BifRequest :=

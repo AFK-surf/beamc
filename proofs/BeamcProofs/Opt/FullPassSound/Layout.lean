@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.ReachingDefs
+import BeamcProofs.Spec.FullSsaExtTargets
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -19,7 +20,8 @@ def PcLayout.frame (layout : PcLayout) (frame : Frame) : Frame :=
     caught := frame.caught.map fun (handler, exc) => (layout.handler frame.point.modAtom handler, exc) }
 
 def PcLayout.continuation (layout : PcLayout) (saved : Continuation) : Continuation :=
-  { saved with frame := layout.frame saved.frame }
+  { saved with frame := layout.frame saved.frame,
+               callHandler := saved.callHandler.map (layout.handler saved.frame.point.modAtom) }
 
 def PcLayout.state (layout : PcLayout) (state : State World) : State World :=
   { state with frame := layout.frame state.frame, stack := state.stack.map layout.continuation }
@@ -56,8 +58,14 @@ theorem PcLayout.state_rightInverse (layout inverse : PcLayout)
       simp only [PcLayout.frame, PcLayout.point, points, restoredHandlers, handlers, Option.map_some]
   have continuations (saved : Continuation) :
       layout.continuation (inverse.continuation saved) = saved := by
-    cases saved
-    simp [PcLayout.continuation, frames]
+    rcases saved with ⟨frame, dst, workers, edge⟩
+    cases edge with
+    | none => simp [PcLayout.continuation, frames]
+    | some handler =>
+      have restored := frames frame
+      simp only [PcLayout.continuation, Option.map_some]
+      rw [restored]
+      simp only [PcLayout.frame, PcLayout.point, handlers]
   have restoredStack :
       (state.stack.map inverse.continuation).map layout.continuation = state.stack := by
     induction state.stack with
@@ -144,7 +152,22 @@ theorem PcLayout.unwind (layout : PcLayout) (process : Process World) (exception
   | cons saved stack ih =>
     cases handlers : frame.handlers with
     | nil =>
-      simpa [FullMachine.unwind, handlers, PcLayout.frame, PcLayout.continuation] using ih saved.frame
+      cases edge : saved.callHandler with
+      | none =>
+        have lhs : FullMachine.unwind process exception (layout.frame frame)
+            ((saved :: stack).map layout.continuation) =
+            FullMachine.unwind process exception (layout.frame saved.frame) (stack.map layout.continuation) := by
+          conv_lhs => rw [FullMachine.unwind.eq_def]
+          simp [PcLayout.frame, handlers, PcLayout.continuation, edge]
+        have rhs : FullMachine.unwind process exception frame (saved :: stack) =
+            FullMachine.unwind process exception saved.frame stack := by
+          conv_lhs => rw [FullMachine.unwind.eq_def]
+          simp [handlers, edge]
+        rw [lhs, rhs]
+        exact ih saved.frame
+      | some handler =>
+        simp [FullMachine.unwind, handlers, edge, PcLayout.frame, PcLayout.handler, PcLayout.point,
+          PcLayout.continuation, PcLayout.result, PcLayout.state]
     | cons handler rest =>
       simp [FullMachine.unwind, handlers, PcLayout.frame, PcLayout.handler, PcLayout.point,
         PcLayout.continuation, PcLayout.result, PcLayout.state]
@@ -775,17 +798,297 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
     | none => rfl
     | some results => exact layout.returnValues state results
 
+private theorem rewriteControl_protectable (pc : Nat → Nat) (read : Operand → Operand) (term : Term) :
+    (rewriteControl pc read term).protectable = term.protectable := by
+  cases term <;> rfl
+
+/-- Operands an extended row reads, including those of its protected call. -/
+def extOperands : ExtBlock → List Operand
+  | .caughtCall term _ => controlOperands term
+  | body => body.operands
+
+theorem PcLayout.finishCaughtCall (layout : PcLayout) (state : State World) (handler : Handler)
+    (step : TracedStep (State World))
+    (modules : ∀ events next, step = .next events next →
+      ∀ saved ∈ next.stack, saved.frame.point.modAtom = state.currentModule) :
+    FullSsa.finishCaughtCall (layout.state state) (layout.handler state.currentModule handler)
+        (layout.result step) =
+      layout.result (FullSsa.finishCaughtCall state handler step) := by
+  cases step with
+  | next events next =>
+    simp only [FullSsa.finishCaughtCall, PcLayout.result, PcLayout.state, List.map_append, List.map_map]
+    congr 2
+    all_goals first
+      | (simp [PcLayout.frame]; done)
+      | (congr 1
+         apply List.map_congr_left
+         intro saved member
+         have module := modules events next rfl saved member
+         simp [Function.comp_def, PcLayout.continuation, PcLayout.frame, PcLayout.point, module,
+           State.currentModule])
+  | done => rfl
+  | blocked events suspended =>
+    simp [FullSsa.finishCaughtCall, PcLayout.result, PcLayout.state, List.map_append]
+  | stuck => rfl
+
+/-- A relocated wait resumes along the relocated edge from the relocated next row. -/
+theorem PcLayout.execWait (layout : PcLayout) (runtime : Runtime World) (state : State World)
+    (value : FullVal) (timedOut : Option Nat) (resume : Edge) (read : Operand → Operand)
+    (unchanged : ∀ arg ∈ resume.arguments, (read arg.2).read state.frame.regs = arg.2.read state.frame.regs)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1)
+    (direction : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
+      pc ≤ state.frame.point.pc)
+    (directionNext : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule (state.frame.point.pc + 1) ↔
+      pc ≤ state.frame.point.pc + 1) :
+    FullSsa.execWait runtime (layout.state state) value (timedOut.map (layout state.currentModule))
+        (resume.relocate (layout state.currentModule) read) =
+      layout.result (FullSsa.execWait runtime state value timedOut resume) := by
+  have next : (layout.state state).advance.frame.point.pc =
+      layout state.currentModule state.advance.frame.point.pc := by
+    simp only [State.advance, State.atPc, PcLayout.state, PcLayout.frame, PcLayout.point]
+    exact adjacent.symm
+  unfold FullSsa.execWait
+  rw [next, layout.waitTimeout runtime state state.advance.frame.point.pc value adjacent
+    (direction state.advance.frame.point.pc)]
+  cases waited : FullMachine.waitTimeout runtime state state.advance.frame.point.pc value with
+  | next trace mid =>
+    simp only [PcLayout.result]
+    by_cases absent : (timeoutValue runtime value).isNone = true
+    · simp only [absent, ite_true, PcLayout.result]
+    · have valid : (timeoutValue runtime value).isSome := by
+        cases h : timeoutValue runtime value <;> simp_all
+      obtain ⟨module, sameRegs, pc⟩ := waitTimeout_frame valid waited
+      have midPc : mid.frame.point.pc = state.frame.point.pc + 1 := by
+        rcases pc with h | h <;> exact h
+      have sameLayout : layout state.currentModule = layout mid.currentModule := by
+        simp only [State.currentModule, module]
+      have expires : FullSsa.waitExpires runtime (layout.state state) value =
+          FullSsa.waitExpires runtime state value := rfl
+      simp only [absent, Bool.false_eq_true, ite_false, expires]
+      by_cases expired : FullSsa.waitExpires runtime state value = true
+      · simp only [expired, ite_true, PcLayout.result]
+        cases timedOut with
+        | none => rfl
+        | some t =>
+          simp only [Option.map, Option.getD, sameLayout]
+          rfl
+      · simp only [expired, Bool.false_eq_true, ite_false]
+        change _ = layout.result (TracedStep.prepend trace (FullSsa.execEdge runtime mid resume))
+        rw [layout.prepend, sameLayout]
+        congr 1
+        refine layout.execEdge runtime mid resume read ?_ ?_
+        · intro arg member
+          rw [sameRegs]
+          exact unchanged arg member
+        · rw [midPc, ← sameLayout]
+          exact directionNext _
+  | done trace exit => rfl
+  | blocked trace suspended => rfl
+  | stuck => rfl
+
+/-- Relocating an extended row commutes with its step. The protected call
+is relocated as a control term. -/
+theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
+    (source target : Program) (state : State World) (body : ExtBlock) (read : Operand → Operand)
+    (exports : target.exports = layout.exports source.exports)
+    (funs : target.funs = layout.closures source.funs)
+    (reads : ∀ operand ∈ extOperands body,
+      (read operand).read state.frame.regs = operand.read state.frame.regs)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1)
+    (direction : ∀ pc, layout state.currentModule pc ≤ layout state.currentModule state.frame.point.pc ↔
+      pc ≤ state.frame.point.pc)
+    (directionNext : body.waits → ∀ pc, layout state.currentModule pc ≤ layout state.currentModule (state.frame.point.pc + 1) ↔
+      pc ≤ state.frame.point.pc + 1) :
+    FullSsa.execExt runtime target (layout.state state)
+        (body.relocate (layout state.currentModule) read (rewriteControl (layout state.currentModule) read)) =
+      layout.result (FullSsa.execExt runtime source state body) := by
+  have regs : (layout.state state).frame.regs = state.frame.regs := rfl
+  have arguments (args : List Operand) (members : ∀ operand ∈ args, operand ∈ extOperands body) :
+      (args.map read).mapM (Operand.read state.frame.regs) = args.mapM (Operand.read state.frame.regs) :=
+    mapM_read_congr state.frame.regs read args (fun operand member => reads operand (members operand member))
+  cases body with
+  | primitive op args writes failure =>
+    have same := arguments args (fun _ member => member)
+    simp only [FullSsa.execExt, ExtBlock.relocate, FullSsa.execExtPrimitive, regs, same]
+    cases inputs : args.mapM (Operand.read state.frame.regs) with
+    | none => rfl
+    | some values =>
+      have sameEval : op.eval runtime (layout.state state).currentModule (layout.state state).process values =
+          op.eval runtime state.currentModule state.process values := rfl
+      simp only [sameEval]
+      cases evaluates : op.eval runtime state.currentModule state.process values with
+      | malformed => rfl
+      | values defs process trace =>
+        dsimp only
+        cases bind : bindResults state.frame.regs writes defs with
+        | none => rfl
+        | some written =>
+          dsimp only
+          rw [layout.advance state adjacent]
+          rfl
+      | failed exception process trace =>
+        let updated : State World := { state with process }
+        cases failure with
+        | none =>
+          change ((layout.state updated).raise exception).prepend trace =
+            layout.result ((updated.raise exception).prepend trace)
+          rw [layout.prepend, layout.raise]
+        | some target =>
+          change (FullMachine.jump runtime (layout.state updated) (layout state.currentModule target)).prepend trace =
+            layout.result ((FullMachine.jump runtime updated target).prepend trace)
+          rw [layout.prepend]
+          exact congrArg (fun output => output.prepend trace) (layout.jump runtime updated target (direction target))
+  | caughtPrimitive op args writes handler =>
+    have same := arguments args (fun _ member => member)
+    simp only [FullSsa.execExt, ExtBlock.relocate, FullSsa.execExtPrimitive, regs, same]
+    cases inputs : args.mapM (Operand.read state.frame.regs) with
+    | none => rfl
+    | some values =>
+      have sameEval : op.eval runtime (layout.state state).currentModule (layout.state state).process values =
+          op.eval runtime state.currentModule state.process values := rfl
+      simp only [sameEval]
+      cases evaluates : op.eval runtime state.currentModule state.process values with
+      | malformed => rfl
+      | values defs process trace =>
+        dsimp only
+        cases bind : bindResults state.frame.regs writes defs with
+        | none => rfl
+        | some written =>
+          dsimp only
+          rw [layout.advance state adjacent]
+          rfl
+      | failed exception process trace =>
+        rw [layout.prepend]
+        rfl
+  | caughtCall term handler =>
+    have empty : (layout.state state).frame.handlers.isEmpty = state.frame.handlers.isEmpty := by
+      simp [PcLayout.state, PcLayout.frame]
+    simp only [FullSsa.execExt, ExtBlock.relocate, rewriteControl_protectable, empty]
+    by_cases guard : (!state.frame.handlers.isEmpty || !term.protectable) = true
+    · rw [if_pos guard, if_pos guard]
+      rfl
+    · rw [if_neg guard, if_neg guard]
+      let inner : State World :=
+        { state with frame := { state.frame with handlers := [handler.handler] }, stack := [] }
+      have call := layout.execControl runtime source target inner term read exports funs reads adjacent direction
+      simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at guard
+      have modules : ∀ events next, execTerm runtime source inner term = .next events next →
+          ∀ saved ∈ next.stack, saved.frame.point.modAtom = state.currentModule := by
+        intro events next result saved member
+        rcases protected_out handler.handler rfl guard.2 result with ⟨-, all⟩ | ⟨empty, -⟩
+        · rcases all saved member with nothing | ⟨-, module⟩
+          · cases nothing
+          · exact module
+        · rw [empty] at member
+          cases member
+      exact (congrArg (FullSsa.finishCaughtCall (layout.state state) _) call).trans
+        (layout.finishCaughtCall state handler.handler _ modules)
+  | select kind operand cases fallback =>
+    have same := reads operand (by simp [extOperands, ExtBlock.operands])
+    simp only [FullSsa.execExt, ExtBlock.relocate, regs, same]
+    cases operand.read state.frame.regs with
+    | none => rfl
+    | some value =>
+      simp only
+      rw [selectDestination_map (Edge.relocate (layout state.currentModule) read)]
+      refine layout.execEdge runtime state _ read ?_ (direction _)
+      intro arg member
+      apply reads
+      have chosen := selectDestination_mem kind value cases fallback
+      simp only [extOperands, ExtBlock.operands, List.mem_cons, List.mem_flatMap, List.mem_map]
+      right
+      rcases chosen with same | inCases
+      · exact ⟨_, .inl same, arg, member, rfl⟩
+      · exact ⟨_, .inr (List.mem_map.mp inCases), arg, member, rfl⟩
+  | recvPeek message flag =>
+    simp only [FullSsa.execExt, ExtBlock.relocate]
+    rw [layout.advance state adjacent]
+    rfl
+  | recvWait duration timedOut resume =>
+    have same := reads duration (by simp [extOperands, ExtBlock.operands])
+    simp only [FullSsa.execExt, ExtBlock.relocate, regs, same]
+    cases duration.read state.frame.regs with
+    | none => rfl
+    | some value =>
+      exact layout.execWait runtime state value (some timedOut) resume read
+        (fun arg member => reads arg.2 (by
+          simp only [extOperands, ExtBlock.operands, List.mem_cons, List.mem_map]
+          exact .inr ⟨arg, member, rfl⟩)) adjacent direction (directionNext trivial)
+  | recvWaitForever resume =>
+    simp only [FullSsa.execExt, ExtBlock.relocate]
+    exact layout.execWait runtime state _ none resume read
+      (fun arg member => reads arg.2 (by
+        simp only [extOperands, ExtBlock.operands, List.mem_map]
+        exact ⟨arg, member, rfl⟩)) adjacent direction (directionNext trivial)
+  | landing kind writes =>
+    simp only [FullSsa.execExt, ExtBlock.relocate, regs]
+    cases caught : state.frame.caught with
+    | none =>
+      have shifted : (layout.state state).frame.caught = none := by
+        simp [PcLayout.state, PcLayout.frame, caught]
+      rw [shifted]
+      rfl
+    | some pair =>
+      obtain ⟨handler, exc⟩ := pair
+      have shifted : (layout.state state).frame.caught =
+          some (layout.handler state.currentModule handler, exc) := by
+        simp [PcLayout.state, PcLayout.frame, caught, State.currentModule]
+      rw [shifted]
+      simp only [PcLayout.handler]
+      by_cases kindMatch : handler.kind = kind
+      · simp only [kindMatch, ite_true]
+        cases bindResults state.frame.regs writes (landingValues runtime kind exc) with
+        | none => rfl
+        | some written =>
+          rw [layout.advance state adjacent]
+          rfl
+      · simp only [kindMatch, ite_false]
+        rfl
+
 /-- Relocate all control addresses and rewrite operand uses. Definition
 slots and logical closure identities keep their original meaning. -/
 def rewriteBlock (pc : Nat → Nat) (read : Operand → Operand) : Block → Block
   | .prim body => .prim { body with args := body.args.map read, failBlock := body.failBlock.map pc }
   | .control term => .control (rewriteControl pc read term)
+  | .ext body => .ext (body.relocate pc read (rewriteControl pc read))
+
+/-- The identity rewrite leaves every row unchanged. -/
+theorem rewriteBlock_id_id (row : Block) : rewriteBlock id id row = row := by
+  cases row with
+  | ext body =>
+    have edgeIdentity (edge : Edge) : edge.relocate id id = edge := by
+      cases edge
+      simp [Edge.relocate]
+    cases body with
+    | caughtCall call handler =>
+      cases call <;> simp [rewriteBlock, ExtBlock.relocate, ExceptionTarget.relocate, rewriteControl]
+      case condBr condition yes no =>
+        cases yes
+        cases no
+        simp [rewriteEdge]
+    | select kind value cases fallback =>
+      simp [rewriteBlock, ExtBlock.relocate, edgeIdentity]
+    | recvWait duration timedOut resume =>
+      simp [rewriteBlock, ExtBlock.relocate, edgeIdentity]
+    | recvWaitForever resume =>
+      simp [rewriteBlock, ExtBlock.relocate, edgeIdentity]
+    | _ => simp [rewriteBlock, ExtBlock.relocate, ExceptionTarget.relocate]
+  | prim body => simp [rewriteBlock]
+  | control term =>
+    cases term <;> simp [rewriteBlock, rewriteControl]
+    case condBr condition yes no =>
+      cases yes
+      cases no
+      simp [rewriteEdge]
 
 theorem rewriteBlock_local (pc : Nat → Nat) (read : Operand → Operand) (block : Block) :
     ssaLocalBlock (rewriteBlock pc read block) = ssaLocalBlock block := by
   cases block with
   | prim _ => rfl
   | control term => cases term <;> rfl
+  | ext body => cases body <;> rfl
 
 namespace Compaction
 
@@ -1015,10 +1318,21 @@ theorem keptControl_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Op
 def blockOperands : Block → List Operand
   | .prim body => body.args
   | .control term => controlOperands term
+  | .ext body => extOperands body
+
+/-- A wait row resumes from the row after it, so a compaction keeps that row. -/
+def WaitNextKept (keep : Nat → Nat → Bool) (program : Program) : Prop :=
+  ∀ m pc body, (program.blocks m)[pc]? = some (Block.ext body) → keep m pc = true → keep m (pc + 1) = true
+
+/-- A program without extended rows constrains no compaction. -/
+theorem WaitNextKept.of_no_ext {keep : Nat → Nat → Bool} {program : Program}
+    (none : ∀ (m pc : Nat) (body : ExtBlock), (program.blocks m)[pc]? ≠ some (Block.ext body)) : WaitNextKept keep program :=
+  fun m pc body found _ => (none m pc body found).elim
 
 theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (runtime : Runtime World) (program : Program) (state : State World)
     (retained : keep state.currentModule state.frame.point.pc = true)
+    (waitNext : WaitNextKept keep program)
     (sameReads : ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
       ∀ operand ∈ blockOperands block,
         (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
@@ -1045,6 +1359,22 @@ theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand �
     | control term =>
       exact keptControl_step keep use runtime program state term retained lookup
         (sameReads (.control term) lookup)
+    | ext body =>
+      have relocated :
+          ((apply keep use program).blocks (layout.state state).currentModule)[(layout.state state).frame.point.pc]? =
+            some (rewriteBlock (layout state.currentModule) (use state.currentModule state.frame.point.pc) (.ext body)) :=
+        relocated_block keep use program state (.ext body) retained lookup
+      change step runtime (apply keep use program) (layout.state state) =
+        layout.result (step runtime program state)
+      simp only [step, relocated, lookup, exec, rewriteBlock]
+      have nextKept := waitNext state.currentModule state.frame.point.pc body lookup retained
+      apply layout.execExt runtime program (apply keep use program) state body _ rfl rfl
+        (sameReads (.ext body) lookup)
+      · simp only [layout, position_next, retained, ite_true]
+      · intro target
+        exact jump_direction (keep state.currentModule) _ target retained
+      · intro _ target
+        exact jump_direction (keep state.currentModule) _ target nextKept
 
 theorem kept_localPoint (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (program : Program) (state : State World)
@@ -1069,6 +1399,7 @@ instruction may keep its stack or unwind to a proper suffix. -/
 theorem kept_localStep (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (runtime : Runtime World) (program : Program) (state : State World)
     (retained : keep state.currentModule state.frame.point.pc = true)
+    (waitNext : WaitNextKept keep program)
     (sameReads : ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
       ∀ operand ∈ blockOperands block,
         (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
@@ -1080,7 +1411,7 @@ theorem kept_localStep (keep : Nat → Nat → Bool) (use : Nat → Nat → Oper
   let layout : PcLayout := fun modAtom => position (keep modAtom)
   have relocatedStep :
       step runtime (apply keep use program) (layout.state state) = layout.result (step runtime program state) :=
-    kept_step keep use runtime program state retained sameReads
+    kept_step keep use runtime program state retained waitNext sameReads
   have relocatedPoint :
       ssaLocalPoint (apply keep use program) (layout.state state) = ssaLocalPoint program state :=
     kept_localPoint keep use program state retained
@@ -1234,7 +1565,8 @@ noncomputable def silentSimulation (keep : Nat → Nat → Bool) (use : Nat → 
       ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
         ∀ operand ∈ blockOperands block,
           (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
-            operand.read state.frame.regs) :
+            operand.read state.frame.regs)
+    (waitNext : WaitNextKept keep program) :
     StutteringSimulation (step runtime (apply keep use program)) (step runtime program) := by
   classical
   let layout : PcLayout := fun modAtom => position (keep modAtom)
@@ -1247,7 +1579,8 @@ noncomputable def silentSimulation (keep : Nat → Nat → Bool) (use : Nat → 
     exact ⟨takes, by simpa only [takes] using closed before validBefore⟩
   obtain ⟨distance, ready, path, validReady, projected, retained⟩ :=
     replayAdvances (step runtime program) keep program valid outside advances state validState
-  have matched := kept_step keep use runtime program ready retained (substitutions ready validReady retained)
+  have matched := kept_step keep use runtime program ready retained waitNext
+    (substitutions ready validReady retained)
   change step runtime (apply keep use program) (layout.state ready) =
     layout.result (step runtime program ready) at matched
   rw [projected] at matched
@@ -1273,7 +1606,8 @@ noncomputable def silentPreemption (keep : Nat → Nat → Bool) (use : Nat → 
         ∀ operand ∈ blockOperands block,
           (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
             operand.read state.frame.regs)
-    (cert : PreemptionCertificate (ssaLocalStep runtime program)) :
+    (cert : PreemptionCertificate (ssaLocalStep runtime program))
+    (waitNext : WaitNextKept keep program) :
     PreemptionCertificate (ssaLocalStep runtime (apply keep use program)) := by
   let layout : PcLayout := fun modAtom => position (keep modAtom)
   let related := fun (target source : State World) => target = layout.state source
@@ -1288,7 +1622,8 @@ noncomputable def silentPreemption (keep : Nat → Nat → Bool) (use : Nat → 
   obtain ⟨count, ready, path, _, projected, retained⟩ :=
     replayAdvances (ssaLocalStep runtime program) keep program (fun _ => True) outside
       (fun before _ dropped => ⟨omissions before dropped, trivial⟩) original trivial
-  have matched := kept_localStep keep use runtime program ready retained (substitutions ready retained)
+  have matched := kept_localStep keep use runtime program ready retained waitNext
+    (substitutions ready retained)
   change ssaLocalStep runtime (apply keep use program) (layout.state ready) =
     layout.result (ssaLocalStep runtime program ready) at matched
   rw [projected, takes] at matched

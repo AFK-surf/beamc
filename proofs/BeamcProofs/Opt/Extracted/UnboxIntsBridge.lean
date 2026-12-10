@@ -1179,6 +1179,7 @@ inductive UnboxIntsContRel (env : UnboxIntsEnv edit hpwf hsrc htgt) :
       cT.workerDsts = cS.workerDsts →
       (∀ d, d ∈ cS.workerDsts.getD [cS.dst] →
         ∃ vd, vd ∈ verifierDestinations ins ∧ d = CoreToFullSsa.slot env.entry vd) →
+      cS.callHandler = none → cT.callHandler = none →
       UnboxIntsContRel env cS cT
 
 /-- Whole-state simulation relation for `unbox_ints`, carrying source reachability so

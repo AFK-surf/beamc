@@ -297,11 +297,13 @@ def MovedBlock (callPc edgePc side : Nat → Nat) (readOp : Operand → Operand)
     block' = .prim { body with args := body.args.map readOp, failBlock := body.failBlock.map side }
   | .control term, .control term' => MovedTerm callPc edgePc readOp term term'
   | .control _, .prim _ => False
+  | _, _ => False
 
 /-- The operands a block reads. -/
 def blockOperands : Block → List Operand
   | .prim body => body.args
   | .control term => termOperands term
+  | .ext body => body.operands
 
 /-- What a moved block needs to step in lockstep: the reads of its
 rewritten operands, its successors related with the views they land in, and
@@ -362,6 +364,8 @@ theorem Related.block (runtime : Runtime World) {source target : Program}
         (fun mode found notTail => landing.resumes term mode rfl found notTail)
         (fun cost same => landing.checked cost (by rw [same])) (landing.tailFree term rfl)
         (landing.plain term rfl)
+    | ext => exact absurd moved (by simp [MovedBlock])
+  | ext body => exact absurd moved (by simp [MovedBlock])
 
 open Lean Elab Tactic in
 local elab "unfold_rewrite_control" : tactic => do
@@ -381,6 +385,7 @@ theorem moved_rewrite (pc : Nat → Nat) (readOp : Operand → Operand) {block :
     cases term <;> simp only [Gvn.ReferenceBlock] at shape
     all_goals unfold_rewrite_control
     all_goals simp [MovedBlock, MovedTerm]
+  | ext body => exact absurd shape (by simp [Gvn.ReferenceBlock])
 
 end Lock
 

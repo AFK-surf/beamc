@@ -192,10 +192,10 @@ theorem continuationAgreement_hoistExt_keep {modAtom baseBefore baseAfter lenBef
     (hadv : (hoistExtRelocation modAtom baseBefore baseAfter lenBefore lenAfter).points
       s.advance.frame.point t.advance.frame.point) :
     ContinuationAgreement (hoistExtRelocation modAtom baseBefore baseAfter lenBefore lenAfter)
-      ⟨s.advance.frame, d, none⟩ ⟨t.advance.frame, d, none⟩ :=
+      ⟨s.advance.frame, d, none, none⟩ ⟨t.advance.frame, d, none, none⟩ :=
   ⟨⟨hadv, hframe.regs, hframe.sourceHandlers, hframe.targetHandlers,
       hframe.sourceCaught, hframe.targetCaught⟩,
-   List.Forall₂.cons rfl .nil⟩
+   List.Forall₂.cons rfl .nil, ⟨rfl, rfl⟩⟩
 
 theorem continuationAgreement_hoistExt_keepMany {modAtom baseBefore baseAfter lenBefore lenAfter : Nat}
     {s t : State World} {ds : List Nat}
@@ -204,9 +204,9 @@ theorem continuationAgreement_hoistExt_keepMany {modAtom baseBefore baseAfter le
     (hadv : (hoistExtRelocation modAtom baseBefore baseAfter lenBefore lenAfter).points
       s.advance.frame.point t.advance.frame.point) :
     ContinuationAgreement (hoistExtRelocation modAtom baseBefore baseAfter lenBefore lenAfter)
-      ⟨s.advance.frame, 0, some ds⟩ ⟨t.advance.frame, 0, some ds⟩ := by
+      ⟨s.advance.frame, 0, some ds, none⟩ ⟨t.advance.frame, 0, some ds, none⟩ := by
   refine ⟨⟨hadv, hframe.regs, hframe.sourceHandlers, hframe.targetHandlers,
-      hframe.sourceCaught, hframe.targetCaught⟩, ?_⟩
+      hframe.sourceCaught, hframe.targetCaught⟩, ?_, ⟨rfl, rfl⟩⟩
   change List.Forall₂ (fun l r => some l = some r) ds ds
   induction ds with
   | nil => exact .nil

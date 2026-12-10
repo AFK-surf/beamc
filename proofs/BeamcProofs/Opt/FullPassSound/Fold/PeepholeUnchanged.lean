@@ -25,6 +25,7 @@ theorem reference_local_result {program : Program} {state : State World} {body :
     (handlers : NoReferenceHandlers state) :
     LocalResult state (exec runtime program state body) := by
   cases body with
+  | ext _ => exact False.elim shape
   | prim primitive => exact local_primitive runtime state handlers primitive
   | control term =>
     cases term <;> first
@@ -86,6 +87,7 @@ theorem replay_unchanged_local
       (exec runtime source before body)
       (exec runtime target compared (rewriteBlock (coordinates.layout before.currentModule) id body)) := by
     cases body with
+    | ext _ => exact False.elim shape
     | prim primitive =>
       simp only [exec, rewriteBlock]
       apply same.prim runtime primitive id sourceHandlers.1 targetHandlers.1 sourceHandlers.2 targetHandlers.2

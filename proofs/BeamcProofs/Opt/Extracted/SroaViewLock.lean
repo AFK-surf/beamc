@@ -80,8 +80,8 @@ structure Related (s t : State World) : Prop where
   frame : FrameRel rel view s.frame t.frame
   stack : ∃ b, Stack rel view wrapC editC flagged b s.stack t.stack ∧ (b = true → flagged s.frame.point)
   process : SameProcess s.process t.process
-  saved : ∀ c ∈ s.stack, c.frame.handlers = []
-  savedTarget : ∀ c ∈ t.stack, c.frame.handlers = []
+  saved : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none
+  savedTarget : ∀ c ∈ t.stack, c.frame.handlers = [] ∧ c.callHandler = none
 
 /-- One step of each run: the same observable trace and related states, the
 same end, or a stuck second run. -/
@@ -204,18 +204,20 @@ theorem Related.enterCall {s t : State World} (related : Related rel view wrapC 
   obtain ⟨b, stack, flag⟩ := related.stack
   have pushed (dst : Nat) (workers : Option (List Nat)) (notTail : mode ≠ .tail)
       (dsts : workers.getD [dst] = modeDsts mode) :
-      Stack rel view wrapC editC flagged false (⟨s.advance.frame, dst, workers⟩ :: s.stack)
-        (⟨t.advance.frame, dst, workers⟩ :: t.stack) := by
+      Stack rel view wrapC editC flagged false (⟨s.advance.frame, dst, workers, none⟩ :: s.stack)
+        (⟨t.advance.frame, dst, workers, none⟩ :: t.stack) := by
     obtain ⟨advanced, writes, stay⟩ := resumes notTail
     refine .cons ⟨advanced, fun values tr written => ?_⟩ stack (fun isB => stay (flag isB))
     simp only [dsts] at written ⊢
     exact writes values tr written
-  have savedS (c : Continuation) (handlers : c.frame.handlers = []) : ∀ x ∈ c :: s.stack, x.frame.handlers = [] := by
+  have savedS (c : Continuation) (handlers : c.frame.handlers = [] ∧ c.callHandler = none) :
+      ∀ x ∈ c :: s.stack, x.frame.handlers = [] ∧ x.callHandler = none := by
     intro x member
     rcases List.mem_cons.mp member with rfl | later
     · exact handlers
     · exact related.saved x later
-  have savedT (c : Continuation) (handlers : c.frame.handlers = []) : ∀ x ∈ c :: t.stack, x.frame.handlers = [] := by
+  have savedT (c : Continuation) (handlers : c.frame.handlers = [] ∧ c.callHandler = none) :
+      ∀ x ∈ c :: t.stack, x.frame.handlers = [] ∧ x.callHandler = none := by
     intro x member
     rcases List.mem_cons.mp member with rfl | later
     · exact handlers
@@ -226,10 +228,10 @@ theorem Related.enterCall {s t : State World} (related : Related rel view wrapC 
       related.savedTarget⟩
   | keep dst =>
     exact ⟨rfl, frame, ⟨false, pushed dst none (by simp) rfl, fun no => by cases no⟩, related.process,
-      savedS _ related.frame.handlers, savedT _ related.frame.targetHandlers⟩
+      savedS _ ⟨related.frame.handlers, rfl⟩, savedT _ ⟨related.frame.targetHandlers, rfl⟩⟩
   | keepMany dsts =>
     exact ⟨rfl, frame, ⟨false, pushed 0 (some dsts) (by simp) rfl, fun no => by cases no⟩, related.process,
-      savedS _ related.frame.handlers, savedT _ related.frame.targetHandlers⟩
+      savedS _ ⟨related.frame.handlers, rfl⟩, savedT _ ⟨related.frame.targetHandlers, rfl⟩⟩
 
 /-- **Returning into a plain saved caller.** -/
 theorem Related.returnValues {s t : State World} (related : Related rel view wrapC editC flagged s t)

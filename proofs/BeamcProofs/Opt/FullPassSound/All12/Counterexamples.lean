@@ -173,7 +173,7 @@ private def returnProgram : Program :=
 private def returnFrame : Frame := ⟨⟨0, 0⟩, fun _ => some .nil, [], none⟩
 
 private def returnState (process : Process World) (depth : Nat) : State World :=
-  ⟨returnFrame, List.replicate depth ⟨returnFrame, 0, none⟩, { process with reds := 0 }⟩
+  ⟨returnFrame, List.replicate depth ⟨returnFrame, 0, none, none⟩, { process with reds := 0 }⟩
 
 private theorem returnStep (runtime : Runtime World) (process : Process World) (depth : Nat) :
     step runtime returnProgram (returnState process (depth + 1)) =

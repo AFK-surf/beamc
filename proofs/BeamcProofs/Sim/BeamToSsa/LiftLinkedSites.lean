@@ -422,7 +422,7 @@ theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram}
     {sourceEntry targetEntry : Point} {dst : Nat} {workerDsts : Option (List Nat)}
     (site : ProtectedCallSite source program s t edge values sourceEntry targetEntry dst workerDsts left right)
     (clear : t.frame.handlers = []) (agreement : StatesAgree core program s t)
-    (saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none⟩
+    (saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       (LiftSsaExt.protectedContinuation t edge dst workerDsts))
     (callee : FrameSite core ⟨sourceEntry, fun i => values[i]?, [], none⟩
       ⟨targetEntry, fun i => values[i]?, [], none⟩) :

@@ -55,8 +55,8 @@ theorem ru_callLocal_step {World : Type} (runtime : Runtime World)
     · rw [hm, hsp, htp]; exact env.entry_frame_rel _
     · exact .ext rfl hok htp rfl rfl rfl rfl rfl
   exact env.ru_enterCall_step runtime hS hT hfrCallee
-    (fun dst h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl⟩)
-    (fun dsts h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl⟩)
+    (fun dst h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩)
+    (fun dsts h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩)
     hstack (by simp [State.charge, hproc])
 
 theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
@@ -147,11 +147,11 @@ theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
       (by rw [hfrEqS]; exact hhS) (by rw [hfrEqT]; exact hhT)
       (by rw [hstkEqS, hstkEqT]; exact hstack)
   have hcontK : ∀ dst, mode = .keep dst →
-      env.RuContRel ⟨s1.advance.frame, dst, none⟩ ⟨t1.advance.frame, dst, none⟩ := fun dst h =>
-    ⟨by simpa [State.advance, State.atPc, hfrEqS, hfrEqT] using hadvFrame (by rw [h]; simp), rfl, rfl⟩
+      env.RuContRel ⟨s1.advance.frame, dst, none, none⟩ ⟨t1.advance.frame, dst, none, none⟩ := fun dst h =>
+    ⟨by simpa [State.advance, State.atPc, hfrEqS, hfrEqT] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩
   have hcontM : ∀ dsts, mode = .keepMany dsts →
-      env.RuContRel ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩ := fun dsts h =>
-    ⟨by simpa [State.advance, State.atPc, hfrEqS, hfrEqT] using hadvFrame (by rw [h]; simp), rfl, rfl⟩
+      env.RuContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩ := fun dsts h =>
+    ⟨by simpa [State.advance, State.atPc, hfrEqS, hfrEqT] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩
   cases hexpId : (CoreToFullSsa.programLink p).exportId modA funA vals.length with
   | none =>
     obtain ⟨hSext, hText⟩ := env.info.exportsEqExternal modA funA vals.length hexpId
@@ -282,8 +282,8 @@ theorem ru_callFun_step {World : Type} (runtime : Runtime World)
               (by rw [hstepS]; simp only [callFun, har, ↓reduceIte, hfs, hsigOkS, tracedStep_prepend_prepend, pre, hchEq])
               (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, tracedStep_prepend_prepend, pre])
               hfrCallee
-              (fun dst h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl⟩)
-              (fun dsts h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl⟩)
+              (fun dst h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩)
+              (fun dsts h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩)
               hstack (by simp [State.charge, hproc])
           · exact .of_stuck (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, TracedStep.prepend])
     | exported modA funA arity =>

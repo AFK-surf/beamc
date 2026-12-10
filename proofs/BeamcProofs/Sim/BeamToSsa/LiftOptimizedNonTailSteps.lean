@@ -109,7 +109,7 @@ private def callSite (runtime : Runtime World) (process : Process World) (value 
   s.advance.withRegs (s.frame.regs.write 4 passed)
 
 def saved (runtime : Runtime World) (process : Process World) (value : FullVal) : Continuation :=
-  ⟨(callSite runtime process value).advance.frame, 0, some [5]⟩
+  ⟨(callSite runtime process value).advance.frame, 0, some [5], none⟩
 
 private def calleeStart (runtime : Runtime World) (process : Process World) (value : FullVal) : State World :=
   LiftMixed.afterCall ((callSite runtime process value).charge runtime 1).2 ⟨31, 6⟩ [passed] (.keepMany [5])

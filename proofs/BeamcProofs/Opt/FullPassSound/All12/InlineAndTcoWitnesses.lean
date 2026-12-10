@@ -257,7 +257,7 @@ private theorem inlineFullSsa_terminates {World : Type} (runtime : Runtime World
   rcases hch : Spec.charge runtime.sliceReds process.reds 1 with ⟨trCall, reds'⟩
   have heraseCall : eraseRuntimeEvents trCall = [] := eraseRuntimeEvents_charge_nil hch
   let s1c : State World := { s1 with process := { s1.process with reds := reds' } }
-  let savedCont : FullMachine.Continuation := ⟨s1c.advance.frame, 0, none⟩
+  let savedCont : FullMachine.Continuation := ⟨s1c.advance.frame, 0, none, none⟩
   let s2 : State World := ⟨⟨⟨25, 7⟩, fun reg => ([arg] : List FullVal)[reg]?, [], none⟩, [savedCont], s1c.process⟩
   let s3 : State World := s2.atPc 8
   let s4 : State World := (s3.withRegs (s3.frame.regs.write 0 (.int 15))).atPc 9
@@ -328,7 +328,7 @@ private theorem inlineBeforeFullSsa_terminates {World : Type} (runtime : Runtime
   rcases hch : Spec.charge runtime.sliceReds process.reds 1 with ⟨trCall, reds'⟩
   have heraseCall : eraseRuntimeEvents trCall = [] := eraseRuntimeEvents_charge_nil hch
   let b0c : State World := { b0 with process := { b0.process with reds := reds' } }
-  let savedCont : FullMachine.Continuation := ⟨b0c.advance.frame, 0, some [2]⟩
+  let savedCont : FullMachine.Continuation := ⟨b0c.advance.frame, 0, some [2], none⟩
   let b1 : State World := ⟨⟨⟨25, 2⟩, fun reg => ([arg] : List FullVal)[reg]?, [], none⟩, [savedCont], b0c.process⟩
   let b2 : State World := (b1.withRegs (b1.frame.regs.write 2 (.int 15))).atPc 3
   let b3 : State World := ⟨{ savedCont.frame with regs := savedCont.frame.regs.write 2 (.int 15) }, [], b2.process⟩

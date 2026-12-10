@@ -131,6 +131,8 @@ structure RuContRel (env : RuEnv layout hwf hfi hq hsrc htgt) (cS cT : Continuat
   frame : env.RuFrameRel cS.frame cT.frame
   dst : cS.dst = cT.dst
   workerDsts : cS.workerDsts = cT.workerDsts
+  /-- Reference code saves no protected call's exception edge. -/
+  plain : cS.callHandler = none ∧ cT.callHandler = none
 
 /-- Whole-state simulation relation for `opt.rewrite.remove_unreachable`. -/
 structure RuRel (env : RuEnv layout hwf hfi hq hsrc htgt) {World : Type}
@@ -277,13 +279,25 @@ theorem ru_initial_rel (env : RuEnv layout hwf hfi hq hsrc htgt) {World : Type}
 
 private theorem unwind_empty_handlers {World : Type} (proc : Process World) (exc : Exception)
     (frame : Frame) (stack : List Continuation)
-    (hf : frame.handlers = []) (hs : ∀ c ∈ stack, c.frame.handlers = []) :
+    (hf : frame.handlers = []) (hs : ∀ c ∈ stack, c.frame.handlers = [])
+    (hp : ∀ c ∈ stack, c.callHandler = none) :
     unwind proc exc frame stack = .done [.evExit exc] (.exited exc) := by
   induction stack generalizing frame with
   | nil => unfold unwind; rw [hf]
   | cons c rest ih =>
     unfold unwind; rw [hf]
+    simp only [hp c (List.mem_cons_self ..)]
     exact ih c.frame (hs c (List.mem_cons_self ..)) (fun x hx => hs x (List.mem_cons_of_mem _ hx))
+      (fun x hx => hp x (List.mem_cons_of_mem _ hx))
+
+theorem stack_plain (env : RuEnv layout hwf hfi hq hsrc htgt)
+    {sStk tStk : List Continuation} (hstack : List.Forall₂ env.RuContRel sStk tStk) :
+    (∀ c ∈ sStk, c.callHandler = none) ∧ (∀ c ∈ tStk, c.callHandler = none) := by
+  induction hstack with
+  | nil => exact ⟨by simp, by simp⟩
+  | cons hc _ ih =>
+    exact ⟨fun c h => by rcases List.mem_cons.mp h with rfl | h; exact hc.plain.1; exact ih.1 c h,
+           fun c h => by rcases List.mem_cons.mp h with rfl | h; exact hc.plain.2; exact ih.2 c h⟩
 
 theorem stack_handlers_empty (env : RuEnv layout hwf hfi hq hsrc htgt)
     {sStk tStk : List Continuation} (hstack : List.Forall₂ env.RuContRel sStk tStk) :
@@ -304,10 +318,11 @@ theorem ru_raise_step {World : Type} (runtime : Runtime World)
     (hstack : List.Forall₂ env.RuContRel s1.stack t1.stack) :
     RuStepResult runtime env s t := by
   obtain ⟨hsH, htH⟩ := env.stack_handlers_empty hstack
+  obtain ⟨hsP, htP⟩ := env.stack_plain hstack
   have hS : FullSsa.step runtime source s = .done (pre ++ [.evExit exc]) (.exited exc) := by
-    rw [hstepS, State.raise, unwind_empty_handlers _ _ _ _ hhS hsH]; rfl
+    rw [hstepS, State.raise, unwind_empty_handlers _ _ _ _ hhS hsH hsP]; rfl
   have hT : FullSsa.step runtime target t = .done (pre ++ [.evExit exc]) (.exited exc) := by
-    rw [hstepT, State.raise, unwind_empty_handlers _ _ _ _ hhT htH]; rfl
+    rw [hstepT, State.raise, unwind_empty_handlers _ _ _ _ hhT htH htP]; rfl
   exact .of_lockstep_done hS hT
 
 theorem ru_returnValues_step {World : Type} (runtime : Runtime World)
@@ -368,9 +383,9 @@ theorem ru_enterCall_step {World : Type} (runtime : Runtime World)
       ⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩
       ⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩)
     (hcontKeep : ∀ dst, mode = .keep dst →
-      env.RuContRel ⟨s1.advance.frame, dst, none⟩ ⟨t1.advance.frame, dst, none⟩)
+      env.RuContRel ⟨s1.advance.frame, dst, none, none⟩ ⟨t1.advance.frame, dst, none, none⟩)
     (hcontMany : ∀ dsts, mode = .keepMany dsts →
-      env.RuContRel ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩)
+      env.RuContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩)
     (hstack : List.Forall₂ env.RuContRel s1.stack t1.stack)
     (hproc : s1.process = t1.process) :
     RuStepResult runtime env s t := by
@@ -384,15 +399,15 @@ theorem ru_enterCall_step {World : Type} (runtime : Runtime World)
       ⟨hframeCallee, hstack, hproc⟩
   | keep dst =>
     exact .of_lockstep_next (ev := pre)
-      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, dst, none⟩ :: s1.stack, s1.process⟩)
-      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, dst, none⟩ :: t1.stack, t1.process⟩)
+      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, dst, none, none⟩ :: s1.stack, s1.process⟩)
+      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, dst, none, none⟩ :: t1.stack, t1.process⟩)
       (hstepS.trans (by simp [enterCall, TracedStep.prepend]))
       (hstepT.trans (by simp [enterCall, TracedStep.prepend]))
       ⟨hframeCallee, .cons (hcontKeep dst rfl) hstack, hproc⟩
   | keepMany dsts =>
     exact .of_lockstep_next (ev := pre)
-      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, 0, some dsts⟩ :: s1.stack, s1.process⟩)
-      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, 0, some dsts⟩ :: t1.stack, t1.process⟩)
+      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, 0, some dsts, none⟩ :: s1.stack, s1.process⟩)
+      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, 0, some dsts, none⟩ :: t1.stack, t1.process⟩)
       (hstepS.trans (by simp [enterCall, TracedStep.prepend]))
       (hstepT.trans (by simp [enterCall, TracedStep.prepend]))
       ⟨hframeCallee, .cons (hcontMany dsts rfl) hstack, hproc⟩

@@ -128,7 +128,7 @@ theorem relocated_primitive (env : RuEnv layout wf atFn replace before after)
         dsimp only [address, pc]
         rw [mappedPc, here]
         exact direction
-    refine ⟨?_, fun _ => fallthrough, side.2⟩
+    refine ⟨?_, fun _ => fallthrough, side.2, fun _ h => by first | cases h | simp [rewriteBlock, rewriteControl] at h⟩
     have newBodyEq : newBody = {left with failBlock := left.failBlock.map address} := by
       cases left
       cases newBody

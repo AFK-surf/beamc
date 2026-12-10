@@ -17,6 +17,9 @@ structure FrameInside (inside : Point → Prop) (frame : Frame) : Prop where
 structure StateInside {World : Type} (inside : Point → Prop) (state : State World) : Prop where
   frame : FrameInside inside state.frame
   callers : ∀ caller ∈ state.stack, FrameInside inside caller.frame
+  /-- A protected call's exception edge, recorded on its caller, lands in the region. -/
+  edges : ∀ caller ∈ state.stack, ∀ handler, caller.callHandler = some handler →
+    inside ⟨caller.frame.point.modAtom, handler.target⟩
 
 def Stays {World : Type} (inside : Point → Prop) : TracedStep (State World) → Prop
   | .next _ state | .blocked _ state => StateInside inside state
@@ -31,7 +34,7 @@ theorem StateInside.jump {World : Type} {inside : Point → Prop} {s : State Wor
     (started : StateInside inside s) (runtime : Runtime World) {pc : Nat}
     (target : inside ⟨s.frame.point.modAtom, pc⟩) : Stays inside (jump runtime s pc) := by
   unfold FullMachine.jump
-  split <;> exact ⟨⟨target, started.frame.handlers⟩, started.callers⟩
+  split <;> exact ⟨⟨target, started.frame.handlers⟩, started.callers, started.edges⟩
 
 /-- Only a call that saves a continuation needs its fallthrough address. -/
 def ReturnAddressInside (inside : Point → Prop) (point : Point) : CallMode → Prop
@@ -54,14 +57,22 @@ theorem StateInside.enterCall {World : Type} {inside : Point → Prop} {s : Stat
     (returned : ReturnAddressInside inside s.frame.point mode) :
     Stays inside (FullMachine.enterCall s entry args mode) := by
   have callee : FrameInside inside ⟨entry, (fun slot => args[slot]?), [], none⟩ := ⟨target, by simp⟩
+  have plainEdges (caller : Continuation) (plain : caller.callHandler = none) :
+      ∀ cont ∈ caller :: s.stack, ∀ handler, cont.callHandler = some handler →
+        inside ⟨cont.frame.point.modAtom, handler.target⟩ := by
+    intro cont member handler recorded
+    rcases List.mem_cons.mp member with rfl | previous
+    · rw [plain] at recorded
+      cases recorded
+    · exact started.edges cont previous handler recorded
   cases mode with
-  | tail => exact ⟨callee, started.callers⟩
+  | tail => exact ⟨callee, started.callers, started.edges⟩
   | keep dst =>
-    exact ⟨callee, call_stack_inside (caller := ⟨s.advance.frame, dst, none⟩)
-      ⟨returned, started.frame.handlers⟩ started.callers⟩
+    exact ⟨callee, call_stack_inside (caller := ⟨s.advance.frame, dst, none, none⟩)
+      ⟨returned, started.frame.handlers⟩ started.callers, plainEdges _ rfl⟩
   | keepMany dsts =>
-    exact ⟨callee, call_stack_inside (caller := ⟨s.advance.frame, 0, some dsts⟩)
-      ⟨returned, started.frame.handlers⟩ started.callers⟩
+    exact ⟨callee, call_stack_inside (caller := ⟨s.advance.frame, 0, some dsts, none⟩)
+      ⟨returned, started.frame.handlers⟩ started.callers, plainEdges _ rfl⟩
 
 theorem StateInside.callLocal {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (runtime : Runtime World) {pc : Nat}
@@ -71,7 +82,7 @@ theorem StateInside.callLocal {World : Type} {inside : Point → Prop} {s : Stat
   unfold FullMachine.callLocal
   apply Stays.prepend
   refine StateInside.enterCall ?_ target args mode returned
-  exact ⟨started.frame, started.callers⟩
+  exact ⟨started.frame, started.callers, started.edges⟩
 
 theorem StateInside.returnValues {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (values : List FullVal) :
@@ -84,20 +95,25 @@ theorem StateInside.returnValues {World : Type} {inside : Point → Prop} {s : S
     · have restored := started.callers caller (by
         rw [saved]
         exact List.mem_cons_self)
-      refine ⟨⟨restored.point, restored.handlers⟩, fun cont member => started.callers cont ?_⟩
-      rw [saved]
-      exact List.mem_cons_of_mem caller member
+      refine ⟨⟨restored.point, restored.handlers⟩, fun cont member => started.callers cont ?_,
+        fun cont member => started.edges cont ?_⟩
+      · rw [saved]
+        exact List.mem_cons_of_mem caller member
+      · rw [saved]
+        exact List.mem_cons_of_mem caller member
     · trivial
 
 private theorem unwind_stays {World : Type} {inside : Point → Prop} (process : Process World)
     (exception : Exception) (frame : Frame) (callers : List Continuation)
-    (current : FrameInside inside frame) (saved : ∀ caller ∈ callers, FrameInside inside caller.frame) :
+    (current : FrameInside inside frame) (saved : ∀ caller ∈ callers, FrameInside inside caller.frame)
+    (edges : ∀ caller ∈ callers, ∀ handler, caller.callHandler = some handler →
+      inside ⟨caller.frame.point.modAtom, handler.target⟩) :
     Stays inside (unwind process exception frame callers) := by
   rw [unwind.eq_def]
   cases handlers : frame.handlers with
   | cons handler rest =>
     simp only [handlers]
-    refine ⟨⟨current.handlers handler ?_, fun h member => current.handlers h ?_⟩, saved⟩
+    refine ⟨⟨current.handlers handler ?_, fun h member => current.handlers h ?_⟩, saved, edges⟩
     · rw [handlers]
       exact List.mem_cons_self
     · rw [handlers]
@@ -107,21 +123,30 @@ private theorem unwind_stays {World : Type} {inside : Point → Prop} (process :
     cases callers with
     | nil => trivial
     | cons caller rest =>
-      exact unwind_stays process exception caller.frame rest
-        (saved caller List.mem_cons_self)
-        (fun cont member => saved cont (List.mem_cons_of_mem caller member))
+      have restSaved := fun cont member => saved cont (List.mem_cons_of_mem caller member)
+      have restEdges := fun cont member => edges cont (List.mem_cons_of_mem caller member)
+      cases recorded : caller.callHandler with
+      | some handler =>
+        simp only [recorded]
+        have callerFrame := saved caller List.mem_cons_self
+        exact ⟨⟨edges caller List.mem_cons_self handler recorded, callerFrame.handlers⟩,
+          restSaved, restEdges⟩
+      | none =>
+        simp only [recorded]
+        exact unwind_stays process exception caller.frame rest
+          (saved caller List.mem_cons_self) restSaved restEdges
 termination_by callers.length
 
 theorem StateInside.raise {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (exception : Exception) :
     Stays inside (s.raise exception) :=
-  unwind_stays s.process exception s.frame s.stack started.frame started.callers
+  unwind_stays s.process exception s.frame s.stack started.frame started.callers started.edges
 
 theorem StateInside.pushHandler {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (slot target : Nat) (kind : HandlerKind)
     (next : inside s.advance.frame.point) (handlerTarget : inside ⟨s.frame.point.modAtom, target⟩) :
     Stays inside (FullMachine.pushHandler s slot target kind) := by
-  refine ⟨⟨next, ?_⟩, started.callers⟩
+  refine ⟨⟨next, ?_⟩, started.callers, started.edges⟩
   intro handler member
   rcases List.mem_cons.mp member with rfl | earlier
   · exact handlerTarget
@@ -139,7 +164,7 @@ private theorem pop_stays {World : Type} {inside : Point → Prop} {s : State Wo
   split
   · rename_i handler rest handlers
     split
-    · refine ⟨⟨next, fun h member => started.frame.handlers h ?_⟩, started.callers⟩
+    · refine ⟨⟨next, fun h member => started.frame.handlers h ?_⟩, started.callers, started.edges⟩
       rw [handlers]
       exact List.mem_cons_of_mem handler member
     · trivial
@@ -156,7 +181,7 @@ theorem StateInside.tryCase {World : Type} {inside : Point → Prop} {s : State 
   unfold FullMachine.tryCase
   split
   · split
-    · exact ⟨⟨next, started.frame.handlers⟩, started.callers⟩
+    · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
     · trivial
   · trivial
 
@@ -166,7 +191,7 @@ theorem StateInside.catchEnd {World : Type} {inside : Point → Prop} {s : State
   unfold FullMachine.catchEnd
   split
   · split
-    · exact ⟨⟨next, started.frame.handlers⟩, started.callers⟩
+    · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
     · trivial
   · exact pop_stays started slot .catchHandler next
 
@@ -185,15 +210,15 @@ theorem StateInside.waitTimeout {World : Type} {inside : Point → Prop} {s : St
   · split
     · exact started.jump runtime retry
     · split
-      · exact ⟨⟨next, started.frame.handlers⟩, started.callers⟩
+      · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
       · dsimp only
         split
         · apply Stays.prepend
           refine StateInside.jump (runtime := runtime) ?_ retry
-          exact ⟨started.frame, started.callers⟩
+          exact ⟨started.frame, started.callers, started.edges⟩
         · split
-          · exact ⟨⟨next, started.frame.handlers⟩, started.callers⟩
+          · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
           · trivial
-        · exact ⟨started.frame, started.callers⟩
+        · exact ⟨started.frame, started.callers, started.edges⟩
 
 end BeamcProofs.Opt.Extracted.ClosedCodeRegion

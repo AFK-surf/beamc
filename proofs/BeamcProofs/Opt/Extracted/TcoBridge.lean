@@ -404,6 +404,7 @@ inductive TcoContRel (env : TcoEnv edit hpwf hsrc htgt) : Continuation → Conti
       cS.frame.caught = none → cT.frame.caught = none →
       cS.workerDsts.getD [cS.dst] = dsts.map (CoreToFullSsa.slot env.entryS) →
       cT.workerDsts.getD [cT.dst] = dsts.map (CoreToFullSsa.slot env.entryT) →
+      cS.callHandler = none → cT.callHandler = none →
       TcoContRel env cS cT
   | ext {cS cT : Continuation} :
       cS.frame.point.modAtom = cT.frame.point.modAtom →
@@ -414,6 +415,7 @@ inductive TcoContRel (env : TcoEnv edit hpwf hsrc htgt) : Continuation → Conti
       cS.frame.caught = none → cT.frame.caught = none →
       cS.dst = cT.dst →
       cS.workerDsts = cT.workerDsts →
+      cS.callHandler = none → cT.callHandler = none →
       TcoContRel env cS cT
 
 /-- Whole-state simulation relation for `opt.tco.tco`. -/

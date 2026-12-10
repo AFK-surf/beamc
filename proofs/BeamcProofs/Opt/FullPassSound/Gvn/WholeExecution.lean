@@ -18,8 +18,8 @@ variable {edit : FunctionEdit input optimized index}
 
 private theorem StackAgreement.empty_handlers {layout : PcLayout} {masks : List (Nat → Bool)}
     {source target : List Continuation} (same : StackAgreement layout masks source target)
-    (empty : ∀ saved ∈ source, saved.frame.handlers = []) :
-    ∀ saved ∈ target, saved.frame.handlers = [] := by
+    (empty : ∀ saved ∈ source, saved.frame.handlers = [] ∧ saved.callHandler = none) :
+    ∀ saved ∈ target, saved.frame.handlers = [] ∧ saved.callHandler = none := by
   induction same with
   | nil => simp
   | @cons omitted masks left right rest next paired _ ih =>
@@ -28,7 +28,8 @@ private theorem StackAgreement.empty_handlers {layout : PcLayout} {masks : List 
     · subst saved
       have eq := congrArg Frame.handlers paired.frame.control
       change right.frame.handlers = left.frame.handlers.map (layout.handler left.frame.point.modAtom) at eq
-      rw [eq, empty _ List.mem_cons_self]
+      refine ⟨?_, paired.handler.trans (empty _ List.mem_cons_self).2⟩
+      rw [eq, (empty _ List.mem_cons_self).1]
       rfl
     · exact ih (fun saved member => empty saved (List.mem_cons_of_mem _ member)) saved member
 
@@ -107,7 +108,7 @@ private theorem resume_inline {linked : LinkedReference edit source target}
     ∃ resumed : ActivationHistory linked runtime
       ({before with process}.advance.withRegs (before.frame.regs.write dst value)),
       resumed.mask = activation.mask := by
-  let saved : Continuation := ⟨before.advance.frame, dst, none⟩
+  let saved : Continuation := ⟨before.advance.frame, dst, none, none⟩
   -- A single inline result has the same register transfer as returning
   -- through the ordinary one-result continuation at this call instruction.
   let returning : State World := { before with process, stack := saved :: before.stack }
@@ -138,7 +139,7 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     refine ⟨next, masks, saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
   | keep dst =>
-    let caller : Continuation := ⟨before.advance.frame, dst, none⟩
+    let caller : Continuation := ⟨before.advance.frame, dst, none, none⟩
     have state : a = {State.initial point process args with stack := caller :: before.stack} :=
       (TracedStep.next.inj entered).2.symm
     subst a
@@ -148,7 +149,7 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     refine ⟨next, activation.mask :: masks, .cons activation reachable read (call_mode_nonlocal modeAt) notBuiltin rfl edge saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
   | keepMany dsts =>
-    let caller : Continuation := ⟨before.advance.frame, 0, some dsts⟩
+    let caller : Continuation := ⟨before.advance.frame, 0, some dsts, none⟩
     have state : a = {State.initial point process args with stack := caller :: before.stack} :=
       (TracedStep.next.inj entered).2.symm
     subst a
@@ -329,6 +330,7 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
     ⟨same, fun _ => adjacent, noHandlers.1, targetHandlers.1, noHandlers.2, targetHandlers.2,
       activation_call_post activation reachable saved atPc atMode notBuiltin⟩
   cases block with
+  | ext _ => exact False.elim fits
   | prim body =>
     refine local_activation_match activation reachable saved noHandlers.1 read rfl
       (local_primitive runtime before noHandlers body) ?_

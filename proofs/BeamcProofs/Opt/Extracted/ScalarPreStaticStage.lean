@@ -261,8 +261,9 @@ structure InnerAt {layout : PcLayout} {view : RegisterView} {source target : Pro
   below : ViewLock.Stack (relocated layout) view (fun _ => False) (fun _ _ => False) (fun _ => False)
     false rest t.stack
   process : ProgramSimulation.SameProcess s.process t.process
-  restHandlers : ∀ c ∈ rest, c.frame.handlers = []
-  targetSaved : ∀ c ∈ t.stack, c.frame.handlers = []
+  restHandlers : ∀ c ∈ rest, c.frame.handlers = [] ∧ c.callHandler = none
+  targetSaved : ∀ c ∈ t.stack, c.frame.handlers = [] ∧ c.callHandler = none
+  savedPlain : saved.callHandler = none
 
 def Inner (layout : PcLayout) (view : RegisterView) (source target : Program) (s t : State World) : Prop :=
   ∃ (m call : Nat) (dsts : List Nat) (region : InlineRegion source target layout view m call dsts)
@@ -337,6 +338,7 @@ theorem InnerAt.goto {s t s' t' : State World} (h : InnerAt region saved rest s 
   process := process
   restHandlers := h.restHandlers
   targetSaved := by rw [tstack]; exact h.targetSaved
+  savedPlain := h.savedPlain
 
 private theorem InnerAt.source_row {s t : State World} (h : InnerAt region saved rest s t) :
     ∃ row, (source.blocks s.currentModule)[s.frame.point.pc]? = some row ∧
@@ -354,11 +356,11 @@ private theorem InnerAt.raise {s t : State World} (h : InnerAt region saved rest
     {p q : Process World} :
     Lock (fun s t => Pair layout view s t ∨ Inner layout view source target s t)
       ({ s with process := p }.raise exc) ({ t with process := q }.raise exc) := by
-  have sourceSaved : ∀ c ∈ s.stack, c.frame.handlers = [] := by
+  have sourceSaved : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none := by
     rw [h.stack]
     intro c member
     rcases List.mem_cons.mp member with rfl | later
-    · exact h.savedHandlers
+    · exact ⟨h.savedHandlers, h.savedPlain⟩
     · exact h.restHandlers c later
   simp only [State.raise, SinkLock.unwind_handlerless _ _ _ _ h.handlers sourceSaved,
     SinkLock.unwind_handlerless _ _ _ _ h.targetHandlers h.targetSaved, Lock, and_self]
@@ -663,7 +665,7 @@ private theorem Cfg.enter (runtime : Runtime World) {s t : State World} (paired 
       jump_shape runtime (t.withRegs (writeArguments t.frame.regs pairs)) edge.target
     refine .inr ⟨tt, t', by rw [targetStep, read]; exact targetJump, ?_⟩
     let charged := s.charge runtime 1
-    let saved : Continuation := ⟨charged.2.advance.frame, 0, some dsts⟩
+    let saved : Continuation := ⟨charged.2.advance.frame, 0, some dsts, none⟩
     let entered : State World :=
       ⟨⟨⟨s.currentModule, callee⟩, fun reg => values[reg]?, [], none⟩, saved :: s.stack, charged.2.process⟩
     have call : step runtime source s = .next charged.1 entered := by
@@ -697,7 +699,8 @@ private theorem Cfg.enter (runtime : Runtime World) {s t : State World} (paired 
         below := by simpa [targetStack, State.withRegs] using paired.plain
         process := same_trans sprocess (same_trans paired.process (same_symm targetProcess))
         restHandlers := paired.saved
-        targetSaved := by simpa [targetStack, State.withRegs] using paired.savedTarget }
+        targetSaved := by simpa [targetStack, State.withRegs] using paired.savedTarget
+        savedPlain := rfl }
     have chargedSame : ProgramSimulation.SameProcess charged.2.process s.process := by
       simp [charged, State.charge, ProgramSimulation.SameProcess]
     rcases entry with rfl | ⟨cost, check, rfl⟩

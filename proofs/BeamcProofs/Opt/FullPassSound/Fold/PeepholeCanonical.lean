@@ -515,8 +515,8 @@ theorem PeepholeCallers.call_post
   · intro process dst value inlineSlot
     dsimp only
     intro after reachableNext
-    let left : Continuation := ⟨before.advance.frame, dst, none⟩
-    let right : Continuation := ⟨compared.advance.frame, dst, none⟩
+    let left : Continuation := ⟨before.advance.frame, dst, none, none⟩
+    let right : Continuation := ⟨compared.advance.frame, dst, none, none⟩
     let s : State World := { before with process, stack := left :: before.stack }
     let t : State World := { compared with process, stack := right :: compared.stack }
     have destinations := inline_call_destination inlineSlot

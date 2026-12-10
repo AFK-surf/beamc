@@ -14,6 +14,9 @@ theorem paired_unwind_prefix {left right : Frame} {leftProcess rightProcess : Pr
     (leftClear : left.handlers = []) (rightClear : right.handlers = [])
     (skipped : List.Forall₂ (fun s t : Continuation => s.frame.handlers = [] ∧ t.frame.handlers = [])
       leftSkip rightSkip)
+    (skippedPlain : List.Forall₂ (fun s t : Continuation => s.callHandler = none ∧ t.callHandler = none)
+      leftSkip rightSkip)
+    (leftCallerPlain : leftCaller.callHandler = none) (rightCallerPlain : rightCaller.callHandler = none)
     (beamHandler : leftCaller.frame.handlers = beam :: outer)
     (ssaHandler : rightCaller.frame.handlers = [ssa]) (kind : beam.kind = ssa.kind)
     (tail : List.Forall₂ Agree leftRest rightRest) :
@@ -22,13 +25,20 @@ theorem paired_unwind_prefix {left right : Frame} {leftProcess rightProcess : Pr
     unwind leftProcess exc left (leftSkip ++ leftCaller :: leftRest) = .next [] s ∧
     unwind rightProcess exc right (rightSkip ++ rightCaller :: rightRest) = .next [] t ∧
     PendingLanding s.frame t.frame ∧ List.Forall₂ Agree s.stack t.stack := by
-  have clear : (∀ caller ∈ leftSkip, caller.frame.handlers = []) ∧
+  have cleared : (∀ caller ∈ leftSkip, caller.frame.handlers = []) ∧
       (∀ caller ∈ rightSkip, caller.frame.handlers = []) := by
+    clear skippedPlain
     induction skipped with
     | nil => simp
     | cons head _ ih => simpa only [List.forall_mem_cons, head.1, head.2, true_and] using ih
-  exact ⟨LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ leftClear clear.1 beamHandler,
-    LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ rightClear clear.2 ssaHandler,
+  have plain : (∀ caller ∈ leftSkip, caller.callHandler = none) ∧
+      (∀ caller ∈ rightSkip, caller.callHandler = none) := by
+    clear cleared skipped
+    induction skippedPlain with
+    | nil => simp
+    | cons head _ ih => simpa only [List.forall_mem_cons, head.1, head.2, true_and] using ih
+  exact ⟨LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ leftClear cleared.1 plain.1 leftCallerPlain beamHandler,
+    LiftSsaExt.unwind_to_saved_handler _ _ _ _ _ _ _ _ rightClear cleared.2 plain.2 rightCallerPlain ssaHandler,
     ⟨beam, ssa, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩, tail⟩
 
 /-- Both executions restore the selected caller's frame without changing the
@@ -122,19 +132,19 @@ theorem unwind_paired_frames {Agree : Continuation → Continuation → Prop}
     simp [leftClear] at ran
   | @cons source target sourceRest targetRest head rest ih =>
     cases preservesHandlers head with
-    | unprotected sourceClear targetClear =>
+    | unprotected sourceClear targetClear sourcePlain targetPlain =>
       rw [FullMachine.unwind.eq_def] at ran
-      simp only [leftClear] at ran
+      simp only [leftClear, sourcePlain] at ran
       obtain ⟨next, index, step, landing⟩ := ih sourceClear targetClear ran
       refine ⟨next, index + 1, ?_, ⟨landing.silent, landing.sourceProcess, landing.targetProcess,
         landing.pending, .cons ⟨sourceClear, targetClear⟩ landing.skipped, landing.suffix,
         landing.sourceRest, landing.targetRest, landing.chosen⟩⟩
       rw [FullMachine.unwind.eq_def]
-      simpa only [rightClear] using step
-    | guarded beam ssa outer sourceHandler targetHandler kind =>
+      simpa only [rightClear, targetPlain] using step
+    | guarded beam ssa outer sourceHandler targetHandler kind sourcePlain targetPlain =>
       obtain ⟨leftStep, rightStep, landed, tail⟩ := paired_unwind_prefix
         (leftProcess := leftProcess) (rightProcess := rightProcess) (exc := exc)
-        leftClear rightClear .nil sourceHandler targetHandler kind rest
+        leftClear rightClear .nil .nil sourcePlain targetPlain sourceHandler targetHandler kind rest
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic ran leftStep
       exact ⟨_, 0, rightStep, ⟨rfl, rfl, rfl, landed, .nil, tail, rfl, rfl,
         ⟨source, target, beam, ssa, outer, rfl, rfl, head, sourceHandler, targetHandler, rfl, rfl⟩⟩⟩

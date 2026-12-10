@@ -150,7 +150,8 @@ theorem ReusedPreheader.bypassing_path {fi : Usize} {p q : ssa.SsaProgram}
     change (target.pc base, _) ∈ (match (program.blocks round.source.mod_atom.val)[pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors pc [] body
-      | some (.control actual) => controlSuccessors pc [] actual)
+      | some (.control actual) => controlSuccessors pc [] actual
+      | some (.ext body) => extSuccessors pc [] body)
     dsimp only [pc]
     rw [jump]
     have address : target.pc base = exit.target := by simp [target, SourcePoint.pc, headerVal, destination]

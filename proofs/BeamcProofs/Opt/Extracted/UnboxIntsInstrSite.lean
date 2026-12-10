@@ -632,8 +632,8 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
               | .keepMany dsts => dsts = ds.map (CoreToFullSsa.slot env.entry)) →
             match mode with
             | .tail => True
-            | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none⟩ ⟨t1.advance.frame, d, none⟩
-            | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts⟩ ⟨t1.advance.frame, 0, some dsts⟩ := by
+            | .keep d => env.UnboxIntsContRel ⟨s1.advance.frame, d, none, none⟩ ⟨t1.advance.frame, d, none, none⟩
+            | .keepMany dsts => env.UnboxIntsContRel ⟨s1.advance.frame, 0, some dsts, none⟩ ⟨t1.advance.frame, 0, some dsts, none⟩ := by
         intro mode s1 t1 hfS hfT hmode
         cases mode with
         | tail => trivial
@@ -651,7 +651,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
             (by simp [State.advance, State.atPc, hfT, hcT])
             rfl rfl (fun x hx => by
               simp only [Option.getD_none, hmode, List.mem_map] at hx
-              obtain ⟨vd, hvd, rfl⟩ := hx; exact ⟨vd, hdsSub vd hvd, rfl⟩)
+              obtain ⟨vd, hvd, rfl⟩ := hx; exact ⟨vd, hdsSub vd hvd, rfl⟩) rfl rfl
         | keepMany dsts =>
           refine UnboxIntsEnv.UnboxIntsContRel.inFi b pos oldBlk midBlk newBlk hbm htr ins
             (by simp [State.advance, State.atPc, hfS, hmodS])
@@ -666,7 +666,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
             (by simp [State.advance, State.atPc, hfT, hcT])
             rfl rfl (fun x hx => by
               simp only [Option.getD_some, hmode, List.mem_map] at hx
-              obtain ⟨vd, hvd, rfl⟩ := hx; exact ⟨vd, hdsSub vd hvd, rfl⟩)
+              obtain ⟨vd, hvd, rfl⟩ := hx; exact ⟨vd, hdsSub vd hvd, rfl⟩) rfl rfl
       have hprimS := fun (pbS pbT : PrimBlock) (ds : List ssa.ValId)
           (hS : blkS = .prim pbS) (hT : blkT = .prim pbT)
           (hop : pbS.op = pbT.op)

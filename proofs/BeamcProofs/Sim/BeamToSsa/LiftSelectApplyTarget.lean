@@ -78,7 +78,7 @@ theorem target_second : TracedStep.run targetStep 5 (initial 0 2) = returned (.i
 
 private def entered (value : Int) : State Unit :=
   let s := defaultState value
-  let caller : Continuation := ⟨(s.atPc 8).frame, 15, none⟩
+  let caller : Continuation := ⟨(s.atPc 8).frame, 15, none, none⟩
   { State.initial ⟨31, 10⟩ { s.process with reds := 8 } [.int value] with stack := [caller] }
 
 private theorem call_prefix (value : Int) (fuel : Nat) :

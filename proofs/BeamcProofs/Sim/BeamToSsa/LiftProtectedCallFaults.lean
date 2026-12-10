@@ -104,6 +104,7 @@ inductive HandlerFreeCallChain (runtime : Runtime World) (p : Program) :
       {skipped : List Continuation}
       (enteredAt : step runtime p s = .next first entered)
       (pushed : entered.stack = saved :: s.stack) (unprotected : saved.frame.handlers = [])
+      (plain : saved.callHandler = none)
       (clear : entered.frame.handlers = [])
       (tail : HandlerFreeCallChain runtime p entered rest finish skipped) :
       HandlerFreeCallChain runtime p s (first ++ rest) finish (skipped ++ [saved])
@@ -112,16 +113,21 @@ theorem HandlerFreeCallChain.sound {runtime : Runtime World} {p : Program}
     {start finish : State World} {events : Trace} {skipped : List Continuation}
     (chain : HandlerFreeCallChain runtime p start events finish skipped) (startClear : start.frame.handlers = []) :
     Steps (step runtime p) start events finish ∧ finish.frame.handlers = [] ∧
-      finish.stack = skipped ++ start.stack ∧ ∀ frame ∈ skipped, frame.frame.handlers = [] := by
+      finish.stack = skipped ++ start.stack ∧ (∀ frame ∈ skipped, frame.frame.handlers = []) ∧
+      ∀ frame ∈ skipped, frame.callHandler = none := by
   induction chain with
-  | refl => exact ⟨.refl _, startClear, rfl, by simp⟩
-  | push enteredAt pushed unprotected clear _ ih =>
-    obtain ⟨reached, finishClear, stack, frames⟩ := ih clear
-    exact ⟨.next enteredAt reached, finishClear, by simp [stack, pushed, List.append_assoc], by
-      intro frame member
+  | refl => exact ⟨.refl _, startClear, rfl, by simp, by simp⟩
+  | push enteredAt pushed unprotected plain clear _ ih =>
+    obtain ⟨reached, finishClear, stack, frames, plains⟩ := ih clear
+    refine ⟨.next enteredAt reached, finishClear, by simp [stack, pushed, List.append_assoc], ?_, ?_⟩
+    · intro frame member
       rcases List.mem_append.mp member with earlier | last
       · exact frames frame earlier
-      · simpa using (List.mem_singleton.mp last) ▸ unprotected⟩
+      · simpa using (List.mem_singleton.mp last) ▸ unprotected
+    · intro frame member
+      rcases List.mem_append.mp member with earlier | last
+      · exact plains frame earlier
+      · simpa using (List.mem_singleton.mp last) ▸ plain
 
 /-- Ordinary boxed direct calls contribute one frame to the chain before
 running the rest of the linked calls. -/
@@ -133,11 +139,11 @@ theorem HandlerFreeCallChain.direct (runtime : Runtime World) (p : Program) (cal
     (clear : caller.frame.handlers = [])
     (tail : HandlerFreeCallChain runtime p
       ⟨⟨⟨caller.currentModule, target⟩, fun slot => values[slot]?, [], none⟩,
-        ⟨caller.advance.frame, 0, some writes⟩ :: caller.stack, (caller.charge runtime 1).2.process⟩
+        ⟨caller.advance.frame, 0, some writes, none⟩ :: caller.stack, (caller.charge runtime 1).2.process⟩
       events finish skipped) :
     HandlerFreeCallChain runtime p caller ((caller.charge runtime 1).1 ++ events) finish
-      (skipped ++ [⟨caller.advance.frame, 0, some writes⟩]) := by
-  refine .push ?_ rfl clear rfl tail
+      (skipped ++ [⟨caller.advance.frame, 0, some writes, none⟩]) := by
+  refine .push ?_ rfl clear rfl rfl tail
   rw [step_of_fetch runtime p caller atCall]
   simp [exec, FullSsa.exec, FullSsa.execTerm, read, callLocal, enterCall, State.currentModule,
     State.charge, State.advance, State.atPc, TracedStep.prepend]
@@ -158,8 +164,8 @@ theorem caught_indirect_deep_fault_steps (runtime : Runtime World) (p : Program)
     Steps (step runtime p) caller
       ((caller.charge runtime 1).1 ++ entryEvents ++ chainEvents ++ (callee.charge runtime 1).1 ++ faultEvents)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, (callee.charge runtime 1).2.process⟩ := by
-  obtain ⟨prefixSteps, calleeClear, stack, frames⟩ := chain.sound rfl
-  have landed := tail_fault_to_protected runtime p caller callee edge dst none fault atFault calleeClear frames stack
+  obtain ⟨prefixSteps, calleeClear, stack, frames, plains⟩ := chain.sound rfl
+  have landed := tail_fault_to_protected runtime p caller callee edge dst none fault atFault calleeClear frames plains stack
   have suffix := prefixSteps.append (Steps.next landed (.refl _))
   simpa only [List.append_nil, List.append_assoc] using
     Steps.next (site.step runtime p caller atCall clear) suffix
@@ -181,9 +187,9 @@ theorem caught_indirect_deep_raise_steps (runtime : Runtime World) (p : Program)
     (readTrace : trace.read callee.frame.regs = some exc.stacktrace) :
     Steps (step runtime p) caller ((caller.charge runtime 1).1 ++ entryEvents ++ chainEvents)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, callee.process⟩ := by
-  obtain ⟨prefixSteps, calleeClear, stack, frames⟩ := chain.sound rfl
+  obtain ⟨prefixSteps, calleeClear, stack, frames, plains⟩ := chain.sound rfl
   have landed := (throw_exception_step runtime p callee atRaise readReason readTrace).trans
-    (raise_to_protected caller callee exc edge dst none (mostRecent :: older) calleeClear frames stack)
+    (raise_to_protected caller callee exc edge dst none (mostRecent :: older) calleeClear frames plains stack)
   have suffix := prefixSteps.append (Steps.next landed (.refl _))
   simpa only [List.append_nil, List.append_assoc, handlerLanding, State.currentModule,
     ExceptionTarget.handler] using Steps.next (site.step runtime p caller atCall clear) suffix

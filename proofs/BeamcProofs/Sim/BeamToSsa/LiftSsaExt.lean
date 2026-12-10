@@ -367,6 +367,7 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
     | some (.prim body) =>
       some (primitiveBlock f base (.reference body.op) body.args body.replacements (rawFailure i) body.failBlock)
     | some (.control old) => some (.reference (.control old))
+    | some (.ext body) => some (.reference (.ext body))
     | none =>
       match i with
       | .MakeCons dst head tail =>
@@ -462,6 +463,7 @@ theorem instr_reference {names : List String} {f : ssa.SsaFunction} {base : Nat}
     cases i <;> simp_all [ssa.verify.instr_edge, callEdge]
   have raw : rawFailure i = none := Result.ok_injective ((rawFailure_eq i).symm.trans noEdge)
   cases old with
+  | ext => exact absurd existing CoreToFullSsa.instr_not_ext
   | prim => simp [instr, ordinary, existing, raw, primitiveBlock]
   | control => simp [instr, ordinary, existing]
 
@@ -1162,6 +1164,13 @@ theorem Program.returnCaller_reference (p : FullSsa.Program) (caller : Continuat
   split <;> try rfl
   split <;> rfl
 
+@[simp] theorem Program.returnCaller_callHandler (p : Program) (caller : Continuation) :
+    (p.returnCaller caller).callHandler = caller.callHandler := by
+  unfold Program.returnCaller
+  split <;> try rfl
+  split <;> try rfl
+  split <;> rfl
+
 @[simp] theorem Program.returnCaller_dst (p : Program) (caller : Continuation) :
     (p.returnCaller caller).dst = caller.dst := by
   unfold Program.returnCaller
@@ -1372,6 +1381,7 @@ private theorem exec_reference (runtime : Runtime World) (p : FullSsa.Program) (
     (block : FullSsa.Block) : exec runtime (.reference p) s (.reference block) = FullSsa.exec runtime p s block := by
   cases block with
   | prim => rfl
+  | ext => rfl
   | control term =>
     cases term with
     | callImport m f args mode | callApply m f args mode =>
@@ -1630,7 +1640,7 @@ theorem ordinary_failure_step (runtime : Runtime World) (p : Program) (s : State
 original return destinations. -/
 def protectedContinuation (s : State World) (edge : ExceptionTarget)
     (dst : Nat) (workerDsts : Option (List Nat)) : Continuation :=
-  ⟨{ s.advance.frame with handlers := [edge.handler] }, dst, workerDsts⟩
+  ⟨{ s.advance.frame with handlers := [edge.handler] }, dst, workerDsts, none⟩
 
 theorem caught_direct_entry (runtime : Runtime World) (p : Program) (s : State World)
     {pc : Nat} {args : List FullSsa.Operand} {dsts : List Nat} {edge : ExceptionTarget}
@@ -1766,13 +1776,13 @@ theorem returnCaller_protected (p : Program) (s : State World) {call : FullSsa.T
     (fetched : p.fetch s.frame.point = some (.caughtCall call edge))
     (plain : s.frame.handlers = []) :
     p.returnCaller (protectedContinuation s edge dst workerDsts) =
-      ⟨s.advance.frame, dst, workerDsts⟩ := by
+      ⟨s.advance.frame, dst, workerDsts, none⟩ := by
   unfold Program.returnCaller
   change (match p.fetch s.frame.point with
     | some (.caughtCall _ registered) =>
       if edge.handler.slot = registered.handler.slot ∧ edge.handler.target = registered.pc ∧
           edge.handler.kind = registered.kind then
-        (⟨{ s.advance.frame with handlers := [] }, dst, workerDsts⟩ : Continuation)
+        (⟨{ s.advance.frame with handlers := [] }, dst, workerDsts, none⟩ : Continuation)
       else protectedContinuation s edge dst workerDsts
     | _ => protectedContinuation s edge dst workerDsts) = _
   rw [fetched]
@@ -1792,7 +1802,7 @@ theorem caught_call_normal_return (runtime : Runtime World) (p : Program) (calle
     step runtime p callee = .next [] ⟨{ caller.advance.frame with regs }, caller.stack, callee.process⟩ := by
   rw [step_of_fetch runtime p callee atReturn]
   have cleared : p.returnInput callee =
-      { callee with stack := ⟨caller.advance.frame, dst, workerDsts⟩ :: caller.stack } := by
+      { callee with stack := ⟨caller.advance.frame, dst, workerDsts, none⟩ :: caller.stack } := by
     simp only [Program.returnInput, saved, returnCaller_protected p caller dst workerDsts atCall plain]
   rcases returnShape with rfl | ⟨operand, rfl, rfl⟩
   · simp [exec, cleared, FullSsa.execTerm, read, returnValues, State.advance, State.atPc, written]
@@ -1813,6 +1823,7 @@ theorem unwind_to_saved_handler (process : Process World) (exc : Exception)
     (active : Frame) (skipped rest : List Continuation) (caller : Continuation)
     (handler : Handler) (handlers : List Handler)
     (clear : active.handlers = []) (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none) (callerPlain : caller.callHandler = none)
     (registered : caller.frame.handlers = handler :: handlers) :
     unwind process exc active (skipped ++ caller :: rest) =
       .next [] ⟨handlerLanding caller.frame handler handlers exc, rest, process⟩ := by
@@ -1821,6 +1832,8 @@ theorem unwind_to_saved_handler (process : Process World) (exc : Exception)
     rw [List.nil_append, unwind.eq_def]
     dsimp only
     rw [clear]
+    dsimp only
+    rw [callerPlain]
     change unwind process exc caller.frame rest = _
     rw [unwind.eq_def]
     dsimp only
@@ -1830,7 +1843,10 @@ theorem unwind_to_saved_handler (process : Process World) (exc : Exception)
     rw [List.cons_append, unwind.eq_def]
     dsimp only
     rw [clear]
+    dsimp only
+    rw [skippedPlain prior (by simp)]
     exact ih prior.frame (skippedClear prior (by simp)) (fun c hc => skippedClear c (by simp [hc]))
+      (fun c hc => skippedPlain c (by simp [hc]))
 
 theorem unwind_next_silent {process : Process World} {exception : Exception}
     {frame : Frame} {stack : List Continuation} {events : Trace} {after : State World}
@@ -1849,21 +1865,29 @@ theorem unwind_next_silent {process : Process World} {exception : Exception}
     | cons handler tail =>
       simp only [handlers] at run
       exact (TracedStep.next.inj run).1.symm
-    | nil => exact ih (by simpa only [handlers] using run)
+    | nil =>
+      cases edge : caller.callHandler with
+      | some handler =>
+        simp only [handlers, edge] at run
+        exact (TracedStep.next.inj run).1.symm
+      | none => exact ih (by simpa only [handlers, edge] using run)
 
 theorem raise_to_saved_handler (s : State World) (exc : Exception)
     (skipped rest : List Continuation) (caller : Continuation)
     (handler : Handler) (handlers : List Handler)
     (clear : s.frame.handlers = []) (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none) (callerPlain : caller.callHandler = none)
     (registered : caller.frame.handlers = handler :: handlers) (saved : s.stack = skipped ++ caller :: rest) :
     s.raise exc = .next [] ⟨handlerLanding caller.frame handler handlers exc, rest, s.process⟩ := by
   simpa only [State.raise, saved] using
-    unwind_to_saved_handler s.process exc s.frame skipped rest caller handler handlers clear skippedClear registered
+    unwind_to_saved_handler s.process exc s.frame skipped rest caller handler handlers clear skippedClear
+      skippedPlain callerPlain registered
 
 private theorem unwind_to_protected (caller : State World) (process : Process World) (exc : Exception)
     (edge : ExceptionTarget) (dst : Nat) (workerDsts : Option (List Nat))
     (skipped : List Continuation) (active : Frame) (clear : active.handlers = [])
-    (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = []) :
+    (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none) :
     unwind process exc active
       (skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) =
       .next [] ⟨{ caller.frame with
@@ -1871,7 +1895,7 @@ private theorem unwind_to_protected (caller : State World) (process : Process Wo
                   handlers := []
                   caught := some (edge.handler, exc) }, caller.stack, process⟩ :=
   unwind_to_saved_handler process exc active skipped caller.stack
-    (protectedContinuation caller edge dst workerDsts) edge.handler [] clear skippedClear rfl
+    (protectedContinuation caller edge dst workerDsts) edge.handler [] clear skippedClear skippedPlain rfl rfl
 
 /-- A raise can cross any number of handler-free frames. The saved call
 site supplies the landing point and original caller registers. -/
@@ -1879,6 +1903,7 @@ theorem raise_to_protected (caller callee : State World) (exc : Exception)
     (edge : ExceptionTarget) (dst : Nat) (workerDsts : Option (List Nat))
     (skipped : List Continuation) (clear : callee.frame.handlers = [])
     (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
     (saved : callee.stack = skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) :
     callee.raise exc = .next []
       ⟨{ caller.frame with
@@ -1887,6 +1912,7 @@ theorem raise_to_protected (caller callee : State World) (exc : Exception)
           caught := some (edge.handler, exc) }, caller.stack, callee.process⟩ := by
   simpa only [State.raise, saved] using
     unwind_to_protected caller callee.process exc edge dst workerDsts skipped callee.frame clear skippedClear
+      skippedPlain
 
 /-- The same three tail calls propagate a BIF fault with the original saved
 handler present. The returned-BIF test does not intercept that landing. -/
@@ -1901,6 +1927,7 @@ theorem tail_builtin_raise_to_protected (runtime : Runtime World) (p : Program)
       (BifRequest.at runtime.atoms callee.currentModule m f values) = (.raised exception, world))
     (clear : callee.frame.handlers = [])
     (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
     (saved : callee.stack = skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) :
     let charged := callee.charge runtime 1
     let request := BifRequest.at runtime.atoms callee.currentModule m f values
@@ -1922,7 +1949,7 @@ theorem tail_builtin_raise_to_protected (runtime : Runtime World) (p : Program)
   rw [callResult]
   change p.finishTailCall callee ((((raisedState.raise exception).prepend
     [request.event (.raised exception)]).prepend events).prepend (callee.charge runtime 1).1) = _
-  rw [raise_to_protected caller raisedState exception edge dst workerDsts skipped clear skippedClear saved]
+  rw [raise_to_protected caller raisedState exception edge dst workerDsts skipped clear skippedClear skippedPlain saved]
   cases frames : callee.stack with
   | nil =>
     simp [TracedStep.prepend, Program.finishTailCall, frames, handlerLanding, ExceptionTarget.handler,
@@ -2010,12 +2037,13 @@ theorem tail_fault_to_protected (runtime : Runtime World) (p : Program)
     (fetched : p.fetch callee.frame.point = some (.reference (.control term)))
     (clear : callee.frame.handlers = [])
     (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
     (saved : callee.stack = skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) :
     step runtime p callee = .next ((callee.charge runtime 1).1 ++ events)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, (callee.charge runtime 1).2.process⟩ := by
   have ran := fault.raw runtime fetched
   have raised := raise_to_protected caller (callee.charge runtime 1).2 exc edge dst workerDsts skipped
-    clear skippedClear saved
+    clear skippedClear skippedPlain saved
   rw [ran, raised]
   have safe : ∀ c m f args value, ((callee.charge runtime 1).1 ++ events).getLast? ≠
       some (.evBif c m f args (.returned value)) := by
@@ -2067,6 +2095,7 @@ theorem compiled_failure_unwinds_to_saved_call (runtime : Runtime World) (p : Pr
     (read : args.mapM (FullSsa.Operand.read callee.frame.regs) = some values)
     (eval : op.eval runtime callee.currentModule callee.process values = .failed exc process events)
     (clear : callee.frame.handlers = []) (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
+    (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
     (saved : callee.stack = skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) :
     step runtime p callee = .next events
       ⟨{ caller.frame with
@@ -2075,7 +2104,7 @@ theorem compiled_failure_unwinds_to_saved_call (runtime : Runtime World) (p : Pr
              caught := some (edge.handler, exc) }, caller.stack, process⟩ := by
   rw [unhandled_primitive_step runtime p callee fetched unhandled read eval]
   change (unwind process exc callee.frame callee.stack).prepend events = _
-  rw [saved, unwind_to_protected caller process exc edge dst workerDsts skipped callee.frame clear skippedClear]
+  rw [saved, unwind_to_protected caller process exc edge dst workerDsts skipped callee.frame clear skippedClear skippedPlain]
   simp [TracedStep.prepend]
 
 /-- The production compare instruction evaluates the boxed comparison into

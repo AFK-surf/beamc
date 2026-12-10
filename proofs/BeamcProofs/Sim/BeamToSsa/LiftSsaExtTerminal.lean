@@ -12,7 +12,7 @@ open BeamcProofs.Opt.FullPassSound
 
 open private primitiveHasNoTerminal eval_terminal prepend_terminal
   term_terminal exec_terminal wait_terminal from BeamcProofs.Opt.Extracted.OptimizerTerminal
-open private execPrimitive execCaughtCall finishCaughtCall installCallHandler
+open private execPrimitive execCaughtCall installCallHandler
   from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 private theorem primitive_eval_terminal (runtime : Runtime World) (caller : Nat)
@@ -57,6 +57,7 @@ private theorem finish_tail_terminal (p : Program) (s : State World) (result : T
 private theorem reference_terminal (runtime : Runtime World) (p : Program) (s : State World)
     (block : FullSsa.Block) : MarksFinal (exec runtime p s (.reference block)) := by
   cases block with
+  | ext body => simpa only [exec] using exec_terminal runtime p.tables s (.ext body)
   | prim body => simpa only [exec] using exec_terminal runtime p.tables s (.prim body)
   | control term =>
     cases term with
@@ -115,7 +116,7 @@ private theorem exec_terminal_extended (runtime : Runtime World) (p : Program) (
     · trivial
     · have marked := term_terminal runtime p.tables (installCallHandler s handler) call
       cases result : FullSsa.execTerm runtime p.tables (installCallHandler s handler) call <;>
-        simp only [result, finishCaughtCall, MarksFinal] at marked ⊢ <;> exact marked
+        simp only [result, FullSsa.finishCaughtCall, MarksFinal] at marked ⊢ <;> exact marked
   | select kind operand cases fallback =>
     simp only [exec]
     split

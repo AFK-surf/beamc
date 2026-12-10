@@ -70,14 +70,31 @@ theorem tracedStep_prepend_prepend {α : Type} (a b : Trace) (x : TracedStep α)
 
 theorem unwind_empty_handlers {World : Type} (proc : Process World) (exc : Exception)
     (frame : Frame) (stack : List Continuation)
-    (hf : frame.handlers = []) (hs : ∀ c ∈ stack, c.frame.handlers = []) :
+    (hf : frame.handlers = []) (hs : ∀ c ∈ stack, c.frame.handlers = [])
+    (hp : ∀ c ∈ stack, c.callHandler = none) :
     unwind proc exc frame stack = .done [.evExit exc] (.exited exc) := by
   induction stack generalizing frame with
   | nil =>
     unfold unwind; rw [hf]
   | cons c rest ih =>
     unfold unwind; rw [hf]
+    simp only [hp c (List.mem_cons_self ..)]
     exact ih c.frame (hs c (List.mem_cons_self ..)) (fun x hx => hs x (List.mem_cons_of_mem _ hx))
+      (fun x hx => hp x (List.mem_cons_of_mem _ hx))
+
+theorem stack_plain (env : TcoEnv edit hpwf hsrc htgt)
+    {sStk tStk : List Continuation} (hstack : List.Forall₂ env.TcoContRel sStk tStk) :
+    (∀ c ∈ sStk, c.callHandler = none) ∧ (∀ c ∈ tStk, c.callHandler = none) := by
+  induction hstack with
+  | nil => exact ⟨by simp, by simp⟩
+  | cons hc _ ih =>
+    cases hc with
+    | body _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hpS hpT =>
+      exact ⟨fun c h => by rcases List.mem_cons.mp h with rfl | h; exact hpS; exact ih.1 c h,
+             fun c h => by rcases List.mem_cons.mp h with rfl | h; exact hpT; exact ih.2 c h⟩
+    | ext _ _ _ _ _ _ _ _ _ _ hpS hpT =>
+      exact ⟨fun c h => by rcases List.mem_cons.mp h with rfl | h; exact hpS; exact ih.1 c h,
+             fun c h => by rcases List.mem_cons.mp h with rfl | h; exact hpT; exact ih.2 c h⟩
 
 theorem stack_handlers_empty (env : TcoEnv edit hpwf hsrc htgt)
     {sStk tStk : List Continuation} (hstack : List.Forall₂ env.TcoContRel sStk tStk) :
@@ -103,10 +120,11 @@ theorem tco_raise_step {World : Type} (runtime : Runtime World)
     (hstack : List.Forall₂ env.TcoContRel s1.stack t1.stack) :
     TcoStepResult runtime env s t := by
   obtain ⟨hsH, htH⟩ := env.stack_handlers_empty hstack
+  obtain ⟨hsP, htP⟩ := env.stack_plain hstack
   have hS : FullSsa.step runtime source s = .done (preS ++ [.evExit exc]) (.exited exc) := by
-    rw [hstepS, State.raise, unwind_empty_handlers _ _ _ _ hhS hsH]; rfl
+    rw [hstepS, State.raise, unwind_empty_handlers _ _ _ _ hhS hsH hsP]; rfl
   have hT : FullSsa.step runtime target t = .done (preT ++ [.evExit exc]) (.exited exc) := by
-    rw [hstepT, State.raise, unwind_empty_handlers _ _ _ _ hhT htH]; rfl
+    rw [hstepT, State.raise, unwind_empty_handlers _ _ _ _ hhT htH htP]; rfl
   exact TcoStepResult.of_lockstep_done hS hT
     (by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, hpre])
 
@@ -203,10 +221,10 @@ inductive TcoCallModeRel {World : Type} (env : TcoEnv edit hpwf hsrc htgt)
     (s t : State World) : CallMode → CallMode → Prop where
   | tail : TcoCallModeRel env s t .tail .tail
   | keep (dstS dstT : Nat)
-      (hcont : env.TcoContRel ⟨s.advance.frame, dstS, none⟩ ⟨t.advance.frame, dstT, none⟩) :
+      (hcont : env.TcoContRel ⟨s.advance.frame, dstS, none, none⟩ ⟨t.advance.frame, dstT, none, none⟩) :
       TcoCallModeRel env s t (.keep dstS) (.keep dstT)
   | keepMany (dstsS dstsT : List Nat)
-      (hcont : env.TcoContRel ⟨s.advance.frame, 0, some dstsS⟩ ⟨t.advance.frame, 0, some dstsT⟩)
+      (hcont : env.TcoContRel ⟨s.advance.frame, 0, some dstsS, none⟩ ⟨t.advance.frame, 0, some dstsT, none⟩)
       (hlen : dstsS.length = dstsT.length) :
       TcoCallModeRel env s t (.keepMany dstsS) (.keepMany dstsT)
 
@@ -242,15 +260,15 @@ theorem tco_enterCall_step {World : Type} (runtime : Runtime World)
       hpre ⟨hfrNext, by rw [hstkEqS, hstkEqT]; exact hstack, hproc⟩
   | keep dstS dstT hcont =>
     exact TcoStepResult.of_lockstep_next
-      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, dstS, none⟩ :: s1.stack, s1.process⟩)
-      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, dstT, none⟩ :: t1.stack, t1.process⟩)
+      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, dstS, none, none⟩ :: s1.stack, s1.process⟩)
+      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, dstT, none, none⟩ :: t1.stack, t1.process⟩)
       (hstepS.trans (by simp [enterCall, TracedStep.prepend]))
       (hstepT.trans (by simp [enterCall, TracedStep.prepend]))
       hpre ⟨hfrNext, by rw [hadvS, hadvT, hstkEqS, hstkEqT]; exact .cons hcont hstack, hproc⟩
   | keepMany dstsS dstsT hcont _ =>
     exact TcoStepResult.of_lockstep_next
-      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, 0, some dstsS⟩ :: s1.stack, s1.process⟩)
-      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, 0, some dstsT⟩ :: t1.stack, t1.process⟩)
+      (s' := ⟨⟨⟨m, pcS⟩, fun reg => vals[reg]?, [], none⟩, ⟨s1.advance.frame, 0, some dstsS, none⟩ :: s1.stack, s1.process⟩)
+      (t' := ⟨⟨⟨m, pcT⟩, fun reg => vals[reg]?, [], none⟩, ⟨t1.advance.frame, 0, some dstsT, none⟩ :: t1.stack, t1.process⟩)
       (hstepS.trans (by simp [enterCall, TracedStep.prepend]))
       (hstepT.trans (by simp [enterCall, TracedStep.prepend]))
       hpre ⟨hfrNext, by rw [hadvS, hadvT, hstkEqS, hstkEqT]; exact .cons hcont hstack, hproc⟩

@@ -86,13 +86,13 @@ private theorem jump_next_heap (runtime : Runtime World) {s s' : State World} {p
 
 private theorem unwind_empty_not_next {proc : Process World} {exc : Exception}
     {frame : Frame} {stack : List Continuation} {tr : Trace} {s' : State World}
-    (hf : frame.handlers = []) (hs : ∀ c ∈ stack, c.frame.handlers = [])
+    (hf : frame.handlers = []) (hs : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (h : unwind proc exc frame stack = .next tr s') : False := by
   rw [unwind_empty_handlers proc exc frame stack hf hs] at h
   cases h
 
 private theorem raise_empty_not_next {s s' : State World} {exc : Exception} {tr : Trace}
-    (hf : s.frame.handlers = []) (hs : ∀ c ∈ s.stack, c.frame.handlers = [])
+    (hf : s.frame.handlers = []) (hs : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none)
     (h : s.raise exc = .next tr s') : False :=
   unwind_empty_not_next hf hs h
 
@@ -108,7 +108,11 @@ private theorem unwind_heap_eq {proc : Process World} {exc : Exception}
   | cons c rest ih =>
     unfold unwind at h
     cases hh : frame.handlers with
-    | nil => simp only [hh] at h; exact ih h
+    | nil =>
+      simp only [hh] at h
+      split at h
+      · cases h; rfl
+      · exact ih h
     | cons h1 hs => simp only [hh] at h; cases h; rfl
 
 private theorem raise_heap_eq {s s' : State World} {exc : Exception} {tr : Trace}
@@ -158,6 +162,301 @@ private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Export
     simp only [hexp] at h
     exact raise_heap_eq h
 
+/-- Every continuing control step preserves or grows `process.heap.size`. -/
+theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State World} {tr : Trace}
+    (term : Term) (h : execTerm runtime p s term = .next tr s') :
+    s.process.heap.size ≤ s'.process.heap.size := by
+  unfold execTerm at h
+  cases term with
+  | branch target => rw [(jump_next_heap runtime h).1]
+  | condBr cond yes no =>
+    cases hr : cond.read s.frame.regs with
+    | none => simp [hr] at h
+    | some v =>
+      cases v <;> simp only [hr] at h
+      all_goals try cases h
+      rename_i bval
+      unfold execEdge at h
+      split at h
+      · cases h
+      · exact Nat.le_of_eq (by simpa [State.withRegs] using congrArg Array.size (jump_next_heap runtime h).1.symm)
+  | installHandler _ _ _ => unfold pushHandler at h; cases h; exact Nat.le_refl _
+  | removeTry slot =>
+    exact Nat.le_of_eq (congrArg Array.size (FullMachine.tryEnd_heap_eq s slot h).symm)
+  | landingPad _ =>
+    unfold tryCase at h
+    cases hc : s.frame.caught with
+    | none => simp [hc] at h
+    | some p =>
+      cases p with
+      | mk hd exc =>
+        simp only [hc] at h
+        split at h <;> cases h; exact Nat.le_refl _
+  | raiseTryClause op =>
+    cases hr : op.read s.frame.regs <;> simp only [hr] at h
+    · cases h
+    · unfold tryCaseEnd at h; rw [raise_heap_eq h]
+  | finishCatch slot =>
+    cases hc : s.frame.caught with
+    | none =>
+      have heq := FullMachine.catchEnd_uncaught_heap_eq runtime s slot hc h
+      exact Nat.le_of_eq (congrArg Array.size heq.symm)
+    | some p =>
+      unfold catchEnd at h
+      cases p with
+      | mk hd exc =>
+        simp only [hc] at h
+        split at h
+        · cases h; exact Nat.le_refl _
+        · cases h
+  | throwException cls r st =>
+    cases hr : r.read s.frame.regs <;> cases hs : st.read s.frame.regs <;> simp only [hr, hs] at h
+    all_goals try cases h
+    rw [raise_heap_eq h]
+  | callDirect target args mode =>
+    cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
+    · cases h
+    · unfold callLocal enterCall at h; obtain ⟨_, h1⟩ := prepend_next_eq h
+      cases mode <;> simp only at h1 <;> cases h1 <;> exact Nat.le_refl _
+  | reenterLocal target args =>
+    cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
+    · cases h
+    · simp only [State.charge] at h; cases h; exact Nat.le_refl _
+  | callWorker target params args mode =>
+    cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
+    · cases h
+    · split at h
+      · unfold callLocal enterCall at h; obtain ⟨_, h1⟩ := prepend_next_eq h
+        cases mode <;> simp only at h1 <;> cases h1 <;> exact Nat.le_refl _
+      · cases h
+  | callImport m n args mode =>
+    cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
+    · cases h
+    · unfold callExt at h; obtain ⟨_, h1⟩ := prepend_next_eq h
+      have heq := invokeExport_heap_eq runtime p.exports h1
+      exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+  | callClosure fv args mode =>
+    cases hfv : fv.read s.frame.regs <;> cases hargs : args.mapM (Operand.read s.frame.regs) <;>
+      simp only [hfv, hargs] at h
+    all_goals try cases h
+    rename_i funVal vals
+    unfold callFun at h; obtain ⟨_, h1⟩ := prepend_next_eq h
+    cases funVal with
+    | fn targetFun captures =>
+      dsimp only at h1
+      obtain ⟨_, h2⟩ := prepend_next_eq h1
+      cases targetFun with
+      | «local» m i a =>
+        dsimp only at h2
+        split at h2
+        · have heq := raise_heap_eq h2
+          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+        · cases hp : p.funs m i with
+          | none => rw [hp] at h2; cases h2
+          | some fe =>
+            rw [hp] at h2; dsimp only at h2
+            split at h2
+            · unfold enterCall at h2; cases mode <;> simp only at h2 <;> cases h2 <;> exact Nat.le_refl _
+            · cases h2
+      | exported m n a =>
+        dsimp only at h2
+        split at h2
+        · have heq := invokeExport_heap_eq runtime p.exports h2
+          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+        · have heq := raise_heap_eq h2
+          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+      | legacy _ => cases h2
+    | _ =>
+      dsimp only at h1
+      have heq := raise_heap_eq h1
+      exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+  | callApply mv fv args mode =>
+    cases hmv : mv.read s.frame.regs <;> cases hfv : fv.read s.frame.regs <;>
+      cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hmv, hfv, hargs] at h
+    all_goals try cases h
+    unfold apply at h; obtain ⟨_, h1⟩ := prepend_next_eq h
+    split at h1
+    · obtain ⟨_, h2⟩ := prepend_next_eq h1
+      have heq := invokeExport_heap_eq runtime p.exports h2
+      exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+    · have heq := raise_heap_eq h1
+      exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
+  | recvWait resume timeout =>
+    cases ht : timeout.read s.frame.regs <;> simp only [ht] at h
+    · cases h
+    · unfold waitTimeout at h
+      split at h
+      · rw [raise_heap_eq h]
+      · split at h
+        · rw [(jump_next_heap runtime h).1]
+        · split at h
+          · cases h; exact Nat.le_refl _
+          · split at h
+            split at h
+            · obtain ⟨_, h1⟩ := prepend_next_eq h
+              have heq := (jump_next_heap runtime h1).1
+              exact Nat.le_of_eq (by simpa using congrArg Array.size heq.symm)
+            · split at h
+              · cases h; exact Nat.le_refl _
+              · cases h
+            · cases h
+  | checkReductions cost =>
+    simp only [State.charge] at h; cases h; exact Nat.le_refl _
+  | ret op =>
+    cases hr : op.read s.frame.regs <;> simp only [hr] at h
+    · cases h
+    · unfold returnValue at h; rw [(returnValues_next_heap h).1]
+  | retMany ops =>
+    cases hr : ops.mapM (Operand.read s.frame.regs) <;> simp only [hr] at h
+    · cases h
+    · rw [(returnValues_next_heap h).1]
+
+private theorem extPrimEval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
+    (op : ExtPrim) (args : List FullVal) :
+    (∀ defs proc' tr, op.eval runtime caller proc args = .values defs proc' tr →
+      proc.heap.size ≤ proc'.heap.size) ∧
+    (∀ exc proc' tr, op.eval runtime caller proc args = .failed exc proc' tr →
+      proc.heap.size ≤ proc'.heap.size) := by
+  unfold ExtPrim.eval
+  split
+  all_goals first
+    | exact primEval_heap_mono runtime caller proc _ _
+    | (refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
+        (repeat' split at h) <;> (first | (cases h; exact Nat.le_refl _) | cases h))
+
+private theorem waitTimeout_heap_eq (runtime : Runtime World) {s s' : State World} {resume : Nat}
+    {value : FullVal} {tr : Trace} (h : waitTimeout runtime s resume value = .next tr s') :
+    s'.process.heap = s.process.heap := by
+  unfold waitTimeout at h
+  split at h
+  · exact raise_heap_eq h
+  · split at h
+    · exact (jump_next_heap runtime h).1
+    · split at h
+      · cases h; rfl
+      · split at h
+        split at h
+        · obtain ⟨_, h1⟩ := prepend_next_eq h
+          exact (jump_next_heap runtime h1).1
+        · split at h
+          · cases h; rfl
+          · cases h
+        · cases h
+
+private theorem execExtPrimitive_heap_mono (runtime : Runtime World) {s s' : State World} {tr : Trace}
+    (op : ExtPrim) (args : List Operand) (writes : List Nat)
+    (fail : State World → Exception → TracedStep (State World))
+    (failed : ∀ process exc tr' t, fail { s with process } exc = .next tr' t →
+      t.process.heap = process.heap)
+    (run : execExtPrimitive runtime s op args writes fail = .next tr s') :
+    s.process.heap.size ≤ s'.process.heap.size := by
+  unfold execExtPrimitive at run
+  cases hargs : args.mapM (Operand.read s.frame.regs) with
+  | none => simp [hargs] at run
+  | some vals =>
+    simp only [hargs] at run
+    have mono := extPrimEval_heap_mono runtime s.currentModule s.process op vals
+    revert run
+    cases hev : op.eval runtime s.currentModule s.process vals with
+    | malformed => intro run; cases run
+    | values defs proc' events =>
+      intro run
+      dsimp only at run
+      cases hb : bindResults s.frame.regs writes defs with
+      | none => simp [hb] at run
+      | some regs =>
+        simp only [hb, TracedStep.next.injEq] at run
+        obtain ⟨_, rfl⟩ := run
+        exact mono.1 defs proc' events hev
+    | failed exc proc' events =>
+      intro run
+      dsimp only at run
+      obtain ⟨_, run⟩ := prepend_next_eq run
+      rw [failed _ _ _ _ run]
+      exact mono.2 exc proc' events hev
+
+private theorem execWait_heap_mono (runtime : Runtime World) {value : FullVal} {timedOut : Option Nat}
+    {resume : Edge} {s s' : State World} {tr : Trace}
+    (h : execWait runtime s value timedOut resume = .next tr s') :
+    s.process.heap.size ≤ s'.process.heap.size := by
+  unfold execWait at h
+  cases hw : waitTimeout runtime s s.advance.frame.point.pc value with
+  | next trace mid =>
+    rw [hw] at h
+    have midHeap := waitTimeout_heap_eq runtime hw
+    dsimp only at h
+    split at h
+    · cases h; exact Nat.le_of_eq (by rw [midHeap])
+    · split at h
+      · cases h; exact Nat.le_of_eq (by simp [State.atPc, midHeap])
+      · obtain ⟨_, h1⟩ := prepend_next_eq h
+        unfold execEdge at h1
+        split at h1
+        · cases h1
+        · have := (jump_next_heap runtime h1).1
+          exact Nat.le_of_eq (by simp [State.withRegs] at this; rw [this, midHeap])
+  | done _ _ => rw [hw] at h; cases h
+  | blocked _ _ => rw [hw] at h; cases h
+  | stuck => rw [hw] at h; cases h
+
+private theorem execExt_heap_mono (runtime : Runtime World) (p : Program) {s s' : State World} {tr : Trace}
+    (body : ExtBlock) (h : execExt runtime p s body = .next tr s') :
+    s.process.heap.size ≤ s'.process.heap.size := by
+  cases body with
+  | primitive op args writes failure =>
+    simp only [execExt] at h
+    refine execExtPrimitive_heap_mono runtime op args writes _ (fun process exc tr' t run => ?_) h
+    cases failure with
+    | some target => exact (jump_next_heap runtime run).1
+    | none => exact raise_heap_eq run
+  | caughtPrimitive op args writes handler =>
+    simp only [execExt] at h
+    refine execExtPrimitive_heap_mono runtime op args writes _ (fun process exc tr' t run => ?_) h
+    simp only [exceptionEdge, TracedStep.next.injEq] at run
+    obtain ⟨_, rfl⟩ := run
+    rfl
+  | landing kind writes =>
+    simp only [execExt] at h
+    repeat' split at h
+    all_goals first
+      | (cases h; done)
+      | (simp only [TracedStep.next.injEq] at h; obtain ⟨_, rfl⟩ := h; exact Nat.le_refl _)
+  | caughtCall call handler =>
+    simp only [execExt] at h
+    split at h
+    · cases h
+    · cases inner : execTerm runtime p
+          { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call with
+      | next events next =>
+        rw [inner] at h
+        simp only [finishCaughtCall, TracedStep.next.injEq] at h
+        obtain ⟨_, rfl⟩ := h
+        have := execTerm_heap_mono runtime p call inner
+        simpa using this
+      | done _ _ => rw [inner] at h; cases h
+      | blocked _ _ => rw [inner] at h; cases h
+      | stuck => rw [inner] at h; cases h
+  | select kind operand cases fallback =>
+    simp only [execExt] at h
+    split at h
+    · cases h
+    · unfold execEdge at h
+      split at h
+      · cases h
+      · exact Nat.le_of_eq (by simpa [State.withRegs] using congrArg Array.size (jump_next_heap runtime h).1.symm)
+  | recvPeek message flag =>
+    simp only [execExt, TracedStep.next.injEq] at h
+    obtain ⟨_, rfl⟩ := h
+    exact Nat.le_refl _
+  | recvWait duration timedOut resume =>
+    simp only [execExt] at h
+    split at h
+    · exact execWait_heap_mono runtime h
+    · cases h
+  | recvWaitForever resume =>
+    simp only [execExt] at h
+    exact execWait_heap_mono runtime h
+
 /-- **Global `FullSsa.step` Heap Monotonicity (`step_heap_mono`):**
 Every continuing `FullSsa.step` preserves or grows `process.heap.size`. -/
 theorem step_heap_mono (runtime : Runtime World) (p : Program) {s s' : State World} {tr : Trace}
@@ -169,6 +468,7 @@ theorem step_heap_mono (runtime : Runtime World) (p : Program) {s s' : State Wor
   | some blk =>
     simp only [hblk, exec] at h
     cases blk with
+    | ext body => exact execExt_heap_mono runtime p body h
     | prim pb =>
       unfold execPrim at h
       cases hargs : pb.args.mapM (Operand.read s.frame.regs) with
@@ -199,150 +499,7 @@ theorem step_heap_mono (runtime : Runtime World) (p : Program) {s s' : State Wor
             have heq := (jump_next_heap runtime h1).1
             exact heq.symm ▸ hmono
     | control term =>
-      unfold execTerm at h
-      cases term with
-      | branch target => rw [(jump_next_heap runtime h).1]
-      | condBr cond yes no =>
-        cases hr : cond.read s.frame.regs with
-        | none => simp [hr] at h
-        | some v =>
-          cases v <;> simp only [hr] at h
-          all_goals try cases h
-          rename_i bval
-          unfold execEdge at h
-          split at h
-          · cases h
-          · exact Nat.le_of_eq (by simpa [State.withRegs] using congrArg Array.size (jump_next_heap runtime h).1.symm)
-      | installHandler _ _ _ => unfold pushHandler at h; cases h; exact Nat.le_refl _
-      | removeTry slot =>
-        exact Nat.le_of_eq (congrArg Array.size (FullMachine.tryEnd_heap_eq s slot h).symm)
-      | landingPad _ =>
-        unfold tryCase at h
-        cases hc : s.frame.caught with
-        | none => simp [hc] at h
-        | some p =>
-          cases p with
-          | mk hd exc =>
-            simp only [hc] at h
-            split at h <;> cases h; exact Nat.le_refl _
-      | raiseTryClause op =>
-        cases hr : op.read s.frame.regs <;> simp only [hr] at h
-        · cases h
-        · unfold tryCaseEnd at h; rw [raise_heap_eq h]
-      | finishCatch slot =>
-        cases hc : s.frame.caught with
-        | none =>
-          have heq := FullMachine.catchEnd_uncaught_heap_eq runtime s slot hc h
-          exact Nat.le_of_eq (congrArg Array.size heq.symm)
-        | some p =>
-          unfold catchEnd at h
-          cases p with
-          | mk hd exc =>
-            simp only [hc] at h
-            split at h
-            · cases h; exact Nat.le_refl _
-            · cases h
-      | throwException cls r st =>
-        cases hr : r.read s.frame.regs <;> cases hs : st.read s.frame.regs <;> simp only [hr, hs] at h
-        all_goals try cases h
-        rw [raise_heap_eq h]
-      | callDirect target args mode =>
-        cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
-        · cases h
-        · unfold callLocal enterCall at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-          cases mode <;> simp only at h1 <;> cases h1 <;> exact Nat.le_refl _
-      | reenterLocal target args =>
-        cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
-        · cases h
-        · simp only [State.charge] at h; cases h; exact Nat.le_refl _
-      | callWorker target params args mode =>
-        cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
-        · cases h
-        · split at h
-          · unfold callLocal enterCall at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-            cases mode <;> simp only at h1 <;> cases h1 <;> exact Nat.le_refl _
-          · cases h
-      | callImport m n args mode =>
-        cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hargs] at h
-        · cases h
-        · unfold callExt at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-          have heq := invokeExport_heap_eq runtime p.exports h1
-          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-      | callClosure fv args mode =>
-        cases hfv : fv.read s.frame.regs <;> cases hargs : args.mapM (Operand.read s.frame.regs) <;>
-          simp only [hfv, hargs] at h
-        all_goals try cases h
-        rename_i funVal vals
-        unfold callFun at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-        cases funVal with
-        | fn targetFun captures =>
-          dsimp only at h1
-          obtain ⟨_, h2⟩ := prepend_next_eq h1
-          cases targetFun with
-          | «local» m i a =>
-            dsimp only at h2
-            split at h2
-            · have heq := raise_heap_eq h2
-              exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-            · cases hp : p.funs m i with
-              | none => rw [hp] at h2; cases h2
-              | some fe =>
-                rw [hp] at h2; dsimp only at h2
-                split at h2
-                · unfold enterCall at h2; cases mode <;> simp only at h2 <;> cases h2 <;> exact Nat.le_refl _
-                · cases h2
-          | exported m n a =>
-            dsimp only at h2
-            split at h2
-            · have heq := invokeExport_heap_eq runtime p.exports h2
-              exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-            · have heq := raise_heap_eq h2
-              exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-          | legacy _ => cases h2
-        | _ =>
-          dsimp only at h1
-          have heq := raise_heap_eq h1
-          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-      | callApply mv fv args mode =>
-        cases hmv : mv.read s.frame.regs <;> cases hfv : fv.read s.frame.regs <;>
-          cases hargs : args.mapM (Operand.read s.frame.regs) <;> simp only [hmv, hfv, hargs] at h
-        all_goals try cases h
-        unfold apply at h; obtain ⟨_, h1⟩ := prepend_next_eq h
-        split at h1
-        · obtain ⟨_, h2⟩ := prepend_next_eq h1
-          have heq := invokeExport_heap_eq runtime p.exports h2
-          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-        · have heq := raise_heap_eq h1
-          exact Nat.le_of_eq (by simpa [State.charge] using congrArg Array.size heq.symm)
-      | recvWait resume timeout =>
-        cases ht : timeout.read s.frame.regs <;> simp only [ht] at h
-        · cases h
-        · unfold waitTimeout at h
-          split at h
-          · rw [raise_heap_eq h]
-          · split at h
-            · rw [(jump_next_heap runtime h).1]
-            · split at h
-              · cases h; exact Nat.le_refl _
-              · split at h
-                split at h
-                · obtain ⟨_, h1⟩ := prepend_next_eq h
-                  have heq := (jump_next_heap runtime h1).1
-                  exact Nat.le_of_eq (by simpa using congrArg Array.size heq.symm)
-                · split at h
-                  · cases h; exact Nat.le_refl _
-                  · cases h
-                · cases h
-      | checkReductions cost =>
-        simp only [State.charge] at h; cases h; exact Nat.le_refl _
-      | ret op =>
-        cases hr : op.read s.frame.regs <;> simp only [hr] at h
-        · cases h
-        · unfold returnValue at h; rw [(returnValues_next_heap h).1]
-      | retMany ops =>
-        cases hr : ops.mapM (Operand.read s.frame.regs) <;> simp only [hr] at h
-        · cases h
-        · rw [(returnValues_next_heap h).1]
+      exact execTerm_heap_mono runtime p term h
 
 private theorem reg_write_eq (regs : RegFile) (k : Nat) (v : FullVal) :
     (regs.write k v) k = some v := by
@@ -702,12 +859,12 @@ structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program
     ¬ InFuncPc lay s.frame.point →
     InFuncPc lay s'.frame.point →
     s.frame.handlers = [] →
-    (∀ c ∈ s.stack, c.frame.handlers = []) →
+    (∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) →
     (s'.frame.point.pc = lay.proj.baseBefore ∧
       (∃ args : List FullVal, args.length = lay.proj.entryBlkS.params.val.length ∧
         s'.frame.regs = fun i => args[i]?) ∧
       s'.frame.handlers = [] ∧
-      (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [])) ∨
+      (s'.stack = s.stack ∨ ∃ c, s'.stack = c :: s.stack ∧ ¬ InFuncPc lay c.frame.point ∧ c.frame.handlers = [] ∧ c.callHandler = none)) ∨
     (∃ c rest vals, s.stack = c :: rest ∧ s'.stack = rest ∧
       s'.frame.point = c.frame.point ∧ s'.frame.handlers = c.frame.handlers ∧
       c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) vals = some s'.frame.regs)
@@ -716,9 +873,9 @@ structure HoistSourceStaticWf (runtime : Runtime World) {source target : Program
     ¬ InFuncPc lay s.frame.point →
     ¬ InFuncPc lay s'.frame.point →
     s.frame.handlers = [] →
-    (∀ c ∈ s.stack, c.frame.handlers = []) →
+    (∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none) →
     s'.frame.handlers = [] ∧
-    (∀ c ∈ s'.stack, c.frame.handlers = []) ∧
+    (∀ c ∈ s'.stack, c.frame.handlers = [] ∧ c.callHandler = none) ∧
     (∀ c ∈ s'.stack, c ∈ s.stack ∨ ¬ InFuncPc lay c.frame.point)
   selfExportsArity : ∀ (m n pc : Nat) (arity : Nat),
     source.exports m n arity = .function pc →
@@ -840,7 +997,7 @@ structure SourceReachableInv {source target : Program}
     (lay : HoistExtProgramLayout source target edit)
     (avail : HoistSsaAvailability before) (s : State World) : Prop where
   frameHandlers : s.frame.handlers = []
-  stackHandlers : ∀ c ∈ s.stack, c.frame.handlers = []
+  stackHandlers : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none
   curFrame : InFuncPc lay s.frame.point →
     ∀ b blk row,
       before.blocks.val[b]? = some blk →
@@ -935,7 +1092,7 @@ private theorem sourceReachableInv_of_return {runtime : Runtime World} {source t
     (hpt : s'.frame.point = c.frame.point) (hh : s'.frame.handlers = c.frame.handlers)
     (hwr : c.frame.regs.writeMany (c.workerDsts.getD [c.dst]) vals = some s'.frame.regs) :
     SourceReachableInv lay hswf.avail s' where
-  frameHandlers := hh.trans (hinv.stackHandlers c (by rw [hstS]; exact List.mem_cons_self ..))
+  frameHandlers := hh.trans (hinv.stackHandlers c (by rw [hstS]; exact List.mem_cons_self ..)).1
   stackHandlers := fun c' hc' =>
     hinv.stackHandlers c' (by rw [hstS]; exact List.mem_cons_of_mem c (hstS' ▸ hc'))
   curFrame := fun hin b blk row hblk hrow hpc => by
@@ -1023,7 +1180,7 @@ private theorem push_call_cont_inv {runtime : Runtime World} {source target : Pr
     (hctx : FrameContextInv edit.marks lay.proj.entryBlkS.params.val s.process.heap.size s.frame.regs)
     (hdef : FrameDefinedInv lay.proj.entryBlkS.params.val hswf.avail b row s.frame.regs)
     (hdsts : wdsts.getD [dst] = (allInstrDests ins).map (CoreToFullSsa.slot lay.proj.entryBlkS.params.val)) :
-    ContReachableInv lay hswf.avail s.process.heap.size ⟨s.advance.frame, dst, wdsts⟩ := by
+    ContReachableInv lay hswf.avail s.process.heap.size ⟨s.advance.frame, dst, wdsts, none⟩ := by
   have htracks := (ctx_values_sound edit.classification).1
   intro _
   refine ⟨hh, fun b' blk' row' hblk' hrow' hpc' => ?_⟩
@@ -1086,7 +1243,7 @@ private theorem sourceReachableInv_of_enterCall {runtime : Runtime World} {sourc
     (hinv : SourceReachableInv lay hswf.avail s)
     (hcall : enterCall s pt vals mode = .next tr s')
     (hpush : ∀ c, mode ≠ .tail → c ∈ callStack s mode →
-      ContReachableInv lay hswf.avail s.process.heap.size c ∧ c.frame.handlers = [])
+      ContReachableInv lay hswf.avail s.process.heap.size c ∧ c.frame.handlers = [] ∧ c.callHandler = none)
     (htgt : InFuncPc lay pt →
       pt.pc = lay.proj.baseBefore ∧ vals.length = lay.proj.entryBlkS.params.val.length) :
     SourceReachableInv lay hswf.avail s' := by
@@ -1139,7 +1296,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
     (hie : invokeExport runtime source.exports s m n vals mode = .next tr s') :
     SourceReachableInv lay hswf.avail s' := by
   have hpush : ∀ c, mode ≠ .tail → c ∈ callStack s mode →
-      ContReachableInv lay hswf.avail s.process.heap.size c ∧ c.frame.handlers = [] := by
+      ContReachableInv lay hswf.avail s.process.heap.size c ∧ c.frame.handlers = [] ∧ c.callHandler = none := by
     intro c hnt hc
     obtain ⟨hrow, hins, hneStart, hkeep, hkeepMany⟩ := hnonTail hnt
     cases mode with
@@ -1147,12 +1304,12 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
     | keep dst =>
       rcases List.mem_cons.mp hc with rfl | hrest
       · exact ⟨push_call_cont_inv lay hswf hblk hrow hins hneStart hinv.frameHandlers hpc hctx hdef
-          (hkeep dst rfl), hinv.frameHandlers⟩
+          (hkeep dst rfl), hinv.frameHandlers, rfl⟩
       · exact ⟨hinv.stackInv c hrest, hinv.stackHandlers c hrest⟩
     | keepMany dsts =>
       rcases List.mem_cons.mp hc with rfl | hrest
       · exact ⟨push_call_cont_inv lay hswf hblk hrow hins hneStart hinv.frameHandlers hpc hctx hdef
-          (hkeepMany dsts rfl), hinv.frameHandlers⟩
+          (hkeepMany dsts rfl), hinv.frameHandlers, rfl⟩
       · exact ⟨hinv.stackInv c hrest, hinv.stackHandlers c hrest⟩
   unfold invokeExport at hie
   cases hexp : source.exports m n vals.length with
@@ -1469,6 +1626,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
             simpa [CoreToFullSsa.codeAt, hmodS] using hcode
           simpa [hcode'] using hstep
         cases fblk with
+        | ext _ => exact absurd hproj CoreToFullSsa.instr_not_ext
         | prim pb =>
           obtain ⟨hrepl, hbsStart, hfailInfo⟩ := instr_prim_info hproj
           simp only [exec, execPrim] at hstep'
@@ -1613,7 +1771,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
               · intro c _ hc
                 rcases List.mem_cons.mp hc with rfl | hrest
                 · exact ⟨push_call_cont_inv lay hswf hblk hrowLt hinsAt hneStart hinv.frameHandlers hpc hctx hdef rfl,
-                    hinv.frameHandlers⟩
+                    hinv.frameHandlers, rfl⟩
                 · exact ⟨hinv.stackInv c hrest, hinv.stackHandlers c hrest⟩
               · intro hin
                 have hlenVals : vals.length = args.length := list_mapM_length hargs
@@ -1635,7 +1793,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                 · intro c _ hc
                   rcases List.mem_cons.mp hc with rfl | hrest
                   · exact ⟨push_call_cont_inv lay hswf hblk hrowLt hinsAt hneStart hinv.frameHandlers hpc hctx hdef rfl,
-                      hinv.frameHandlers⟩
+                      hinv.frameHandlers, rfl⟩
                   · exact ⟨hinv.stackInv c hrest, hinv.stackHandlers c hrest⟩
                 · intro hin
                   have hlenVals : vals.length = args.length := list_mapM_length hargs
@@ -1692,7 +1850,7 @@ theorem sourceReachableInv_step {runtime : Runtime World} {source target : Progr
                       · intro c _ hc
                         rcases List.mem_cons.mp hc with rfl | hrest
                         · exact ⟨push_call_cont_inv lay hswf hblk hrowLt hinsAt hneStart hinv.frameHandlers hpc hctx hdef
-                            (by simp [hdEq]), hinv.frameHandlers⟩
+                            (by simp [hdEq]), hinv.frameHandlers, rfl⟩
                         · exact ⟨hinv.stackInv c hrest, hinv.stackHandlers c hrest⟩
                       · intro hin
                         obtain ⟨hpc0, hlenFe⟩ := hswf.selfFunsArity m i fe hfn hin

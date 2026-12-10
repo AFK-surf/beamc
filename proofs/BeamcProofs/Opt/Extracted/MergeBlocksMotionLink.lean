@@ -40,6 +40,8 @@ theorem rewriteBlock_identity (block : Block) : rewriteBlock id id block = block
   · rename_i term
     cases term <;> unfold_rewrite_control
     rw [edgeIdentity, edgeIdentity]
+  · rename_i body
+    exact rewriteBlock_id_id (.ext body)
 
 theorem mapInstructionExits_identity (instruction : ssa.SsaInstr) :
     mapInstructionExits id instruction = instruction := by

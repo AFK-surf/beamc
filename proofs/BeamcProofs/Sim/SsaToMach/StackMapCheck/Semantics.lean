@@ -33,8 +33,9 @@ open BeamcProofs.Sim.SsaToMach.StackMapCheck (LiveAt newVals newBlocks)
 
 /- The projections below describe the blocks `CoreToFullSsa` emits. They are not total over
 `FullSsa.Block`: they ignore the jump targets of `.branch`, `.installHandler`, `.recvWait` and
-`.landingPad`, which `CoreToFullSsa` never emits. Extending the translation (C1a `ext` rows)
-must extend them so that they stay exact on everything translated (handler targets included). -/
+`.landingPad`, which `CoreToFullSsa` never emits. Extended rows (`.ext`, also never emitted) are
+projected by `ExtBlock.operands`, the slots they write and their failure or handler point; extending
+the translation to them must keep these exact (select and wait edges included). -/
 namespace FullSsaShape
 
 /-- Operands a control block reads (edge arguments included). -/
@@ -77,14 +78,25 @@ def termEdges : Term → List Edge
 def reads : Block → List Operand
   | .prim b => b.args
   | .control t => termReads t
+  | .ext b => b.operands
+
+def extWrites : ExtBlock → List Nat
+  | .primitive _ _ writes _ | .landing _ writes | .caughtPrimitive _ _ writes _ => writes
+  | .caughtCall call _ => termWrites call
+  | .recvPeek message flag => [message, flag]
+  | .select .. | .recvWait .. | .recvWaitForever _ => []
 
 def writes : Block → List Nat
   | .prim b => b.replacements
   | .control t => termWrites t
+  | .ext b => extWrites b
 
 def failTarget : Block → Option Nat
   | .prim b => b.failBlock
   | .control _ => none
+  | .ext (.primitive _ _ _ failure) => failure
+  | .ext (.caughtPrimitive _ _ _ handler) | .ext (.caughtCall _ handler) => some handler.pc
+  | .ext _ => none
 
 end FullSsaShape
 

@@ -103,7 +103,8 @@ theorem cfg_edge_of {program : Program} {f : ssa.SsaFunction} {base : Nat} (code
   change (next, writes) ∈ (match (program.blocks f.mod_atom.val)[pc]? with
     | none => []
     | some (.prim body) => primitiveSuccessors pc [] body
-    | some (.control term) => controlSuccessors pc [] term)
+    | some (.control term) => controlSuccessors pc [] term
+    | some (.ext body) => extSuccessors pc [] body)
   rw [read]
   cases block <;> exact member
 
@@ -119,6 +120,8 @@ theorem view_operands {block : Block} {op : Operand} (member : op ∈ ViewLock.b
       | exact member
       | (simp only [List.mem_cons, List.mem_append, List.mem_map, List.flatMap_cons, List.flatMap_nil,
           List.append_nil] at member ⊢; tauto)
+  | ext body =>
+    cases body <;> simp_all [ViewLock.blockOperands, Compaction.blockOperands, extOperands, ExtBlock.operands]
 
 section Code
 

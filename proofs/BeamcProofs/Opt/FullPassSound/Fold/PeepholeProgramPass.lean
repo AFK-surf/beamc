@@ -285,6 +285,7 @@ private theorem PeepholeAlignedStep.classify {linked : LinkedPeephole run coordi
   | instruction row column block opcode _ found instructionAt pc lowered =>
     obtain ⟨rowId, rfl⟩ := rowIndex found
     cases actual with
+    | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
     | prim primitive => exact .inr (.inr ⟨rowId, block, column, opcode, primitive, moduleAt, found, instructionAt, pc, lowered⟩)
     | control control =>
       have shape := Licm.lowered_instruction_shape lowered
@@ -1084,11 +1085,14 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
       · exact (outside (selected_at_coordinate active moduleAt rowAt inside pc)).elim
     subst count
     cases ranPrefix
-    obtain ⟨body, read, _⟩ := active.location
+    obtain ⟨body, read, located⟩ := active.location
     cases isLocal : ssaLocalBlock body with
     | true => exact replay_unchanged_local paired active outside read isLocal
     | false =>
       cases body with
+      | ext _ =>
+        cases located with
+        | instruction _ _ _ _ _ _ _ _ lowered => exact absurd lowered CoreToFullSsa.instr_not_ext
       | prim => cases isLocal
       | control call =>
         exact paired.replay_unchanged_nonlocal active outside read isLocal replay.rowsFit

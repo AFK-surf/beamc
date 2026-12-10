@@ -146,9 +146,21 @@ private theorem target_stack_handlers_empty {layout : ProgramSimulation.Relocati
     | head => exact head.frame.targetHandlers
     | tail _ hMem => exact ih c hMem
 
+private theorem target_stack_plain {layout : ProgramSimulation.Relocation}
+    {sStk tStk : List Continuation}
+    (hStk : List.Forall₂ (ProgramSimulation.ContinuationAgreement layout) sStk tStk) :
+    ∀ c ∈ tStk, c.callHandler = none := by
+  induction hStk with
+  | nil => intro c hc; cases hc
+  | cons head _ ih =>
+    intro c hc
+    cases hc with
+    | head => exact head.plain.2
+    | tail _ hMem => exact ih c hMem
+
 private theorem unwind_done_of_empty {World : Type} (p : Process World) (exc : Exception)
     (f : Frame) (stk : List Continuation) (hf : f.handlers = [])
-    (hstk : ∀ c ∈ stk, c.frame.handlers = []) :
+    (hstk : ∀ c ∈ stk, c.frame.handlers = []) (hplain : ∀ c ∈ stk, c.callHandler = none) :
     FullMachine.unwind p exc f stk = .done [.evExit exc] (.exited exc) := by
   induction stk generalizing f with
   | nil =>
@@ -157,8 +169,10 @@ private theorem unwind_done_of_empty {World : Type} (p : Process World) (exc : E
   | cons c cs ih =>
     have hc : c.frame.handlers = [] := hstk c (.head cs)
     have hcs : ∀ x ∈ cs, x.frame.handlers = [] := fun x hx => hstk x (.tail c hx)
+    have hpc : c.callHandler = none := hplain c (.head cs)
+    have hpcs : ∀ x ∈ cs, x.callHandler = none := fun x hx => hplain x (.tail c hx)
     unfold FullMachine.unwind
-    simp [hf, ih c.frame hc hcs]
+    simp [hf, hpc, ih c.frame hc hcs hpcs]
 
 /-- Every continuing `.next` target step covered by `ProgramSimulation.Site`
 matches **exactly one** continuing `.next` step in the source program. -/
@@ -400,6 +414,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
       | raised exc =>
         have hUnw := unwind_done_of_empty tProc exc t.frame t.stack
           related.frame.targetHandlers (target_stack_handlers_empty related.stack)
+          (target_stack_plain related.stack)
         dsimp only [tProc, State.charge] at hUnw
         have hRight : FullSsa.step runtime target t =
             .done ((t.charge runtime 1).1 ++ (req.event (.raised exc) :: [.evExit exc])) (.exited exc) := by
@@ -441,6 +456,7 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
       _ targetCode _ read _ targetEval _ noTargetEdge _ =>
     have hUnw := unwind_done_of_empty tp exc t.frame t.stack
       related.frame.targetHandlers (target_stack_handlers_empty related.stack)
+          (target_stack_plain related.stack)
     have hRight : FullSsa.step runtime target t = .done (last ++ [.evExit exc]) (.exited exc) := by
       change (match CoreToFullSsa.codeAt target t with
         | none => TracedStep.stuck

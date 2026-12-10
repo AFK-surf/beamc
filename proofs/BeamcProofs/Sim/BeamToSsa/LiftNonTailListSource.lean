@@ -92,7 +92,7 @@ def sourceStep (table : ssa.atoms.AtomTable) : Step := LiftGuard.sourceStep Clos
 
 private def saved (head tail : FullVal) : Continuation :=
   let frame := (initial 7 0 (.cons head tail)).frame
-  ⟨{ frame with regs := (frame.regs.write 1024 head).write 0 tail }, 0, none⟩
+  ⟨{ frame with regs := (frame.regs.write 1024 head).write 0 tail }, 0, none, none⟩
 
 def sourceEntered (outer inner tail : FullVal) : State Unit :=
   { initial 2 8 tail with stack := [saved inner tail, saved outer (.cons inner tail)] }

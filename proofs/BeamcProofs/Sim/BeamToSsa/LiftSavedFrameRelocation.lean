@@ -146,8 +146,8 @@ theorem SavedContinuationRelocation.of_protected {layout : Relocation} {before a
     (left : before.fetch s.frame.point = some (.caughtCall leftCall leftEdge))
     (right : after.fetch t.frame.point = some (.caughtCall rightCall rightEdge))
     (leftClear : s.frame.handlers = []) (rightClear : t.frame.handlers = [])
-    (resume : ContinuationAgreement layout ⟨s.advance.frame, leftDst, leftDsts⟩
-      ⟨t.advance.frame, rightDst, rightDsts⟩)
+    (resume : ContinuationAgreement layout ⟨s.advance.frame, leftDst, leftDsts, none⟩
+      ⟨t.advance.frame, rightDst, rightDsts, none⟩)
     (landing : HandlerRelocation layout s.advance.frame t.advance.frame
       leftEdge.handler rightEdge.handler) :
     SavedContinuationRelocation layout before after (LiftSsaExt.protectedContinuation s leftEdge leftDst leftDsts)
@@ -172,16 +172,21 @@ theorem SavedContinuationRelocation.protection {layout : Relocation} {before aft
     {source old new : Continuation} (moved : SavedContinuationRelocation layout before after old new)
     (protection : SavedCallProtection source old) : SavedCallProtection source new := by
   cases protection with
-  | unprotected sourceClear oldClear =>
+  | unprotected sourceClear oldClear sourcePlain _ =>
     have handlers := moved.handlers
     rw [oldClear] at handlers
-    exact .unprotected sourceClear (List.forall₂_nil_left_iff.mp handlers)
-  | guarded beam ssa outer sourceHandlers oldHandlers kind =>
+    have newPlain : new.callHandler = none := by
+      simpa using moved.resume.plain.2
+    exact .unprotected sourceClear (List.forall₂_nil_left_iff.mp handlers) sourcePlain newPlain
+  | guarded beam ssa outer sourceHandlers oldHandlers kind sourcePlain _ =>
     have handlers := moved.handlers
     rw [oldHandlers] at handlers
     obtain ⟨targetHandler, _, landing, tail, targetHandlers⟩ := List.forall₂_cons_left_iff.mp handlers
     rw [List.forall₂_nil_left_iff.mp tail] at targetHandlers
+    have newPlain : new.callHandler = none := by
+      simpa using moved.resume.plain.2
     exact .guarded beam targetHandler outer sourceHandlers targetHandlers (kind.trans landing.kind)
+      sourcePlain newPlain
 
 def withResult (frame : Frame) (dst : Nat) (value : FullVal) : Frame :=
   { frame with regs := frame.regs.write dst value }

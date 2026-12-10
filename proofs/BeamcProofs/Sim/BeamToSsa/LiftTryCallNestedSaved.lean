@@ -44,7 +44,7 @@ private theorem caller_relocation (before after : Stage) (value : FullVal) :
     SavedContinuationRelocation (savedLayout before after) (code before) (code after)
       (targetCaller before value) (targetCaller after value) := by
   apply SavedContinuationRelocation.of_protected (linked_protected_call before) (linked_protected_call after) rfl rfl
-  · refine ⟨⟨⟨rfl, .inl ⟨rfl, rfl⟩⟩, ?_, rfl, rfl, rfl, rfl⟩, .cons ?_ .nil⟩
+  · refine ⟨⟨⟨rfl, .inl ⟨rfl, rfl⟩⟩, ?_, rfl, rfl, rfl, rfl⟩, .cons ?_ .nil, ⟨rfl, rfl⟩⟩
     · cases before <;> cases after <;> exact return_registers rfl rfl
     · cases before <;> cases after <;> rfl
   · refine ⟨⟨rfl, .inr (.inr ⟨rfl, rfl⟩)⟩, ?_, rfl, rfl⟩
@@ -59,7 +59,7 @@ private theorem middle_relocation (before after : Stage) :
       (targetMiddle before) (targetMiddle after) :=
   .of_unprotected ⟨⟨⟨rfl, .inr (.inl ⟨rfl, rfl⟩)⟩,
     (by cases before <;> cases after <;> exact return_registers rfl rfl),
-    rfl, rfl, rfl, rfl⟩, .cons (by cases before <;> cases after <;> rfl) .nil⟩
+    rfl, rfl, rfl, rfl⟩, .cons (by cases before <;> cases after <;> rfl) .nil, ⟨rfl, rfl⟩⟩
 
 def savedLayouts : Stage → List Relocation
   | .lifted => []
@@ -80,8 +80,8 @@ def OriginalSaved (value : FullVal) (s t : Continuation) : Prop :=
 theorem lifted_protection (value : FullVal) :
     List.Forall₂ (OriginalSaved value) [sourceMiddle, sourceCaller value]
       [targetMiddle .lifted, targetCaller .lifted value] :=
-  .cons ⟨.unprotected rfl rfl, fun guarded => (guarded rfl).elim⟩
-    (.cons ⟨.guarded sourceHandler Stage.lifted.callEdge.handler [] rfl rfl rfl, fun _ => rfl⟩ .nil)
+  .cons ⟨.unprotected rfl rfl rfl rfl, fun guarded => (guarded rfl).elim⟩
+    (.cons ⟨.guarded sourceHandler Stage.lifted.callEdge.handler [] rfl rfl rfl rfl rfl, fun _ => rfl⟩ .nil)
 
 /-- The same installed continuations are used by both call pushes and by unwind. -/
 theorem frames_at_stage (stage : Stage) (value : FullVal) :

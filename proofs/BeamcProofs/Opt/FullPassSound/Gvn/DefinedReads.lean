@@ -74,7 +74,8 @@ theorem ReferenceFunctionCode.site_written {program : Program} {f : ssa.SsaFunct
     change (next, writes) ∈ (match (program.blocks f.mod_atom.val)[pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors pc [] body
-      | some (.control term) => controlSuccessors pc [] term) at edge
+      | some (.control term) => controlSuccessors pc [] term
+      | some (.ext body) => extSuccessors pc [] body) at edge
     rw [read] at edge
     cases actual <;> exact edge
   -- The arrival is a row entry, whose parameters it writes.

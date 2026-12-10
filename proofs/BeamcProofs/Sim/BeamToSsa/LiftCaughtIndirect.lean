@@ -142,7 +142,7 @@ theorem caught_indirect_raise_steps (runtime : Runtime World) (p : Program) (cal
   let callee := enteredIndirect runtime caller target values edge dst
   let exc : Exception := ⟨cls, value, traceback⟩
   have fault := (throw_exception_step runtime p callee atRaise readReason readTrace).trans
-    (raise_to_protected caller callee exc edge dst none [] rfl (by simp) rfl)
+    (raise_to_protected caller callee exc edge dst none [] rfl (by simp) (by simp) rfl)
   simpa only [List.append_nil, callee, enteredIndirect, handlerLanding, ExceptionTarget.handler,
     State.currentModule, exc] using
     Steps.next (site.step runtime p caller fetched clear) (Steps.next fault (.refl _))

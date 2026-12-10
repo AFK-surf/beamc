@@ -88,6 +88,9 @@ private theorem execFetched_same_tables {World : Type} (runtime : Runtime World)
   | none => rfl
   | some row =>
     cases row with
+    | ext body =>
+      simp only [execFetched, exec]
+      exact execExt_congr runtime state body exports.symm funs.symm
     | prim body => rfl
     | control term => cases term <;> simp only [execFetched, exec, execTerm, exports, funs]
 

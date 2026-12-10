@@ -55,6 +55,7 @@ theorem observed_budget (runtime : Runtime World) {program : FullSsa.Program}
   | none => rfl
   | some block =>
     cases block with
+    | ext _ => exact False.elim (code _ found)
     | prim body => exact Licm.execPrim_budget runtime state budget body
     | control term => exact Licm.execTerm_budget runtime program state budget term (code _ found)
 
@@ -135,12 +136,13 @@ theorem observed_layout (place : PcLayout) (result : TracedStep (State World)) :
   cases result <;> rfl
 
 theorem retained_step (runtime : Runtime World) (program : FullSsa.Program)
-    (retained : Nat → Nat → Bool) (state : State World)
+    (reference : ReferenceCode program) (retained : Nat → Nat → Bool) (state : State World)
     (keepState : retained state.currentModule state.frame.point.pc = true) :
     observedStep runtime (compact retained program) ((layout retained).state state) =
       (layout retained).result (observedStep runtime program state) := by
   have matched := Compaction.kept_step retained (fun _ _ => id) runtime program state
-    keepState (fun _ _ _ _ => rfl)
+    keepState (Compaction.WaitNextKept.of_no_ext fun m pc body found => (reference m pc _ found).elim)
+    (fun _ _ _ _ => rfl)
   exact (congrArg observedResult matched).trans (observed_layout _ _)
 
 def forward (runtime : Runtime World) (program : FullSsa.Program)
@@ -165,7 +167,7 @@ def forward (runtime : Runtime World) (program : FullSsa.Program)
         (program.blocks t.currentModule).size - t.frame.point.pc
       omega
     | true =>
-      have kept := retained_step runtime program retained (withBudget t 0) flag
+      have kept := retained_step runtime program reference retained (withBudget t 0) flag
       rw [observed_budget runtime reference, takes] at kept
       have normalized := normalized_after runtime program t
       rw [takes] at normalized
@@ -176,7 +178,7 @@ def forward (runtime : Runtime World) (program : FullSsa.Program)
     cases flag : retained t.currentModule t.frame.point.pc with
     | false => rw [skipped_step runtime program safe t flag] at takes; contradiction
     | true =>
-      have kept := retained_step runtime program retained (withBudget t 0) flag
+      have kept := retained_step runtime program reference retained (withBudget t 0) flag
       rw [observed_budget runtime reference, takes] at kept
       exact ⟨0, [], out, _, .nil _, kept, rfl⟩
   suspended := by
@@ -184,7 +186,7 @@ def forward (runtime : Runtime World) (program : FullSsa.Program)
     cases flag : retained t.currentModule t.frame.point.pc with
     | false => rw [skipped_step runtime program safe t flag] at takes; contradiction
     | true =>
-      have kept := retained_step runtime program retained (withBudget t 0) flag
+      have kept := retained_step runtime program reference retained (withBudget t 0) flag
       rw [observed_budget runtime reference, takes] at kept
       have normalized := normalized_after runtime program t
       rw [takes] at normalized
@@ -211,7 +213,7 @@ def backward (runtime : Runtime World) (program : FullSsa.Program)
         Compaction.omitted_advance (retained) (withBudget s 0) skipped, rfl, rfl⟩)
       distance state trivial before
   refine ⟨distance, ready, path, ?_⟩
-  have matched := retained_step runtime program retained (withBudget ready 0)
+  have matched := retained_step runtime program reference retained (withBudget ready 0)
     (by change retained ready.currentModule ready.frame.point.pc = true
         rw [sameModule, pc]
         exact kept)

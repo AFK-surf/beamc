@@ -98,7 +98,7 @@ theorem AppliedOne.prologue_progress (ids : FunctionIds p) (fits : p.functions.v
   | some values =>
     by_cases accepted : CallRep.acceptsAll reps values = true
     · let charged := (t.charge runtime 1).2
-      let wrapperCont : Continuation := ⟨charged.advance.frame, 0, some out.resultSlots⟩
+      let wrapperCont : Continuation := ⟨charged.advance.frame, 0, some out.resultSlots, none⟩
       let t' : State World := ⟨⟨⟨charged.currentModule, out.workerTarget⟩, fun reg => values[reg]?, [], none⟩,
         wrapperCont :: charged.stack, charged.process⟩
       have tmod' : t'.frame.point.modAtom = out.module := module
@@ -140,7 +140,7 @@ theorem AppliedOne.prologue_progress (ids : FunctionIds p) (fits : p.functions.v
           exact charged'.process
         · intro c member
           rcases List.mem_cons.mp member with rfl | later
-          · exact related.frame.targetHandlers
+          · exact ⟨related.frame.targetHandlers, rfl⟩
           · exact related.savedTarget c later
       have erased : eraseRuntimeEvents ((t.charge runtime 1).1 ++ []) = [] := by
         rw [List.append_nil]

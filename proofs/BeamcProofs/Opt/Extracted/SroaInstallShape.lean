@@ -82,7 +82,8 @@ theorem successor_inside {program : Program} {f : ssa.SsaFunction} {base : Nat}
   change (next, writes) ∈ (match (program.blocks f.mod_atom.val)[pc]? with
     | none => []
     | some (.prim body) => primitiveSuccessors pc [] body
-    | some (.control term) => controlSuccessors pc [] term)
+    | some (.control term) => controlSuccessors pc [] term
+    | some (.ext body) => extSuccessors pc [] body)
   rw [read]
   cases block <;> exact member
 

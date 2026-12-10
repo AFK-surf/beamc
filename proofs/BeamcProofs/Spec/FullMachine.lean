@@ -40,6 +40,8 @@ structure Continuation where
   frame : Frame
   dst : Nat
   workerDsts : Option (List Nat) := none
+  /-- The exception edge of the protected call this continuation waits for. -/
+  callHandler : Option Handler := none
 
 structure State (World : Type) where
   frame : Frame
@@ -86,7 +88,13 @@ def unwind (process : Process World) (exc : Exception) :
     | [] =>
       match stack with
       | [] => .done [.evExit exc] (.exited exc)
-      | caller :: rest => unwind process exc caller.frame rest
+      | caller :: rest =>
+        match caller.callHandler with
+        | some handler =>
+          let point : Point := { caller.frame.point with pc := handler.target }
+          let landed : Frame := { caller.frame with point, caught := some (handler, exc) }
+          .next [] ⟨landed, rest, process⟩
+        | none => unwind process exc caller.frame rest
 termination_by _ stack => stack.length
 
 def State.raise (s : State World) (exc : Exception) : TracedStep (State World) :=
@@ -200,12 +208,18 @@ inductive CallMode where
   | tail
   deriving Repr
 
+/-- The caller registers a returning call writes. -/
+def CallMode.writes : CallMode → List Nat
+  | .keep dst => [dst]
+  | .keepMany dsts => dsts
+  | .tail => []
+
 def enterCall (s : State World) (point : Point) (args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
   let stack := match mode with
     | .tail => s.stack
-    | .keep dst => ⟨s.advance.frame, dst, none⟩ :: s.stack
-    | .keepMany dsts => ⟨s.advance.frame, 0, some dsts⟩ :: s.stack
+    | .keep dst => ⟨s.advance.frame, dst, none, none⟩ :: s.stack
+    | .keepMany dsts => ⟨s.advance.frame, 0, some dsts, none⟩ :: s.stack
   .next [] ⟨⟨point, fun reg => args[reg]?, [], none⟩, stack, s.process⟩
 
 /-- A direct local call uses a code entry even if the function has no export. -/
@@ -221,6 +235,36 @@ private def returnCall (s : State World) (mode : CallMode) (val : FullVal) :
   | .keep dst => .next [] (s.advance.withRegs (s.frame.regs.write dst val))
   | .keepMany [dst] => .next [] (s.advance.withRegs (s.frame.regs.write dst val))
   | .keepMany _ => .stuck
+
+/-- A synchronous return to a kept caller continues on the next row of the same frame. -/
+theorem returnCall_next (s : State World) (mode : CallMode) (val : FullVal) {trace : Trace}
+    {t : State World} (run : returnCall s mode val = .next trace t) :
+    mode = .tail ∨ (t.frame.point = s.advance.frame.point ∧ t.stack = s.stack ∧
+      t.frame.handlers = s.frame.handlers ∧
+      (∀ slot ∉ mode.writes, t.frame.regs slot = s.frame.regs slot) ∧
+      ∀ slot ∈ mode.writes, ∃ value, t.frame.regs slot = some value) := by
+  have written (dst : Nat) :
+      (∀ slot ∉ [dst], (s.advance.withRegs (s.frame.regs.write dst val)).frame.regs slot = s.frame.regs slot) ∧
+        ∀ slot ∈ [dst], ∃ value, (s.advance.withRegs (s.frame.regs.write dst val)).frame.regs slot = some value := by
+    refine ⟨fun slot outside => ?_, fun slot inside => ?_⟩
+    · simp only [List.mem_singleton] at outside
+      simp [State.withRegs, State.advance, State.atPc, RegFile.write, Ne.symm outside]
+    · simp only [List.mem_singleton] at inside
+      subst inside
+      exact ⟨val, by simp [State.withRegs, State.advance, State.atPc, RegFile.write]⟩
+  cases mode with
+  | tail => exact .inl rfl
+  | keep dst =>
+    simp only [returnCall, TracedStep.next.injEq] at run
+    obtain ⟨-, rfl⟩ := run
+    exact .inr ⟨rfl, rfl, rfl, written dst⟩
+  | keepMany dsts =>
+    rcases dsts with _ | ⟨dst, _ | ⟨other, rest⟩⟩
+    · simp [returnCall] at run
+    · simp only [returnCall, TracedStep.next.injEq] at run
+      obtain ⟨-, rfl⟩ := run
+      exact .inr ⟨rfl, rfl, rfl, written dst⟩
+    · simp [returnCall] at run
 
 def invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
@@ -393,5 +437,236 @@ protected theorem invokeExport_builtin_cases (runtime : Runtime World) (exports 
       | done _ _ => simp [hrz, TracedStep.prepend] at h
       | blocked _ _ => simp [hrz, TracedStep.prepend] at h
       | stuck => simp [hrz, TracedStep.prepend] at h
+
+/-! ### Programs without protected calls
+
+Only a protected call records an exception edge on a continuation. Every
+machine operation keeps a stack free of such records free of them, so the
+source semantics never sees the field and unwinds exactly as before. -/
+
+/-- No saved caller records a protected call's exception edge. -/
+def Plain (stack : List Continuation) : Prop := ∀ saved ∈ stack, saved.callHandler = none
+
+/-- A result whose continuing state has a plain stack. -/
+def PlainResult : TracedStep (State World) → Prop
+  | .next _ t => Plain t.stack
+  | .blocked _ t => Plain t.stack
+  | _ => True
+
+theorem Plain.tail {saved : Continuation} {rest : List Continuation} (plain : Plain (saved :: rest)) :
+    Plain rest := fun k member => plain k (List.mem_cons_of_mem _ member)
+
+theorem PlainResult.prepend (trace : Trace) (result : TracedStep (State World)) :
+    PlainResult (result.prepend trace) ↔ PlainResult result := by
+  cases result <;> rfl
+
+theorem PlainResult.same {s t : State World} {trace : Trace} (plain : Plain s.stack)
+    (stack : t.stack = s.stack) : PlainResult (.next trace t) := by
+  show Plain t.stack
+  rw [stack]
+  exact plain
+
+theorem plain_unwind (process : Process World) (exc : Exception) (stack : List Continuation) :
+    ∀ (frame : Frame), Plain stack →
+      PlainResult (unwind process exc frame stack : TracedStep (State World)) := by
+  induction stack with
+  | nil =>
+    intro frame plain
+    rw [unwind.eq_def]
+    dsimp only
+    split
+    · exact plain
+    · trivial
+  | cons caller rest ih =>
+    intro frame plain
+    rw [unwind.eq_def]
+    dsimp only
+    split
+    · exact plain
+    · simp only [plain caller (by simp)]
+      exact ih caller.frame plain.tail
+
+theorem plain_raise (s : State World) (exc : Exception) (plain : Plain s.stack) :
+    PlainResult (s.raise exc) :=
+  plain_unwind s.process exc s.stack s.frame plain
+
+theorem plain_jump (runtime : Runtime World) (s : State World) (target : Nat) (plain : Plain s.stack) :
+    PlainResult (jump runtime s target) := by
+  unfold jump
+  split <;> exact plain
+
+theorem plain_pushHandler (s : State World) (slot target : Nat) (kind : HandlerKind)
+    (plain : Plain s.stack) : PlainResult (pushHandler s slot target kind) := plain
+
+private theorem plain_popHandler (s : State World) (slot : Nat) (kind : HandlerKind)
+    (plain : Plain s.stack) : PlainResult (popHandler s slot kind) := by
+  unfold popHandler
+  split
+  · split
+    · exact plain
+    · trivial
+  · trivial
+
+theorem plain_tryEnd (s : State World) (slot : Nat) (plain : Plain s.stack) :
+    PlainResult (tryEnd s slot) := plain_popHandler s slot _ plain
+
+theorem plain_tryCase (s : State World) (slot : Nat) (plain : Plain s.stack) :
+    PlainResult (tryCase s slot) := by
+  unfold tryCase
+  split
+  · split
+    · exact plain
+    · trivial
+  · trivial
+
+theorem plain_catchEnd (runtime : Runtime World) (s : State World) (slot : Nat)
+    (plain : Plain s.stack) : PlainResult (catchEnd runtime s slot) := by
+  unfold catchEnd
+  split
+  · split
+    · exact plain
+    · trivial
+  · exact plain_popHandler s slot _ plain
+
+theorem plain_returnValues (s : State World) (values : List FullVal) (plain : Plain s.stack) :
+    PlainResult (returnValues s values) := by
+  unfold returnValues
+  split
+  · split <;> trivial
+  · rename_i caller rest stackEq
+    split
+    · have whole : Plain (caller :: rest) := stackEq ▸ plain
+      exact whole.tail
+    · trivial
+
+theorem plain_enterCall (s : State World) (point : Point) (args : List FullVal) (mode : CallMode)
+    (plain : Plain s.stack) : PlainResult (enterCall s point args mode) := by
+  cases mode with
+  | tail => exact plain
+  | keep dst =>
+    intro k member
+    rcases List.mem_cons.mp member with rfl | rest
+    · rfl
+    · exact plain k rest
+  | keepMany dsts =>
+    intro k member
+    rcases List.mem_cons.mp member with rfl | rest
+    · rfl
+    · exact plain k rest
+
+theorem plain_charge (runtime : Runtime World) (s : State World) (cost : Nat) :
+    (s.charge runtime cost).2.stack = s.stack := by
+  unfold State.charge
+  split
+  rfl
+
+theorem plain_callLocal (runtime : Runtime World) (s : State World) (pc : Nat)
+    (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
+    PlainResult (callLocal runtime s pc args mode) := by
+  unfold callLocal
+  split
+  rename_i tr next charged
+  have stack : next.stack = s.stack := by
+    have := plain_charge runtime s 1
+    rw [charged] at this
+    exact this
+  rw [PlainResult.prepend]
+  exact plain_enterCall next _ args mode (stack ▸ plain)
+
+private theorem plain_returnCall (s : State World) (mode : CallMode) (val : FullVal)
+    (plain : Plain s.stack) : PlainResult (returnCall s mode val) := by
+  unfold returnCall
+  split
+  · exact plain_returnValues s [val] plain
+  all_goals first | exact plain | trivial
+
+theorem plain_invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
+    PlainResult (invokeExport runtime exports s modAtom funAtom args mode) := by
+  unfold invokeExport
+  split
+  · exact plain_enterCall s _ args mode plain
+  · split
+    rw [PlainResult.prepend]
+    split
+    · exact plain_returnCall _ mode _ plain
+    · exact plain_raise { s with process := _ } _ plain
+  · exact plain_raise s _ plain
+
+theorem plain_callExt (runtime : Runtime World) (exports : Exports) (s : State World)
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
+    PlainResult (callExt runtime exports s modAtom funAtom args mode) := by
+  unfold callExt
+  split
+  rename_i tr next charged
+  have stack : next.stack = s.stack := by
+    have := plain_charge runtime s 1
+    rw [charged] at this
+    exact this
+  rw [PlainResult.prepend]
+  exact plain_invokeExport runtime exports next modAtom funAtom args mode (stack ▸ plain)
+
+theorem plain_apply (runtime : Runtime World) (exports : Exports) (s : State World)
+    (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) (plain : Plain s.stack) :
+    PlainResult (apply runtime exports s modVal funVal args mode) := by
+  unfold apply
+  split
+  rename_i tr next charged
+  have stack : next.stack = s.stack := by
+    have := plain_charge runtime s 1
+    rw [charged] at this
+    exact this
+  rw [PlainResult.prepend]
+  split
+  · rw [PlainResult.prepend]
+    exact plain_invokeExport runtime exports next _ _ args mode (stack ▸ plain)
+  · exact plain_raise next _ (stack ▸ plain)
+
+theorem plain_callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
+    (s : State World) (funVal : FullVal) (args : List FullVal) (mode : CallMode)
+    (plain : Plain s.stack) : PlainResult (callFun runtime exports funs s funVal args mode) := by
+  unfold callFun
+  split
+  rename_i tr next charged
+  have stack : next.stack = s.stack := by
+    have := plain_charge runtime s 1
+    rw [charged] at this
+    exact this
+  have plain' : Plain next.stack := stack ▸ plain
+  rw [PlainResult.prepend]
+  split
+  · rw [PlainResult.prepend]
+    split
+    · split
+      · exact plain_raise next _ plain'
+      · split
+        · split
+          · exact plain_enterCall next _ _ mode plain'
+          · trivial
+        · trivial
+    · split
+      · exact plain_invokeExport runtime exports next _ _ args mode plain'
+      · exact plain_raise next _ plain'
+    · trivial
+  · exact plain_raise next _ plain'
+
+theorem plain_waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat)
+    (timeout : FullVal) (plain : Plain s.stack) :
+    PlainResult (waitTimeout runtime s resume timeout) := by
+  unfold waitTimeout
+  split
+  · exact plain_raise s _ plain
+  · split
+    · exact plain_jump runtime s resume plain
+    · split
+      · exact plain
+      · split
+        split
+        · rw [PlainResult.prepend]
+          exact plain_jump runtime _ resume plain
+        · split
+          · exact plain
+          · trivial
+        · exact plain
 
 end BeamcProofs.Spec.FullMachine

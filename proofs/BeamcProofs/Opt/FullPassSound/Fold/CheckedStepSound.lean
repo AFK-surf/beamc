@@ -126,6 +126,7 @@ private theorem lowered_checked_constant_is_primitive {f : ssa.SsaFunction} {bas
   cases constant with
   | small typed =>
     cases actual with
+    | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
     | prim body => exact ⟨body, rfl⟩
     | control term =>
       obtain ⟨_, _, impossible⟩ := Option.bind_eq_some_iff.mp lowered
@@ -133,6 +134,7 @@ private theorem lowered_checked_constant_is_primitive {f : ssa.SsaFunction} {bas
   | atom | nil | tuple => cases Option.some.inj lowered; exact ⟨_, rfl⟩
   | @literal literal =>
     cases actual with
+    | ext _ => exact (CoreToFullSsa.instr_not_ext lowered).elim
     | prim body => exact ⟨body, rfl⟩
     | control term =>
       simp only [CoreToFullSsa.instr] at lowered
@@ -269,6 +271,7 @@ theorem ScopedFacts.commit_checked_instruction
       (fun {_ _ _} destination scope read => returns rfl destination scope read)
   | Prim dsts op operands fail =>
     cases actual with
+    | ext _ => exact fun {_ _} => (CoreToFullSsa.instr_not_ext lowered).elim
     | prim body =>
       refine fun {_ _} scope read => known.commit_generic_primitive verified fits rows edgesFit found lowered current
         adjacent inModule edge transfer checked ?_ scope read

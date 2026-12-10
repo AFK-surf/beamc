@@ -62,9 +62,9 @@ def callerSsaFrame (site : CallerSite) : Frame :=
     | .deallocate | .returning => (ssaArgRegs.write 5 argument).write 6 result,
     [], none⟩
 
-def beamResume : Continuation := ⟨{ callerBeamFrame .call with point := ⟨31, 7⟩ }, 0, none⟩
+def beamResume : Continuation := ⟨{ callerBeamFrame .call with point := ⟨31, 7⟩ }, 0, none, none⟩
 
-def ssaResume : Continuation := ⟨{ callerSsaFrame .call with point := ⟨31, 4⟩ }, 0, some [5]⟩
+def ssaResume : Continuation := ⟨{ callerSsaFrame .call with point := ⟨31, 4⟩ }, 0, some [5], none⟩
 
 def beamBody (site : CallerSite) : State Unit :=
   ⟨callerBeamFrame site, [], if site.index.val < 7 then process else { process with reds := 9 }⟩

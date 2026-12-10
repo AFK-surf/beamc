@@ -65,6 +65,7 @@ theorem rewriteBlock_identity (block : Block) : rewriteBlock id id block = block
   · rename_i term
     cases term <;> unfold_rewrite_control
     rw [edgeIdentity, edgeIdentity]
+  · exact rewriteBlock_id_id _
 
 /-- A function lowered against two linker tables that agree by the identity
 has the same code in both programs. -/
@@ -358,7 +359,8 @@ theorem sweep_outside_successor (sourceAt : core.functions.val[fi.val]? = some g
     change (next, writes) ∈ (match (program.blocks h.mod_atom.val)[pc]? with
       | none => []
       | some (.prim body) => primitiveSuccessors pc [] body
-      | some (.control term) => controlSuccessors pc [] term)
+      | some (.control term) => controlSuccessors pc [] term
+      | some (.ext body) => extSuccessors pc [] body)
     rw [moduleH, read]
     cases blk <;> exact member
   have within := code.closed.successor contains edge
@@ -452,6 +454,8 @@ theorem sweep_outside_lock (sourceAt : core.functions.val[fi.val]? = some g) (sw
     have liveNow (x : Nat) : SweepLive sweep (sweepReplacement sourceAt sweep).referenceBase entry t.frame.point x :=
       allLive _ (samePoint ▸ outside) x
     cases blk with
+    | ext _ => first
+      | exact False.elim (FullPassSound.Gvn.reference_code_shape lowered readS)
     | prim body =>
       refine related.primitive runtime rfl rfl rfl (fun operand _ n _ => liveNow _) ⟨?_, fun x _ => .inr (liveNow x), ?_⟩
       · rw [pcEq]

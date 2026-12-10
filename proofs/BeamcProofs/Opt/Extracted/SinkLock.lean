@@ -37,7 +37,8 @@ structure FrameRel (sf tf : Frame) : Prop where
   caught : tf.caught = sf.caught
 
 def ContRel (c c' : Continuation) : Prop :=
-  FrameRel rel live c.frame c'.frame ∧ c'.dst = c.dst ∧ c'.workerDsts = c.workerDsts
+  FrameRel rel live c.frame c'.frame ∧ c'.dst = c.dst ∧ c'.workerDsts = c.workerDsts ∧
+    c'.callHandler = c.callHandler
 
 /-- Related states: related frames and saved callers, the same process up to
 its budget, and no exception handler. -/
@@ -46,7 +47,8 @@ structure Related (s t : State World) : Prop where
   stack : List.Forall₂ (ContRel rel live) s.stack t.stack
   process : SameProcess s.process t.process
   handlers : s.frame.handlers = []
-  saved : ∀ c ∈ s.stack, c.frame.handlers = []
+  /-- Saved callers carry neither handlers nor a protected call's exception edge. -/
+  saved : ∀ c ∈ s.stack, c.frame.handlers = [] ∧ c.callHandler = none
 
 /-- One step of each run: the same observable trace and related states, the
 same end, or a stuck second run. -/
@@ -154,16 +156,18 @@ theorem Related.jump (runtime : Runtime World) {s t : State World} (related : Re
   · exact ⟨trivial, goto _ _ related rfl rfl rfl⟩
 
 theorem unwind_handlerless (process : Process World) (exc : Exception) (frame : Frame)
-    (stack : List Continuation) (here : frame.handlers = []) (saved : ∀ c ∈ stack, c.frame.handlers = []) :
+    (stack : List Continuation) (here : frame.handlers = [])
+    (saved : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none) :
     unwind process exc frame stack = .done [.evExit exc] (.exited exc) := by
   induction stack generalizing frame with
   | nil => rw [unwind, here]
   | cons caller rest ih =>
-    rw [unwind, here]
-    exact ih caller.frame (saved caller List.mem_cons_self) (fun c member => saved c (List.mem_cons_of_mem _ member))
+    simp only [unwind, here, (saved caller List.mem_cons_self).2]
+    exact ih caller.frame (saved caller List.mem_cons_self).1
+      (fun c member => saved c (List.mem_cons_of_mem _ member))
 
 theorem Related.targetSaved {s t : State World} (related : Related rel live s t) :
-    ∀ c ∈ t.stack, c.frame.handlers = [] := by
+    ∀ c ∈ t.stack, c.frame.handlers = [] ∧ c.callHandler = none := by
   have paired := related.stack
   have saved := related.saved
   generalize s.stack = left at paired saved
@@ -173,7 +177,8 @@ theorem Related.targetSaved {s t : State World} (related : Related rel live s t)
   | cons head _ ih =>
     intro c member
     rcases List.mem_cons.mp member with rfl | later
-    · exact head.1.handlers.trans (saved _ List.mem_cons_self)
+    · exact ⟨head.1.handlers.trans (saved _ List.mem_cons_self).1,
+        head.2.2.2.trans (saved _ List.mem_cons_self).2⟩
     · exact ih (fun c inside => saved c (List.mem_cons_of_mem _ inside)) c later
 
 theorem Related.raise {s t : State World} (related : Related rel live s t) (exc : Exception) :
@@ -195,16 +200,16 @@ theorem Related.enterCall {s t : State World} (related : Related rel live s t) {
   cases mode with
   | tail => exact ⟨rfl, frame, related.stack, related.process, rfl, related.saved⟩
   | keep dst =>
-    refine ⟨rfl, frame, .cons ⟨advanced (by simp), rfl, rfl⟩ related.stack, related.process, rfl, ?_⟩
+    refine ⟨rfl, frame, .cons ⟨advanced (by simp), rfl, rfl, rfl⟩ related.stack, related.process, rfl, ?_⟩
     intro caller member
     rcases List.mem_cons.mp member with rfl | later
-    · exact resumed
+    · exact ⟨resumed, rfl⟩
     · exact related.saved caller later
   | keepMany dsts =>
-    refine ⟨rfl, frame, .cons ⟨advanced (by simp), rfl, rfl⟩ related.stack, related.process, rfl, ?_⟩
+    refine ⟨rfl, frame, .cons ⟨advanced (by simp), rfl, rfl, rfl⟩ related.stack, related.process, rfl, ?_⟩
     intro caller member
     rcases List.mem_cons.mp member with rfl | later
-    · exact resumed
+    · exact ⟨resumed, rfl⟩
     · exact related.saved caller later
 
 theorem writeMany_agree {S : Nat → Prop} {rs rt : RegFile} (agree : ∀ x, S x → rt x = rs x)
@@ -250,7 +255,7 @@ theorem Related.returnValues {s t : State World} (related : Related rel live s t
   cases paired with
   | nil => rcases values with _ | ⟨v, _ | ⟨w, rest⟩⟩ <;> simp [LockStep]
   | @cons caller caller' rest rest' head tail =>
-    obtain ⟨frame, dst, workers⟩ := head
+    obtain ⟨frame, dst, workers, _⟩ := head
     dsimp only
     rw [workers, dst]
     cases written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) values with
@@ -258,7 +263,7 @@ theorem Related.returnValues {s t : State World} (related : Related rel live s t
       obtain ⟨regs', written', agree⟩ := writeMany_agree frame.regs written
       rw [written']
       exact ⟨rfl, ⟨frame.point, frame.module, agree, frame.handlers, frame.caught⟩, tail, process,
-        saved caller List.mem_cons_self, fun c member => saved c (List.mem_cons_of_mem _ member)⟩
+        (saved caller List.mem_cons_self).1, fun c member => saved c (List.mem_cons_of_mem _ member)⟩
     | none =>
       rw [writeMany_none _ written]
       exact True.intro

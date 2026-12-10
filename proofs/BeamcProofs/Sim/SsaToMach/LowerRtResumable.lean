@@ -143,6 +143,7 @@ private theorem rewrite_reference (pc : Nat → Nat) (read : Operand → Operand
   | prim _ => trivial
   | control term =>
     cases term <;> first | trivial | exact (h : False).elim
+  | ext _ => exact (h : False).elim
 
 theorem compact_reference {keep : Nat → Nat → Bool} {p : FullSsa.Program} (ref : ReferenceCode p) :
     ReferenceCode (compact keep p) := by
@@ -167,7 +168,7 @@ theorem forward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : Re
     rw [stuck] at this
     cases this
   | true =>
-    have kept := retained_step runtime p keep (withBudget t 0) flag
+    have kept := retained_step runtime p pRef keep (withBudget t 0) flag
     rw [observed_of_raw runtime pRef, stuck] at kept
     have obs : observedStep runtime (compact keep p) (withBudget c 0) = .stuck := by
       rw [rel]; exact kept
@@ -195,7 +196,7 @@ theorem backward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : R
         Compaction.omitted_advance keep (withBudget s 0) skipped, rfl, rfl⟩)
       distance state trivial before
   obtain ⟨raw, s0, seg0, _, w⟩ := lift_segment runtime pRef path s rfl
-  have matched := retained_step runtime p keep (withBudget ready 0)
+  have matched := retained_step runtime p pRef keep (withBudget ready 0)
     (by change keep ready.currentModule ready.frame.point.pc = true
         rw [sameModule, pc]
         exact kept)

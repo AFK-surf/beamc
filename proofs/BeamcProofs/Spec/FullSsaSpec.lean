@@ -54,9 +54,167 @@ inductive Term where
   | retMany (operands : List Operand)
   deriving Repr
 
+/-- The six SSA comparisons. `eqExact` is the exact term equality. -/
+inductive ExtCmp where
+  | lt | ge | eq | ne | eqExact | neExact
+  deriving Repr, DecidableEq
+
+def ExtCmp.result (names : List String) (left right : FullVal) : ExtCmp → Option Bool
+  | .eqExact => some (left.exactEq right)
+  | .neExact => Comparison.test names left right .neExact
+  | .eq => Comparison.test names left right .eq
+  | .ne => Comparison.test names left right .ne
+  | .lt => Comparison.test names left right .lt
+  | .ge => Comparison.test names left right .ge
+
+/-- Primitives that only the extended rows use. -/
+inductive ExtPrim where
+  | reference (op : Prim)
+  | comparison (names : List String) (op : ExtCmp)
+  | isAtom
+  | isTuple
+  | isMap
+  | isCons
+  | isNil
+  | makeCons
+  | bsSkipInteger (unit : Nat)
+  | bsTestTail (width : Nat)
+  | tupleArity (count : Nat)
+  | checkTimeout
+  | raise (kind : ExcClass)
+  deriving Repr
+
+def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    ExtPrim → List FullVal → PrimOutcome World
+  | .reference op, args => op.eval runtime caller process args
+  | .comparison names kind, [left, right] =>
+    match kind.result names left right with
+    | some answer => .values [.bool answer] process
+    | none => .malformed
+  | .isAtom, [value] => .values [.bool (match value with | .atom _ => true | _ => false)] process
+  | .isTuple, [value] => .values [.bool (match value with | .tuple _ => true | _ => false)] process
+  | .isMap, [value] => .values [.bool (match value with | .map _ => true | _ => false)] process
+  | .isCons, [value] => .values [.bool (match value with | .cons _ _ => true | _ => false)] process
+  | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
+  | .tupleArity n, [value] =>
+    .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
+  | .makeCons, [head, tail] => .values [.cons head tail] process
+  | .bsSkipInteger unit, [context, .int size] =>
+    (Prim.bsSkip unit).eval runtime caller process [context, .int size]
+  | .bsSkipInteger _, [_, _] => .failed ⟨.error, .atom atomBadarg, .nil⟩ process
+  | .bsTestTail width, args => (Prim.bsTestTail width).eval runtime caller process args
+  | .checkTimeout, [value] =>
+    if (timeoutValue runtime value).isSome then .values [] process
+    else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
+  | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
+  | _, _ => .malformed
+
+/-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
+inductive SelectKind where
+  | exact | tupleArity
+  deriving Repr, DecidableEq
+
+def SelectKind.matches (kind : SelectKind) (value key : FullVal) : Bool :=
+  match kind with
+  | .exact => value.exactEq key
+  | .tupleArity =>
+    match value with
+    | .tuple fields => (FullVal.int (Int.ofNat fields.length)).exactEq key
+    | _ => false
+
+def selectDestination (kind : SelectKind) (value : FullVal) (cases : List (FullVal × α))
+    (fallback : α) : α :=
+  ((cases.find? fun (key, _) => kind.matches value key).map Prod.snd).getD fallback
+
+structure ExceptionTarget where
+  pc : Nat
+  kind : HandlerKind
+  deriving Repr, DecidableEq
+
+/-- The handler recorded with a pending exception at a caught primitive. -/
+def ExceptionTarget.handler (edge : ExceptionTarget) : Handler :=
+  { slot := 0, target := edge.pc, kind := edge.kind }
+
+inductive ExtBlock where
+  | primitive (op : ExtPrim) (args : List Operand) (writes : List Nat) (failure : Option Nat)
+  | landing (kind : HandlerKind) (writes : List Nat)
+  | caughtPrimitive (op : ExtPrim) (args : List Operand) (writes : List Nat) (handler : ExceptionTarget)
+  | caughtCall (call : Term) (handler : ExceptionTarget)
+  | select (kind : SelectKind) (value : Operand) (cases : List (FullVal × Edge)) (fallback : Edge)
+  | recvPeek (message flag : Nat)
+  | recvWait (duration : Operand) (timedOut : Nat) (resume : Edge)
+  | recvWaitForever (resume : Edge)
+  deriving Repr
+
+/-- The program points an extended row can continue at within its function:
+the next row, an ordinary failure continuation, a handler landing, a
+select edge, or a wait's timeout and resume edges. -/
+def ExtBlock.targets (pc : Nat) : ExtBlock → List Nat
+  | .primitive _ _ _ failure => (pc + 1) :: failure.toList
+  | .landing _ _ => [pc + 1]
+  | .caughtPrimitive _ _ _ handler => [pc + 1, handler.pc]
+  | .caughtCall _ handler => [pc + 1, handler.pc]
+  | .select _ _ cases fallback => fallback.target :: cases.map (fun (_, edge) => edge.target)
+  | .recvPeek _ _ => [pc + 1]
+  | .recvWait _ timedOut resume => [pc + 1, timedOut, resume.target]
+  | .recvWaitForever resume => [pc + 1, resume.target]
+
+def Edge.relocate (relocate : Nat → Nat) (read : Operand → Operand) (edge : Edge) : Edge :=
+  ⟨relocate edge.target, edge.arguments.map fun (slot, value) => (slot, read value)⟩
+
+def ExceptionTarget.relocate (relocate : Nat → Nat) (edge : ExceptionTarget) : ExceptionTarget :=
+  { edge with pc := relocate edge.pc }
+
+/-- Move every program point an extended row names and rewrite the operands
+it reads. The protected call moves with `call`, which the caller supplies. -/
+def ExtBlock.relocate (relocate : Nat → Nat) (read : Operand → Operand) (call : Term → Term) :
+    ExtBlock → ExtBlock
+  | .primitive op args writes failure => .primitive op (args.map read) writes (failure.map relocate)
+  | .landing kind writes => .landing kind writes
+  | .caughtPrimitive op args writes handler =>
+    .caughtPrimitive op (args.map read) writes (handler.relocate relocate)
+  | .caughtCall term handler => .caughtCall (call term) (handler.relocate relocate)
+  | .select kind value cases fallback =>
+    .select kind (read value) (cases.map fun (key, edge) => (key, edge.relocate relocate read))
+      (fallback.relocate relocate read)
+  | .recvPeek message flag => .recvPeek message flag
+  | .recvWait duration timedOut resume =>
+    .recvWait (read duration) (relocate timedOut) (resume.relocate relocate read)
+  | .recvWaitForever resume => .recvWaitForever (resume.relocate relocate read)
+
+/-- A wait row resumes along an edge taken from the row after it. -/
+def ExtBlock.waits : ExtBlock → Prop
+  | .recvWait .. | .recvWaitForever .. => True
+  | _ => False
+
+/-- The operands an extended row reads directly, edge copies included.
+A protected call's operands belong to its call term. -/
+def ExtBlock.operands : ExtBlock → List Operand
+  | .primitive _ args _ _ | .caughtPrimitive _ args _ _ => args
+  | .landing _ _ | .recvPeek _ _ | .caughtCall _ _ => []
+  | .select _ value cases fallback =>
+    value :: (fallback :: cases.map Prod.snd).flatMap fun edge => edge.arguments.map Prod.snd
+  | .recvWait duration _ resume => duration :: resume.arguments.map Prod.snd
+  | .recvWaitForever resume => resume.arguments.map Prod.snd
+
+/-- The resume edge a wait row carries is one of its targets. -/
+theorem ExtBlock.resume_mem_targets (pc : Nat) (duration : Operand) (timedOut : Nat) (resume : Edge) :
+    resume.target ∈ (ExtBlock.recvWait duration timedOut resume).targets pc ∧
+      resume.target ∈ (ExtBlock.recvWaitForever resume).targets pc := by
+  simp [ExtBlock.targets]
+
+/-- Relocating a row relocates its targets. -/
+theorem ExtBlock.targets_relocate (pc : Nat) (relocate : Nat → Nat) (read : Operand → Operand)
+    (call : Term → Term) (block : ExtBlock) (keepsNext : relocate (pc + 1) = (relocate pc) + 1) :
+    (block.relocate relocate read call).targets (relocate pc) = (block.targets pc).map relocate := by
+  cases block <;> simp [ExtBlock.relocate, ExtBlock.targets, Edge.relocate,
+    ExceptionTarget.relocate, keepsNext, List.map_map, Function.comp_def]
+  case primitive failure => cases failure <;> rfl
+
 inductive Block where
   | prim (body : PrimBlock)
   | control (term : Term)
+  | ext (body : ExtBlock)
   deriving Repr
 
 structure Program where
@@ -183,10 +341,142 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     | some values => returnValues s values
     | none => .stuck
 
+/-- The calls a caught call may run: a call that returns to its caller. -/
+def Term.protectable : Term → Bool
+  | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode
+  | .callClosure _ _ mode | .callApply _ _ _ mode =>
+    match mode with
+    | .tail => false
+    | _ => true
+  | _ => false
+
+/-- The registers a returning call writes in its caller. -/
+def Term.callWrites : Term → List Nat
+  | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode
+  | .callClosure _ _ mode | .callApply _ _ _ mode => mode.writes
+  | _ => []
+
+def landingValues (runtime : Runtime World) (kind : HandlerKind) (exc : Exception) : List FullVal :=
+  match kind with
+  | .tryHandler => [.atom (Beam.classAtom exc.cls), exc.reason, .rawStacktrace exc.cls exc.stacktrace]
+  | .catchHandler =>
+    [match exc.cls with
+    | .throw => exc.reason
+    | .exit => .tuple [.atom runtime.exceptionExitAtom, exc.reason]
+    | .error => .tuple [.atom runtime.exceptionExitAtom, .tuple [exc.reason, exc.stacktrace]]]
+
+def exceptionEdge (s : State World) (target : Nat) (handler : Handler) (exc : Exception) :
+    TracedStep (State World) :=
+  let next := s.atPc target
+  .next [] { next with frame := { next.frame with caught := some (handler, exc) } }
+
+def execExtPrimitive (runtime : Runtime World) (s : State World)
+    (op : ExtPrim) (args : List Operand) (writes : List Nat)
+    (fail : State World → Exception → TracedStep (State World)) : TracedStep (State World) :=
+  match args.mapM (Operand.read s.frame.regs) with
+  | none => .stuck
+  | some values =>
+    match op.eval runtime s.currentModule s.process values with
+    | .malformed => .stuck
+    | .values defs process events =>
+      match bindResults s.frame.regs writes defs with
+      | none => .stuck
+      | some regs => .next events { s.advance.withRegs regs with process }
+    | .failed exception process events => (fail { s with process } exception).prepend events
+
+/-- The caller's own stack is restored around the call. A callee entered
+under the handler leaves a saved caller whose frame no longer holds it: the
+continuation records it instead, so `unwind` lands there and a normal return
+restores a clean frame. -/
+def finishCaughtCall (s : State World) (handler : Handler) :
+    TracedStep (State World) → TracedStep (State World)
+  | .next events next =>
+    let frame : Frame := { next.frame with handlers := [] }
+    let mark (saved : Continuation) : Continuation :=
+      { saved with frame := { saved.frame with handlers := [] }, callHandler := some handler }
+    .next events ⟨frame, next.stack.map mark ++ s.stack, next.process⟩
+  | .done events value => .done events value
+  | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
+  | .stuck => .stuck
+
+def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
+  match timeoutValue runtime value with
+  | some (some ticks) =>
+    if s.process.mailbox.peek.isSome then false
+    else if ticks = 0 then true
+    else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
+      | .timedOut => true
+      | _ => false
+  | _ => false
+
+/-- A successful wait takes the resume edge the lowering copied from the
+following row, so the step reads no other row of the program. -/
+def execWait (runtime : Runtime World) (s : State World)
+    (value : FullVal) (timedOut : Option Nat) (resume : Edge) : TracedStep (State World) :=
+  match waitTimeout runtime s s.advance.frame.point.pc value with
+  | .next trace next =>
+    if (timeoutValue runtime value).isNone then .next trace next
+    else if waitExpires runtime s value then
+      .next trace (next.atPc (timedOut.getD next.frame.point.pc))
+    else (execEdge runtime next resume).prepend trace
+  | other => other
+
+def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock → TracedStep (State World)
+  | .primitive op args writes failure =>
+    execExtPrimitive runtime s op args writes fun next exc =>
+      match failure with
+      | some target => jump runtime next target
+      | none => next.raise exc
+  | .caughtPrimitive op args writes handler =>
+    execExtPrimitive runtime s op args writes fun next exc =>
+      exceptionEdge next handler.pc handler.handler exc
+  | .caughtCall call handler =>
+    if !s.frame.handlers.isEmpty || !call.protectable then .stuck else
+      finishCaughtCall s handler.handler (execTerm runtime p
+        { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call)
+  | .select kind operand cases fallback =>
+    match operand.read s.frame.regs with
+    | none => .stuck
+    | some value => execEdge runtime s (selectDestination kind value cases fallback)
+  | .recvPeek message flag =>
+    let peeked := s.process.mailbox.peek
+    -- An empty mailbox writes no value: the runtime returns THE_NON_VALUE.
+    let regs : RegFile := fun slot =>
+      if message = slot then peeked.map (·.value) else s.frame.regs slot
+    .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
+      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+  | .recvWait duration timedOut resume =>
+    match duration.read s.frame.regs with
+    | some value => execWait runtime s value (some timedOut) resume
+    | none => .stuck
+  | .recvWaitForever resume => execWait runtime s (.atom runtime.infinityAtom) none resume
+  | .landing kind writes =>
+    match s.frame.caught with
+    | some (handler, exc) =>
+      if handler.kind = kind then
+        match bindResults s.frame.regs writes (landingValues runtime kind exc) with
+        | some regs => .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } }
+        | none => .stuck
+      else .stuck
+    | none => .stuck
+
+/-- Control transfers read only the export and closure tables of the program. -/
+theorem execTerm_congr (runtime : Runtime World) {p q : Program} (s : State World) (term : Term)
+    (exports : p.exports = q.exports) (funs : p.funs = q.funs) :
+    execTerm runtime p s term = execTerm runtime q s term := by
+  cases term <;> simp only [execTerm, exports, funs]
+
+/-- Extended rows read no other row of the program. -/
+theorem execExt_congr (runtime : Runtime World) {p q : Program} (s : State World) (block : ExtBlock)
+    (exports : p.exports = q.exports) (funs : p.funs = q.funs) :
+    execExt runtime p s block = execExt runtime q s block := by
+  cases block <;> simp only [execExt, execTerm_congr runtime _ _ exports funs]
+
 def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Block → TracedStep (State World)
   | .prim block => execPrim runtime s block
   | .control term => execTerm runtime p s term
+  | .ext block => execExt runtime p s block
 
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match (p.blocks s.currentModule)[s.frame.point.pc]? with

@@ -135,7 +135,7 @@ theorem ReplayStep.worker_call {runtime : Runtime World} {program : Program} {st
     (code : CoreToFullSsa.codeAt program state = some (.control (.callWorker entry reps operands (.keepMany slots))))
     (read : operands.mapM (Operand.read state.frame.regs) = some values)
     (abi : CallRep.acceptsAll reps values = true) :
-    let saved : Continuation := ⟨state.advance.frame, 0, some slots⟩
+    let saved : Continuation := ⟨state.advance.frame, 0, some slots, none⟩
     let worker : State World :=
       ⟨⟨⟨state.currentModule, entry⟩, fun i => values[i]?, [], none⟩, saved :: state.stack,
         (state.charge runtime 1).2.process⟩

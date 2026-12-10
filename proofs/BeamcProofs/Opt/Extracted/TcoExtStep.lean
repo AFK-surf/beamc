@@ -98,10 +98,10 @@ theorem tco_ext_step {World : Type} (runtime : Runtime World)
         simpa [State.advance, State.atPc, hpcS, hpcT, Nat.add_assoc] using this
       have hModeKeep : ∀ d, env.TcoCallModeRel s t (.keep d) (.keep d) := fun d =>
         .keep d d (.ext (by simpa [State.advance, State.atPc] using hmod)
-          hAdvOk.1 hAdvOk.2 (by simpa [State.advance, State.atPc] using hregs) hhS hhT hcS hcT rfl rfl)
+          hAdvOk.1 hAdvOk.2 (by simpa [State.advance, State.atPc] using hregs) hhS hhT hcS hcT rfl rfl rfl rfl)
       have hModeMany : ∀ ds, env.TcoCallModeRel s t (.keepMany ds) (.keepMany ds) := fun ds =>
         .keepMany ds ds (.ext (by simpa [State.advance, State.atPc] using hmod)
-          hAdvOk.1 hAdvOk.2 (by simpa [State.advance, State.atPc] using hregs) hhS hhT hcS hcT rfl rfl) rfl
+          hAdvOk.1 hAdvOk.2 (by simpa [State.advance, State.atPc] using hregs) hhS hhT hcS hcT rfl rfl rfl rfl) rfl
       have hModeRel : ∀ mode, mode ≠ .tail → env.TcoCallModeRel s t mode mode := by
         intro mode hne; cases mode with
         | tail => exact absurd rfl hne
