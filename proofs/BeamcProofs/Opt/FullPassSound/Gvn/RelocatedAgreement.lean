@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.RelocatedFrames
+import BeamcProofs.Opt.FullPassSound.StackShape
 
 /-!
 # The stack invariant with relocated frames (X1, cross-frame transitions)
@@ -89,6 +90,79 @@ structure CrossFrame (runtime : Runtime World) (source : Program) (inside : Poin
   blocked : ∀ {s s' : State World} {trace : Trace}, ¬ inside s.frame.point →
     FullSsa.step runtime source s = .blocked trace s' →
     ¬ inside s'.frame.point ∧ s'.stack = s.stack
+
+/-! ## The cross-frame transitions from landing points
+
+The stack half of `CrossFrame` is semantics (`ExtSteps.step_stackShape`); what remains is where
+each landing point lies: the next row of a kept call, the entry of a callee, the resume point of a
+caller. -/
+
+/-- `CrossFrame` from the landing points alone. -/
+structure CrossPoints (runtime : Runtime World) (source : Program) (inside : Point → Prop)
+    (Edited : State World → (Nat → Bool) → Prop) (Saved : Continuation → (Nat → Bool) → Prop) :
+    Prop where
+  /-- Landing at the same depth inside the edited function (a tail call) starts an edited
+  activation. -/
+  levelEnter : ∀ {s s' : State World} {trace : Trace}, ¬ inside s.frame.point →
+    FullSsa.step runtime source s = .next trace s' → s'.stack = s.stack →
+    inside s'.frame.point → ∃ mask, Edited s' mask
+  /-- The row after a kept call of an untouched activation is outside the edited function (a kept
+  call falls through: `HasFallthrough`). -/
+  nextRow : ∀ {s s' : State World} {trace : Trace} {caller : Continuation},
+    ¬ inside s.frame.point → FullSsa.step runtime source s = .next trace s' →
+    s'.stack = caller :: s.stack → ¬ inside ⟨s.currentModule, s.frame.point.pc + 1⟩
+  /-- A kept call into the edited function starts an edited activation. -/
+  pushEnter : ∀ {s s' : State World} {trace : Trace} {caller : Continuation},
+    ¬ inside s.frame.point → FullSsa.step runtime source s = .next trace s' →
+    s'.stack = caller :: s.stack → inside s'.frame.point → ∃ mask, Edited s' mask
+  /-- A resumed caller continues in its own function; an edited caller resumes as an edited
+  activation with the mask it was saved with. -/
+  resume : ∀ {s s' : State World} {trace : Trace} {k : Nat} {caller : Continuation},
+    ¬ inside s.frame.point → FullSsa.step runtime source s = .next trace s' →
+    s.stack.drop k = caller :: s'.stack → ExtSteps.ResumesAt caller s'.frame.point →
+    (inside s'.frame.point ↔ inside caller.frame.point) ∧ ∀ mask, Saved caller mask → Edited s' mask
+  /-- A wait blocks in its own activation. -/
+  blocked : ∀ {s s' : State World} {trace : Trace}, ¬ inside s.frame.point →
+    FullSsa.step runtime source s = .blocked trace s' →
+    ¬ inside s'.frame.point ∧ s'.stack = s.stack
+
+private theorem drop_cons_length {stack rest : List Continuation} {k : Nat} {caller : Continuation}
+    (dropped : stack.drop k = caller :: rest) : rest.length < stack.length := by
+  have := congrArg List.length dropped
+  simp only [List.length_drop, List.length_cons] at this
+  omega
+
+theorem CrossFrame.ofPoints {runtime : Runtime World} {source : Program} {inside : Point → Prop}
+    {Edited : State World → (Nat → Bool) → Prop} {Saved : Continuation → (Nat → Bool) → Prop}
+    (points : CrossPoints runtime source inside Edited Saved) :
+    CrossFrame runtime source inside Edited Saved where
+  level := by
+    intro s s' trace outside taken depth
+    rcases ExtSteps.step_stackShape taken with kept | ⟨caller, saved, -⟩ | ⟨k, caller, dropped, -⟩
+    · exact ⟨kept, points.levelEnter outside taken kept⟩
+    · rw [saved, List.length_cons] at depth
+      omega
+    · have := drop_cons_length dropped
+      omega
+  push := by
+    intro s s' trace outside taken depth
+    rcases ExtSteps.step_stackShape taken with kept | ⟨caller, saved, point⟩ | ⟨k, caller, dropped, -⟩
+    · rw [kept] at depth
+      omega
+    · refine ⟨caller, saved, ?_, points.pushEnter outside taken saved⟩
+      rw [point]
+      exact points.nextRow outside taken saved
+    · have := drop_cons_length dropped
+      omega
+  pop := by
+    intro s s' trace outside taken shallower
+    rcases ExtSteps.step_stackShape taken with kept | ⟨caller, saved, -⟩ | ⟨k, caller, dropped, resumes⟩
+    · rw [kept] at shallower
+      omega
+    · rw [saved, List.length_cons] at shallower
+      omega
+    · exact ⟨k, caller, dropped, points.resume outside taken dropped resumes⟩
+  blocked := points.blocked
 
 /-! ## Bookkeeping -/
 
