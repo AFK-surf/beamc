@@ -16,6 +16,8 @@ if [[ -z "$toolchain" ]]; then
   exit 1
 fi
 export RUSTUP_TOOLCHAIN="$toolchain"
+# `--check` regenerates from scratch, without the Aeneas output cache (`aeneas-normalize.sh`).
+if [[ $# -eq 1 ]]; then export AENEAS_OUTPUT_CACHE=; fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export PATH="$deps/bin:$HOME/.cargo/bin:$PATH"
