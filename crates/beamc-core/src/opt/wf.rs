@@ -65,7 +65,11 @@ pub fn check_program_globals(p: &SsaProgram) -> Result<(), CompileError> {
         }
         g += 1;
     }
-    Ok(())
+    // A match context may be passed only to a parameter that accepts one (`ctx_params`).
+    match super::ctx_params::first_bad_ctx_call(p) {
+        Some(caller) => Err(err("binary match context passed to a parameter that does not accept one", caller as u32)),
+        None => Ok(()),
+    }
 }
 
 fn atoms_below(mod_atom: u32, fun_atom: u32, n: usize) -> bool {
