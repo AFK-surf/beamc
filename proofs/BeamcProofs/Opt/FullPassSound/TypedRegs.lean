@@ -26,8 +26,10 @@ relates each typed register to its machine word.
   * `RegsTyped.commit_const`, constants in both lanes.
 
 **F0.** `typed_reachable_f0` assembles them for functions made of F0 rows (`F0Row`): constants,
-plus rows without destinations. F0 terminators (`Return`, `Raise`, `TailCallBif`) write no
-register of the current frame.
+plus rows without destinations. The lifted F0 output ends its blocks in `Return`, `Jump`,
+`TailCallDirect`, `TailCallBif`, `TailCallApply` or `Unreachable`
+(`LiftF0Rows.lift_function_f0_terms`); none writes a register of the current frame, and jump edges
+are covered by `TypedActivation.move`.
 
 **Later fragments.** F1 adds branches, type tests, tuple/cons and local calls. Local calls need
 the invariant on every frame of the continuation stack.
@@ -332,8 +334,8 @@ theorem RegsTyped.commit_const {sigs : Sigs} {site : SourcePoint f} {opcode : ss
 /-! ## The F0 fragment -/
 
 /-- The rows of the F0 fragment: constants in both lanes, and rows without destinations
-(`Line`, `RedsCheck`, `HeapCheck`, …). Its terminators (`Return`, `Raise`, `TailCallBif`) write
-no register of the current frame, and its edges are covered by `TypedActivation.move`. -/
+(`Line`, `RedsCheck`, `HeapCheck`, …). Terminators write no register of the current frame, and
+edges are covered by `TypedActivation.move`. -/
 def F0Row (ins : ssa.SsaInstr) : Prop :=
   (∃ dst n, ins = .ConstSmall dst n) ∨ (∃ dst a, ins = .ConstAtom dst a) ∨
     (∃ dst, ins = .ConstNil dst) ∨ verifierDestinations ins = []

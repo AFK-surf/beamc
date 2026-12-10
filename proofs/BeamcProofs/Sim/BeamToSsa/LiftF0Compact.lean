@@ -168,50 +168,51 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       exact same
 
-private theorem remap_term_raise {t moved : ssa.SsaTerm} {map : Slice U32}
-    (run : ssa.verify.remap_term t map = ok moved) (cls : U64) (reason : ssa.ValId)
-    (raised : moved = .Raise cls reason) : t = .Raise cls reason := by
-  subst raised
+/-- The terminators left after compaction: everything `F0TermOk` allows but `Raise`. -/
+def F0TermOut : ssa.SsaTerm → Prop
+  | .Return _ | .Jump _ _ | .TailCallDirect _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+  | _ => False
+
+theorem F0TermOut.not_raise {t : ssa.SsaTerm} (out : F0TermOut t) (cls : U64) (reason : ssa.ValId) :
+    t ≠ .Raise cls reason := by
+  rintro rfl
+  exact out
+
+/-- Remapping keeps the terminator's kind, so a non-raising F0 terminator stays one. -/
+theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U32}
+    (run : ssa.verify.remap_term t map = ok moved) (allowed : F0TermOk avoid here t) (away : here ≠ avoid) :
+    F0TermOut moved := by
   cases t with
   | Return _ =>
     simp only [ssa.verify.remap_term] at run
-    cases Result.ok_injective run
+    obtain rfl := Result.ok_injective run
+    trivial
   | Jump _ _ =>
     simp only [ssa.verify.remap_term] at run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    cases Result.ok_injective run
-  | Branch _ _ _ _ _ =>
-    simp only [ssa.verify.remap_term] at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    cases Result.ok_injective run
+    obtain rfl := Result.ok_injective run
+    trivial
   | TailCallDirect _ _ =>
     simp only [ssa.verify.remap_term] at run
-    cases Result.ok_injective run
-  | Raise _ _ =>
-    simp only [ssa.verify.remap_term] at run
-    exact Result.ok_injective run
+    obtain rfl := Result.ok_injective run
+    trivial
+  | Raise _ _ => exact absurd allowed away
   | Unreachable =>
     simp only [ssa.verify.remap_term] at run
-    cases Result.ok_injective run
-  | Switch _ _ _ _ _ =>
-    simp only [ssa.verify.remap_term] at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    cases Result.ok_injective run
+    obtain rfl := Result.ok_injective run
+    trivial
   | TailCallApply _ _ _ =>
     simp only [ssa.verify.remap_term] at run
-    cases Result.ok_injective run
-  | TailCallFun _ _ =>
-    simp only [ssa.verify.remap_term] at run
-    cases Result.ok_injective run
+    obtain rfl := Result.ok_injective run
+    trivial
   | TailCallBif _ _ _ =>
     simp only [ssa.verify.remap_term] at run
-    cases Result.ok_injective run
+    obtain rfl := Result.ok_injective run
+    trivial
+  | Branch _ _ _ _ _ => exact allowed.elim
+  | Switch _ _ _ _ _ => exact allowed.elim
+  | TailCallFun _ _ => exact allowed.elim
 
 theorem header_f0 {flag : Bool} {instrs : List ssa.SsaInstr} (rows : ∀ ins ∈ instrs, F0Emit ins) :
     ∀ ins ∈ headerInstructions flag instrs, F0Emit ins := by
@@ -226,13 +227,12 @@ theorem header_f0 {flag : Bool} {instrs : List ssa.SsaInstr} (rows : ∀ ins ∈
   · exact rows
 
 /-- Compaction of F0 rows whose only raising block has no predecessor keeps
-F0 rows and drops every `Raise`. -/
+F0 rows, and leaves only non-raising F0 terminators. -/
 theorem compacted_f0 {avoid : Nat} {source output : alloc.vec.Vec ssa.SsaBlock}
     (fits : source.val.length < ssa.verify.NONE.val)
     (run : ssa.verify.compact_and_mark_loops_core source = ok (.Ok output))
     (rows : RowsOk avoid source.val) (entry : avoid ≠ 0) :
-    ∀ final ∈ output.val, (∀ ins ∈ final.instrs.val, F0Emit ins) ∧
-      ∀ cls reason, final.term ≠ .Raise cls reason := by
+    ∀ final ∈ output.val, (∀ ins ∈ final.instrs.val, F0Emit ins) ∧ F0TermOut final.term := by
   obtain ⟨visited, ids, count, beforeHeaders, headers, size, _, correct, number, layout, _, marks⟩ :=
     compact_and_mark_loop_layout fits run
   intro final member
@@ -269,10 +269,8 @@ theorem compacted_f0 {avoid : Nat} {source output : alloc.vec.Vec ssa.SsaBlock}
     have away := reachable_avoid rows entry ((correct k).mp seen)
     obtain ⟨instrsOk, termOk⟩ := rows k source.val[k] (List.getElem?_eq_getElem kSource)
     obtain ⟨_, _, instrsRun, termRun⟩ := remapped
-    refine ⟨?_, fun cls reason raised => ?_⟩
+    refine ⟨?_, ?_⟩
     · rw [instructions, remap_instrs_f0 instrsOk instrsRun]
       exact header_f0 instrsOk
-    · rw [shape] at raised
-      have original := remap_term_raise termRun cls reason raised
-      rw [original] at termOk
-      exact away termOk
+    · rw [shape]
+      exact remap_term_out termRun termOk away
