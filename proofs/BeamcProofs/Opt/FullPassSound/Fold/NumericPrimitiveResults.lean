@@ -298,9 +298,9 @@ theorem ScopedNumericFacts.commit_constant
         exact .of_boxed_slot (types.makeTuple row instruction) id)
 
 private theorem arith_eval_boxed {runtime : Runtime World} {caller : Nat}
-    {before after : Process World} {trace : Trace} {op : I64Op} {args results : List FullVal}
+    {before after : Process World} {trace : Trace} {op : I64Op} {exitFree : Bool} {args results : List FullVal}
     {value : FullVal}
-    (eval : Prim.eval runtime caller before (loweredArithmetic false op) args =
+    (eval : Prim.eval runtime caller before (loweredArithmetic false exitFree op) args =
       .values results after trace)
     (member : value ∈ results) : ¬ IsRawInteger value := by
   cases op <;> cases args with
@@ -315,6 +315,27 @@ private theorem arith_eval_boxed {runtime : Runtime World} {caller : Nat}
         cases a <;> try solve | cases eval
         cases b <;> try solve | cases eval
         cases eval; cases List.mem_singleton.mp member; exact id
+
+private theorem arith_eval_wrap {runtime : Runtime World} {caller : Nat}
+    {before after : Process World} {trace : Trace} {op : I64Op} {args results : List FullVal}
+    {value : FullVal}
+    (eval : Prim.eval runtime caller before (.wrapI64 op) args = .values results after trace)
+    (member : value ∈ results) : ∃ z : Int64, value = .i64 z := by
+  cases args with
+  | nil => cases eval
+  | cons a rest =>
+    cases rest with
+    | nil => cases a <;> cases eval
+    | cons b rest =>
+      cases rest with
+      | cons _ _ => cases a <;> cases b <;> cases eval
+      | nil =>
+        cases a <;> try solve | cases eval
+        case i64 x =>
+          cases b <;> try solve | cases eval
+          case i64 y =>
+            cases eval
+            exact ⟨_, List.mem_singleton.mp member⟩
 
 private theorem arith_eval_raw {runtime : Runtime World} {caller : Nat}
     {before after : Process World} {trace : Trace} {op : I64Op} {args results : List FullVal}
@@ -440,14 +461,18 @@ theorem ScopedNumericFacts.commit_numeric
             rw [boxed]
           rw [isRaw] at shape
           cases Block.prim.inj shape
-          exact .of_boxed_slot boxed (arith_eval_boxed evaluated member)
+          exact .of_boxed_slot boxed (arith_eval_boxed (exitFree := fail.isNone) evaluated member)
         · have isRaw : (coreLowering% isI64) f dst = true := by
             change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
             rw [raw]
           rw [isRaw] at shape
           cases Block.prim.inj shape
-          obtain ⟨z, rfl⟩ := arith_eval_raw evaluated member
-          exact .of_raw_slot raw
+          cases hf : fail.isNone <;>
+            simp only [hf, loweredArithmetic, ite_true, ite_false, Bool.false_eq_true] at evaluated
+          · obtain ⟨z, rfl⟩ := arith_eval_raw evaluated member
+            exact .of_raw_slot raw
+          · obtain ⟨z, rfl⟩ := arith_eval_wrap evaluated member
+            exact .of_raw_slot raw
       | divide rem dst lhs rhs fail =>
         have destination : id = dst := by
           have shape : verifierDestinations (if rem then .IntRem dst lhs rhs fail else .IntDiv dst lhs rhs fail) = [dst] := by

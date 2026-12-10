@@ -19,13 +19,12 @@ Deliberate differences from `8f466d8`, proposed to V2 as interface changes:
   boxed term forms only.
 * **`Mul` on `I64`** (`OP_MUL_I64` = 12), requested by Front K for
   schedule, and `Mul` on `Term` without an exit (`OP_MUL_TERM` = 13, `Raising`).
-* **I64 arithmetic without an exit is `Raising`** for now. `CoreToFullSsa` lowers it to
-  `checkedI64` with no fail block, which raises `badarith` on overflow. The lead ruled
-  (2026-12-10) that its specified meaning is wrapping and pure. Once Front C changes the
-  FullSsa lowering (after C1a), this form gets its own operation codes
-  `OP_ADD/SUB/MUL_I64_WRAP`: pure, with no `Fails` node. `OP_*_I64` keeps the checked
-  meaning that the forms with an overflow exit need. One code cannot serve both: with
-  wrapping, `Fails` would always be false and the exit would never be taken.
+* **I64 arithmetic without an exit wraps and is pure** (lead ruling W, 2026-12-10).
+  `CoreToFullSsa` lowers it to `Prim.wrapI64`, and the mirror gives it its own codes
+  `OP_ADD/SUB/MUL_I64_WRAP` (19/20/21, Rust `ssa_sym` uses the same numbers): pure, with
+  no `Fails` node. `OP_*_I64` keeps the checked meaning (`checkedI64`) that the forms with
+  an overflow exit need. One code cannot serve both: with wrapping, `Fails` would always
+  be false and the exit would never be taken.
 * The arena's `MAX_NODES` overflow (Rust returns node 0 and sets `overflow`) is not
   modelled. The extracted statements carry `ar.overflow = false` as a premise.
 * Word nodes (`Imm`, `Add` … `Opaque`) have no value-level meaning and are collapsed
@@ -57,6 +56,12 @@ def OP_CONS_TAIL : Nat := 9
 def OP_MUL_I64 : Nat := 12
 /-- `OP_MUL_TERM` (V2). -/
 def OP_MUL_TERM : Nat := 13
+/-- `OP_*_I64_WRAP`: wrapping, never-failing I64 arithmetic, the SSA forms without an
+overflow exit (`Prim.wrapI64`). Distinct codes, so hash-consing never identifies a wrapping
+result with a checked one. -/
+def OP_ADD_I64_WRAP : Nat := 19
+def OP_SUB_I64_WRAP : Nat := 20
+def OP_MUL_I64_WRAP : Nat := 21
 
 /-- The value layer of `ssa_sym::sym::Node`. -/
 inductive Node where
@@ -142,7 +147,10 @@ def hasType (f : ssa.SsaFunction) (v : ssa.ValId) (t : ssa.ValType) : Bool :=
 def pureDef (ar : Arena) (dst : ssa.ValId) (n : Node) : Arena × InstrSym :=
   ((ar.intern n).1, ⟨.pure, [(dst, (ar.intern n).2)], NONE, none⟩)
 
-/-- `instr_sym`, with operand symbols `args` in `instr_uses` order. -/
+/-- `instr_sym`, with operand symbols `args` in `instr_uses` order.
+
+I64 `Add`/`Sub`/`Mul` with an overflow exit are checked (`OP_*_I64`, fallible, with a
+`Fails` node); without an exit they wrap and are pure (`OP_*_I64_WRAP`, `Prim.wrapI64`). -/
 def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) :
     Arena × InstrSym :=
   let ty := valType f
@@ -152,12 +160,16 @@ def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : Lis
     let b := arg args 1
     let all (t : ssa.ValType) := hasType f dst t && hasType f lhs t && hasType f rhs t
     if all .I64 then
-      let o := if kind = 0 then OP_ADD_I64 else if kind = 1 then OP_SUB_I64 else OP_MUL_I64
-      let r₁ := ar.intern (.op o a b)
-      let r₂ := r₁.1.intern (.fails o a b)
       match overflow with
-      | some _ => (r₂.1, ⟨.fallible, [(dst, r₁.2)], r₂.2, overflow⟩)
-      | none => (r₂.1, ⟨.raising, [(dst, r₁.2)], r₂.2, none⟩)
+      | some _ =>
+        let o := if kind = 0 then OP_ADD_I64 else if kind = 1 then OP_SUB_I64 else OP_MUL_I64
+        let r₁ := ar.intern (.op o a b)
+        let r₂ := r₁.1.intern (.fails o a b)
+        (r₂.1, ⟨.fallible, [(dst, r₁.2)], r₂.2, overflow⟩)
+      | none =>
+        let o := if kind = 0 then OP_ADD_I64_WRAP else if kind = 1 then OP_SUB_I64_WRAP
+          else OP_MUL_I64_WRAP
+        pureDef ar dst (.op o a b)
     else if all .Term && overflow.isNone then
       let o := if kind = 0 then OP_ADD_TERM else if kind = 1 then OP_SUB_TERM else OP_MUL_TERM
       let r₁ := ar.intern (.op o a b)

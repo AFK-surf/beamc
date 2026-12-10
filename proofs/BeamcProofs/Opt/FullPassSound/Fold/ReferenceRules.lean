@@ -38,6 +38,10 @@ inductive ArithmeticValues (op : I64Op) : Prim → List FullVal → FullVal → 
   | raw (left right : Int64) :
       ArithmeticValues op (.checkedI64 op) [.i64 left, .i64 right]
         (.i64 (Int64.ofInt (op.eval left.toInt right.toInt)))
+  /-- Exit-free raw arithmetic: the machine's wrapping result. -/
+  | wrap (left right : Int64) :
+      ArithmeticValues op (.wrapI64 op) [.i64 left, .i64 right]
+        (.i64 (Int64.ofInt (op.eval left.toInt right.toInt)))
 
 /-- Dropping the checked arithmetic's failure continuation is valid under
 the actual production operand range witnesses. -/
@@ -55,6 +59,7 @@ theorem arithmetic_values_eval {op : I64Op} {primitive : Prim} {args : List Full
   | raw left right =>
     exact checked_i64_eval_of_facts op left right certified (leftValid left right rfl)
       (rightValid left right rfl) runtime caller process
+  | wrap left right => exact wrap_i64_eval op left right runtime caller process
 
 /-- The reference primitive's failure continuation is irrelevant after its
 operands have been read and the primitive has succeeded. -/
@@ -78,6 +83,27 @@ theorem remove_unreachable_failure {runtime : Runtime World} {s : State World} {
   cases read : body.args.mapM (Operand.read s.frame.regs) with
   | none => rfl
   | some args =>
+    cases eval : body.op.eval runtime s.currentModule s.process args with
+    | values => simp only [eval]
+    | malformed => simp only [eval]
+    | failed => exact (safe args _ _ _ read eval).elim
+
+/-- Clearing the failure continuation of checked I64 arithmetic that cannot
+raise here, and making it the wrapping operation, keeps the step. -/
+theorem remove_unreachable_failure_wrap {runtime : Runtime World} {s : State World} {body : PrimBlock}
+    {op : I64Op} (isChecked : body.op = .checkedI64 op) (safe : PrimitiveCannotFail runtime s body) :
+    execPrim runtime s { body with op := .wrapI64 op, failBlock := none } = execPrim runtime s body := by
+  simp only [execPrim]
+  cases read : body.args.mapM (Operand.read s.frame.regs) with
+  | none => rfl
+  | some args =>
+    have same : Prim.eval runtime s.currentModule s.process (.wrapI64 op) args =
+        body.op.eval runtime s.currentModule s.process args := by
+      rw [isChecked]
+      exact Prim.eval_wrapI64_of_not_failed (fun e p t => by
+        have := safe args e p t read
+        rwa [isChecked] at this)
+    simp only [same]
     cases eval : body.op.eval runtime s.currentModule s.process args with
     | values => simp only [eval]
     | malformed => simp only [eval]

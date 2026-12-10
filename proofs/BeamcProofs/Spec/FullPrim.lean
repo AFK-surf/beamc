@@ -68,6 +68,10 @@ inductive Prim where
   | boxI64 | unboxI64
   | floatBox | floatUnbox | floatFromTerm
   | checkedI64 (op : I64Op)
+  /-- Exit-free I64 arithmetic (`overflow: None` in CoreSSA): the machine's two's-complement
+  wrapping operation, which never fails (production Mach emits a plain `add`/`sub`/`imul`). The
+  pass that introduces it proves that the exact result is in range at that point. -/
+  | wrapI64 (op : I64Op)
   | cmpI64Lt | cmpI64Eq
   | cmpI64LtTerm | cmpI64EqTerm
   | reRaise
@@ -311,6 +315,7 @@ private def integerFloatBits (value : Int) : Option UInt64 :=
     if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then
       .values [.i64 (Int64.ofInt result)] process
     else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+  | .wrapI64 op, [.i64 a, .i64 b] => .values [.i64 (Int64.ofInt (op.eval a.toInt b.toInt))] process
   | .cmpI64Lt, [.i64 a, .i64 b] => .values [.bool (decide (a < b))] process
   | .cmpI64Eq, [.i64 a, .i64 b] => .values [.bool (a == b)] process
   | .cmpI64LtTerm, [.i64 a, .i64 b] => .values [.atom (if a < b then atomTrue else atomFalse)] process
@@ -479,6 +484,47 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     | .raised exc => .failed exc updated [ev]
   | _ => evalIndependent runtime process op args
 
+/-- Where the checked I64 operation succeeds, the wrapping one returns the
+same result: the exact value is in range, so wrapping does not change it. -/
+theorem Prim.eval_wrapI64_of_checked {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {op : I64Op} {args values : List FullVal} {after : Process World}
+    {trace : Trace}
+    (checked : Prim.eval runtime caller process (.checkedI64 op) args = .values values after trace) :
+    Prim.eval runtime caller process (.wrapI64 op) args = .values values after trace := by
+  change evalIndependent runtime process (.checkedI64 op) args = _ at checked
+  change evalIndependent runtime process (.wrapI64 op) args = _
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · simp [evalIndependent] at checked
+  · simp [evalIndependent] at checked
+  · cases a <;> (try (simp [evalIndependent] at checked; done)) <;> cases b <;>
+      (try (simp [evalIndependent] at checked; done))
+    all_goals
+      simp only [evalIndependent] at checked ⊢
+      split at checked <;> first | exact checked | cases checked
+  · simp [evalIndependent] at checked
+
+/-- Wherever the checked I64 operation does not raise, the wrapping one
+behaves identically (same values, or the same malformed outcome). -/
+theorem Prim.eval_wrapI64_of_not_failed {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {op : I64Op} {args : List FullVal}
+    (safe : ∀ exc after trace,
+      Prim.eval runtime caller process (.checkedI64 op) args ≠ .failed exc after trace) :
+    Prim.eval runtime caller process (.wrapI64 op) args =
+      Prim.eval runtime caller process (.checkedI64 op) args := by
+  change ∀ exc after trace, evalIndependent runtime process (.checkedI64 op) args ≠ _ at safe
+  change evalIndependent runtime process (.wrapI64 op) args = evalIndependent runtime process (.checkedI64 op) args
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · simp [evalIndependent]
+  · simp [evalIndependent]
+  · cases a <;> (try (simp [evalIndependent]; done)) <;> cases b <;> (try (simp [evalIndependent]; done))
+    all_goals
+      simp only [evalIndependent] at safe ⊢
+      split
+      · rfl
+      · rename_i outOfRange
+        exact (safe _ _ _ (if_neg outOfRange)).elim
+  · simp [evalIndependent]
+
 /-- On a live context the production-style test returns a Boolean value and
 leaves the match cursor and the process unchanged. -/
 theorem Prim.eval_bsEnsureAtLeast (runtime : Runtime World) (caller : Nat)
@@ -522,7 +568,7 @@ Literal definitions are represented by moves. Checked operations enter the
 table only through their success edges. -/
 def Prim.valueNumberable : Prim → Bool
   | .move | .add | .sub | .mul | .intDiv .. | .intRem .. | .unboxI64 |
-    .checkedI64 .. | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm |
+    .checkedI64 .. | .wrapI64 .. | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm |
     .tupleGet .. | .consHead | .consTail => true
   | _ => false
 

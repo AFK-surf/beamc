@@ -203,7 +203,7 @@ local elab "machineHelper%" helper:ident : term => do
   let moduleName := `BeamcProofs.Spec.FullMachine
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
-private abbrev returnCallImpl := machineHelper% returnCall
+private abbrev returnCallImpl {World : Type} := @BeamcProofs.Spec.FullMachine.returnCall World
 
 private theorem NoReferenceHandlers.returnCall {state : State World} (valid : NoReferenceHandlers state)
     (mode : CallMode) (value : FullVal) :

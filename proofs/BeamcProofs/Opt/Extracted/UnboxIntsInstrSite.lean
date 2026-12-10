@@ -44,7 +44,7 @@ private def isI64EvalI (f : ssa.SsaFunction) (id : ssa.ValId) : Bool :=
 private def arithEvalI (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (op : I64Op) (dst lhs rhs : ssa.ValId) (fail : Option ssa.BlockId) : Option Block :=
   Option.bind (contEvalI f base fail) fun exit =>
-    let pr := if isI64EvalI f dst then Prim.checkedI64 op else
+    let pr := if isI64EvalI f dst then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op) else
       match op with | .add => .add | .sub => .sub | .mul => .mul
     some (Block.prim ⟨pr, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
       [CoreToFullSsa.slot entry dst], exit⟩)
@@ -71,7 +71,8 @@ private theorem arithEvalI_spec {f : ssa.SsaFunction} {base : Nat} {entry : List
     (h : arithEvalI f base entry op dst lhs rhs fail = some blk) :
     ∃ ex, contEvalI f base fail = some ex ∧
       blk = Block.prim ⟨if isI64EvalI f dst
-          then Prim.checkedI64 op else match op with | .add => .add | .sub => .sub | .mul => .mul,
+          then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op)
+          else match op with | .add => .add | .sub => .sub | .mul => .mul,
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
         [CoreToFullSsa.slot entry dst], ex⟩ := by
   unfold arithEvalI at h
@@ -471,11 +472,10 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
               (fun r0 hbd => (env.dom.arith_arg_avail b pos oldBlk op dst l r r0 hold hinsAt hregs.reach).2 hbd) hreadR
             have ⟨hloA, hhiA⟩ := hrgL af.leftFact af.leftRange.1 af.leftRange.2 af.leftValue af.leftInterval
             have ⟨hloB, hhiB⟩ := hrgR af.rightFact af.rightRange.1 af.rightRange.2 af.rightValue af.rightInterval
-            obtain ⟨trT, hstepT, hobsT⟩ := (SpecLoop.checked_step (runtime := runtime) (program := target) (s := t)
+            obtain ⟨trT, hstepT, hobsT⟩ := (SpecLoop.wrap_step (runtime := runtime) (program := target) (s := t)
               hcodeT'
               (by simpa [CoreToFullSsa.operand, Operand.read] using hreadL)
-              (by simpa [CoreToFullSsa.operand, Operand.read] using hreadR)
-              (af.bounds hloA hhiA hloB hhiB)).transition
+              (by simpa [CoreToFullSsa.operand, Operand.read] using hreadR)).transition
             have hrank : env.unboxIntsRank
                 (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot env.entry raw)
                   (.i64 (Int64.ofInt ((SpecLoop.arithmeticOp op).eval a.toInt bVal.toInt))))) s <

@@ -154,7 +154,7 @@ theorem StateInside.pushHandler {World : Type} {inside : Point → Prop} {s : St
 
 section
 
-open private popHandler from BeamcProofs.Spec.FullMachine
+
 
 private theorem pop_stays {World : Type} {inside : Point → Prop} {s : State World}
     (started : StateInside inside s) (slot : Nat) (kind : HandlerKind)

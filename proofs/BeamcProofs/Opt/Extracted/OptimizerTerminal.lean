@@ -124,7 +124,7 @@ private theorem return_terminal (s : State World) (values : List FullVal) :
   split <;> split <;> trivial
 
 section
-open private popHandler returnCall from BeamcProofs.Spec.FullMachine
+
 
 private theorem pop_terminal (s : State World) (i : Nat) (kind : HandlerKind) :
     MarksFinal (popHandler s i kind) := by

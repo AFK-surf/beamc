@@ -66,6 +66,17 @@ theorem checked_step {runtime : Runtime World} {program : Program} {s : State Wo
   · change (if _ then _ else _) = _
     rw [ite_eq_left bounds]
 
+/-- An exit-free (wrapping) I64 row replays as one silent step; in range it
+writes the exact result. -/
+theorem wrap_step {runtime : Runtime World} {program : Program} {s : State World}
+    {op : I64Op} {lhs rhs : Operand} {dst : Nat} {failure : Option Nat} {a b : Int64}
+    (code : CoreToFullSsa.codeAt program s = some (.prim ⟨.wrapI64 op, [lhs, rhs], [dst], failure⟩))
+    (left : lhs.read s.frame.regs = some (.i64 a)) (right : rhs.read s.frame.regs = some (.i64 b)) :
+    Specret.ReplayStep runtime program s (s.advance.withRegs
+      (s.frame.regs.write dst (.i64 (Int64.ofInt (op.eval a.toInt b.toInt))))) :=
+  Specret.ReplayStep.primitive (args := [.i64 a, .i64 b])
+    (values := [.i64 (Int64.ofInt (op.eval a.toInt b.toInt))]) code (by simp [left, right]) rfl rfl
+
 theorem entry_step {runtime : Runtime World} {program : Program} {s : State World}
     {operand : Operand} {dst failure : Nat} {n : Int}
     (code : CoreToFullSsa.codeAt program s = some (.prim ⟨.unboxI64, [operand], [dst], some failure⟩))

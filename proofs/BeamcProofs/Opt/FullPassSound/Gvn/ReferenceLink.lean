@@ -342,7 +342,7 @@ private theorem primitive_body_arithmetic {f : ssa.SsaFunction} {base : Nat}
     (reads : ReadsVerifierOperands source entry [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs])
     (lowered : (do
       let exit ← continuationImpl f base failure
-      let translated := if isI64Impl f dst then .checkedI64 op else
+      let translated := if isI64Impl f dst then (if failure.isNone then .wrapI64 op else .checkedI64 op) else
         match op with
         | .add => .add
         | .sub => .sub
@@ -352,7 +352,7 @@ private theorem primitive_body_arithmetic {f : ssa.SsaFunction} {base : Nat}
     KeyedReferenceResult source entry actual := by
   apply primitive_body_from_continuation ?_ defined destination reads lowered
   split
-  · rfl
+  · split <;> rfl
   · cases op <;> rfl
 
 private theorem primitive_body_division {f : ssa.SsaFunction} {base : Nat}
@@ -494,8 +494,10 @@ private def isRawKeyType : Option ssa.ValType → Bool
   | some .I64 => true
   | _ => false
 
-private def selectedArithmetic (ty : Option ssa.ValType) (op : I64Op) : Prim :=
-  if isRawKeyType ty then .checkedI64 op else
+/-- Raw arithmetic without an overflow exit wraps; with an exit it is checked.
+The key's `c` field records the exit (`gvn.rs` `exit_code`). -/
+private def selectedArithmetic (ty : Option ssa.ValType) (exitFree : Bool) (op : I64Op) : Prim :=
+  if isRawKeyType ty then (if exitFree then .wrapI64 op else .checkedI64 op) else
     match op with
     | .add => .add
     | .sub => .sub
@@ -528,9 +530,9 @@ def keyExpression (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (key : op
     | some .F64 => some (literal (.f64 (UInt64.ofNat key.a.val)))
     | _ => none
   | 6 => some (.unboxI64, [left])
-  | 7 => some (selectedArithmetic ty .add, binaryArgs)
-  | 8 => some (selectedArithmetic ty .sub, binaryArgs)
-  | 9 => some (selectedArithmetic ty .mul, binaryArgs)
+  | 7 => some (selectedArithmetic ty (key.c.val == 0) .add, binaryArgs)
+  | 8 => some (selectedArithmetic ty (key.c.val == 0) .sub, binaryArgs)
+  | 9 => some (selectedArithmetic ty (key.c.val == 0) .mul, binaryArgs)
   | 10 => some (.intDiv (isRawKeyType ty), binaryArgs)
   | 11 => some (.intRem (isRawKeyType ty), binaryArgs)
   | 12 => (CoreToFullSsa.intComparison true ty).map (·, binaryArgs)
@@ -546,7 +548,8 @@ reference operand order. -/
 def keyArgumentsAgree (op : Prim) (actual canonical : List Operand) : Prop :=
   actual = canonical ∨
     ∃ left right, actual = [left, right] ∧ canonical = [right, left] ∧
-      op ∈ [Prim.add, .mul, .checkedI64 .add, .checkedI64 .mul, .cmpI64Eq, .cmpI64EqTerm]
+      op ∈ [Prim.add, .mul, .checkedI64 .add, .checkedI64 .mul, .cmpI64Eq, .cmpI64EqTerm,
+        .wrapI64 .add, .wrapI64 .mul]
 
 private theorem widen_back (id : Std.U32) : UScalar.cast .U32 (UScalar.cast .U64 id) = id := by
   apply UScalar.eq_of_val_eq
@@ -779,6 +782,17 @@ private theorem cmp_eq_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : L
           · exact .inr ⟨_, _, rfl, rfl, by simp⟩
   · cases lowered
 
+/-- The key of raw arithmetic records its overflow exit (`gvn.rs` `exit_code`):
+`c = 0` exactly when the instruction has no exit, so it lowers to `wrapI64`. -/
+private theorem arithmetic_key_exit_code {tys : Slice ssa.ValType} {key : opt.gvn.Key}
+    {named : ssa.ValId} {failure : Option ssa.BlockId} {source : ssa.SsaInstr}
+    (actual : opt.gvn.key_of tys source = ok (some (key, named)))
+    (exit : keyExit source = Extracted.Gvn.exitCode failure) :
+    (key.c.val == 0) = failure.isNone := by
+  have code := (production_key_exit actual).trans exit
+  rw [code]
+  cases failure <;> simp [Extracted.Gvn.exitCode]
+
 private theorem arithmetic_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {source : ssa.SsaInstr} {key : opt.gvn.Key} {named dst left right : ssa.ValId}
     {link : CoreToFullSsa.Link} {body : PrimBlock} {op : I64Op} {failure : Option ssa.BlockId}
@@ -791,23 +805,24 @@ private theorem arithmetic_key_matches {f : ssa.SsaFunction} {base : Nat} {entry
       (op ≠ .sub ∧ key.a = UScalar.cast .U64 right ∧ key.b = UScalar.cast .U64 left))
     (lowered : (do
       let exit ← continuationImpl f base failure
-      some (operationImpl entry (selectedArithmetic (valueTypeImpl f dst) op) dst
+      some (operationImpl entry (selectedArithmetic (valueTypeImpl f dst) failure.isNone op) dst
         [CoreToFullSsa.operand entry left, CoreToFullSsa.operand entry right] exit)) =
-      some (Block.prim body)) :
+      some (Block.prim body))
+    (exitCode : (key.c.val == 0) = failure.isNone) :
     ExpressionMatches entry link key body := by
   have typed := key_result_type_at actual declared
   rcases actualOrder with ⟨low, high⟩ | ⟨canSwap, low, high⟩
   · apply key_recipe_primitive _ (.inl rfl) lowered
-    cases op <;> simp [keyExpression, tag, low, high, widen_back, typed]
+    cases op <;> simp [keyExpression, tag, low, high, widen_back, typed, exitCode]
   · refine key_recipe_primitive (canonical := [CoreToFullSsa.operand entry right,
       CoreToFullSsa.operand entry left]) ?_ (.inr ⟨_, _, rfl, rfl, ?_⟩) lowered
-    · cases op <;> simp [keyExpression, tag, low, high, widen_back, typed]
+    · cases op <;> simp [keyExpression, tag, low, high, widen_back, typed, exitCode]
     · cases op
       · unfold selectedArithmetic
-        split <;> simp
+        cases isRawKeyType (valueTypeImpl f dst) <;> cases failure.isNone <;> simp
       · exact False.elim (canSwap rfl)
       · unfold selectedArithmetic
-        split <;> simp
+        cases isRawKeyType (valueTypeImpl f dst) <;> cases failure.isNone <;> simp
 
 private theorem division_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {source : ssa.SsaInstr} {key : opt.gvn.Key} {named dst left right : ssa.ValId}
@@ -860,13 +875,16 @@ theorem lowered_key_expression {f : ssa.SsaFunction} {base : Nat} {entry : List 
     obtain ⟨tag, order⟩ := split_ordered_payload (left := left) (right := right) (tag := 7#u8) fields
     exact arithmetic_key_matches (op := .add) actual rfl tag
       (order.imp id (fun swapped => ⟨fun different => I64Op.noConfusion different, swapped⟩)) lowered
+      (arithmetic_key_exit_code actual rfl)
   case Sub dst left right failure =>
     obtain ⟨tag, low, high⟩ := keyPayload actual rfl
     exact arithmetic_key_matches (op := .sub) actual rfl tag (.inl ⟨low, high⟩) lowered
+      (arithmetic_key_exit_code actual rfl)
   case Mul dst left right failure =>
     obtain ⟨tag, order⟩ := split_ordered_payload (left := left) (right := right) (tag := 9#u8) fields
     exact arithmetic_key_matches (op := .mul) actual rfl tag
       (order.imp id (fun swapped => ⟨fun different => I64Op.noConfusion different, swapped⟩)) lowered
+      (arithmetic_key_exit_code actual rfl)
   case IntDiv dst left right failure =>
     obtain ⟨tag, low, high⟩ := keyPayload actual rfl
     exact division_key_matches (remainder := false) actual rfl tag low high lowered
@@ -919,6 +937,15 @@ private theorem checked_swap (runtime : Runtime World) (modAtom : Nat) (process 
     | exact checked_add_mul_operand_order runtime modAtom process op _ _ commutative
     | rfl
 
+private theorem wrap_swap (runtime : Runtime World) (modAtom : Nat) (process : Process World)
+    (op : I64Op) (left right : FullVal) (commutative : op = .add ∨ op = .mul) :
+    Prim.eval runtime modAtom process (.wrapI64 op) [left, right] =
+      Prim.eval runtime modAtom process (.wrapI64 op) [right, left] := by
+  cases left <;> cases right
+  all_goals first
+    | exact wrap_add_mul_operand_order runtime modAtom process op _ _ commutative
+    | rfl
+
 private theorem equality_swap (boxed : Bool) (runtime : Runtime World) (modAtom : Nat) (process : Process World)
     (left right : FullVal) :
     let op := if boxed then Prim.cmpI64EqTerm else Prim.cmpI64Eq
@@ -953,13 +980,15 @@ theorem evaluateExpression_keyArgumentsAgree {op : Prim} {actual canonical : Lis
     some (op.eval runtime modAtom process [second, first])
   apply congrArg some
   simp only [List.mem_cons, List.not_mem_nil, or_false] at sorted
-  rcases sorted with rfl | rfl | rfl | rfl | rfl | rfl
+  rcases sorted with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact (boxed_swap runtime modAtom process _ _).1
   · exact (boxed_swap runtime modAtom process _ _).2
   · exact checked_swap runtime modAtom process .add _ _ (.inl rfl)
   · exact checked_swap runtime modAtom process .mul _ _ (.inr rfl)
   · exact equality_swap false runtime modAtom process _ _
   · exact equality_swap true runtime modAtom process _ _
+  · exact wrap_swap runtime modAtom process .add _ _ (.inl rfl)
+  · exact wrap_swap runtime modAtom process .mul _ _ (.inr rfl)
 
 /-- Reference primitives with the same production key agree on every
 register file. Their result slots and continuation addresses may differ. -/
@@ -1073,19 +1102,19 @@ theorem lowered_keyed_operand_substitution {f : ssa.SsaFunction} {base : Nat} {e
     obtain ⟨newLeft, replacedLeft, newRight, replacedRight, final⟩ := rewrite
     have same := Result.ok_injective final
     subst rewritten
-    exact binary_reference_rewrite (op := selectedArithmetic (valueTypeImpl f dst) .add)
+    exact binary_reference_rewrite (op := selectedArithmetic (valueTypeImpl f dst) failure.isNone .add)
       (exit := continuationImpl f base failure) lowered (reads replacedLeft) (reads replacedRight)
   case Sub dst lhs rhs failure =>
     obtain ⟨newLeft, replacedLeft, newRight, replacedRight, final⟩ := rewrite
     have same := Result.ok_injective final
     subst rewritten
-    exact binary_reference_rewrite (op := selectedArithmetic (valueTypeImpl f dst) .sub)
+    exact binary_reference_rewrite (op := selectedArithmetic (valueTypeImpl f dst) failure.isNone .sub)
       (exit := continuationImpl f base failure) lowered (reads replacedLeft) (reads replacedRight)
   case Mul dst lhs rhs failure =>
     obtain ⟨newLeft, replacedLeft, newRight, replacedRight, final⟩ := rewrite
     have same := Result.ok_injective final
     subst rewritten
-    exact binary_reference_rewrite (op := selectedArithmetic (valueTypeImpl f dst) .mul)
+    exact binary_reference_rewrite (op := selectedArithmetic (valueTypeImpl f dst) failure.isNone .mul)
       (exit := continuationImpl f base failure) lowered (reads replacedLeft) (reads replacedRight)
   case CmpEq dst lhs rhs =>
     obtain ⟨newLeft, replacedLeft, newRight, replacedRight, final⟩ := rewrite

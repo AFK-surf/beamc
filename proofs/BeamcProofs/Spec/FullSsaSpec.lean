@@ -396,6 +396,10 @@ def finishCaughtCall (s : State World) (handler : Handler) :
       { saved with frame := { saved.frame with handlers := [] }, callHandler := some handler }
     .next events ⟨frame, next.stack.map mark ++ s.stack, next.process⟩
   | .done events value => .done events value
+  -- Not reachable: `caughtCall` only runs `Term.protectable` call terms, and `execTerm` on a
+  -- call either enters the callee, finishes a synchronous builtin, faults or is stuck. Only
+  -- wait rows (`execWait` / `waitTimeout`) block. Should a blocking call ever be modeled, this
+  -- branch must clear the frame's handler and mark the saved callers as `.next` does.
   | .blocked events suspended => .blocked events { suspended with stack := suspended.stack ++ s.stack }
   | .stuck => .stuck
 
@@ -431,6 +435,9 @@ def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock
     execExtPrimitive runtime s op args writes fun next exc =>
       exceptionEdge next handler.pc handler.handler exc
   | .caughtCall call handler =>
+    -- Modeling premise: frame handlers and explicit exception edges are not mixed. A protected
+    -- call row runs only in a frame without installed handlers (the lifter's `exc_edge` form
+    -- never nests under `installHandler`); otherwise the row is stuck.
     if !s.frame.handlers.isEmpty || !call.protectable then .stuck else
       finishCaughtCall s handler.handler (execTerm runtime p
         { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] } call)

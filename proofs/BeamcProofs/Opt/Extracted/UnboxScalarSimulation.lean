@@ -30,7 +30,7 @@ theorem raw_arithmetic_projection {f : ssa.SsaFunction} (base : Nat) (entry : Li
     (link : CoreToFullSsa.Link) (op : I64Op) {dst lhs rhs : ssa.ValId}
     (typed : f.val_types.val[dst.val]? = some .I64) :
     CoreToFullSsa.instr f base entry (binaryInstruction op dst lhs rhs) link =
-      some (.prim ⟨.checkedI64 op, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
+      some (.prim ⟨.wrapI64 op, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
         [CoreToFullSsa.slot entry dst], none⟩) := by
   cases op <;>
     change some (Block.prim ⟨(if (match f.val_types.val[dst.val]? with

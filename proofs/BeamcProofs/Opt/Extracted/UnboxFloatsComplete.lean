@@ -125,7 +125,7 @@ private def isI64Eval (f : ssa.SsaFunction) (id : ssa.ValId) : Bool :=
 private def arithEval (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (op : I64Op) (dst lhs rhs : ssa.ValId) (fail : Option ssa.BlockId) : Option Block :=
   Option.bind (contEval f base fail) fun exit =>
-    let pr := if isI64Eval f dst then Prim.checkedI64 op else
+    let pr := if isI64Eval f dst then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op) else
       match op with | .add => .add | .sub => .sub | .mul => .mul
     some (Block.prim ⟨pr, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
       [CoreToFullSsa.slot entry dst], exit⟩)
@@ -154,7 +154,8 @@ private theorem arithEval_spec {f : ssa.SsaFunction} {base : Nat} {entry : List 
     (h : arithEval f base entry op dst lhs rhs fail = some blk) :
     ∃ ex, contEval f base fail = some ex ∧
       blk = Block.prim ⟨if isI64Eval f dst
-          then Prim.checkedI64 op else match op with | .add => .add | .sub => .sub | .mul => .mul,
+          then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op)
+          else match op with | .add => .add | .sub => .sub | .mul => .mul,
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
         [CoreToFullSsa.slot entry dst], ex⟩ := by
   unfold arithEval at h

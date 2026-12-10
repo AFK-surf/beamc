@@ -27,7 +27,7 @@ open Lean Elab Tactic in
 /-- Unfold the machine's private return of a call result. -/
 local elab "unfold_return_call" : tactic => do
   let moduleName := `BeamcProofs.Spec.FullMachine
-  let decl := mkIdent (Lean.mkPrivateNameCore moduleName (moduleName.append `returnCall))
+  let decl := mkIdent `BeamcProofs.Spec.FullMachine.returnCall
   evalTactic (← `(tactic| simp only [$decl:ident]))
 
 /-- Every register of the second file holds the same value in the first. -/

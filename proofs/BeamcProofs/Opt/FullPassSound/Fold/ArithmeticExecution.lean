@@ -14,6 +14,7 @@ theorem factValue_arithmetic_result {op : I64Op} {primitive : Prim}
     {args : List FullVal} {value : FullVal}
     {runtime : Runtime World} {caller : Nat} {process : Process World}
     (shape : ArithmeticValues op primitive args value)
+    (notWrap : primitive ≠ .wrapI64 op)
     (actual : primitive.eval runtime caller process args = .values [value] process []) :
     ∃ left right,
       args.map factValue = [.int left, .int right] ∧
@@ -38,6 +39,7 @@ theorem factValue_arithmetic_result {op : I64Op} {primitive : Prim}
         change FactsProofs.V.int (Int64.ofInt result).toInt = _
         rw [Int64.toInt_ofInt_of_le bounds.1 bounds.2, select]⟩
     · cases actual
+  | wrap => exact absurd rfl notWrap
 
 /-- Arithmetic transfer applies the extracted fact rule to the actual
 values consumed, including its checked-Term success range. -/
@@ -48,18 +50,40 @@ theorem reference_arithmetic_fact {op : I64Op} {primitive : Prim}
     (actual : primitive.eval runtime caller process [a, b] = .values [value] process [])
     (holdsLeft : gamma left (factValue a)) (holdsRight : gamma right (factValue b))
     (checked : checkedTerm = true → ∃ z, factValue value = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax)
-    (computed : opt.facts.arith_fact (i64ArithmeticCode op) left right checkedTerm = ok learned) :
+    (computed : opt.facts.arith_fact (i64ArithmeticCode op) left right checkedTerm = ok learned)
+    (rawWrap : primitive = .wrapI64 op → checkedTerm = false) :
     gamma learned (factValue value) := by
-  obtain ⟨x, y, args, result⟩ := factValue_arithmetic_result shape actual
-  have coordinates : factValue a = .int x ∧ factValue b = .int y := by simpa only
-    [List.map_cons, List.map_nil, List.cons.injEq, and_true] using args
-  rw [coordinates.1] at holdsLeft
-  rw [coordinates.2] at holdsRight
-  rw [result]
-  refine arith_fact_sound holdsLeft holdsRight ?_ computed
-  intro tagged
-  obtain ⟨z, writes, fits⟩ := checked tagged
-  have equal := FactsProofs.V.int.inj (writes.symm.trans result)
-  exact equal ▸ fits
+  have core : (∃ x y, [a, b].map factValue = [.int x, .int y] ∧
+      factValue value = .int (opInt (i64ArithmeticCode op) x y)) → gamma learned (factValue value) := by
+    rintro ⟨x, y, args, result⟩
+    have coordinates : factValue a = .int x ∧ factValue b = .int y := by simpa only
+      [List.map_cons, List.map_nil, List.cons.injEq, and_true] using args
+    rw [coordinates.1] at holdsLeft
+    rw [coordinates.2] at holdsRight
+    rw [result]
+    refine arith_fact_sound holdsLeft holdsRight ?_ computed
+    intro tagged
+    obtain ⟨z, writes, fits⟩ := checked tagged
+    have equal := FactsProofs.V.int.inj (writes.symm.trans result)
+    exact equal ▸ fits
+  cases shape with
+  | boxed l r => exact core (factValue_arithmetic_result (.boxed l r) (by cases op <;> simp [boxedArithmetic]) actual)
+  | raw l r => exact core (factValue_arithmetic_result (.raw l r) (by simp) actual)
+  | wrap x y =>
+    -- Exit-free arithmetic: the production rule learns a range only when the
+    -- result is proven small, in which case wrapping does not change it.
+    have unchecked := rawWrap rfl
+    subst unchecked
+    have split := computed
+    unfold opt.facts.arith_fact at split
+    rw [BeamcProofs.Ssa.bind_eq_ok] at split
+    obtain ⟨fact, tested, emitted⟩ := split
+    cases fact with
+    | none =>
+      cases Result.ok_injective emitted
+      first | trivial | simp [gamma] | exact True.intro
+    | some fact =>
+      have eval := checked_i64_eval_of_facts op x y tested holdsLeft holdsRight runtime caller process
+      exact core (factValue_arithmetic_result (.raw x y) (by simp) eval)
 
 end BeamcProofs.Opt.FullPassSound.Fold

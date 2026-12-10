@@ -90,12 +90,25 @@ theorem step_plain (runtime : Runtime World) (p : Program) (s : State World)
   · trivial
   · exact exec_plain runtime p s _ plain
 
-/-- Every state a FullBEAM run reaches from a plain state is plain. -/
-theorem steps_plain (runtime : Runtime World) (p : Program) {s t : State World} {trace : Trace}
+/-- The state after one continuing FullBEAM step from a plain state is plain. -/
+theorem next_plain (runtime : Runtime World) (p : Program) {s t : State World} {trace : Trace}
     (plain : Plain s.stack) (run : step runtime p s = .next trace t) : Plain t.stack := by
   have result := step_plain runtime p s plain
   rw [run] at result
   exact result
+
+/-- Finite runs of continuing FullBEAM steps. -/
+inductive Reaches (runtime : Runtime World) (p : Program) : State World → State World → Prop
+  | refl (s : State World) : Reaches runtime p s s
+  | next {s t u : State World} {trace : Trace} :
+      step runtime p s = .next trace t → Reaches runtime p t u → Reaches runtime p s u
+
+/-- Every state a FullBEAM run reaches from a plain state is plain. -/
+theorem reaches_plain (runtime : Runtime World) (p : Program) {s t : State World}
+    (plain : Plain s.stack) (run : Reaches runtime p s t) : Plain t.stack := by
+  induction run with
+  | refl => exact plain
+  | next step _ ih => exact ih (next_plain runtime p plain step)
 
 /-- The initial state has no saved callers. -/
 theorem initial_plain (point : Point) (process : Process World) (args : List FullVal) :

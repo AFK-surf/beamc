@@ -154,6 +154,7 @@ theorem checked_arithmetic_commit {literals : Slice ssa.LitNode} {returns : Slic
   rw [FactsCheckProofs.deref_val] at left right
   obtain ⟨arithmetic, rfl, rfl⟩ := arithmetic_success evaluated
   exact checked_arithmetic_result checked left right arithmetic evaluated bounded
+    (fun hw => loweredArithmetic_wrap hw)
 
 /-- The numeric operations handled by the exact result commit rules. -/
 inductive CheckedNumericOpcode : ssa.SsaInstr → Prop where

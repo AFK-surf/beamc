@@ -343,7 +343,7 @@ private theorem CallModes.enter {source : LiftGuard.SourceProgram} {raw folded :
 
 local elab "machineReturnCall" : term => do
   Lean.mkConstWithLevelParams
-    (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine `BeamcProofs.Spec.FullMachine.returnCall)
+    `BeamcProofs.Spec.FullMachine.returnCall
 
 private theorem machine_return_keep (s : State World) (dst : Nat) (value : FullVal) :
     machineReturnCall s (.keep dst) value = .next [] (s.advance.withRegs (s.frame.regs.write dst value)) := rfl
@@ -465,7 +465,7 @@ private inductive HandlerInstruction : FullBeam.Instr → Prop
 
 local elab "machinePopHandler" : term => do
   Lean.mkConstWithLevelParams
-    (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine `BeamcProofs.Spec.FullMachine.popHandler)
+    `BeamcProofs.Spec.FullMachine.popHandler
 
 private theorem pop_matches {source : LiftGuard.SourceProgram} {raw folded : State World}
     (related : States source raw folded) (slot : Nat) (kind : HandlerKind) :

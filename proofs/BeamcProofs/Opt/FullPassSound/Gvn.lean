@@ -45,6 +45,17 @@ theorem checked_add_mul_operand_order (runtime : Runtime World) (modAtom : Nat)
   · exact Int.add_comm _ _
   · exact Int.mul_comm _ _
 
+theorem wrap_add_mul_operand_order (runtime : Runtime World) (modAtom : Nat)
+    (process : Process World) (op : I64Op) (left right : Int64)
+    (commutative : op = .add ∨ op = .mul) :
+    Prim.eval runtime modAtom process (.wrapI64 op) [.i64 left, .i64 right] =
+      Prim.eval runtime modAtom process (.wrapI64 op) [.i64 right, .i64 left] := by
+  change PrimOutcome.values [.i64 (Int64.ofInt (op.eval left.toInt right.toInt))] process [] =
+    PrimOutcome.values [.i64 (Int64.ofInt (op.eval right.toInt left.toInt))] process []
+  rcases commutative with rfl | rfl
+  · simp only [I64Op.eval, Int.add_comm]
+  · simp only [I64Op.eval, Int.mul_comm]
+
 theorem raw_eq_operand_order (runtime : Runtime World) (modAtom : Nat)
     (process : Process World) (left right : Int64) :
     Prim.eval runtime modAtom process .cmpI64Eq [.i64 left, .i64 right] =

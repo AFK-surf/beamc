@@ -107,7 +107,7 @@ theorem return_renamed (rename : Rename) (s : State World) (vs : List FullVal) :
 
 local elab "returnCallOperation" : term => do
   Lean.mkConstWithLevelParams
-    (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine `BeamcProofs.Spec.FullMachine.returnCall)
+    `BeamcProofs.Spec.FullMachine.returnCall
 
 private theorem return_call_renamed (rename : Rename) (s : State World) (mode : CallMode) (v : FullVal) :
     returnCallOperation (stateWith rename worldMap s) mode (value rename v) =
@@ -332,7 +332,7 @@ theorem push_renamed (rename : Rename) (s : State World) (slot target : Nat) (ki
 
 local elab "popHandlerOperation" : term => do
   Lean.mkConstWithLevelParams
-    (Lean.mkPrivateNameCore `BeamcProofs.Spec.FullMachine `BeamcProofs.Spec.FullMachine.popHandler)
+    `BeamcProofs.Spec.FullMachine.popHandler
 
 private theorem pop_renamed (rename : Rename) (s : State World) (slot : Nat) (kind : HandlerKind) :
     popHandlerOperation (stateWith rename worldMap s) slot kind = outcomeWith rename worldMap (popHandlerOperation s slot kind) := by

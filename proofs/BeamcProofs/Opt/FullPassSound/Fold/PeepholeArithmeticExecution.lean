@@ -31,7 +31,7 @@ theorem specialized_arithmetic_segment (runtime : Runtime World) (program : Prog
     (leftRead : leftArg.read state.frame.regs = some (.i64 left))
     (rightRead : rightArg.read state.frame.regs = some (.i64 right))
     (rawCode : (program.blocks state.currentModule)[state.frame.point.pc]? =
-      some (.prim ⟨.checkedI64 op, [leftArg, rightArg], [rawSlot], none⟩))
+      some (.prim ⟨.wrapI64 op, [leftArg, rightArg], [rawSlot], none⟩))
     (boxedCode : (program.blocks state.currentModule)[state.frame.point.pc + 1]? =
       some (.prim ⟨.boxI64, [.param (rawSlot + 1)], [dstSlot], none⟩)) :
     ∃ raw : Int64,
@@ -47,7 +47,7 @@ theorem specialized_arithmetic_segment (runtime : Runtime World) (program : Prog
   have rawRead : [leftArg, rightArg].mapM (Operand.read state.frame.regs) =
       some [.i64 left, .i64 right] := by simp [leftRead, rightRead]
   have first : step runtime program state = .next [] middle :=
-    prim_step_with_result rawCode rawRead evaluated rfl
+    prim_step_with_result rawCode rawRead (Prim.eval_wrapI64_of_checked evaluated) rfl
   have atBox : (program.blocks middle.currentModule)[middle.frame.point.pc]? =
       some (.prim ⟨.boxI64, [.param (rawSlot + 1)], [dstSlot], none⟩) := boxedCode
   have boxRead : [Operand.param (rawSlot + 1)].mapM (Operand.read middle.frame.regs) = some [.i64 raw] := by

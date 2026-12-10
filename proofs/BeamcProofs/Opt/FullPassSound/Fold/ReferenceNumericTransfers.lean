@@ -26,13 +26,17 @@ variable {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
   {facts : opt.facts.Facts} {table : alloc.vec.Vec witness.ValFact}
   {left right learned : witness.ValFact}
 
-def loweredArithmetic (raw : Bool) (op : I64Op) : Prim :=
-  if raw then .checkedI64 op else boxedArithmetic op
+def loweredArithmetic (raw exitFree : Bool) (op : I64Op) : Prim :=
+  if raw then (if exitFree then .wrapI64 op else .checkedI64 op) else boxedArithmetic op
 
-theorem arithmetic_success {op : I64Op} {raw : Bool} {a b value : FullVal}
+theorem loweredArithmetic_wrap {raw exitFree : Bool} {op op' : I64Op}
+    (h : loweredArithmetic raw exitFree op = .wrapI64 op') : exitFree = true := by
+  cases raw <;> cases exitFree <;> cases op <;> simp_all [loweredArithmetic, boxedArithmetic]
+
+theorem arithmetic_success {op : I64Op} {raw exitFree : Bool} {a b value : FullVal}
     {runtime : Runtime World} {caller : Nat} {before after : Process World} {trace : Trace}
-    (eval : (loweredArithmetic raw op).eval runtime caller before [a, b] = .values [value] after trace) :
-    ArithmeticValues op (loweredArithmetic raw op) [a, b] value ∧ after = before ∧ trace = [] := by
+    (eval : (loweredArithmetic raw exitFree op).eval runtime caller before [a, b] = .values [value] after trace) :
+    ArithmeticValues op (loweredArithmetic raw exitFree op) [a, b] value ∧ after = before ∧ trace = [] := by
   cases raw with
   | false =>
     cases op <;> cases a <;> try solve | cases eval
@@ -42,6 +46,15 @@ theorem arithmetic_success {op : I64Op} {raw : Bool} {a b value : FullVal}
       cases eval
       exact ⟨.boxed _ _, rfl, rfl⟩
   | true =>
+    cases exitFree with
+    | true =>
+      cases a <;> try solve | cases eval
+      case i64 x =>
+        cases b <;> try solve | cases eval
+        case i64 y =>
+          cases eval
+          exact ⟨.wrap x y, rfl, rfl⟩
+    | false =>
     cases a <;> try solve | cases eval
     case i64 x =>
       cases b <;> try solve | cases eval
@@ -58,7 +71,7 @@ theorem arithmetic_success {op : I64Op} {raw : Bool} {a b value : FullVal}
 theorem reference_arithmetic_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
     {op : I64Op} {failure : Option ssa.BlockId} {actual : Block}
     (lowered : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link = some actual) :
-    ∃ exit, actual = .prim ⟨loweredArithmetic ((coreLowering% isI64) f dst) op,
+    ∃ exit, actual = .prim ⟨loweredArithmetic ((coreLowering% isI64) f dst) failure.isNone op,
       [operand entry lhs, operand entry rhs], [slot entry dst], exit⟩ := by
   have calculation : (coreLowering% arith) f base entry op dst lhs rhs failure = some actual := by
     cases op <;> exact lowered
@@ -71,7 +84,8 @@ theorem reference_raw_arithmetic_body {link : CoreToFullSsa.Link} {entry : List 
     {op : I64Op} {actual : Block} {failure : Option ssa.BlockId}
     (typed : f.val_types.val[dst.val]? = some .I64)
     (lowered : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link = some actual) :
-    ∃ exit, actual = .prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], exit⟩ := by
+    ∃ exit, actual = .prim ⟨if failure.isNone then .wrapI64 op else .checkedI64 op,
+      [operand entry lhs, operand entry rhs], [slot entry dst], exit⟩ := by
   obtain ⟨exit, shape⟩ := reference_arithmetic_body lowered
   have isRaw : (coreLowering% isI64) f dst = true := by
     change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
@@ -79,13 +93,13 @@ theorem reference_raw_arithmetic_body {link : CoreToFullSsa.Link} {entry : List 
   rw [isRaw] at shape
   exact ⟨exit, shape⟩
 
-/-- An unchecked source instruction lowers to the checked raw reference
+/-- An unchecked source instruction lowers to the wrapping raw reference
 operation with no local failure continuation. -/
 theorem reference_unchecked_raw_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
     {op : I64Op} {actual : Block}
     (typed : f.val_types.val[dst.val]? = some .I64)
     (lowered : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs) link = some actual) :
-    actual = .prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩ := by
+    actual = .prim ⟨.wrapI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩ := by
   have calculation : (coreLowering% arith) f base entry op dst lhs rhs none = some actual := by
     cases op <;> exact lowered
   unfoldCoreLowering arith at calculation
@@ -135,9 +149,11 @@ theorem raw_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List
       MaterializationRep f dst value := by
   obtain ⟨exit, atBody⟩ := reference_raw_arithmetic_body typed compiled
   cases Block.prim.inj atBody
-  exact ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)),
-    by simp [readLeft, readRight],
-    checked_i64_eval_of_facts op a b certified leftValid rightValid runtime _ _, typed⟩
+  refine ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)),
+    by simp [readLeft, readRight], ?_, typed⟩
+  split
+  · exact wrap_i64_eval op a b runtime _ _
+  · exact checked_i64_eval_of_facts op a b certified leftValid rightValid runtime _ _
 
 /-- A reachable overflow on raw operands excludes every informative
 production transfer fact for that unchecked arithmetic instruction. -/
@@ -170,6 +186,7 @@ theorem reference_transfer_arithmetic {op : I64Op} {failure : Option ssa.BlockId
     (lookupRight : opt.facts.get table.deref rhs = ok right)
     (transfer : opt.facts.arith_fact (i64ArithmeticCode op) left right checkedTerm = ok learned)
     (checked : checkedTerm = true → ∃ z, factValue value = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax)
+    (exitFreeUnchecked : failure.isNone = true → checkedTerm = false)
     (realized : ReferenceSlotValues code runtime fi fi.val dst.val value) :
     gamma learned (factValue value) := by
   obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
@@ -180,6 +197,7 @@ theorem reference_transfer_arithmetic {op : I64Op} {failure : Option ssa.BlockId
     reference_binary_write verified fits edgesFit atRow atInstruction writes lowered known stored realized
   obtain ⟨shape, rfl, rfl⟩ := arithmetic_success eval
   exact reference_arithmetic_fact shape eval (readLeft _ lookupLeft) (readRight _ lookupRight) checked transfer
+    (fun hw => exitFreeUnchecked (loweredArithmetic_wrap hw))
 
 theorem reference_division_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
     {rem : Bool} {failure : ssa.BlockId} {actual : Block}

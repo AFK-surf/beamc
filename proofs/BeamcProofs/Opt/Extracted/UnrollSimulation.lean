@@ -135,6 +135,60 @@ theorem group_counter_agrees {World : Type} (runtime : Runtime World) (caller : 
       (Int64.ofBitVec c.step_amount.bv) c.group_limit.val c.descending i index
       boundary direction fast (Int64.ofBitVec payload.bv) payloadValue
 
+/-- The FullSsa primitive of a lowered raw I64 counter row with exit `fail`: wrapping without
+an exit, checked with one (`CoreToFullSsa.instr_i64_arith_op`, `loweredCounter_instr`). -/
+def loweredCounter (op : I64Op) (fail : Option ssa.BlockId) : Prim :=
+  if fail.isNone then .wrapI64 op else .checkedI64 op
+
+theorem loweredCounter_instr {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {link : CoreToFullSsa.Link}
+    {pb : PrimBlock} (i64 : f.val_types.val[dst.val]? = some .I64) :
+    (CoreToFullSsa.instr f base entry (.Add dst lhs rhs fail) link = some (.prim pb) →
+      pb.op = loweredCounter .add fail) ∧
+    (CoreToFullSsa.instr f base entry (.Sub dst lhs rhs fail) link = some (.prim pb) →
+      pb.op = loweredCounter .sub fail) :=
+  ⟨(CoreToFullSsa.instr_i64_arith_op i64).1, (CoreToFullSsa.instr_i64_arith_op i64).2.1⟩
+
+/-- Exact = wrapped at the unroll counter step: where the checked counter step succeeds,
+the lowered counter row gives the same value, whichever exit it has. -/
+theorem lowered_counter_eval {World : Type} {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {op : I64Op} {args : List FullVal} {result : FullVal}
+    (fail : Option ssa.BlockId)
+    (checked : Prim.eval runtime caller process (.checkedI64 op) args = .values [result] process) :
+    Prim.eval runtime caller process (loweredCounter op fail) args = .values [result] process := by
+  unfold loweredCounter
+  split
+  · exact Prim.eval_wrapI64_of_checked checked
+  · exact checked
+
+/-- `group_counter_agrees` for the lowered counter rows: the source counter row and its
+cumulative-offset copy step to the same value as FullSsa rows, including the exit-free rows
+that lower to `wrapI64`. -/
+theorem group_counter_agrees_lowered {World : Type} (runtime : Runtime World) (caller : Nat)
+    (source target : Process World) {before after : ssa.SsaFunction} {c : opt.spec.Counted}
+    (group : IntegerGroup before after c) (initial stop : Int64) (subtract : Bool) (i : Nat)
+    {offsetId : ssa.ValId} (offsetRead : group.stepIds[i]? = some offsetId)
+    (boundary : c.group_limit.val = stop.toInt - 4 * counterDelta subtract c.step_amount.val)
+    (direction : if c.descending then counterDelta subtract c.step_amount.val < 0
+      else 0 < counterDelta subtract c.step_amount.val)
+    (fast : if c.descending then c.group_limit.val < initial.toInt else initial.toInt < c.group_limit.val)
+    (sourceFail targetFail : Option ssa.BlockId) :
+    let op := if subtract then I64Op.sub else I64Op.add
+    let prior := initial.toInt + (i : Int) * counterDelta subtract c.step_amount.val
+    let next := initial.toInt + (i + 1 : Nat) * counterDelta subtract c.step_amount.val
+    ∃ payload : I64,
+      group.installedHeader.instrs.val[group.headerPrefix.length + i]? = some (.ConstSmall offsetId payload) ∧
+      Prim.eval runtime caller source (loweredCounter op sourceFail)
+        [.i64 (Int64.ofInt prior), .i64 (Int64.ofBitVec c.step_amount.bv)] =
+          .values [.i64 (Int64.ofInt next)] source ∧
+      Prim.eval runtime caller target (loweredCounter op targetFail)
+        [.i64 initial, .i64 (Int64.ofBitVec payload.bv)] = .values [.i64 (Int64.ofInt next)] target := by
+  obtain ⟨payload, placed, sourceEval, targetEval⟩ :=
+    group_counter_agrees runtime caller source target group initial stop subtract i offsetRead
+      boundary direction fast
+  exact ⟨payload, placed, lowered_counter_eval sourceFail sourceEval,
+    lowered_counter_eval targetFail targetEval⟩
+
 /-- FullSsa accounts for the header checks and for each backwards edge.
 Grouping four header checks does not combine the backwards edges. -/
 def sourceCosts (cost : Nat) (outwardBack : Bool) : List Nat :=

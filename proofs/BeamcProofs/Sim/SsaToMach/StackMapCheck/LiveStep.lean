@@ -65,7 +65,7 @@ local elab "machinePrivate%" helper:ident : term => do
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
 /-- `FullMachine.returnCall` (private there): the return of a builtin call to its caller. -/
-private abbrev returnCallM := machinePrivate% returnCall
+private abbrev returnCallM {World : Type} := @BeamcProofs.Spec.FullMachine.returnCall World
 
 variable {World : Type}
 

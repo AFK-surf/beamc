@@ -124,7 +124,6 @@ SCOPE_VERIFY = [
 # Spec / production mismatches found by the lines (non-mechanical): the Lean semantics disagrees
 # with what production does; each closes by changing the spec or by an invariant every pass keeps.
 SPEC_MISMATCH = [
-    "I64-UNCHECKED (Front C spec + Front K optimizer facts): I64 Add/Sub/Mul without an overflow exit (overflow: None) wrap in production Mach (mach.rs:3851) but CoreToFullSsa lowers them to checkedI64 raising badarith; only fold introduces them (facts::arith_proven_small) and nothing keeps 'no overflow' through licm (speculated) or dce/rewrite (deleted). Close by making the spec semantics agree (wrapping and pure) or by a no-overflow invariant every pass preserves",
 ]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
 # Weights (rule R8): a field that merged several earlier items carries their number,

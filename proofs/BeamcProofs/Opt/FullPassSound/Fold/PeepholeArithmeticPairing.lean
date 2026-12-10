@@ -26,7 +26,7 @@ private theorem raw_arithmetic_lowering {f : ssa.SsaFunction} {base : Nat}
     {op : I64Op} {dst lhs rhs : ssa.ValId}
     (typed : f.val_types.val[dst.val]? = some .I64) :
     CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs) link =
-      some (.prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩) := by
+      some (.prim ⟨.wrapI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩) := by
   cases op <;>
     change some (Block.prim ⟨(if (match f.val_types.val[dst.val]? with
       | some .I64 => true | _ => false) = true then _ else _), _, _, _⟩) = _
@@ -50,7 +50,7 @@ theorem LinkedPeephole.arithmetic_chunk_code
     (fixed : replacementId run.resolved raw = raw) :
     let entry := linked.original.entry.params.val
     let pc := blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset
-    (target.blocks run.updated.mod_atom.val)[pc]? = some (.prim ⟨.checkedI64 op,
+    (target.blocks run.updated.mod_atom.val)[pc]? = some (.prim ⟨.wrapI64 op,
       [operand entry (replacementId run.resolved lhs), operand entry (replacementId run.resolved rhs)],
       [slot entry raw], none⟩) ∧
     (target.blocks run.updated.mod_atom.val)[pc + 1]? =
@@ -83,7 +83,7 @@ theorem specialized_arithmetic_pairing (runtime : Runtime World)
     (sourceCode : (source.blocks s.currentModule)[s.frame.point.pc]? =
       some (.prim ⟨boxedArithmetic op, [boxedLeft, boxedRight], [dst], none⟩))
     (rawCode : (target.blocks t.currentModule)[t.frame.point.pc]? =
-      some (.prim ⟨.checkedI64 op, [rawLeft, rawRight], [fresh], none⟩))
+      some (.prim ⟨.wrapI64 op, [rawLeft, rawRight], [fresh], none⟩))
     (boxCode : (target.blocks t.currentModule)[t.frame.point.pc + 1]? =
       some (.prim ⟨.boxI64, [.param (fresh + 1)], [dst], none⟩))
     (freshSlot : slots ≤ fresh) (oldDestination : dst < slots)

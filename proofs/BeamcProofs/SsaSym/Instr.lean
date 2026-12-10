@@ -496,9 +496,19 @@ theorem sound_Add {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
     | none =>
       unfold_c2f continuation at lowered
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, if_true,
-        Option.some.injEq] at lowered
+        Option.isNone_none, Option.some.injEq] at lowered
       subst lowered
-      exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
+      unfold pureDef
+      obtain ⟨_, _, wsym⟩ := denote_opSingle (o := OP_ADD_I64_WRAP) E wf ha (Or.inr hb)
+      have nb : sb ≠ NONE := by omega
+      simp only [nb, if_false] at wsym
+      refine sound_total2 (o := OP_ADD_I64_WRAP) runtime p s da db ?_ (fun _ _ => rfl)
+        (fun _ _ => failsOp_total (by decide))
+      dsimp only
+      try simp only [↓reduceIte, show ((1 : Nat) = 0) = False by simp,
+        show ((2 : Nat) = 0) = False by simp, show ((2 : Nat) = 1) = False by simp, if_false]
+      rw [wsym]
+      cases denote ar E sa <;> cases denote ar E sb <;> rfl
     | some t =>
       unfold_c2f continuation at lowered
       cases hblk : f.blocks.val[t.val]? with
@@ -560,9 +570,19 @@ theorem sound_Sub {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
     | none =>
       unfold_c2f continuation at lowered
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, if_true,
-        Option.some.injEq] at lowered
+        Option.isNone_none, Option.some.injEq] at lowered
       subst lowered
-      exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
+      unfold pureDef
+      obtain ⟨_, _, wsym⟩ := denote_opSingle (o := OP_SUB_I64_WRAP) E wf ha (Or.inr hb)
+      have nb : sb ≠ NONE := by omega
+      simp only [nb, if_false] at wsym
+      refine sound_total2 (o := OP_SUB_I64_WRAP) runtime p s da db ?_ (fun _ _ => rfl)
+        (fun _ _ => failsOp_total (by decide))
+      dsimp only
+      try simp only [↓reduceIte, show ((1 : Nat) = 0) = False by simp,
+        show ((2 : Nat) = 0) = False by simp, show ((2 : Nat) = 1) = False by simp, if_false]
+      rw [wsym]
+      cases denote ar E sa <;> cases denote ar E sb <;> rfl
     | some t =>
       unfold_c2f continuation at lowered
       cases hblk : f.blocks.val[t.val]? with
@@ -624,9 +644,19 @@ theorem sound_Mul {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
     | none =>
       unfold_c2f continuation at lowered
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, if_true,
-        Option.some.injEq] at lowered
+        Option.isNone_none, Option.some.injEq] at lowered
       subst lowered
-      exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
+      unfold pureDef
+      obtain ⟨_, _, wsym⟩ := denote_opSingle (o := OP_MUL_I64_WRAP) E wf ha (Or.inr hb)
+      have nb : sb ≠ NONE := by omega
+      simp only [nb, if_false] at wsym
+      refine sound_total2 (o := OP_MUL_I64_WRAP) runtime p s da db ?_ (fun _ _ => rfl)
+        (fun _ _ => failsOp_total (by decide))
+      dsimp only
+      try simp only [↓reduceIte, show ((1 : Nat) = 0) = False by simp,
+        show ((2 : Nat) = 0) = False by simp, show ((2 : Nat) = 1) = False by simp, if_false]
+      rw [wsym]
+      cases denote ar E sa <;> cases denote ar E sb <;> rfl
     | some t =>
       unfold_c2f continuation at lowered
       cases hblk : f.blocks.val[t.val]? with

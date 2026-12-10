@@ -331,6 +331,26 @@ private theorem eval_pure_consTail (runtime : Runtime World) (caller : Nat)
        | (split_ifs <;> rfl)
        | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
 
+private theorem eval_pure_wrapI64 (op : I64Op) (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (args : List FullVal) :
+    Prim.eval runtime caller process (.wrapI64 op) args = (pureEval (.wrapI64 op) args).at process := by
+  simp only [Prim.eval]
+  unfold_full_prim evalIndependent
+  (try unfold_full_prim arithmetic)
+  (try unfold_full_prim divRem)
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  all_goals (try rfl)
+  all_goals (cases a <;> (try rfl))
+  all_goals (try (cases b <;> (try rfl)))
+  all_goals
+    first
+    | rfl
+    | (dsimp only [pureEval, pureArith, pureDivRem, PureOutcome.at, badarithExc]
+       first
+       | rfl
+       | (split_ifs <;> rfl)
+       | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
+
 /-- A value-numberable primitive's outcome is a function of its arguments alone; it emits
 no event and leaves the process unchanged. -/
 theorem eval_pure (op : Prim) (pure : op.valueNumberable = true) (runtime : Runtime World)
@@ -345,6 +365,7 @@ theorem eval_pure (op : Prim) (pure : op.valueNumberable = true) (runtime : Runt
   case intRem => exact eval_pure_intRem _ runtime caller process args
   case unboxI64 => exact eval_pure_unboxI64 runtime caller process args
   case checkedI64 => exact eval_pure_checkedI64 _ runtime caller process args
+  case wrapI64 => exact eval_pure_wrapI64 _ runtime caller process args
   case cmpI64Lt => exact eval_pure_cmpI64Lt runtime caller process args
   case cmpI64Eq => exact eval_pure_cmpI64Eq runtime caller process args
   case cmpI64LtTerm => exact eval_pure_cmpI64LtTerm runtime caller process args

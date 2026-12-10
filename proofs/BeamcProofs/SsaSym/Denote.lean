@@ -76,6 +76,7 @@ def pureEval : Prim → List FullVal → PureOutcome
     if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then
       .values [.i64 (Int64.ofInt result)]
     else .failed badarithExc
+  | .wrapI64 op, [.i64 a, .i64 b] => .values [.i64 (Int64.ofInt (op.eval a.toInt b.toInt))]
   | .cmpI64Lt, [.i64 a, .i64 b] => .values [.bool (decide (a < b))]
   | .cmpI64Eq, [.i64 a, .i64 b] => .values [.bool (a == b)]
   | .cmpI64LtTerm, [.i64 a, .i64 b] => .values [.atom (if a < b then atomTrue else atomFalse)]
@@ -103,6 +104,9 @@ def opRow (o : Nat) (a : FullVal) (b : Option FullVal) : Option (Prim × List Fu
   | 9, none => some (.consTail, [a])
   | 12, some b => some (.checkedI64 .mul, [a, b])
   | 13, some b => some (.mul, [a, b])
+  | 19, some b => some (.wrapI64 .add, [a, b])
+  | 20, some b => some (.wrapI64 .sub, [a, b])
+  | 21, some b => some (.wrapI64 .mul, [a, b])
   | _, _ => none
 
 /-! The literal codes in `opRow` are the `OP_*` constants of `Mirror.lean`. -/

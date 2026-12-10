@@ -11,7 +11,7 @@ private theorem arith_pair
     {fS fT : ssa.SsaFunction} {base : Nat} {entryS entryT : List ssa.ValId}
     {op : I64Op} {dst lhs rhs : ssa.ValId} {fail fail' : Option ssa.BlockId}
     {blkS blkT : Block}
-    (sameType : isI64 fT dst = isI64 fS dst)
+    (sameType : isI64 fT dst = isI64 fS dst) (sameExit : fail'.isNone = fail.isNone)
     (haS : arith fS base entryS op dst lhs rhs fail = some blkS)
     (haT : arith fT base entryT op dst lhs rhs fail' = some blkT) :
   ∃ (pbS pbT : PrimBlock) (exS exT : Option Nat),
@@ -22,7 +22,7 @@ private theorem arith_pair
     continuation fS base fail = some exS ∧ continuation fT base fail' = some exT ∧
     pbS.failBlock = exS ∧ pbT.failBlock = exT := by
   unfold arith at haS haT
-  simp only [sameType, Bind.bind, Option.bind] at haS haT
+  simp only [sameType, sameExit, Bind.bind, Option.bind] at haS haT
   cases hcS : continuation fS base fail <;> simp only [hcS] at haS
   · cases haS
   · cases hcT : continuation fT base fail' <;> simp only [hcT] at haT
@@ -201,7 +201,7 @@ protected theorem instr_remap_body_info
     | none =>
       have hri := hrmNone (by rfl); subst ri
       obtain ⟨pbS, pbT, exS, exT, h1, h2, h3, h4, h5, h6, h7, hcS, hcT, hfbS, hfbT⟩ :=
-        arith_pair (hisI64Eq _ hd) hS hT
+        arith_pair (hisI64Eq _ hd) (by rfl) hS hT
       obtain ⟨rfl, rfl⟩ := hcontNone exS exT hcS hcT
       exact Or.inl ⟨pbS, pbT, h1, h2, h3, h4, h5,
         Or.inr ⟨[lhs, rhs], fun u hu => by simpa [instrOperands] using hu, h6, h7⟩, by rw [hfbS, hfbT]; trivial⟩
@@ -211,7 +211,7 @@ protected theorem instr_remap_body_info
         Result.ok.injEq] at hset
       have hri : ri = _ := hset.symm; rw [hri] at hT
       obtain ⟨pbS, pbT, exS, exT, h1, h2, h3, h4, h5, h6, h7, hcS, hcT, hfbS, hfbT⟩ :=
-        arith_pair (hisI64Eq _ hd) hS hT
+        arith_pair (hisI64Eq _ hd) (by rfl) hS hT
       obtain ⟨his, rfl, rfl⟩ := hcontSome fb fb' exS exT hcS hcT
       exact Or.inl ⟨pbS, pbT, h1, h2, h3, h4, h5,
         Or.inr ⟨[lhs, rhs], fun u hu => by simpa [instrOperands] using hu, h6, h7⟩,

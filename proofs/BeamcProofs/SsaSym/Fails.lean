@@ -143,6 +143,16 @@ private theorem failed_checked (op : I64Op) {args : List FullVal} {exc : Excepti
   all_goals (try split at h)
   all_goals (cases h <;> rfl)
 
+private theorem failed_wrap {op : I64Op} {args : List FullVal} {exc : Exception}
+    (h : pureEval (.wrapI64 op) args = .failed exc) : False := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, r⟩⟩⟩
+  all_goals (try (cases h; done))
+  all_goals (try (cases a <;> (try (cases h; done))))
+  all_goals (try (cases b <;> (try (cases h; done))))
+  all_goals (simp only [pureEval] at h)
+  all_goals (try split at h)
+  all_goals (cases h)
+
 private theorem failed_cmpEq {args : List FullVal} {exc : Exception}
     (h : pureEval .cmpI64Eq args = .failed exc) : False := by
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, r⟩⟩⟩
@@ -218,6 +228,7 @@ theorem failsOp_exception {o : Nat} {a : FullVal} {b : Option FullVal} {p : Prim
     | exact ⟨failed_mul failed, by decide⟩
     | exact ⟨failed_checked _ failed, by decide⟩
     | exact (failed_cmpEq failed).elim
+    | exact (failed_wrap failed).elim
     | exact (failed_cmpLt failed).elim
     | exact (failed_tupleGet _ failed).elim
     | exact (failed_consHead failed).elim

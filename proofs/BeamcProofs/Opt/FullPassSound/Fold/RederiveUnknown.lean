@@ -132,10 +132,8 @@ theorem rederived_raw_arithmetic_evaluates {p : ssa.SsaProgram} {f : ssa.SsaFunc
   cases Block.prim.inj (reference_unchecked_raw_body typed compiled)
   by_cases fitsRaw : Int64.minValue.toInt ≤ op.eval a.toInt b.toInt ∧
       op.eval a.toInt b.toInt ≤ Int64.maxValue.toInt
-  · refine ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)), ?_, ?_, typed⟩
-    · simp [leftRead, rightRead]
-    change (if _ then _ else _) = _
-    rw [ite_eq_left fitsRaw]
+  · refine ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)), ?_, rfl, typed⟩
+    simp [leftRead, rightRead]
   have failed : Prim.eval runtime state.currentModule state.process (.checkedI64 op) [.i64 a, .i64 b] =
       .failed ⟨.error, .atom atomBadarith, .nil⟩ state.process [] := by
     change (if _ then _ else _) = _
