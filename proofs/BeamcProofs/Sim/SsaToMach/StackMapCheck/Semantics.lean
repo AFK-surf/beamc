@@ -31,6 +31,10 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt BeamcCore.LowerRt
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
 open BeamcProofs.Sim.SsaToMach.StackMapCheck (LiveAt newVals newBlocks)
 
+/- The projections below describe the blocks `CoreToFullSsa` emits. They are not total over
+`FullSsa.Block`: they ignore the jump targets of `.branch`, `.installHandler`, `.recvWait` and
+`.landingPad`, which `CoreToFullSsa` never emits. Extending the translation (C1a `ext` rows)
+must extend them so that they stay exact on everything translated (handler targets included). -/
 namespace FullSsaShape
 
 /-- Operands a control block reads (edge arguments included). -/
@@ -128,7 +132,8 @@ def TermUsesFaithful : Prop :=
     ∀ o ∈ termReads tt, ReadOf entry uses.val o
 
 /-- (5) A translated terminator's in-function edges go to `term_succs` and write exactly the
-target's parameters; every other terminator leaves the function. -/
+target's parameters; it writes no return slot (call-like terminators are tail calls); every
+other terminator leaves the function. -/
 def TermSuccsFaithful : Prop :=
   ∀ (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (localEntry : ssa.FuncId → Option Nat) (link : Link)
@@ -137,7 +142,7 @@ def TermSuccsFaithful : Prop :=
     lower_rt.term_succs t newBlocks = ok succs →
     (∀ e ∈ termEdges tt, ∃ s ∈ succs.val, ∃ sblk, f.blocks.val[s.val]? = some sblk ∧
       e.target = blockPc f base s.val ∧ e.arguments.map (·.1) = sblk.params.val.map (slot entry)) ∧
-    (∀ target, tt ≠ .branch target) ∧ (termEdges tt = [] → succs.val = [])
+    (∀ target, tt ≠ .branch target) ∧ termWrites tt = [] ∧ (termEdges tt = [] → succs.val = [])
 
 /-! ### Live registers of the translated program -/
 
@@ -881,7 +886,7 @@ theorem term_succs_faithful : TermSuccsFaithful := by
       simp only [Option.pure_def, Option.some.injEq] at htr
       subst htr
       obtain ⟨tgt, ⟨blk, hb, prm⟩, _⟩ := edge_spec he
-      refine ⟨fun e' he' => ?_, fun _ h => Term.noConfusion h, fun h => (by simp [termEdges] at h)⟩
+      refine ⟨fun e' he' => ?_, fun _ h => Term.noConfusion h, rfl, fun h => (by simp [termEdges] at h)⟩
       simp only [termEdges, List.mem_cons, List.not_mem_nil, or_false, or_self] at he'
       subst he'
       exact ⟨dst, by rw [hsv]; simp, blk, hb, tgt, prm⟩
@@ -903,7 +908,7 @@ theorem term_succs_faithful : TermSuccsFaithful := by
         subst htr
         obtain ⟨ty, ⟨by', hby, py⟩, _⟩ := edge_spec hy
         obtain ⟨tn, ⟨bn, hbn, pn⟩, _⟩ := edge_spec hn
-        refine ⟨fun e' he' => ?_, fun _ h => Term.noConfusion h, fun h => (by simp [termEdges] at h)⟩
+        refine ⟨fun e' he' => ?_, fun _ h => Term.noConfusion h, rfl, fun h => (by simp [termEdges] at h)⟩
         simp only [termEdges, List.mem_cons, List.not_mem_nil, or_false] at he'
         rcases he' with rfl | rfl
         · exact ⟨yes, by rw [hsv]; simp, by', hby, ty, py⟩
@@ -913,18 +918,18 @@ theorem term_succs_faithful : TermSuccsFaithful := by
     subst hs
     simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.some.injEq] at htr
     subst htr
-    exact ⟨fun _ h => (by simp [termEdges] at h), fun _ h => Term.noConfusion h, fun _ => rfl⟩
+    exact ⟨fun _ h => (by simp [termEdges] at h), fun _ h => Term.noConfusion h, rfl, fun _ => rfl⟩
   | TailCallDirect callee args =>
     simp only [lower_rt.term_succs, ok.injEq] at hs
     subst hs
     rcases tail_call_shape htr with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;>
-      exact ⟨fun _ h => (by simp [termEdges] at h), fun _ h => Term.noConfusion h, fun _ => rfl⟩
+      exact ⟨fun _ h => (by simp [termEdges] at h), fun _ h => Term.noConfusion h, rfl, fun _ => rfl⟩
   | TailCallBif _ _ _ | TailCallFun _ _ | TailCallApply _ _ _ | Unreachable =>
     simp only [lower_rt.term_succs, ok.injEq] at hs
     subst hs
     simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.some.injEq] at htr
     subst htr
-    exact ⟨fun _ h => (by simp [termEdges] at h), fun _ h => Term.noConfusion h, fun _ => rfl⟩
+    exact ⟨fun _ h => (by simp [termEdges] at h), fun _ h => Term.noConfusion h, rfl, fun _ => rfl⟩
   | Raise _ _ | Switch _ _ _ _ _ => simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.term] at htr
 
 end BeamcProofs.Sim.SsaToMach.StackMapCheck.Semantics

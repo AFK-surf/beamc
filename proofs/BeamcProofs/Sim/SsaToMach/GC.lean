@@ -1,108 +1,61 @@
 /-
-  A physical root view of the allocated machine. Its value-level execution bank
-  abstracts tagged Eterm encodings. Heap relocation changes the root view while
-  preserving these abstract values and the control state.
+GC roots of the production pipeline, stated over the `FullSsa` step semantics (the image of
+`CoreToFullSsa`), and copying-GC preservation.
+
+A frame stopped at a safepoint is inside instruction `k` of block `b` of a placed function `f`:
+the active frame at that instruction's code point, a suspended caller one past its call. Its
+live roots are the registers of the SSA values that must survive the instruction
+(`LiveAcross`, the liveness the `lower_rt` checker is proved sound for) and are tagged terms.
+`RawHeapPtr` roots are not covered here: the wire decoding below only knows `TaggedTerm` roots
+(known model gap `G-GC-ROOTKIND`, `proofs/README.md`).
+
+`gc_preserves_full`: if the stack map rows looked up for every frame cover these roots, a copying
+collection allowed by `CopyingGC` preserves the representation of every live root.
 -/
-import BeamcProofs.Sim.SsaToMach.Layout
-import BeamcProofs.Sim.SsaToMach.Reductions
+import BeamcProofs.Sim.SsaToMach.StackMapCheck.Semantics
+import BeamcProofs.Spec.MachSpec
 import BeamcCore.Abi.Types
 
 namespace BeamcProofs.Sim.SsaToMach
 
+open BeamcCore.Opt
 open BeamcProofs.Spec
-open BeamcProofs.Spec.Mach (Loc PhysMach LiveTerms StackMap SafepointInv CopyingGC)
-
-structure GCLayout where
-  stackMap : StackMap
-  /-- The SSA ids with tagged term representation. The reference SSA syntax leaves
-  storage types to the allocation and runtime interface. -/
-  tagged : Ssa.FuncId → Ssa.ValId → Prop
-  /-- Turn a frame-relative location into a whole-stack address. Depth zero is the
-  active register/slot bank. Greater depths are suspended caller banks. -/
-  address : Nat → Loc → Loc
-
-/-- The live tagged values from the active frame and all suspended continuations. -/
-inductive LiveRoot (p : Ssa.Program) (a : Layout) (g : GCLayout) (s : Ssa.State) :
-    Nat → Loc → Val → Prop where
-  | active {x : Ssa.ValId} {v : Val} :
-      a.live (SsaPoint s) x → g.tagged s.func x → s.env x = some v →
-      LiveRoot p a g s 0 (a.place s.func x) v
-  | saved {depth : Nat} {f : Ssa.Frame} {x : Ssa.ValId} {v : Val} :
-      s.stack[depth]? = some f →
-      Saved p a (FramePoint f) f.dsts f.exc x → g.tagged f.func x → f.env x = some v →
-      LiveRoot p a g s (depth + 1) (a.place f.func x) v
-
-def State.bankAt (m : State) : Nat → Option (Bank Loc)
-  | 0 => some m.bank
-  | n + 1 => (m.stack[n]?).map Frame.bank
-
-private theorem StackRel.lookup {p : Ssa.Program} {a : Layout} {fs : List Ssa.Frame}
-    {ms : List Frame} (hs : StackRel p a fs ms) {n : Nat} {f : Ssa.Frame}
-    (hf : fs[n]? = some f) : ∃ m, ms[n]? = some m ∧ FrameRel p a f m := by
-  induction hs generalizing n f with
-  | nil => simp at hf
-  | @cons fr m fs ms hfr hrest ih =>
-    cases n with
-    | zero =>
-      simp at hf
-      subst f
-      exact ⟨m, rfl, hfr⟩
-    | succ n =>
-      obtain ⟨m', hm', hr'⟩ := ih (n := n) (by simpa using hf)
-      exact ⟨m', by simpa using hm', hr'⟩
-
-theorem liveRoot_reads {p : Ssa.Program} {a : Layout} {g : GCLayout} {s : Ssa.State} {m : State}
-    (h : Rel p a s m) {d : Nat} {l : Loc} {v : Val} (hl : LiveRoot p a g s d l v) :
-    ∃ b, m.bankAt d = some b ∧ b l = some v := by
-  cases hl with
-  | active hl _ hv => exact ⟨m.bank, rfl, (h.live _ hl).trans hv⟩
-  | saved hf hs _ hv =>
-    obtain ⟨f, hget, hfr⟩ := h.stack.lookup hf
-    exact ⟨f.bank, by simp [State.bankAt, hget], (hfr.saved _ hs).trans hv⟩
-
-/-- The projected stack map lists every tagged root that is live by the allocation certificate. -/
-def StackMapCovers (p : Ssa.Program) (a : Layout) (g : GCLayout) (s : Ssa.State) (pt : Point) : Prop :=
-  ∃ roots, g.stackMap pt.encode = some roots ∧
-    ∀ d l v, LiveRoot p a g s d l v → g.address d l ∈ roots
-
-/-- The safety condition supplied for each GC-capable lowered code group. -/
-def CheckedStackMaps (p : Ssa.Program) (a : Layout) (g : GCLayout) : Prop :=
-  ∀ s m, Rel p a s m → (lower p a.place).safepoint m.point = true → StackMapCovers p a g s m.point
-
-/-- Logical simulation plus a heap/word realization of all live tagged roots.
-The scheduling budget is in `machine.redsLeft`. This view uses the physical word and heap
-fields of `PhysMach`; collection installs a new word/heap view at the same code point. -/
-structure SafepointRel (p : Ssa.Program) (a : Layout) (g : GCLayout)
-    (s : Ssa.State) (machine : State) (phys : PhysMach) : Prop where
-  sim : Rel p a s machine
-  pc : phys.pc = machine.point.encode
-  repr : ∀ d l v, LiveRoot p a g s d l v → RefinesVal phys.heap (phys.read (g.address d l)) v
-
-theorem safepoint_inv {p : Ssa.Program} {a : Layout} {g : GCLayout} {s : Ssa.State}
-    {m : State} {phys : PhysMach} (h : SafepointRel p a g s m phys)
-    (hc : CheckedStackMaps p a g) (hs : (lower p a.place).safepoint m.point = true)
-    (live : LiveTerms)
-    (hl : ∀ (lv : Loc × Val), lv ∈ live → ∃ d l, lv.1 = g.address d l ∧ LiveRoot p a g s d l lv.2) :
-    SafepointInv g.stackMap phys live := by
-  obtain ⟨roots, hsm, hcover⟩ := hc s m h.sim hs
-  refine ⟨roots, by simpa only [h.pc] using hsm, ?_⟩
-  intro lv hm
-  obtain ⟨d, l, he, hr⟩ := hl lv hm
-  rw [he]
-  exact ⟨hcover d l lv.2 hr, h.repr d l lv.2 hr⟩
-
-/-- Every copying collection allowed by the physical GC specification preserves the
-simulation strengthened with a representation of all active and suspended tagged roots. -/
-theorem gc_preserves_sim {p : Ssa.Program} {a : Layout} {g : GCLayout} {s : Ssa.State}
-    {m : State} {phys phys' : PhysMach} (h : SafepointRel p a g s m phys)
-    (hc : CheckedStackMaps p a g) (hs : (lower p a.place).safepoint m.point = true)
-    (hg : CopyingGC g.stackMap phys phys') : SafepointRel p a g s m phys' := by
-  obtain ⟨roots, hsm, hcover⟩ := hc s m h.sim hs
-  refine ⟨h.sim, hg.samePc.trans h.pc, fun d l v hr => ?_⟩
-  exact hg.roots roots (by simpa only [h.pc] using hsm) (g.address d l) (hcover d l v hr) v (h.repr d l v hr)
-
-
+open BeamcProofs.Spec.Mach (Loc PhysMach CopyingGC)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (ModuleFunctionAt blockPc slot)
+open StackMapCheck (LiveAcross)
 open beamc_core.abi (GcRootKind GcLocKind StackMapEntry StackMapRoot)
+
+/-- `pt` is the code point of instruction `k` of block `b` of function `f`, placed at `base`. -/
+def InstrPoint (p : ssa.SsaProgram) (pt : FullMachine.Point) (f : ssa.SsaFunction) (base b k : Nat) :
+    Prop :=
+  ModuleFunctionAt p f base ∧ pt.modAtom = f.mod_atom.val ∧
+    ∃ blk, f.blocks.val[b]? = some blk ∧ k < blk.instrs.val.length ∧ pt.pc = blockPc f base b + k
+
+/-- The entry block's parameters, which fix the register slots of `f` (`CoreToFullSsa.slot`). -/
+def entryOf (f : ssa.SsaFunction) : List ssa.ValId :=
+  (f.blocks.val.head?.map (·.params.val)).getD []
+
+/-- A tagged-term SSA value that must survive instruction `k` of block `b`. -/
+def TaggedAcross (f : ssa.SsaFunction) (b k : Nat) (x : ssa.ValId) : Prop :=
+  LiveAcross f b k x.val ∧ f.val_types.val[x.val]? = some .Term
+
+/-- The instruction a frame is stopped in: the active frame's own point, a suspended caller's
+call one before its return point. -/
+def callPoint {W : Type} (s : FullMachine.State W) : Nat → Option FullMachine.Point
+  | 0 => some s.frame.point
+  | d + 1 => s.stack[d]?.map fun c => { c.frame.point with pc := c.frame.point.pc - 1 }
+
+def frameRegs {W : Type} (s : FullMachine.State W) : Nat → Option FullMachine.RegFile
+  | 0 => some s.frame.regs
+  | d + 1 => s.stack[d]?.map (·.frame.regs)
+
+/-- Register `r` of the frame at depth `d` holds `v`, a live tagged root of that frame. -/
+def LiveRootFull {W : Type} (p : ssa.SsaProgram) (s : FullMachine.State W) (d r : Nat)
+    (v : FullVal) : Prop :=
+  ∃ pt regs f base b k x, callPoint s d = some pt ∧ frameRegs s d = some regs ∧
+    InstrPoint p pt f base b k ∧ TaggedAcross f b k x ∧ r = slot (entryOf f) x ∧ regs r = some v
+
+/-! ### Wire decoding of a frame's stack map row -/
 
 /-- Project a tagged root's wire location to the logical frame bank. Raw
 heap pointers and interior binary-match pointers have different GC rules. -/
@@ -140,20 +93,36 @@ theorem frame_root_mem {address : Nat → Loc → Loc} {frames : List StackMapEn
   refine ⟨(entry, depth), ?_, List.mem_map.mpr ⟨l, hr, rfl⟩⟩
   exact List.mem_zipIdx_iff_getElem?.mpr hf
 
-/-- Connect the decoded wire roots to the copying-GC preservation theorem.
-The checked coverage is frame-local, so suspended callers use their own
-entry rather than relying on the active frame's map. -/
-theorem gc_preserves_sim_wire {p : Ssa.Program} {a : Layout} {g : GCLayout} {s : Ssa.State}
-    {m : State} {phys phys' : PhysMach} {frames : List StackMapEntry}
-    (h : SafepointRel p a g s m phys)
-    (hmap : g.stackMap m.point.encode = some (frameRoots g.address frames))
-    (hwire : ∀ d l v, LiveRoot p a g s d l v →
-      ∃ entry, frames[d]? = some entry ∧
-        l ∈ entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val))
-    (hg : CopyingGC g.stackMap phys phys') : SafepointRel p a g s m phys' := by
-  refine ⟨h.sim, hg.samePc.trans h.pc, ?_⟩
-  intro d l v hl
-  obtain ⟨entry, hf, hr⟩ := hwire d l v hl
-  exact hg.roots _ (by simpa only [h.pc] using hmap) _ (frame_root_mem hf hr) _ (h.repr d l v hl)
+/-! ### Coverage and copying-GC preservation -/
+
+/-- Each frame's row lists the frame-local location `place d r` of every live tagged root. -/
+def CoversFull {W : Type} (p : ssa.SsaProgram) (s : FullMachine.State W)
+    (place : Nat → Nat → Option Loc) (frames : List StackMapEntry) : Prop :=
+  ∀ d r v, LiveRootFull p s d r v →
+    ∃ entry l, frames[d]? = some entry ∧ place d r = some l ∧
+      l ∈ entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val)
+
+/-- The physical words at the roots' locations represent the SSA values (`rep`: the value
+representation shared by the machine and the runtime, premise `P-REPR`). -/
+structure SafepointRelFull {W : Type} (p : ssa.SsaProgram) (rep : FullVal → Val)
+    (place : Nat → Nat → Option Loc) (address : Nat → Loc → Loc)
+    (s : FullMachine.State W) (phys : PhysMach) : Prop where
+  repr : ∀ d r v l, LiveRootFull p s d r v → place d r = some l →
+    RefinesVal phys.heap (phys.read (address d l)) (rep v)
+
+/-- Every copying collection over the rows looked up for the stopped frames preserves the
+representation of every live tagged root of every frame. -/
+theorem gc_preserves_full {W : Type} {p : ssa.SsaProgram} {rep : FullVal → Val}
+    {place : Nat → Nat → Option Loc} {address : Nat → Loc → Loc} {sm : Spec.Mach.StackMap}
+    {s : FullMachine.State W} {phys phys' : PhysMach} {frames : List StackMapEntry}
+    (h : SafepointRelFull p rep place address s phys)
+    (hmap : sm phys.pc = some (frameRoots address frames))
+    (covers : CoversFull p s place frames)
+    (hg : CopyingGC sm phys phys') : SafepointRelFull p rep place address s phys' := by
+  refine ⟨fun d r v l live pl => ?_⟩
+  obtain ⟨entry, l', hf, pl', hr⟩ := covers d r v live
+  rw [pl] at pl'
+  cases Option.some.inj pl'
+  exact hg.roots _ hmap _ (frame_root_mem hf hr) _ (h.repr d r v l live pl)
 
 end BeamcProofs.Sim.SsaToMach

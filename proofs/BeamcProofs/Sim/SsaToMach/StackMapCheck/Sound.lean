@@ -24,6 +24,7 @@ open BeamcProofs.Opt.Escape (loop_success)
 
 /-- The conclusion of the checker's soundness theorem. -/
 def StackMapSound (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (sps : Slice lower_rt.Safepoint) : Prop :=
+  f.blocks.val.length < 2 ^ 32 - 1 ∧
   ∃ consts : alloc.vec.Vec (Option U64), lower_rt.const_table f = ok consts ∧
   ∃ pos : Nat → Nat, pos 0 = 0 ∧ pos f.blocks.val.length = sps.val.length ∧
   ∀ b (hb : b < f.blocks.val.length), ∃ first : Slice Usize,
@@ -156,7 +157,7 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     have cursorLen : cursor.val = sps.val.length := by simpa using sameLen
     have nbEq : (alloc.vec.Vec.len f.blocks).val = f.blocks.val.length := by simp
     obtain ⟨pos, tiled, posN⟩ := blocks_loop_spec nbEq (by omega) (fresh_zero markRun) loopRun
-    refine ⟨consts, constsRun, pos, tiled.1, by rw [← nbEq, posN, cursorLen], ?_⟩
+    refine ⟨small, consts, constsRun, pos, tiled.1, by rw [← nbEq, posN, cursorLen], ?_⟩
     exact sound_of_tiled nbEq shape tiled entry0
   · -- No blocks: the table must be empty.
     rename_i noBlocks
@@ -190,7 +191,7 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
       cases Result.ok_injective run
     rename_i sameLen
     have cursorLen : cursor.val = sps.val.length := by simpa using sameLen
-    refine ⟨consts, constsRun, fun _ => 0, rfl, by rw [← cursorLen, cursor0], fun b hb => ?_⟩
+    refine ⟨by omega, consts, constsRun, fun _ => 0, rfl, by rw [← cursorLen, cursor0], fun b hb => ?_⟩
     omega
 
 end BeamcProofs.Sim.SsaToMach.StackMapCheck
