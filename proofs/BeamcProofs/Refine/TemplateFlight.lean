@@ -1,39 +1,39 @@
 /-
-# F0 templates: instances that finish
+# Template simulations from instances that finish
 
-The second backend hop matches each lowered `FullSsa` row by a template instance: middle (`MachEv`)
-steps during which the source does not move, the last of which completes the instance together
-with one or more source steps. This file builds the hop's `RankedSimulationRel` from one inductive
-fact per in-flight state, independently of `MachEv`:
+`TemplateSim` (`Refine/TemplateSim.lean`) asks of the in-flight relation that **every** middle
+step stays in flight with a smaller rank or completes the instance. This file builds such an
+in-flight relation from one inductive fact per in-flight state, independently of any particular
+middle semantics:
 
-`Flight R stop r m s owed` — from `m`, over the source state `s`, owing `owed`, every middle step
-either completes the instance (a source segment of at least one step emitting what is owed and the
-step's events, to a boundary `R`) or stays in flight at a smaller rank; every middle end is matched
-by the source; what is owed the source emits; and `m` steps, ends or is at a stop (`stop`: the
-fail-stops and the stack exit, for progress).
+`Flight R stop inv r m s owed` — from `m`, over the source state `s`, owing `owed`, every middle
+step either completes the instance (a source segment of at least one step emitting what is owed
+and the step's events, to a boundary `R`) or stays in flight at a smaller rank; every middle end
+is matched by the source; what is owed the source emits; `m` steps, ends or is at a stop (`stop`:
+the permitted middle terminals, for progress); and `m` satisfies `inv` (e.g. the call-site guard
+the next hop's composition needs).
 
-**Ranks.** A runtime call or `FrameEnter` has a post-state for every behaviour the ABI row allows,
-and the run after each of them has its own length, so no number bounds the steps left over all
-post-states. The rank is a pair ordered lexicographically (`RLt`): the first component counts the
-nondeterministic steps left in the instance, the second the determined steps before the next one.
-This is the rank shape `RankedSimulationRel` allows (a strict, transitive, total, well-founded
-order); `TemplateSim`'s `Nat` rank is the special case without nondeterministic steps.
+**Ranks.** A relational middle step (a runtime call, a frame entry with an unconstrained spill
+area) may have infinitely many post-states, each followed by a run of its own length, so no
+number bounds the steps left over all post-states. The rank is a pair ordered lexicographically
+(`RLt`, `Prod.Lex`): the first component counts the relational steps left, the second the
+determined steps before the next one.
 
 * `templateSim_of_flight`: if every boundary finishes, `Rin m s owed := ∃ r, Flight … r m s owed`,
-  ranked by the least such `r`, is a `TemplateSim` (`Refine/TemplateSim.lean`), whose `sim` is
-  the hop's `RankedSimulationRel`;
-* `flight_stuckLocal`: a state in flight steps, ends or is at a stop (`TemplateSim.deadEnd`'s
-  local fact, with `midStop := stop`);
-* `Flight.prepend`: a source step without language-level events before an in-flight state (silent
-  rows, a jump whose instance is empty).
+  ranked by the least such `r` (`finRank`), is a `TemplateSim` (whose `sim` is the hop's
+  `RankedSimulationRel`, and whose `deadEnd` gives progress);
+* `flight_inv`: every state in flight satisfies `inv`;
+* `flight_stuckLocal`: a state in flight steps, ends or is at a stop (`TemplateSim.deadEnd`'s local
+  fact, with `midStop := stop`);
+* `Flight.prepend`: a source step without language-level events before an in-flight state.
 
-F0 ledger rows 21 and 22 (`proofs/F0.md`).
+Used by the F0 hop (`Sim/F0/FinishMach.lean`, `Sim/F0/Hop.lean`; F0 ledger rows 21 and 22).
 -/
 import BeamcProofs.Refine.TemplateSim
 
-namespace BeamcProofs.Sim.F0
+namespace BeamcProofs.Top
 
-open BeamcProofs.Spec FullMachine BeamcProofs.Top
+open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
 
 /-! ## Ranks -/
@@ -344,4 +344,4 @@ theorem flight_stuckLocal {m : M} {s : S} {owed : Trace}
 
 end
 
-end BeamcProofs.Sim.F0
+end BeamcProofs.Top

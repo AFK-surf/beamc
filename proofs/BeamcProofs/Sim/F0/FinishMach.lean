@@ -1,7 +1,7 @@
 /-
 # F0 templates: `MachEv` instances that finish
 
-The `MachEv` side of `Flight` (`Sim/F0/Finish.lean`), from what the template lemmas give:
+The `MachEv` side of `Flight` (`Refine/TemplateFlight.lean`), from what the template lemmas give:
 
 * `MFlight.ofRun`: a determined run (`Run`, every step the only one, `Sim/F0/Det.lean`) without
   events before an in-flight state;
@@ -13,7 +13,7 @@ The `MachEv` side of `Flight` (`Sim/F0/Finish.lean`), from what the template lem
 * `pendingExit` is kept by every step of the concrete table (`step_pendingExit`): the table admits
   no exit signal, so no runtime call ends in `Ends.exited` from a boundary.
 -/
-import BeamcProofs.Sim.F0.Finish
+import BeamcProofs.Refine.TemplateFlight
 import BeamcProofs.Sim.F0.Moves
 
 open Aeneas Aeneas.Std
