@@ -178,65 +178,117 @@ theorem RelSeg.append {M : Type} {edge : M → Trace → M → Prop} {a b c : M}
     rw [List.append_assoc, show n' + 1 + k = (n' + k) + 1 by omega]
     exact .cons step (ih q)
 
-/-! ## Ranked simulations into a relation -/
+/-- A run of a step function is a counted path of its edges. -/
+theorem _root_.BeamcProofs.Opt.FullPassSound.Segment.toRelSeg {M : Type} {step : StepFn M}
+    {a b : M} {n : Nat} {trace : Trace} (segment : Segment step a n trace b) :
+    RelSeg (stepEdge step) a n trace b := by
+  induction segment with
+  | nil => exact .nil _
+  | cons first _ ih => exact .cons first ih
+
+/-- A counted path of a step function's edges is a run of it. -/
+theorem RelSeg.toSegment {M : Type} {step : StepFn M} {a b : M} {n : Nat} {trace : Trace}
+    (path : RelSeg (stepEdge step) a n trace b) : Segment step a n trace b := by
+  induction path with
+  | nil => exact .nil _
+  | cons first _ ih => exact .cons first ih
+
+/-! ## Ranked simulations into a relation, possibly lagging -/
+
+/-- `owed` is emitted from `m`: some counted path of `edge` emits it (up to runtime events) as a
+prefix of its events, or ends with it emitted. -/
+def Realized {M : Type} (edge : M → Trace → M → Prop) (ends : M → Trace → Final → Prop) (m : M)
+    (owed : Trace) : Prop :=
+  ∃ k trace m', RelSeg edge m k trace m' ∧
+    (eraseRuntimeEvents owed <+: eraseRuntimeEvents trace ∨
+      ∃ last final, ends m' last final ∧ eraseRuntimeEvents owed <+: eraseRuntimeEvents (trace ++ last))
 
 /-- **A ranked simulation whose source is a relation.** Every target step from a related state is
-matched by a counted path of middle steps with the same language-level events, the rank dropping
-when the middle does not move; every target end by a middle path ending in the same result.
+matched by a counted path of middle steps, the rank dropping when the middle does not move; every
+target end by a middle path ending in the same result.
+
+**Lag.** The relation carries `owed`: events the target has emitted and the middle has not yet
+(a single source step emitting several events that the target emits over several steps, e.g. a
+tail BIF call: the native code emits the BIF event at the call and the return later, the lowered
+program both in its final step). A matched step relates the events up to the new lag
+(`owed ++ output` against `trace ++ owed'`); an end settles the lag; and what is owed is
+`Realized` from the middle state, so the lag is always made good. With `owed = []` throughout
+(`RankedSimulation.toRel`) this is the per-step event match.
 
 `guard` is a fact about the middle state the hop may assume at the start of each matched step
 without maintaining it itself (default: none). `compose` discharges it from the next hop's
-relation (`hop.related m s → guard m`): a precondition of a middle edge (a runtime call site's
-well-formedness) that only the next hop's relation knows. It holds at the start `m` of a matched
-segment only, not at the middle states inside it. -/
+relation (`hop.related m s owed → guard m`): a precondition of a middle edge (a runtime call
+site's well-formedness) that only the next hop's relation knows. It holds at the start `m` of a
+matched segment only, not at the middle states inside it. -/
 structure RankedSimulationRel {T M : Type} (edge : T → Trace → T → Prop)
     (ends : T → Trace → Final → Prop) (midEdge : M → Trace → M → Prop)
     (midEnds : M → Trace → Final → Prop) (guard : M → Prop := fun _ => True) where
-  related : T → M → Prop
+  related : T → M → Trace → Prop
   Rank : Type
   lt : Rank → Rank → Prop
   wf : WellFounded lt
   trans : ∀ {a b c}, lt a b → lt b c → lt a c
   total : ∀ a b, lt a b ∨ a = b ∨ lt b a
-  rank : T → M → Rank
-  continuing : ∀ {t m}, related t m → guard m → ∀ {output t'}, edge t output t' →
-    ∃ k trace m', RelSeg midEdge m k trace m' ∧ related t' m' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ (k = 0 → lt (rank t' m') (rank t m))
-  finished : ∀ {t m}, related t m → guard m → ∀ {output final}, ends t output final →
+  rank : T → M → Trace → Rank
+  continuing : ∀ {t m owed}, related t m owed → guard m → ∀ {output t'}, edge t output t' →
+    ∃ k trace m' owed', RelSeg midEdge m k trace m' ∧ related t' m' owed' ∧
+      eraseRuntimeEvents (owed ++ output) = eraseRuntimeEvents (trace ++ owed') ∧
+      (k = 0 → lt (rank t' m' owed') (rank t m owed))
+  finished : ∀ {t m owed}, related t m owed → guard m → ∀ {output final}, ends t output final →
     ∃ k before m' last, RelSeg midEdge m k before m' ∧ midEnds m' last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents output
+      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ output)
+  realize : ∀ {t m owed}, related t m owed → guard m → owed ≠ [] → Realized midEdge midEnds m owed
+
+theorem RankedSimulationRel.realized {T M : Type} {edge : T → Trace → T → Prop}
+    {ends : T → Trace → Final → Prop} {midEdge : M → Trace → M → Prop}
+    {midEnds : M → Trace → Final → Prop} {guard : M → Prop}
+    (sim : RankedSimulationRel edge ends midEdge midEnds guard) {t : T} {m : M} {owed : Trace}
+    (related : sim.related t m owed) (guarded : guard m) : Realized midEdge midEnds m owed := by
+  by_cases empty : owed = []
+  · subst empty
+    exact ⟨0, [], m, .nil m, .inl (by simp [eraseRuntimeEvents])⟩
+  · exact sim.realize related guarded empty
+
+private theorem prefix_cat {a b c : Trace} (lower : b <+: c) : a ++ b <+: a ++ c :=
+  (List.prefix_append_right_inj a).mpr lower
 
 section Compose
 
-variable {T M S : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
-  {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {source : StepFn S}
+variable {T M X : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
+  {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop}
+  {srcEdge : X → Trace → X → Prop} {srcEnds : X → Trace → Final → Prop}
 
-/-- Replaying a counted middle path through a simulation of the middle relation. -/
-theorem RankedSimulation.replayRel (hop : RankedSimulation midEdge midEnds source)
-    {m m' : M} {s : S} {steps : Nat} {trace : Trace} (path : RelSeg midEdge m steps trace m')
-    (related : hop.related m s) :
-    ∃ n sourceTrace s', Segment source s n sourceTrace s' ∧
-      hop.related m' s' ∧ eraseRuntimeEvents sourceTrace = eraseRuntimeEvents trace ∧
-      (n = 0 → hop.rank m' s' = hop.rank m s ∨ hop.lt (hop.rank m' s') (hop.rank m s)) ∧
-      (n = 0 → 0 < steps → hop.lt (hop.rank m' s') (hop.rank m s)) := by
-  induction path generalizing s with
-  | nil => exact ⟨0, [], s, .nil s, related, rfl, fun _ => .inl rfl, by simp⟩
+/-- Replaying a counted middle path through a simulation of the middle relation; the lag carries
+through. -/
+theorem RankedSimulationRel.replay (hop : RankedSimulationRel midEdge midEnds srcEdge srcEnds)
+    {m m' : M} {x : X} {owed : Trace} {steps : Nat} {trace : Trace}
+    (path : RelSeg midEdge m steps trace m') (related : hop.related m x owed) :
+    ∃ n sourceTrace x' owed', RelSeg srcEdge x n sourceTrace x' ∧ hop.related m' x' owed' ∧
+      eraseRuntimeEvents (owed ++ trace) = eraseRuntimeEvents (sourceTrace ++ owed') ∧
+      (n = 0 → hop.rank m' x' owed' = hop.rank m x owed ∨
+        hop.lt (hop.rank m' x' owed') (hop.rank m x owed)) ∧
+      (n = 0 → 0 < steps → hop.lt (hop.rank m' x' owed') (hop.rank m x owed)) := by
+  induction path generalizing x owed with
+  | nil => exact ⟨0, [], x, owed, .nil x, related, by simp, fun _ => .inl rfl, by simp⟩
   | @cons start mid stop length head tail first rest ih =>
-    obtain ⟨n, early, after, beforeSegment, next, earlyEvents, decreases⟩ :=
-      hop.continuing related first
-    obtain ⟨k, late, finish, suffix, final, lateEvents, weak, _⟩ := ih next
-    have projection : eraseRuntimeEvents (early ++ late) = eraseRuntimeEvents (head ++ tail) := by
-      rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, earlyEvents, lateEvents]
-    have rankDrops (zero : n + k = 0) : hop.lt (hop.rank stop finish) (hop.rank start s) := by
+    obtain ⟨n, early, after, owedMid, beforeSegment, next, earlyEvents, decreases⟩ :=
+      hop.continuing related trivial first
+    obtain ⟨k, late, finish, owedEnd, suffix, final, lateEvents, weak, _⟩ := ih next
+    have projection : eraseRuntimeEvents (owed ++ (head ++ tail)) =
+        eraseRuntimeEvents ((early ++ late) ++ owedEnd) := by
+      simp only [eraseRuntimeEvents_append, List.append_assoc] at earlyEvents lateEvents ⊢
+      rw [← List.append_assoc, earlyEvents, List.append_assoc, lateEvents]
+    have rankDrops (zero : n + k = 0) :
+        hop.lt (hop.rank stop finish owedEnd) (hop.rank start x owed) := by
       have firstDrop := decreases (by omega)
       rcases weak (by omega) with same | lower
       · rw [same]
         exact firstDrop
       · exact hop.trans lower firstDrop
-    exact ⟨n + k, early ++ late, finish, beforeSegment.append suffix, final, projection,
+    exact ⟨n + k, early ++ late, finish, owedEnd, beforeSegment.append suffix, final, projection,
       fun zero => .inr (rankDrops zero), fun zero _ => rankDrops zero⟩
 
-variable {guard : M → Prop} (hop : RankedSimulation midEdge midEnds source)
+variable {guard : M → Prop} (hop : RankedSimulationRel midEdge midEnds srcEdge srcEnds)
   (outer : RankedSimulationRel edge ends midEdge midEnds guard)
 
 /-- The composite's order: lexicographic on (hop rank, outer rank). -/
@@ -285,54 +337,63 @@ theorem RankedSimulationRel.lexLt_total (p q : hop.Rank × outer.Rank) :
     · exact .inr (.inr (.inr ⟨rfl, higher⟩))
   · exact .inr (.inr (.inl higher))
 
-/-- The score of a middle state between `n` and `s`. -/
-def RankedSimulationRel.pairScore (n : T) (m : M) (s : S) : hop.Rank × outer.Rank :=
-  (hop.rank m s, outer.rank n m)
+/-- A middle state between `n` and `x`, with the lags of the two hops, accounting for `owed`. -/
+def RankedSimulationRel.Between (n : T) (x : X) (owed : Trace) (w : M × Trace × Trace) : Prop :=
+  outer.related n w.1 w.2.1 ∧ hop.related w.1 x w.2.2 ∧ owed = w.2.2 ++ w.2.1
 
-theorem RankedSimulationRel.scoreMinimal (n : T) (s : S)
-    (witness : ∃ m, outer.related n m ∧ hop.related m s) :
-    ∃ r, (∃ m, outer.related n m ∧ hop.related m s ∧ RankedSimulationRel.pairScore hop outer n m s = r) ∧
-      ∀ y, (∃ m, outer.related n m ∧ hop.related m s ∧ RankedSimulationRel.pairScore hop outer n m s = y) →
+/-- The score of a middle state between `n` and `x`. -/
+def RankedSimulationRel.pairScore (n : T) (x : X) (w : M × Trace × Trace) : hop.Rank × outer.Rank :=
+  (hop.rank w.1 x w.2.2, outer.rank n w.1 w.2.1)
+
+theorem RankedSimulationRel.scoreMinimal (n : T) (x : X) (owed : Trace)
+    (witness : ∃ w, RankedSimulationRel.Between hop outer n x owed w) :
+    ∃ r, (∃ w, RankedSimulationRel.Between hop outer n x owed w ∧
+        RankedSimulationRel.pairScore hop outer n x w = r) ∧
+      ∀ y, (∃ w, RankedSimulationRel.Between hop outer n x owed w ∧
+          RankedSimulationRel.pairScore hop outer n x w = y) →
         ¬ RankedSimulationRel.lexLt hop outer y r :=
   match witness with
-  | ⟨_, last, first⟩ => exists_minimal (RankedSimulationRel.lexLt_wf hop outer) ⟨_, last, first, rfl⟩
+  | ⟨_, between⟩ => exists_minimal (RankedSimulationRel.lexLt_wf hop outer) ⟨_, between, rfl⟩
 
-/-- The least score over the middle states relating `n` and `s` (the score at `anchor` when there
-is none; never used then). -/
-noncomputable def RankedSimulationRel.leastScore (anchor : M) (n : T) (s : S) : hop.Rank × outer.Rank := by
+/-- The least score over the middle states between `n` and `x` accounting for `owed` (the score
+at `anchor` when there is none; never used then). -/
+noncomputable def RankedSimulationRel.leastScore (anchor : M) (n : T) (x : X) (owed : Trace) :
+    hop.Rank × outer.Rank := by
   classical
-  exact if witness : ∃ m, outer.related n m ∧ hop.related m s then
-    Classical.choose (RankedSimulationRel.scoreMinimal hop outer n s witness)
-    else RankedSimulationRel.pairScore hop outer n anchor s
+  exact if witness : ∃ w, RankedSimulationRel.Between hop outer n x owed w then
+    Classical.choose (RankedSimulationRel.scoreMinimal hop outer n x owed witness)
+    else RankedSimulationRel.pairScore hop outer n x (anchor, [], [])
 
-theorem RankedSimulationRel.leastScore_spec (anchor : M) {n : T} {s : S}
-    (related : ∃ m, outer.related n m ∧ hop.related m s) :
-    (∃ m, outer.related n m ∧ hop.related m s ∧
-      RankedSimulationRel.pairScore hop outer n m s = RankedSimulationRel.leastScore hop outer anchor n s) ∧
-    ∀ m, outer.related n m → hop.related m s →
-      RankedSimulationRel.leastScore hop outer anchor n s = RankedSimulationRel.pairScore hop outer n m s ∨
-        RankedSimulationRel.lexLt hop outer (RankedSimulationRel.leastScore hop outer anchor n s)
-          (RankedSimulationRel.pairScore hop outer n m s) := by
+theorem RankedSimulationRel.leastScore_spec (anchor : M) {n : T} {x : X} {owed : Trace}
+    (related : ∃ w, RankedSimulationRel.Between hop outer n x owed w) :
+    (∃ w, RankedSimulationRel.Between hop outer n x owed w ∧
+      RankedSimulationRel.pairScore hop outer n x w = RankedSimulationRel.leastScore hop outer anchor n x owed) ∧
+    ∀ w, RankedSimulationRel.Between hop outer n x owed w →
+      RankedSimulationRel.leastScore hop outer anchor n x owed = RankedSimulationRel.pairScore hop outer n x w ∨
+        RankedSimulationRel.lexLt hop outer (RankedSimulationRel.leastScore hop outer anchor n x owed)
+          (RankedSimulationRel.pairScore hop outer n x w) := by
   classical
   rw [RankedSimulationRel.leastScore, dite_eq_left related]
-  obtain ⟨attained, least⟩ := Classical.choose_spec (RankedSimulationRel.scoreMinimal hop outer n s related)
-  refine ⟨attained, fun m last first => ?_⟩
+  obtain ⟨attained, least⟩ := Classical.choose_spec (RankedSimulationRel.scoreMinimal hop outer n x owed related)
+  refine ⟨attained, fun w between => ?_⟩
   rcases RankedSimulationRel.lexLt_total hop outer
-      (Classical.choose (RankedSimulationRel.scoreMinimal hop outer n s related))
-      (RankedSimulationRel.pairScore hop outer n m s) with lower | same | higher
+      (Classical.choose (RankedSimulationRel.scoreMinimal hop outer n x owed related))
+      (RankedSimulationRel.pairScore hop outer n x w) with lower | same | higher
   · exact .inr lower
   · exact .inl same
-  · exact absurd higher (least _ ⟨m, last, first, rfl⟩)
+  · exact absurd higher (least _ ⟨w, between, rfl⟩)
 
 /-- **Composition through a relational middle.** A ranked simulation of the target into the
-middle relation followed by a ranked simulation of the middle relation by `source` is a ranked
-simulation of the target by `source`; its relation is the relational composition and its rank the
-least lexicographic (hop rank, outer rank) over the middle states in between. `anchor` is any
-middle state (only the type has to be inhabited); `hopGuard` discharges the outer hop's `guard`
-from the next hop's relation. -/
+middle relation followed by a ranked simulation of the middle relation into the source relation is
+a ranked simulation of the target into the source relation. Its relation is the relational
+composition, with the lags concatenated (the source is behind the middle by the hop's lag, the
+middle behind the target by the outer one); its rank is the least lexicographic (hop rank, outer
+rank) over the middle states in between. `anchor` is any middle state (only the type has to be
+inhabited); `hopGuard` discharges the outer hop's `guard` from the next hop's relation. -/
 noncomputable def RankedSimulationRel.compose (anchor : M)
-    (hopGuard : ∀ {m s}, hop.related m s → guard m) : RankedSimulation edge ends source where
-  related n s := ∃ m, outer.related n m ∧ hop.related m s
+    (hopGuard : ∀ {m x owed}, hop.related m x owed → guard m) :
+    RankedSimulationRel edge ends srcEdge srcEnds where
+  related n x owed := ∃ w, RankedSimulationRel.Between hop outer n x owed w
   Rank := hop.Rank × outer.Rank
   lt := RankedSimulationRel.lexLt hop outer
   wf := RankedSimulationRel.lexLt_wf hop outer
@@ -340,101 +401,173 @@ noncomputable def RankedSimulationRel.compose (anchor : M)
   total := RankedSimulationRel.lexLt_total hop outer
   rank := RankedSimulationRel.leastScore hop outer anchor
   continuing := by
-    intro n s related output n' executed
-    obtain ⟨⟨m, lastAt, firstAt, minimal⟩, _⟩ :=
+    intro n x owed related _ output n' executed
+    obtain ⟨⟨⟨m, lag, hopLag⟩, ⟨lastAt, firstAt, split⟩, minimal⟩, _⟩ :=
       RankedSimulationRel.leastScore_spec hop outer anchor related
-    obtain ⟨j, middleTrace, m', path, lastAfter, observed, lastDrop⟩ := outer.continuing lastAt (hopGuard firstAt) executed
-    obtain ⟨k, trace, s', replayed, firstAfter, projected, _, firstDrop⟩ := hop.replayRel path firstAt
-    refine ⟨k, trace, s', replayed, ⟨m', lastAfter, firstAfter⟩, projected.trans observed, ?_⟩
+    obtain ⟨j, middleTrace, m', lag', path, lastAfter, observed, lastDrop⟩ :=
+      outer.continuing lastAt (hopGuard firstAt) executed
+    obtain ⟨k, trace, x', hopLag', replayed, firstAfter, projected, weak, firstDrop⟩ :=
+      hop.replay path firstAt
+    have between : RankedSimulationRel.Between hop outer n' x' (hopLag' ++ lag') (m', lag', hopLag') :=
+      ⟨lastAfter, firstAfter, rfl⟩
+    refine ⟨k, trace, x', hopLag' ++ lag', replayed, ⟨_, between⟩, ?_, ?_⟩
+    · subst split
+      simp only [eraseRuntimeEvents_append, List.append_assoc] at observed projected ⊢
+      rw [observed, ← List.append_assoc, projected, List.append_assoc]
     intro zero
-    have dropped : RankedSimulationRel.lexLt hop outer (RankedSimulationRel.pairScore hop outer n' m' s')
-        (RankedSimulationRel.pairScore hop outer n m s) := by
+    have dropped : RankedSimulationRel.lexLt hop outer
+        (RankedSimulationRel.pairScore hop outer n' x' (m', lag', hopLag'))
+        (RankedSimulationRel.pairScore hop outer n x (m, lag, hopLag)) := by
       rw [RankedSimulationRel.lexLt_iff]
       cases path with
       | nil =>
-        have sameSource : s' = s := by
-          cases replayed with
-          | nil => rfl
-          | cons _ _ => omega
-        subst s'
-        exact .inr ⟨rfl, lastDrop rfl⟩
+        rcases weak zero with same | lower
+        · exact .inr ⟨same, lastDrop rfl⟩
+        · exact .inl lower
       | cons _ _ => exact .inl (firstDrop zero (by omega))
-    show RankedSimulationRel.lexLt hop outer (RankedSimulationRel.leastScore hop outer anchor n' s')
-      (RankedSimulationRel.leastScore hop outer anchor n s)
+    show RankedSimulationRel.lexLt hop outer (RankedSimulationRel.leastScore hop outer anchor n' x' _)
+      (RankedSimulationRel.leastScore hop outer anchor n x owed)
     rw [← minimal]
-    rcases (RankedSimulationRel.leastScore_spec hop outer anchor ⟨m', lastAfter, firstAfter⟩).2 m'
-        lastAfter firstAfter with same | lower
+    rcases (RankedSimulationRel.leastScore_spec hop outer anchor ⟨_, between⟩).2 _ between with
+      same | lower
     · rw [same]
       exact dropped
     · exact RankedSimulationRel.lexLt_trans hop outer lower dropped
   finished := by
-    intro n s related output final executed
-    obtain ⟨m, lastAt, firstAt⟩ := related
+    intro n x owed related _ output final executed
+    obtain ⟨⟨m, lag, hopLag⟩, lastAt, firstAt, split⟩ := related
     obtain ⟨j, middleTrace, m', middleLast, path, middleDone, observation⟩ :=
       outer.finished lastAt (hopGuard firstAt) executed
-    obtain ⟨k, trace, s', replayed, firstAfter, projected, _, _⟩ := hop.replayRel path firstAt
-    obtain ⟨k', suffix, last, halt, replayLast, finish, observed⟩ := hop.finished firstAfter middleDone
-    refine ⟨k + k', trace ++ suffix, last, halt, replayed.append replayLast, finish, ?_⟩
-    rw [List.append_assoc, eraseRuntimeEvents_append trace, projected, observed,
-      ← eraseRuntimeEvents_append]
-    exact observation
+    obtain ⟨k, trace, x', hopLag', replayed, firstAfter, projected, _, _⟩ := hop.replay path firstAt
+    obtain ⟨k', suffix, x'', last, replayLast, finish, observed⟩ :=
+      hop.finished firstAfter trivial middleDone
+    refine ⟨k + k', trace ++ suffix, x'', last, replayed.append replayLast, finish, ?_⟩
+    subst split
+    simp only [eraseRuntimeEvents_append, List.append_assoc] at observation projected observed ⊢
+    rw [observed, ← List.append_assoc, ← projected, List.append_assoc, observation]
+  realize := by
+    intro n x owed related _ nonempty
+    obtain ⟨⟨m, lag, hopLag⟩, lastAt, firstAt, split⟩ := related
+    subst split
+    obtain ⟨j, middleTrace, m', path, outcome⟩ := outer.realized lastAt (hopGuard firstAt)
+    obtain ⟨k, trace, x', hopLag', replayed, firstAfter, projected, _, _⟩ := hop.replay path firstAt
+    simp only [eraseRuntimeEvents_append] at projected
+    rcases outcome with covered | ⟨middleLast, final, middleDone, covered⟩
+    · -- The middle emits the outer lag; the source then owes `hopLag'`, which it emits next.
+      have ahead : eraseRuntimeEvents (hopLag ++ lag) <+:
+          eraseRuntimeEvents trace ++ eraseRuntimeEvents hopLag' := by
+        rw [eraseRuntimeEvents_append, ← projected]
+        exact prefix_cat covered
+      obtain ⟨k', rest, x'', more, outcome'⟩ := hop.realized firstAfter trivial
+      rcases outcome' with covered' | ⟨last, final', done, covered'⟩
+      · refine ⟨k + k', trace ++ rest, x'', replayed.append more, .inl ?_⟩
+        rw [eraseRuntimeEvents_append trace rest]
+        exact ahead.trans (prefix_cat covered')
+      · refine ⟨k + k', trace ++ rest, x'', replayed.append more, .inr ⟨last, final', done, ?_⟩⟩
+        rw [List.append_assoc, eraseRuntimeEvents_append trace (rest ++ last)]
+        exact ahead.trans (prefix_cat covered')
+    · -- The middle ends having emitted the outer lag; the source ends with it too.
+      obtain ⟨k', suffix, x'', last, replayLast, finish, observed⟩ :=
+        hop.finished firstAfter trivial middleDone
+      refine ⟨k + k', trace ++ suffix, x'', replayed.append replayLast, .inr ⟨last, final, finish, ?_⟩⟩
+      have ahead : eraseRuntimeEvents (hopLag ++ lag) <+:
+          eraseRuntimeEvents hopLag ++ eraseRuntimeEvents (middleTrace ++ middleLast) := by
+        rw [eraseRuntimeEvents_append]
+        exact prefix_cat covered
+      simp only [eraseRuntimeEvents_append, List.append_assoc] at observed ahead ⊢
+      rw [observed, ← List.append_assoc, ← projected, List.append_assoc]
+      exact ahead
 
 end Compose
 
-/-! ## Deterministic middles: `thenHop` as a special case of `compose` -/
+/-! ## Deterministic sources: `RankedSimulation` as the lag-free case -/
 
-/-- A run of a step function is a counted path of its edges. -/
-theorem _root_.BeamcProofs.Opt.FullPassSound.Segment.toRelSeg {M : Type} {step : StepFn M}
-    {a b : M} {n : Nat} {trace : Trace} (segment : Segment step a n trace b) :
-    RelSeg (stepEdge step) a n trace b := by
-  induction segment with
-  | nil => exact .nil _
-  | cons first _ ih => exact .cons first ih
-
-/-- A ranked simulation into a step function is a ranked simulation into its edges (no guard). -/
+/-- A ranked simulation into a step function is a lag-free one into its edges (no guard). -/
 def RankedSimulation.toRel {T M : Type} {edge : T → Trace → T → Prop}
     {ends : T → Trace → Final → Prop} {middle : StepFn M} (sim : RankedSimulation edge ends middle) :
     RankedSimulationRel edge ends (stepEdge middle) (stepEnds middle) where
-  related := sim.related
+  related t m owed := owed = [] ∧ sim.related t m
   Rank := sim.Rank
   lt := sim.lt
   wf := sim.wf
   trans := sim.trans
   total := sim.total
-  rank := sim.rank
+  rank t m _ := sim.rank t m
   continuing := by
-    intro t m related _ output t' executed
+    rintro t m owed ⟨rfl, related⟩ _ output t' executed
     obtain ⟨k, trace, m', segment, after, projected, drop⟩ := sim.continuing related executed
-    exact ⟨k, trace, m', segment.toRelSeg, after, projected, drop⟩
+    exact ⟨k, trace, m', [], segment.toRelSeg, ⟨rfl, after⟩, by simpa using projected.symm, drop⟩
   finished := by
-    intro t m related _ output final executed
+    rintro t m owed ⟨rfl, related⟩ _ output final executed
     obtain ⟨k, before, last, m', segment, done, projected⟩ := sim.finished related executed
-    exact ⟨k, before, m', last, segment.toRelSeg, done, projected⟩
+    exact ⟨k, before, m', last, segment.toRelSeg, done, by simpa using projected⟩
+  realize := by
+    rintro t m owed ⟨rfl, _⟩ _ nonempty
+    exact absurd rfl nonempty
+
+/-- A lag-free ranked simulation into a step function's edges is a `RankedSimulation`. -/
+def RankedSimulationRel.ofLagFree {T S : Type} {edge : T → Trace → T → Prop}
+    {ends : T → Trace → Final → Prop} {source : StepFn S}
+    (sim : RankedSimulationRel edge ends (stepEdge source) (stepEnds source))
+    (lagFree : ∀ {t s owed}, sim.related t s owed → owed = []) : RankedSimulation edge ends source where
+  related t s := sim.related t s []
+  Rank := sim.Rank
+  lt := sim.lt
+  wf := sim.wf
+  trans := sim.trans
+  total := sim.total
+  rank t s := sim.rank t s []
+  continuing := by
+    intro t s related output t' executed
+    obtain ⟨k, trace, s', owed', path, after, projected, drop⟩ := sim.continuing related trivial executed
+    obtain rfl := lagFree after
+    exact ⟨k, trace, s', path.toSegment, after, by simpa using projected.symm, drop⟩
+  finished := by
+    intro t s related output final executed
+    obtain ⟨k, before, s', last, path, done, projected⟩ := sim.finished related trivial executed
+    exact ⟨k, before, last, s', path.toSegment, done, by simpa using projected⟩
 
 /-- Replaying a deterministic run of the target through a simulation. -/
 private theorem replay {M S : Type} {middle : StepFn M} {source : StepFn S}
-    {ends : M → Trace → Final → Prop}
-    (hop : RankedSimulation (stepEdge middle) ends source) {m m' : M} {s : S}
+    (hop : RankedSimulation (stepEdge middle) (stepEnds middle) source) {m m' : M} {s : S}
     {steps : Nat} {trace : Trace} (segment : Segment middle m steps trace m')
     (related : hop.related m s) :
     ∃ n sourceTrace s', Segment source s n sourceTrace s' ∧
-      hop.related m' s' ∧ eraseRuntimeEvents sourceTrace = eraseRuntimeEvents trace ∧
-      (n = 0 → hop.rank m' s' = hop.rank m s ∨ hop.lt (hop.rank m' s') (hop.rank m s)) ∧
-      (n = 0 → 0 < steps → hop.lt (hop.rank m' s') (hop.rank m s)) :=
-  hop.replayRel segment.toRelSeg related
+      hop.related m' s' ∧ eraseRuntimeEvents sourceTrace = eraseRuntimeEvents trace := by
+  obtain ⟨n, sourceTrace, s', owed', path, ⟨rfl, after⟩, projected, _, _⟩ :=
+    hop.toRel.replay segment.toRelSeg ⟨rfl, related⟩
+  exact ⟨n, sourceTrace, s', path.toSegment, after, by simpa using projected.symm⟩
 
 /-- **Composition with a deterministic hop.** A ranked simulation into `middle` followed by a
 ranked simulation of `middle`'s steps by `source` is a ranked simulation into `source`: the
-relational composition `RankedSimulationRel.compose` with the middle's edges (`toRel`, no guard).
-Its relation is the relational composition and its rank the least lexicographic (hop rank, outer
-rank) over the middle states in between. `anchor` is any middle state (only the type has to be
-inhabited). No bound on either rank is needed. -/
+relational composition `RankedSimulationRel.compose` of the two lag-free hops (`toRel`, no guard),
+which is lag-free. Its relation is the relational composition and its rank the least
+lexicographic (hop rank, outer rank) over the middle states in between. `anchor` is any middle
+state (only the type has to be inhabited). No bound on either rank is needed. -/
 noncomputable def RankedSimulation.thenHop {T M S : Type} {edge : T → Trace → T → Prop}
     {ends : T → Trace → Final → Prop} {middle : StepFn M} {source : StepFn S}
     (outer : RankedSimulation edge ends middle)
     (hop : RankedSimulation (stepEdge middle) (stepEnds middle) source) (anchor : M) :
     RankedSimulation edge ends source :=
-  outer.toRel.compose hop anchor fun _ => trivial
+  (RankedSimulationRel.compose hop.toRel outer.toRel anchor fun _ => trivial).ofLagFree <| by
+    intro t s owed related
+    obtain ⟨w, ⟨outerLag, _⟩, ⟨hopLag, _⟩, split⟩ := related
+    rw [split, outerLag, hopLag]
+    rfl
+
+/-- The composite relates `t` and `s` exactly when some middle state is related to both. -/
+theorem RankedSimulation.thenHop_related {T M S : Type} {edge : T → Trace → T → Prop}
+    {ends : T → Trace → Final → Prop} {middle : StepFn M} {source : StepFn S}
+    (outer : RankedSimulation edge ends middle)
+    (hop : RankedSimulation (stepEdge middle) (stepEnds middle) source) (anchor : M) {t : T} {s : S} :
+    (outer.thenHop hop anchor).related t s ↔ ∃ m, outer.related t m ∧ hop.related m s := by
+  show (∃ w, RankedSimulationRel.Between hop.toRel outer.toRel t s [] w) ↔ _
+  dsimp only [RankedSimulationRel.Between, RankedSimulation.toRel]
+  constructor
+  · rintro ⟨⟨m, _, _⟩, ⟨_, last⟩, ⟨_, first⟩, _⟩
+    exact ⟨m, last, first⟩
+  · rintro ⟨m, last, first⟩
+    exact ⟨(m, [], []), ⟨rfl, last⟩, ⟨rfl, first⟩, rfl⟩
 
 /-! ## Hops between deterministic semantics -/
 
@@ -498,12 +631,12 @@ noncomputable def ResumableHop.trans {S M T : Type} {target : StepFn T} {middle 
     (second : ResumableHop target middle targetStart middleStart) :
     ResumableHop target source targetStart sourceStart where
   sim := second.sim.thenHop first.sim middleStart
-  initial := ⟨middleStart, second.initial, first.initial⟩
+  initial := (RankedSimulation.thenHop_related _ _ _).mpr ⟨middleStart, second.initial, first.initial⟩
   stuckMatches := by
     intro t s related stuck
-    obtain ⟨m, lastAt, firstAt⟩ := related
+    obtain ⟨m, lastAt, firstAt⟩ := (RankedSimulation.thenHop_related _ _ _).mp related
     obtain ⟨n, trace, m', segment, middleStuck⟩ := second.stuckMatches lastAt stuck
-    obtain ⟨k, sourceTrace, s', replayed, firstAfter, _, _, _⟩ := replay first.sim segment firstAt
+    obtain ⟨k, sourceTrace, s', replayed, firstAfter, _⟩ := replay first.sim segment firstAt
     obtain ⟨j, rest, s'', tail, sourceStuck⟩ := first.stuckMatches firstAfter middleStuck
     exact ⟨k + j, sourceTrace ++ rest, s'', replayed.append tail, sourceStuck⟩
 
@@ -512,7 +645,7 @@ theorem ResumableHop.safe {S T : Type} {target : StepFn T} {source : StepFn S}
     {targetStart : T} {sourceStart : S} (hop : ResumableHop target source targetStart sourceStart)
     (safe : SafeFrom source sourceStart) : SafeFrom target targetStart := by
   intro n trace t segment stuck
-  obtain ⟨k, sourceTrace, s, replayed, related, _, _, _⟩ := replay hop.sim segment hop.initial
+  obtain ⟨k, sourceTrace, s, replayed, related, _⟩ := replay hop.sim segment hop.initial
   obtain ⟨j, rest, s', tail, sourceStuck⟩ := hop.stuckMatches related stuck
   exact safe _ _ _ (replayed.append tail) sourceStuck
 

@@ -187,7 +187,7 @@ def DriverAgrees (obj img : Image) : Prop :=
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
 `NativeSimulation` of the final bytes into the **resumed** lowered program, related at the
-lowered entry of the same call, given that the lowered program never gets stuck from there
+lowered entry of the same call with nothing owed, given that the lowered program never gets stuck from there
 (`SafeFrom`, which `ResumableHop.safe` derives from the source's safety); and native progress.
 The simulation covers every native edge, so there is no vacuous group selection (gap G3), and
 waiting for a message is matched by the source's re-polls. -/
@@ -200,7 +200,7 @@ structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
     ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
         (resumeStep (FullSsa.step model.runtime lowered)),
-      sim.related native (State.initial point process call.args)
+      sim.related native (State.initial point process call.args) []
   /-- [D] Native progress: a reachable native state takes a step, ends, or is a fail-stop state
   of the runtime (`EventABI.failStopAt`: the instance ends there), so the final bytes never fall
   off the modelled semantics (undecodable bytes, a jump out of the code, a runtime boundary the

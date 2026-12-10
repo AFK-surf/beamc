@@ -7,10 +7,12 @@ The backend reaches the lowered program in two hops: the native edges into the m
 the spill area a frame entry leaves unconstrained take any value, and the native state need not
 match a chosen successor. So the first hop is a `RankedSimulationRel`, a ranked simulation whose
 source is a relation (a target step is matched by a counted path of middle steps, `RelSeg`), and
-the second an ordinary `RankedSimulation` whose target edges are the middle relation.
+the second a `RankedSimulationRel` whose target edges are the middle relation and whose source is
+the resumed step function's edges. Either may lag (`owed`: a tail BIF call emits the BIF event on
+the native call edge, the lowered program in its final step).
 
 * `RankedSimulationRel.compose` (in `Refine/Resumable.lean`, where `RankedSimulation.thenHop` is
-  its special case with a deterministic middle): the two compose into a `RankedSimulation` of the
+  its special case with a deterministic middle): the two compose into a `RankedSimulationRel` of the
   target into the resumed source (relational composition; rank the least lexicographic (second,
   first) score over the middle states in between).
 * `composeAt`: the same, related at the two entries given as explicit premises (the shape of
@@ -38,29 +40,34 @@ variable {T M S : Type} {edge : T → Trace → T → Prop} {ends : T → Trace 
   {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {low : StepFn S}
 
 /-- **The composed simulation, related at the entries** (`BackendSim.simulates`'s shape): the two
-hops, each related at its entry, give a ranked simulation of the target into the resumed source
-related at the outer entries. -/
+hops, each related at its entry with nothing owed, give a ranked simulation of the target into the
+resumed source related at the outer entries. -/
 theorem composeAt {guard : M → Prop} (outer : RankedSimulationRel edge ends midEdge midEnds guard)
-    (hop : RankedSimulation midEdge midEnds (resumeStep low))
-    (hopGuard : ∀ {m s}, hop.related m s → guard m)
-    {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀) (startHop : hop.related m₀ s₀) :
-    ∃ sim : RankedSimulation edge ends (resumeStep low), sim.related t₀ s₀ :=
-  ⟨outer.compose hop m₀ hopGuard, m₀, startOuter, startHop⟩
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
+    {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀ []) (startHop : hop.related m₀ s₀ []) :
+    ∃ sim : RankedSimulationRel edge ends (stepEdge (resumeStep low)) (stepEnds (resumeStep low)),
+      sim.related t₀ s₀ [] :=
+  ⟨RankedSimulationRel.compose hop outer m₀ hopGuard, (m₀, [], []), startOuter, startHop, rfl⟩
 
-/-- A target path from a related state is matched by a source segment, ending related. -/
-theorem RankedSimulation.path_segment {X Y : Type} {e : X → Trace → X → Prop}
-    {f : X → Trace → Final → Prop} {source : StepFn Y} (sim : RankedSimulation e f source)
-    {x : X} {y : Y} (related : sim.related x y) {trace : Trace} {x' : X}
+/-- A target path from a related state is matched by a source segment, ending related; the events
+agree up to the lags at the two ends. -/
+theorem RankedSimulationRel.path_segment {X Y : Type} {e : X → Trace → X → Prop}
+    {f : X → Trace → Final → Prop} {source : StepFn Y}
+    (sim : RankedSimulationRel e f (stepEdge source) (stepEnds source))
+    {x : X} {y : Y} {owed : Trace} (related : sim.related x y owed) {trace : Trace} {x' : X}
     (path : EventPath e x trace x') :
-    ∃ k sourceTrace y', Segment source y k sourceTrace y' ∧
-      eraseRuntimeEvents sourceTrace = eraseRuntimeEvents trace ∧ sim.related x' y' := by
-  induction path generalizing y with
-  | refl => exact ⟨0, [], y, .nil y, rfl, related⟩
+    ∃ k sourceTrace y' owed', Segment source y k sourceTrace y' ∧
+      eraseRuntimeEvents (owed ++ trace) = eraseRuntimeEvents (sourceTrace ++ owed') ∧
+      sim.related x' y' owed' := by
+  induction path generalizing y owed with
+  | refl => exact ⟨0, [], y, owed, .nil y, by simp, related⟩
   | step first _ ih =>
-    obtain ⟨k, early, y₁, segment, after, projected, _⟩ := sim.continuing related first
-    obtain ⟨k', late, y₂, rest, same, final⟩ := ih after
-    exact ⟨k + k', early ++ late, y₂, segment.append rest,
-      by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, projected, same], final⟩
+    obtain ⟨k, early, y₁, owed₁, segment, after, projected, _⟩ := sim.continuing related trivial first
+    obtain ⟨k', late, y₂, owed₂, rest, same, final⟩ := ih after
+    refine ⟨k + k', early ++ late, y₂, owed₂, segment.toSegment.append rest, ?_, final⟩
+    simp only [eraseRuntimeEvents_append, List.append_assoc] at projected same ⊢
+    rw [← List.append_assoc, projected, List.append_assoc, same]
 
 /-- **Progress through two hops.** From related entries, every state the target reaches takes a
 step, ends, or is at a fail-stop (`failStop`: an instance-level failure such as a failed stack
@@ -77,21 +84,22 @@ source's `SafeFrom`, the premises `BackendSim.simulates` already has. Progress i
 the source itself cannot get stuck. -/
 theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop)
     (outer : RankedSimulationRel edge ends midEdge midEnds guard)
-    (hop : RankedSimulation midEdge midEnds (resumeStep low))
-    (hopGuard : ∀ {m s}, hop.related m s → guard m)
-    (local_ : ∀ {t m}, outer.related t m → guard m →
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
+    (local_ : ∀ {t m owed}, outer.related t m owed → guard m →
       ((∃ trace m', midEdge m trace m') ∨ ∃ last final, midEnds m last final) →
       (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t)
-    (deadEnd : ∀ {m s}, hop.related m s → (¬ ∃ trace m', midEdge m trace m') →
+    (deadEnd : ∀ {m s owed}, hop.related m s owed → (¬ ∃ trace m', midEdge m trace m') →
       (¬ ∃ last final, midEnds m last final) →
       ∃ n trace s', Segment (resumeStep low) s n trace s' ∧ low s' = .stuck)
-    {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀) (startHop : hop.related m₀ s₀)
+    {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀ []) (startHop : hop.related m₀ s₀ [])
     (safe : SafeFrom low s₀) :
     ∀ trace t, EventPath edge t₀ trace t →
       (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t := by
   intro trace t path
-  obtain ⟨k, sourceTrace, s, segment, _, m, related, hopRelated⟩ :=
-    RankedSimulation.path_segment (outer.compose hop m₀ hopGuard) ⟨m₀, startOuter, startHop⟩ path
+  obtain ⟨k, sourceTrace, s, owed, segment, _, ⟨_, related, hopRelated, _⟩⟩ :=
+    RankedSimulationRel.path_segment (RankedSimulationRel.compose hop outer m₀ hopGuard)
+      ⟨(m₀, [], []), startOuter, startHop, rfl⟩ path
   apply local_ related (hopGuard hopRelated)
   by_contra neither
   obtain ⟨n, rest, s', tail, sourceStuck⟩ :=
