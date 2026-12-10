@@ -37,6 +37,9 @@ def effOp : mach.MachOp → MState → MState
   | .Shift op d amt, m => m.shift op d.val d.val amt
   | .Bswap d wide, m => m.set d.val (bswapVal wide (m.regs d.val))
   | .RorRI d amt, m => (m.set d.val (rorVal (m.regs d.val) amt)).setFlags none
+  | .DivRem rem, m => m.divRem rem
+  | .LeaSym d sym, m => m.set d.val (m.env.syms sym)
+  | .PrimDesc d l, m => m.set d.val (m.env.prims l)
   | .FloatBin op d a b, m => m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))
   | .FloatSqrt d a, m => m.set d.val (F64.sqrtWord (m.regs a.val))
   | .IntToFloat d s, m => m.set d.val (F64.ofSigned (m.regs s.val))
@@ -49,8 +52,10 @@ def effOp : mach.MachOp → MState → MState
     | some r => m.set d.val (boolWord r)
   | _, m => m
 
+theorem MState.divRem_pc (m : MState) (rem : Bool) : (m.divRem rem).pc = m.pc := rfl
+
 @[simp] theorem effOp_pc (op : mach.MachOp) (m : MState) : (effOp op m).pc = m.pc := by
-  cases op <;> first | rfl | (simp only [effOp]; split <;> rfl)
+  cases op <;> first | rfl | (simp only [effOp]; split <;> rfl) | exact MState.divRem_pc _ _
 
 /-- A SetCC source step requires a condition whose truth value is defined. -/
 def EffPre (op : mach.MachOp) (m : MState) : Prop :=
@@ -59,6 +64,7 @@ def EffPre (op : mach.MachOp) (m : MState) : Prop :=
   | .FloatBin op _ a b => F64.binEnabled op (m.regs a.val) (m.regs b.val)
   | .FloatSqrt _ a => F64.sqrtEnabled (m.regs a.val)
   | .FloatToInt _ s => F64.truncInRange (m.regs s.val)
+  | .DivRem _ => m.divDefined
   | _ => True
 
 /-- Straight-line ops (no label, no branch). -/

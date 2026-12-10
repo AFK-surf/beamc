@@ -42,8 +42,9 @@ modelled by `effOp`. Excluded, and accounted for elsewhere in `top-obligations.s
 * calls, runtime calls, frames, returns and traps (`CallFunc`, `CallRt`, `TailJmpFunc`,
   `GrowStack`, `FrameEnter`, `FrameExit`, `Ret`, `Trap`, `CallInd`, `TailJmpInd`): their meaning
   is part of the Mach event semantics `MachEv` (G1) in `BACKEND-COMPOSE`;
-* data ops `effOp` does not model yet (`DivRem`, `LeaSym`, `PrimDesc`, `LoadIdx`, `FloatNeg`,
-  `FloatCmp`): `effOp` is the identity on them (`effOp_of_not_effectOp`), so `ENCODE` over them
+* data ops whose effect reads the function's constants (`EnvEffectOp`: `DivRem`, `LeaSym`,
+  `PrimDesc`), whose block lemmas need the env premise (see there);
+* data ops `effOp` does not model yet (`LoadIdx`, `FloatNeg`, `FloatCmp`): `effOp` is the identity on them (`effOp_of_not_effectOp`), so `ENCODE` over them
   would hold vacuously (an empty byte span at a freely chosen `opAddr` meets it) and hide that
   their bytes are not covered. All excluded ops are counted by `top-obligations.sh`. -/
 def EffectOp : beamc_core.mach.MachOp → Prop
@@ -52,11 +53,24 @@ def EffectOp : beamc_core.mach.MachOp → Prop
   | .FloatToInt .. | .CmpRR .. | .CmpRI .. | .SetCC .. => True
   | _ => False
 
-/-- `EffectOp` is exactly where `effOp` is not the identity's default case: every other op has
-the identity effect. -/
-theorem effOp_of_not_effectOp {op : beamc_core.mach.MachOp} (h : ¬ EffectOp op) : effOp op = id := by
+/-- Data ops whose `effOp` reads the function's constants (`MState.env`: the `DivRem` target
+configuration, `syms`, `prims`). Their block lemmas (`x86_divrem_block`, `x86_leaSym_block`,
+`x86_primDesc_block` and the AArch64 ones, listed as `EncodedPatchedX86` / `EncodedPatchedA64`)
+are enabled by the env agreeing with the target and the image's patched fields, and `LeaSym`'s
+depends on its address. `block` below is position-free with `EffPre` only, and `RegsRel*` does
+not constrain `m.env`, so these ops stay out of `EffectOp` (an `ENCODE` over them could not be
+met) until `block` carries the position and that agreement. Counted apart by
+`top-obligations.sh`. -/
+def EnvEffectOp : beamc_core.mach.MachOp → Prop
+  | .DivRem .. | .LeaSym .. | .PrimDesc .. => True
+  | _ => False
+
+/-- `EffectOp` and `EnvEffectOp` are exactly where `effOp` is not the identity's default case:
+every other op has the identity effect. -/
+theorem effOp_of_not_effectOp {op : beamc_core.mach.MachOp} (h : ¬ EffectOp op)
+    (h' : ¬ EnvEffectOp op) : effOp op = id := by
   funext m
-  cases op <;> first | rfl | exact absurd trivial h
+  cases op <;> first | rfl | exact absurd trivial h | exact absurd trivial h'
 
 /-- The pieces of the SSA → Mach → bytes hop that can be stated today on the extracted
 `lower_rt` / `mach` outputs and the encoder's image. `block code pc op` says the bytes at `pc`

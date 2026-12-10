@@ -283,7 +283,7 @@ theorem remap_mach_step {raw final : List mach.MachOp} {pcMap : Nat → Nat}
     exact .jccTaken (find atOp) cond (target _ _ (.inr ⟨_, atOp⟩) atLabel)
   all_goals
     simp only [MState.adv, MState.set, MState.setFlags, MState.mulOvf,
-      MState.shift, MState.load64, MState.store64, MState.goto, advancePC]
+      MState.shift, MState.load64, MState.store64, MState.goto, MState.divRem, advancePC]
     first
     | exact MachStep.label (find ‹_›)
     | exact MachStep.movRR (find ‹_›) ‹_› ‹_›
@@ -302,6 +302,9 @@ theorem remap_mach_step {raw final : List mach.MachOp} {pcMap : Nat → Nat}
     | exact MachStep.shift (find ‹_›) ‹_›
     | exact MachStep.bswap (find ‹_›) ‹_›
     | exact MachStep.rorRI (find ‹_›) ‹_›
+    | exact MachStep.divRem (find ‹_›) ‹_›
+    | exact MachStep.leaSym (find ‹_›) ‹_›
+    | exact MachStep.primDesc (find ‹_›) ‹_›
     | exact MachStep.floatBin (find ‹_›) ‹_› ‹_› ‹_› ‹_›
     | exact MachStep.floatSqrt (find ‹_›) ‹_› ‹_› ‹_›
     | exact MachStep.intToFloat (find ‹_›) ‹_› ‹_›

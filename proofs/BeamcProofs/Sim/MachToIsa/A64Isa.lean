@@ -155,6 +155,19 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
   /-- `EXTR Xd, Xn, Xn, #lsb`, the `ROR Xd, Xn, #lsb` alias; NZCV is unchanged. -/
   | extrRor {s rd rn lsb} :
       ExecA64 s (.extr rd rn rn lsb) (s.wz rd ((s.rz rn).rotateRight lsb.toNat)).adv
+  /-- `SDIV Xd, Xn, Xm` (Arm ARM C6.2, SDIV): the signed quotient rounded toward zero, written
+  modulo `2^64`. A zero divisor gives `0` and `MIN / -1` gives `MIN`; there is no trap and NZCV is
+  unchanged. -/
+  | sdiv {s rd rn rm} : ExecA64 s (.sdiv rd rn rm)
+      (s.wz rd (BitVec.ofInt 64 ((s.rz rn).toInt.tdiv (s.rz rm).toInt))).adv
+  /-- `ADR` / `ADRP Xd, label` (Arm ARM C6.2, ADR and ADRP): with `imm = SignExtend(immhi:immlo)`,
+  `ADR` writes `PC + imm`, `ADRP` writes the 4 KiB page of `PC` plus `imm << 12`; NZCV is
+  unchanged. -/
+  | adr {s page rd lo hi} : ExecA64 s (.adr page rd lo hi)
+      (s.wz rd (if page then (BitVec.ofNat 64 s.pc &&& ~~~0xFFF#64) + ((hi ++ lo).signExtend 64 <<< 12)
+        else BitVec.ofNat 64 s.pc + (hi ++ lo).signExtend 64)).adv
+  /-- `BR Xn` (Arm ARM C6.2, BR): branch to the address in `Xn` (`31` reads `XZR`). -/
+  | br {s rn} : ExecA64 s (.br rn) { s with pc := (s.rz rn).toNat }
   | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
       ExecA64 s (.branch false imm26) { s with pc := t }
   | branchLink {s imm26 t} : brTarget s.pc imm26.toInt = some t →

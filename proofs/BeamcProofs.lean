@@ -221,6 +221,7 @@ import BeamcProofs.Sim.SsaToMach.LowerRtShape
 import BeamcProofs.Sim.MachToIsa.A64BranchIsland
 import BeamcProofs.Sim.MachToIsa.FunctionFixup
 import BeamcProofs.Sim.MachToIsa.FloatBox
+import BeamcProofs.Sim.MachToIsa.PrimIdEmit
 import BeamcProofs.Opt.PassSound
 import BeamcProofs.Opt.Extracted.LiftAssembly
 import BeamcProofs.Opt.Extracted.LiftBlock

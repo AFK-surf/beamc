@@ -56,8 +56,10 @@ theorem sim_x86_of_layout {ops code addr} (h : X86Layout ops code addr) :
       exact ⟨s, Star.refl _, hs.1.trans (h.label _ _ hl).symm, hs.2⟩
     | movRR hl _ _ | movFF hl _ _ | movFG hl _ _ | movGF hl _ _
     | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | load hl _ _ | store hl _ _ | loadF hl _ _ | storeF hl _ _ | lea hl _ _
-    | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ | bswap hl _ | rorRI hl _ =>
+    | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ | bswap hl _ | rorRI hl _ | leaSym hl _ | primDesc hl _ =>
       exact x86_straight_match h hl trivial (m := m) rfl hs trivial
+    | divRem hl hdef =>
+      exact x86_straight_match h hl trivial (m := m) rfl hs hdef
     | floatBin hl _ _ _ hen =>
       exact x86_straight_match h hl trivial (m := m) rfl hs hen
     | floatSqrt hl _ _ hen =>
