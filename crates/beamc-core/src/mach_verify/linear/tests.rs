@@ -703,45 +703,50 @@ fn unsaved_callee_saved_registers_are_not_spilled_across_calls() {
     }
 }
 
-/// A block may be entered by an edge without code (fall-through into an unlabelled block) at
-/// most once: a cycle of such edges would leave the op at its boundary matched by no template
-/// (the Lean side's `RowCert.rank`, `proofs/BeamcProofs/Sim/F0/HopRows.lean`, relies on it).
-/// Here block 1 jumps back to the entry block 0 with neither label nor `Jmp`.
+/// No cycle of edges without code is accepted: the Lean side's `RowCert.rank`
+/// (`proofs/BeamcProofs/Sim/F0/HopRows.lean`) orders the rows whose Mach instance is empty, and a
+/// cycle of them would leave the op at its boundary matched by no template. An edge without code
+/// enters only an unlabelled block not yet walked (`edge`, `walk_labelled`). Here SSA
+/// `b0: jump b1; b1: jump b1` is rejected as selected (its loop check's cold fragment jumps to a
+/// block), with the back edge's code removed (block 1 then has no label), and without the
+/// loop's reduction check (the liveness / safepoint certificate rejects a loop without one).
 #[test]
 fn empty_instance_cycles_are_rejected() {
+    use crate::lower_rt::LowFunction;
     let reds = SsaInstr::RedsCheck { cost: 1 };
-    let f = func(
+    let looped = func(
         0,
-        vec![ValId(0)],
-        1,
+        vec![],
+        0,
         vec![
-            block(0, vec![ValId(0)], vec![reds], SsaTerm::Jump { target: BlockId(1), args: vec![] }),
-            block(1, vec![], vec![], SsaTerm::Jump { target: BlockId(0), args: vec![ValId(0)] }),
+            block(0, vec![], vec![reds], SsaTerm::Jump { target: BlockId(1), args: vec![] }),
+            block(1, vec![], vec![], SsaTerm::Jump { target: BlockId(1), args: vec![] }),
         ],
     );
-    let prog = LowProgram {
+    let lowered = LowProgram {
         atom_table: atoms(),
-        functions: vec![lower_function(&f).expect("lower the loop")],
+        functions: vec![lower_function(&looped).expect("lower the loop")],
         exports: vec![],
         literals: vec![],
         on_load: vec![],
         records: vec![],
     };
+    let raw = LowProgram {
+        functions: vec![LowFunction { ssa: looped.clone(), safepoints: vec![] }],
+        ..lowered.clone()
+    };
     for t in TARGETS {
-        let mf = select(&prog, 0, t);
-        assert!(accepted(&prog, 0, t, &mf), "{t:?}: {:#?}", mf.ops);
+        let mf = select(&lowered, 0, t);
+        let v = linear_check(&lowered, 0, t, &mf, 0);
+        assert!(matches!(v, LinearVerdict::Mismatch { .. }), "{t:?} as selected: {v:?}\n{:#?}", mf.ops);
+        // Every op that binds block 1's label or branches to it dropped.
         let mut g = mf.clone();
-        g.ops.retain(|op| *op != MachOp::Label(0));
-        for op in g.ops.iter_mut() {
-            if *op == (MachOp::Jmp { label: 0 }) {
-                *op = MachOp::Trap;
-            }
+        g.ops.retain(|op| {
+            !matches!(op, MachOp::Label(1) | MachOp::Jmp { label: 1 } | MachOp::Jcc { label: 1, .. })
+        });
+        for prog in [&lowered, &raw] {
+            let v = linear_check(prog, 0, t, &g, 0);
+            assert!(matches!(v, LinearVerdict::Mismatch { .. }), "{t:?}: {v:?}\n{:#?}", g.ops);
         }
-        let v = linear_check(&prog, 0, t, &g, 0);
-        assert!(
-            matches!(v, LinearVerdict::Mismatch { why: "jump target code not found", .. }),
-            "{t:?}: {v:?}\n{:#?}",
-            g.ops
-        );
     }
 }
