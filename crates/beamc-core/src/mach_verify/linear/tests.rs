@@ -745,9 +745,14 @@ fn empty_instance_cycles_are_rejected() {
         );
         // Every op that binds block 1's label or branches to it dropped.
         let mut g = mf.clone();
-        g.ops.retain(|op| {
-            !matches!(op, MachOp::Label(1) | MachOp::Jmp { label: 1 } | MachOp::Jcc { label: 1, .. })
-        });
+        g.ops = mf
+            .ops
+            .iter()
+            .filter(|op| {
+                !matches!(op, MachOp::Label(1) | MachOp::Jmp { label: 1 } | MachOp::Jcc { label: 1, .. })
+            })
+            .cloned()
+            .collect();
         // Each variant is rejected for its own reason, not the base's.
         let v = linear_check(&lowered, 0, t, &g, 0);
         assert!(
