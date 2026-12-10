@@ -29,6 +29,17 @@ namespace BeamcCore.Verify
 
 open beamc_core BeamcCore.Opt BeamcCore.LowerRt BeamcCore.Mach
 
+/-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(U, T)> for (U, T)}]
+    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 231:0-231:37
+    Name pattern: [core::cmp::PartialEq<(@U, @T), (@U, @T)>] -/
+@[reducible, rust_trait_impl "core::cmp::PartialEq<(@U, @T), (@U, @T)>"]
+def Pair.Insts.CoreCmpPartialEqPair {U : Type _} {T : Type _} (cmpPartialEqInst
+  : core.cmp.PartialEq U U) (cmpPartialEqInst1 : core.cmp.PartialEq T T) :
+  core.cmp.PartialEq (U × T) (U × T) := {
+  eq := Pair.Insts.CoreCmpPartialEqPair.eq cmpPartialEqInst cmpPartialEqInst1
+  ne := Pair.Insts.CoreCmpPartialEqPair.ne cmpPartialEqInst cmpPartialEqInst1
+}
+
 /-- Trait implementation: [alloc::string::{impl core::cmp::PartialEq<alloc::string::String> for alloc::string::String}]
     Source: '/rustc/library/alloc/src/string.rs'
     Name pattern: [core::cmp::PartialEq<alloc::string::String, alloc::string::String>] -/
@@ -41,17 +52,357 @@ impl_def alloc.string.String.Insts.CoreCmpPartialEqString : core.cmp.PartialEq
     alloc.string.String.Insts.CoreCmpPartialEqString
 }
 
+/-- [beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS]
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 2#u8
+      ])
+
+/-- [beamc_core::abi_names::PROGRAM_DESC_MAGIC]
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.PROGRAM_DESC_MAGIC : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 1#u8
+      ])
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 8#u8
+      ])
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_MAGIC_COMPACT_METADATA]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_METADATA : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 7#u8
+      ])
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_MAGIC_DELTA_PCLN]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_MAGIC_DELTA_PCLN : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 6#u8
+      ])
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 5#u8
+      ])
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_MAGIC_PACKED_STARTUP]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STARTUP : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 4#u8
+      ])
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_MAGIC_PAGED_PCLN]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_MAGIC_PAGED_PCLN : Std.U64 :=
+  core.num.U64.from_le_bytes
+    (Array.make 8#usize [
+      98#u8, 101#u8, 97#u8, 109#u8, 99#u8, 0#u8, 0#u8, 3#u8
+      ])
+
+/-- [beamc_core::abi_names::desc_mode::desc_mode]:
+    Source: 'crates/beamc-core/src/abi_names/desc_mode.rs'
+    Visibility: public -/
+def abi_names.desc_mode.desc_mode
+  (magic : Std.U64) : Result (Option abi_names.desc_mode.DescMode) := do
+  let known ←
+    if magic = abi_names.PROGRAM_DESC_MAGIC
+    then ok true
+    else
+      if magic = abi_names.PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS
+      then ok true
+      else
+        if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PAGED_PCLN
+        then ok true
+        else
+          if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STARTUP
+          then ok true
+          else
+            if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+            then ok true
+            else
+              if magic = abi_names.tables.PROGRAM_DESC_MAGIC_DELTA_PCLN
+              then ok true
+              else
+                if magic = abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_METADATA
+                then ok true
+                else
+                  if magic =
+                    abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS
+                  then ok true
+                  else ok false
+  if known
+  then
+    let delta_pcln ←
+      if magic = abi_names.tables.PROGRAM_DESC_MAGIC_DELTA_PCLN
+      then ok true
+      else ok false
+    let compact_stack_maps ←
+      if magic = abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS
+      then ok true
+      else ok false
+    let compact_metadata ←
+      if magic = abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_METADATA
+      then ok true
+      else if compact_stack_maps
+           then ok true
+           else ok false
+    let packed_startup ←
+      if compact_metadata
+      then ok true
+      else
+        if delta_pcln
+        then ok true
+        else
+          if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+          then ok true
+          else
+            if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STARTUP
+            then ok true
+            else ok false
+    if packed_startup
+    then
+      ok (some
+        {
+          delta_pcln,
+          compact_stack_maps,
+          compact_metadata,
+          packed_startup,
+          paged_pcln := true
+        })
+    else
+      if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PAGED_PCLN
+      then
+        ok (some
+          {
+            delta_pcln,
+            compact_stack_maps,
+            compact_metadata,
+            packed_startup,
+            paged_pcln := true
+          })
+      else
+        ok (some
+          {
+            delta_pcln,
+            compact_stack_maps,
+            compact_metadata,
+            packed_startup,
+            paged_pcln := false
+          })
+  else ok none
+
+/-- [beamc_core::abi_names::tables::PACKED_STACK_MAPS]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PACKED_STACK_MAPS : Result Std.U32 := 1#u32 <<< 30#i32
+
 /-- [beamc_core::abi_names::tables::COMPACT_STACK_MAPS]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi_names.tables.COMPACT_STACK_MAPS : Result Std.U32 := 1#u32 <<< 31#i32
 
+/-- [beamc_core::abi_names::desc_mode::packed_stack_maps]:
+    Source: 'crates/beamc-core/src/abi_names/desc_mode.rs'
+    Visibility: public -/
+def abi_names.desc_mode.packed_stack_maps
+  (magic : Std.U64) (m : abi_names.desc_mode.DescMode) (extra : Std.U32) :
+  Result Bool
+  := do
+  if magic = abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+  then ok true
+  else
+    if m.delta_pcln
+    then
+      let i ← abi_names.tables.COMPACT_STACK_MAPS
+      let i1 ← abi_names.tables.PACKED_STACK_MAPS
+      let i2 ← lift (i ||| i1)
+      let i3 ← lift (extra &&& i2)
+      if i3 = i1
+      then ok true
+      else ok false
+    else
+      if m.compact_metadata
+      then
+        let i ← abi_names.tables.COMPACT_STACK_MAPS
+        let i1 ← abi_names.tables.PACKED_STACK_MAPS
+        let i2 ← lift (i ||| i1)
+        let i3 ← lift (extra &&& i2)
+        if i3 = i1
+        then ok true
+        else ok false
+      else ok false
+
+/-- [beamc_core::abi_names::tables::PAGED_PCLN]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PAGED_PCLN : Result Std.U32 := 1#u32 <<< 30#i32
+
+/-- [beamc_core::abi_names::tables::PACKED_PCLN]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PACKED_PCLN : Result Std.U32 :=
+  abi_names.tables.PAGED_PCLN
+
+/-- [beamc_core::abi_names::tables::COMPACT_PCLN]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.COMPACT_PCLN : Result Std.U32 := 1#u32 <<< 31#i32
+
+/-- [beamc_core::abi_names::desc_mode::pcln_form]:
+    Source: 'crates/beamc-core/src/abi_names/desc_mode.rs'
+    Visibility: public -/
+def abi_names.desc_mode.pcln_form
+  (m : abi_names.desc_mode.DescMode) (extra : Std.U32) :
+  Result (Option abi_names.desc_mode.PclnForm)
+  := do
+  let i ← abi_names.tables.COMPACT_PCLN
+  let i1 ← abi_names.tables.PAGED_PCLN
+  let line_flags ← lift (i ||| i1)
+  let flags ← lift (extra &&& line_flags)
+  let has_paged ← if flags = line_flags
+                    then ok true
+                    else ok false
+  let packed ←
+    if m.paged_pcln
+    then
+      do
+      let i2 ← abi_names.tables.PACKED_PCLN
+      if flags = i2
+      then ok true
+      else ok false
+    else ok false
+  let non_paged_compact ←
+    if m.compact_metadata
+    then if flags = i
+         then ok true
+         else ok false
+    else ok false
+  if packed
+  then
+    if packed
+    then
+      if m.delta_pcln
+      then ok (some (abi_names.desc_mode.PclnForm.Packed true))
+      else
+        if m.compact_metadata
+        then ok (some (abi_names.desc_mode.PclnForm.Packed true))
+        else ok (some (abi_names.desc_mode.PclnForm.Packed false))
+    else
+      let i2 ← lift (extra &&& i)
+      if i2 != 0#u32
+      then ok (some (abi_names.desc_mode.PclnForm.Compact has_paged))
+      else ok (some abi_names.desc_mode.PclnForm.Flat)
+  else
+    if non_paged_compact
+    then
+      if packed
+      then
+        if m.delta_pcln
+        then ok (some (abi_names.desc_mode.PclnForm.Packed true))
+        else
+          if m.compact_metadata
+          then ok (some (abi_names.desc_mode.PclnForm.Packed true))
+          else ok (some (abi_names.desc_mode.PclnForm.Packed false))
+      else
+        let i2 ← lift (extra &&& i)
+        if i2 != 0#u32
+        then ok (some (abi_names.desc_mode.PclnForm.Compact has_paged))
+        else ok (some abi_names.desc_mode.PclnForm.Flat)
+    else
+      if m.delta_pcln
+      then ok none
+      else
+        if m.paged_pcln != has_paged
+        then ok none
+        else
+          if packed
+          then
+            if m.delta_pcln
+            then ok (some (abi_names.desc_mode.PclnForm.Packed true))
+            else
+              if m.compact_metadata
+              then ok (some (abi_names.desc_mode.PclnForm.Packed true))
+              else ok (some (abi_names.desc_mode.PclnForm.Packed false))
+          else
+            let i2 ← lift (extra &&& i)
+            if i2 != 0#u32
+            then ok (some (abi_names.desc_mode.PclnForm.Compact has_paged))
+            else ok (some abi_names.desc_mode.PclnForm.Flat)
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_BUNDLE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_FLAG_BUNDLE : Result Std.U64 :=
+  1#u64 <<< 51#i32
+
+/-- [beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES]
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.PROGRAM_DESC_FLAG_BIF_FAMILIES : Result Std.U64 :=
+  1#u64 <<< 50#i32
+
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_MASK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_FLAG_MASK : Result Std.U64 := do
+  let i ← abi_names.PROGRAM_DESC_FLAG_BIF_FAMILIES
+  let i1 ← abi_names.tables.PROGRAM_DESC_FLAG_BUNDLE
+  ok (i ||| i1)
+
 /-- [beamc_core::abi_names::tables::STACK_MAP_PAGE_SHIFT]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi_names.tables.STACK_MAP_PAGE_SHIFT : Std.U32 := 12#u32
+
+/-- [beamc_core::abi_names::tables::STACK_MAP_PC_MASK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.STACK_MAP_PC_MASK : Result Std.U32 := do
+  let i ← 1#u32 <<< abi_names.tables.STACK_MAP_PAGE_SHIFT
+  i - 1#u32
 
 /-- [beamc_core::abi_names::tables::STACK_MAP_DESCRIPTOR_BITS]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
@@ -69,23 +420,187 @@ def abi_names.tables.STACK_MAP_DESCRIPTOR_MASK : Result Std.U32 := do
   let i1 ← 1#u32 <<< i
   i1 - 1#u32
 
-/-- [beamc_core::abi_names::tables::COMPACT_PCLN]
+/-- [beamc_core::abi_names::tables::PACKED_STACK_MAP_WORD_PCS]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def abi_names.tables.COMPACT_PCLN : Result Std.U32 := 1#u32 <<< 31#i32
+def abi_names.tables.PACKED_STACK_MAP_WORD_PCS : Result Std.U32 :=
+  1#u32 <<< 31#i32
 
-/-- [beamc_core::abi_names::tables::PAGED_PCLN]
+/-- [beamc_core::abi_names::tables::PACKED_STACK_MAP_BLOCK_ROWS]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def abi_names.tables.PAGED_PCLN : Result Std.U32 := 1#u32 <<< 30#i32
+def abi_names.tables.PACKED_STACK_MAP_BLOCK_ROWS : Std.Usize := 64#usize
+
+/-- [beamc_core::abi_names::tables::SCALED_STACK_MAP_BINARY_BASE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.SCALED_STACK_MAP_BINARY_BASE : Std.U8 := 192#u8
+
+/-- [beamc_core::abi_names::tables::SCALED_V2_BINARY_BASE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.SCALED_V2_BINARY_BASE : Std.U8 := 96#u8
+
+/-- [beamc_core::abi_names::tables::SCALED_V2_REG_TERM_BASE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.SCALED_V2_REG_TERM_BASE : Std.U8 := 112#u8
+
+/-- [beamc_core::abi_names::tables::SCALED_V2_REG_BINARY_BASE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.SCALED_V2_REG_BINARY_BASE : Std.U8 := 120#u8
+
+/-- [beamc_core::abi_names::tables::SCALED_V2_CSR_MASK_BASE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.SCALED_V2_CSR_MASK_BASE : Std.U8 := 128#u8
+
+/-- [beamc_core::abi_names::tables::STACK_MAP_SLOT_SCALE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.STACK_MAP_SLOT_SCALE : Std.U16 := 8#u16
+
+/-- [beamc_core::abi_names::tables::COMPACT_STACK_MAP_BLOCK_ROWS]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.COMPACT_STACK_MAP_BLOCK_ROWS : Std.Usize := 128#usize
+
+/-- [beamc_core::abi_names::tables::STACK_MAP_WIDE_ROOT]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.STACK_MAP_WIDE_ROOT : Result Std.U32 := 1#u32 <<< 31#i32
+
+/-- [beamc_core::abi_names::tables::COMPACT_STACK_MAP_DEFLATED]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.COMPACT_STACK_MAP_DEFLATED : Std.U32 := 1#u32
+
+/-- [beamc_core::abi_names::tables::COMPACT_STACK_MAP_V2_SCALED]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.COMPACT_STACK_MAP_V2_SCALED : Std.U32 := 2#u32
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::ROOT_BITS]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.ROOT_BITS : Std.U32 := 19#u32
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::ROOT_MASK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.ROOT_MASK : Result Std.U32 := do
+  let i ← 1#u32 <<< abi_names.tables.CompactStackMapDescriptor.ROOT_BITS
+  i - 1#u32
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::WIDE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.WIDE : Result Std.U32 :=
+  1#u32 <<< abi_names.tables.CompactStackMapDescriptor.ROOT_BITS
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::COUNT_SHIFT]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.COUNT_SHIFT : Result Std.U32 :=
+  abi_names.tables.CompactStackMapDescriptor.ROOT_BITS + 1#u32
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::COUNT_MASK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.COUNT_MASK : Std.U32 := 31#u32
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::FRAME_SHIFT]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.FRAME_SHIFT
+  : Result Std.U32 := do
+  let i ← abi_names.tables.CompactStackMapDescriptor.COUNT_SHIFT
+  i + 5#u32
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::FRAME_ESCAPE]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.FRAME_ESCAPE
+  : Result Std.U32 := do
+  let i ← abi_names.tables.CompactStackMapDescriptor.FRAME_SHIFT
+  core.num.U32.MAX >>> i
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::ESCAPE_BITS]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs' -/
+@[global_simps, irreducible]
+def abi_names.tables.CompactStackMapDescriptor.ESCAPE_BITS
+  : Result Std.U32 := do
+  let i ← abi_names.tables.CompactStackMapDescriptor.FRAME_ESCAPE
+  let i1 ← abi_names.tables.CompactStackMapDescriptor.FRAME_SHIFT
+  i <<< i1
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::overflow_index]:
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+def abi_names.tables.CompactStackMapDescriptor.overflow_index
+  (self : abi_names.tables.CompactStackMapDescriptor) :
+  Result (Option Std.Usize)
+  := do
+  let i ← abi_names.tables.CompactStackMapDescriptor.ESCAPE_BITS
+  if self.bits >= i
+  then
+    let i1 ← lift (~~~ i)
+    let i2 ← lift (self.bits &&& i1)
+    let i3 ← lift (UScalar.cast .Usize i2)
+    ok (some i3)
+  else ok none
+
+/-- [beamc_core::abi_names::tables::{beamc_core::abi_names::tables::CompactStackMapDescriptor}::decode]:
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+def abi_names.tables.CompactStackMapDescriptor.decode
+  (self : abi_names.tables.CompactStackMapDescriptor) (frame_scale : Std.U16) :
+  Result abi_names.tables.StackMapDescriptor
+  := do
+  let i ← abi_names.tables.CompactStackMapDescriptor.WIDE
+  let i1 ← lift (self.bits &&& i)
+  let i2 ← 31#u32 - abi_names.tables.CompactStackMapDescriptor.ROOT_BITS
+  let wide ← i1 <<< i2
+  let i3 ← abi_names.tables.CompactStackMapDescriptor.ROOT_MASK
+  let i4 ← lift (self.bits &&& i3)
+  let i5 ← lift (i4 ||| wide)
+  let i6 ← abi_names.tables.CompactStackMapDescriptor.FRAME_SHIFT
+  let i7 ← self.bits >>> i6
+  let i8 ← lift (UScalar.cast .U16 i7)
+  let i9 ← i8 * frame_scale
+  let i10 ← abi_names.tables.CompactStackMapDescriptor.COUNT_SHIFT
+  let i11 ← self.bits >>> i10
+  let i12 ←
+    lift (i11 &&& abi_names.tables.CompactStackMapDescriptor.COUNT_MASK)
+  let i13 ← lift (UScalar.cast .U16 i12)
+  ok { first_root := i5, frame_size := i9, root_count := i13 }
 
 /-- [beamc_core::abi_names::tables::PCLN_PAGE_SHIFT]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi_names.tables.PCLN_PAGE_SHIFT : Std.U32 := 12#u32
+
+/-- [beamc_core::abi_names::tables::PCLN_PC_MASK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PCLN_PC_MASK : Result Std.U32 := do
+  let i ← 1#u32 <<< abi_names.tables.PCLN_PAGE_SHIFT
+  i - 1#u32
 
 /-- [beamc_core::abi_names::tables::PCLN_LINE_BITS]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
@@ -94,11 +609,26 @@ def abi_names.tables.PCLN_PAGE_SHIFT : Std.U32 := 12#u32
 def abi_names.tables.PCLN_LINE_BITS : Result Std.U32 :=
   core.num.U32.BITS - abi_names.tables.PCLN_PAGE_SHIFT
 
+/-- [beamc_core::abi_names::tables::PCLN_LINE_MASK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PCLN_LINE_MASK : Result Std.U32 := do
+  let i ← abi_names.tables.PCLN_LINE_BITS
+  let i1 ← 1#u32 <<< i
+  i1 - 1#u32
+
 /-- [beamc_core::abi_names::tables::CODE_OFFSET_TABLE]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 @[global_simps, irreducible]
 def abi_names.tables.CODE_OFFSET_TABLE : Std.U32 := 1#u32
+
+/-- [beamc_core::abi_names::tables::REFLECTION_RAW_BLOCK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.REFLECTION_RAW_BLOCK : Result Std.U32 := 1#u32 <<< 31#i32
 
 /-- [beamc_core::abi_names::tables::ON_LOAD_MODULE_TABLE]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
@@ -141,6 +671,31 @@ def abi_names.tables.PACKED_LITERAL_OFFSET_TABLE : Std.U32 := 2#u32
     Visibility: public -/
 @[global_simps, irreducible]
 def abi_names.tables.PACKED_LITERAL_READONLY : Std.U32 := 4#u32
+
+/-- [beamc_core::abi_names::tables::PCLN_BLOCK_BYTES]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PCLN_BLOCK_BYTES : Result Std.Usize :=
+  64#usize * 1024#usize
+
+/-- [beamc_core::abi_names::tables::PCLN_INLINE_LIMIT]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PCLN_INLINE_LIMIT : Std.Usize := 32#usize
+
+/-- [beamc_core::abi_names::tables::PCLN_DELTA_BLOCK]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PCLN_DELTA_BLOCK : Result Std.U32 := 1#u32 <<< 31#i32
+
+/-- [beamc_core::abi_names::PROGRAM_DESC_SYMBOL]
+    Source: 'crates/beamc-core/src/abi_names.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.PROGRAM_DESC_SYMBOL : Str := toStr "beamc_program_desc"
 
 /-- [beamc_core::encode::aarch64::FP]
     Source: 'crates/beamc-core/src/encode/aarch64.rs'
@@ -4581,6 +5136,129 @@ def encode.verify.a64.check_ret
       encode.verify.verr (toStr "aarch64: outlined call stub without ret")
     ok (core.result.Result.Err ce, w)
 
+/-- [beamc_core::encode::verify::reds_cost]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.reds_cost
+  (f : mach.PhysMachFunction) (s : encode.verify.Step) (reds : Std.U8) :
+  Result Std.U32
+  := do
+  let k ← lift (UScalar.cast .Usize s.first)
+  let i ← k + 1#usize
+  let i1 := alloc.vec.Vec.len f.ops
+  if i >= i1
+  then ok 0#u32
+  else
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+        f.ops k
+    let mo1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+        f.ops i
+    match mo with
+    | mach.MachOp.Label _ => ok 0#u32
+    | mach.MachOp.MovRR _ _ => ok 0#u32
+    | mach.MachOp.MovRI _ _ => ok 0#u32
+    | mach.MachOp.Load _ _ _ => ok 0#u32
+    | mach.MachOp.Store _ _ _ => ok 0#u32
+    | mach.MachOp.Lea _ _ _ => ok 0#u32
+    | mach.MachOp.AluRR _ _ _ => ok 0#u32
+    | mach.MachOp.AluRI ao dst imm =>
+      match mo1 with
+      | mach.MachOp.Label _ => ok 0#u32
+      | mach.MachOp.MovRR _ _ => ok 0#u32
+      | mach.MachOp.MovRI _ _ => ok 0#u32
+      | mach.MachOp.Load _ _ _ => ok 0#u32
+      | mach.MachOp.Store _ _ _ => ok 0#u32
+      | mach.MachOp.Lea _ _ _ => ok 0#u32
+      | mach.MachOp.AluRR _ _ _ => ok 0#u32
+      | mach.MachOp.AluRI _ _ _ => ok 0#u32
+      | mach.MachOp.MulOvf _ _ => ok 0#u32
+      | mach.MachOp.Shift _ _ _ => ok 0#u32
+      | mach.MachOp.CmpRR _ _ => ok 0#u32
+      | mach.MachOp.CmpRI _ _ => ok 0#u32
+      | mach.MachOp.SetCC _ _ => ok 0#u32
+      | mach.MachOp.Jmp _ => ok 0#u32
+      | mach.MachOp.Jcc c _ =>
+        match ao with
+        | mach.AluOp.Add => ok 0#u32
+        | mach.AluOp.Sub =>
+          match c with
+          | mach.Cond.Eq => ok 0#u32
+          | mach.Cond.Ne => ok 0#u32
+          | mach.Cond.Lt => ok 0#u32
+          | mach.Cond.Le =>
+            if dst = reds
+            then if imm > 0#i32
+                 then ok (IScalar.hcast .U32 imm)
+                 else ok 0#u32
+            else ok 0#u32
+          | mach.Cond.Gt => ok 0#u32
+          | mach.Cond.Ge => ok 0#u32
+          | mach.Cond.Ult => ok 0#u32
+          | mach.Cond.Ule => ok 0#u32
+          | mach.Cond.Ugt => ok 0#u32
+          | mach.Cond.Uge => ok 0#u32
+          | mach.Cond.Ovf => ok 0#u32
+          | mach.Cond.NoOvf => ok 0#u32
+          | mach.Cond.MulOvf => ok 0#u32
+          | mach.Cond.Unord => ok 0#u32
+          | mach.Cond.Ord => ok 0#u32
+        | mach.AluOp.And => ok 0#u32
+        | mach.AluOp.Or => ok 0#u32
+        | mach.AluOp.Xor => ok 0#u32
+        | mach.AluOp.Mul => ok 0#u32
+      | mach.MachOp.DivRem _ => ok 0#u32
+      | mach.MachOp.CallFunc _ _ => ok 0#u32
+      | mach.MachOp.CallRt _ _ => ok 0#u32
+      | mach.MachOp.TailJmpFunc _ => ok 0#u32
+      | mach.MachOp.GrowStack _ => ok 0#u32
+      | mach.MachOp.FrameEnter _ => ok 0#u32
+      | mach.MachOp.FrameExit _ => ok 0#u32
+      | mach.MachOp.Ret => ok 0#u32
+      | mach.MachOp.Trap => ok 0#u32
+      | mach.MachOp.LeaSym _ _ => ok 0#u32
+      | mach.MachOp.PrimDesc _ _ => ok 0#u32
+      | mach.MachOp.CallInd _ _ => ok 0#u32
+      | mach.MachOp.TailJmpInd _ => ok 0#u32
+      | mach.MachOp.LoadIdx _ _ _ _ => ok 0#u32
+      | mach.MachOp.Bswap _ _ => ok 0#u32
+      | mach.MachOp.RorRI _ _ => ok 0#u32
+      | mach.MachOp.FloatBin _ _ _ _ => ok 0#u32
+      | mach.MachOp.FloatSqrt _ _ => ok 0#u32
+      | mach.MachOp.FloatNeg _ _ => ok 0#u32
+      | mach.MachOp.IntToFloat _ _ => ok 0#u32
+      | mach.MachOp.FloatToInt _ _ => ok 0#u32
+      | mach.MachOp.FloatCmp _ _ => ok 0#u32
+    | mach.MachOp.MulOvf _ _ => ok 0#u32
+    | mach.MachOp.Shift _ _ _ => ok 0#u32
+    | mach.MachOp.CmpRR _ _ => ok 0#u32
+    | mach.MachOp.CmpRI _ _ => ok 0#u32
+    | mach.MachOp.SetCC _ _ => ok 0#u32
+    | mach.MachOp.Jmp _ => ok 0#u32
+    | mach.MachOp.Jcc _ _ => ok 0#u32
+    | mach.MachOp.DivRem _ => ok 0#u32
+    | mach.MachOp.CallFunc _ _ => ok 0#u32
+    | mach.MachOp.CallRt _ _ => ok 0#u32
+    | mach.MachOp.TailJmpFunc _ => ok 0#u32
+    | mach.MachOp.GrowStack _ => ok 0#u32
+    | mach.MachOp.FrameEnter _ => ok 0#u32
+    | mach.MachOp.FrameExit _ => ok 0#u32
+    | mach.MachOp.Ret => ok 0#u32
+    | mach.MachOp.Trap => ok 0#u32
+    | mach.MachOp.LeaSym _ _ => ok 0#u32
+    | mach.MachOp.PrimDesc _ _ => ok 0#u32
+    | mach.MachOp.CallInd _ _ => ok 0#u32
+    | mach.MachOp.TailJmpInd _ => ok 0#u32
+    | mach.MachOp.LoadIdx _ _ _ _ => ok 0#u32
+    | mach.MachOp.Bswap _ _ => ok 0#u32
+    | mach.MachOp.RorRI _ _ => ok 0#u32
+    | mach.MachOp.FloatBin _ _ _ _ => ok 0#u32
+    | mach.MachOp.FloatSqrt _ _ => ok 0#u32
+    | mach.MachOp.FloatNeg _ _ => ok 0#u32
+    | mach.MachOp.IntToFloat _ _ => ok 0#u32
+    | mach.MachOp.FloatToInt _ _ => ok 0#u32
+    | mach.MachOp.FloatCmp _ _ => ok 0#u32
+
 /-- [beamc_core::encode::verify::bind_label]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.bind_label
@@ -5057,50 +5735,99 @@ def encode.verify.a64.a64_step
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue _ =>
-        match pre with
-        | none =>
-          let ce ←
-            encode.verify.verr (toStr "aarch64: step without expectation")
-          ok (core.result.Result.Err ce, w2, c1)
-        | some e =>
-          let b ← alloc.vec.Vec.is_empty e.fields
-          let b1 ← alloc.vec.Vec.is_empty e.sps
-          if val && ((¬ b) || (¬ b1))
-          then
+        let cost ← encode.verify.reds_cost f s mach.A64_REGS.reds
+        if cost != 0#u32
+        then
+          let v ← alloc.vec.Vec.push w2.reds («at», cost)
+          match pre with
+          | none =>
             let ce ←
-              encode.verify.verr (toStr "aarch64: outlined step with fields")
+              encode.verify.verr (toStr "aarch64: step without expectation")
+            ok (core.result.Result.Err ce, { w2 with reds := v }, c1)
+          | some e =>
+            let b ← alloc.vec.Vec.is_empty e.fields
+            let b1 ← alloc.vec.Vec.is_empty e.sps
+            if val && ((¬ b) || (¬ b1))
+            then
+              let ce ←
+                encode.verify.verr (toStr "aarch64: outlined step with fields")
+              ok (core.result.Result.Err ce, { w2 with reds := v }, c1)
+            else
+              let r2 ← encode.verify.a64.rule_of s e
+              let i3 ← encode.verify.STAT_RULE + r2
+              let i4 ← Array.index_usize w2.stats i3
+              let i5 ← i4 + 1#u64
+              let a ← Array.update w2.stats i3 i5
+              let i6 ← lift (core.convert.num.FromU64Bool.from val)
+              let i7 ← encode.verify.STAT_RULE + 15#usize
+              let i8 ← Array.index_usize a i7
+              let i9 ← i8 + i6
+              let a1 ← Array.update a i7 i9
+              let (r3, w3) ←
+                encode.verify.a64.check_step prog out prims
+                  { w2 with reds := v, stats := a1 } fi «at» e
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let i10 ← c1.stub + val1
+                let new_stub ← encode.verify.sel_u32 val i10 c1.stub
+                let i11 ← c1.cur + val1
+                let new_cur ← encode.verify.sel_u32 val c1.cur i11
+                let i12 ← Array.index_usize w3.stats 0#usize
+                let i13 ← i12 + 1#u64
+                let a2 ← Array.update w3.stats 0#usize i13
+                ok (core.result.Result.Ok (), { w3 with stats := a2 },
+                  { c1 with cur := new_cur, stub := new_stub })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r4 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r4, w3, c1)
+        else
+          match pre with
+          | none =>
+            let ce ←
+              encode.verify.verr (toStr "aarch64: step without expectation")
             ok (core.result.Result.Err ce, w2, c1)
-          else
-            let r2 ← encode.verify.a64.rule_of s e
-            let i3 ← encode.verify.STAT_RULE + r2
-            let i4 ← Array.index_usize w2.stats i3
-            let i5 ← i4 + 1#u64
-            let a ← Array.update w2.stats i3 i5
-            let i6 ← lift (core.convert.num.FromU64Bool.from val)
-            let i7 ← encode.verify.STAT_RULE + 15#usize
-            let i8 ← Array.index_usize a i7
-            let i9 ← i8 + i6
-            let a1 ← Array.update a i7 i9
-            let (r3, w3) ←
-              encode.verify.a64.check_step prog out prims
-                { w2 with stats := a1 } fi «at» e
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue val1 =>
-              let i10 ← c1.stub + val1
-              let new_stub ← encode.verify.sel_u32 val i10 c1.stub
-              let i11 ← c1.cur + val1
-              let new_cur ← encode.verify.sel_u32 val c1.cur i11
-              let i12 ← Array.index_usize w3.stats 0#usize
-              let i13 ← i12 + 1#u64
-              let a2 ← Array.update w3.stats 0#usize i13
-              ok (core.result.Result.Ok (), { w3 with stats := a2 },
-                { c1 with cur := new_cur, stub := new_stub })
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r4 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r4, w3, c1)
+          | some e =>
+            let b ← alloc.vec.Vec.is_empty e.fields
+            let b1 ← alloc.vec.Vec.is_empty e.sps
+            if val && ((¬ b) || (¬ b1))
+            then
+              let ce ←
+                encode.verify.verr (toStr "aarch64: outlined step with fields")
+              ok (core.result.Result.Err ce, w2, c1)
+            else
+              let r2 ← encode.verify.a64.rule_of s e
+              let i3 ← encode.verify.STAT_RULE + r2
+              let i4 ← Array.index_usize w2.stats i3
+              let i5 ← i4 + 1#u64
+              let a ← Array.update w2.stats i3 i5
+              let i6 ← lift (core.convert.num.FromU64Bool.from val)
+              let i7 ← encode.verify.STAT_RULE + 15#usize
+              let i8 ← Array.index_usize a i7
+              let i9 ← i8 + i6
+              let a1 ← Array.update a i7 i9
+              let (r3, w3) ←
+                encode.verify.a64.check_step prog out prims
+                  { w2 with stats := a1 } fi «at» e
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
+                let i10 ← c1.stub + val1
+                let new_stub ← encode.verify.sel_u32 val i10 c1.stub
+                let i11 ← c1.cur + val1
+                let new_cur ← encode.verify.sel_u32 val c1.cur i11
+                let i12 ← Array.index_usize w3.stats 0#usize
+                let i13 ← i12 + 1#u64
+                let a2 ← Array.update w3.stats 0#usize i13
+                ok (core.result.Result.Ok (), { w3 with stats := a2 },
+                  { c1 with cur := new_cur, stub := new_stub })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r4 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r4, w3, c1)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r2 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -5781,6 +6508,1251 @@ def encode.verify.a64.local_target
   match o with
   | none => ok (-1)#i64
   | some word => encode.verify.a64.branch_target word pos width
+
+/-- [beamc_core::encode::verify::inflate::get_bits]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.get_bits_loop.body
+  (input : Slice Std.U8) (n : Std.U32) (b : encode.verify.inflate.Bits)
+  (v : Std.U32) (i : Std.U32) :
+  Result (ControlFlow (encode.verify.inflate.Bits × Std.U32 × Std.U32)
+    (Std.U32 × encode.verify.inflate.Bits))
+  := do
+  if i < n
+  then
+    if b.ok
+    then
+      let byte ← b.pos / 8#usize
+      let i1 := Slice.len input
+      let (i2, b1, v1) ←
+        if byte < i1
+        then
+          do
+          let i3 ← Slice.index_usize input byte
+          let i4 ← b.pos % 8#usize
+          let i5 ← i3 >>> i4
+          let bit ← lift (i5 &&& 1#u8)
+          let i6 ← lift (core.convert.num.FromU32U8.from bit)
+          let i7 ← i6 <<< i
+          let v2 ← lift (v ||| i7)
+          let i8 ← b.pos + 1#usize
+          ok (i8, b.ok, v2)
+        else ok (b.pos, false, v)
+      let i3 ← i + 1#u32
+      ok (cont ({ b with pos := i2, ok := b1 }, v1, i3))
+    else ok (done (v, b))
+  else ok (done (v, b))
+
+/-- [beamc_core::encode::verify::inflate::get_bits]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.get_bits_loop
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (n : Std.U32)
+  (v : Std.U32) (i : Std.U32) :
+  Result (Std.U32 × encode.verify.inflate.Bits)
+  := do
+  loop
+    (fun (b1, v1, i1) => encode.verify.inflate.get_bits_loop.body input n b1 v1
+      i1)
+    (b, v, i)
+
+/-- [beamc_core::encode::verify::inflate::get_bits]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[reducible]
+def encode.verify.inflate.get_bits
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (n : Std.U32) :
+  Result (Std.U32 × encode.verify.inflate.Bits)
+  := do
+  encode.verify.inflate.get_bits_loop input b n 0#u32 0#u32
+
+/-- [beamc_core::encode::verify::inflate::CODE_LENGTHS]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.CODE_LENGTHS : Std.U8 := 0#u8
+
+/-- [beamc_core::encode::verify::inflate::LENS_OR_DISTS]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.LENS_OR_DISTS : Std.U8 := 1#u8
+
+/-- [beamc_core::encode::verify::inflate::FIXED]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible] def encode.verify.inflate.FIXED : Std.U8 := 2#u8
+
+/-- [beamc_core::encode::verify::inflate::build]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.build_loop0.body
+  (lengths : Slice Std.U8) (count : alloc.vec.Vec Std.U16) (s : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U16) × Std.Usize) (alloc.vec.Vec
+    Std.U16))
+  := do
+  let i := Slice.len lengths
+  if s < i
+  then
+    let i1 ← Slice.index_usize lengths s
+    let l ← lift (UScalar.cast .Usize i1)
+    let count1 ←
+      if l < 16#usize
+      then
+        do
+        let (i2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U16) count l
+        let i3 ← i2 + 1#u16
+        ok (index_mut_back i3)
+      else ok count
+    let s1 ← s + 1#usize
+    ok (cont (count1, s1))
+  else ok (done count)
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop0
+  (lengths : Slice Std.U8) (count : alloc.vec.Vec Std.U16) (s : Std.Usize) :
+  Result (alloc.vec.Vec Std.U16)
+  := do
+  loop
+    (fun (count1, s1) => encode.verify.inflate.build_loop0.body lengths count1
+      s1)
+    (count, s)
+
+/-- [beamc_core::encode::verify::inflate::build]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.build_loop1.body
+  (count : alloc.vec.Vec Std.U16) (ok1 : Bool) (left : Std.I32)
+  (max : Std.Usize) (len : Std.Usize) :
+  Result (ControlFlow (Bool × Std.I32 × Std.Usize × Std.Usize) (Bool ×
+    Std.I32 × Std.Usize))
+  := do
+  if len < 16#usize
+  then
+    if ok1
+    then
+      let i ← left * 2#i32
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
+          count len
+      let i2 ← I32.Insts.CoreConvertFromU16.from i1
+      let left1 ← i - i2
+      let ok2 ← if left1 < 0#i32
+                  then ok false
+                  else ok ok1
+      let max1 ← if i1 != 0#u16
+                   then ok len
+                   else ok max
+      let len1 ← len + 1#usize
+      ok (cont (ok2, left1, max1, len1))
+    else ok (done (ok1, left, max))
+  else ok (done (ok1, left, max))
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop1
+  (count : alloc.vec.Vec Std.U16) (ok1 : Bool) (left : Std.I32)
+  (max : Std.Usize) (len : Std.Usize) :
+  Result (Bool × Std.I32 × Std.Usize)
+  := do
+  loop
+    (fun (ok2, left1, max1, len1) => encode.verify.inflate.build_loop1.body
+      count ok2 left1 max1 len1)
+    (ok1, left, max, len)
+
+/-- [beamc_core::encode::verify::inflate::build]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.build_loop2.body
+  (count : alloc.vec.Vec Std.U16) (len : Std.Usize)
+  (offs : alloc.vec.Vec Std.U16) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U16)) (alloc.vec.Vec
+    Std.U16))
+  := do
+  if len < 15#usize
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16) offs
+        len
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16) count
+        len
+    let i2 ← i + i1
+    let i3 ← len + 1#usize
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U16)
+        offs i3
+    let offs1 := index_mut_back i2
+    ok (cont (i3, offs1))
+  else ok (done offs)
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 2:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop2
+  (count : alloc.vec.Vec Std.U16) (len : Std.Usize)
+  (offs : alloc.vec.Vec Std.U16) :
+  Result (alloc.vec.Vec Std.U16)
+  := do
+  loop
+    (fun (len1, offs1) => encode.verify.inflate.build_loop2.body count len1
+      offs1)
+    (len, offs)
+
+/-- [beamc_core::encode::verify::inflate::build]: loop body 3:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.build_loop3.body
+  (lengths : Slice Std.U8) (s : Std.Usize) (offs : alloc.vec.Vec Std.U16)
+  (symbol : alloc.vec.Vec Std.U16) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U16) × (alloc.vec.Vec
+    Std.U16)) (alloc.vec.Vec Std.U16))
+  := do
+  let i := Slice.len lengths
+  if s < i
+  then
+    let i1 ← Slice.index_usize lengths s
+    let l ← lift (UScalar.cast .Usize i1)
+    let (offs1, symbol1) ←
+      if l != 0#usize
+      then
+        if l < 16#usize
+        then
+          do
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
+              offs l
+          let «at» ← lift (UScalar.cast .Usize i2)
+          let i3 := alloc.vec.Vec.len symbol
+          let symbol2 ←
+            if «at» < i3
+            then
+              do
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.U16) symbol «at»
+              let i4 ← lift (UScalar.cast .U16 s)
+              ok (index_mut_back i4)
+            else ok symbol
+          let (i4, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U16) offs l
+          let i5 ← i4 + 1#u16
+          let offs2 := index_mut_back i5
+          ok (offs2, symbol2)
+        else ok (offs, symbol)
+      else ok (offs, symbol)
+    let s1 ← s + 1#usize
+    ok (cont (s1, offs1, symbol1))
+  else ok (done symbol)
+
+/-- [beamc_core::encode::verify::inflate::build]: loop 3:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.build_loop3
+  (lengths : Slice Std.U8) (s : Std.Usize) (offs : alloc.vec.Vec Std.U16)
+  (symbol : alloc.vec.Vec Std.U16) :
+  Result (alloc.vec.Vec Std.U16)
+  := do
+  loop
+    (fun (s1, offs1, symbol1) => encode.verify.inflate.build_loop3.body lengths
+      s1 offs1 symbol1)
+    (s, offs, symbol)
+
+/-- [beamc_core::encode::verify::inflate::build]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.build
+  (lengths : Slice Std.U8) (kind : Std.U8) :
+  Result (Option encode.verify.inflate.Huffman)
+  := do
+  let count ←
+    alloc.vec.Vec.resize core.clone.CloneU16 (alloc.vec.Vec.new Std.U16)
+      16#usize 0#u16
+  let count1 ← encode.verify.inflate.build_loop0 lengths count 0#usize
+  let (ok1, left, max) ←
+    encode.verify.inflate.build_loop1 count1 true 1#i32 0#usize 1#usize
+  let ok2 ←
+    if ok1
+    then
+      if left > 0#i32
+      then
+        if max != 0#usize
+        then
+          if kind != encode.verify.inflate.FIXED
+          then
+            if kind = encode.verify.inflate.CODE_LENGTHS
+            then ok false
+            else if max != 1#usize
+                 then ok false
+                 else ok ok1
+          else ok ok1
+        else ok ok1
+      else ok ok1
+    else ok ok1
+  let offs ← encode.verify.inflate.build_loop2 count1 1#usize count
+  let i := Slice.len lengths
+  let symbol ←
+    alloc.vec.Vec.resize core.clone.CloneU16 (alloc.vec.Vec.new Std.U16) i
+      0#u16
+  let symbol1 ← encode.verify.inflate.build_loop3 lengths 0#usize offs symbol
+  if ok2
+  then ok (some { count := count1, symbol := symbol1 })
+  else ok none
+
+/-- [beamc_core::encode::verify::inflate::decode]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.decode_loop.body
+  (input : Slice Std.U8) (h : encode.verify.inflate.Huffman)
+  (b : encode.verify.inflate.Bits) (code : Std.I32) (first : Std.I32)
+  (index : Std.I32) (len : Std.Usize) (found : Option Std.U16) :
+  Result (ControlFlow (encode.verify.inflate.Bits × Std.I32 × Std.I32 ×
+    Std.I32 × Std.Usize × (Option Std.U16)) (encode.verify.inflate.Bits ×
+    (Option Std.U16)))
+  := do
+  if len < 16#usize
+  then
+    let b1 := core.option.Option.is_none found
+    if b1
+    then
+      if b.ok
+      then
+        let (i, b2) ← encode.verify.inflate.get_bits input b 1#u32
+        let i1 ← lift (UScalar.hcast .I32 i)
+        let code1 ← lift (code ||| i1)
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U16)
+            h.count len
+        let count ← I32.Insts.CoreConvertFromU16.from i2
+        let i3 ← code1 - count
+        if i3 < first
+        then
+          let i4 ← code1 - first
+          let i5 ← index + i4
+          let «at» ← lift (IScalar.hcast .Usize i5)
+          let i6 := alloc.vec.Vec.len h.symbol
+          if «at» < i6
+          then
+            let i7 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U16) h.symbol «at»
+            ok (cont (b2, code1, first, index, len, some i7))
+          else
+            ok (cont ({ b2 with ok := false }, code1, first, index, len,
+              found))
+        else
+          let index1 ← index + count
+          let first1 ← first + count
+          let first2 ← first1 * 2#i32
+          let code2 ← code1 * 2#i32
+          let len1 ← len + 1#usize
+          ok (cont (b2, code2, first2, index1, len1, found))
+      else ok (done (b, found))
+    else ok (done (b, found))
+  else ok (done (b, found))
+
+/-- [beamc_core::encode::verify::inflate::decode]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.decode_loop
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (h : encode.verify.inflate.Huffman) (code : Std.I32) (first : Std.I32)
+  (index : Std.I32) (len : Std.Usize) (found : Option Std.U16) :
+  Result (encode.verify.inflate.Bits × (Option Std.U16))
+  := do
+  loop
+    (fun (b1, code1, first1, index1, len1, found1) =>
+      encode.verify.inflate.decode_loop.body input h b1 code1 first1 index1
+      len1 found1)
+    (b, code, first, index, len, found)
+
+/-- [beamc_core::encode::verify::inflate::decode]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.decode
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (h : encode.verify.inflate.Huffman) :
+  Result ((Option Std.U16) × encode.verify.inflate.Bits)
+  := do
+  let (b1, found) ←
+    encode.verify.inflate.decode_loop input b h 0#i32 0#i32 0#i32 1#usize none
+  if b1.ok
+  then ok (found, b1)
+  else ok (none, b1)
+
+/-- [beamc_core::encode::verify::inflate::LEN_BASE]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.LEN_BASE : Array Std.U16 29#usize :=
+  Array.make 29#usize [
+    3#u16, 4#u16, 5#u16, 6#u16, 7#u16, 8#u16, 9#u16, 10#u16, 11#u16, 13#u16,
+    15#u16, 17#u16, 19#u16, 23#u16, 27#u16, 31#u16, 35#u16, 43#u16, 51#u16,
+    59#u16, 67#u16, 83#u16, 99#u16, 115#u16, 131#u16, 163#u16, 195#u16,
+    227#u16, 258#u16
+    ]
+
+/-- [beamc_core::encode::verify::inflate::LEN_EXTRA]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.LEN_EXTRA : Array Std.U8 29#usize :=
+  Array.make 29#usize [
+    0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 0#u8, 1#u8, 1#u8, 1#u8, 1#u8,
+    2#u8, 2#u8, 2#u8, 2#u8, 3#u8, 3#u8, 3#u8, 3#u8, 4#u8, 4#u8, 4#u8, 4#u8,
+    5#u8, 5#u8, 5#u8, 5#u8, 0#u8
+    ]
+
+/-- [beamc_core::encode::verify::inflate::DIST_BASE]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.DIST_BASE : Array Std.U16 30#usize :=
+  Array.make 30#usize [
+    1#u16, 2#u16, 3#u16, 4#u16, 5#u16, 7#u16, 9#u16, 13#u16, 17#u16, 25#u16,
+    33#u16, 49#u16, 65#u16, 97#u16, 129#u16, 193#u16, 257#u16, 385#u16,
+    513#u16, 769#u16, 1025#u16, 1537#u16, 2049#u16, 3073#u16, 4097#u16,
+    6145#u16, 8193#u16, 12289#u16, 16385#u16, 24577#u16
+    ]
+
+/-- [beamc_core::encode::verify::inflate::DIST_EXTRA]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.DIST_EXTRA : Array Std.U8 30#usize :=
+  Array.make 30#usize [
+    0#u8, 0#u8, 0#u8, 0#u8, 1#u8, 1#u8, 2#u8, 2#u8, 3#u8, 3#u8, 4#u8, 4#u8,
+    5#u8, 5#u8, 6#u8, 6#u8, 7#u8, 7#u8, 8#u8, 8#u8, 9#u8, 9#u8, 10#u8, 10#u8,
+    11#u8, 11#u8, 12#u8, 12#u8, 13#u8, 13#u8
+    ]
+
+/-- [beamc_core::encode::verify::inflate::copy_back]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.copy_back_loop.body
+  (dist : Std.Usize) (len : Std.Usize) (out : alloc.vec.Vec Std.U8)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  if k < len
+  then
+    let i := alloc.vec.Vec.len out
+    let i1 ← i - dist
+    let byte ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) out i1
+    let out1 ← alloc.vec.Vec.push out byte
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done out)
+
+/-- [beamc_core::encode::verify::inflate::copy_back]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.copy_back_loop
+  (out : alloc.vec.Vec Std.U8) (dist : Std.Usize) (len : Std.Usize)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, k1) => encode.verify.inflate.copy_back_loop.body dist len out1
+      k1)
+    (out, k)
+
+/-- [beamc_core::encode::verify::inflate::copy_back]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.copy_back
+  (out : alloc.vec.Vec Std.U8) (dist : Std.Usize) (len : Std.Usize)
+  (max_out : Std.Usize) (window : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.U8))
+  := do
+  if dist = 0#usize
+  then ok (false, out)
+  else
+    let i := alloc.vec.Vec.len out
+    if dist > i
+    then ok (false, out)
+    else
+      if dist > window
+      then ok (false, out)
+      else
+        let i1 := alloc.vec.Vec.len out
+        let i2 ← i1 + len
+        if i2 > max_out
+        then ok (false, out)
+        else
+          let out1 ←
+            encode.verify.inflate.copy_back_loop out dist len 0#usize
+          ok (true, out1)
+
+/-- [beamc_core::encode::verify::inflate::length_distance]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.length_distance
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (dist : encode.verify.inflate.Huffman) (sym : Std.U16)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  let i ← sym - 257#u16
+  let li ← lift (UScalar.cast .Usize i)
+  if li >= 29#usize
+  then ok (false, b, out)
+  else
+    let i1 ← Array.index_usize encode.verify.inflate.LEN_BASE li
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ← Array.index_usize encode.verify.inflate.LEN_EXTRA li
+    let i4 ← lift (core.convert.num.FromU32U8.from i3)
+    let (i5, b1) ← encode.verify.inflate.get_bits input b i4
+    let i6 ← lift (UScalar.cast .Usize i5)
+    let len ← i2 + i6
+    let (o, b2) ← encode.verify.inflate.decode input b1 dist
+    match o with
+    | none => ok (false, b2, out)
+    | some ds =>
+      let di ← lift (UScalar.cast .Usize ds)
+      if di >= 30#usize
+      then ok (false, b2, out)
+      else
+        let i7 ← Array.index_usize encode.verify.inflate.DIST_BASE di
+        let i8 ← lift (UScalar.cast .Usize i7)
+        let i9 ← Array.index_usize encode.verify.inflate.DIST_EXTRA di
+        let i10 ← lift (core.convert.num.FromU32U8.from i9)
+        let (i11, b3) ← encode.verify.inflate.get_bits input b2 i10
+        let i12 ← lift (UScalar.cast .Usize i11)
+        let d ← i8 + i12
+        if b3.ok
+        then
+          let (b4, out1) ←
+            encode.verify.inflate.copy_back out d len max_out b3.window
+          ok (b4, b3, out1)
+        else ok (false, b3, out)
+
+/-- [beamc_core::encode::verify::inflate::codes]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.codes_loop.body
+  (input : Slice Std.U8) (lit : encode.verify.inflate.Huffman)
+  (dist : encode.verify.inflate.Huffman) (max_out : Std.Usize)
+  (b : encode.verify.inflate.Bits) (out : alloc.vec.Vec Std.U8) (ok1 : Bool)
+  (done1 : Bool) :
+  Result (ControlFlow (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) ×
+    Bool × Bool) (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec
+    Std.U8)))
+  := do
+  if ok1
+  then
+    if done1
+    then ok (done (ok1, b, out))
+    else
+      let (o, b1) ← encode.verify.inflate.decode input b lit
+      match o with
+      | none => ok (cont (b1, out, false, done1))
+      | some sym =>
+        if sym < 256#u16
+        then
+          let i := alloc.vec.Vec.len out
+          if i < max_out
+          then
+            let i1 ← lift (UScalar.cast .U8 sym)
+            let out1 ← alloc.vec.Vec.push out i1
+            ok (cont (b1, out1, ok1, done1))
+          else ok (cont (b1, out, false, done1))
+        else
+          if sym = 256#u16
+          then ok (cont (b1, out, ok1, true))
+          else
+            let (ok2, b2, out1) ←
+              encode.verify.inflate.length_distance input b1 dist sym out
+                max_out
+            ok (cont (b2, out1, ok2, done1))
+  else ok (done (ok1, b, out))
+
+/-- [beamc_core::encode::verify::inflate::codes]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.codes_loop
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lit : encode.verify.inflate.Huffman) (dist : encode.verify.inflate.Huffman)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) (ok1 : Bool)
+  (done1 : Bool) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  loop
+    (fun (b1, out1, ok2, done2) => encode.verify.inflate.codes_loop.body input
+      lit dist max_out b1 out1 ok2 done2)
+    (b, out, ok1, done1)
+
+/-- [beamc_core::encode::verify::inflate::codes]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[reducible]
+def encode.verify.inflate.codes
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lit : encode.verify.inflate.Huffman) (dist : encode.verify.inflate.Huffman)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  encode.verify.inflate.codes_loop input b lit dist out max_out true false
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.fixed_tables_loop0.body
+  (l : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) ((alloc.vec.Vec
+    Std.U8) × Std.Usize))
+  := do
+  if s < 256#usize
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) l
+        s
+    let s1 ← s + 1#usize
+    let l1 := index_mut_back 9#u8
+    ok (cont (l1, s1))
+  else ok (done (l, s))
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.fixed_tables_loop0
+  (l : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize)
+  := do
+  loop
+    (fun (l1, s1) => encode.verify.inflate.fixed_tables_loop0.body l1 s1)
+    (l, s)
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.fixed_tables_loop1.body
+  (l : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  if s < 280#usize
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) l
+        s
+    let s1 ← s + 1#usize
+    let l1 := index_mut_back 7#u8
+    ok (cont (l1, s1))
+  else ok (done l)
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.fixed_tables_loop1
+  (l : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (l1, s1) => encode.verify.inflate.fixed_tables_loop1.body l1 s1)
+    (l, s)
+
+/-- [beamc_core::encode::verify::inflate::fixed_tables]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.fixed_tables
+  :
+  Result (Option (encode.verify.inflate.Huffman ×
+    encode.verify.inflate.Huffman))
+  := do
+  let l ←
+    alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+      288#usize 8#u8
+  let (l1, s) ← encode.verify.inflate.fixed_tables_loop0 l 144#usize
+  let l2 ← encode.verify.inflate.fixed_tables_loop1 l1 s
+  let d ←
+    alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) 30#usize
+      5#u8
+  let s1 := alloc.vec.Vec.deref l2
+  let o ← encode.verify.inflate.build s1 encode.verify.inflate.FIXED
+  let s2 := alloc.vec.Vec.deref d
+  let o1 ← encode.verify.inflate.build s2 encode.verify.inflate.FIXED
+  match o with
+  | none => ok none
+  | some a => match o1 with
+              | none => ok none
+              | some c => ok (some (a, c))
+
+/-- [beamc_core::encode::verify::inflate::CL_ORDER]
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[global_simps, irreducible]
+def encode.verify.inflate.CL_ORDER : Array Std.U8 19#usize :=
+  Array.make 19#usize [
+    16#u8, 17#u8, 18#u8, 0#u8, 8#u8, 7#u8, 9#u8, 6#u8, 10#u8, 5#u8, 11#u8,
+    4#u8, 12#u8, 3#u8, 13#u8, 2#u8, 14#u8, 1#u8, 15#u8
+    ]
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.read_lengths_loop0_loop0.body
+  (ok1 : Bool) (value : Std.U8) (rep : Std.Usize) (lengths : Slice Std.U8)
+  («at» : Std.Usize) (k : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U8) × Std.Usize × Std.Usize) ((Slice
+    Std.U8) × Std.Usize))
+  := do
+  if ok1
+  then
+    if k < rep
+    then
+      let s ← Slice.update lengths «at» value
+      let at1 ← «at» + 1#usize
+      let k1 ← k + 1#usize
+      ok (cont (s, at1, k1))
+    else ok (done (lengths, «at»))
+  else ok (done (lengths, «at»))
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.read_lengths_loop0_loop0
+  (lengths : Slice Std.U8) («at» : Std.Usize) (ok1 : Bool) (value : Std.U8)
+  (rep : Std.Usize) (k : Std.Usize) :
+  Result ((Slice Std.U8) × Std.Usize)
+  := do
+  loop
+    (fun (lengths1, at1, k1) =>
+      encode.verify.inflate.read_lengths_loop0_loop0.body ok1 value rep
+      lengths1 at1 k1)
+    (lengths, «at», k)
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.read_lengths_loop0.body
+  (input : Slice Std.U8) (lencode : encode.verify.inflate.Huffman)
+  (b : encode.verify.inflate.Bits) (lengths : Slice Std.U8)
+  («at» : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (encode.verify.inflate.Bits × (Slice Std.U8) ×
+    Std.Usize × Bool) (encode.verify.inflate.Bits × (Slice Std.U8) × Bool))
+  := do
+  let i := Slice.len lengths
+  if «at» < i
+  then
+    if ok1
+    then
+      let (o, b1) ← encode.verify.inflate.decode input b lencode
+      match o with
+      | none => ok (cont (b1, lengths, «at», false))
+      | some sym =>
+        if sym < 16#u16
+        then
+          let i1 ← lift (UScalar.cast .U8 sym)
+          let s ← Slice.update lengths «at» i1
+          let at1 ← «at» + 1#usize
+          ok (cont (b1, s, at1, ok1))
+        else
+          let (b2, ok2, value, rep) ←
+            if sym = 16#u16
+            then
+              if «at» = 0#usize
+              then ok (b1, false, 0#u8, 0#usize)
+              else
+                do
+                let i1 ← «at» - 1#usize
+                let i2 ← Slice.index_usize lengths i1
+                let (i3, b3) ← encode.verify.inflate.get_bits input b1 2#u32
+                let i4 ← lift (UScalar.cast .Usize i3)
+                let i5 ← 3#usize + i4
+                ok (b3, ok1, i2, i5)
+            else
+              do
+              let (b3, i1) ←
+                if sym = 17#u16
+                then
+                  do
+                  let (i2, b4) ←
+                    encode.verify.inflate.get_bits input b1 3#u32
+                  let i3 ← lift (UScalar.cast .Usize i2)
+                  let i4 ← 3#usize + i3
+                  ok (b4, i4)
+                else
+                  do
+                  let (i2, b4) ←
+                    encode.verify.inflate.get_bits input b1 7#u32
+                  let i3 ← lift (UScalar.cast .Usize i2)
+                  let i4 ← 11#usize + i3
+                  ok (b4, i4)
+              ok (b3, ok1, 0#u8, i1)
+          let i1 ← «at» + rep
+          let i2 := Slice.len lengths
+          let ok3 ← if i1 > i2
+                      then ok false
+                      else ok ok2
+          let (lengths1, at1) ←
+            encode.verify.inflate.read_lengths_loop0_loop0 lengths «at» ok3
+              value rep 0#usize
+          ok (cont (b2, lengths1, at1, ok3))
+    else ok (done (b, lengths, ok1))
+  else ok (done (b, lengths, ok1))
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.read_lengths_loop0
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lencode : encode.verify.inflate.Huffman) (lengths : Slice Std.U8)
+  («at» : Std.Usize) (ok1 : Bool) :
+  Result (encode.verify.inflate.Bits × (Slice Std.U8) × Bool)
+  := do
+  loop
+    (fun (b1, lengths1, at1, ok2) =>
+      encode.verify.inflate.read_lengths_loop0.body input lencode b1 lengths1
+      at1 ok2)
+    (b, lengths, «at», ok1)
+
+/-- [beamc_core::encode::verify::inflate::read_lengths]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.read_lengths
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (lencode : encode.verify.inflate.Huffman) (lengths : Slice Std.U8) :
+  Result (Bool × encode.verify.inflate.Bits × (Slice Std.U8))
+  := do
+  let (b1, lengths1, ok1) ←
+    encode.verify.inflate.read_lengths_loop0 input b lencode lengths 0#usize
+      true
+  if ok1
+  then ok (b1.ok, b1, lengths1)
+  else ok (false, b1, lengths1)
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.dynamic_tables_loop0.body
+  (input : Slice Std.U8) (ncode : Std.Usize) (b : encode.verify.inflate.Bits)
+  (cl : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (ControlFlow (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) ×
+    Std.Usize) (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8)))
+  := do
+  if i < ncode
+  then
+    let (i1, b1) ← encode.verify.inflate.get_bits input b 3#u32
+    let i2 ← Array.index_usize encode.verify.inflate.CL_ORDER i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8) cl
+        i3
+    let i4 ← lift (UScalar.cast .U8 i1)
+    let i5 ← i + 1#usize
+    let cl1 := index_mut_back i4
+    ok (cont (b1, cl1, i5))
+  else ok (done (b, cl))
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.dynamic_tables_loop0
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (ncode : Std.Usize)
+  (cl : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  loop
+    (fun (b1, cl1, i1) => encode.verify.inflate.dynamic_tables_loop0.body input
+      ncode b1 cl1 i1)
+    (b, cl, i)
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.dynamic_tables_loop1.body
+  (nlen : Std.Usize) (ndist : Std.Usize) (lengths : alloc.vec.Vec Std.U8)
+  (i : Std.Usize) (lit_l : alloc.vec.Vec Std.U8)
+  (dist_l : alloc.vec.Vec Std.U8) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec
+    Std.U8)) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8)))
+  := do
+  let i1 ← nlen + ndist
+  if i < i1
+  then
+    let (lit_l1, dist_l1) ←
+      if i < nlen
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            lengths i
+        let lit_l2 ← alloc.vec.Vec.push lit_l i2
+        ok (lit_l2, dist_l)
+      else
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            lengths i
+        let dist_l2 ← alloc.vec.Vec.push dist_l i2
+        ok (lit_l, dist_l2)
+    let i2 ← i + 1#usize
+    ok (cont (i2, lit_l1, dist_l1))
+  else ok (done (lit_l, dist_l))
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.dynamic_tables_loop1
+  (nlen : Std.Usize) (ndist : Std.Usize) (i : Std.Usize)
+  (lengths : alloc.vec.Vec Std.U8) (lit_l : alloc.vec.Vec Std.U8)
+  (dist_l : alloc.vec.Vec Std.U8) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec Std.U8))
+  := do
+  loop
+    (fun (i1, lit_l1, dist_l1) =>
+      encode.verify.inflate.dynamic_tables_loop1.body nlen ndist lengths i1
+      lit_l1 dist_l1)
+    (i, lit_l, dist_l)
+
+/-- [beamc_core::encode::verify::inflate::dynamic_tables]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.dynamic_tables
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) :
+  Result ((Option (encode.verify.inflate.Huffman ×
+    encode.verify.inflate.Huffman)) × encode.verify.inflate.Bits)
+  := do
+  let (i, b1) ← encode.verify.inflate.get_bits input b 5#u32
+  let i1 ← lift (UScalar.cast .Usize i)
+  let nlen ← i1 + 257#usize
+  let (i2, b2) ← encode.verify.inflate.get_bits input b1 5#u32
+  let i3 ← lift (UScalar.cast .Usize i2)
+  let ndist ← i3 + 1#usize
+  let (i4, b3) ← encode.verify.inflate.get_bits input b2 4#u32
+  let i5 ← lift (UScalar.cast .Usize i4)
+  let ncode ← i5 + 4#usize
+  if b3.ok
+  then
+    if nlen > 286#usize
+    then ok (none, b3)
+    else
+      if ndist > 30#usize
+      then ok (none, b3)
+      else
+        let cl ←
+          alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+            19#usize 0#u8
+        let (b4, cl1) ←
+          encode.verify.inflate.dynamic_tables_loop0 input b3 ncode cl 0#usize
+        let s := alloc.vec.Vec.deref cl1
+        let o ←
+          encode.verify.inflate.build s encode.verify.inflate.CODE_LENGTHS
+        let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let i6 ← nlen + ndist
+          let lengths ←
+            alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+              i6 0#u8
+          let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut lengths)
+          let (ok1, b5, s2) ←
+            encode.verify.inflate.read_lengths input b4 val s1
+          if ok1
+          then
+            let lengths1 := deref_mut_back s2
+            let i7 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) lengths1 256#usize
+            if i7 = 0#u8
+            then ok (none, b5)
+            else
+              let (lit_l, dist_l) ←
+                encode.verify.inflate.dynamic_tables_loop1 nlen ndist 0#usize
+                  lengths1 (alloc.vec.Vec.new Std.U8) (alloc.vec.Vec.new
+                  Std.U8)
+              let s3 := alloc.vec.Vec.deref lit_l
+              let o1 ←
+                encode.verify.inflate.build s3
+                  encode.verify.inflate.LENS_OR_DISTS
+              let s4 := alloc.vec.Vec.deref dist_l
+              let o2 ←
+                encode.verify.inflate.build s4
+                  encode.verify.inflate.LENS_OR_DISTS
+              match o1 with
+              | none => ok (none, b5)
+              | some a =>
+                match o2 with
+                | none => ok (none, b5)
+                | some c => ok (some (a, c), b5)
+          else ok (none, b5)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o1 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (encode.verify.inflate.Huffman × encode.verify.inflate.Huffman)
+              residual
+          ok (o1, b4)
+  else ok (none, b3)
+
+/-- [beamc_core::encode::verify::inflate::stored]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.stored_loop.body
+  (input : Slice Std.U8) (start : Std.Usize) (len : Std.Usize)
+  (out : alloc.vec.Vec Std.U8) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize) (alloc.vec.Vec
+    Std.U8))
+  := do
+  if k < len
+  then
+    let i ← start + 4#usize
+    let i1 ← i + k
+    let i2 ← Slice.index_usize input i1
+    let out1 ← alloc.vec.Vec.push out i2
+    let k1 ← k + 1#usize
+    ok (cont (out1, k1))
+  else ok (done out)
+
+/-- [beamc_core::encode::verify::inflate::stored]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.stored_loop
+  (input : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (start : Std.Usize)
+  (len : Std.Usize) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (out1, k1) => encode.verify.inflate.stored_loop.body input start len
+      out1 k1)
+    (out, k)
+
+/-- [beamc_core::encode::verify::inflate::stored]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.stored
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  let start ← core.num.Usize.div_ceil b.pos 8#usize
+  let i ← start + 4#usize
+  let i1 := Slice.len input
+  if i > i1
+  then ok (false, b, out)
+  else
+    let i2 ← Slice.index_usize input start
+    let i3 ← lift (core.convert.num.FromUsizeU8.from i2)
+    let i4 ← start + 1#usize
+    let i5 ← Slice.index_usize input i4
+    let i6 ← lift (core.convert.num.FromUsizeU8.from i5)
+    let i7 ← i6 <<< 8#i32
+    let len ← lift (i3 ||| i7)
+    let i8 ← start + 2#usize
+    let i9 ← Slice.index_usize input i8
+    let i10 ← lift (core.convert.num.FromUsizeU8.from i9)
+    let i11 ← start + 3#usize
+    let i12 ← Slice.index_usize input i11
+    let i13 ← lift (core.convert.num.FromUsizeU8.from i12)
+    let i14 ← i13 <<< 8#i32
+    let nlen ← lift (i10 ||| i14)
+    let i15 ← lift (~~~ nlen)
+    let i16 ← lift (i15 &&& 65535#usize)
+    if len != i16
+    then ok (false, b, out)
+    else
+      let i17 ← i + len
+      let i18 := Slice.len input
+      if i17 > i18
+      then ok (false, b, out)
+      else
+        let i19 := alloc.vec.Vec.len out
+        let i20 ← i19 + len
+        if i20 > max_out
+        then ok (false, b, out)
+        else
+          let out1 ←
+            encode.verify.inflate.stored_loop input out start len 0#usize
+          let i21 ← start + 4#usize
+          let i22 ← i21 + len
+          let i23 ← i22 * 8#usize
+          ok (true, { b with pos := i23 }, out1)
+
+/-- [beamc_core::encode::verify::inflate::block]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.block
+  (input : Slice Std.U8) (b : encode.verify.inflate.Bits) (kind : Std.U32)
+  (out : alloc.vec.Vec Std.U8) (max_out : Std.Usize) :
+  Result (Bool × encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8))
+  := do
+  if kind = 0#u32
+  then encode.verify.inflate.stored input b out max_out
+  else
+    if kind = 1#u32
+    then
+      let o ← encode.verify.inflate.fixed_tables
+      match o with
+      | none => ok (false, b, out)
+      | some p =>
+        let (l, d) := p
+        encode.verify.inflate.codes input b l d out max_out
+    else
+      if kind = 2#u32
+      then
+        let (o, b1) ← encode.verify.inflate.dynamic_tables input b
+        match o with
+        | none => ok (false, b1, out)
+        | some p =>
+          let (l, d) := p
+          encode.verify.inflate.codes input b1 l d out max_out
+      else ok (false, b, out)
+
+/-- [beamc_core::encode::verify::inflate::inflate_raw]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.inflate_raw_loop.body
+  (input : Slice Std.U8) (max_out : Std.Usize) (b : encode.verify.inflate.Bits)
+  (out : alloc.vec.Vec Std.U8) (last : Bool) (ok1 : Bool) :
+  Result (ControlFlow (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) ×
+    Bool × Bool) (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) ×
+    Bool))
+  := do
+  if ok1
+  then
+    if last
+    then ok (done (b, out, ok1))
+    else
+      let (i, b1) ← encode.verify.inflate.get_bits input b 1#u32
+      let (kind, b2) ← encode.verify.inflate.get_bits input b1 2#u32
+      if b2.ok
+      then
+        let (ok2, b3, out1) ←
+          encode.verify.inflate.block input b2 kind out max_out
+        ok (cont (b3, out1, i = 1#u32, ok2))
+      else ok (cont (b2, out, i = 1#u32, false))
+  else ok (done (b, out, ok1))
+
+/-- [beamc_core::encode::verify::inflate::inflate_raw]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.inflate_raw_loop
+  (input : Slice Std.U8) (max_out : Std.Usize) (b : encode.verify.inflate.Bits)
+  (out : alloc.vec.Vec Std.U8) (last : Bool) (ok1 : Bool) :
+  Result (encode.verify.inflate.Bits × (alloc.vec.Vec Std.U8) × Bool)
+  := do
+  loop
+    (fun (b1, out1, last1, ok2) => encode.verify.inflate.inflate_raw_loop.body
+      input max_out b1 out1 last1 ok2)
+    (b, out, last, ok1)
+
+/-- [beamc_core::encode::verify::inflate::inflate_raw]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.inflate_raw
+  (input : Slice Std.U8) (start : Std.Usize) (max_out : Std.Usize)
+  (window : Std.Usize) :
+  Result (Option ((alloc.vec.Vec Std.U8) × Std.Usize))
+  := do
+  let i ← start * 8#usize
+  let (b, out, ok1) ←
+    encode.verify.inflate.inflate_raw_loop input max_out
+      { pos := i, ok := true, window } (alloc.vec.Vec.new Std.U8) false true
+  if ok1
+  then
+    if b.ok
+    then let i1 ← core.num.Usize.div_ceil b.pos 8#usize
+         ok (some (out, i1))
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::verify::inflate::adler32]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop_body]
+def encode.verify.inflate.adler32_loop.body
+  (data : Slice Std.U8) (a : Std.U32) (s : Std.U32) (i : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Std.U32 × Std.Usize) (Std.U32 × Std.U32))
+  := do
+  let i1 := Slice.len data
+  if i < i1
+  then
+    let i2 ← Slice.index_usize data i
+    let i3 ← lift (core.convert.num.FromU32U8.from i2)
+    let i4 ← a + i3
+    let a1 ← i4 % 65521#u32
+    let i5 ← s + a1
+    let s1 ← i5 % 65521#u32
+    let i6 ← i + 1#usize
+    ok (cont (a1, s1, i6))
+  else ok (done (a, s))
+
+/-- [beamc_core::encode::verify::inflate::adler32]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+@[rust_loop]
+def encode.verify.inflate.adler32_loop
+  (data : Slice Std.U8) (a : Std.U32) (s : Std.U32) (i : Std.Usize) :
+  Result (Std.U32 × Std.U32)
+  := do
+  loop
+    (fun (a1, s1, i1) => encode.verify.inflate.adler32_loop.body data a1 s1 i1)
+    (a, s, i)
+
+/-- [beamc_core::encode::verify::inflate::adler32]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs' -/
+def encode.verify.inflate.adler32 (data : Slice Std.U8) : Result Std.U32 := do
+  let (a, s) ← encode.verify.inflate.adler32_loop data 1#u32 0#u32 0#usize
+  let i ← s <<< 16#i32
+  ok (i ||| a)
+
+/-- [beamc_core::encode::verify::inflate::inflate_zlib]:
+    Source: 'crates/beamc-core/src/encode/verify/inflate.rs'
+    Visibility: public -/
+def encode.verify.inflate.inflate_zlib
+  (input : Slice Std.U8) (max_out : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let i := Slice.len input
+  if i < 6#usize
+  then ok none
+  else
+    let i1 ← Slice.index_usize input 0#usize
+    let cmf ← lift (core.convert.num.FromU32U8.from i1)
+    let i2 ← Slice.index_usize input 1#usize
+    let flg ← lift (core.convert.num.FromU32U8.from i2)
+    let i3 ← lift (cmf &&& 15#u32)
+    if i3 != 8#u32
+    then ok none
+    else
+      let i4 ← cmf >>> 4#i32
+      if i4 > 7#u32
+      then ok none
+      else
+        let i5 ← cmf * 256#u32
+        let i6 ← i5 + flg
+        let i7 ← i6 % 31#u32
+        if i7 != 0#u32
+        then ok none
+        else
+          let i8 ← lift (flg &&& 32#u32)
+          if i8 != 0#u32
+          then ok none
+          else
+            let i9 ← i4 + 8#u32
+            let i10 ← 1#usize <<< i9
+            let o ←
+              encode.verify.inflate.inflate_raw input 2#usize max_out i10
+            let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue val =>
+              let (out, «end») := val
+              let i11 ← «end» + 4#usize
+              let i12 := Slice.len input
+              if i11 != i12
+              then ok none
+              else
+                let i13 ← Slice.index_usize input «end»
+                let i14 ← lift (core.convert.num.FromU32U8.from i13)
+                let i15 ← i14 <<< 24#i32
+                let i16 ← «end» + 1#usize
+                let i17 ← Slice.index_usize input i16
+                let i18 ← lift (core.convert.num.FromU32U8.from i17)
+                let i19 ← i18 <<< 16#i32
+                let i20 ← lift (i15 ||| i19)
+                let i21 ← «end» + 2#usize
+                let i22 ← Slice.index_usize input i21
+                let i23 ← lift (core.convert.num.FromU32U8.from i22)
+                let i24 ← i23 <<< 8#i32
+                let i25 ← lift (i20 ||| i24)
+                let i26 ← «end» + 3#usize
+                let i27 ← Slice.index_usize input i26
+                let i28 ← lift (core.convert.num.FromU32U8.from i27)
+                let want ← lift (i25 ||| i28)
+                let s := alloc.vec.Vec.deref out
+                let i29 ← encode.verify.inflate.adler32 s
+                if want = i29
+                then ok (some out)
+                else ok none
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (alloc.vec.Vec Std.U8) residual
 
 /-- [beamc_core::encode::verify::lits::{impl core::clone::Clone for beamc_core::encode::verify::lits::Place}::clone]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs'
@@ -12616,6 +14588,5217 @@ def encode.verify.meta.check
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
   else ok (core.result.Result.Err { stage := s, message := s1 })
 
+/-- [beamc_core::encode::verify::objfile::rd16]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.rd16
+  (b : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.Usize) := do
+  let i := Slice.len b
+  if «at» < i
+  then
+    let i1 ← «at» + 2#usize
+    let i2 := Slice.len b
+    if i1 <= i2
+    then
+      let i3 ← Slice.index_usize b «at»
+      let i4 ← lift (core.convert.num.FromUsizeU8.from i3)
+      let i5 ← «at» + 1#usize
+      let i6 ← Slice.index_usize b i5
+      let i7 ← lift (core.convert.num.FromUsizeU8.from i6)
+      let i8 ← i7 <<< 8#i32
+      let i9 ← lift (i4 ||| i8)
+      ok (some i9)
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::verify::objfile::rd32]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.rd32
+  (b : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.Usize) := do
+  let i := Slice.len b
+  if «at» < i
+  then
+    let i1 ← «at» + 4#usize
+    let i2 := Slice.len b
+    if i1 <= i2
+    then
+      let i3 ← Slice.index_usize b «at»
+      let i4 ← lift (core.convert.num.FromUsizeU8.from i3)
+      let i5 ← «at» + 1#usize
+      let i6 ← Slice.index_usize b i5
+      let i7 ← lift (core.convert.num.FromUsizeU8.from i6)
+      let i8 ← i7 <<< 8#i32
+      let i9 ← lift (i4 ||| i8)
+      let i10 ← «at» + 2#usize
+      let i11 ← Slice.index_usize b i10
+      let i12 ← lift (core.convert.num.FromUsizeU8.from i11)
+      let i13 ← i12 <<< 16#i32
+      let i14 ← lift (i9 ||| i13)
+      let i15 ← «at» + 3#usize
+      let i16 ← Slice.index_usize b i15
+      let i17 ← lift (core.convert.num.FromUsizeU8.from i16)
+      let i18 ← i17 <<< 24#i32
+      let i19 ← lift (i14 ||| i18)
+      ok (some i19)
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::verify::objfile::rd64]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.rd64
+  (b : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.Usize) := do
+  let o ← encode.verify.objfile.rd32 b «at»
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← «at» + 4#usize
+    let o1 ← encode.verify.objfile.rd32 b i
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      if val1 != 0#usize
+      then ok none
+      else ok (some val)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        Std.Usize residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      Std.Usize residual
+
+/-- [beamc_core::encode::verify::objfile::name_is]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop_body]
+def encode.verify.objfile.name_is_loop.body
+  (b : Slice Std.U8) («at» : Std.Usize) («name» : Slice Std.U8)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len «name»
+  if i < i1
+  then
+    if ok1
+    then
+      let i2 ← «at» + i
+      let i3 ← Slice.index_usize b i2
+      let i4 ← Slice.index_usize «name» i
+      let i5 ← i + 1#usize
+      ok (cont (i3 = i4, i5))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::objfile::name_is]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop]
+def encode.verify.objfile.name_is_loop
+  (b : Slice Std.U8) («at» : Std.Usize) («name» : Slice Std.U8)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => encode.verify.objfile.name_is_loop.body b «at» «name»
+      ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::encode::verify::objfile::name_is]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.name_is
+  (b : Slice Std.U8) («at» : Std.Usize) («end» : Std.Usize)
+  («name» : Slice Std.U8) :
+  Result Bool
+  := do
+  if «at» > «end»
+  then ok false
+  else
+    let i := Slice.len b
+    if «end» > i
+    then ok false
+    else
+      let i1 := Slice.len «name»
+      let i2 ← «end» - «at»
+      if i1 >= i2
+      then ok false
+      else
+        let ok1 ←
+          encode.verify.objfile.name_is_loop b «at» «name» true 0#usize
+        if ok1
+        then
+          let i3 := Slice.len «name»
+          let i4 ← «at» + i3
+          let i5 ← Slice.index_usize b i4
+          ok (i5 = 0#u8)
+        else ok false
+
+/-- [beamc_core::encode::verify::objfile::macho_sections]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop_body]
+def encode.verify.objfile.macho_sections_loop.body
+  (obj : Slice Std.U8) («at» : Std.Usize) (nsects : Std.Usize)
+  (sections : alloc.vec.Vec encode.verify.objfile.MachSection) (ok1 : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objfile.MachSection) ×
+    Bool × Std.Usize) (Bool × (alloc.vec.Vec
+    encode.verify.objfile.MachSection)))
+  := do
+  if i < nsects
+  then
+    if ok1
+    then
+      let i1 ← «at» + 72#usize
+      let i2 ← i * 80#usize
+      let s ← i1 + i2
+      let i3 ← s + 32#usize
+      let o ← encode.verify.objfile.rd64 obj i3
+      let i4 ← s + 40#usize
+      let o1 ← encode.verify.objfile.rd64 obj i4
+      let i5 ← s + 48#usize
+      let o2 ← encode.verify.objfile.rd32 obj i5
+      let i6 ← s + 64#usize
+      let o3 ← encode.verify.objfile.rd32 obj i6
+      let (sections1, ok2) ←
+        match o with
+        | none => ok (sections, false)
+        | some addr =>
+          match o1 with
+          | none => ok (sections, false)
+          | some size =>
+            match o2 with
+            | none => ok (sections, false)
+            | some off =>
+              match o3 with
+              | none => ok (sections, false)
+              | some flags =>
+                do
+                let i7 ← lift (flags &&& 255#usize)
+                let sections2 ←
+                  alloc.vec.Vec.push sections ({ addr, size, off, kind := i7 }
+                    : encode.verify.objfile.MachSection)
+                ok (sections2, ok1)
+      let i7 ← i + 1#usize
+      ok (cont (sections1, ok2, i7))
+    else ok (done (ok1, sections))
+  else ok (done (ok1, sections))
+
+/-- [beamc_core::encode::verify::objfile::macho_sections]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop]
+def encode.verify.objfile.macho_sections_loop
+  (obj : Slice Std.U8) («at» : Std.Usize)
+  (sections : alloc.vec.Vec encode.verify.objfile.MachSection)
+  (nsects : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec encode.verify.objfile.MachSection))
+  := do
+  loop
+    (fun (sections1, ok2, i1) => encode.verify.objfile.macho_sections_loop.body
+      obj «at» nsects sections1 ok2 i1)
+    (sections, ok1, i)
+
+/-- [beamc_core::encode::verify::objfile::macho_sections]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.macho_sections
+  (obj : Slice Std.U8) («at» : Std.Usize) (size : Std.Usize)
+  (sections : alloc.vec.Vec encode.verify.objfile.MachSection) :
+  Result (Bool × (alloc.vec.Vec encode.verify.objfile.MachSection))
+  := do
+  let i ← «at» + 64#usize
+  let o ← encode.verify.objfile.rd32 obj i
+  match o with
+  | none => ok (false, sections)
+  | some n =>
+    let i1 ← n * 80#usize
+    let i2 ← 72#usize + i1
+    if i2 > size
+    then ok (false, sections)
+    else
+      encode.verify.objfile.macho_sections_loop obj «at» sections n true
+        0#usize
+
+/-- [beamc_core::encode::verify::objfile::located]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.located
+  (obj : Slice Std.U8) (off : Std.Usize) (size : Std.Usize) (value : Std.Usize)
+  :
+  Result encode.verify.objfile.Find
+  := do
+  let o ← lift (Usize.checked_add off size)
+  match o with
+  | none => ok encode.verify.objfile.Find.Malformed
+  | some «end» =>
+    let i := Slice.len obj
+    if «end» <= i
+    then
+      if value <= size
+      then
+        let s ←
+          core.slice.index.Slice.index
+            (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) obj
+            { start := off, «end» }
+        let v ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+        ok (encode.verify.objfile.Find.Found
+          { «section» := v, offset := value })
+      else ok encode.verify.objfile.Find.Malformed
+    else ok encode.verify.objfile.Find.Malformed
+
+/-- [beamc_core::encode::verify::objfile::macho_locate]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop_body]
+def encode.verify.objfile.macho_locate_loop0.body
+  (obj : Slice Std.U8) (ncmds : Std.Usize) (sizeofcmds : Std.Usize)
+  (sections : alloc.vec.Vec encode.verify.objfile.MachSection)
+  (symtab : Option (Std.Usize × Std.Usize × Std.Usize × Std.Usize))
+  («at» : Std.Usize) (ok1 : Bool) (c : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objfile.MachSection) ×
+    (Option (Std.Usize × Std.Usize × Std.Usize × Std.Usize)) × Std.Usize ×
+    Bool × Std.Usize) ((alloc.vec.Vec encode.verify.objfile.MachSection) ×
+    (Option (Std.Usize × Std.Usize × Std.Usize × Std.Usize)) × Bool))
+  := do
+  if c < ncmds
+  then
+    if ok1
+    then
+      let o ← encode.verify.objfile.rd32 obj «at»
+      let i ← «at» + 4#usize
+      let o1 ← encode.verify.objfile.rd32 obj i
+      let (sections1, symtab1, at1, ok2) ←
+        match o with
+        | none => ok (sections, symtab, «at», false)
+        | some cmd =>
+          match o1 with
+          | none => ok (sections, symtab, «at», false)
+          | some size =>
+            if size < 8#usize
+            then ok (sections, symtab, «at», false)
+            else
+              do
+              let i1 ← «at» + size
+              let i2 ← 32#usize + sizeofcmds
+              if i1 > i2
+              then ok (sections, symtab, «at», false)
+              else
+                let (sections2, symtab2, ok3) ←
+                  if cmd = 25#usize
+                  then
+                    do
+                    let (ok4, sections3) ←
+                      encode.verify.objfile.macho_sections obj «at» size
+                        sections
+                    ok (sections3, symtab, ok4)
+                  else
+                    do
+                    let (o2, b) ←
+                      if cmd = 2#usize
+                      then
+                        do
+                        let i3 ← «at» + 8#usize
+                        let o3 ← encode.verify.objfile.rd32 obj i3
+                        let i4 ← «at» + 12#usize
+                        let o4 ← encode.verify.objfile.rd32 obj i4
+                        let i5 ← «at» + 16#usize
+                        let o5 ← encode.verify.objfile.rd32 obj i5
+                        let i6 ← «at» + 20#usize
+                        let o6 ← encode.verify.objfile.rd32 obj i6
+                        match o3 with
+                        | none => ok (symtab, false)
+                        | some a =>
+                          match o4 with
+                          | none => ok (symtab, false)
+                          | some b1 =>
+                            match o5 with
+                            | none => ok (symtab, false)
+                            | some d =>
+                              match o6 with
+                              | none => ok (symtab, false)
+                              | some e =>
+                                let b2 := core.option.Option.is_some symtab
+                                let b3 ← if b2
+                                           then ok false
+                                           else ok ok1
+                                ok (some (a, b1, d, e), b3)
+                      else ok (symtab, ok1)
+                    ok (sections, o2, b)
+                ok (sections2, symtab2, i1, ok3)
+      let c1 ← c + 1#usize
+      ok (cont (sections1, symtab1, at1, ok2, c1))
+    else ok (done (sections, symtab, ok1))
+  else ok (done (sections, symtab, ok1))
+
+/-- [beamc_core::encode::verify::objfile::macho_locate]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop]
+def encode.verify.objfile.macho_locate_loop0
+  (obj : Slice Std.U8) (ncmds : Std.Usize) (sizeofcmds : Std.Usize)
+  (sections : alloc.vec.Vec encode.verify.objfile.MachSection)
+  (symtab : Option (Std.Usize × Std.Usize × Std.Usize × Std.Usize))
+  («at» : Std.Usize) (ok1 : Bool) (c : Std.Usize) :
+  Result ((alloc.vec.Vec encode.verify.objfile.MachSection) × (Option
+    (Std.Usize × Std.Usize × Std.Usize × Std.Usize)) × Bool)
+  := do
+  loop
+    (fun (sections1, symtab1, at1, ok2, c1) =>
+      encode.verify.objfile.macho_locate_loop0.body obj ncmds sizeofcmds
+      sections1 symtab1 at1 ok2 c1)
+    (sections, symtab, «at», ok1, c)
+
+/-- [beamc_core::encode::verify::objfile::macho_locate]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop_body]
+def encode.verify.objfile.macho_locate_loop1.body
+  (obj : Slice Std.U8) (symoff : Std.Usize) (nsyms : Std.Usize)
+  (stroff : Std.Usize) (str_end : Std.Usize) (want : alloc.vec.Vec Std.U8)
+  (ok1 : Bool) (globals : Std.I32) (others : Std.I32) (sect : Std.Usize)
+  (value : Std.Usize) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.I32 × Std.I32 × Std.Usize × Std.Usize ×
+    Std.Usize) (Bool × Std.I32 × Std.I32 × Std.Usize × Std.Usize))
+  := do
+  if k < nsyms
+  then
+    if ok1
+    then
+      let i ← k * 16#usize
+      let s ← symoff + i
+      let o ← encode.verify.objfile.rd32 obj s
+      let i1 ← s + 8#usize
+      let o1 ← encode.verify.objfile.rd64 obj i1
+      let (ok2, globals1, others1, sect1, value1) ←
+        match o with
+        | none => ok (false, globals, others, sect, value)
+        | some n =>
+          match o1 with
+          | none => ok (false, globals, others, sect, value)
+          | some v =>
+            do
+            let i2 ← stroff + n
+            let (i3, i4, i5, i6) ←
+              if i2 < str_end
+              then
+                do
+                let s1 := alloc.vec.Vec.deref want
+                let b ← encode.verify.objfile.name_is obj i2 str_end s1
+                if b
+                then
+                  let i7 ← s + 4#usize
+                  let ty ← Slice.index_usize obj i7
+                  let i8 ← lift (ty &&& 224#u8)
+                  if i8 = 0#u8
+                  then
+                    let i9 ← lift (ty &&& 14#u8)
+                    if i9 = 14#u8
+                    then
+                      let i10 ← lift (ty &&& 1#u8)
+                      if i10 = 1#u8
+                      then
+                        let i11 ← s + 5#usize
+                        let i12 ← Slice.index_usize obj i11
+                        if i12 != 0#u8
+                        then
+                          let globals2 ← globals + 1#i32
+                          let i13 ← Slice.index_usize obj i11
+                          let sect2 ←
+                            lift (core.convert.num.FromUsizeU8.from i13)
+                          ok (globals2, others, sect2, v)
+                        else
+                          let others2 ← others + 1#i32
+                          ok (globals, others2, sect, value)
+                      else
+                        let others2 ← others + 1#i32
+                        ok (globals, others2, sect, value)
+                    else
+                      let others2 ← others + 1#i32
+                      ok (globals, others2, sect, value)
+                  else
+                    let others2 ← others + 1#i32
+                    ok (globals, others2, sect, value)
+                else ok (globals, others, sect, value)
+              else ok (globals, others, sect, value)
+            ok (ok1, i3, i4, i5, i6)
+      let k1 ← k + 1#usize
+      ok (cont (ok2, globals1, others1, sect1, value1, k1))
+    else ok (done (ok1, globals, others, sect, value))
+  else ok (done (ok1, globals, others, sect, value))
+
+/-- [beamc_core::encode::verify::objfile::macho_locate]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop]
+def encode.verify.objfile.macho_locate_loop1
+  (obj : Slice Std.U8) (ok1 : Bool) (symoff : Std.Usize) (nsyms : Std.Usize)
+  (stroff : Std.Usize) (str_end : Std.Usize) (want : alloc.vec.Vec Std.U8)
+  (globals : Std.I32) (others : Std.I32) (sect : Std.Usize) (value : Std.Usize)
+  (k : Std.Usize) :
+  Result (Bool × Std.I32 × Std.I32 × Std.Usize × Std.Usize)
+  := do
+  loop
+    (fun (ok2, globals1, others1, sect1, value1, k1) =>
+      encode.verify.objfile.macho_locate_loop1.body obj symoff nsyms stroff
+      str_end want ok2 globals1 others1 sect1 value1 k1)
+    (ok1, globals, others, sect, value, k)
+
+/-- [beamc_core::encode::verify::objfile::macho_locate]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.macho_locate
+  (obj : Slice Std.U8) («name» : Slice Std.U8) :
+  Result encode.verify.objfile.Find
+  := do
+  let o ← encode.verify.objfile.rd32 obj 16#usize
+  let o1 ← encode.verify.objfile.rd32 obj 20#usize
+  match o with
+  | none => ok encode.verify.objfile.Find.Malformed
+  | some a =>
+    match o1 with
+    | none => ok encode.verify.objfile.Find.Malformed
+    | some b =>
+      let i ← 32#usize + b
+      let i1 := Slice.len obj
+      if i > i1
+      then ok encode.verify.objfile.Find.Malformed
+      else
+        let (sections, symtab, ok1) ←
+          encode.verify.objfile.macho_locate_loop0 obj a b (alloc.vec.Vec.new
+            encode.verify.objfile.MachSection) none 32#usize true 0#usize
+        match symtab with
+        | none => ok encode.verify.objfile.Find.Malformed
+        | some t =>
+          let (symoff, nsyms, stroff, strsize) := t
+          let str_end ← stroff + strsize
+          if ok1
+          then
+            let i2 ← nsyms * 16#usize
+            let i3 ← symoff + i2
+            let i4 := Slice.len obj
+            if i3 > i4
+            then ok encode.verify.objfile.Find.Malformed
+            else
+              let i5 := Slice.len obj
+              if str_end > i5
+              then ok encode.verify.objfile.Find.Malformed
+              else
+                let i6 := Slice.len «name»
+                let i7 ← i6 + 1#usize
+                let want := alloc.vec.Vec.with_capacity Std.U8 i7
+                let want1 ← alloc.vec.Vec.push want 95#u8
+                let want2 ←
+                  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 want1
+                    «name»
+                let (ok2, globals, others, sect, value) ←
+                  encode.verify.objfile.macho_locate_loop1 obj ok1 symoff nsyms
+                    stroff str_end want2 0#i32 0#i32 0#usize 0#usize 0#usize
+                if ok2
+                then
+                  if globals = 0#i32
+                  then
+                    if others = 0#i32
+                    then ok encode.verify.objfile.Find.Absent
+                    else
+                      if globals != 1#i32
+                      then ok encode.verify.objfile.Find.Malformed
+                      else
+                        if others != 0#i32
+                        then ok encode.verify.objfile.Find.Malformed
+                        else
+                          let i8 := alloc.vec.Vec.len sections
+                          if sect > i8
+                          then ok encode.verify.objfile.Find.Malformed
+                          else
+                            let i9 ← sect - 1#usize
+                            let m ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                encode.verify.objfile.MachSection) sections i9
+                            if m.kind = 1#usize
+                            then ok encode.verify.objfile.Find.Malformed
+                            else
+                              if m.kind = 12#usize
+                              then ok encode.verify.objfile.Find.Malformed
+                              else
+                                if m.kind = 18#usize
+                                then ok encode.verify.objfile.Find.Malformed
+                                else
+                                  if value < m.addr
+                                  then ok encode.verify.objfile.Find.Malformed
+                                  else
+                                    let i10 ← value - m.addr
+                                    encode.verify.objfile.located obj
+                                      m.off m.size i10
+                  else
+                    if globals != 1#i32
+                    then ok encode.verify.objfile.Find.Malformed
+                    else
+                      if others != 0#i32
+                      then ok encode.verify.objfile.Find.Malformed
+                      else
+                        let i8 := alloc.vec.Vec.len sections
+                        if sect > i8
+                        then ok encode.verify.objfile.Find.Malformed
+                        else
+                          let i9 ← sect - 1#usize
+                          let m ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              encode.verify.objfile.MachSection) sections i9
+                          if m.kind = 1#usize
+                          then ok encode.verify.objfile.Find.Malformed
+                          else
+                            if m.kind = 12#usize
+                            then ok encode.verify.objfile.Find.Malformed
+                            else
+                              if m.kind = 18#usize
+                              then ok encode.verify.objfile.Find.Malformed
+                              else
+                                if value < m.addr
+                                then ok encode.verify.objfile.Find.Malformed
+                                else
+                                  let i10 ← value - m.addr
+                                  encode.verify.objfile.located obj m.off
+                                    m.size i10
+                else ok encode.verify.objfile.Find.Malformed
+          else ok encode.verify.objfile.Find.Malformed
+
+/-- [beamc_core::encode::verify::objfile::elf_locate]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop_body]
+def encode.verify.objfile.elf_locate_loop0.body
+  (obj : Slice Std.U8) (shoff : Std.Usize) (shnum : Std.Usize)
+  (symtab : Std.Usize) (symtabs : Std.I32) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.I32 × Std.Usize) (Std.Usize ×
+    Std.I32))
+  := do
+  if i < shnum
+  then
+    let i1 ← i * 64#usize
+    let i2 ← shoff + i1
+    let i3 ← i2 + 4#usize
+    let o ← encode.verify.objfile.rd32 obj i3
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+        core.cmp.PartialEqUsize o (some 2#usize)
+    let (symtab1, symtabs1) ←
+      if b
+      then do
+           let symtabs2 ← symtabs + 1#i32
+           ok (i, symtabs2)
+      else ok (symtab, symtabs)
+    let i4 ← i + 1#usize
+    ok (cont (symtab1, symtabs1, i4))
+  else ok (done (symtab, symtabs))
+
+/-- [beamc_core::encode::verify::objfile::elf_locate]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop]
+def encode.verify.objfile.elf_locate_loop0
+  (obj : Slice Std.U8) (shoff : Std.Usize) (shnum : Std.Usize)
+  (symtab : Std.Usize) (symtabs : Std.I32) (i : Std.Usize) :
+  Result (Std.Usize × Std.I32)
+  := do
+  loop
+    (fun (symtab1, symtabs1, i1) => encode.verify.objfile.elf_locate_loop0.body
+      obj shoff shnum symtab1 symtabs1 i1)
+    (symtab, symtabs, i)
+
+/-- [beamc_core::encode::verify::objfile::elf_locate]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop_body]
+def encode.verify.objfile.elf_locate_loop1.body
+  (obj : Slice Std.U8) («name» : Slice Std.U8) (shnum : Std.Usize)
+  (sym_off : Std.Usize) (str_off : Std.Usize) (str_end : Std.Usize)
+  (count : Std.Usize) (i : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize × Std.Usize × Std.Usize × Bool
+    × Std.Usize) (Std.Usize × Std.Usize × Std.Usize × Std.Usize × Bool))
+  := do
+  if k < count
+  then
+    if ok1
+    then
+      let i4 ← k * 24#usize
+      let s ← sym_off + i4
+      let o ← encode.verify.objfile.rd32 obj s
+      let i5 ← s + 6#usize
+      let o1 ← encode.verify.objfile.rd16 obj i5
+      let i6 ← s + 8#usize
+      let o2 ← encode.verify.objfile.rd64 obj i6
+      let (i7, i8, i9, i10, ok2) ←
+        match o with
+        | none => ok (i, i1, i2, i3, false)
+        | some n =>
+          match o1 with
+          | none => ok (i, i1, i2, i3, false)
+          | some shndx =>
+            match o2 with
+            | none => ok (i, i1, i2, i3, false)
+            | some value =>
+              do
+              let i11 ← str_off + n
+              let (i12, i13, i14, i15) ←
+                if i11 < str_end
+                then
+                  do
+                  let b ←
+                    encode.verify.objfile.name_is obj i11 str_end «name»
+                  if b
+                  then
+                    let i16 ← s + 4#usize
+                    let i17 ← Slice.index_usize obj i16
+                    let i18 ← i17 >>> 4#i32
+                    let global ← if i18 = 1#u8
+                                   then ok true
+                                   else ok false
+                    if global
+                    then
+                      if shndx != 0#usize
+                      then
+                        if shndx < 65280#usize
+                        then
+                          if shndx < shnum
+                          then
+                            let i19 ← i + 1#usize
+                            ok (i19, i1, shndx, value)
+                          else let i19 ← i1 + 1#usize
+                               ok (i, i19, i2, i3)
+                        else let i19 ← i1 + 1#usize
+                             ok (i, i19, i2, i3)
+                      else let i19 ← i1 + 1#usize
+                           ok (i, i19, i2, i3)
+                    else let i19 ← i1 + 1#usize
+                         ok (i, i19, i2, i3)
+                  else ok (i, i1, i2, i3)
+                else ok (i, i1, i2, i3)
+              ok (i12, i13, i14, i15, ok1)
+      let k1 ← k + 1#usize
+      ok (cont (i7, i8, i9, i10, ok2, k1))
+    else ok (done (i, i1, i2, i3, ok1))
+  else ok (done (i, i1, i2, i3, ok1))
+
+/-- [beamc_core::encode::verify::objfile::elf_locate]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+@[rust_loop]
+def encode.verify.objfile.elf_locate_loop1
+  (obj : Slice Std.U8) («name» : Slice Std.U8) (shnum : Std.Usize)
+  (sym_off : Std.Usize) (str_off : Std.Usize) (str_end : Std.Usize)
+  (count : Std.Usize) (i : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result (Std.Usize × Std.Usize × Std.Usize × Std.Usize × Bool)
+  := do
+  loop
+    (fun (i4, i5, i6, i7, ok2, k1) =>
+      encode.verify.objfile.elf_locate_loop1.body obj «name» shnum sym_off
+      str_off str_end count i4 i5 i6 i7 ok2 k1)
+    (i, i1, i2, i3, ok1, k)
+
+/-- [beamc_core::encode::verify::objfile::elf_locate]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs' -/
+def encode.verify.objfile.elf_locate
+  (obj : Slice Std.U8) («name» : Slice Std.U8) :
+  Result encode.verify.objfile.Find
+  := do
+  let i := Slice.len obj
+  if i < 64#usize
+  then ok encode.verify.objfile.Find.Malformed
+  else
+    let i1 ← Slice.index_usize obj 4#usize
+    if i1 != 2#u8
+    then ok encode.verify.objfile.Find.Malformed
+    else
+      let i2 ← Slice.index_usize obj 5#usize
+      if i2 != 1#u8
+      then ok encode.verify.objfile.Find.Malformed
+      else
+        let o ← encode.verify.objfile.rd64 obj 40#usize
+        let o1 ← encode.verify.objfile.rd16 obj 58#usize
+        let o2 ← encode.verify.objfile.rd16 obj 60#usize
+        match o with
+        | none => ok encode.verify.objfile.Find.Malformed
+        | some a =>
+          match o1 with
+          | none => ok encode.verify.objfile.Find.Malformed
+          | some b =>
+            match o2 with
+            | none => ok encode.verify.objfile.Find.Malformed
+            | some c =>
+              if b != 64#usize
+              then ok encode.verify.objfile.Find.Malformed
+              else
+                let i3 ← c * 64#usize
+                let i4 ← a + i3
+                let i5 := Slice.len obj
+                if i4 > i5
+                then ok encode.verify.objfile.Find.Malformed
+                else
+                  let (symtab, symtabs) ←
+                    encode.verify.objfile.elf_locate_loop0 obj a c c 0#i32
+                      0#usize
+                  if symtabs != 1#i32
+                  then ok encode.verify.objfile.Find.Malformed
+                  else
+                    let i6 ← symtab * 64#usize
+                    let sh ← a + i6
+                    let i7 ← sh + 24#usize
+                    let o3 ← encode.verify.objfile.rd64 obj i7
+                    let i8 ← sh + 32#usize
+                    let o4 ← encode.verify.objfile.rd64 obj i8
+                    let i9 ← sh + 40#usize
+                    let o5 ← encode.verify.objfile.rd32 obj i9
+                    match o3 with
+                    | none => ok encode.verify.objfile.Find.Malformed
+                    | some a1 =>
+                      match o4 with
+                      | none => ok encode.verify.objfile.Find.Malformed
+                      | some b1 =>
+                        match o5 with
+                        | none => ok encode.verify.objfile.Find.Malformed
+                        | some c1 =>
+                          if c1 >= c
+                          then ok encode.verify.objfile.Find.Malformed
+                          else
+                            let i10 ← a1 + b1
+                            let i11 := Slice.len obj
+                            if i10 > i11
+                            then ok encode.verify.objfile.Find.Malformed
+                            else
+                              let i12 ← b1 % 24#usize
+                              if i12 != 0#usize
+                              then ok encode.verify.objfile.Find.Malformed
+                              else
+                                let i13 ← c1 * 64#usize
+                                let strh ← a + i13
+                                let i14 ← strh + 24#usize
+                                let o6 ← encode.verify.objfile.rd64 obj i14
+                                let i15 ← strh + 32#usize
+                                let o7 ← encode.verify.objfile.rd64 obj i15
+                                match o6 with
+                                | none =>
+                                  ok encode.verify.objfile.Find.Malformed
+                                | some a2 =>
+                                  match o7 with
+                                  | none =>
+                                    ok encode.verify.objfile.Find.Malformed
+                                  | some b2 =>
+                                    let str_end ← a2 + b2
+                                    let i16 := Slice.len obj
+                                    if str_end > i16
+                                    then
+                                      ok encode.verify.objfile.Find.Malformed
+                                    else
+                                      let count ← b1 / 24#usize
+                                      let (i17, i18, i19, i20, ok1) ←
+                                        encode.verify.objfile.elf_locate_loop1
+                                          obj «name» c a1 a2 str_end count
+                                          0#usize 0#usize 0#usize 0#usize true
+                                          0#usize
+                                      if ok1
+                                      then
+                                        if i17 = 0#usize
+                                        then
+                                          if i18 = 0#usize
+                                          then
+                                            ok
+                                              encode.verify.objfile.Find.Absent
+                                          else
+                                            if i17 != 1#usize
+                                            then
+                                              ok
+                                                encode.verify.objfile.Find.Malformed
+                                            else
+                                              if i18 != 0#usize
+                                              then
+                                                ok
+                                                  encode.verify.objfile.Find.Malformed
+                                              else
+                                                let i21 ← i19 * 64#usize
+                                                let s ← a + i21
+                                                let i22 ← s + 4#usize
+                                                let o8 ←
+                                                  encode.verify.objfile.rd32
+                                                    obj i22
+                                                let i23 ← s + 8#usize
+                                                let o9 ←
+                                                  encode.verify.objfile.rd64
+                                                    obj i23
+                                                let i24 ← s + 24#usize
+                                                let o10 ←
+                                                  encode.verify.objfile.rd64
+                                                    obj i24
+                                                let i25 ← s + 32#usize
+                                                let o11 ←
+                                                  encode.verify.objfile.rd64
+                                                    obj i25
+                                                match o8 with
+                                                | none =>
+                                                  ok
+                                                    encode.verify.objfile.Find.Malformed
+                                                | some ty =>
+                                                  match o9 with
+                                                  | none =>
+                                                    ok
+                                                      encode.verify.objfile.Find.Malformed
+                                                  | some flags =>
+                                                    match o10 with
+                                                    | none =>
+                                                      ok
+                                                        encode.verify.objfile.Find.Malformed
+                                                    | some off =>
+                                                      match o11 with
+                                                      | none =>
+                                                        ok
+                                                          encode.verify.objfile.Find.Malformed
+                                                      | some size =>
+                                                        if ty = 8#usize
+                                                        then
+                                                          ok
+                                                            encode.verify.objfile.Find.Malformed
+                                                        else
+                                                          let i26 ←
+                                                            lift (flags &&&
+                                                              2048#usize)
+                                                          if i26 != 0#usize
+                                                          then
+                                                            ok
+                                                              encode.verify.objfile.Find.Malformed
+                                                          else
+                                                            encode.verify.objfile.located
+                                                              obj off size i20
+                                        else
+                                          if i17 != 1#usize
+                                          then
+                                            ok
+                                              encode.verify.objfile.Find.Malformed
+                                          else
+                                            if i18 != 0#usize
+                                            then
+                                              ok
+                                                encode.verify.objfile.Find.Malformed
+                                            else
+                                              let i21 ← i19 * 64#usize
+                                              let s ← a + i21
+                                              let i22 ← s + 4#usize
+                                              let o8 ←
+                                                encode.verify.objfile.rd32 obj
+                                                  i22
+                                              let i23 ← s + 8#usize
+                                              let o9 ←
+                                                encode.verify.objfile.rd64 obj
+                                                  i23
+                                              let i24 ← s + 24#usize
+                                              let o10 ←
+                                                encode.verify.objfile.rd64 obj
+                                                  i24
+                                              let i25 ← s + 32#usize
+                                              let o11 ←
+                                                encode.verify.objfile.rd64 obj
+                                                  i25
+                                              match o8 with
+                                              | none =>
+                                                ok
+                                                  encode.verify.objfile.Find.Malformed
+                                              | some ty =>
+                                                match o9 with
+                                                | none =>
+                                                  ok
+                                                    encode.verify.objfile.Find.Malformed
+                                                | some flags =>
+                                                  match o10 with
+                                                  | none =>
+                                                    ok
+                                                      encode.verify.objfile.Find.Malformed
+                                                  | some off =>
+                                                    match o11 with
+                                                    | none =>
+                                                      ok
+                                                        encode.verify.objfile.Find.Malformed
+                                                    | some size =>
+                                                      if ty = 8#usize
+                                                      then
+                                                        ok
+                                                          encode.verify.objfile.Find.Malformed
+                                                      else
+                                                        let i26 ←
+                                                          lift (flags &&&
+                                                            2048#usize)
+                                                        if i26 != 0#usize
+                                                        then
+                                                          ok
+                                                            encode.verify.objfile.Find.Malformed
+                                                        else
+                                                          encode.verify.objfile.located
+                                                            obj off size i20
+                                      else
+                                        ok encode.verify.objfile.Find.Malformed
+
+/-- [beamc_core::encode::verify::objfile::locate]:
+    Source: 'crates/beamc-core/src/encode/verify/objfile.rs'
+    Visibility: public -/
+def encode.verify.objfile.locate
+  (obj : Slice Std.U8) («name» : Str) :
+  Result encode.verify.objfile.Find
+  := do
+  let i := Slice.len obj
+  if i >= 4#usize
+  then
+    let i1 ← Slice.index_usize obj 0#usize
+    if i1 = 127#u8
+    then
+      let i2 ← Slice.index_usize obj 1#usize
+      if i2 = 69#u8
+      then
+        let i3 ← Slice.index_usize obj 2#usize
+        if i3 = 76#u8
+        then
+          let i4 ← Slice.index_usize obj 3#usize
+          if i4 = 70#u8
+          then
+            let s ← core.str.Str.as_bytes «name»
+            encode.verify.objfile.elf_locate obj s
+          else
+            let o ← encode.verify.objfile.rd32 obj 0#usize
+            let b ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqUsize o (some 4277009103#usize)
+            if b
+            then
+              let s ← core.str.Str.as_bytes «name»
+              encode.verify.objfile.macho_locate obj s
+            else ok encode.verify.objfile.Find.Malformed
+        else
+          let o ← encode.verify.objfile.rd32 obj 0#usize
+          let b ←
+            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+              core.cmp.PartialEqUsize o (some 4277009103#usize)
+          if b
+          then
+            let s ← core.str.Str.as_bytes «name»
+            encode.verify.objfile.macho_locate obj s
+          else ok encode.verify.objfile.Find.Malformed
+      else
+        let o ← encode.verify.objfile.rd32 obj 0#usize
+        let b ←
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            core.cmp.PartialEqUsize o (some 4277009103#usize)
+        if b
+        then
+          let s ← core.str.Str.as_bytes «name»
+          encode.verify.objfile.macho_locate obj s
+        else ok encode.verify.objfile.Find.Malformed
+    else
+      let o ← encode.verify.objfile.rd32 obj 0#usize
+      let b ←
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqUsize o (some 4277009103#usize)
+      if b
+      then
+        let s ← core.str.Str.as_bytes «name»
+        encode.verify.objfile.macho_locate obj s
+      else ok encode.verify.objfile.Find.Malformed
+  else
+    let o ← encode.verify.objfile.rd32 obj 0#usize
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+        core.cmp.PartialEqUsize o (some 4277009103#usize)
+    if b
+    then
+      let s ← core.str.Str.as_bytes «name»
+      encode.verify.objfile.macho_locate obj s
+    else ok encode.verify.objfile.Find.Malformed
+
+/-- [beamc_core::encode::verify::objtab::rd8]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.rd8
+  (b : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.U8) := do
+  let i := Slice.len b
+  if «at» < i
+  then let i1 ← Slice.index_usize b «at»
+       ok (some i1)
+  else ok none
+
+/-- [beamc_core::encode::verify::objtab::rd16]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.rd16
+  (b : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.U16) := do
+  let i := Slice.len b
+  if «at» < i
+  then
+    let i1 ← «at» + 2#usize
+    let i2 := Slice.len b
+    if i1 <= i2
+    then
+      let i3 ← Slice.index_usize b «at»
+      let i4 ← lift (core.convert.num.FromU16U8.from i3)
+      let i5 ← «at» + 1#usize
+      let i6 ← Slice.index_usize b i5
+      let i7 ← lift (core.convert.num.FromU16U8.from i6)
+      let i8 ← i7 <<< 8#i32
+      let i9 ← lift (i4 ||| i8)
+      ok (some i9)
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::verify::objtab::rd32]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.rd32
+  (b : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.U32) := do
+  let i := Slice.len b
+  if «at» < i
+  then
+    let i1 ← «at» + 4#usize
+    let i2 := Slice.len b
+    if i1 <= i2
+    then
+      let i3 ← Slice.index_usize b «at»
+      let i4 ← lift (core.convert.num.FromU32U8.from i3)
+      let i5 ← «at» + 1#usize
+      let i6 ← Slice.index_usize b i5
+      let i7 ← lift (core.convert.num.FromU32U8.from i6)
+      let i8 ← i7 <<< 8#i32
+      let i9 ← lift (i4 ||| i8)
+      let i10 ← «at» + 2#usize
+      let i11 ← Slice.index_usize b i10
+      let i12 ← lift (core.convert.num.FromU32U8.from i11)
+      let i13 ← i12 <<< 16#i32
+      let i14 ← lift (i9 ||| i13)
+      let i15 ← «at» + 3#usize
+      let i16 ← Slice.index_usize b i15
+      let i17 ← lift (core.convert.num.FromU32U8.from i16)
+      let i18 ← i17 <<< 24#i32
+      let i19 ← lift (i14 ||| i18)
+      ok (some i19)
+    else ok none
+  else ok none
+
+/-- [beamc_core::encode::verify::objtab::uleb]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.uleb_loop.body
+  (b : Slice Std.U8) («end» : Std.Usize) («at» : Std.Usize)
+  (value : Std.U32) (shift : Std.U32) (done1 : Bool) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Std.U32 × Std.U32 × Bool × Bool)
+    (Std.Usize × Std.U32 × Bool))
+  := do
+  if ok1
+  then
+    if done1
+    then ok (done («at», value, ok1))
+    else
+      if «at» >= «end»
+      then ok (cont («at», value, shift, done1, false))
+      else
+        let i := Slice.len b
+        if «at» >= i
+        then ok (cont («at», value, shift, done1, false))
+        else
+          if shift > 28#u32
+          then ok (cont («at», value, shift, done1, false))
+          else
+            let byte ← Slice.index_usize b «at»
+            let at1 ← «at» + 1#usize
+            if shift = 28#u32
+            then
+              if byte > 15#u8
+              then ok (cont (at1, value, shift, done1, false))
+              else
+                let i1 ← lift (byte &&& 127#u8)
+                let i2 ← lift (core.convert.num.FromU32U8.from i1)
+                let i3 ← i2 <<< shift
+                let value1 ← lift (value ||| i3)
+                let done2 ← if byte < 128#u8
+                              then ok true
+                              else ok done1
+                let shift1 ← shift + 7#u32
+                ok (cont (at1, value1, shift1, done2, ok1))
+            else
+              let i1 ← lift (byte &&& 127#u8)
+              let i2 ← lift (core.convert.num.FromU32U8.from i1)
+              let i3 ← i2 <<< shift
+              let value1 ← lift (value ||| i3)
+              let done2 ← if byte < 128#u8
+                            then ok true
+                            else ok done1
+              let shift1 ← shift + 7#u32
+              ok (cont (at1, value1, shift1, done2, ok1))
+  else ok (done («at», value, ok1))
+
+/-- [beamc_core::encode::verify::objtab::uleb]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.uleb_loop
+  (b : Slice Std.U8) («at» : Std.Usize) («end» : Std.Usize)
+  (value : Std.U32) (shift : Std.U32) (done1 : Bool) (ok1 : Bool) :
+  Result (Std.Usize × Std.U32 × Bool)
+  := do
+  loop
+    (fun (at1, value1, shift1, done2, ok2) =>
+      encode.verify.objtab.uleb_loop.body b «end» at1 value1 shift1 done2
+      ok2)
+    («at», value, shift, done1, ok1)
+
+/-- [beamc_core::encode::verify::objtab::uleb]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.uleb
+  (b : Slice Std.U8) («at» : Std.Usize) («end» : Std.Usize) :
+  Result ((Option Std.U32) × Std.Usize)
+  := do
+  let (at1, value, ok1) ←
+    encode.verify.objtab.uleb_loop b «at» «end» 0#u32 0#u32 false true
+  if ok1
+  then ok (some value, at1)
+  else ok (none, at1)
+
+/-- [beamc_core::encode::verify::objtab::wide_root]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.wide_root
+  (b : Slice Std.U8) («at» : Std.Usize) :
+  Result (Option (Std.U8 × Std.U8 × Std.I16))
+  := do
+  let o ← encode.verify.objtab.rd8 b «at»
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← «at» + 1#usize
+    let o1 ← encode.verify.objtab.rd8 b i
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let i1 ← «at» + 2#usize
+      let o2 ← encode.verify.objtab.rd16 b i1
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let slot ← lift (UScalar.hcast .I16 val2)
+        let i2 ← 0#u8 + 0#u8
+        let i3 ← lift (UScalar.cast .U8 i2)
+        let loc_ok ←
+          if val = i3
+          then ok true
+          else
+            do
+            let i4 ← 1#u8 + 0#u8
+            let i5 ← lift (UScalar.cast .U8 i4)
+            if val = i5
+            then ok true
+            else
+              let i6 ← 2#u8 + 0#u8
+              let i7 ← lift (UScalar.cast .U8 i6)
+              if val = i7
+              then ok true
+              else ok false
+        let i4 ← lift (UScalar.cast .U8 i2)
+        let kind_ok ←
+          if val1 = i4
+          then ok true
+          else
+            do
+            let i5 ← 1#u8 + 0#u8
+            let i6 ← lift (UScalar.cast .U8 i5)
+            if val1 = i6
+            then ok true
+            else
+              let i7 ← 2#u8 + 0#u8
+              let i8 ← lift (UScalar.cast .U8 i7)
+              if val1 = i8
+              then ok true
+              else ok false
+        if loc_ok
+        then if kind_ok
+             then ok (some (val, val1, slot))
+             else ok none
+        else ok none
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (Std.U8 × Std.U8 × Std.I16) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (Std.U8 × Std.U8 × Std.I16) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Std.U8 × Std.U8 × Std.I16) residual
+
+/-- [beamc_core::encode::verify::objtab::scaled_root]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.scaled_root
+  (raw : Std.U8) (v2 : Bool) : Result (Std.U8 × Std.U8 × Std.I16) := do
+  let i ← 1#u8 + 0#u8
+  let slot ← lift (UScalar.cast .U8 i)
+  let i1 ← 0#u8 + 0#u8
+  let term ← lift (UScalar.cast .U8 i1)
+  let i2 ← 2#u8 + 0#u8
+  let bin ← lift (UScalar.cast .U8 i2)
+  let scale ← lift (UScalar.hcast .I16 abi_names.tables.STACK_MAP_SLOT_SCALE)
+  if v2
+  then
+    if raw >= abi_names.tables.SCALED_V2_CSR_MASK_BASE
+    then
+      let i3 ← lift (UScalar.cast .U8 i2)
+      let i4 ← raw - abi_names.tables.SCALED_V2_CSR_MASK_BASE
+      let i5 ← I16.Insts.CoreConvertFromU8.from i4
+      let i6 ← i5 + 1#i16
+      ok (i3, term, i6)
+    else
+      if raw >= abi_names.tables.SCALED_V2_REG_BINARY_BASE
+      then
+        let i3 ← lift (UScalar.cast .U8 i1)
+        let i4 ← raw - abi_names.tables.SCALED_V2_REG_BINARY_BASE
+        let i5 ← I16.Insts.CoreConvertFromU8.from i4
+        ok (i3, bin, i5)
+      else
+        if raw >= abi_names.tables.SCALED_V2_REG_TERM_BASE
+        then
+          let i3 ← lift (UScalar.cast .U8 i1)
+          let i4 ← raw - abi_names.tables.SCALED_V2_REG_TERM_BASE
+          let i5 ← I16.Insts.CoreConvertFromU8.from i4
+          ok (i3, term, i5)
+        else
+          if raw >= abi_names.tables.SCALED_V2_BINARY_BASE
+          then
+            let i3 ← raw - abi_names.tables.SCALED_V2_BINARY_BASE
+            let i4 ← I16.Insts.CoreConvertFromU8.from i3
+            let i5 ← i4 * scale
+            ok (slot, bin, i5)
+          else
+            let i3 ← I16.Insts.CoreConvertFromU8.from raw
+            let i4 ← i3 * scale
+            ok (slot, term, i4)
+  else
+    if raw < abi_names.tables.SCALED_STACK_MAP_BINARY_BASE
+    then
+      let i3 ← I16.Insts.CoreConvertFromU8.from raw
+      let i4 ← i3 * scale
+      ok (slot, term, i4)
+    else
+      let i3 ← raw - abi_names.tables.SCALED_STACK_MAP_BINARY_BASE
+      let i4 ← I16.Insts.CoreConvertFromU8.from i3
+      let i5 ← i4 * scale
+      ok (slot, bin, i5)
+
+/-- [beamc_core::encode::verify::objtab::wide_roots]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.wide_roots_loop.body
+  (b : Slice Std.U8) (base : Std.Usize) (first : Std.Usize) (count : Std.Usize)
+  (v : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) × Bool ×
+    Std.Usize) ((alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) × Bool))
+  := do
+  if k < count
+  then
+    if ok1
+    then
+      let i ← first + k
+      let i1 ← i * 4#usize
+      let i2 ← base + i1
+      let o ← encode.verify.objtab.wide_root b i2
+      let (v1, ok2) ←
+        match o with
+        | none => ok (v, false)
+        | some r => do
+                    let v2 ← alloc.vec.Vec.push v r
+                    ok (v2, ok1)
+      let k1 ← k + 1#usize
+      ok (cont (v1, ok2, k1))
+    else ok (done (v, ok1))
+  else ok (done (v, ok1))
+
+/-- [beamc_core::encode::verify::objtab::wide_roots]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.wide_roots_loop
+  (b : Slice Std.U8) (base : Std.Usize) (first : Std.Usize) (count : Std.Usize)
+  (v : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) × Bool)
+  := do
+  loop
+    (fun (v1, ok2, k1) => encode.verify.objtab.wide_roots_loop.body b base
+      first count v1 ok2 k1)
+    (v, ok1, k)
+
+/-- [beamc_core::encode::verify::objtab::wide_roots]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.wide_roots
+  (b : Slice Std.U8) (base : Std.Usize) (n : Std.Usize) (first : Std.Usize)
+  (count : Std.Usize) :
+  Result (Option (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+  := do
+  if first > n
+  then ok none
+  else
+    let i ← n - first
+    if count > i
+    then ok none
+    else
+      let v := alloc.vec.Vec.with_capacity (Std.U8 × Std.U8 × Std.I16) count
+      let (v1, ok1) ←
+        encode.verify.objtab.wide_roots_loop b base first count v true 0#usize
+      if ok1
+      then ok (some v1)
+      else ok none
+
+/-- [beamc_core::encode::verify::objtab::compact_frame]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.compact_frame_loop0.body
+  (t : Slice Std.U8) (i : Std.Usize) (b : Bool) (start : Std.Usize)
+  (n : Std.Usize) (roots : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) ×
+    Std.Usize) (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+  := do
+  if k < n
+  then
+    let i1 ← i + start
+    let i2 ← i1 + k
+    let i3 ← Slice.index_usize t i2
+    let t1 ← encode.verify.objtab.scaled_root i3 b
+    let roots1 ← alloc.vec.Vec.push roots t1
+    let k1 ← k + 1#usize
+    ok (cont (roots1, k1))
+  else ok (done roots)
+
+/-- [beamc_core::encode::verify::objtab::compact_frame]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.compact_frame_loop0
+  (t : Slice Std.U8) (i : Std.Usize) (b : Bool) (start : Std.Usize)
+  (n : Std.Usize) (roots : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))
+  := do
+  loop
+    (fun (roots1, k1) => encode.verify.objtab.compact_frame_loop0.body t i b
+      start n roots1 k1)
+    (roots, k)
+
+/-- [beamc_core::encode::verify::objtab::compact_frame]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.compact_frame_loop1.body
+  (t : Slice Std.U8) (i : Std.Usize) (b : Bool) (start : Std.Usize)
+  (n : Std.Usize) (roots : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)) ×
+    Std.Usize) (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+  := do
+  if k < n
+  then
+    let i1 ← i + start
+    let i2 ← i1 + k
+    let i3 ← Slice.index_usize t i2
+    let t1 ← encode.verify.objtab.scaled_root i3 b
+    let roots1 ← alloc.vec.Vec.push roots t1
+    let k1 ← k + 1#usize
+    ok (cont (roots1, k1))
+  else ok (done roots)
+
+/-- [beamc_core::encode::verify::objtab::compact_frame]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.compact_frame_loop1
+  (t : Slice Std.U8) (i : Std.Usize) (b : Bool) (start : Std.Usize)
+  (n : Std.Usize) (roots : alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))
+  := do
+  loop
+    (fun (roots1, k1) => encode.verify.objtab.compact_frame_loop1.body t i b
+      start n roots1 k1)
+    (roots, k)
+
+/-- [beamc_core::encode::verify::objtab::compact_frame]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.compact_frame
+  (t : Slice Std.U8) (c : encode.verify.objtab.Compact) (id : Std.Usize) :
+  Result (Option (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))))
+  := do
+  if id >= c.desc_count
+  then ok none
+  else
+    let i ← id * 4#usize
+    let i1 ← c.descs + i
+    let o ← encode.verify.objtab.rd32 t i1
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let o1 ←
+        abi_names.tables.CompactStackMapDescriptor.overflow_index
+          { bits := val }
+      match o1 with
+      | none =>
+        let d ←
+          abi_names.tables.CompactStackMapDescriptor.decode { bits := val }
+            c.frame_scale
+        let i2 ← abi_names.tables.STACK_MAP_WIDE_ROOT
+        let i3 ← lift (~~~ i2)
+        let i4 ← lift (d.first_root &&& i3)
+        let start ← lift (UScalar.cast .Usize i4)
+        let n ← lift (core.convert.num.FromUsizeU16.from d.root_count)
+        let i5 ← lift (d.first_root &&& i2)
+        if i5 != 0#u32
+        then
+          let o2 ←
+            encode.verify.objtab.wide_roots t c.wide c.wide_count start n
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            ok (some (d.frame_size, val1))
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+              residual
+        else
+          if start > c.scaled_count
+          then ok none
+          else
+            let i6 ← c.scaled_count - start
+            if n > i6
+            then ok none
+            else
+              let roots :=
+                alloc.vec.Vec.with_capacity (Std.U8 × Std.U8 × Std.I16) n
+              let roots1 ←
+                encode.verify.objtab.compact_frame_loop0 t c.scaled c.v2 start
+                  n roots 0#usize
+              ok (some (d.frame_size, roots1))
+      | some o2 =>
+        if o2 >= c.overflow_count
+        then ok none
+        else
+          let i2 ← o2 * 8#usize
+          let d ← c.overflow + i2
+          let o3 ← encode.verify.objtab.rd32 t d
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let i3 ← d + 4#usize
+            let o4 ← encode.verify.objtab.rd16 t i3
+            let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let i4 ← d + 6#usize
+              let o5 ← encode.verify.objtab.rd16 t i4
+              let cf3 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue val3 =>
+                let i5 ← abi_names.tables.STACK_MAP_WIDE_ROOT
+                let i6 ← lift (~~~ i5)
+                let i7 ← lift (val1 &&& i6)
+                let start ← lift (UScalar.cast .Usize i7)
+                let n ← lift (core.convert.num.FromUsizeU16.from val3)
+                let i8 ← lift (val1 &&& i5)
+                if i8 != 0#u32
+                then
+                  let o6 ←
+                    encode.verify.objtab.wide_roots t c.wide c.wide_count start
+                      n
+                  let cf4 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue val4 =>
+                    ok (some (val2, val4))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 ×
+                      Std.I16))) residual
+                else
+                  if start > c.scaled_count
+                  then ok none
+                  else
+                    let i9 ← c.scaled_count - start
+                    if n > i9
+                    then ok none
+                    else
+                      let roots :=
+                        alloc.vec.Vec.with_capacity (Std.U8 × Std.U8 ×
+                          Std.I16) n
+                      let roots1 ←
+                        encode.verify.objtab.compact_frame_loop1 t c.scaled
+                          c.v2 start n roots 0#usize
+                      ok (some (val2, roots1))
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+                  residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+                residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16)))
+              residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (Std.U16 × (alloc.vec.Vec (Std.U8 × Std.U8 × Std.I16))) residual
+
+/-- [beamc_core::encode::verify::objtab::compact_frames]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.compact_frames_loop0.body
+  (t : Slice Std.U8) (rows : Slice (Std.U32 × Std.Usize)) (descs : Std.Usize)
+  (desc_count : Std.Usize) (overflow : Std.Usize) (overflow_count : Std.Usize)
+  (wide : Std.Usize) (wide_count : Std.Usize) (scaled : Std.Usize)
+  (scaled_count : Std.Usize) (i : Std.U16) (v2 : Bool)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (i1 : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objtab.Row) × Bool ×
+    Std.Usize) ((alloc.vec.Vec encode.verify.objtab.Row) × Bool))
+  := do
+  let i2 := Slice.len rows
+  if i1 < i2
+  then
+    if ok1
+    then
+      let (i3, i4) ← Slice.index_usize rows i1
+      let o ←
+        encode.verify.objtab.compact_frame t
+          {
+            descs,
+            desc_count,
+            overflow,
+            overflow_count,
+            wide,
+            wide_count,
+            scaled,
+            scaled_count,
+            frame_scale := i,
+            v2
+          } i4
+      let (out1, ok2) ←
+        match o with
+        | none => ok (out, false)
+        | some p =>
+          do
+          let (frame, roots) := p
+          let out2 ←
+            alloc.vec.Vec.push out ({ pc := i3, frame_size := frame, roots } :
+              encode.verify.objtab.Row)
+          ok (out2, ok1)
+      let i5 ← i1 + 1#usize
+      ok (cont (out1, ok2, i5))
+    else ok (done (out, ok1))
+  else ok (done (out, ok1))
+
+/-- [beamc_core::encode::verify::objtab::compact_frames]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.compact_frames_loop0
+  (t : Slice Std.U8) (rows : Slice (Std.U32 × Std.Usize)) (descs : Std.Usize)
+  (desc_count : Std.Usize) (overflow : Std.Usize) (overflow_count : Std.Usize)
+  (wide : Std.Usize) (wide_count : Std.Usize) (scaled : Std.Usize)
+  (scaled_count : Std.Usize) (i : Std.U16) (v2 : Bool)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (i1 : Std.Usize)
+  :
+  Result ((alloc.vec.Vec encode.verify.objtab.Row) × Bool)
+  := do
+  loop
+    (fun (out1, ok2, i2) => encode.verify.objtab.compact_frames_loop0.body t
+      rows descs desc_count overflow overflow_count wide wide_count scaled
+      scaled_count i v2 out1 ok2 i2)
+    (out, ok1, i1)
+
+/-- [beamc_core::encode::verify::objtab::compact_frames]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.compact_frames_loop1.body
+  (t : Slice Std.U8) (rows : Slice (Std.U32 × Std.Usize)) (descs : Std.Usize)
+  (desc_count : Std.Usize) (overflow : Std.Usize) (overflow_count : Std.Usize)
+  (wide : Std.Usize) (wide_count : Std.Usize) (scaled : Std.Usize)
+  (scaled_count : Std.Usize) (i : Std.U16) (v2 : Bool)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (i1 : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objtab.Row) × Bool ×
+    Std.Usize) ((alloc.vec.Vec encode.verify.objtab.Row) × Bool))
+  := do
+  let i2 := Slice.len rows
+  if i1 < i2
+  then
+    if ok1
+    then
+      let (i3, i4) ← Slice.index_usize rows i1
+      let o ←
+        encode.verify.objtab.compact_frame t
+          {
+            descs,
+            desc_count,
+            overflow,
+            overflow_count,
+            wide,
+            wide_count,
+            scaled,
+            scaled_count,
+            frame_scale := i,
+            v2
+          } i4
+      let (out1, ok2) ←
+        match o with
+        | none => ok (out, false)
+        | some p =>
+          do
+          let (frame, roots) := p
+          let out2 ←
+            alloc.vec.Vec.push out ({ pc := i3, frame_size := frame, roots } :
+              encode.verify.objtab.Row)
+          ok (out2, ok1)
+      let i5 ← i1 + 1#usize
+      ok (cont (out1, ok2, i5))
+    else ok (done (out, ok1))
+  else ok (done (out, ok1))
+
+/-- [beamc_core::encode::verify::objtab::compact_frames]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.compact_frames_loop1
+  (t : Slice Std.U8) (rows : Slice (Std.U32 × Std.Usize)) (descs : Std.Usize)
+  (desc_count : Std.Usize) (overflow : Std.Usize) (overflow_count : Std.Usize)
+  (wide : Std.Usize) (wide_count : Std.Usize) (scaled : Std.Usize)
+  (scaled_count : Std.Usize) (i : Std.U16) (v2 : Bool)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (i1 : Std.Usize)
+  :
+  Result ((alloc.vec.Vec encode.verify.objtab.Row) × Bool)
+  := do
+  loop
+    (fun (out1, ok2, i2) => encode.verify.objtab.compact_frames_loop1.body t
+      rows descs desc_count overflow overflow_count wide wide_count scaled
+      scaled_count i v2 out1 ok2 i2)
+    (out, ok1, i1)
+
+/-- [beamc_core::encode::verify::objtab::compact_frames]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.compact_frames
+  (t : Slice Std.U8) (descs : Std.Usize) (desc_count : Std.Usize)
+  (wide_count : Std.Usize) (rows : Slice (Std.U32 × Std.Usize)) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  let o ← encode.verify.objtab.rd32 t 24#usize
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let overflow_count ← lift (UScalar.cast .Usize val)
+    let o1 ← encode.verify.objtab.rd32 t 28#usize
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let scaled_count ← lift (UScalar.cast .Usize val1)
+      let o2 ← encode.verify.objtab.rd32 t 32#usize
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let o3 ← encode.verify.objtab.rd32 t 36#usize
+        let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          if val2 = 8#u32
+          then
+            let i ←
+              lift (abi_names.tables.COMPACT_STACK_MAP_DEFLATED |||
+                abi_names.tables.COMPACT_STACK_MAP_V2_SCALED)
+            let i1 ← lift (~~~ i)
+            let i2 ← lift (val3 &&& i1)
+            if i2 != 0#u32
+            then ok none
+            else
+              if overflow_count > desc_count
+              then ok none
+              else
+                let i3 ←
+                  lift (val3 &&& abi_names.tables.COMPACT_STACK_MAP_V2_SCALED)
+                let v2 ← if i3 != 0#u32
+                           then ok true
+                           else ok false
+                let o4 ← lift (Usize.checked_mul desc_count 4#usize)
+                let cf4 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue val4 =>
+                  let overflow ← descs + val4
+                  let o5 ← lift (Usize.checked_mul overflow_count 8#usize)
+                  let cf5 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue val5 =>
+                    let wide ← overflow + val5
+                    let o6 ← lift (Usize.checked_mul wide_count 4#usize)
+                    let cf6 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                    match cf6 with
+                    | core.ops.control_flow.ControlFlow.Continue val6 =>
+                      let scaled ← wide + val6
+                      let o7 ← lift (Usize.checked_add scaled scaled_count)
+                      let cf7 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
+                      match cf7 with
+                      | core.ops.control_flow.ControlFlow.Continue val7 =>
+                        let i4 := Slice.len t
+                        if val7 > i4
+                        then ok none
+                        else
+                          let i5 ← lift (UScalar.cast .U16 val2)
+                          let i6 := Slice.len rows
+                          let out :=
+                            alloc.vec.Vec.with_capacity
+                              encode.verify.objtab.Row i6
+                          let (out1, ok1) ←
+                            encode.verify.objtab.compact_frames_loop0 t rows
+                              descs desc_count overflow overflow_count wide
+                              wide_count scaled scaled_count i5 v2 out true
+                              0#usize
+                          if ok1
+                          then ok (some out1)
+                          else ok none
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          (alloc.vec.Vec encode.verify.objtab.Row) residual
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        (alloc.vec.Vec encode.verify.objtab.Row) residual
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (alloc.vec.Vec encode.verify.objtab.Row) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    (alloc.vec.Vec encode.verify.objtab.Row) residual
+          else
+            if val2 = 16#u32
+            then
+              let i ←
+                lift (abi_names.tables.COMPACT_STACK_MAP_DEFLATED |||
+                  abi_names.tables.COMPACT_STACK_MAP_V2_SCALED)
+              let i1 ← lift (~~~ i)
+              let i2 ← lift (val3 &&& i1)
+              if i2 != 0#u32
+              then ok none
+              else
+                if overflow_count > desc_count
+                then ok none
+                else
+                  let i3 ←
+                    lift (val3 &&&
+                      abi_names.tables.COMPACT_STACK_MAP_V2_SCALED)
+                  let v2 ← if i3 != 0#u32
+                             then ok true
+                             else ok false
+                  let o4 ← lift (Usize.checked_mul desc_count 4#usize)
+                  let cf4 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue val4 =>
+                    let overflow ← descs + val4
+                    let o5 ← lift (Usize.checked_mul overflow_count 8#usize)
+                    let cf5 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                    match cf5 with
+                    | core.ops.control_flow.ControlFlow.Continue val5 =>
+                      let wide ← overflow + val5
+                      let o6 ← lift (Usize.checked_mul wide_count 4#usize)
+                      let cf6 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                      match cf6 with
+                      | core.ops.control_flow.ControlFlow.Continue val6 =>
+                        let scaled ← wide + val6
+                        let o7 ← lift (Usize.checked_add scaled scaled_count)
+                        let cf7 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o7
+                        match cf7 with
+                        | core.ops.control_flow.ControlFlow.Continue val7 =>
+                          let i4 := Slice.len t
+                          if val7 > i4
+                          then ok none
+                          else
+                            let i5 ← lift (UScalar.cast .U16 val2)
+                            let i6 := Slice.len rows
+                            let out :=
+                              alloc.vec.Vec.with_capacity
+                                encode.verify.objtab.Row i6
+                            let (out1, ok1) ←
+                              encode.verify.objtab.compact_frames_loop1 t rows
+                                descs desc_count overflow overflow_count wide
+                                wide_count scaled scaled_count i5 v2 out true
+                                0#usize
+                            if ok1
+                            then ok (some out1)
+                            else ok none
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            (alloc.vec.Vec encode.verify.objtab.Row) residual
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          (alloc.vec.Vec encode.verify.objtab.Row) residual
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        (alloc.vec.Vec encode.verify.objtab.Row) residual
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (alloc.vec.Vec encode.verify.objtab.Row) residual
+            else ok none
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (alloc.vec.Vec encode.verify.objtab.Row) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec encode.verify.objtab.Row) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec encode.verify.objtab.Row) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec encode.verify.objtab.Row) residual
+
+/-- [beamc_core::encode::verify::objtab::packed_frames]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.packed_frames_loop.body
+  (t : Slice Std.U8) (descs : Std.Usize) (desc_count : Std.Usize)
+  (wide_count : Std.Usize) (rows : Slice (Std.U32 × Std.Usize))
+  (roots : Std.Usize) (out : alloc.vec.Vec encode.verify.objtab.Row)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objtab.Row) × Bool ×
+    Std.Usize) ((alloc.vec.Vec encode.verify.objtab.Row) × Bool))
+  := do
+  let i1 := Slice.len rows
+  if i < i1
+  then
+    if ok1
+    then
+      let p ← Slice.index_usize rows i
+      let (pc, _) := p
+      let (_, id) := p
+      let (out1, ok2) ←
+        if id >= desc_count
+        then ok (out, false)
+        else
+          do
+          let i2 ← id * 8#usize
+          let d ← descs + i2
+          let o ← encode.verify.objtab.rd32 t d
+          let i3 ← d + 4#usize
+          let o1 ← encode.verify.objtab.rd16 t i3
+          let i4 ← d + 6#usize
+          let o2 ← encode.verify.objtab.rd16 t i4
+          match o with
+          | none => ok (out, false)
+          | some first =>
+            match o1 with
+            | none => ok (out, false)
+            | some frame =>
+              match o2 with
+              | none => ok (out, false)
+              | some n =>
+                let i5 ← lift (UScalar.cast .Usize first)
+                let i6 ← lift (UScalar.cast .Usize n)
+                let o3 ←
+                  encode.verify.objtab.wide_roots t roots wide_count i5 i6
+                match o3 with
+                | none => ok (out, false)
+                | some rs =>
+                  let out2 ←
+                    alloc.vec.Vec.push out
+                      ({ pc, frame_size := frame, roots := rs } :
+                      encode.verify.objtab.Row)
+                  ok (out2, ok1)
+      let i2 ← i + 1#usize
+      ok (cont (out1, ok2, i2))
+    else ok (done (out, ok1))
+  else ok (done (out, ok1))
+
+/-- [beamc_core::encode::verify::objtab::packed_frames]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.packed_frames_loop
+  (t : Slice Std.U8) (descs : Std.Usize) (desc_count : Std.Usize)
+  (wide_count : Std.Usize) (rows : Slice (Std.U32 × Std.Usize))
+  (roots : Std.Usize) (out : alloc.vec.Vec encode.verify.objtab.Row)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result ((alloc.vec.Vec encode.verify.objtab.Row) × Bool)
+  := do
+  loop
+    (fun (out1, ok2, i1) => encode.verify.objtab.packed_frames_loop.body t
+      descs desc_count wide_count rows roots out1 ok2 i1)
+    (out, ok1, i)
+
+/-- [beamc_core::encode::verify::objtab::packed_frames]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.packed_frames
+  (t : Slice Std.U8) (descs : Std.Usize) (desc_count : Std.Usize)
+  (wide_count : Std.Usize) (rows : Slice (Std.U32 × Std.Usize)) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  let o ← lift (Usize.checked_mul desc_count 8#usize)
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let roots ← descs + val
+    let o1 ← lift (Usize.checked_mul wide_count 4#usize)
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let o2 ← lift (Usize.checked_add roots val1)
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let i := Slice.len t
+        if val2 > i
+        then ok none
+        else
+          let i1 := Slice.len rows
+          let out := alloc.vec.Vec.with_capacity encode.verify.objtab.Row i1
+          let (out1, ok1) ←
+            encode.verify.objtab.packed_frames_loop t descs desc_count
+              wide_count rows roots out true 0#usize
+          if ok1
+          then ok (some out1)
+          else ok none
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec encode.verify.objtab.Row) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec encode.verify.objtab.Row) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec encode.verify.objtab.Row) residual
+
+/-- [beamc_core::encode::verify::objtab::advance]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.advance
+  (position : Std.U32) (token : Std.U32) (scale : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  let i ← token >>> 1#i32
+  let o ← lift (U32.checked_mul i scale)
+  match o with
+  | none => ok none
+  | some step => ok (U32.checked_add position step)
+
+/-- [beamc_core::encode::verify::objtab::block_rows]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.block_rows_loop.body
+  (v : alloc.vec.Vec Std.U8) (i : Std.U32) (page : Std.Usize)
+  (rows : Std.Usize) («end» : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) («at» : Std.Usize)
+  (position : Std.U32) (descriptor : Option Std.Usize) (ok1 : Bool)
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.Usize)) × Std.Usize ×
+    Std.U32 × (Option Std.Usize) × Bool × Std.Usize) ((alloc.vec.Vec
+    (Std.U32 × Std.Usize)) × Std.Usize × Std.U32 × Bool))
+  := do
+  if r < rows
+  then
+    if ok1
+    then
+      let s := alloc.vec.Vec.deref v
+      let (o, at1) ← encode.verify.objtab.uleb s «at» «end»
+      let (out1, at2, position1, descriptor1, ok2) ←
+        match o with
+        | none => ok (out, at1, position, descriptor, false)
+        | some token =>
+          do
+          let o1 ← encode.verify.objtab.advance position token i
+          match o1 with
+          | none => ok (out, at1, position, descriptor, false)
+          | some next =>
+            let i1 ← abi_names.tables.STACK_MAP_PC_MASK
+            let (at3, ok3) ←
+              if next <= i1
+              then
+                if r = 0#usize
+                then ok (at1, true)
+                else
+                  do
+                  let b ← if next > position
+                            then ok true
+                            else ok false
+                  ok (at1, b)
+              else ok (at1, false)
+            let (at4, descriptor2, ok4) ←
+              if ok3
+              then
+                do
+                let i2 ← lift (token &&& 1#u32)
+                if i2 != 0#u32
+                then
+                  let s1 := alloc.vec.Vec.deref v
+                  let (o2, at5) ← encode.verify.objtab.uleb s1 at3 «end»
+                  let (o3, b) ←
+                    match o2 with
+                    | none => ok (descriptor, false)
+                    | some d =>
+                      do
+                      let i3 ← lift (UScalar.cast .Usize d)
+                      ok (some i3, ok3)
+                  ok (at5, o3, b)
+                else ok (at3, descriptor, ok3)
+              else ok (at3, descriptor, ok3)
+            let (v1, b) ←
+              match descriptor2 with
+              | none => ok (out, false)
+              | some d =>
+                do
+                let v2 ←
+                  if ok4
+                  then
+                    do
+                    let i2 ← lift (UScalar.cast .U32 page)
+                    let i3 ← i2 <<< abi_names.tables.STACK_MAP_PAGE_SHIFT
+                    let i4 ← lift (i3 ||| next)
+                    alloc.vec.Vec.push out (i4, d)
+                  else ok out
+                ok (v2, ok4)
+            ok (v1, at4, next, descriptor2, b)
+      let r1 ← r + 1#usize
+      ok (cont (out1, at2, position1, descriptor1, ok2, r1))
+    else ok (done (out, «at», position, ok1))
+  else ok (done (out, «at», position, ok1))
+
+/-- [beamc_core::encode::verify::objtab::block_rows]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.block_rows_loop
+  (v : alloc.vec.Vec Std.U8) (i : Std.U32) (page : Std.Usize)
+  (rows : Std.Usize) (out : alloc.vec.Vec (Std.U32 × Std.Usize))
+  («at» : Std.Usize) («end» : Std.Usize) (position : Std.U32)
+  (descriptor : Option Std.Usize) (ok1 : Bool) (r : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.U32 × Std.Usize)) × Std.Usize × Std.U32 ×
+    Bool)
+  := do
+  loop
+    (fun (out1, at1, position1, descriptor1, ok2, r1) =>
+      encode.verify.objtab.block_rows_loop.body v i page rows «end» out1 at1
+      position1 descriptor1 ok2 r1)
+    (out, «at», position, descriptor, ok1, r)
+
+/-- [beamc_core::encode::verify::objtab::block_rows]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.block_rows
+  (p : encode.verify.objtab.Packed) (b : Std.Usize) (page : Std.Usize)
+  (first : Std.U32) (rows : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) :
+  Result ((Option Std.U32) × (alloc.vec.Vec (Std.U32 × Std.Usize)))
+  := do
+  let («at», «end») ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.Usize ×
+      Std.Usize)) p.spans b
+  let (out1, at1, position, ok1) ←
+    encode.verify.objtab.block_rows_loop p.stream p.pc_scale page rows out
+      «at» «end» first none true 0#usize
+  if ok1
+  then if at1 = «end»
+       then ok (some position, out1)
+       else ok (none, out1)
+  else ok (none, out1)
+
+/-- [beamc_core::encode::verify::objtab::page_blocks]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.page_blocks_loop.body
+  (t : Slice Std.U8) (p : encode.verify.objtab.Packed) (page : Std.Usize)
+  (lo : Std.Usize) (hi : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) (ok1 : Bool)
+  (prev_end : Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.Usize)) × Bool ×
+    Std.U32 × Std.Usize) (Bool × (alloc.vec.Vec (Std.U32 × Std.Usize))))
+  := do
+  if b < hi
+  then
+    if ok1
+    then
+      let i ← b * 8#usize
+      let i1 ← p.blocks + i
+      let i2 ← i1 + 4#usize
+      let o ← encode.verify.objtab.rd16 t i2
+      let i3 ← p.blocks + i
+      let i4 ← i3 + 6#usize
+      let o1 ← encode.verify.objtab.rd16 t i4
+      let (out1, ok2, prev_end1) ←
+        match o with
+        | none => ok (out, false, prev_end)
+        | some first_pc =>
+          match o1 with
+          | none => ok (out, false, prev_end)
+          | some rows =>
+            do
+            let first ← lift (core.convert.num.FromU32U16.from first_pc)
+            let ok3 ←
+              if b = lo
+              then
+                do
+                let i5 ← lift (core.convert.num.FromUsizeU16.from rows)
+                if i5 <= p.max_rows
+                then if rows > 0#u16
+                     then ok true
+                     else ok false
+                else ok false
+              else
+                if first >= prev_end
+                then
+                  do
+                  let i5 ← lift (core.convert.num.FromUsizeU16.from rows)
+                  if i5 <= p.max_rows
+                  then if rows > 0#u16
+                       then ok true
+                       else ok false
+                  else ok false
+                else ok false
+            if ok3
+            then
+              let i5 ← lift (core.convert.num.FromUsizeU16.from rows)
+              let (o2, out2) ←
+                encode.verify.objtab.block_rows p b page first i5 out
+              let (b1, i6) ←
+                match o2 with
+                | none => ok (false, prev_end)
+                | some last =>
+                  do
+                  let prev_end2 ← last + 1#u32
+                  ok (ok3, prev_end2)
+              ok (out2, b1, i6)
+            else ok (out, ok3, prev_end)
+      let b1 ← b + 1#usize
+      ok (cont (out1, ok2, prev_end1, b1))
+    else ok (done (ok1, out))
+  else ok (done (ok1, out))
+
+/-- [beamc_core::encode::verify::objtab::page_blocks]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.page_blocks_loop
+  (t : Slice Std.U8) (p : encode.verify.objtab.Packed) (page : Std.Usize)
+  (lo : Std.Usize) (hi : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) (ok1 : Bool)
+  (prev_end : Std.U32) (b : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.Usize)))
+  := do
+  loop
+    (fun (out1, ok2, prev_end1, b1) =>
+      encode.verify.objtab.page_blocks_loop.body t p page lo hi out1 ok2
+      prev_end1 b1)
+    (out, ok1, prev_end, b)
+
+/-- [beamc_core::encode::verify::objtab::page_blocks]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[reducible]
+def encode.verify.objtab.page_blocks
+  (t : Slice Std.U8) (p : encode.verify.objtab.Packed) (page : Std.Usize)
+  (lo : Std.Usize) (hi : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.Usize)))
+  := do
+  encode.verify.objtab.page_blocks_loop t p page lo hi out true 0#u32 lo
+
+/-- [beamc_core::encode::verify::objtab::row_positions]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.row_positions_loop.body
+  (t : Slice Std.U8) (i : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : Std.Usize) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec (Std.Usize × Std.Usize)) (i4 : Std.U32) (i5 : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) (ok1 : Bool) (page : Std.Usize)
+  :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.Usize)) × Bool ×
+    Std.Usize) ((alloc.vec.Vec (Std.U32 × Std.Usize)) × Bool))
+  := do
+  if page < i1
+  then
+    if ok1
+    then
+      let i6 ← page * 4#usize
+      let i7 ← i + i6
+      let o ← encode.verify.objtab.rd32 t i7
+      let i8 ← i + i6
+      let i9 ← i8 + 4#usize
+      let o1 ← encode.verify.objtab.rd32 t i9
+      let (out1, ok2) ←
+        match o with
+        | none => ok (out, false)
+        | some lo =>
+          match o1 with
+          | none => ok (out, false)
+          | some hi =>
+            if lo <= hi
+            then
+              do
+              let i10 ← lift (UScalar.cast .Usize hi)
+              if i10 <= i3
+              then
+                let i11 ← lift (UScalar.cast .Usize lo)
+                let i12 ← lift (UScalar.cast .Usize hi)
+                let (ok3, out2) ←
+                  encode.verify.objtab.page_blocks t
+                    {
+                      pages := i,
+                      page_count := i1,
+                      blocks := i2,
+                      block_count := i3,
+                      stream := v,
+                      spans := v1,
+                      pc_scale := i4,
+                      max_rows := i5
+                    } page i11 i12 out
+                ok (out2, ok3)
+              else ok (out, false)
+            else ok (out, false)
+      let page1 ← page + 1#usize
+      ok (cont (out1, ok2, page1))
+    else ok (done (out, ok1))
+  else ok (done (out, ok1))
+
+/-- [beamc_core::encode::verify::objtab::row_positions]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.row_positions_loop
+  (t : Slice Std.U8) (i : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : Std.Usize) (v : alloc.vec.Vec Std.U8)
+  (v1 : alloc.vec.Vec (Std.Usize × Std.Usize)) (i4 : Std.U32) (i5 : Std.Usize)
+  (out : alloc.vec.Vec (Std.U32 × Std.Usize)) (ok1 : Bool) (page : Std.Usize)
+  :
+  Result ((alloc.vec.Vec (Std.U32 × Std.Usize)) × Bool)
+  := do
+  loop
+    (fun (out1, ok2, page1) => encode.verify.objtab.row_positions_loop.body t i
+      i1 i2 i3 v v1 i4 i5 out1 ok2 page1)
+    (out, ok1, page)
+
+/-- [beamc_core::encode::verify::objtab::row_positions]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.row_positions
+  (t : Slice Std.U8) (p : encode.verify.objtab.Packed) :
+  Result (Option (alloc.vec.Vec (Std.U32 × Std.Usize)))
+  := do
+  let o ← encode.verify.objtab.rd32 t p.pages
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    if val != 0#u32
+    then ok none
+    else
+      let i ← p.page_count * 4#usize
+      let i1 ← p.pages + i
+      let o1 ← encode.verify.objtab.rd32 t i1
+      let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let i2 ← lift (UScalar.cast .Usize val1)
+        if i2 != p.block_count
+        then ok none
+        else
+          let (out, ok1) ←
+            encode.verify.objtab.row_positions_loop t p.pages p.page_count
+              p.blocks p.block_count p.stream p.spans p.pc_scale p.max_rows
+              (alloc.vec.Vec.new (Std.U32 × Std.Usize)) true 0#usize
+          if ok1
+          then ok (some out)
+          else ok none
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec (Std.U32 × Std.Usize)) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec (Std.U32 × Std.Usize)) residual
+
+/-- [beamc_core::encode::verify::objtab::block_span]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.block_span_loop.body
+  (bounds : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
+  (c : Std.Usize) (found : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i := Slice.len bounds
+  if c < i
+  then
+    let (i1, _) ← Slice.index_usize bounds c
+    let found1 ← if i1 <= offset
+                   then ok c
+                   else ok found
+    let c1 ← c + 1#usize
+    ok (cont (c1, found1))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::objtab::block_span]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.block_span_loop
+  (bounds : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
+  (c : Std.Usize) (found : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (c1, found1) => encode.verify.objtab.block_span_loop.body bounds
+      offset c1 found1)
+    (c, found)
+
+/-- [beamc_core::encode::verify::objtab::block_span]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.block_span
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize) (i : Std.Usize)
+  (bounds : Slice (Std.Usize × Std.Usize)) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  let i1 ← i * 8#usize
+  let i2 ← blocks + i1
+  let o ← encode.verify.objtab.rd32 t i2
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let offset ← lift (UScalar.cast .Usize val)
+    let found := Slice.len bounds
+    let found1 ←
+      encode.verify.objtab.block_span_loop bounds offset 0#usize found
+    let i3 := Slice.len bounds
+    if found1 = i3
+    then ok none
+    else
+      let (_, i4) ← Slice.index_usize bounds found1
+      if offset > i4
+      then ok none
+      else
+        let i5 ← i + 1#usize
+        if i5 < n
+        then
+          let i6 ← i5 * 8#usize
+          let i7 ← blocks + i6
+          let o1 ← encode.verify.objtab.rd32 t i7
+          let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let next ← lift (UScalar.cast .Usize val1)
+            if next < offset
+            then ok none
+            else
+              if next < i4
+              then ok (some (offset, next))
+              else ok (some (offset, i4))
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (Std.Usize × Std.Usize) residual
+        else ok (some (offset, i4))
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Std.Usize × Std.Usize) residual
+
+/-- [beamc_core::encode::verify::objtab::inflate_chunk]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.inflate_chunk
+  (s : Slice Std.U8) (starts : Std.Usize) (recs : Std.Usize)
+  (payload : Std.Usize) (c : Std.Usize) :
+  Result (Option (Std.Usize × (alloc.vec.Vec Std.U8)))
+  := do
+  let i ← c * 4#usize
+  let i1 ← starts + i
+  let o ← encode.verify.objtab.rd32 s i1
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let start ← lift (UScalar.cast .Usize val)
+    let i2 ← c * 12#usize
+    let i3 ← recs + i2
+    let o1 ← encode.verify.objtab.rd32 s i3
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let raw_len ← lift (UScalar.cast .Usize val1)
+      let i4 ← recs + i2
+      let i5 ← i4 + 4#usize
+      let o2 ← encode.verify.objtab.rd32 s i5
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let off ← lift (UScalar.cast .Usize val2)
+        let i6 ← recs + i2
+        let i7 ← i6 + 8#usize
+        let o3 ← encode.verify.objtab.rd32 s i7
+        let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let i8 ← abi_names.tables.REFLECTION_RAW_BLOCK
+          let i9 ← lift (~~~ i8)
+          let i10 ← lift (val3 &&& i9)
+          let len ← lift (UScalar.cast .Usize i10)
+          let o4 ← lift (Usize.checked_add payload off)
+          let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue val4 =>
+            let o5 ← lift (Usize.checked_add val4 len)
+            let cf5 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val5 =>
+              let i11 := Slice.len s
+              if val5 > i11
+              then ok none
+              else
+                let i12 ← val4 + len
+                let src ←
+                  core.slice.index.Slice.index
+                    (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) s
+                    { start := val4, «end» := i12 }
+                let i13 ← lift (val3 &&& i8)
+                if i13 != 0#u32
+                then
+                  if len != raw_len
+                  then ok none
+                  else
+                    let bytes ←
+                      alloc.slice.Slice.to_vec core.clone.CloneU8 src
+                    ok (some (start, bytes))
+                else
+                  let o6 ← encode.verify.inflate.inflate_zlib src raw_len
+                  let cf6 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                  match cf6 with
+                  | core.ops.control_flow.ControlFlow.Continue val6 =>
+                    let i14 := alloc.vec.Vec.len val6
+                    if i14 != raw_len
+                    then ok none
+                    else ok (some (start, val6))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (Std.Usize × (alloc.vec.Vec Std.U8)) residual
+
+/-- [beamc_core::encode::verify::objtab::inflate_stream]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.inflate_stream_loop0.body
+  (s : Slice Std.U8) (chunks : Std.Usize) (recs : Std.Usize)
+  (payload : Std.Usize) (stream : alloc.vec.Vec Std.U8)
+  (bounds : alloc.vec.Vec (Std.Usize × Std.Usize)) (ok1 : Bool)
+  (c : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec (Std.Usize ×
+    Std.Usize)) × Bool × Std.Usize) ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec
+    (Std.Usize × Std.Usize)) × Bool))
+  := do
+  if c < chunks
+  then
+    if ok1
+    then
+      let o ← encode.verify.objtab.inflate_chunk s 4#usize recs payload c
+      let (stream1, bounds1, ok2) ←
+        match o with
+        | none => ok (stream, bounds, false)
+        | some p =>
+          do
+          let (start, bytes) := p
+          let i := alloc.vec.Vec.len stream
+          let i1 := alloc.vec.Vec.len bytes
+          let i2 ← start + i1
+          let bounds2 ← alloc.vec.Vec.push bounds (start, i2)
+          let s1 := alloc.vec.Vec.deref bytes
+          let stream2 ←
+            alloc.vec.Vec.extend_from_slice core.clone.CloneU8 stream s1
+          ok (stream2, bounds2, start = i)
+      let c1 ← c + 1#usize
+      ok (cont (stream1, bounds1, ok2, c1))
+    else ok (done (stream, bounds, ok1))
+  else ok (done (stream, bounds, ok1))
+
+/-- [beamc_core::encode::verify::objtab::inflate_stream]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.inflate_stream_loop0
+  (s : Slice Std.U8) (chunks : Std.Usize) (recs : Std.Usize)
+  (payload : Std.Usize) (stream : alloc.vec.Vec Std.U8)
+  (bounds : alloc.vec.Vec (Std.Usize × Std.Usize)) (ok1 : Bool)
+  (c : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec (Std.Usize × Std.Usize)) ×
+    Bool)
+  := do
+  loop
+    (fun (stream1, bounds1, ok2, c1) =>
+      encode.verify.objtab.inflate_stream_loop0.body s chunks recs payload
+      stream1 bounds1 ok2 c1)
+    (stream, bounds, ok1, c)
+
+/-- [beamc_core::encode::verify::objtab::inflate_stream]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.inflate_stream_loop1.body
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize)
+  (bounds : alloc.vec.Vec (Std.Usize × Std.Usize)) (ok1 : Bool)
+  (spans : alloc.vec.Vec (Std.Usize × Std.Usize)) (i : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)) ×
+    Std.Usize) (Bool × (alloc.vec.Vec (Std.Usize × Std.Usize))))
+  := do
+  if i < n
+  then
+    if ok1
+    then
+      let s := alloc.vec.Vec.deref bounds
+      let o ← encode.verify.objtab.block_span t blocks n i s
+      let (ok2, spans1) ←
+        match o with
+        | none => ok (false, spans)
+        | some sp =>
+          do
+          let spans2 ← alloc.vec.Vec.push spans sp
+          ok (ok1, spans2)
+      let i1 ← i + 1#usize
+      ok (cont (ok2, spans1, i1))
+    else ok (done (ok1, spans))
+  else ok (done (ok1, spans))
+
+/-- [beamc_core::encode::verify::objtab::inflate_stream]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.inflate_stream_loop1
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize)
+  (bounds : alloc.vec.Vec (Std.Usize × Std.Usize)) (ok1 : Bool)
+  (spans : alloc.vec.Vec (Std.Usize × Std.Usize)) (i : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec (Std.Usize × Std.Usize)))
+  := do
+  loop
+    (fun (ok2, spans1, i1) => encode.verify.objtab.inflate_stream_loop1.body t
+      blocks n bounds ok2 spans1 i1)
+    (ok1, spans, i)
+
+/-- [beamc_core::encode::verify::objtab::inflate_stream]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.inflate_stream
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize) (s : Slice Std.U8) :
+  Result (Option ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec (Std.Usize ×
+    Std.Usize))))
+  := do
+  let o ← encode.verify.objtab.rd32 s 0#usize
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let chunks ← lift (UScalar.cast .Usize val)
+    let o1 ← lift (Usize.checked_mul chunks 4#usize)
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let recs ← 4#usize + val1
+      let o2 ← lift (Usize.checked_mul chunks 12#usize)
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let payload ← recs + val2
+        let i := Slice.len s
+        if payload > i
+        then ok none
+        else
+          if chunks = 0#usize
+          then ok none
+          else
+            let bounds :=
+              alloc.vec.Vec.with_capacity (Std.Usize × Std.Usize) chunks
+            let (stream, bounds1, ok1) ←
+              encode.verify.objtab.inflate_stream_loop0 s chunks recs payload
+                (alloc.vec.Vec.new Std.U8) bounds true 0#usize
+            if ok1
+            then
+              let spans :=
+                alloc.vec.Vec.with_capacity (Std.Usize × Std.Usize) n
+              let (ok2, spans1) ←
+                encode.verify.objtab.inflate_stream_loop1 t blocks n bounds1
+                  ok1 spans 0#usize
+              if ok2
+              then ok (some (stream, spans1))
+              else ok none
+            else ok none
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec (Std.Usize × Std.Usize)))
+          residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec (Std.Usize × Std.Usize)))
+        residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec (Std.Usize × Std.Usize)))
+      residual
+
+/-- [beamc_core::encode::verify::objtab::plain_spans]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.plain_spans_loop.body
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize) (len : Std.Usize)
+  (v : alloc.vec.Vec (Std.Usize × Std.Usize)) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.Usize × Std.Usize)) × Bool ×
+    Std.Usize) ((alloc.vec.Vec (Std.Usize × Std.Usize)) × Bool))
+  := do
+  if i < n
+  then
+    if ok1
+    then
+      let i1 ← i * 8#usize
+      let i2 ← blocks + i1
+      let start ← encode.verify.objtab.rd32 t i2
+      let i3 ← i + 1#usize
+      let «end» ←
+        if i3 < n
+        then
+          do
+          let i4 ← i3 * 8#usize
+          let i5 ← blocks + i4
+          encode.verify.objtab.rd32 t i5
+        else do
+             let i4 ← lift (UScalar.cast .U32 len)
+             ok (some i4)
+      let (v1, ok2) ←
+        match start with
+        | none => ok (v, false)
+        | some s =>
+          match «end» with
+          | none => ok (v, false)
+          | some e =>
+            if s <= e
+            then
+              do
+              let i4 ← lift (UScalar.cast .Usize e)
+              if i4 <= len
+              then
+                let i5 ← lift (UScalar.cast .Usize s)
+                let i6 ← lift (UScalar.cast .Usize e)
+                let v2 ← alloc.vec.Vec.push v (i5, i6)
+                ok (v2, ok1)
+              else ok (v, false)
+            else ok (v, false)
+      ok (cont (v1, ok2, i3))
+    else ok (done (v, ok1))
+  else ok (done (v, ok1))
+
+/-- [beamc_core::encode::verify::objtab::plain_spans]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.plain_spans_loop
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize) (len : Std.Usize)
+  (v : alloc.vec.Vec (Std.Usize × Std.Usize)) (ok1 : Bool) (i : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.Usize × Std.Usize)) × Bool)
+  := do
+  loop
+    (fun (v1, ok2, i1) => encode.verify.objtab.plain_spans_loop.body t blocks n
+      len v1 ok2 i1)
+    (v, ok1, i)
+
+/-- [beamc_core::encode::verify::objtab::plain_spans]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.plain_spans
+  (t : Slice Std.U8) (blocks : Std.Usize) (n : Std.Usize) (len : Std.Usize) :
+  Result (Option (alloc.vec.Vec (Std.Usize × Std.Usize)))
+  := do
+  let v := alloc.vec.Vec.with_capacity (Std.Usize × Std.Usize) n
+  let (v1, ok1) ←
+    encode.verify.objtab.plain_spans_loop t blocks n len v true 0#usize
+  if ok1
+  then ok (some v1)
+  else ok none
+
+/-- [beamc_core::encode::verify::objtab::decode_packed]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.decode_packed
+  (t : Slice Std.U8) (count : Std.Usize) (extra : Std.U32) (compact : Bool) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  let i ← abi_names.tables.COMPACT_STACK_MAPS
+  let i1 ← abi_names.tables.PACKED_STACK_MAPS
+  let i2 ← lift (i ||| i1)
+  let i3 ← lift (extra &&& i2)
+  if i3 != i1
+  then ok none
+  else
+    let o ← encode.verify.objtab.rd32 t 8#usize
+    let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let page_count ← lift (UScalar.cast .Usize val)
+      let o1 ← encode.verify.objtab.rd32 t 12#usize
+      let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let o2 ← encode.verify.objtab.rd32 t 16#usize
+        let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let stream_bytes ← lift (UScalar.cast .Usize val2)
+          let o3 ← encode.verify.objtab.rd32 t 20#usize
+          let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue val3 =>
+            let desc_count ← lift (UScalar.cast .Usize val3)
+            let i4 ← abi_names.tables.PACKED_STACK_MAP_WORD_PCS
+            let i5 ← lift (~~~ i4)
+            let i6 ← lift (val1 &&& i5)
+            let block_count ← lift (UScalar.cast .Usize i6)
+            let i7 ← lift (~~~ i1)
+            let i8 ← lift (extra &&& i7)
+            let wide_count ← lift (UScalar.cast .Usize i8)
+            if block_count = 0#usize
+            then ok none
+            else
+              if block_count > count
+              then ok none
+              else
+                let pages ← if compact
+                              then ok 40#usize
+                              else ok 24#usize
+                let o4 ← lift (Usize.checked_add page_count 1#usize)
+                let cf4 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue val4 =>
+                  let o5 ← lift (Usize.checked_mul val4 4#usize)
+                  let cf5 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue val5 =>
+                    let blocks ← pages + val5
+                    let o6 ← lift (Usize.checked_mul block_count 8#usize)
+                    let cf6 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                    match cf6 with
+                    | core.ops.control_flow.ControlFlow.Continue val6 =>
+                      let stream_at ← blocks + val6
+                      let o7 ←
+                        lift (Usize.checked_add stream_at stream_bytes)
+                      let cf7 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
+                      match cf7 with
+                      | core.ops.control_flow.ControlFlow.Continue val7 =>
+                        let descs ←
+                          core.num.Usize.next_multiple_of val7 4#usize
+                        let i9 := Slice.len t
+                        if descs > i9
+                        then ok none
+                        else
+                          let i10 ← lift (val1 &&& i4)
+                          let pc_scale ←
+                            if i10 = 0#u32
+                            then ok 1#u32
+                            else ok 4#u32
+                          let max_rows ←
+                            if compact
+                            then
+                              ok abi_names.tables.COMPACT_STACK_MAP_BLOCK_ROWS
+                            else
+                              ok abi_names.tables.PACKED_STACK_MAP_BLOCK_ROWS
+                          let i11 ← stream_at + stream_bytes
+                          let raw_stream ←
+                            core.slice.index.Slice.index
+                              (core.slice.index.SliceIndexRangeUsizeSlice
+                              Std.U8) t { start := stream_at, «end» := i11 }
+                          if compact
+                          then
+                            let i12 ← 24#usize + 12#usize
+                            let o8 ← encode.verify.objtab.rd32 t i12
+                            let cf8 ←
+                              core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                o8
+                            match cf8 with
+                            | core.ops.control_flow.ControlFlow.Continue val8
+                              =>
+                              let i13 ←
+                                lift (val8 &&&
+                                  abi_names.tables.COMPACT_STACK_MAP_DEFLATED)
+                              if i13 != 0#u32
+                              then
+                                let o9 ←
+                                  encode.verify.objtab.inflate_stream t blocks
+                                    block_count raw_stream
+                                let cf9 ←
+                                  core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                    o9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val9 =>
+                                  let (stream, spans) := val9
+                                  let o10 ←
+                                    encode.verify.objtab.row_positions t
+                                      {
+                                        pages,
+                                        page_count,
+                                        blocks,
+                                        block_count,
+                                        stream,
+                                        spans,
+                                        pc_scale,
+                                        max_rows
+                                      }
+                                  let cf10 ←
+                                    core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                      o10
+                                  match cf10 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val10 =>
+                                    let i14 := alloc.vec.Vec.len val10
+                                    if i14 != count
+                                    then ok none
+                                    else
+                                      if compact
+                                      then
+                                        let s := alloc.vec.Vec.deref val10
+                                        encode.verify.objtab.compact_frames t
+                                          descs desc_count wide_count s
+                                      else
+                                        let s := alloc.vec.Vec.deref val10
+                                        encode.verify.objtab.packed_frames t
+                                          descs desc_count wide_count s
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                      (alloc.vec.Vec encode.verify.objtab.Row)
+                                      residual
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                    (alloc.vec.Vec encode.verify.objtab.Row)
+                                    residual
+                              else
+                                let stream ←
+                                  alloc.slice.Slice.to_vec core.clone.CloneU8
+                                    raw_stream
+                                let o9 ←
+                                  encode.verify.objtab.plain_spans t blocks
+                                    block_count stream_bytes
+                                let cf9 ←
+                                  core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                    o9
+                                match cf9 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val9 =>
+                                  let o10 ←
+                                    encode.verify.objtab.row_positions t
+                                      {
+                                        pages,
+                                        page_count,
+                                        blocks,
+                                        block_count,
+                                        stream,
+                                        spans := val9,
+                                        pc_scale,
+                                        max_rows
+                                      }
+                                  let cf10 ←
+                                    core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                      o10
+                                  match cf10 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val10 =>
+                                    let i14 := alloc.vec.Vec.len val10
+                                    if i14 != count
+                                    then ok none
+                                    else
+                                      if compact
+                                      then
+                                        let s := alloc.vec.Vec.deref val10
+                                        encode.verify.objtab.compact_frames t
+                                          descs desc_count wide_count s
+                                      else
+                                        let s := alloc.vec.Vec.deref val10
+                                        encode.verify.objtab.packed_frames t
+                                          descs desc_count wide_count s
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                      (alloc.vec.Vec encode.verify.objtab.Row)
+                                      residual
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                    (alloc.vec.Vec encode.verify.objtab.Row)
+                                    residual
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                (alloc.vec.Vec encode.verify.objtab.Row)
+                                residual
+                          else
+                            let stream ←
+                              alloc.slice.Slice.to_vec core.clone.CloneU8
+                                raw_stream
+                            let o8 ←
+                              encode.verify.objtab.plain_spans t blocks
+                                block_count stream_bytes
+                            let cf8 ←
+                              core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                o8
+                            match cf8 with
+                            | core.ops.control_flow.ControlFlow.Continue val8
+                              =>
+                              let o9 ←
+                                encode.verify.objtab.row_positions t
+                                  {
+                                    pages,
+                                    page_count,
+                                    blocks,
+                                    block_count,
+                                    stream,
+                                    spans := val8,
+                                    pc_scale,
+                                    max_rows
+                                  }
+                              let cf9 ←
+                                core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                  o9
+                              match cf9 with
+                              | core.ops.control_flow.ControlFlow.Continue val9
+                                =>
+                                let i12 := alloc.vec.Vec.len val9
+                                if i12 != count
+                                then ok none
+                                else
+                                  if compact
+                                  then
+                                    let s := alloc.vec.Vec.deref val9
+                                    encode.verify.objtab.compact_frames t descs
+                                      desc_count wide_count s
+                                  else
+                                    let s := alloc.vec.Vec.deref val9
+                                    encode.verify.objtab.packed_frames t descs
+                                      desc_count wide_count s
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                  (alloc.vec.Vec encode.verify.objtab.Row)
+                                  residual
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                (alloc.vec.Vec encode.verify.objtab.Row)
+                                residual
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          (alloc.vec.Vec encode.verify.objtab.Row) residual
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        (alloc.vec.Vec encode.verify.objtab.Row) residual
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (alloc.vec.Vec encode.verify.objtab.Row) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    (alloc.vec.Vec encode.verify.objtab.Row) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (alloc.vec.Vec encode.verify.objtab.Row) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (alloc.vec.Vec encode.verify.objtab.Row) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec encode.verify.objtab.Row) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec encode.verify.objtab.Row) residual
+
+/-- [beamc_core::encode::verify::objtab::page_rows]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.page_rows_loop.body
+  (t : Slice Std.U8) (rows_at : Std.Usize) (descs : Std.Usize)
+  (desc_count : Std.Usize) (roots : Std.Usize) (root_count : Std.Usize)
+  (page : Std.Usize) (hi : Std.Usize)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objtab.Row) × Bool ×
+    Std.Usize) (Bool × (alloc.vec.Vec encode.verify.objtab.Row)))
+  := do
+  if r < hi
+  then
+    if ok1
+    then
+      let i ← r * 4#usize
+      let i1 ← rows_at + i
+      let o ← encode.verify.objtab.rd32 t i1
+      let (out1, ok2) ←
+        match o with
+        | none => ok (out, false)
+        | some word =>
+          do
+          let i2 ← abi_names.tables.STACK_MAP_DESCRIPTOR_MASK
+          let i3 ← lift (word &&& i2)
+          let id ← lift (UScalar.cast .Usize i3)
+          let i4 ← abi_names.tables.STACK_MAP_DESCRIPTOR_BITS
+          let low ← word >>> i4
+          if id >= desc_count
+          then ok (out, false)
+          else
+            let i5 ← id * 8#usize
+            let d ← descs + i5
+            let o1 ← encode.verify.objtab.rd32 t d
+            let i6 ← d + 4#usize
+            let o2 ← encode.verify.objtab.rd16 t i6
+            let i7 ← d + 6#usize
+            let o3 ← encode.verify.objtab.rd16 t i7
+            match o1 with
+            | none => ok (out, false)
+            | some first =>
+              match o2 with
+              | none => ok (out, false)
+              | some frame =>
+                match o3 with
+                | none => ok (out, false)
+                | some n =>
+                  let i8 ← lift (UScalar.cast .Usize first)
+                  let i9 ← lift (UScalar.cast .Usize n)
+                  let o4 ←
+                    encode.verify.objtab.wide_roots t roots root_count i8 i9
+                  match o4 with
+                  | none => ok (out, false)
+                  | some rs =>
+                    let i10 ← lift (UScalar.cast .U32 page)
+                    let i11 ← i10 <<< abi_names.tables.STACK_MAP_PAGE_SHIFT
+                    let i12 ← lift (i11 ||| low)
+                    let out2 ←
+                      alloc.vec.Vec.push out
+                        ({ pc := i12, frame_size := frame, roots := rs } :
+                        encode.verify.objtab.Row)
+                    ok (out2, ok1)
+      let r1 ← r + 1#usize
+      ok (cont (out1, ok2, r1))
+    else ok (done (ok1, out))
+  else ok (done (ok1, out))
+
+/-- [beamc_core::encode::verify::objtab::page_rows]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.page_rows_loop
+  (t : Slice Std.U8) (rows_at : Std.Usize) (descs : Std.Usize)
+  (desc_count : Std.Usize) (roots : Std.Usize) (root_count : Std.Usize)
+  (page : Std.Usize) (hi : Std.Usize)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (r : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  loop
+    (fun (out1, ok2, r1) => encode.verify.objtab.page_rows_loop.body t rows_at
+      descs desc_count roots root_count page hi out1 ok2 r1)
+    (out, ok1, r)
+
+/-- [beamc_core::encode::verify::objtab::page_rows]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[reducible]
+def encode.verify.objtab.page_rows
+  (t : Slice Std.U8) (rows_at : Std.Usize) (descs : Std.Usize)
+  (desc_count : Std.Usize) (roots : Std.Usize) (root_count : Std.Usize)
+  (page : Std.Usize) (lo : Std.Usize) (hi : Std.Usize)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) :
+  Result (Bool × (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  encode.verify.objtab.page_rows_loop t rows_at descs desc_count roots
+    root_count page hi out true lo
+
+/-- [beamc_core::encode::verify::objtab::decode_paged]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.decode_paged_loop0.body
+  (t : Slice Std.U8) (count : Std.Usize) (root_count : Std.Usize)
+  (page_count : Std.Usize) (desc_count : Std.Usize) (rows_at : Std.Usize)
+  (descs : Std.Usize) (roots : Std.Usize)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (p : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objtab.Row) × Bool ×
+    Std.Usize) (Option (alloc.vec.Vec encode.verify.objtab.Row)))
+  := do
+  if p < page_count
+  then
+    if ok1
+    then
+      let i ← p * 4#usize
+      let i1 ← 16#usize + i
+      let o ← encode.verify.objtab.rd32 t i1
+      let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let lo ← lift (UScalar.cast .Usize val)
+        let i2 ← 16#usize + i
+        let i3 ← i2 + 4#usize
+        let o1 ← encode.verify.objtab.rd32 t i3
+        let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let hi ← lift (UScalar.cast .Usize val1)
+          let (out1, ok2) ←
+            if lo <= hi
+            then
+              if hi <= count
+              then
+                do
+                let (ok3, out2) ←
+                  encode.verify.objtab.page_rows t rows_at descs desc_count
+                    roots root_count p lo hi out
+                ok (out2, ok3)
+              else ok (out, false)
+            else ok (out, false)
+          let p1 ← p + 1#usize
+          ok (cont (out1, ok2, p1))
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let o2 ←
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (alloc.vec.Vec encode.verify.objtab.Row) residual
+          ok (done o2)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let o1 ←
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (alloc.vec.Vec encode.verify.objtab.Row) residual
+        ok (done o1)
+    else if ok1
+         then ok (done (some out))
+         else ok (done none)
+  else if ok1
+       then ok (done (some out))
+       else ok (done none)
+
+/-- [beamc_core::encode::verify::objtab::decode_paged]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_paged_loop0
+  (t : Slice Std.U8) (count : Std.Usize) (root_count : Std.Usize)
+  (page_count : Std.Usize) (desc_count : Std.Usize) (rows_at : Std.Usize)
+  (descs : Std.Usize) (roots : Std.Usize)
+  (out : alloc.vec.Vec encode.verify.objtab.Row) (ok1 : Bool) (p : Std.Usize) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  loop
+    (fun (out1, ok2, p1) => encode.verify.objtab.decode_paged_loop0.body t
+      count root_count page_count desc_count rows_at descs roots out1 ok2 p1)
+    (out, ok1, p)
+
+/-- [beamc_core::encode::verify::objtab::decode_paged]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_paged_loop1
+  (page_count : Std.Usize) : Result Unit := do
+  if 0#usize < page_count
+  then ok ()
+  else ok ()
+
+/-- [beamc_core::encode::verify::objtab::decode_paged]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.decode_paged
+  (t : Slice Std.U8) (count : Std.Usize) (root_count : Std.Usize) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  let o ← encode.verify.objtab.rd32 t 8#usize
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let page_count ← lift (UScalar.cast .Usize val)
+    let o1 ← encode.verify.objtab.rd32 t 12#usize
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let desc_count ← lift (UScalar.cast .Usize val1)
+      let o2 ← lift (Usize.checked_add page_count 1#usize)
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let o3 ← lift (Usize.checked_mul val2 4#usize)
+        let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let rows_at ← 16#usize + val3
+          let o4 ← lift (Usize.checked_mul count 4#usize)
+          let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue val4 =>
+            let descs ← rows_at + val4
+            let o5 ← lift (Usize.checked_mul desc_count 8#usize)
+            let cf5 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val5 =>
+              let roots ← descs + val5
+              let o6 ← lift (Usize.checked_mul root_count 4#usize)
+              let cf6 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+              match cf6 with
+              | core.ops.control_flow.ControlFlow.Continue val6 =>
+                let o7 ← lift (Usize.checked_add roots val6)
+                let cf7 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
+                match cf7 with
+                | core.ops.control_flow.ControlFlow.Continue val7 =>
+                  let i := Slice.len t
+                  if val7 > i
+                  then ok none
+                  else
+                    let out :=
+                      alloc.vec.Vec.with_capacity encode.verify.objtab.Row
+                        count
+                    let o8 ← encode.verify.objtab.rd32 t 16#usize
+                    let cf8 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o8
+                    match cf8 with
+                    | core.ops.control_flow.ControlFlow.Continue val8 =>
+                      if val8 = 0#u32
+                      then
+                        let i1 ← page_count * 4#usize
+                        let i2 ← 16#usize + i1
+                        let o9 ← encode.verify.objtab.rd32 t i2
+                        let cf9 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o9
+                        match cf9 with
+                        | core.ops.control_flow.ControlFlow.Continue val9 =>
+                          let i3 ← lift (UScalar.cast .Usize val9)
+                          encode.verify.objtab.decode_paged_loop0 t count
+                            root_count page_count desc_count rows_at descs
+                            roots out (i3 = count) 0#usize
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            (alloc.vec.Vec encode.verify.objtab.Row) residual
+                      else
+                        encode.verify.objtab.decode_paged_loop1 page_count
+                        ok none
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        (alloc.vec.Vec encode.verify.objtab.Row) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    (alloc.vec.Vec encode.verify.objtab.Row) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  (alloc.vec.Vec encode.verify.objtab.Row) residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                (alloc.vec.Vec encode.verify.objtab.Row) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              (alloc.vec.Vec encode.verify.objtab.Row) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (alloc.vec.Vec encode.verify.objtab.Row) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec encode.verify.objtab.Row) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec encode.verify.objtab.Row) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec encode.verify.objtab.Row) residual
+
+/-- [beamc_core::encode::verify::objtab::decode_flat]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.decode_flat_loop.body
+  (t : Slice Std.U8) (count : Std.Usize) (root_count : Std.Usize)
+  (roots : Std.Usize) (rows : alloc.vec.Vec encode.verify.objtab.Row)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.objtab.Row) × Bool ×
+    Std.Usize) ((alloc.vec.Vec encode.verify.objtab.Row) × Bool))
+  := do
+  if i < count
+  then
+    if ok1
+    then
+      let i1 ← i * 16#usize
+      let «at» ← 8#usize + i1
+      let o ← encode.verify.objtab.rd32 t «at»
+      let i2 ← «at» + 4#usize
+      let o1 ← encode.verify.objtab.rd16 t i2
+      let i3 ← «at» + 6#usize
+      let o2 ← encode.verify.objtab.rd16 t i3
+      let i4 ← «at» + 8#usize
+      let o3 ← encode.verify.objtab.rd32 t i4
+      let (rows1, ok2) ←
+        match o with
+        | none => ok (rows, false)
+        | some pc =>
+          match o1 with
+          | none => ok (rows, false)
+          | some frame =>
+            match o2 with
+            | none => ok (rows, false)
+            | some n =>
+              match o3 with
+              | none => ok (rows, false)
+              | some first =>
+                do
+                let i5 ← lift (UScalar.cast .Usize first)
+                let i6 ← lift (UScalar.cast .Usize n)
+                let o4 ←
+                  encode.verify.objtab.wide_roots t roots root_count i5 i6
+                match o4 with
+                | none => ok (rows, false)
+                | some r =>
+                  let rows2 ←
+                    alloc.vec.Vec.push rows
+                      ({ pc, frame_size := frame, roots := r } :
+                      encode.verify.objtab.Row)
+                  ok (rows2, ok1)
+      let i5 ← i + 1#usize
+      ok (cont (rows1, ok2, i5))
+    else ok (done (rows, ok1))
+  else ok (done (rows, ok1))
+
+/-- [beamc_core::encode::verify::objtab::decode_flat]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_flat_loop
+  (t : Slice Std.U8) (count : Std.Usize) (root_count : Std.Usize)
+  (roots : Std.Usize) (rows : alloc.vec.Vec encode.verify.objtab.Row)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result ((alloc.vec.Vec encode.verify.objtab.Row) × Bool)
+  := do
+  loop
+    (fun (rows1, ok2, i1) => encode.verify.objtab.decode_flat_loop.body t count
+      root_count roots rows1 ok2 i1)
+    (rows, ok1, i)
+
+/-- [beamc_core::encode::verify::objtab::decode_flat]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.decode_flat
+  (t : Slice Std.U8) (count : Std.Usize) (root_count : Std.Usize) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  let o ← lift (Usize.checked_mul count 16#usize)
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let roots ← 8#usize + val
+    let o1 ← lift (Usize.checked_mul root_count 4#usize)
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let o2 ← lift (Usize.checked_add roots val1)
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let i := Slice.len t
+        if val2 > i
+        then ok none
+        else
+          let rows :=
+            alloc.vec.Vec.with_capacity encode.verify.objtab.Row count
+          let (rows1, ok1) ←
+            encode.verify.objtab.decode_flat_loop t count root_count roots rows
+              true 0#usize
+          if ok1
+          then ok (some rows1)
+          else ok none
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec encode.verify.objtab.Row) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec encode.verify.objtab.Row) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec encode.verify.objtab.Row) residual
+
+/-- [beamc_core::encode::verify::objtab::decode_stack_maps]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+def encode.verify.objtab.decode_stack_maps
+  (table : Slice Std.U8) (packed : Bool) (compact : Bool) :
+  Result (Option (alloc.vec.Vec encode.verify.objtab.Row))
+  := do
+  let o ← encode.verify.objtab.rd32 table 0#usize
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let count ← lift (UScalar.cast .Usize val)
+    let o1 ← encode.verify.objtab.rd32 table 4#usize
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      if packed
+      then encode.verify.objtab.decode_packed table count val1 compact
+      else
+        if compact
+        then encode.verify.objtab.decode_packed table count val1 compact
+        else
+          let i ← abi_names.tables.COMPACT_STACK_MAPS
+          let i1 ← lift (val1 &&& i)
+          if i1 = 0#u32
+          then
+            let i2 ← lift (UScalar.cast .Usize val1)
+            encode.verify.objtab.decode_flat table count i2
+          else
+            let i2 ← lift (~~~ i)
+            let i3 ← lift (val1 &&& i2)
+            let i4 ← lift (UScalar.cast .Usize i3)
+            encode.verify.objtab.decode_paged table count i4
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec encode.verify.objtab.Row) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec encode.verify.objtab.Row) residual
+
+/-- [beamc_core::encode::verify::objtab::same_stack_maps]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.objtab.same_stack_maps_loop0_loop0.body
+  (rows : Slice encode.verify.objtab.Row) (i : Std.Usize)
+  (v : alloc.vec.Vec beamc_core.abi.StackMapRoot) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if k < i1
+  then
+    if ok1
+    then
+      let r ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beamc_core.abi.StackMapRoot) v k
+      let r1 ← Slice.index_usize rows i
+      let t ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U8 ×
+          Std.U8 × Std.I16)) r1.roots k
+      let i2 := read_discriminant r.loc_kind
+      let i3 ← lift (UScalar.cast .U8 i2)
+      let i4 := read_discriminant r.root_kind
+      let i5 ← lift (UScalar.cast .U8 i4)
+      let ok2 ←
+        TupleVUT.Insts.CoreCmpPartialEqTupleVUT.eq core.cmp.PartialEqU8
+          core.cmp.PartialEqU8 core.cmp.PartialEqI16 t (i3, i5, r.reg_or_slot)
+      let k1 ← k + 1#usize
+      ok (cont (ok2, k1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::objtab::same_stack_maps]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.objtab.same_stack_maps_loop0_loop0
+  (rows : Slice encode.verify.objtab.Row) (ok1 : Bool) (i : Std.Usize)
+  (v : alloc.vec.Vec beamc_core.abi.StackMapRoot) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => encode.verify.objtab.same_stack_maps_loop0_loop0.body
+      rows i v ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::objtab::same_stack_maps]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.objtab.same_stack_maps_loop0.body
+  (rows : Slice encode.verify.objtab.Row) (want : Slice beamc_core.abi.StackMapEntry)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len rows
+  if i < i1
+  then
+    if ok1
+    then
+      let w ← Slice.index_usize want i
+      let r ← Slice.index_usize rows i
+      let ok2 ←
+        if r.pc = w.pc_offset
+        then
+          if r.frame_size = w.frame_size
+          then
+            let i2 := alloc.vec.Vec.len r.roots
+            let i3 := alloc.vec.Vec.len w.roots
+            ok (i2 = i3)
+          else ok false
+        else ok false
+      let ok3 ←
+        encode.verify.objtab.same_stack_maps_loop0_loop0 rows ok2 i w.roots
+          0#usize
+      let i2 ← i + 1#usize
+      ok (cont (ok3, i2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::objtab::same_stack_maps]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.objtab.same_stack_maps_loop0
+  (rows : Slice encode.verify.objtab.Row) (want : Slice beamc_core.abi.StackMapEntry)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => encode.verify.objtab.same_stack_maps_loop0.body rows want
+      ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::encode::verify::objtab::same_stack_maps]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+def encode.verify.objtab.same_stack_maps
+  (rows : Slice encode.verify.objtab.Row) (want : Slice beamc_core.abi.StackMapEntry) :
+  Result Bool
+  := do
+  let i := Slice.len rows
+  let i1 := Slice.len want
+  let ok1 ← if i = i1
+              then ok true
+              else ok false
+  encode.verify.objtab.same_stack_maps_loop0 rows want ok1 0#usize
+
+/-- [beamc_core::encode::verify::objtab::verr]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.verr (msg : Str) : Result BeamcCore.Opt.CompileError := do
+  let s ← alloc.string.String.Insts.CoreConvertFromShared0Str.from msg
+  BeamcCore.Opt.CompileError.new (toStr "verify") s
+
+/-- [beamc_core::encode::verify::objtab::table_extra]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.table_extra
+  (out : encode.CompiledProgram) (symbol : Str) : Result Std.U32 := do
+  let o ← encode.verify.lits.find out symbol
+  match o with
+  | none => ok 0#u32
+  | some i =>
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols i
+    let rodata ←
+      match ds.section with
+      | encode.SymSection.Text => ok false
+      | encode.SymSection.Rodata => ok true
+      | encode.SymSection.Relro => ok false
+      | encode.SymSection.Bss => ok false
+    if rodata
+    then
+      let s := alloc.vec.Vec.deref out.rodata
+      let i1 ← lift (UScalar.cast .Usize ds.offset)
+      let i2 ← i1 + 4#usize
+      let o1 ← encode.verify.objtab.rd32 s i2
+      match o1 with
+      | none => ok 0#u32
+      | some e => ok e
+    else ok 0#u32
+
+/-- [beamc_core::encode::verify::objtab::implied_magic]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.implied_magic
+  (out : encode.CompiledProgram) : Result Std.U64 := do
+  let pcln ← encode.verify.objtab.table_extra out beamc_core.abi.SYM_PCLN_TABLE
+  let sm ← encode.verify.objtab.table_extra out beamc_core.abi.SYM_STACKMAP_TABLE
+  let i ← abi_names.tables.COMPACT_PCLN
+  let i1 ← abi_names.tables.PAGED_PCLN
+  let i2 ← lift (i ||| i1)
+  let i3 ← lift (pcln &&& i2)
+  let i4 ← lift (i ||| i1)
+  if i3 = i4
+  then ok abi_names.tables.PROGRAM_DESC_MAGIC_PAGED_PCLN
+  else
+    let i5 ← abi_names.tables.COMPACT_STACK_MAPS
+    let i6 ← lift (sm &&& i5)
+    if i6 = i5
+    then ok abi_names.PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS
+    else ok abi_names.PROGRAM_DESC_MAGIC
+
+/-- [beamc_core::encode::verify::objtab::validated_magic]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.validated_magic
+  (out : encode.CompiledProgram) : Result (Option (Bool × Std.U64)) := do
+  let o ← encode.verify.lits.find out abi_names.PROGRAM_DESC_SYMBOL
+  match o with
+  | none =>
+    let i ← encode.verify.objtab.implied_magic out
+    ok (some (false, i))
+  | some i =>
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols i
+    let «at» ← lift (UScalar.cast .Usize s.offset)
+    match s.section with
+    | encode.SymSection.Text =>
+      let s1 := alloc.vec.Vec.deref out.relro
+      let _ ← encode.verify.objtab.rd32 s1 «at»
+      let s2 := alloc.vec.Vec.deref out.relro
+      let i1 ← «at» + 4#usize
+      let _ ← encode.verify.objtab.rd32 s2 i1
+      ok none
+    | encode.SymSection.Rodata =>
+      let s1 := alloc.vec.Vec.deref out.relro
+      let _ ← encode.verify.objtab.rd32 s1 «at»
+      let s2 := alloc.vec.Vec.deref out.relro
+      let i1 ← «at» + 4#usize
+      let _ ← encode.verify.objtab.rd32 s2 i1
+      ok none
+    | encode.SymSection.Relro =>
+      let s1 := alloc.vec.Vec.deref out.relro
+      let o1 ← encode.verify.objtab.rd32 s1 «at»
+      let s2 := alloc.vec.Vec.deref out.relro
+      let i1 ← «at» + 4#usize
+      let o2 ← encode.verify.objtab.rd32 s2 i1
+      match o1 with
+      | none => ok none
+      | some lo =>
+        match o2 with
+        | none => ok none
+        | some hi =>
+          let i2 ← lift (core.convert.num.FromU64U32.from lo)
+          let i3 ← lift (core.convert.num.FromU64U32.from hi)
+          let i4 ← i3 <<< 32#i32
+          let i5 ← lift (i2 ||| i4)
+          ok (some (true, i5))
+    | encode.SymSection.Bss =>
+      let s1 := alloc.vec.Vec.deref out.relro
+      let _ ← encode.verify.objtab.rd32 s1 «at»
+      let s2 := alloc.vec.Vec.deref out.relro
+      let i1 ← «at» + 4#usize
+      let _ ← encode.verify.objtab.rd32 s2 i1
+      ok none
+
+/-- [beamc_core::encode::verify::objtab::written_magic_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.written_magic_ok
+  (has_desc : Bool) (validated : Std.U64) (written : Std.U64) :
+  Result Bool
+  := do
+  let i ← abi_names.tables.PROGRAM_DESC_FLAG_MASK
+  let i1 ← lift (~~~ i)
+  let v ← lift (validated &&& i1)
+  let i2 ← lift (~~~ i)
+  let w ← lift (written &&& i2)
+  let upgrade ←
+    if has_desc
+    then
+      if w = abi_names.tables.PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+      then ok true
+      else
+        if w = abi_names.tables.PROGRAM_DESC_MAGIC_DELTA_PCLN
+        then ok true
+        else
+          if w = abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_METADATA
+          then ok true
+          else
+            if w = abi_names.tables.PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS
+            then ok true
+            else ok false
+    else ok false
+  let i3 ← lift (validated &&& i)
+  let i4 ← lift (written &&& i)
+  if i3 = i4
+  then if w = v
+       then ok true
+       else if upgrade
+            then ok true
+            else ok false
+  else ok false
+
+/-- [beamc_core::encode::verify::objtab::same_owners]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.same_owners
+  (a : Slice (Std.U32 × Std.U32)) (b : Slice (Std.U32 × Std.U32)) :
+  Result Bool
+  := do
+  core.slice.cmp.PartialEqSlice.eq (Pair.Insts.CoreCmpPartialEqPair
+    core.cmp.PartialEqU32 core.cmp.PartialEqU32) a b
+
+/-- [beamc_core::encode::verify::objtab::same_bytes]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.same_bytes
+  (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
+  core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 a b
+
+/-- [beamc_core::encode::verify::objtab::pcln_range]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.pcln_range
+  (out : encode.CompiledProgram) : Result (Std.Usize × Std.Usize) := do
+  let o ← encode.verify.lits.table_range out beamc_core.abi.SYM_PCLN_TABLE
+  match o with
+  | none => ok (0#usize, 0#usize)
+  | some r => ok r
+
+/-- [beamc_core::encode::verify::objtab::put32]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.put32
+  (b : Slice Std.U8) («at» : Std.Usize) (v : Std.U32) :
+  Result (Slice Std.U8)
+  := do
+  let i ← «at» + 4#usize
+  let i1 := Slice.len b
+  if i <= i1
+  then
+    let i2 ← lift (UScalar.cast .U8 v)
+    let b1 ← Slice.update b «at» i2
+    let i3 ← v >>> 8#i32
+    let i4 ← «at» + 1#usize
+    let i5 ← lift (UScalar.cast .U8 i3)
+    let b2 ← Slice.update b1 i4 i5
+    let i6 ← v >>> 16#i32
+    let i7 ← «at» + 2#usize
+    let i8 ← lift (UScalar.cast .U8 i6)
+    let b3 ← Slice.update b2 i7 i8
+    let i9 ← v >>> 24#i32
+    let i10 ← «at» + 3#usize
+    let i11 ← lift (UScalar.cast .U8 i9)
+    Slice.update b3 i10 i11
+  else ok b
+
+/-- [beamc_core::encode::verify::objtab::function_column]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.function_column_loop.body
+  (enc : Slice Std.U8) («end» : Std.Usize) (n : Std.Usize)
+  (column : Std.Usize) («at» : Std.Usize) (out : Slice Std.U8)
+  (previous : Std.U32) (ok1 : Bool) (r : Std.Usize) :
+  Result (ControlFlow (Std.Usize × (Slice Std.U8) × Std.U32 × Bool ×
+    Std.Usize) (Bool × Std.Usize × (Slice Std.U8)))
+  := do
+  if r < n
+  then
+    if ok1
+    then
+      let (o, at1) ← encode.verify.objtab.uleb enc «at» «end»
+      let (at2, out1, previous1, ok2) ←
+        match o with
+        | none => ok (at1, out, previous, false)
+        | some token =>
+          do
+          let (previous2, value) ←
+            if column = 3#usize
+            then ok (previous, token)
+            else
+              do
+              let i ← token >>> 1#i32
+              let i1 ← lift (token &&& 1#u32)
+              let i2 ← lift (core.num.U32.wrapping_sub 0#u32 i1)
+              let delta ← lift (i ^^^ i2)
+              let previous3 ← lift (core.num.U32.wrapping_add previous delta)
+              ok (previous3, previous3)
+          let i ← r * 16#usize
+          let i1 ← column * 4#usize
+          let i2 ← i + i1
+          let out2 ← encode.verify.objtab.put32 out i2 value
+          ok (at1, out2, previous2, ok1)
+      let r1 ← r + 1#usize
+      ok (cont (at2, out1, previous1, ok2, r1))
+    else ok (done (ok1, «at», out))
+  else ok (done (ok1, «at», out))
+
+/-- [beamc_core::encode::verify::objtab::function_column]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.function_column_loop
+  (enc : Slice Std.U8) («at» : Std.Usize) («end» : Std.Usize)
+  (out : Slice Std.U8) (n : Std.Usize) (column : Std.Usize)
+  (previous : Std.U32) (ok1 : Bool) (r : Std.Usize) :
+  Result (Bool × Std.Usize × (Slice Std.U8))
+  := do
+  loop
+    (fun (at1, out1, previous1, ok2, r1) =>
+      encode.verify.objtab.function_column_loop.body enc «end» n column at1
+      out1 previous1 ok2 r1)
+    («at», out, previous, ok1, r)
+
+/-- [beamc_core::encode::verify::objtab::function_column]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[reducible]
+def encode.verify.objtab.function_column
+  (enc : Slice Std.U8) («at» : Std.Usize) («end» : Std.Usize)
+  (out : Slice Std.U8) (n : Std.Usize) (column : Std.Usize) :
+  Result (Bool × Std.Usize × (Slice Std.U8))
+  := do
+  encode.verify.objtab.function_column_loop enc «at» «end» out n column
+    0#u32 true 0#usize
+
+/-- [beamc_core::encode::verify::objtab::delta_block]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.delta_block_loop0.body
+  (enc : alloc.vec.Vec Std.U8) («end» : Std.Usize) (n : Std.Usize)
+  (out : alloc.vec.Vec Std.U8) («at» : Std.Usize) (ok1 : Bool) (pc : Std.U32)
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize × Bool × Std.U32
+    × Std.Usize) ((alloc.vec.Vec Std.U8) × Std.Usize × Bool))
+  := do
+  if r < n
+  then
+    if ok1
+    then
+      let s := alloc.vec.Vec.deref enc
+      let (o, at1) ← encode.verify.objtab.uleb s «at» «end»
+      let (out1, ok2, pc1, at2) ←
+        match o with
+        | none => ok (out, false, pc, at1)
+        | some d =>
+          do
+          let i ← abi_names.tables.PCLN_PC_MASK
+          let (v, b, i1) ←
+            if d > i
+            then ok (out, false, pc)
+            else
+              do
+              let i2 ← pc + d
+              let pc2 ← lift (i2 &&& i)
+              let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut out)
+              let i3 ← r * 4#usize
+              let i4 ← abi_names.tables.PCLN_LINE_BITS
+              let i5 ← pc2 <<< i4
+              let s2 ← encode.verify.objtab.put32 s1 i3 i5
+              let out2 := deref_mut_back s2
+              ok (out2, ok1, pc2)
+          ok (v, b, i1, at1)
+      let r1 ← r + 1#usize
+      ok (cont (out1, at2, ok2, pc1, r1))
+    else ok (done (out, «at», ok1))
+  else ok (done (out, «at», ok1))
+
+/-- [beamc_core::encode::verify::objtab::delta_block]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.delta_block_loop0
+  (enc : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8)
+  («at» : Std.Usize) («end» : Std.Usize) (ok1 : Bool) (n : Std.Usize)
+  (pc : Std.U32) (r : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize × Bool)
+  := do
+  loop
+    (fun (out1, at1, ok2, pc1, r1) =>
+      encode.verify.objtab.delta_block_loop0.body enc «end» n out1 at1 ok2
+      pc1 r1)
+    (out, «at», ok1, pc, r)
+
+/-- [beamc_core::encode::verify::objtab::delta_block]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.delta_block_loop1.body
+  (enc : alloc.vec.Vec Std.U8) («end» : Std.Usize) (n : Std.Usize)
+  (out : alloc.vec.Vec Std.U8) («at» : Std.Usize) (ok1 : Bool)
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize × Bool ×
+    Std.Usize) ((alloc.vec.Vec Std.U8) × Std.Usize × Bool))
+  := do
+  if r < n
+  then
+    if ok1
+    then
+      let s := alloc.vec.Vec.deref enc
+      let (o, at1) ← encode.verify.objtab.uleb s «at» «end»
+      let s1 := alloc.vec.Vec.deref out
+      let i ← r * 4#usize
+      let o1 ← encode.verify.objtab.rd32 s1 i
+      let (out1, ok2, at2) ←
+        match o with
+        | none => ok (out, false, at1)
+        | some line =>
+          match o1 with
+          | none => ok (out, false, at1)
+          | some word =>
+            do
+            let i1 ← abi_names.tables.PCLN_LINE_MASK
+            let (v, b) ←
+              if line > i1
+              then ok (out, false)
+              else
+                do
+                let (s2, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut out)
+                let i2 ← lift (word ||| line)
+                let s3 ← encode.verify.objtab.put32 s2 i i2
+                let out2 := deref_mut_back s3
+                ok (out2, ok1)
+            ok (v, b, at1)
+      let r1 ← r + 1#usize
+      ok (cont (out1, at2, ok2, r1))
+    else ok (done (out, «at», ok1))
+  else ok (done (out, «at», ok1))
+
+/-- [beamc_core::encode::verify::objtab::delta_block]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.delta_block_loop1
+  (enc : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8)
+  («at» : Std.Usize) («end» : Std.Usize) (ok1 : Bool) (n : Std.Usize)
+  (r : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize × Bool)
+  := do
+  loop
+    (fun (out1, at1, ok2, r1) => encode.verify.objtab.delta_block_loop1.body
+      enc «end» n out1 at1 ok2 r1)
+    (out, «at», ok1, r)
+
+/-- [beamc_core::encode::verify::objtab::delta_block]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.delta_block_loop2.body
+  (enc : alloc.vec.Vec Std.U8) («end» : Std.Usize) (n : Std.Usize)
+  (out : alloc.vec.Vec Std.U8) («at» : Std.Usize) (ok1 : Bool)
+  (column : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Std.Usize × Bool ×
+    Std.Usize) ((alloc.vec.Vec Std.U8) × Std.Usize × Bool))
+  := do
+  if column < 4#usize
+  then
+    if ok1
+    then
+      let s := alloc.vec.Vec.deref enc
+      let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut out)
+      let (ok2, at1, s2) ←
+        encode.verify.objtab.function_column s «at» «end» s1 n column
+      let column1 ← column + 1#usize
+      let out1 := deref_mut_back s2
+      ok (cont (out1, at1, ok2, column1))
+    else ok (done (out, «at», ok1))
+  else ok (done (out, «at», ok1))
+
+/-- [beamc_core::encode::verify::objtab::delta_block]: loop 2:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.delta_block_loop2
+  (enc : alloc.vec.Vec Std.U8) (out : alloc.vec.Vec Std.U8)
+  («at» : Std.Usize) («end» : Std.Usize) (ok1 : Bool) (n : Std.Usize)
+  (column : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Std.Usize × Bool)
+  := do
+  loop
+    (fun (out1, at1, ok2, column1) =>
+      encode.verify.objtab.delta_block_loop2.body enc «end» n out1 at1 ok2
+      column1)
+    (out, «at», ok1, column)
+
+/-- [beamc_core::encode::verify::objtab::delta_block]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.delta_block
+  (input : Slice Std.U8) (rows_array : Bool) (len : Std.Usize) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let o ← encode.verify.inflate.inflate_zlib input len
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let out ←
+      alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) len
+        0#u8
+    let «end» := alloc.vec.Vec.len val
+    if rows_array
+    then
+      let i ← len % 4#usize
+      if i != 0#usize
+      then ok none
+      else
+        let n ← len / 4#usize
+        let (out1, «at», ok1) ←
+          encode.verify.objtab.delta_block_loop0 val out 0#usize «end» true n
+            0#u32 0#usize
+        let (out2, at1, ok2) ←
+          encode.verify.objtab.delta_block_loop1 val out1 «at» «end» ok1 n
+            0#usize
+        if ok2
+        then if at1 = «end»
+             then ok (some out2)
+             else ok none
+        else ok none
+    else
+      let i ← len % 16#usize
+      if i != 0#usize
+      then ok none
+      else
+        let n ← len / 16#usize
+        let (out1, «at», ok1) ←
+          encode.verify.objtab.delta_block_loop2 val out 0#usize «end» true n
+            0#usize
+        if ok1
+        then if «at» = «end»
+             then ok (some out1)
+             else ok none
+        else ok none
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec Std.U8) residual
+
+/-- [beamc_core::encode::verify::objtab::pcln_block]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.pcln_block
+  (t : Slice Std.U8) («at» : Std.Usize) (payload : Slice Std.U8)
+  (a : Std.Usize) (len : Std.Usize) (delta_allowed : Bool) :
+  Result (Option (alloc.vec.Vec Std.U8))
+  := do
+  let o ← encode.verify.objtab.rd32 t «at»
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let off ← lift (UScalar.cast .Usize val)
+    let i ← «at» + 4#usize
+    let o1 ← encode.verify.objtab.rd32 t i
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let i1 ← «at» + 8#usize
+      let o2 ← encode.verify.objtab.rd32 t i1
+      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let i2 ← abi_names.tables.PCLN_DELTA_BLOCK
+        let i3 ← lift (~~~ i2)
+        let i4 ← lift (val1 &&& i3)
+        let clen ← lift (UScalar.cast .Usize i4)
+        let o3 ← lift (Usize.checked_add off clen)
+        let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let i5 := Slice.len payload
+          if val3 > i5
+          then ok none
+          else
+            let i6 ← off + clen
+            let input ←
+              core.slice.index.Slice.index
+                (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) payload
+                { start := off, «end» := i6 }
+            let i7 ← lift (val1 &&& i2)
+            if i7 != 0#u32
+            then
+              if delta_allowed
+              then
+                if a = 1#usize
+                then
+                  let o4 ←
+                    encode.verify.objtab.delta_block input (a = 1#usize) len
+                  let cf4 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue val4 =>
+                    if a = 2#usize
+                    then
+                      let s := alloc.vec.Vec.deref val4
+                      let o5 ← encode.verify.objtab.rd32 s 0#usize
+                      let cf5 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                      match cf5 with
+                      | core.ops.control_flow.ControlFlow.Continue val5 =>
+                        if val2 = val5
+                        then ok (some val4)
+                        else ok none
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          (alloc.vec.Vec Std.U8) residual
+                    else
+                      if a = 3#usize
+                      then
+                        let s := alloc.vec.Vec.deref val4
+                        let o5 ← encode.verify.objtab.rd32 s 0#usize
+                        let cf5 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o5
+                        match cf5 with
+                        | core.ops.control_flow.ControlFlow.Continue val5 =>
+                          if val2 = val5
+                          then ok (some val4)
+                          else ok none
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            (alloc.vec.Vec Std.U8) residual
+                      else if val2 = 0#u32
+                           then ok (some val4)
+                           else ok none
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      (alloc.vec.Vec Std.U8) residual
+                else
+                  if a = 2#usize
+                  then
+                    let o4 ←
+                      encode.verify.objtab.delta_block input (a = 1#usize) len
+                    let cf4 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+                    match cf4 with
+                    | core.ops.control_flow.ControlFlow.Continue val4 =>
+                      if a = 2#usize
+                      then
+                        let s := alloc.vec.Vec.deref val4
+                        let o5 ← encode.verify.objtab.rd32 s 0#usize
+                        let cf5 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o5
+                        match cf5 with
+                        | core.ops.control_flow.ControlFlow.Continue val5 =>
+                          if val2 = val5
+                          then ok (some val4)
+                          else ok none
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            (alloc.vec.Vec Std.U8) residual
+                      else
+                        if a = 3#usize
+                        then
+                          let s := alloc.vec.Vec.deref val4
+                          let o5 ← encode.verify.objtab.rd32 s 0#usize
+                          let cf5 ←
+                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                              o5
+                          match cf5 with
+                          | core.ops.control_flow.ControlFlow.Continue val5 =>
+                            if val2 = val5
+                            then ok (some val4)
+                            else ok none
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                              (alloc.vec.Vec Std.U8) residual
+                        else if val2 = 0#u32
+                             then ok (some val4)
+                             else ok none
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        (alloc.vec.Vec Std.U8) residual
+                  else ok none
+              else ok none
+            else
+              let o4 ← encode.verify.inflate.inflate_zlib input len
+              let cf4 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue val4 =>
+                let i8 := alloc.vec.Vec.len val4
+                if i8 != len
+                then ok none
+                else
+                  if a = 2#usize
+                  then
+                    let s := alloc.vec.Vec.deref val4
+                    let o5 ← encode.verify.objtab.rd32 s 0#usize
+                    let cf5 ←
+                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                    match cf5 with
+                    | core.ops.control_flow.ControlFlow.Continue val5 =>
+                      if val2 = val5
+                      then ok (some val4)
+                      else ok none
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                        (alloc.vec.Vec Std.U8) residual
+                  else
+                    if a = 3#usize
+                    then
+                      let s := alloc.vec.Vec.deref val4
+                      let o5 ← encode.verify.objtab.rd32 s 0#usize
+                      let cf5 ←
+                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+                      match cf5 with
+                      | core.ops.control_flow.ControlFlow.Continue val5 =>
+                        if val2 = val5
+                        then ok (some val4)
+                        else ok none
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                          (alloc.vec.Vec Std.U8) residual
+                    else if val2 = 0#u32
+                         then ok (some val4)
+                         else ok none
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  (alloc.vec.Vec Std.U8) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            (alloc.vec.Vec Std.U8) residual
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+          (alloc.vec.Vec Std.U8) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        (alloc.vec.Vec Std.U8) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      (alloc.vec.Vec Std.U8) residual
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.decode_packed_pcln_loop0.body
+  (lengths : Array Std.Usize 4#usize) (block_count : Std.Usize) (a : Std.Usize)
+  :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if a < 4#usize
+  then
+    let i ← Array.index_usize lengths a
+    let i1 ← abi_names.tables.PCLN_BLOCK_BYTES
+    let i2 ← core.num.Usize.div_ceil i i1
+    let block_count1 ← block_count + i2
+    let a1 ← a + 1#usize
+    ok (cont (block_count1, a1))
+  else ok (done block_count)
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_packed_pcln_loop0
+  (lengths : Array Std.Usize 4#usize) (block_count : Std.Usize) (a : Std.Usize)
+  :
+  Result Std.Usize
+  := do
+  loop
+    (fun (block_count1, a1) =>
+      encode.verify.objtab.decode_packed_pcln_loop0.body lengths block_count1
+      a1)
+    (block_count, a)
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.decode_packed_pcln_loop1_loop0.body
+  (i : Std.Usize) (t : Slice Std.U8) (delta_allowed : Bool)
+  (lengths : Array Std.Usize 4#usize) (blocks_at : Std.Usize) (a : Std.Usize)
+  (payload : Slice Std.U8) (n : Std.Usize) (arrays : alloc.vec.Vec Std.U8)
+  (ok1 : Bool) (block : Std.Usize) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U8) × Bool × Std.Usize ×
+    Std.Usize) ((alloc.vec.Vec Std.U8) × Bool × Std.Usize))
+  := do
+  if j < n
+  then
+    if ok1
+    then
+      let i1 ← Array.index_usize lengths a
+      let i2 ← j * i
+      let i3 ← i1 - i2
+      let len ← core.cmp.min core.cmp.OrdUsize i i3
+      let i4 ← block * 12#usize
+      let i5 ← blocks_at + i4
+      let o ←
+        encode.verify.objtab.pcln_block t i5 payload a len delta_allowed
+      let (arrays1, ok2) ←
+        match o with
+        | none => ok (arrays, false)
+        | some bytes =>
+          do
+          let s := alloc.vec.Vec.deref bytes
+          let arrays2 ←
+            alloc.vec.Vec.extend_from_slice core.clone.CloneU8 arrays s
+          ok (arrays2, ok1)
+      let block1 ← block + 1#usize
+      let j1 ← j + 1#usize
+      ok (cont (arrays1, ok2, block1, j1))
+    else ok (done (arrays, ok1, block))
+  else ok (done (arrays, ok1, block))
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop 2:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_packed_pcln_loop1_loop0
+  (i : Std.Usize) (t : Slice Std.U8) (delta_allowed : Bool)
+  (lengths : Array Std.Usize 4#usize) (blocks_at : Std.Usize) (a : Std.Usize)
+  (payload : Slice Std.U8) (arrays : alloc.vec.Vec Std.U8) (ok1 : Bool)
+  (block : Std.Usize) (n : Std.Usize) (j : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Bool × Std.Usize)
+  := do
+  loop
+    (fun (arrays1, ok2, block1, j1) =>
+      encode.verify.objtab.decode_packed_pcln_loop1_loop0.body i t
+      delta_allowed lengths blocks_at a payload n arrays1 ok2 block1 j1)
+    (arrays, ok1, block, j)
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.decode_packed_pcln_loop1.body
+  (t : Slice Std.U8) (delta_allowed : Bool) (lengths : Array Std.Usize 4#usize)
+  (blocks_at : Std.Usize) (payload : Slice Std.U8) (a : Std.Usize)
+  (arrays : alloc.vec.Vec Std.U8) (ok1 : Bool) (block : Std.Usize) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U8) × Bool ×
+    Std.Usize) ((alloc.vec.Vec Std.U8) × Bool))
+  := do
+  if a < 4#usize
+  then
+    if ok1
+    then
+      let i ← Array.index_usize lengths a
+      let i1 ← abi_names.tables.PCLN_BLOCK_BYTES
+      let n ← core.num.Usize.div_ceil i i1
+      let (arrays1, ok2, block1) ←
+        encode.verify.objtab.decode_packed_pcln_loop1_loop0 i1 t delta_allowed
+          lengths blocks_at a payload arrays ok1 block n 0#usize
+      let a1 ← a + 1#usize
+      ok (cont (a1, arrays1, ok2, block1))
+    else ok (done (arrays, ok1))
+  else ok (done (arrays, ok1))
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_packed_pcln_loop1
+  (t : Slice Std.U8) (delta_allowed : Bool) (lengths : Array Std.Usize 4#usize)
+  (blocks_at : Std.Usize) (a : Std.Usize) (payload : Slice Std.U8)
+  (arrays : alloc.vec.Vec Std.U8) (ok1 : Bool) (block : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Bool)
+  := do
+  loop
+    (fun (a1, arrays1, ok2, block1) =>
+      encode.verify.objtab.decode_packed_pcln_loop1.body t delta_allowed
+      lengths blocks_at payload a1 arrays1 ok2 block1)
+    (a, arrays, ok1, block)
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop body 3:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop_body]
+def encode.verify.objtab.decode_packed_pcln_loop2.body
+  (t : Slice Std.U8) (owner_count : Std.Usize) (owners_at : Std.Usize)
+  (ok1 : Bool) (owners : alloc.vec.Vec (Std.U32 × Std.U32)) (o : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    Std.Usize) (Bool × (alloc.vec.Vec (Std.U32 × Std.U32))))
+  := do
+  if o < owner_count
+  then
+    if ok1
+    then
+      let i ← o * 8#usize
+      let i1 ← owners_at + i
+      let o1 ← encode.verify.objtab.rd32 t i1
+      let i2 ← owners_at + i
+      let i3 ← i2 + 4#usize
+      let o2 ← encode.verify.objtab.rd32 t i3
+      let (ok2, owners1) ←
+        match o1 with
+        | none => ok (false, owners)
+        | some pc =>
+          match o2 with
+          | none => ok (false, owners)
+          | some m =>
+            do
+            let owners2 ← alloc.vec.Vec.push owners (pc, m)
+            ok (ok1, owners2)
+      let o3 ← o + 1#usize
+      ok (cont (ok2, owners1, o3))
+    else ok (done (ok1, owners))
+  else ok (done (ok1, owners))
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]: loop 3:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+@[rust_loop]
+def encode.verify.objtab.decode_packed_pcln_loop2
+  (t : Slice Std.U8) (owner_count : Std.Usize) (owners_at : Std.Usize)
+  (ok1 : Bool) (owners : alloc.vec.Vec (Std.U32 × Std.U32)) (o : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  loop
+    (fun (ok2, owners1, o1) =>
+      encode.verify.objtab.decode_packed_pcln_loop2.body t owner_count
+      owners_at ok2 owners1 o1)
+    (ok1, owners, o)
+
+/-- [beamc_core::encode::verify::objtab::decode_packed_pcln]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.decode_packed_pcln
+  (t : Slice Std.U8) (delta_allowed : Bool) :
+  Result (Option encode.verify.objtab.PackedLines)
+  := do
+  let o ← encode.verify.objtab.rd32 t 0#usize
+  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let o1 ← encode.verify.objtab.rd32 t 4#usize
+    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let i ← abi_names.tables.COMPACT_PCLN
+      let i1 ← abi_names.tables.PAGED_PCLN
+      let i2 ← lift (i ||| i1)
+      let i3 ← lift (val1 &&& i2)
+      let i4 ← abi_names.tables.PACKED_PCLN
+      if i3 != i4
+      then ok none
+      else
+        let i5 ← lift (i ||| i1)
+        let i6 ← lift (~~~ i5)
+        let i7 ← lift (val1 &&& i6)
+        let module_count ← lift (UScalar.cast .Usize i7)
+        let o2 ← encode.verify.objtab.rd32 t 8#usize
+        let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let payload_offset ← lift (UScalar.cast .Usize val2)
+          let o3 ← encode.verify.objtab.rd32 t 12#usize
+          let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue val3 =>
+            let payload_len ← lift (UScalar.cast .Usize val3)
+            let o4 ← encode.verify.objtab.rd32 t 16#usize
+            let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
+            match cf4 with
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              let o5 ← encode.verify.objtab.rd32 t 20#usize
+              let cf5 ←
+                core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
+              match cf5 with
+              | core.ops.control_flow.ControlFlow.Continue val5 =>
+                let o6 ← encode.verify.objtab.rd32 t 24#usize
+                let cf6 ←
+                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
+                match cf6 with
+                | core.ops.control_flow.ControlFlow.Continue val6 =>
+                  let o7 ← encode.verify.objtab.rd32 t 28#usize
+                  let cf7 ←
+                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
+                  match cf7 with
+                  | core.ops.control_flow.ControlFlow.Continue val7 =>
+                    let owner_count ← lift (UScalar.cast .Usize val7)
+                    if val4 = 0#u32
+                    then ok none
+                    else
+                      if payload_len = 0#usize
+                      then ok none
+                      else
+                        let i8 ← lift (UScalar.cast .Usize val4)
+                        let o8 ← lift (Usize.checked_add i8 1#usize)
+                        let cf8 ←
+                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                            o8
+                        match cf8 with
+                        | core.ops.control_flow.ControlFlow.Continue val8 =>
+                          let o9 ← lift (Usize.checked_mul val8 4#usize)
+                          let cf9 ←
+                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                              o9
+                          match cf9 with
+                          | core.ops.control_flow.ControlFlow.Continue val9 =>
+                            let i9 ← lift (UScalar.cast .Usize val)
+                            let o10 ← lift (Usize.checked_mul i9 4#usize)
+                            let cf10 ←
+                              core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                o10
+                            match cf10 with
+                            | core.ops.control_flow.ControlFlow.Continue val10
+                              =>
+                              let i10 ← lift (UScalar.cast .Usize val5)
+                              let o11 ← lift (Usize.checked_mul i10 16#usize)
+                              let cf11 ←
+                                core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                  o11
+                              match cf11 with
+                              | core.ops.control_flow.ControlFlow.Continue
+                                val11 =>
+                                let i11 ← lift (UScalar.cast .Usize val6)
+                                let o12 ←
+                                  lift (Usize.checked_mul i11 8#usize)
+                                let cf12 ←
+                                  core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                    o12
+                                match cf12 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val12 =>
+                                  let o13 ←
+                                    lift (Usize.checked_mul module_count
+                                      4#usize)
+                                  let cf13 ←
+                                    core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                      o13
+                                  match cf13 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    val13 =>
+                                    let owners_at ← 32#usize + val13
+                                    let o14 ←
+                                      lift (Usize.checked_mul owner_count
+                                        8#usize)
+                                    let cf14 ←
+                                      core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                        o14
+                                    match cf14 with
+                                    |
+                                      core.ops.control_flow.ControlFlow.Continue
+                                      val14 =>
+                                      let blocks_at ← owners_at + val14
+                                      let block_count ←
+                                        encode.verify.objtab.decode_packed_pcln_loop0
+                                          (Array.make 4#usize [
+                                            val9, val10, val11, val12
+                                            ]) 0#usize 0#usize
+                                      let o15 ←
+                                        lift (Usize.checked_mul block_count
+                                          12#usize)
+                                      let cf15 ←
+                                        core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                          o15
+                                      match cf15 with
+                                      |
+                                        core.ops.control_flow.ControlFlow.Continue
+                                        val15 =>
+                                        let «prefix» ← blocks_at + val15
+                                        if payload_offset < «prefix»
+                                        then ok none
+                                        else
+                                          let o16 ←
+                                            lift (Usize.checked_add
+                                              payload_offset payload_len)
+                                          let cf16 ←
+                                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
+                                              o16
+                                          match cf16 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            val16 =>
+                                            let i12 := Slice.len t
+                                            if val16 > i12
+                                            then ok none
+                                            else
+                                              let i13 ←
+                                                payload_offset + payload_len
+                                              let payload ←
+                                                core.slice.index.Slice.index
+                                                  (core.slice.index.SliceIndexRangeUsizeSlice
+                                                  Std.U8) t
+                                                  {
+                                                    start := payload_offset,
+                                                    «end» := i13
+                                                  }
+                                              let (arrays, ok1) ←
+                                                encode.verify.objtab.decode_packed_pcln_loop1
+                                                  t delta_allowed
+                                                  (Array.make 4#usize [
+                                                    val9, val10, val11, val12
+                                                    ]) blocks_at 0#usize
+                                                  payload (alloc.vec.Vec.new
+                                                  Std.U8) true 0#usize
+                                              let owners :=
+                                                alloc.vec.Vec.with_capacity
+                                                  (Std.U32 × Std.U32)
+                                                  owner_count
+                                              let (ok2, owners1) ←
+                                                encode.verify.objtab.decode_packed_pcln_loop2
+                                                  t owner_count owners_at ok1
+                                                  owners 0#usize
+                                              if ok2
+                                              then
+                                                let s ←
+                                                  core.slice.index.Slice.index
+                                                    (core.slice.index.SliceIndexRangeUsizeSlice
+                                                    Std.U8) t
+                                                    {
+                                                      start := 32#usize,
+                                                      «end» := owners_at
+                                                    }
+                                                let v ←
+                                                  alloc.slice.Slice.to_vec
+                                                    core.clone.CloneU8 s
+                                                ok (some
+                                                  {
+                                                    arrays,
+                                                    modules := v,
+                                                    owners := owners1,
+                                                    count := val,
+                                                    pages := val4,
+                                                    functions := val5,
+                                                    parents := val6
+                                                  })
+                                              else ok none
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                              encode.verify.objtab.PackedLines
+                                              residual
+                                      | core.ops.control_flow.ControlFlow.Break
+                                        residual =>
+                                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                          encode.verify.objtab.PackedLines
+                                          residual
+                                    | core.ops.control_flow.ControlFlow.Break
+                                      residual =>
+                                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                        encode.verify.objtab.PackedLines
+                                        residual
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                      encode.verify.objtab.PackedLines residual
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                    encode.verify.objtab.PackedLines residual
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                  encode.verify.objtab.PackedLines residual
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                                encode.verify.objtab.PackedLines residual
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                              encode.verify.objtab.PackedLines residual
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                            encode.verify.objtab.PackedLines residual
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                      encode.verify.objtab.PackedLines residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                    encode.verify.objtab.PackedLines residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                  encode.verify.objtab.PackedLines residual
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+                encode.verify.objtab.PackedLines residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+              encode.verify.objtab.PackedLines residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+            encode.verify.objtab.PackedLines residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+        encode.verify.objtab.PackedLines residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      encode.verify.objtab.PackedLines residual
+
+/-- [beamc_core::encode::verify::objtab::owner_runs]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.objtab.owner_runs_loop0_loop0.body
+  (lines : Slice beamc_core.abi.PclnEntry) (outer : Std.Usize) (depth : Std.Usize)
+  (more : Bool) :
+  Result (ControlFlow (Std.Usize × Std.Usize × Bool) Std.Usize)
+  := do
+  if depth < abi_names.tables.PCLN_INLINE_LIMIT
+  then
+    if more
+    then
+      let pe ← Slice.index_usize lines outer
+      let (outer1, more1) ←
+        if pe.inline_parent >= 0#i32
+        then
+          do
+          let i ← lift (IScalar.hcast .Usize pe.inline_parent)
+          let i1 := Slice.len lines
+          if i < i1
+          then
+            let outer2 ← lift (IScalar.hcast .Usize pe.inline_parent)
+            ok (outer2, more)
+          else ok (outer, false)
+        else ok (outer, false)
+      let depth1 ← depth + 1#usize
+      ok (cont (outer1, depth1, more1))
+    else ok (done outer)
+  else ok (done outer)
+
+/-- [beamc_core::encode::verify::objtab::owner_runs]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.objtab.owner_runs_loop0_loop0
+  (lines : Slice beamc_core.abi.PclnEntry) (outer : Std.Usize) (depth : Std.Usize)
+  (more : Bool) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (outer1, depth1, more1) =>
+      encode.verify.objtab.owner_runs_loop0_loop0.body lines outer1 depth1
+      more1)
+    (outer, depth, more)
+
+/-- [beamc_core::encode::verify::objtab::owner_runs]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.objtab.owner_runs_loop0.body
+  (lines : Slice beamc_core.abi.PclnEntry) (owners : alloc.vec.Vec (Std.U32 × Std.U32))
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i1 := Slice.len lines
+  if i < i1
+  then
+    let i2 ← i + 1#usize
+    let i3 := Slice.len lines
+    let last_at_pc ←
+      if i2 >= i3
+      then ok true
+      else
+        do
+        let pe ← Slice.index_usize lines i2
+        let pe1 ← Slice.index_usize lines i
+        if pe.pc_offset != pe1.pc_offset
+        then ok true
+        else ok false
+    if last_at_pc
+    then
+      let outer ←
+        encode.verify.objtab.owner_runs_loop0_loop0 lines i 1#usize true
+      let pe ← Slice.index_usize lines outer
+      let n := alloc.vec.Vec.len owners
+      let owners1 ←
+        if n = 0#usize
+        then
+          do
+          let pe1 ← Slice.index_usize lines i
+          alloc.vec.Vec.push owners (pe1.pc_offset, pe.mod_atom)
+        else
+          do
+          let i4 ← n - 1#usize
+          let (_, i5) ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
+              × Std.U32)) owners i4
+          if i5 != pe.mod_atom
+          then
+            let pe1 ← Slice.index_usize lines i
+            alloc.vec.Vec.push owners (pe1.pc_offset, pe.mod_atom)
+          else ok owners
+      let i4 ← i + 1#usize
+      ok (cont (owners1, i4))
+    else ok (cont (owners, i2))
+  else ok (done owners)
+
+/-- [beamc_core::encode::verify::objtab::owner_runs]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.objtab.owner_runs_loop0
+  (lines : Slice beamc_core.abi.PclnEntry) (owners : alloc.vec.Vec (Std.U32 × Std.U32))
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (owners1, i1) => encode.verify.objtab.owner_runs_loop0.body lines
+      owners1 i1)
+    (owners, i)
+
+/-- [beamc_core::encode::verify::objtab::owner_runs]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+@[reducible]
+def encode.verify.objtab.owner_runs
+  (lines : Slice beamc_core.abi.PclnEntry) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  encode.verify.objtab.owner_runs_loop0 lines (alloc.vec.Vec.new (Std.U32 ×
+    Std.U32)) 0#usize
+
+/-- [beamc_core::encode::verify::objtab::verify_pcln]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.verify_pcln
+  (out : encode.CompiledProgram) (obj : Slice Std.U8)
+  (mode : abi_names.desc_mode.DescMode) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let (wa, wb) ← encode.verify.objtab.pcln_range out
+  let want ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U8)
+      out.rodata { start := wa, «end» := wb }
+  let i := Slice.len want
+  if i < 20#usize
+  then
+    let ce ←
+      encode.verify.objtab.verr (toStr "validated line table not found")
+    ok (core.result.Result.Err ce)
+  else
+    let f ← encode.verify.objfile.locate obj beamc_core.abi.SYM_PCLN_TABLE
+    match f with
+    | encode.verify.objfile.Find.Absent =>
+      let ce ←
+        encode.verify.objtab.verr (toStr "object: line table not found")
+      ok (core.result.Result.Err ce)
+    | encode.verify.objfile.Find.Found l =>
+      let t ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+          Std.U8) l.section { start := l.offset }
+      let o ← encode.verify.objtab.rd32 t 4#usize
+      match o with
+      | none =>
+        let ce ←
+          encode.verify.objtab.verr (toStr "object: line table truncated")
+        ok (core.result.Result.Err ce)
+      | some e =>
+        let o1 ← abi_names.desc_mode.pcln_form mode e
+        match o1 with
+        | none =>
+          let ce ←
+            encode.verify.objtab.verr (toStr
+              "object: line table does not match the program descriptor")
+          ok (core.result.Result.Err ce)
+        | some pf =>
+          match pf with
+          | abi_names.desc_mode.PclnForm.Packed delta =>
+            let o2 ← encode.verify.objtab.decode_packed_pcln t delta
+            match o2 with
+            | none =>
+              let ce ←
+                encode.verify.objtab.verr (toStr
+                  "object: packed line table does not decode")
+              ok (core.result.Result.Err ce)
+            | some p =>
+              let o3 ← encode.verify.objtab.rd32 want 4#usize
+              let want_extra ← lift (core.option.Option.unwrap_or o3 0#u32)
+              let o4 ← encode.verify.objtab.rd32 want 0#usize
+              let b ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 o4 (some p.count)
+              if b
+              then
+                let i1 ← abi_names.tables.COMPACT_PCLN
+                let i2 ← abi_names.tables.PAGED_PCLN
+                let i3 ← lift (i1 ||| i2)
+                let i4 ← lift (~~~ i3)
+                let i5 ← lift (want_extra &&& i4)
+                let i6 := alloc.vec.Vec.len p.modules
+                let i7 ← i6 / 4#usize
+                let i8 ← lift (UScalar.cast .U32 i7)
+                if i5 = i8
+                then
+                  let i9 ← lift (i1 ||| i2)
+                  let i10 ← lift (want_extra &&& i9)
+                  let i11 ← lift (i1 ||| i2)
+                  if i10 = i11
+                  then
+                    let o5 ← encode.verify.objtab.rd32 want 8#usize
+                    let b1 ←
+                      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                        core.cmp.PartialEqU32 o5 (some p.functions)
+                    if b1
+                    then
+                      let o6 ← encode.verify.objtab.rd32 want 12#usize
+                      let b2 ←
+                        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                          core.cmp.PartialEqU32 o6 (some p.parents)
+                      if b2
+                      then
+                        let o7 ← encode.verify.objtab.rd32 want 16#usize
+                        let b3 ←
+                          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                            core.cmp.PartialEqU32 o7 (some p.pages)
+                        if b3
+                        then
+                          let i12 := alloc.vec.Vec.len p.arrays
+                          let i13 ← 20#usize + i12
+                          let i14 := alloc.vec.Vec.len p.modules
+                          let i15 ← i13 + i14
+                          let i16 := Slice.len want
+                          if i15 = i16
+                          then
+                            let i17 := alloc.vec.Vec.len p.arrays
+                            let i18 ← 20#usize + i17
+                            let s ←
+                              core.slice.index.Slice.index
+                                (core.slice.index.SliceIndexRangeUsizeSlice
+                                Std.U8) want
+                                { start := 20#usize, «end» := i18 }
+                            let s1 := alloc.vec.Vec.deref p.arrays
+                            let b4 ← encode.verify.objtab.same_bytes s s1
+                            if b4
+                            then
+                              let i19 := alloc.vec.Vec.len p.arrays
+                              let i20 ← 20#usize + i19
+                              let s2 ←
+                                core.slice.index.Slice.index
+                                  (core.slice.index.SliceIndexRangeFromUsizeSlice
+                                  Std.U8) want { start := i20 }
+                              let s3 := alloc.vec.Vec.deref p.modules
+                              let b5 ← encode.verify.objtab.same_bytes s2 s3
+                              if b5
+                              then
+                                let s4 := alloc.vec.Vec.deref p.owners
+                                let s5 := alloc.vec.Vec.deref out.pcln
+                                let v ← encode.verify.objtab.owner_runs s5
+                                let s6 := alloc.vec.Vec.deref v
+                                let ok1 ←
+                                  encode.verify.objtab.same_owners s4 s6
+                                if ok1
+                                then ok (core.result.Result.Ok ())
+                                else
+                                  let ce ←
+                                    encode.verify.objtab.verr (toStr
+                                      "object: packed line table differs from the validated one")
+                                  ok (core.result.Result.Err ce)
+                              else
+                                let ce ←
+                                  encode.verify.objtab.verr (toStr
+                                    "object: packed line table differs from the validated one")
+                                ok (core.result.Result.Err ce)
+                            else
+                              let ce ←
+                                encode.verify.objtab.verr (toStr
+                                  "object: packed line table differs from the validated one")
+                              ok (core.result.Result.Err ce)
+                          else
+                            let ce ←
+                              encode.verify.objtab.verr (toStr
+                                "object: packed line table differs from the validated one")
+                            ok (core.result.Result.Err ce)
+                        else
+                          let ce ←
+                            encode.verify.objtab.verr (toStr
+                              "object: packed line table differs from the validated one")
+                          ok (core.result.Result.Err ce)
+                      else
+                        let ce ←
+                          encode.verify.objtab.verr (toStr
+                            "object: packed line table differs from the validated one")
+                        ok (core.result.Result.Err ce)
+                    else
+                      let ce ←
+                        encode.verify.objtab.verr (toStr
+                          "object: packed line table differs from the validated one")
+                      ok (core.result.Result.Err ce)
+                  else
+                    let ce ←
+                      encode.verify.objtab.verr (toStr
+                        "object: packed line table differs from the validated one")
+                    ok (core.result.Result.Err ce)
+                else
+                  let ce ←
+                    encode.verify.objtab.verr (toStr
+                      "object: packed line table differs from the validated one")
+                  ok (core.result.Result.Err ce)
+              else
+                let ce ←
+                  encode.verify.objtab.verr (toStr
+                    "object: packed line table differs from the validated one")
+                ok (core.result.Result.Err ce)
+          | abi_names.desc_mode.PclnForm.Compact _ =>
+            let i1 := Slice.len t
+            let i2 := Slice.len want
+            if i1 >= i2
+            then
+              let i3 := Slice.len want
+              let s ←
+                core.slice.index.Slice.index
+                  (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8) t
+                  { «end» := i3 }
+              let b ← encode.verify.objtab.same_bytes s want
+              if b
+              then ok (core.result.Result.Ok ())
+              else
+                let ce ←
+                  encode.verify.objtab.verr (toStr
+                    "object: line table differs from the validated one")
+                ok (core.result.Result.Err ce)
+            else
+              let ce ←
+                encode.verify.objtab.verr (toStr
+                  "object: line table differs from the validated one")
+              ok (core.result.Result.Err ce)
+          | abi_names.desc_mode.PclnForm.Flat =>
+            let i1 := Slice.len t
+            let i2 := Slice.len want
+            if i1 >= i2
+            then
+              let i3 := Slice.len want
+              let s ←
+                core.slice.index.Slice.index
+                  (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8) t
+                  { «end» := i3 }
+              let b ← encode.verify.objtab.same_bytes s want
+              if b
+              then ok (core.result.Result.Ok ())
+              else
+                let ce ←
+                  encode.verify.objtab.verr (toStr
+                    "object: line table differs from the validated one")
+                ok (core.result.Result.Err ce)
+            else
+              let ce ←
+                encode.verify.objtab.verr (toStr
+                  "object: line table differs from the validated one")
+              ok (core.result.Result.Err ce)
+    | encode.verify.objfile.Find.Malformed =>
+      let ce ←
+        encode.verify.objtab.verr (toStr
+          "object: line table symbol malformed or not unique")
+      ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::objtab::verify_object_tables]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs'
+    Visibility: public -/
+def encode.verify.objtab.verify_object_tables
+  (out : encode.CompiledProgram) (obj : Slice Std.U8) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let f ← encode.verify.objfile.locate obj abi_names.PROGRAM_DESC_SYMBOL
+  match f with
+  | encode.verify.objfile.Find.Absent =>
+    let word ← encode.verify.objtab.implied_magic out
+    let o ← encode.verify.objtab.validated_magic out
+    match o with
+    | none =>
+      let ce ←
+        encode.verify.objtab.verr (toStr
+          "validated program descriptor truncated")
+      ok (core.result.Result.Err ce)
+    | some w =>
+      let (has_desc, validated) := w
+      if false != has_desc
+      then
+        let ce ←
+          encode.verify.objtab.verr (toStr
+            "object: descriptor magic is not the validated one or a writer upgrade of it")
+        ok (core.result.Result.Err ce)
+      else
+        let b ← encode.verify.objtab.written_magic_ok has_desc validated word
+        if b
+        then
+          let i ← abi_names.tables.PROGRAM_DESC_FLAG_MASK
+          let i1 ← lift (~~~ i)
+          let magic ← lift (word &&& i1)
+          let o1 ← abi_names.desc_mode.desc_mode magic
+          match o1 with
+          | none =>
+            let ce ←
+              encode.verify.objtab.verr (toStr
+                "object: unknown program descriptor magic")
+            ok (core.result.Result.Err ce)
+          | some m =>
+            let f1 ← encode.verify.objfile.locate obj beamc_core.abi.SYM_STACKMAP_TABLE
+            match f1 with
+            | encode.verify.objfile.Find.Absent =>
+              let ce ←
+                encode.verify.objtab.verr (toStr
+                  "object: stack-map table not found")
+              ok (core.result.Result.Err ce)
+            | encode.verify.objfile.Find.Found l =>
+              let table ←
+                alloc.vec.Vec.index
+                  (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                  l.section { start := l.offset }
+              let o2 ← encode.verify.objtab.rd32 table 4#usize
+              match o2 with
+              | none =>
+                let ce ←
+                  encode.verify.objtab.verr (toStr
+                    "object: stack-map table truncated")
+                ok (core.result.Result.Err ce)
+              | some e =>
+                let packed ← abi_names.desc_mode.packed_stack_maps magic m e
+                let o3 ←
+                  encode.verify.objtab.decode_stack_maps table packed
+                    m.compact_stack_maps
+                match o3 with
+                | none =>
+                  let ce ←
+                    encode.verify.objtab.verr (toStr
+                      "object: stack-map table does not decode")
+                  ok (core.result.Result.Err ce)
+                | some rows =>
+                  let s := alloc.vec.Vec.deref rows
+                  let s1 := alloc.vec.Vec.deref out.stack_maps
+                  let b1 ← encode.verify.objtab.same_stack_maps s s1
+                  if b1
+                  then encode.verify.objtab.verify_pcln out obj m
+                  else
+                    let ce ←
+                      encode.verify.objtab.verr (toStr
+                        "object: stack-map table differs from the validated one")
+                    ok (core.result.Result.Err ce)
+            | encode.verify.objfile.Find.Malformed =>
+              let ce ←
+                encode.verify.objtab.verr (toStr
+                  "object: stack-map table symbol malformed or not unique")
+              ok (core.result.Result.Err ce)
+        else
+          let ce ←
+            encode.verify.objtab.verr (toStr
+              "object: descriptor magic is not the validated one or a writer upgrade of it")
+          ok (core.result.Result.Err ce)
+  | encode.verify.objfile.Find.Found desc =>
+    let s := alloc.vec.Vec.deref desc.section
+    let o ← encode.verify.objtab.rd32 s desc.offset
+    let s1 := alloc.vec.Vec.deref desc.section
+    let i ← desc.offset + 4#usize
+    let o1 ← encode.verify.objtab.rd32 s1 i
+    match o with
+    | none =>
+      let ce ←
+        encode.verify.objtab.verr (toStr
+          "object: program descriptor truncated")
+      ok (core.result.Result.Err ce)
+    | some lo =>
+      match o1 with
+      | none =>
+        let ce ←
+          encode.verify.objtab.verr (toStr
+            "object: program descriptor truncated")
+        ok (core.result.Result.Err ce)
+      | some hi =>
+        let i1 ← lift (core.convert.num.FromU64U32.from lo)
+        let i2 ← lift (core.convert.num.FromU64U32.from hi)
+        let i3 ← i2 <<< 32#i32
+        let word ← lift (i1 ||| i3)
+        let o2 ← encode.verify.objtab.validated_magic out
+        match o2 with
+        | none =>
+          let ce ←
+            encode.verify.objtab.verr (toStr
+              "validated program descriptor truncated")
+          ok (core.result.Result.Err ce)
+        | some w =>
+          let (has_desc, validated) := w
+          if true != has_desc
+          then
+            let ce ←
+              encode.verify.objtab.verr (toStr
+                "object: descriptor magic is not the validated one or a writer upgrade of it")
+            ok (core.result.Result.Err ce)
+          else
+            let b ←
+              encode.verify.objtab.written_magic_ok has_desc validated word
+            if b
+            then
+              let i4 ← abi_names.tables.PROGRAM_DESC_FLAG_MASK
+              let i5 ← lift (~~~ i4)
+              let magic ← lift (word &&& i5)
+              let o3 ← abi_names.desc_mode.desc_mode magic
+              match o3 with
+              | none =>
+                let ce ←
+                  encode.verify.objtab.verr (toStr
+                    "object: unknown program descriptor magic")
+                ok (core.result.Result.Err ce)
+              | some m =>
+                let f1 ←
+                  encode.verify.objfile.locate obj beamc_core.abi.SYM_STACKMAP_TABLE
+                match f1 with
+                | encode.verify.objfile.Find.Absent =>
+                  let ce ←
+                    encode.verify.objtab.verr (toStr
+                      "object: stack-map table not found")
+                  ok (core.result.Result.Err ce)
+                | encode.verify.objfile.Find.Found l =>
+                  let table ←
+                    alloc.vec.Vec.index
+                      (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                      l.section { start := l.offset }
+                  let o4 ← encode.verify.objtab.rd32 table 4#usize
+                  match o4 with
+                  | none =>
+                    let ce ←
+                      encode.verify.objtab.verr (toStr
+                        "object: stack-map table truncated")
+                    ok (core.result.Result.Err ce)
+                  | some e =>
+                    let packed ←
+                      abi_names.desc_mode.packed_stack_maps magic m e
+                    let o5 ←
+                      encode.verify.objtab.decode_stack_maps table packed
+                        m.compact_stack_maps
+                    match o5 with
+                    | none =>
+                      let ce ←
+                        encode.verify.objtab.verr (toStr
+                          "object: stack-map table does not decode")
+                      ok (core.result.Result.Err ce)
+                    | some rows =>
+                      let s2 := alloc.vec.Vec.deref rows
+                      let s3 := alloc.vec.Vec.deref out.stack_maps
+                      let b1 ← encode.verify.objtab.same_stack_maps s2 s3
+                      if b1
+                      then encode.verify.objtab.verify_pcln out obj m
+                      else
+                        let ce ←
+                          encode.verify.objtab.verr (toStr
+                            "object: stack-map table differs from the validated one")
+                        ok (core.result.Result.Err ce)
+                | encode.verify.objfile.Find.Malformed =>
+                  let ce ←
+                    encode.verify.objtab.verr (toStr
+                      "object: stack-map table symbol malformed or not unique")
+                  ok (core.result.Result.Err ce)
+            else
+              let ce ←
+                encode.verify.objtab.verr (toStr
+                  "object: descriptor magic is not the validated one or a writer upgrade of it")
+              ok (core.result.Result.Err ce)
+  | encode.verify.objfile.Find.Malformed =>
+    let ce ←
+      encode.verify.objtab.verr (toStr
+        "object: program descriptor symbol malformed or not unique")
+    ok (core.result.Result.Err ce)
+
 /-- [beamc_core::encode::verify::STATS]
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -16720,66 +23903,133 @@ def encode.verify.x86_step
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let i5 ← lift (UScalar.cast .Usize s.first)
-          let mo ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-              mach.MachOp) f.ops i5
-          let b ← encode.verify.op_is_branch mo
-          match ex with
-          | none =>
-            if (s.kind = encode.verify.STEP_OP) && b
-            then
-              let (r2, w3) ←
-                encode.verify.x86_branch_len prog out prims w2 fi s «at» val
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let i6 ← c1.stub + val1
-                let new_stub ← encode.verify.sel_u32 val i6 c1.stub
-                let i7 ← c1.cur + val1
-                let new_cur ← encode.verify.sel_u32 val c1.cur i7
-                let i8 ← Array.index_usize w3.stats 0#usize
-                let i9 ← i8 + 1#u64
-                let a ← Array.update w3.stats 0#usize i9
-                ok (core.result.Result.Ok (), { w3 with stats := a },
-                  { c1 with cur := new_cur, stub := new_stub })
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r3, w3, c1)
-            else
-              let ce ←
-                encode.verify.verr (toStr "x86-64: step without expectation")
-              ok (core.result.Result.Err ce, w2, c1)
-          | some e =>
-            if (s.kind = encode.verify.STEP_OP) && b
-            then
-              let ce ←
-                encode.verify.verr (toStr
-                  "x86-64: branch step with expectation")
-              ok (core.result.Result.Err ce, w2, c1)
-            else
-              let (r2, w3) ←
-                encode.verify.x86_straight_len prog out prims w2 fi s «at»
-                  val e
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let i6 ← c1.stub + val1
-                let new_stub ← encode.verify.sel_u32 val i6 c1.stub
-                let i7 ← c1.cur + val1
-                let new_cur ← encode.verify.sel_u32 val c1.cur i7
-                let i8 ← Array.index_usize w3.stats 0#usize
-                let i9 ← i8 + 1#u64
-                let a ← Array.update w3.stats 0#usize i9
-                ok (core.result.Result.Ok (), { w3 with stats := a },
-                  { c1 with cur := new_cur, stub := new_stub })
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r3, w3, c1)
+          let cost ← encode.verify.reds_cost f s mach.X86_REGS.reds
+          if cost != 0#u32
+          then
+            let v ← alloc.vec.Vec.push w2.reds («at», cost)
+            let i5 ← lift (UScalar.cast .Usize s.first)
+            let mo ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                mach.MachOp) f.ops i5
+            let b ← encode.verify.op_is_branch mo
+            match ex with
+            | none =>
+              if (s.kind = encode.verify.STEP_OP) && b
+              then
+                let (r2, w3) ←
+                  encode.verify.x86_branch_len prog out prims
+                    { w2 with reds := v } fi s «at» val
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue val1 =>
+                  let i6 ← c1.stub + val1
+                  let new_stub ← encode.verify.sel_u32 val i6 c1.stub
+                  let i7 ← c1.cur + val1
+                  let new_cur ← encode.verify.sel_u32 val c1.cur i7
+                  let i8 ← Array.index_usize w3.stats 0#usize
+                  let i9 ← i8 + 1#u64
+                  let a ← Array.update w3.stats 0#usize i9
+                  ok (core.result.Result.Ok (), { w3 with stats := a },
+                    { c1 with cur := new_cur, stub := new_stub })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r3, w3, c1)
+              else
+                let ce ←
+                  encode.verify.verr (toStr "x86-64: step without expectation")
+                ok (core.result.Result.Err ce, { w2 with reds := v }, c1)
+            | some e =>
+              if (s.kind = encode.verify.STEP_OP) && b
+              then
+                let ce ←
+                  encode.verify.verr (toStr
+                    "x86-64: branch step with expectation")
+                ok (core.result.Result.Err ce, { w2 with reds := v }, c1)
+              else
+                let (r2, w3) ←
+                  encode.verify.x86_straight_len prog out prims
+                    { w2 with reds := v } fi s «at» val e
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue val1 =>
+                  let i6 ← c1.stub + val1
+                  let new_stub ← encode.verify.sel_u32 val i6 c1.stub
+                  let i7 ← c1.cur + val1
+                  let new_cur ← encode.verify.sel_u32 val c1.cur i7
+                  let i8 ← Array.index_usize w3.stats 0#usize
+                  let i9 ← i8 + 1#u64
+                  let a ← Array.update w3.stats 0#usize i9
+                  ok (core.result.Result.Ok (), { w3 with stats := a },
+                    { c1 with cur := new_cur, stub := new_stub })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r3, w3, c1)
+          else
+            let i5 ← lift (UScalar.cast .Usize s.first)
+            let mo ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                mach.MachOp) f.ops i5
+            let b ← encode.verify.op_is_branch mo
+            match ex with
+            | none =>
+              if (s.kind = encode.verify.STEP_OP) && b
+              then
+                let (r2, w3) ←
+                  encode.verify.x86_branch_len prog out prims w2 fi s «at»
+                    val
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue val1 =>
+                  let i6 ← c1.stub + val1
+                  let new_stub ← encode.verify.sel_u32 val i6 c1.stub
+                  let i7 ← c1.cur + val1
+                  let new_cur ← encode.verify.sel_u32 val c1.cur i7
+                  let i8 ← Array.index_usize w3.stats 0#usize
+                  let i9 ← i8 + 1#u64
+                  let a ← Array.update w3.stats 0#usize i9
+                  ok (core.result.Result.Ok (), { w3 with stats := a },
+                    { c1 with cur := new_cur, stub := new_stub })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r3, w3, c1)
+              else
+                let ce ←
+                  encode.verify.verr (toStr "x86-64: step without expectation")
+                ok (core.result.Result.Err ce, w2, c1)
+            | some e =>
+              if (s.kind = encode.verify.STEP_OP) && b
+              then
+                let ce ←
+                  encode.verify.verr (toStr
+                    "x86-64: branch step with expectation")
+                ok (core.result.Result.Err ce, w2, c1)
+              else
+                let (r2, w3) ←
+                  encode.verify.x86_straight_len prog out prims w2 fi s «at»
+                    val e
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue val1 =>
+                  let i6 ← c1.stub + val1
+                  let new_stub ← encode.verify.sel_u32 val i6 c1.stub
+                  let i7 ← c1.cur + val1
+                  let new_cur ← encode.verify.sel_u32 val c1.cur i7
+                  let i8 ← Array.index_usize w3.stats 0#usize
+                  let i9 ← i8 + 1#u64
+                  let a ← Array.update w3.stats 0#usize i9
+                  ok (core.result.Result.Ok (), { w3 with stats := a },
+                    { c1 with cur := new_cur, stub := new_stub })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r3, w3, c1)
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -18217,6 +25467,7 @@ def encode.verify.empty_walk : Result encode.verify.Walk := do
       prim_rows := 0#u32,
       prim_base := 0#usize,
       tails := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+      reds := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
       stub_at := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
       stub_keys := (alloc.vec.Vec.new (String × Std.I64)),
       stats := a
@@ -18232,8 +25483,8 @@ def encode.verify.merge_walk_loop0.body
     encode.verify.Pending × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)
     × (alloc.vec.Vec Std.U32) × Std.U32 × Std.U32 × Std.Usize ×
     (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 ×
-    Std.U32)) × (alloc.vec.Vec (String × Std.I64)) × (Array Std.U64
-    32#usize) × encode.verify.Walk))
+    Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (String
+    × Std.I64)) × (Array Std.U64 32#usize) × encode.verify.Walk))
   := do
   let i1 := alloc.vec.Vec.len a.cov
   if i < i1
@@ -18260,11 +25511,12 @@ def encode.verify.merge_walk_loop0.body
       ok (cont ({ a with cov := v }, i5))
     else
       ok (done (a.rel, a.cov, a.pend, a.labels, a.sp_pcs, a.xentries,
-        a.xret, a.prim_rows, a.prim_base, a.tails, a.stub_at, a.stub_keys,
-        a.stats, b))
+        a.xret, a.prim_rows, a.prim_base, a.tails, a.reds, a.stub_at,
+        a.stub_keys, a.stats, b))
   else
     ok (done (a.rel, a.cov, a.pend, a.labels, a.sp_pcs, a.xentries, a.xret,
-      a.prim_rows, a.prim_base, a.tails, a.stub_at, a.stub_keys, a.stats, b))
+      a.prim_rows, a.prim_base, a.tails, a.reds, a.stub_at, a.stub_keys,
+      a.stats, b))
 
 /-- [beamc_core::encode::verify::merge_walk]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -18275,8 +25527,8 @@ def encode.verify.merge_walk_loop0
     encode.verify.Pending × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)
     × (alloc.vec.Vec Std.U32) × Std.U32 × Std.U32 × Std.Usize ×
     (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 ×
-    Std.U32)) × (alloc.vec.Vec (String × Std.I64)) × (Array Std.U64
-    32#usize) × encode.verify.Walk)
+    Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (String
+    × Std.I64)) × (Array Std.U64 32#usize) × encode.verify.Walk)
   := do
   loop
     (fun (a1, i1) => encode.verify.merge_walk_loop0.body b a1 i1)
@@ -18401,36 +25653,40 @@ def encode.verify.merge_walk
   (a : encode.verify.Walk) (b : encode.verify.Walk) :
   Result encode.verify.Walk
   := do
-  let (ri, v, p, v1, v2, v3, i, i1, i2, v4, v5, v6, a1, b1) ←
+  let (ri, v, p, v1, v2, v3, i, i1, i2, v4, v5, v6, v7, a1, b1) ←
     encode.verify.merge_walk_loop0 a b 0#usize
-  let (v7, v8, v9, b2) ← encode.verify.merge_walk_loop1 ri b1 0#usize
-  let (v10, b3) ← encode.verify.merge_walk_loop2 v1 b2 0#usize
+  let (v8, v9, v10, b2) ← encode.verify.merge_walk_loop1 ri b1 0#usize
+  let (v11, b3) ← encode.verify.merge_walk_loop2 v1 b2 0#usize
   let s := alloc.vec.Vec.deref b3.pend.branches
-  let v11 ←
+  let v12 ←
     alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32 ×
       Std.U32 × Std.U8)) p.branches s
   let s1 := alloc.vec.Vec.deref b3.pend.tables
-  let v12 ←
+  let v13 ←
     alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32 ×
       Std.U32 × Std.U32)) p.tables s1
   let s2 := alloc.vec.Vec.deref b3.tails
-  let v13 ←
+  let v14 ←
     alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32)) v4 s2
+  let s3 := alloc.vec.Vec.deref b3.reds
+  let v15 ←
+    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32)) v5 s3
   let a2 ← encode.verify.merge_walk_loop3 a1 b3.stats 0#usize
   ok
     {
-      rel := { order := v7, claimed := v8, starts := v9 },
+      rel := { order := v8, claimed := v9, starts := v10 },
       cov := v,
-      pend := { branches := v11, tables := v12 },
-      labels := v10,
+      pend := { branches := v12, tables := v13 },
+      labels := v11,
       sp_pcs := v2,
       xentries := v3,
       xret := i,
       prim_rows := i1,
       prim_base := i2,
-      tails := v13,
-      stub_at := v5,
-      stub_keys := v6,
+      tails := v14,
+      reds := v15,
+      stub_at := v6,
+      stub_keys := v7,
       stats := a2
     }
 
@@ -18614,11 +25870,91 @@ def encode.verify.walk_bases_of
   let sp_bases2 ← alloc.vec.Vec.push sp_bases1 ns
   ok (label_bases2, sp_bases2)
 
-/-- [beamc_core::encode::verify::finish_walk]: loop body 0:
+/-- [beamc_core::encode::verify::sort_sites]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.sort_sites_loop0.body
+  (v : Slice (Std.U32 × Std.U32)) (keys : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U64) × Std.Usize) (alloc.vec.Vec
+    Std.U64))
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let (i2, _) ← Slice.index_usize v i
+    let i3 ← lift (core.convert.num.FromU64U32.from i2)
+    let keys1 ← alloc.vec.Vec.push keys i3
+    let i4 ← i + 1#usize
+    ok (cont (keys1, i4))
+  else ok (done keys)
+
+/-- [beamc_core::encode::verify::sort_sites]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.sort_sites_loop0
+  (v : Slice (Std.U32 × Std.U32)) (keys : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  loop
+    (fun (keys1, i1) => encode.verify.sort_sites_loop0.body v keys1 i1)
+    (keys, i)
+
+/-- [beamc_core::encode::verify::sort_sites]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.sort_sites_loop1.body
+  (v : Slice (Std.U32 × Std.U32)) (order : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) (out : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec (Std.U32 × Std.U32)))
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len order
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) order
+        i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let p ← Slice.index_usize v i3
+    let out1 ← alloc.vec.Vec.push out p
+    let i4 ← i + 1#usize
+    ok (cont (i4, out1))
+  else ok (done out)
+
+/-- [beamc_core::encode::verify::sort_sites]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.sort_sites_loop1
+  (v : Slice (Std.U32 × Std.U32)) (i : Std.Usize)
+  (order : alloc.vec.Vec Std.U32) (out : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (i1, out1) => encode.verify.sort_sites_loop1.body v order i1 out1)
+    (i, out)
+
+/-- [beamc_core::encode::verify::sort_sites]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.sort_sites
+  (v : Slice (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  let i := Slice.len v
+  let keys := alloc.vec.Vec.with_capacity Std.U64 i
+  let keys1 ← encode.verify.sort_sites_loop0 v keys 0#usize
+  let s := alloc.vec.Vec.deref keys1
+  let order ← encode.verify.meta.sort_idx s
+  let i1 := Slice.len v
+  let out := alloc.vec.Vec.with_capacity (Std.U32 × Std.U32) i1
+  encode.verify.sort_sites_loop1 v 0#usize order out
+
+/-- [beamc_core::encode::verify::finish_walk_sites]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
-def encode.verify.finish_walk_loop0.body
+def encode.verify.finish_walk_sites_loop0.body
   (sp_bases : alloc.vec.Vec Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32)
   (seen : alloc.vec.Vec Bool) (master : Option encode.verify.Walk)
   (entries : encode.verify.Entries) (ok1 : Bool)
@@ -18652,11 +25988,11 @@ def encode.verify.finish_walk_loop0.body
     ok (cont (sp_pcs1, seen1, m, entries1, o, chunks1, ci1))
   else ok (done (sp_pcs, seen, master, entries, ok1))
 
-/-- [beamc_core::encode::verify::finish_walk]: loop 0:
+/-- [beamc_core::encode::verify::finish_walk_sites]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop]
-def encode.verify.finish_walk_loop0
+def encode.verify.finish_walk_sites_loop0
   (sp_bases : alloc.vec.Vec Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32)
   (seen : alloc.vec.Vec Bool) (master : Option encode.verify.Walk)
   (entries : encode.verify.Entries) (ok1 : Bool)
@@ -18666,15 +26002,15 @@ def encode.verify.finish_walk_loop0
   := do
   loop
     (fun (sp_pcs1, seen1, master1, entries1, ok2, chunks1, ci1) =>
-      encode.verify.finish_walk_loop0.body sp_bases sp_pcs1 seen1 master1
+      encode.verify.finish_walk_sites_loop0.body sp_bases sp_pcs1 seen1 master1
       entries1 ok2 chunks1 ci1)
     (sp_pcs, seen, master, entries, ok1, chunks, ci)
 
-/-- [beamc_core::encode::verify::finish_walk]: loop body 1:
+/-- [beamc_core::encode::verify::finish_walk_sites]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
-def encode.verify.finish_walk_loop1.body
+def encode.verify.finish_walk_sites_loop1.body
   (n : Std.Usize) (seen : alloc.vec.Vec Bool) (ok1 : Bool) (fi : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
@@ -18686,27 +26022,28 @@ def encode.verify.finish_walk_loop1.body
     ok (cont (ok1 && b, fi1))
   else ok (done ok1)
 
-/-- [beamc_core::encode::verify::finish_walk]: loop 1:
+/-- [beamc_core::encode::verify::finish_walk_sites]: loop 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop]
-def encode.verify.finish_walk_loop1
+def encode.verify.finish_walk_sites_loop1
   (n : Std.Usize) (seen : alloc.vec.Vec Bool) (ok1 : Bool) (fi : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (ok2, fi1) => encode.verify.finish_walk_loop1.body n seen ok2 fi1)
+    (fun (ok2, fi1) => encode.verify.finish_walk_sites_loop1.body n seen ok2
+      fi1)
     (ok1, fi)
 
-/-- [beamc_core::encode::verify::finish_walk]:
+/-- [beamc_core::encode::verify::finish_walk_sites]:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
-def encode.verify.finish_walk
+def encode.verify.finish_walk_sites
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (wit : encode.EncodeWitness) (chunks : alloc.vec.Vec encode.verify.WalkChunk)
   :
   Result (core.result.Result ((Array Std.U64 32#usize) × (alloc.vec.Vec
-    Std.U8)) BeamcCore.Opt.CompileError)
+    Std.U8) × (alloc.vec.Vec (Std.U32 × Std.U32))) BeamcCore.Opt.CompileError)
   := do
   let n := alloc.vec.Vec.len prog.functions
   let is_a64 ←
@@ -18722,13 +26059,13 @@ def encode.verify.finish_walk
   let seen ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
   let (sp_pcs1, seen1, master, entries, ok1) ←
-    encode.verify.finish_walk_loop0 sp_bases sp_pcs seen none
+    encode.verify.finish_walk_sites_loop0 sp_bases sp_pcs seen none
       {
         wrappers := (alloc.vec.Vec.new (Std.Usize × Std.U32 × Std.U32)),
         xentries := (alloc.vec.Vec.new (Std.Usize × Std.U32 × Std.U32)),
         xret := (0#u32, 0#u32)
       } true chunks 0#usize
-  let ok2 ← encode.verify.finish_walk_loop1 n seen1 ok1 0#usize
+  let ok2 ← encode.verify.finish_walk_sites_loop1 n seen1 ok1 0#usize
   match master with
   | none =>
     let ce ← encode.verify.verr (toStr "no walk")
@@ -18771,40 +26108,65 @@ def encode.verify.finish_walk
                   let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r6
                   match cf6 with
                   | core.ops.control_flow.ControlFlow.Continue _ =>
-                    ok (core.result.Result.Ok (m1.stats, m1.cov))
+                    let s4 := alloc.vec.Vec.deref m1.reds
+                    let reds ← encode.verify.sort_sites s4
+                    ok (core.result.Result.Ok (m1.stats, m1.cov, reds))
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
+                      ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+                      (alloc.vec.Vec (Std.U32 × Std.U32)))
                       (core.convert.FromSame BeamcCore.Opt.CompileError) residual
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
+                    ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+                    (alloc.vec.Vec (Std.U32 × Std.U32)))
                     (core.convert.FromSame BeamcCore.Opt.CompileError) residual
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
-                  (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+                  (alloc.vec.Vec (Std.U32 × Std.U32))) (core.convert.FromSame
+                  BeamcCore.Opt.CompileError) residual
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
-                (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+                (alloc.vec.Vec (Std.U32 × Std.U32))) (core.convert.FromSame
+                BeamcCore.Opt.CompileError) residual
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
-              (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+              (alloc.vec.Vec (Std.U32 × Std.U32))) (core.convert.FromSame
+              BeamcCore.Opt.CompileError) residual
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
-            (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+            (alloc.vec.Vec (Std.U32 × Std.U32))) (core.convert.FromSame
+            BeamcCore.Opt.CompileError) residual
       | core.ops.control_flow.ControlFlow.Break residual =>
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8))
-          (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec
+          (Std.U32 × Std.U32))) (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     else
       let ce ←
         encode.verify.verr (toStr
           "walk chunks do not cover the program exactly once")
       ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::finish_walk]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.finish_walk
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (wit : encode.EncodeWitness) (chunks : alloc.vec.Vec encode.verify.WalkChunk)
+  :
+  Result (core.result.Result ((Array Std.U64 32#usize) × (alloc.vec.Vec
+    Std.U8)) BeamcCore.Opt.CompileError)
+  := do
+  let r ← encode.verify.finish_walk_sites prog out wit chunks
+  match r with
+  | core.result.Result.Ok t =>
+    let (stats, cov, _) := t
+    ok (core.result.Result.Ok (stats, cov))
+  | core.result.Result.Err ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::x86_entry]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -19444,6 +26806,7 @@ def encode.verify.walk_chunk
                     prim_rows,
                     prim_base,
                     tails := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+                    reds := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
                     stub_at := v,
                     stub_keys := (alloc.vec.Vec.new (String × Std.I64)),
                     stats := a
@@ -19706,5 +27069,115 @@ def encode.verify.verify_encoded
     let (stats, _) := p
     ok (core.result.Result.Ok stats)
   | core.result.Result.Err ce => ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::verify_encoded_sites]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.verify_encoded_sites_loop.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (out : encode.CompiledProgram)
+  (w : encode.EncodeWitness) (pre : alloc.vec.Vec encode.verify.PreparedFunc)
+  (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec encode.verify.PreparedFunc) × Std.Usize)
+    (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32)) BeamcCore.Opt.CompileError))
+  := do
+  let i := alloc.vec.Vec.len v1
+  if fi < i
+  then
+    let r ←
+      encode.verify.prepare_function
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } w out.target fi
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let pre1 ← alloc.vec.Vec.push pre val
+      let fi1 ← fi + 1#usize
+      ok (cont (pre1, fi1))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          (alloc.vec.Vec (Std.U32 × Std.U32)) (core.convert.FromSame
+          BeamcCore.Opt.CompileError) residual
+      ok (done r1)
+  else
+    let s := alloc.vec.Vec.deref pre
+    let i1 := alloc.vec.Vec.len v1
+    let r ←
+      encode.verify.walk_chunk
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } out w s 0#usize i1
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let chunks := alloc.vec.Vec.with_capacity encode.verify.WalkChunk 1#usize
+      let chunks1 ← alloc.vec.Vec.push chunks val
+      let r1 ←
+        encode.verify.finish_walk_sites
+          {
+            atom_table := v,
+            functions := v1,
+            exports := v2,
+            literals := v3,
+            on_load := v4,
+            records := v5
+          } out w chunks1
+      match r1 with
+      | core.result.Result.Ok t =>
+        let (_, _, reds) := t
+        ok (done (core.result.Result.Ok reds))
+      | core.result.Result.Err ce => ok (done (core.result.Result.Err ce))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          (alloc.vec.Vec (Std.U32 × Std.U32)) (core.convert.FromSame
+          BeamcCore.Opt.CompileError) residual
+      ok (done r1)
+
+/-- [beamc_core::encode::verify::verify_encoded_sites]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.verify_encoded_sites_loop
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (out : encode.CompiledProgram)
+  (w : encode.EncodeWitness) (pre : alloc.vec.Vec encode.verify.PreparedFunc)
+  (fi : Std.Usize) :
+  Result (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32)) BeamcCore.Opt.CompileError)
+  := do
+  loop
+    (fun (pre1, fi1) => encode.verify.verify_encoded_sites_loop.body v v1 v2 v3
+      v4 v5 out w pre1 fi1)
+    (pre, fi)
+
+/-- [beamc_core::encode::verify::verify_encoded_sites]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.verify_encoded_sites
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (w : encode.EncodeWitness) :
+  Result (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32)) BeamcCore.Opt.CompileError)
+  := do
+  let i := alloc.vec.Vec.len prog.functions
+  let pre := alloc.vec.Vec.with_capacity encode.verify.PreparedFunc i
+  encode.verify.verify_encoded_sites_loop prog.atom_table prog.functions
+    prog.exports prog.literals prog.on_load prog.records out w pre 0#usize
 
 end BeamcCore.Verify

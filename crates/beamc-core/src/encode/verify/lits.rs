@@ -52,7 +52,7 @@ fn rd64(b: &[u8], p: usize) -> Option<u64> {
     }
 }
 
-fn find(out: &CompiledProgram, name: &str) -> Option<usize> {
+pub(super) fn find(out: &CompiledProgram, name: &str) -> Option<usize> {
     let mut found = usize::MAX;
     let mut i = 0;
     while i < out.symbols.len() && found == usize::MAX {
@@ -563,7 +563,7 @@ fn record_default(lits: &[LitNode], c: &mut Check, t: &[u8], f: usize, def: Opti
     }
 }
 
-fn table_range(out: &CompiledProgram, name: &str) -> Option<(usize, usize)> {
+pub(super) fn table_range(out: &CompiledProgram, name: &str) -> Option<(usize, usize)> {
     match find(out, name) {
         Some(i) => {
             let s = &out.symbols[i];

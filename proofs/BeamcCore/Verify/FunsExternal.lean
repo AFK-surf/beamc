@@ -23,6 +23,30 @@ set_option linter.style.longLine false
 noncomputable section
 open beamc_core BeamcCore.Opt BeamcCore.LowerRt BeamcCore.Mach BeamcCore.Verify
 
+/-- `i16::from(u8)`: always in range. -/
+@[rust_fun "core::convert::num::{core::convert::From<i16, u8>}::from"]
+def I16.Insts.CoreConvertFromU8.from (x : Std.U8) : Result Std.I16 :=
+  IScalar.tryMk .I16 x.val
+
+/-- `i32::from(u16)`: always in range. -/
+@[rust_fun "core::convert::num::{core::convert::From<i32, u16>}::from"]
+def I32.Insts.CoreConvertFromU16.from (x : Std.U16) : Result Std.I32 :=
+  IScalar.tryMk .I32 x.val
+
+/-- `(a, b) == (c, d)`: component-wise, left to right, short-circuiting like Rust's. -/
+@[rust_fun "core::tuple::{core::cmp::PartialEq<(@U, @T), (@U, @T)>}::eq"]
+def Pair.Insts.CoreCmpPartialEqPair.eq {U : Type _} {T : Type _} (u : core.cmp.PartialEq U U)
+    (t : core.cmp.PartialEq T T) (x y : U × T) : Result Bool := do
+  let first ← u.eq x.1 y.1
+  if first then t.eq x.2 y.2 else ok false
+
+/-- `(a, b) != (c, d)`: the negation of `eq`. -/
+@[rust_fun "core::tuple::{core::cmp::PartialEq<(@U, @T), (@U, @T)>}::ne"]
+def Pair.Insts.CoreCmpPartialEqPair.ne {U : Type _} {T : Type _} (u : core.cmp.PartialEq U U)
+    (t : core.cmp.PartialEq T T) (x y : U × T) : Result Bool := do
+  let e ← Pair.Insts.CoreCmpPartialEqPair.eq u t x y
+  ok (!e)
+
 /-- `i64::from(u32)`: always in range. -/
 @[rust_fun "core::convert::num::{core::convert::From<i64, u32>}::from"]
 def I64.Insts.CoreConvertFromU32.from (x : Std.U32) : Result Std.I64 :=

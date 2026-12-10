@@ -43,6 +43,8 @@ def declarations(group):
         # Opt qualifies Bool to avoid the Rust ValType.Bool constructor.
         # LowerRt qualifies ABI symbols because its slice does not open beamc_core.
         body = body.replace("beamc_core.abi.", "abi.")
+        # Slices that `open Result` write `ok`, the others `Result.ok`: the same constructor.
+        body = body.replace("Result.ok ", "ok ")
         yield match[1], " ".join(body.replace("_root_.Bool", "Bool").split())
 
 

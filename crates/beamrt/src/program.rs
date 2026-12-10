@@ -28,15 +28,10 @@ use beamc_core::abi_names::tables::{
     CODE_EXPORT_FLAGS, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION,
     CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_EXPORT_DEFLATED_ENTRIES,
     ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
-    PACKED_ATOMS, PACKED_ATOMS_DEFLATED_DIR, PROGRAM_DESC_MAGIC_COMPACT_METADATA,
-    PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN,
-    PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
-    PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    PACKED_ATOMS, PACKED_ATOMS_DEFLATED_DIR, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use beamc_core::abi_names::tables::{
-    PclnTableEntry, COMPACT_PCLN, COMPACT_STACK_MAPS, PACKED_PCLN, PACKED_STACK_MAPS, PAGED_PCLN,
-};
+use beamc_core::abi_names::tables::PclnTableEntry;
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -396,31 +391,15 @@ unsafe fn compact_export_rows(addr: usize, table: &TableHeader) -> Option<CodeEx
 /// executable. The aligned sections must live for the rest of the process. Any packed
 /// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
-    use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
-    let delta_pcln = d.magic == PROGRAM_DESC_MAGIC_DELTA_PCLN;
-    let compact_stack_maps = d.magic == PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS;
-    let compact_metadata = d.magic == PROGRAM_DESC_MAGIC_COMPACT_METADATA || compact_stack_maps;
-    let packed_startup = compact_metadata
-        || delta_pcln
-        || matches!(
-            d.magic,
-            PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS | PROGRAM_DESC_MAGIC_PACKED_STARTUP
-        );
-    if !matches!(
-        d.magic,
-        PROGRAM_DESC_MAGIC
-            | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS
-            | PROGRAM_DESC_MAGIC_PAGED_PCLN
-            | PROGRAM_DESC_MAGIC_PACKED_STARTUP
-            | PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
-            | PROGRAM_DESC_MAGIC_DELTA_PCLN
-            | PROGRAM_DESC_MAGIC_COMPACT_METADATA
-            | PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS
-    ) {
+    // The table forms a descriptor version selects: one definition, shared with the
+    // compiler's object check (`beamc_core::abi_names::desc_mode`).
+    let Some(mode) = beamc_core::abi_names::desc_mode::desc_mode(d.magic) else {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
-    }
+    };
+    let compact_metadata = mode.compact_metadata;
+    let packed_startup = mode.packed_startup;
     #[cfg(not(target_arch = "wasm32"))]
-    let native_code = read_native_code(d, delta_pcln, compact_metadata, packed_startup)?;
+    let native_code = read_native_code(d, &mode)?;
     #[cfg(target_arch = "wasm32")]
     let modules = Cow::Borrowed(wasm::register(d)?);
     // 1. Atoms: program ids are global ids.
@@ -622,49 +601,30 @@ fn relative_xentry(_: &ProgramDesc, ordinal: u32) -> Result<usize, RegisterError
 struct NativeCode {
     stack_maps: crate::stackmap::StaticStackMaps,
     pcln_header: *const TableHeader,
-    packed_pcln: bool,
-    has_paged_pcln: bool,
-    compact_metadata: bool,
-    delta_pcln: bool,
+    pcln_form: beamc_core::abi_names::desc_mode::PclnForm,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn read_native_code(
     d: &ProgramDesc,
-    delta_pcln: bool,
-    compact_metadata: bool,
-    packed_startup: bool,
+    mode: &beamc_core::abi_names::desc_mode::DescMode,
 ) -> Result<NativeCode, RegisterError> {
-    let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
-    let compact_stack_maps = d.magic == PROGRAM_DESC_MAGIC_COMPACT_STACK_MAPS;
+    use beamc_core::abi_names::desc_mode::{packed_stack_maps, pcln_form};
     let pcln_header = d.pcln_table() as *const TableHeader;
-    let line_flags = COMPACT_PCLN | PAGED_PCLN;
-    let flags = (*pcln_header).extra & line_flags;
-    let has_paged_pcln = flags == line_flags;
-    let packed_pcln = paged_pcln && flags == PACKED_PCLN;
-    // Wide line numbers (> PCLN_LINE_MASK) keep a non-paged COMPACT_PCLN table even when
-    // compact metadata or compact stack maps upgrade the program descriptor version.
-    let non_paged_compact_pcln = compact_metadata && flags == COMPACT_PCLN;
-    if !packed_pcln && !non_paged_compact_pcln && (delta_pcln || paged_pcln != has_paged_pcln) {
+    let Some(form) = pcln_form(mode, (*pcln_header).extra) else {
         return Err(RegisterError("line table does not match the program descriptor version".into()));
-    }
+    };
     let stackmap_header = d.stackmap_table() as *const TableHeader;
-    let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
-        || ((delta_pcln || compact_metadata)
-            && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS)
-                == PACKED_STACK_MAPS);
+    let packed_stack_maps = packed_stack_maps(d.magic, mode, (*stackmap_header).extra);
     let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
         stackmap_header,
         packed_stack_maps,
-        compact_stack_maps,
+        mode.compact_stack_maps,
     )
     .ok_or_else(|| {
         RegisterError("stack map table does not match the program descriptor version".into())
     })?;
-    Ok(NativeCode {
-        stack_maps, pcln_header, packed_pcln, has_paged_pcln,
-        compact_metadata, delta_pcln,
-    })
+    Ok(NativeCode { stack_maps, pcln_header, pcln_form: form })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -674,15 +634,14 @@ impl NativeCode {
         d: &ProgramDesc,
         absolute_exports: &[ExportTableEntry],
     ) -> Result<Cow<'static, [u32]>, RegisterError> {
-        let Self { stack_maps, pcln_header, packed_pcln, has_paged_pcln,
-            compact_metadata, delta_pcln } = self;
-        let (pcln, modules) = if packed_pcln {
-            let (lines, modules) =
-                crate::pcln::read_packed(pcln_header, delta_pcln || compact_metadata)
-                    .map_err(|error| RegisterError(error.into()))?;
+        use beamc_core::abi_names::desc_mode::PclnForm;
+        let Self { stack_maps, pcln_header, pcln_form } = self;
+        let (pcln, modules) = if let PclnForm::Packed { delta } = pcln_form {
+            let (lines, modules) = crate::pcln::read_packed(pcln_header, delta)
+                .map_err(|error| RegisterError(error.into()))?;
             (gc::PclnTable::Packed(Box::new(lines)), Cow::Borrowed(modules))
-        } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
-            let (pcln, modules) = crate::pcln::read_compact(pcln_header, has_paged_pcln)
+        } else if let PclnForm::Compact { paged } = pcln_form {
+            let (pcln, modules) = crate::pcln::read_compact(pcln_header, paged)
                 .map_err(|error| RegisterError(error.into()))?;
             (pcln, Cow::Borrowed(modules))
         } else {
