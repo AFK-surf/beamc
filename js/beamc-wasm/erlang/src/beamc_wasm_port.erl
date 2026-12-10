@@ -7,7 +7,7 @@
 %% {error, {port_exit, Reason}} instead of hanging.
 -module(beamc_wasm_port).
 
--export([open/1, monitor/1, command/2, grant/2, frame_cost/1, credit/1, add_credit/2, take_credit/2,
+-export([open/1, monitor/1, command/2, grant/2, received/3, frame_cost/1, credit/1, add_credit/2, take_credit/2,
          await_credit/2, finish/2, close/1, deadline/1, remaining/1]).
 
 -define(MONITOR(Port), {?MODULE, monitor, Port}).
@@ -51,13 +51,30 @@ command(Port, Frame) ->
 -spec frame_cost(non_neg_integer()) -> pos_integer().
 frame_cost(Bytes) -> max(1, Bytes).
 
-%% Grants the host more bytes of data: <<16#0F, Bytes:32>>.
--spec grant(port(), non_neg_integer()) -> ok.
+%% Grants the host more bytes of data: <<16#0F, Bytes:32>>. {error, Reason} when the host
+%% refused the frame: the grant is lost, and the stream would stall, so the caller ends the
+%% exchange with that error (received/3 does). A port the host has already ended is ok: it
+%% may end it right after its terminal frame, before this is sent, and what it sent is still
+%% in the mailbox, that frame last.
+-spec grant(port(), non_neg_integer()) -> ok | {error, term()}.
 grant(_Port, 0) -> ok;
 grant(Port, Bytes) ->
-    %% After its terminal frame the host ends the port, possibly before this is sent.
-    _ = command(Port, beamc_wasm_frame:credit(Bytes)),
-    ok.
+    case command(Port, beamc_wasm_frame:credit(Bytes)) of
+        ok -> ok;
+        {error, badarg} -> ok;
+        {error, Reason} -> {error, Reason}
+    end.
+
+%% Grants back what a received data frame of Bytes cost and answers Result; when that grant
+%% fails (grant/2), closes the port and answers {error, Reason}.
+-spec received(port(), non_neg_integer(), T) -> T | {error, term()}.
+received(Port, Bytes, Result) ->
+    case grant(Port, frame_cost(Bytes)) of
+        ok -> Result;
+        {error, Reason} ->
+            close(Port),
+            {error, Reason}
+    end.
 
 %% The credit the host granted this process for sending data on Port.
 -spec credit(port()) -> non_neg_integer().

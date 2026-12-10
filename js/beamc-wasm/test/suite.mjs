@@ -576,6 +576,25 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       check(commands === 66, `${commands} commands reached the driver`);
     },
 
+    async 'a grant the host refuses ends the exchange with the error, not a stall'() {
+      const ctl = ctlDriver();
+      const sink = { names: ['test:sink'], dataOps: [], open() {}, command() {} };
+      const rpc = rpcDriver({
+        names: ['test:grantrpc'],
+        methods: {
+          chunks: async () => new ReadableStream({
+            start(c) {
+              c.enqueue(new Uint8Array(10));
+              c.enqueue(new Uint8Array(10));
+            },
+          }),
+        },
+      });
+      const reactor = await reactorFor('grant-fail', { drivers: [ctl, rpc, sink], limits: { maxFrameBytes: 1024 } });
+      await ctl.expect('grant-fail:ok');
+      await exitsWith(reactor, 0);
+    },
+
     async 'a data frame past the credit ends the port before the driver sees it'() {
       const ctl = ctlDriver();
       let commands = 0;

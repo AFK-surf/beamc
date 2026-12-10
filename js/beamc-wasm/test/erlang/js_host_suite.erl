@@ -238,6 +238,22 @@ scenario("hold") ->
     {ok, _} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
     send(Ctl, <<"hold:ok">>);
 
+scenario("grant-fail") ->
+    %% A grant the host refuses (the step's budget for packets outside dataOps is used up:
+    %% maxFrameBytes is 1,024 here, so 64 such packets fill it): recv answers the error
+    %% instead of waiting for data the lost grant would have let through.
+    Ctl = ctl(),
+    {ok, Rpc} = beamc_wasm_rpc:open("test:grantrpc", "chunks", <<>>),
+    Sink = erlang:open_port({host, "test:sink"}, [binary]),
+    %% Wait for the first chunk without taking it, then fill the budget in the same step.
+    receive {Rpc, {data, _}} = First -> self() ! First end,
+    Piece = binary:copy(<<"x">>, 1024),
+    [_ = (catch erlang:port_command(Sink, Piece)) || _ <- lists:seq(1, 65)],
+    {error, eio} = beamc_wasm_rpc:recv(Rpc, 5000),
+    %% Report in a later step, with a fresh budget.
+    receive after 10 -> ok end,
+    send(Ctl, <<"grant-fail:ok">>);
+
 scenario("golden") ->
     Ctl = ctl(),
     %% Generated from test/vectors.json by test/gen-vectors-erl.mjs.

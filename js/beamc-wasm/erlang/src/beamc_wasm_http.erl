@@ -187,8 +187,7 @@ finish_body(Port) ->
 recv(Port, Timeout) ->
     receive
         {Port, {data, <<?RESPONSE_BODY, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            {data, Data};
+            beamc_wasm_port:received(Port, byte_size(Data), {data, Data});
         {Port, {data, <<?CREDIT_TO_GUEST, Bytes:32>>}} ->
             beamc_wasm_port:add_credit(Port, Bytes),
             recv(Port, Timeout);

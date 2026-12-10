@@ -153,8 +153,7 @@ recv_more(Port, Timeout) ->
             %% Data a read already brought comes first; else ask for a read, once.
             receive
                 {Port, {data, <<?DATA_IN, Data/binary>>}} ->
-                    beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-                    {ok, Data};
+                    received(Port, Data);
                 {Port, {data, <<?READ_DONE>>}} ->
                     put(?PULL(Port), idle),
                     recv_more(Port, Timeout)
@@ -164,6 +163,12 @@ recv_more(Port, Timeout) ->
                     Error -> Error
                 end
             end
+    end.
+
+received(Port, Data) ->
+    case beamc_wasm_port:received(Port, byte_size(Data), {ok, Data}) of
+        {ok, Data} -> {ok, Data};
+        Error -> finish(Port, Error)
     end.
 
 ask_read(Port) ->
@@ -181,8 +186,7 @@ receive_data(Port, Timeout) ->
 receive_data(Port, Timeout, On) ->
     receive
         {Port, {data, <<?DATA_IN, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            {ok, Data};
+            received(Port, Data);
         {Port, {data, <<?READ_DONE>>}} ->
             %% The read is delivered (and taken, as recv takes what is there first): read again.
             put(?PULL(Port), idle),

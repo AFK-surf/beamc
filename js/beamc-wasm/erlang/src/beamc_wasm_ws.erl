@@ -142,15 +142,17 @@ command(Port, Frame) ->
 recv(Port, Timeout) ->
     receive
         {Port, {data, <<?FRAGMENT_IN, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            put(?PIECES(Port), [Data | pieces(Port)]),
-            recv(Port, Timeout);
+            case beamc_wasm_port:received(Port, byte_size(Data), ok) of
+                ok ->
+                    put(?PIECES(Port), [Data | pieces(Port)]),
+                    recv(Port, Timeout);
+                Error ->
+                    finish(Port, Error)
+            end;
         {Port, {data, <<?TEXT_IN, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            {text, message(Port, Data)};
+            received(Port, Data, text);
         {Port, {data, <<?BINARY_IN, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            {binary, message(Port, Data)};
+            received(Port, Data, binary);
         {Port, {data, <<?CREDIT_TO_GUEST, Bytes:32>>}} ->
             beamc_wasm_port:add_credit(Port, Bytes),
             recv(Port, Timeout);
@@ -171,6 +173,12 @@ pieces(Port) ->
     case get(?PIECES(Port)) of
         undefined -> [];
         Pieces -> Pieces
+    end.
+
+received(Port, Data, Kind) ->
+    case beamc_wasm_port:received(Port, byte_size(Data), ok) of
+        ok -> {Kind, message(Port, Data)};
+        Error -> finish(Port, Error)
     end.
 
 message(Port, Last) ->
