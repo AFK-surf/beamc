@@ -227,16 +227,26 @@ def TypeGuard.test : TypeGuard → FullVal → Bool
   | .tupleArity arity, .tuple fields => fields.length == arity.val
   | _, _ => false
 
+/-- Where the guard is defined. `test_arity` assumes a tuple: OTP's JIT and beamc's Mach
+(`mach.rs` `sel_tuple_tests`) both read the boxed header without a tag check, so the
+operation on any other term has no meaning and the source step is stuck there. -/
+def TypeGuard.defined : TypeGuard → FullVal → Bool
+  | .tupleArity _, .tuple _ => true
+  | .tupleArity _, _ => false
+  | _, _ => true
+
 def TypeGuard.CastSound : TypeGuard → Prop
   | .tupleArity arity => (UScalar.cast .U32 arity).val = arity.val
   | _ => True
 
 theorem TypeGuard.target_eval (guard : TypeGuard) (sound : guard.CastSound)
-    (runtime : Runtime World) (caller : Nat) (process : Process World) (value : FullVal) :
+    (runtime : Runtime World) (caller : Nat) (process : Process World) (value : FullVal)
+    (defined : guard.defined value = true) :
     guard.primitive.eval runtime caller process [value] =
       .values [.bool (guard.test value)] process [] := by
   cases guard <;> cases value <;>
-    simp_all [TypeGuard.CastSound, TypeGuard.test, TypeGuard.primitive, LiftSsaExt.Primitive.eval]
+    simp_all [TypeGuard.CastSound, TypeGuard.test, TypeGuard.defined, TypeGuard.primitive,
+      LiftSsaExt.Primitive.eval]
 
 private def TypeGuard.arityOperand (guard : TypeGuard) (args : alloc.vec.Vec beam.BeamArg) : Prop :=
   match guard with
@@ -462,8 +472,10 @@ def SourceGuard.step (runtime : Runtime World) (source : State World)
   match instruction.subject.read source.frame.regs with
   | none => .stuck
   | some value =>
-    if instruction.guard.test value then .next [] source.advance
-    else jump runtime source instruction.failure
+    if instruction.guard.defined value then
+      if instruction.guard.test value then .next [] source.advance
+      else jump runtime source instruction.failure
+    else .stuck
 
 /-- Source data instructions without a single reference-machine primitive.
 Their operands are read before any destination is assigned. -/
@@ -831,6 +843,7 @@ theorem type_guard_steps (runtime : Runtime World) (tables : FullSsa.Program)
     (branchAt : (blocks target.currentModule)[target.frame.point.pc + 1]? =
       some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
     (sourceRead : guard.subject.read source.frame.regs = some subject)
+    (defined : guard.guard.defined subject = true)
     (targetRead : operand.read target.frame.regs = some subject)
     (sourceForward : source.frame.point.pc < guard.failure)
     (targetForward : ∀ passes : Bool,
@@ -845,11 +858,12 @@ theorem type_guard_steps (runtime : Runtime World) (tables : FullSsa.Program)
           (target.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target) := by
   let passes := guard.guard.test subject
   have targetEval := guard.guard.target_eval castSound runtime target.currentModule target.process subject
+    defined
   obtain ⟨values, arguments⟩ := readEdge passes
   refine ⟨passes, values, ?_, LiftSsaExt.boolean_branch_steps runtime tables blocks target
     typeAt branchAt (by simp [targetRead]) targetEval (targetForward passes) arguments⟩
   by_cases decision : guard.guard.test subject = true <;>
-    simp [SourceGuard.step, sourceRead, passes, jump, Nat.not_le.mpr sourceForward, decision]
+    simp [SourceGuard.step, sourceRead, defined, passes, jump, Nat.not_le.mpr sourceForward, decision]
 
 /-- The last tested value and its branch retain consecutive PCs through
 compaction and whole-program projection. The branch arguments and arm
@@ -954,6 +968,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
     (branch : original.term = .Branch condition yes yesArgs no noArgs)
     (source target : State World) {value : FullVal}
     (sourceRead : guard.subject.read source.frame.regs = some value)
+    (defined : guard.guard.defined value = true)
     (moduleAt : target.currentModule = f.mod_atom.val)
     (forward : source.frame.point.pc < guard.failure) :
     ∃ (pc : Nat) (entry : List ssa.ValId) (yesEdge noEdge : FullSsa.Edge),
@@ -987,7 +1002,7 @@ theorem linked_type_guard_steps (runtime : Runtime World)
     rw [targetModule]
     exact atBranch
   exact type_guard_steps runtime tables code source (target.atPc pc) guard castSound testCode branchCode
-    sourceRead related forward targetForward edgeArguments
+    sourceRead defined related forward targetForward edgeArguments
 
 /-- The production comparison emitter shares the same linked conditional
 placement as the type tests. -/

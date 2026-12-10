@@ -564,6 +564,13 @@ theorem control_and_data_never_exit (runtime : Runtime World) (s : State World)
     cases read : guard.subject.read s.frame.regs with
     | none => intro impossible; cases impossible
     | some v =>
+      dsimp only
+      by_cases defined : guard.guard.defined v = true
+      swap
+      · rw [if_neg defined]
+        intro impossible
+        cases impossible
+      rw [if_pos defined]
       change (if guard.guard.test v then TracedStep.next [] s.advance else jump runtime s guard.failure) ≠ _
       by_cases passed : guard.guard.test v = true
       · rw [ite_eq_left passed]

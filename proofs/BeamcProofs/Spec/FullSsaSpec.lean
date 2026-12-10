@@ -103,8 +103,9 @@ def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process Wor
   | .isMap, [value] => .values [.bool (match value with | .map _ => true | _ => false)] process
   | .isCons, [value] => .values [.bool (match value with | .cons _ _ => true | _ => false)] process
   | .isNil, [value] => .values [.bool (match value with | .nil => true | _ => false)] process
-  | .tupleArity n, [value] =>
-    .values [.bool (match value with | .tuple fields => fields.length == n | _ => false)] process
+  -- `test_arity` assumes a tuple. OTP's JIT and beamc's Mach (`mach.rs` `sel_tuple_tests`)
+  -- read the boxed header without a tag check, so any other operand has no meaning: stuck.
+  | .tupleArity n, [.tuple fields] => .values [.bool (fields.length == n)] process
   | .makeCons, [head, tail] => .values [.cons head tail] process
   | .bsSkipInteger unit, [context, .int size] =>
     (Prim.bsSkip unit).eval runtime caller process [context, .int size]
