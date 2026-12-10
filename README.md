@@ -159,7 +159,7 @@ What is verified on `main`:
   - `ssa::verify::verify_code`: structural well-formedness (`VerifyWF`), uncharged-edge cycle absence (`VerifyReds`), and intraprocedural `ReductionCertificate` yielding machine-level bounded preemption (`VerifyCert`).
 - **Three-Stage Forward Simulation (`Sim/*`)**:
   - `Sim/BeamToSsa`: full reference translation covering all 37 `Beam.Instr` constructors (x/y registers, frames, `allocate`/`deallocate`, `call`/`call_only`/`call_last`/`ret`, `try`/`try_end`/`try_case`, `select_val`, `test_arity`, fixnum+bignum arithmetic, and exact reduction yields) with trace and outcome preservation.
-  - `Sim/SsaToMach`: CoreSSA-to-machine forward simulation (including arbitrary overlapping/cyclic `parallel_move`), composed via `ForwardSim.comp` into `SimBeamToMach`, bridged to `ssa::verify` (`lower_bounded_preemption`), `RegCheck`, and copying-GC safepoint preservation (`safepoint_inv`, `gc_preserves_sim`).
+  - `Sim/SsaToMach`: CoreSSA-to-machine forward simulation (including arbitrary overlapping/cyclic `parallel_move`), composed via `ForwardSim.comp` into `SimBeamToMach`, bridged to `ssa::verify` (`lower_bounded_preemption`), `RegCheck`, and copying-GC root preservation over `FullSsa` (`gc_preserves_full`, `checked_stack_maps_full`; see `proofs/README.md`, "GC bridge premises").
   - `Sim/MachToIsa`: dual-backend forward simulations (`a64_emit_ops_sim`, `x86_emit_ops_sim`) proved directly against Aeneas-extracted `encode::{aarch64,x86_64}::emit_ops`, plus ISA-level reduction accounting (`a64_reds_contract`, `x86_reds_contract`) bounding quiet ISA instructions to `2 * (reds₀ * (R + 1) + R)`.
 
 Run the proof suite locally (see [`proofs/README.md`](proofs/README.md) for details):

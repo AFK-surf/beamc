@@ -191,19 +191,17 @@ def lookupStackFrames (rows : Array StackMapTableEntry) (roots : Array StackMapT
     (returnOffsets : List Nat) : Option (List StackMapEntry) :=
   returnOffsets.mapM fun pc => (lookupStackMap rows roots pc).map StackMapFrame.decode
 
-/-- The copying-GC simulation uses the tagged locations of the exact wire
-views looked up for each frame. Coverage is still the allocator obligation. -/
-theorem gc_preserves_sim_native_stackmaps
-    {p : Spec.Ssa.Program} {a : Layout} {g : GCLayout} {s : Spec.Ssa.State}
-    {m : State} {phys phys' : PhysMach} {rows roots returnOffsets frames}
-    (h : SafepointRel p a g s m phys)
+/-- A copying collection over the rows the static table yields for every stopped frame
+(each looked up from its own return address) preserves the representation of every live
+tagged root, given that those rows cover the roots. -/
+theorem gc_preserves_full_native_stackmaps {W : Type} {p : BeamcCore.Opt.ssa.SsaProgram} {rep : Spec.FullVal → Spec.Val}
+    {place : Nat → Nat → Option Loc} {address : Nat → Loc → Loc} {sm : Spec.Mach.StackMap}
+    {s : Spec.FullMachine.State W} {phys phys' : PhysMach} {rows roots returnOffsets frames}
+    (h : SafepointRelFull p rep place address s phys)
     (lookup : lookupStackFrames rows roots returnOffsets = some frames)
-    (hmap : g.stackMap m.point.encode =
-      (lookupStackFrames rows roots returnOffsets).map (frameRoots g.address))
-    (coverage : ∀ d l v, LiveRoot p a g s d l v →
-      ∃ entry, frames[d]? = some entry ∧
-        l ∈ entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val))
-    (hg : CopyingGC g.stackMap phys phys') : SafepointRel p a g s m phys' :=
-  gc_preserves_sim_wire h (by simpa only [lookup, Option.map_some] using hmap) coverage hg
+    (hmap : sm phys.pc = (lookupStackFrames rows roots returnOffsets).map (frameRoots address))
+    (covers : CoversFull p s place frames)
+    (hg : CopyingGC sm phys phys') : SafepointRelFull p rep place address s phys' :=
+  gc_preserves_full h (by simpa only [lookup, Option.map_some] using hmap) covers hg
 
 end BeamcProofs.Abi
