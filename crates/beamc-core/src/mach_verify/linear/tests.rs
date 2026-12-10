@@ -738,15 +738,63 @@ fn empty_instance_cycles_are_rejected() {
     for t in TARGETS {
         let mf = select(&lowered, 0, t);
         let v = linear_check(&lowered, 0, t, &mf, 0);
-        assert!(matches!(v, LinearVerdict::Mismatch { .. }), "{t:?} as selected: {v:?}\n{:#?}", mf.ops);
+        assert!(
+            matches!(v, LinearVerdict::Mismatch { why: "cold fragment jumps to a block", .. }),
+            "{t:?} as selected: {v:?}\n{:#?}",
+            mf.ops
+        );
         // Every op that binds block 1's label or branches to it dropped.
         let mut g = mf.clone();
         g.ops.retain(|op| {
             !matches!(op, MachOp::Label(1) | MachOp::Jmp { label: 1 } | MachOp::Jcc { label: 1, .. })
         });
-        for prog in [&lowered, &raw] {
-            let v = linear_check(prog, 0, t, &g, 0);
-            assert!(matches!(v, LinearVerdict::Mismatch { .. }), "{t:?}: {v:?}\n{:#?}", g.ops);
-        }
+        // Each variant is rejected for its own reason, not the base's.
+        let v = linear_check(&lowered, 0, t, &g, 0);
+        assert!(
+            matches!(v, LinearVerdict::Mismatch { why: "control falls off the end of the function", .. }),
+            "{t:?}: {v:?}\n{:#?}",
+            g.ops
+        );
+        let v = linear_check(&raw, 0, t, &g, 0);
+        assert!(
+            matches!(v, LinearVerdict::Mismatch { why: "liveness / safepoint certificate rejected", .. }),
+            "{t:?}: {v:?}\n{:#?}",
+            g.ops
+        );
     }
+}
+
+/// The x86-64 selection of `module_info/0` (function 0) is the code transcribed into the Lean
+/// non-vacuity witness `ops0` (`proofs/BeamcProofs/Sim/F0/Witness.lean`); change both together.
+#[test]
+fn module_info0_selection_is_the_lean_witness() {
+    use crate::mach::{AluOp, Cond, RtSym};
+    let prog = program();
+    let mf = select(&prog, 0, Target::LinuxX86_64);
+    let expected = vec![
+        MachOp::FrameEnter { frame: 8 },
+        MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+        MachOp::Jcc { cond: Cond::Le, label: 4 },
+        MachOp::Label(5),
+        MachOp::MovRI { dst: 0, imm: 11 },
+        MachOp::Store { src: 0, base: 15, off: 104 },
+        MachOp::MovRI { dst: 6, imm: 4295098369 },
+        MachOp::CallFunc { func: 4294967292, safepoint: 1 },
+        MachOp::CmpRI { a: 0, imm: 0 },
+        MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        MachOp::FrameExit { frame: 8 },
+        MachOp::TailJmpInd { reg: 0 },
+        MachOp::Trap,
+        MachOp::Label(4),
+        MachOp::MovRR { dst: 7, src: 15 },
+        MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+        MachOp::Jmp { label: 5 },
+        MachOp::Label(1),
+        MachOp::MovRI { dst: 0, imm: 19 },
+        MachOp::FrameExit { frame: 8 },
+        MachOp::Ret,
+    ];
+    assert_eq!(mf.ops, expected);
+    assert_eq!((mf.frame_size, mf.saved_csr_mask), (8, 0));
+    assert!(accepted(&prog, 0, Target::LinuxX86_64, &mf));
 }
