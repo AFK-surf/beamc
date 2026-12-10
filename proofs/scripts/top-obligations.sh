@@ -16,21 +16,23 @@ python3 "$HERE/scripts/top_obligations.py" "$HERE/BeamcProofs/Top/Obligations.le
 
 if [ "${1:-}" = "--axioms" ]; then
   cd "$HERE"
-  lake build BeamcProofs.Top BeamcProofs.Top.OptimizerRoute >/dev/null
+  lake build BeamcProofs.Top BeamcProofs.Top.OptimizerRoute BeamcProofs.Top.Witness >/dev/null
   tmp="$(mktemp -d)"
   cat > "$tmp/TopAxioms.lean" <<'EOF'
 import BeamcProofs.Top
 import BeamcProofs.Top.OptimizerRoute
+import BeamcProofs.Top.Witness
 #print axioms BeamcProofs.Top.compile_program_sound_x86_64
 #print axioms BeamcProofs.Top.compile_program_sound_aarch64
 #print axioms BeamcProofs.Top.OptimizerStaticRoute.refines
+#print axioms BeamcProofs.Top.blocking_satisfiable
 EOF
   out="$(lake env lean "$tmp/TopAxioms.lean" 2>&1)"
   rm -rf "$tmp"
   echo "$out"
   bad="$(echo "$out" | grep -o "depends on axioms: \[[^]]*\]" | sed 's/.*axioms: //' | tr -d '[] ' |
     tr ',' '\n' | grep -v -x -e propext -e Classical.choice -e Quot.sound -e '' || true)"
-  if [ -n "$bad" ] || [ "$(echo "$out" | grep -c 'depends on axioms')" -ne 3 ]; then
+  if [ -n "$bad" ] || [ "$(echo "$out" | grep -c 'depends on axioms')" -ne 4 ]; then
     echo "top-obligations: unexpected axioms or missing theorem: $bad" >&2
     exit 1
   fi
