@@ -2104,96 +2104,161 @@ def lower_rt.split_put_record
   lower_rt.split_put_record_loop0 val_types out final_dst record keys args
     fail1 max_up n_up n_chunks cur 0#usize
 
-/-- [beamc_core::lower_rt::split_map_get_elements]: loop body 1:
+/-- [beamc_core::lower_rt::push_map_get_chunk]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
-def lower_rt.split_map_get_elements_loop0_loop0.body
-  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId) (k1 : Std.Usize)
+def lower_rt.push_map_get_chunk_loop.body
+  (dsts : Option (Slice ssa.ValId)) (args : Slice ssa.ValId) (k1 : Std.Usize)
+  (val_types : alloc.vec.Vec ssa.ValType)
   (chunk_args : alloc.vec.Vec ssa.ValId) (chunk_dsts : alloc.vec.Vec ssa.ValId)
   (p : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec ssa.ValId)
-    × Std.Usize) ((alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec ssa.ValId)))
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValId)
+    × (alloc.vec.Vec ssa.ValId) × Std.Usize) ((alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec ssa.ValId)))
   := do
   if p < k1
   then
     let i ← 1#usize + p
     let vi ← Slice.index_usize args i
     let chunk_args1 ← alloc.vec.Vec.push chunk_args vi
-    let vi1 ← Slice.index_usize dsts p
-    let chunk_dsts1 ← alloc.vec.Vec.push chunk_dsts vi1
+    let (val_types1, chunk_dsts1) ←
+      match dsts with
+      | none =>
+        do
+        let (vi1, val_types2) ← lower_rt.new_term_val val_types
+        let chunk_dsts2 ← alloc.vec.Vec.push chunk_dsts vi1
+        ok (val_types2, chunk_dsts2)
+      | some d =>
+        do
+        let vi1 ← Slice.index_usize d p
+        let chunk_dsts2 ← alloc.vec.Vec.push chunk_dsts vi1
+        ok (val_types, chunk_dsts2)
     let p1 ← p + 1#usize
-    ok (cont (chunk_args1, chunk_dsts1, p1))
-  else ok (done (chunk_args, chunk_dsts))
+    ok (cont (val_types1, chunk_args1, chunk_dsts1, p1))
+  else ok (done (val_types, chunk_args, chunk_dsts))
 
-/-- [beamc_core::lower_rt::split_map_get_elements]: loop 1:
+/-- [beamc_core::lower_rt::push_map_get_chunk]: loop 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
-def lower_rt.split_map_get_elements_loop0_loop0
-  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId) (k1 : Std.Usize)
+def lower_rt.push_map_get_chunk_loop
+  (val_types : alloc.vec.Vec ssa.ValType) (dsts : Option (Slice ssa.ValId))
+  (args : Slice ssa.ValId) (k1 : Std.Usize)
   (chunk_args : alloc.vec.Vec ssa.ValId) (chunk_dsts : alloc.vec.Vec ssa.ValId)
   (p : Std.Usize) :
-  Result ((alloc.vec.Vec ssa.ValId) × (alloc.vec.Vec ssa.ValId))
+  Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValId) ×
+    (alloc.vec.Vec ssa.ValId))
   := do
   loop
-    (fun (chunk_args1, chunk_dsts1, p1) =>
-      lower_rt.split_map_get_elements_loop0_loop0.body dsts args k1 chunk_args1
+    (fun (val_types1, chunk_args1, chunk_dsts1, p1) =>
+      lower_rt.push_map_get_chunk_loop.body dsts args k1 val_types1 chunk_args1
       chunk_dsts1 p1)
-    (chunk_args, chunk_dsts, p)
+    (val_types, chunk_args, chunk_dsts, p)
+
+/-- [beamc_core::lower_rt::push_map_get_chunk]:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+def lower_rt.push_map_get_chunk
+  (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
+  (dsts : Option (Slice ssa.ValId)) (args : Slice ssa.ValId) (c : Std.Usize)
+  (max_keys : Std.Usize) (n_keys : Std.Usize) (fail1 : Option ssa.BlockId) :
+  Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  let k0 ← c * max_keys
+  let i ← k0 + max_keys
+  let k1 ← if i < n_keys
+             then ok i
+             else ok n_keys
+  let i1 ← k1 - k0
+  let i2 ← 1#usize + i1
+  let chunk_args := alloc.vec.Vec.with_capacity ssa.ValId i2
+  let chunk_dsts := alloc.vec.Vec.with_capacity ssa.ValId i1
+  let vi ← Slice.index_usize args 0#usize
+  let chunk_args1 ← alloc.vec.Vec.push chunk_args vi
+  let (val_types1, chunk_args2, chunk_dsts1) ←
+    lower_rt.push_map_get_chunk_loop val_types dsts args k1 chunk_args1
+      chunk_dsts k0
+  let out1 ←
+    alloc.vec.Vec.push out (ssa.SsaInstr.Prim chunk_dsts1
+      ssa.PrimOp.MapGetElements chunk_args2 fail1)
+  ok (val_types1, out1)
 
 /-- [beamc_core::lower_rt::split_map_get_elements]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.split_map_get_elements_loop0.body
-  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
-  (fail1 : Option ssa.BlockId) (max_keys : Std.Usize) (n_keys : Std.Usize)
-  (n_chunks : Std.Usize) (base : ssa.ValId) (out : alloc.vec.Vec ssa.SsaInstr)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (max_keys : Std.Usize)
+  (n_keys : Std.Usize) (n_chunks : Std.Usize)
+  (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
   (c : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × Std.Usize)
-    (alloc.vec.Vec ssa.SsaInstr))
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
+    ssa.SsaInstr) × Std.Usize) ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
+    ssa.SsaInstr)))
   := do
-  if c < n_chunks
+  let i ← c + 1#usize
+  if i < n_chunks
   then
-    let k0 ← c * max_keys
-    let i ← k0 + max_keys
-    let k1 ← if i < n_keys
-               then ok i
-               else ok n_keys
-    let i1 ← k1 - k0
-    let i2 ← 1#usize + i1
-    let chunk_args := alloc.vec.Vec.with_capacity ssa.ValId i2
-    let chunk_dsts := alloc.vec.Vec.with_capacity ssa.ValId i1
-    let chunk_args1 ← alloc.vec.Vec.push chunk_args base
-    let (chunk_args2, chunk_dsts1) ←
-      lower_rt.split_map_get_elements_loop0_loop0 dsts args k1 chunk_args1
-        chunk_dsts k0
-    let out1 ←
-      alloc.vec.Vec.push out (ssa.SsaInstr.Prim chunk_dsts1
-        ssa.PrimOp.MapGetElements chunk_args2 fail1)
-    let c1 ← c + 1#usize
-    ok (cont (out1, c1))
-  else ok (done out)
+    let (val_types1, out1) ←
+      lower_rt.push_map_get_chunk val_types out none args c max_keys n_keys
+        fail1
+    ok (cont (val_types1, out1, i))
+  else ok (done (val_types, out))
 
 /-- [beamc_core::lower_rt::split_map_get_elements]: loop 0:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop]
 def lower_rt.split_map_get_elements_loop0
-  (out : alloc.vec.Vec ssa.SsaInstr) (dsts : Slice ssa.ValId)
+  (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
   (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (max_keys : Std.Usize)
-  (n_keys : Std.Usize) (n_chunks : Std.Usize) (base : ssa.ValId)
-  (c : Std.Usize) :
-  Result (alloc.vec.Vec ssa.SsaInstr)
+  (n_keys : Std.Usize) (n_chunks : Std.Usize) (c : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaInstr))
   := do
   loop
-    (fun (out1, c1) => lower_rt.split_map_get_elements_loop0.body dsts args
-      fail1 max_keys n_keys n_chunks base out1 c1)
-    (out, c)
+    (fun (val_types1, out1, c1) => lower_rt.split_map_get_elements_loop0.body
+      args fail1 max_keys n_keys n_chunks val_types1 out1 c1)
+    (val_types, out, c)
+
+/-- [beamc_core::lower_rt::split_map_get_elements]: loop body 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop_body]
+def lower_rt.split_map_get_elements_loop1.body
+  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (max_keys : Std.Usize) (n_keys : Std.Usize)
+  (n_chunks : Std.Usize) (val_types : alloc.vec.Vec ssa.ValType)
+  (out : alloc.vec.Vec ssa.SsaInstr) (c : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
+    ssa.SsaInstr) × Std.Usize) ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
+    ssa.SsaInstr)))
+  := do
+  let i ← c + 1#usize
+  if i < n_chunks
+  then
+    let (val_types1, out1) ←
+      lower_rt.push_map_get_chunk val_types out (some dsts) args c max_keys
+        n_keys fail1
+    ok (cont (val_types1, out1, i))
+  else ok (done (val_types, out))
+
+/-- [beamc_core::lower_rt::split_map_get_elements]: loop 1:
+    Source: 'crates/beamc-core/src/lower_rt.rs' -/
+@[rust_loop]
+def lower_rt.split_map_get_elements_loop1
+  (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
+  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) (max_keys : Std.Usize) (n_keys : Std.Usize)
+  (n_chunks : Std.Usize) (c : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  loop
+    (fun (val_types1, out1, c1) => lower_rt.split_map_get_elements_loop1.body
+      dsts args fail1 max_keys n_keys n_chunks val_types1 out1 c1)
+    (val_types, out, c)
 
 /-- [beamc_core::lower_rt::split_map_get_elements]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.split_map_get_elements
-  (out : alloc.vec.Vec ssa.SsaInstr) (dsts : Slice ssa.ValId)
-  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
-  Result (alloc.vec.Vec ssa.SsaInstr)
+  (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
+  (dsts : Slice ssa.ValId) (args : Slice ssa.ValId)
+  (fail1 : Option ssa.BlockId) :
+  Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaInstr))
   := do
   let max_keys ← beamc_core.abi.CTX_X_REG_COUNT - 1#usize
   let i := Slice.len args
@@ -2201,9 +2266,15 @@ def lower_rt.split_map_get_elements
   let i1 ← n_keys + max_keys
   let i2 ← i1 - 1#usize
   let n_chunks ← i2 / max_keys
-  let base ← Slice.index_usize args 0#usize
-  lower_rt.split_map_get_elements_loop0 out dsts args fail1 max_keys n_keys
-    n_chunks base 0#usize
+  let (val_types1, out1) ←
+    lower_rt.split_map_get_elements_loop0 val_types out args fail1 max_keys
+      n_keys n_chunks 0#usize
+  let i3 ← n_chunks - 1#usize
+  let (val_types2, out2) ←
+    lower_rt.push_map_get_chunk val_types1 out1 (some dsts) args i3 max_keys
+      n_keys fail1
+  lower_rt.split_map_get_elements_loop1 val_types2 out2 dsts args fail1
+    max_keys n_keys n_chunks 0#usize
 
 /-- [beamc_core::lower_rt::bs_segment_args]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
@@ -2787,8 +2858,9 @@ def lower_rt.split_wide_instr
             then
               let s := alloc.vec.Vec.deref dsts
               let s1 := alloc.vec.Vec.deref args
-              let ni1 ← lower_rt.split_map_get_elements ni s s1 fail1
-              ok (true, val_types, ni1)
+              let (val_types1, ni1) ←
+                lower_rt.split_map_get_elements val_types ni s s1 fail1
+              ok (true, val_types1, ni1)
             else ok (false, val_types, ni)
           | ssa.PrimOp.MapPutAssoc => ok (false, val_types, ni)
           | ssa.PrimOp.MapPutExact => ok (false, val_types, ni)
@@ -2855,8 +2927,9 @@ def lower_rt.split_wide_instr
               then
                 let s := alloc.vec.Vec.deref dsts
                 let s1 := alloc.vec.Vec.deref args
-                let ni1 ← lower_rt.split_map_get_elements ni s s1 fail1
-                ok (true, val_types, ni1)
+                let (val_types1, ni1) ←
+                  lower_rt.split_map_get_elements val_types ni s s1 fail1
+                ok (true, val_types1, ni1)
               else ok (false, val_types, ni)
             | ssa.PrimOp.MapPutAssoc => ok (false, val_types, ni)
             | ssa.PrimOp.MapPutExact => ok (false, val_types, ni)
@@ -2924,8 +2997,9 @@ def lower_rt.split_wide_instr
           then
             let s := alloc.vec.Vec.deref dsts
             let s1 := alloc.vec.Vec.deref args
-            let ni1 ← lower_rt.split_map_get_elements ni s s1 fail1
-            ok (true, val_types, ni1)
+            let (val_types1, ni1) ←
+              lower_rt.split_map_get_elements val_types ni s s1 fail1
+            ok (true, val_types1, ni1)
           else ok (false, val_types, ni)
         | ssa.PrimOp.MapPutAssoc => ok (false, val_types, ni)
         | ssa.PrimOp.MapPutExact => ok (false, val_types, ni)
@@ -2992,8 +3066,9 @@ def lower_rt.split_wide_instr
             then
               let s := alloc.vec.Vec.deref dsts
               let s1 := alloc.vec.Vec.deref args
-              let ni1 ← lower_rt.split_map_get_elements ni s s1 fail1
-              ok (true, val_types, ni1)
+              let (val_types1, ni1) ←
+                lower_rt.split_map_get_elements val_types ni s s1 fail1
+              ok (true, val_types1, ni1)
             else ok (false, val_types, ni)
           | ssa.PrimOp.MapPutAssoc => ok (false, val_types, ni)
           | ssa.PrimOp.MapPutExact => ok (false, val_types, ni)
