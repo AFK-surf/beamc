@@ -75,7 +75,7 @@ theorem production_echo_returns :
   have linked : (echoProgram atoms).RuntimeLinked echoRuntime := by
     right
     have table := (CoreToFullSsa.program_tables (projectEcho atoms)).1
-    simp only [FullSsa.Program.LoaderAtomsAgree, FullSsa.Program.AtomIdAgrees, table]
+    simp only [FullSsa.Program.LoaderAtomsAgree, FullSsa.AtomIdAgrees, table]
     refine ⟨Or.inl ?_, Or.inl ?_⟩
     · change atoms.val[25]? = some "erlang"
       rw [show atoms.val = echoAtoms from names]

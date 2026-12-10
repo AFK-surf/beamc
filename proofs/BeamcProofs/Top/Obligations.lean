@@ -20,6 +20,7 @@ import BeamcProofs.Sim.SsaToMach.GCBridge
 import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 import BeamcProofs.Top.Fragment
 import BeamcProofs.Top.F0.External
+import BeamcProofs.Top.F0.RuntimeLinked
 
 namespace BeamcProofs.Top
 
@@ -324,9 +325,9 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   nothing here; a program with extended rows (any `func_info` fail block, select, handler or
   receive) needs the L1 equivalence. Weight 1 pending Front C's split of L1. -/
   liftProject : LiftVertical.project lifted = input
-  /-- [O] `OPT-RTLINK` (Front C, with `M5`): the lifter output's atom table agrees with the
-  runtime's (`FullSsa.Program.RuntimeLinked`). -/
-  inputRuntimeLinked : input.RuntimeLinked model.runtime
+  -- The lifter output's atom table agrees with the runtime's (`FullSsa.Program.RuntimeLinked`):
+  -- `runtimeLinked_of_interned` from the premises `LinkAgrees` and `InternedAtomsAgree` (F0 row 10,
+  -- which discharges the former `OPT-RTLINK`).
   /-- [O] `OPT-ENTRY` (Front K / loader model): a booted call is a valid exported call of the
   lifter output, and the linked entry state is the initial state at that entry. -/
   entries : ∀ call process native, model.boot obj call process native →
@@ -394,6 +395,7 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {plan : witness.ProgramWitness} {img obj : Image}
     (obligations : OpenObligations isa reds model block st plan img obj)
     (ran : opt.optimize_program st.core plan = ok (.Ok st.optimized))
+    (interned : model.InternedAtomsAgree) (names : model.link.names = st.core.atom_table.val)
     {call : ExportedCall} {process : Process World} {native : EventState isa.St World}
     (booted : model.boot obj call process native) :
     ∃ point, call.entry obligations.backend.lowered = some point ∧
@@ -407,7 +409,8 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
   obtain rfl := Option.some.inj (hc.symm.trans obligations.backend.lowLinks)
   have present : (call.entry obligations.backend.lowered).isSome := by rw [exported call, hs]; rfl
   obtain ⟨point, hp⟩ := Option.isSome_iff_exists.mp present
-  have chain := hop call process s point obligations.inputRuntimeLinked valid hs hp
+  have chain := hop call process s point
+    (runtimeLinked_of_interned interned names obligations.inputLinks) valid hs hp
   rw [← obligations.liftProject, ← linked] at chain
   exact ⟨point, hp, chain⟩
 

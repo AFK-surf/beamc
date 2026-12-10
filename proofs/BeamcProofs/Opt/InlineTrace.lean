@@ -10,7 +10,7 @@ open BeamcProofs.Spec
 
 /-- The FullSsa runtime's caller-sensitive ids name the loader in the extracted optimizer's atom
 table whenever they lie inside it. Ids past the table belong to atoms the program does not
-mention (`FullSsa.Program.AtomIdAgrees`); a call names only ids inside the table. -/
+mention (`FullSsa.AtomIdAgrees`); a call names only ids inside the table. -/
 def LoaderAtomsAgree (atoms : Slice String) (ids : CallerSensitiveAtoms) : Prop :=
   ids.erlang < atoms.val.length → ids.loadNif < atoms.val.length →
     isErlangBif atoms ids.erlang ids.loadNif (toStr "load_nif") = true

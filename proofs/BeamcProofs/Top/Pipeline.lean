@@ -260,6 +260,15 @@ def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop
   (∀ s event world next t, model.abi.otherEvent s event world next t →
     (match event with | .evApply .. | .evFunCall .. => True | _ => False) → next = world)
 
+/-- **The runtime interns its caller-sensitive atoms after the loader's table** (explicit premise
+of the top-level theorems, `META-RT` class: guaranteed by the runtime loader, not proved). The
+runtime looks `erlang` and `load_nif` up by name (the BIF registry and `atom!`); its ids for them
+are the linked table's where the table has the name, and otherwise lie past the table, so they
+never name another atom of the program. -/
+def NativeModel.InternedAtomsAgree {St World : Type} (model : NativeModel St World) : Prop :=
+  FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.erlang "erlang" ∧
+    FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.loadNif "load_nif"
+
 /-- One native step: an instruction, a reduction check at a site of the image, or a runtime
 event. -/
 abbrev NativeEdge {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
