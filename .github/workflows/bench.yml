@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked --release -p beamc-driver -p beamrt
+          cargo build --locked --release -p beamc-driver -p beamrt-static
           mkdir -p "${RUNNER_TEMP}/bench-bins/head"
           cp target/release/beamc "${RUNNER_TEMP}/bench-bins/head/beamc"
           cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
@@ -130,7 +130,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/bench-bins/base"
           (
             cd "${RUNNER_TEMP}/base-src"
-            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release -p beamc-driver -p beamrt
+            # Bases from before `crates/beamrt-static` built the archive from `beamrt` itself.
+            runtime=beamrt-static
+            [ -d crates/beamrt-static ] || runtime=beamrt
+            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release -p beamc-driver -p "$runtime"
           )
           cp target/release/beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
           cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"

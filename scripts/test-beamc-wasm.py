@@ -283,10 +283,10 @@ def checked(command, **kwargs):
 
 def build(profile):
     flags = ["--release"] if profile == "release" else []
-    checked(["cargo", "build", *flags, "-p", "beamc-driver", "-p", "beamrt",
+    checked(["cargo", "build", *flags, "-p", "beamc-driver", "-p", "beamrt-static",
              "-p", "beamc-core", "-p", "beamc-wasm-abi"])
     for target in WASM_TARGETS:
-        checked(["cargo", "build", *flags, "-p", "beamrt", "--target", target])
+        checked(["cargo", "build", *flags, "-p", "beamrt-static", "--target", target])
 
 
 def generate_abi(scratch, host_build):

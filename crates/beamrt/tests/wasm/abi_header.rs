@@ -12,14 +12,16 @@ fn main() {
         format!(
             "export const {{
                 MORE_WORK, WAIT_TIMER, IDLE, EXITED, HOST_OK, HOST_ERROR, HOST_REENTRANT,
-                STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK, HOST_ABI_VERSION
+                STEP_ERROR, STRESS_GC, STRESS_REDS, STRESS_STACK, HOST_ABI_VERSION,
+                FATAL_MAGIC, FATAL_OUT_OF_MEMORY
             }} = {{
                 MORE_WORK: {MORE_WORK}, WAIT_TIMER: {WAIT_TIMER}, IDLE: {IDLE},
                 EXITED: {EXITED}, HOST_OK: {HOST_OK}, HOST_ERROR: {HOST_ERROR},
                 HOST_REENTRANT: {HOST_REENTRANT},
                 STEP_ERROR: BigInt.asIntN(64, {STEP_ERROR}n), STRESS_GC: {STRESS_GC},
                 STRESS_REDS: {STRESS_REDS}, STRESS_STACK: {STRESS_STACK},
-                HOST_ABI_VERSION: {HOST_ABI_VERSION}
+                HOST_ABI_VERSION: {HOST_ABI_VERSION},
+                FATAL_MAGIC: {FATAL_MAGIC}, FATAL_OUT_OF_MEMORY: {FATAL_OUT_OF_MEMORY}
             }};\nexport const HOST_REASONS = Object.freeze({reasons});\n",
             reasons = format!(
                 "{{{}}}",

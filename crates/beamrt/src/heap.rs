@@ -84,7 +84,8 @@ impl BlockAllocation {
         Self { ptr, words }
     }
 
-    /// [`BlockAllocation::new`], or `None` when the memory is not there.
+    /// [`BlockAllocation::new`], or `None` when the memory is not there (instead of ending
+    /// the instance: the collector then tries an exact-size space).
     fn try_new(words: usize) -> Option<Self> {
         let layout = Layout::array::<u64>(words).ok()?;
         let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
@@ -386,14 +387,6 @@ impl SharedBlockPool {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many more [`Block::try_new`] calls on this thread succeed before every later one
-    /// fails (collector out-of-memory tests); `usize::MAX` never fails.
-    pub(crate) static FAIL_TRY_NEW_AFTER: core::cell::Cell<usize> =
-        const { core::cell::Cell::new(usize::MAX) };
-}
-
 static SHARED_BLOCKS: Mutex<SharedBlockPool> = Mutex::new(SharedBlockPool {
     blocks: VecDeque::new(),
     words: 0,
@@ -486,14 +479,12 @@ impl Block {
         block
     }
 
-    /// [`Block::new`], or `None` instead of aborting when the memory is not there: for the
-    /// collector's large spaces, whose failure can end one process instead of the runtime.
+    /// [`Block::new`], or `None` instead of ending the instance when the memory is not
+    /// there: the collector tries a growth-sized space first, then an exact-size one.
     pub fn try_new(words: usize) -> Option<Self> {
         #[cfg(test)]
-        match FAIL_TRY_NEW_AFTER.get() {
-            0 => return None,
-            usize::MAX => {}
-            left => FAIL_TRY_NEW_AFTER.set(left - 1),
+        if crate::fatal::fail_next::take(words.saturating_mul(8)) {
+            return None;
         }
         let block = Self::new_uncounted_with(words, true)?;
         crate::alloc_info::block_new(block.words() * 8);

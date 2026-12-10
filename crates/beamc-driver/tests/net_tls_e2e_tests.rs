@@ -450,7 +450,7 @@ fn runtime_archive() -> PathBuf {
         })
         .expect("Rust target directory");
     let mut dirs = vec![target.to_path_buf(), target.join("deps")];
-    if let Ok(entries) = std::fs::read_dir(target.join("build").join("beamrt")) {
+    if let Ok(entries) = std::fs::read_dir(target.join("build").join("beamrt-static")) {
         dirs.extend(entries.flatten().map(|entry| entry.path().join("out")));
     }
     dirs.into_iter()

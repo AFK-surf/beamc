@@ -44,6 +44,7 @@ pub mod dist;
 #[path = "sys/wasm/dist.rs"]
 pub mod dist;
 mod erts_debug;
+pub mod fatal;
 pub mod ets;
 pub mod exports;
 pub mod float_fmt;

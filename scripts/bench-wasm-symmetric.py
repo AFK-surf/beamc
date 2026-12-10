@@ -26,8 +26,8 @@ Usage:
       [--beamc target/release/beamc] [--rounds 8] [--json-out result.json]
 
 Build the compiler and both runtimes first:
-  cargo build --release -p beamc-driver -p beamrt
-  cargo build --release -p beamrt --target wasm32-unknown-unknown
+  cargo build --release -p beamc-driver -p beamrt-static
+  cargo build --release -p beamrt-static --target wasm32-unknown-unknown
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ def newest_source(crates):
 def check_build(beamc):
     """Refuse a compiler or runtime archive older than what it is built from."""
     builds = [(beamc, crate_closure("beamc-driver"))]
-    builds += [(archive, crate_closure("beamrt")) for archive in runtimes().values()]
+    builds += [(archive, crate_closure("beamrt-static")) for archive in runtimes().values()]
     for path, crates in builds:
         if not Path(path).is_file():
             sys.exit(f"missing {path}: build it first")

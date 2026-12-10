@@ -113,7 +113,10 @@ jobs:
         run: |
           set -euo pipefail
           build() {
-            (cd "$1" && cargo build --locked --release --bin beamc && cargo build --locked --release --lib -p beamrt)
+            # Trees from before `crates/beamrt-static` built the archive from `beamrt` itself.
+            local runtime=beamrt-static
+            [ -d "$1/crates/beamrt-static" ] || runtime=beamrt
+            (cd "$1" && cargo build --locked --release --bin beamc && cargo build --locked --release --lib -p "$runtime")
             mkdir -p "toolchain/$2"
             cp "$1/target/release/beamc" "$1/target/release/libbeamrt.a" "toolchain/$2/"
             git -C "$1" rev-parse HEAD > "toolchain/$2/REV"

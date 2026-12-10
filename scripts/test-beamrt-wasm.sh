@@ -55,8 +55,8 @@ fi
 if [ "${1:-}" = --no-build ]; then
     shift
 else
-    cargo build --profile "$cargo_profile" -p beamrt --target wasm32-wasip1
-    cargo build --profile "$cargo_profile" -p beamrt --target wasm32-unknown-unknown
+    cargo build --profile "$cargo_profile" -p beamrt-static --target wasm32-wasip1
+    cargo build --profile "$cargo_profile" -p beamrt-static --target wasm32-unknown-unknown
 fi
 
 # Echo the complete invocation as reproducing the link is part of this test.
@@ -72,7 +72,7 @@ fi
         --export=beamrt_wasm_init --export=beamrt_wasm_step --export=beamrt_wasm_alloc \
         --export=beamrt_wasm_free --export=beamrt_wasm_deliver --export=beamrt_wasm_exit_code \
         --export=beamrt_wasm_set_stress --export=beamrt_wasm_abi_version \
-        --export=beamrt_wasm_port_exit --export=beamrt_wasm_setenv \
+        --export=beamrt_wasm_port_exit --export=beamrt_wasm_setenv --export=beamrt_wasm_fatal \
         --export=fixture_select --export=fixture_phase \
         --export=fixture_failure_line --export=fixture_tail_calls --export=fixture_deep_links \
         --export=fixture_owner --export=fixture_name --export=fixture_port \

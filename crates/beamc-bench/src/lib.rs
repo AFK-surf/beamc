@@ -349,7 +349,7 @@ pub fn build_beamc_exe(
             "-p",
             "beamc-driver",
             "-p",
-            "beamrt",
+            "beamrt-static",
         ]))?;
     }
     let mut inputs = vec![bench_beam.to_path_buf()];

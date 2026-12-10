@@ -258,7 +258,7 @@ fn alloc_signal_node(sig: Signal) -> *mut Node {
             // SAFETY: `Node` is non-zero-sized.
             let raw = unsafe { alloc(layout) } as *mut Node;
             if raw.is_null() {
-                std::alloc::handle_alloc_error(layout);
+                crate::fatal::out_of_memory(layout.size());
             }
             raw
         });

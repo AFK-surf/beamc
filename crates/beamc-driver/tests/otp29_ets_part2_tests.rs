@@ -37,7 +37,7 @@ fn libbeamrt() -> &'static Path {
             ) {
                 scan(dir, "libbeamrt");
                 scan(&dir.join("deps"), "libbeamrt-");
-                if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt")) {
+                if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt-static")) {
                     for e in rd.flatten() {
                         scan(&e.path().join("out"), "libbeamrt-");
                     }

@@ -64,7 +64,8 @@ pub enum EtfError {
     TooDeep,
     Unencodable(String),
     Trailing,
-    /// An output chunk could not be allocated (`term_to_binary` raises `system_limit`).
+    /// An output chunk's size is beyond what a `Vec` can hold (`term_to_binary` raises
+    /// `system_limit`).
     SystemLimit,
 }
 

@@ -7,7 +7,7 @@ use core::alloc::Layout;
 use core::mem::{align_of, size_of};
 use core::ops::Range;
 use core::ptr::NonNull;
-use std::alloc::{alloc, dealloc, handle_alloc_error};
+use std::alloc::{alloc, dealloc};
 
 const LINK_BYTES: usize = size_of::<ChunkLink>();
 const ALIGN: usize = align_of::<u64>();
@@ -25,9 +25,11 @@ struct Chunk {
 unsafe impl Send for Chunk {}
 
 impl Chunk {
+    /// `None` only for a size no layout can have: memory that is not there ends the instance.
     fn allocate(bytes: usize) -> Option<Self> {
         let layout = Layout::from_size_align(bytes, ALIGN).ok()?;
-        let ptr = NonNull::new(unsafe { alloc(layout) })?;
+        let ptr = NonNull::new(unsafe { alloc(layout) })
+            .unwrap_or_else(|| crate::fatal::out_of_memory(bytes));
         Some(Self { ptr, layout })
     }
 
@@ -73,9 +75,8 @@ impl Stack {
         } else {
             STACK_INITIAL
         };
-        let chunk = Chunk::allocate(initial).unwrap_or_else(|| {
-            handle_alloc_error(Layout::from_size_align(initial, ALIGN).unwrap())
-        });
+        let chunk =
+            Chunk::allocate(initial).unwrap_or_else(|| crate::fatal::out_of_memory(initial));
         let bounds = chunk.bounds();
         Self {
             lo: bounds.start,

@@ -30,7 +30,7 @@ jobs:
           targets: wasm32-wasip1, wasm32-unknown-unknown
 
       - name: Build Wasm runtime archives
-        run: cargo build --locked --release --lib -p beamrt --target wasm32-wasip1 --target wasm32-unknown-unknown
+        run: cargo build --locked --release --lib -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
 
       - name: Upload WASI runtime archive
         uses: actions/upload-artifact@v4
@@ -279,7 +279,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --release --bin beamc --target "${{ matrix.triple }}"
-          cargo build --locked --release --lib -p beamrt --target "${{ matrix.triple }}"
+          cargo build --locked --release --lib -p beamrt-static --target "${{ matrix.triple }}"
 
       - name: Build beamc and libbeamrt.a (OpenBSD cross)
         if: ${{ matrix.cross_openbsd }}

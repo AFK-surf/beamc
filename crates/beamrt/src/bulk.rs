@@ -82,7 +82,7 @@ impl OutBuf {
 
     /// The buffer to append at most `additional` bytes to. Past [`LARGE_OUTPUT`], a chunk
     /// without room for them is sealed first, so a large chunk never reallocates.
-    /// `system_limit` when a new chunk cannot be allocated.
+    /// `system_limit` when a new chunk's size is beyond what a `Vec` can hold.
     #[inline(always)]
     pub(crate) fn tail(&mut self, additional: usize) -> Result<&mut Vec<u8>, Exc> {
         if self.head.capacity() - self.head.len() < additional
@@ -124,7 +124,7 @@ impl OutBuf {
     /// The whole output as one buffer: at once while it is a single `Vec`, else copied into
     /// an exact buffer, at most `*budget` units ([`COPY_BYTES_PER_RED`] bytes each) per call,
     /// freeing each chunk once copied. `None` when the budget ran out first: call again.
-    /// `system_limit` when the joined buffer cannot be allocated.
+    /// `system_limit` when the joined size is beyond what a `Vec` can hold.
     pub(crate) fn join(&mut self, budget: &mut usize) -> Result<Option<Vec<u8>>, Exc> {
         let total = self.len();
         let Some(chunks) = self.chunks.as_deref_mut() else {
@@ -166,7 +166,7 @@ impl OutBuf {
 
     /// Joins in place ([`OutBuf::join`] charged to `p`'s reductions): true once the output
     /// is one buffer, ready for [`OutBuf::into_vec`]; false when `p` should trap first;
-    /// `system_limit` when the joined buffer cannot be allocated.
+    /// `system_limit` when the joined size is beyond what a `Vec` can hold.
     #[inline]
     pub(crate) fn flatten(&mut self, p: &mut Process) -> Result<bool, Exc> {
         if self.chunks.is_none() {
@@ -192,8 +192,9 @@ impl OutBuf {
     }
 }
 
-/// A buffer for exactly `len` bytes, allocated once: `system_limit` when it cannot be, so
-/// one oversized output fails its BIF instead of aborting the runtime.
+/// A buffer for exactly `len` bytes, allocated once: `system_limit` when `len` is beyond what
+/// a `Vec` can hold. Memory that is not there for it ends the instance (the global allocator
+/// calls `fatal::out_of_memory`).
 pub(crate) fn exact_vec(len: usize) -> Result<Vec<u8>, Exc> {
     let mut v = Vec::new();
     v.try_reserve_exact(len).map_err(|_| Exc::system_limit())?;

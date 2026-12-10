@@ -352,33 +352,42 @@ pub extern "C" fn beamrt_wasm_set_stress(flags: u32) -> i32 {
     HOST_OK
 }
 
+/// A buffer `beamrt_wasm_alloc` handed to the host: `len` bytes asked for, in a zeroed system
+/// allocation of `layout` (at least one byte).
 struct HostBuffer {
-    ptr: *mut [u8],
+    ptr: *mut u8,
+    layout: core::alloc::Layout,
     len: usize,
 }
 
 impl Drop for HostBuffer {
     fn drop(&mut self) {
         // The buffer registry owns this allocation until a successful free.
-        drop(unsafe { Box::from_raw(self.ptr) });
+        unsafe { std::alloc::GlobalAlloc::dealloc(&std::alloc::System, self.ptr, self.layout) }
     }
 }
 
+/// `beamrt_wasm_alloc(len)`: a zeroed buffer of `len` bytes for the host, or 0 when the memory
+/// is not there (or the size cannot be represented). The buffer comes from the system allocator,
+/// not the runtime's global one, so that a failure returns 0 to the host, as the contract says
+/// (`docs/wasm-host-contract.md`), instead of ending the instance here. Registering it in
+/// `BUFFERS` afterwards is a runtime allocation like any other: if even that small node cannot
+/// be allocated, the instance ends.
 #[no_mangle]
 pub extern "C" fn beamrt_wasm_alloc(len: usize) -> *mut u8 {
     let Some(_guard) = Entered::acquire() else {
         return core::ptr::null_mut();
     };
-    let size = len.max(1);
-    let mut storage = Vec::new();
-    if storage.try_reserve_exact(size).is_err() {
+    let Ok(layout) = core::alloc::Layout::from_size_align(len.max(1), 1) else {
         return core::ptr::null_mut();
+    };
+    // SAFETY: `layout` has a non-zero size.
+    let ptr = unsafe { std::alloc::GlobalAlloc::alloc_zeroed(&std::alloc::System, layout) };
+    if ptr.is_null() {
+        return ptr;
     }
-    storage.resize(size, 0);
-    let owner = Box::into_raw(storage.into_boxed_slice());
-    let ptr = owner.cast::<u8>();
     BUFFERS.with_borrow_mut(|buffers| {
-        buffers.insert(ptr as usize, HostBuffer { ptr: owner, len });
+        buffers.insert(ptr as usize, HostBuffer { ptr, layout, len });
     });
     ptr
 }
@@ -431,7 +440,7 @@ pub extern "C" fn beamrt_wasm_deliver(dest: u64, ptr: *const u8, len: usize) -> 
             // The allocation remains registered while the guest borrows these bytes.
             len <= buf.len
                 && deliver(Eterm(dest), unsafe {
-                    core::slice::from_raw_parts(buf.ptr.cast::<u8>(), len)
+                    core::slice::from_raw_parts(buf.ptr, len)
                 })
         })
     });
@@ -491,7 +500,7 @@ pub extern "C" fn beamrt_wasm_setenv(ptr: *const u8, key_len: i32, value_len: i3
             return false;
         };
         // The allocation remains registered while the runtime reads these bytes.
-        let bytes = unsafe { core::slice::from_raw_parts(buf.ptr.cast::<u8>(), total) };
+        let bytes = unsafe { core::slice::from_raw_parts(buf.ptr, total) };
         let (key, value) = bytes.split_at(key_len);
         let Ok(key) = core::str::from_utf8(key) else {
             return false;

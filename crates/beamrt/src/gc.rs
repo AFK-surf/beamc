@@ -44,7 +44,9 @@ use beamc_core::abi_names::tables::{
     SCALED_STACK_MAP_BINARY_BASE, SCALED_V2_BINARY_BASE, SCALED_V2_CSR_MASK_BASE,
     SCALED_V2_REG_BINARY_BASE, SCALED_V2_REG_TERM_BASE, STACK_MAP_SLOT_SCALE,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, RwLock};
 #[cfg(target_arch = "wasm32")]
@@ -57,39 +59,6 @@ pub static GC_MINOR: StripedCounter = StripedCounter::new();
 pub static GC_MAJOR: StripedCounter = StripedCounter::new();
 pub static GC_WORDS_COPIED: StripedCounter = StripedCounter::new();
 pub static GC_WORDS_RECLAIMED: StripedCounter = StripedCounter::new();
-/// Collections whose growth-sized space could not be allocated and that went on with the
-/// exact size, and processes killed because even that failed (`erts_debug` internal state).
-pub static GC_EXACT_RETRIES: StripedCounter = StripedCounter::new();
-pub static GC_OOM_KILLS: StripedCounter = StripedCounter::new();
-
-/// Fault injection (`erts_debug:set_internal_state(gc_alloc_shortfall, true)`, behind
-/// `available_internal_state`): the pid of the process whose next collection in
-/// `beamrt_gc_alloc` is made to leave no free words, so that the shortfall branch, which
-/// the collector's sizing never reaches on its own, can be tested; 0 when none.
-static ALLOC_SHORTFALL: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn inject_alloc_shortfall(pid: Eterm) {
-    ALLOC_SHORTFALL.store(pid.0, Ordering::Release);
-}
-
-/// Clears a shortfall injected for `pid` that its process never took (it exited before
-/// collecting in `beamrt_gc_alloc`), so that a process reusing the pid is not hit.
-pub(crate) fn forget_injected_alloc_shortfall(pid: Eterm) {
-    let _ = ALLOC_SHORTFALL.compare_exchange(pid.0, 0, Ordering::AcqRel, Ordering::Relaxed);
-}
-
-/// Applies an injected shortfall to `p` once: its heap limit drops to its heap top.
-#[inline]
-pub(crate) fn take_injected_alloc_shortfall(p: &mut Process) {
-    let pid = p.pid().0;
-    if ALLOC_SHORTFALL.load(Ordering::Relaxed) == pid
-        && ALLOC_SHORTFALL
-            .compare_exchange(pid, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
-    {
-        p.ctx.set_heap_limit(p.ctx.heap_top());
-    }
-}
 
 // ------------------------------------------------------------------------------------------
 // Code map (stack maps + pc→line tables per compiled module)
@@ -1715,7 +1684,9 @@ fn collect_inner(
     // A retry can find literals retired since the previous pass (another scheduler erased or
     // replaced a persistent term), whose copies `last_live` does not count: reserve their
     // slabs' words, a bound on what this pass copies out of them, so a retry never comes up
-    // short again (`beamrt_gc_alloc` relies on the last one leaving `need` words free).
+    // short again. `beamrt_gc_alloc` relies on the last one leaving `need` words free; if it
+    // does not, that is a runtime bug, and it ends the instance as an internal error
+    // (`fatal::collection_short`, Wasm kind 2), not as memory running out.
     if retries > 0 {
         target = target.saturating_add(retired.as_ref().map_or(0, |r| r.sweep.words()));
     }
@@ -1743,15 +1714,10 @@ fn collect_inner(
     if new_old_words != 0 {
         // Without the growth headroom, the promoted words still fit.
         let exact = next_heap_size(promote_bound.max(p.heap.min_heap));
-        let Some(block) = Block::try_new(new_old_words).or_else(|| {
-            let block = (exact < new_old_words).then(|| try_exact_block(exact)).flatten();
-            if block.is_some() {
-                GC_EXACT_RETRIES.add(1);
-            }
-            block
-        }) else {
-            gc_out_of_memory(p, new_old_words);
-            return;
+        let Some(block) = Block::try_new(new_old_words)
+            .or_else(|| (exact < new_old_words).then(|| try_exact_block(exact)).flatten())
+        else {
+            crate::fatal::out_of_memory(new_old_words.min(exact).saturating_mul(8));
         };
         p.heap.old_top = block.start() as usize;
         p.heap.old = Some(block);
@@ -1842,15 +1808,10 @@ fn collect_inner(
             let exact = next_heap_size(p.heap.min_heap.max(copied.saturating_add(need)));
             match (exact < size).then(|| try_exact_block(exact)).flatten() {
                 Some(block) => {
-                    GC_EXACT_RETRIES.add(1);
                     size = exact;
                     block
                 }
-                None => {
-                    p.heap.gc_from = from;
-                    gc_out_of_memory(p, size);
-                    return;
-                }
+                None => crate::fatal::out_of_memory(size.min(exact).saturating_mul(8)),
             }
         }
     };
@@ -2110,26 +2071,6 @@ fn try_exact_block(words: usize) -> Option<Block> {
         crate::heap::release_idle_large_blocks();
         Block::try_new(words)
     })
-}
-
-/// The collector could not allocate its spaces, even at their exact size, or (from
-/// `beamrt_gc_alloc`) left fewer free words than the caller is about to bump-allocate: end
-/// this process like a `max_heap_size` kill (reason `killed`, reported to the system logger)
-/// instead of aborting the whole runtime. The heap is consistent, but a minor pass of this or
-/// an earlier round may have left old-to-young edges that only a fullsweep repairs: every
-/// collection until the process exits is made major (as `defer_gc` does). The kill is
-/// counted and reported once, when it sets the exit reason.
-#[cold]
-#[inline(never)]
-pub(crate) fn gc_out_of_memory(p: &mut Process, words: usize) {
-    p.heap.minor_since_major = p.heap.fullsweep_after;
-    if p.pending_exit.is_none() {
-        GC_OOM_KILLS.add(1);
-        crate::system_logger::heap_alloc_failed(p, words);
-        p.pending_exit = crate::process::PendingExit::Some(crate::heap::OwnedTerm::immediate(
-            crate::atom!("killed"),
-        ));
-    }
 }
 
 /// Number of allocatable callee-saved GPRs tracked in `Process::cs_regs`.
@@ -2539,6 +2480,34 @@ mod mailbox_collection_tests {
         })
     }
 
+    /// When the growth-sized to-space cannot be allocated, the collection takes the exact
+    /// size its copy needs, and the data survives.
+    #[test]
+    fn a_collection_takes_the_exact_space_when_the_growth_space_fails() {
+        let mut p = test_process();
+        let mut list = Eterm::NIL;
+        for i in 0..50_000 {
+            list = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], list);
+        }
+        p.roots.push(list);
+        // The second fullsweep is sized from the first one's live words: all of it in young.
+        collect(&mut p, 0, true);
+        collect(&mut p, 0, true);
+        assert!(p.heap.survivors.is_empty() && p.heap.last_live >= 100_000);
+        let before = (p.ctx.heap_top() as usize - p.heap.young.start() as usize) / 8;
+        let exact = next_heap_size(p.heap.min_heap.max(before));
+        assert!(next_heap_size(2 * p.heap.last_live) > exact, "growth asks for more");
+        crate::fatal::fail_next::arm((exact + 1) * 8);
+        collect(&mut p, 0, true);
+        assert_eq!(p.heap.young.words(), exact);
+        let mut t = p.roots[0];
+        for i in (0..50_000).rev() {
+            assert_eq!(t.head(), Eterm::small(i));
+            t = t.tail();
+        }
+        assert!(t.is_nil());
+    }
+
     #[test]
     fn fullsweep_after_promotion_fits_old_data_in_one_pass() {
         // A long-lived list promoted to the old generation, then a fullsweep: its to-space
@@ -2571,41 +2540,6 @@ mod mailbox_collection_tests {
             t = t.tail();
         }
         assert!(t.is_nil());
-    }
-
-    /// When even the exact-size space cannot be allocated the process is killed with its
-    /// heap intact, and any later collection is a fullsweep (a minor one would not scan old
-    /// parents of young objects that an earlier minor round left behind).
-    #[test]
-    fn a_failed_collector_space_kills_the_process_and_forces_fullsweeps() {
-        let mut p = test_process();
-        let mut list = Eterm::NIL;
-        for i in 0..50_000 {
-            list = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], list);
-        }
-        p.roots.push(list);
-        collect(&mut p, 0, false);
-        collect(&mut p, 0, false);
-        assert!(p.heap.old.is_some(), "list promoted to the old generation");
-        let tail = heap::make_list(&mut p, &[Eterm::small(-1)]);
-        p.roots.push(tail);
-
-        crate::heap::FAIL_TRY_NEW_AFTER.set(0);
-        collect(&mut p, 1 << 20, false);
-        crate::heap::FAIL_TRY_NEW_AFTER.set(usize::MAX);
-        assert!(p.pending_exit.is_some(), "killed");
-        assert!(p.heap.minor_since_major >= p.heap.fullsweep_after);
-
-        // The next collection, though asked for as minor, evacuates the old generation.
-        collect(&mut p, 0, false);
-        assert!(p.heap.old.is_none(), "a fullsweep ran");
-        let mut t = p.roots[0];
-        for i in (0..50_000).rev() {
-            assert_eq!(t.head(), Eterm::small(i));
-            t = t.tail();
-        }
-        assert!(t.is_nil());
-        assert_eq!(p.roots[1].head(), Eterm::small(-1));
     }
 
     /// A heap whose next minor collection leaves an old-to-young edge in an old generation
@@ -2654,21 +2588,6 @@ mod mailbox_collection_tests {
             t = t.tail();
         }
         assert!(t.is_nil());
-    }
-
-    #[test]
-    fn a_collector_oom_after_a_minor_pass_left_old_to_young_edges_forces_a_fullsweep() {
-        let mut p = old_to_young_edge_process();
-        let gcs = p.heap.gc_count;
-        // The minor pass allocates its to-space; the fullsweep retry's to-space and both
-        // exact-size fallbacks fail.
-        crate::heap::FAIL_TRY_NEW_AFTER.set(1);
-        collect(&mut p, 0, false);
-        crate::heap::FAIL_TRY_NEW_AFTER.set(usize::MAX);
-        assert_eq!(p.heap.gc_count, gcs + 1, "only the minor pass ran");
-        assert!(p.pending_exit.is_some(), "killed");
-        assert!(has_old_to_young_edge(&p), "the minor pass left an old-to-young edge");
-        collect_and_check_through_old_parent(&mut p);
     }
 
     #[test]

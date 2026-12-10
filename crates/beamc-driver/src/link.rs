@@ -119,7 +119,7 @@ fn find_runtime_in(
         .find(|path| path.is_file())
         .ok_or_else(|| {
             let build = if target.is_wasm() {
-                format!("cargo build --release -p beamrt --target {target}")
+                format!("cargo build --release -p beamrt-static --target {target}")
             } else {
                 format!("scripts/build-cross-runtime.sh {target}")
             };
@@ -566,8 +566,8 @@ fn wasm_command<T>(
     target: BuildTarget,
 ) -> Result<(Command, Vec<PathBuf>), String> {
     use beamc_wasm_abi::{
-        SYM_ABI_VERSION, SYM_ALLOC, SYM_DELIVER, SYM_EXIT_CODE, SYM_FREE, SYM_INIT, SYM_INIT_ARGV,
-        SYM_PORT_EXIT, SYM_SETENV, SYM_SET_STRESS, SYM_STEP,
+        SYM_ABI_VERSION, SYM_ALLOC, SYM_DELIVER, SYM_EXIT_CODE, SYM_FATAL, SYM_FREE, SYM_INIT,
+        SYM_INIT_ARGV, SYM_PORT_EXIT, SYM_SETENV, SYM_SET_STRESS, SYM_STEP,
     };
 
     let mut cmd = Command::new(wasm_linker(target, config)?);
@@ -582,7 +582,8 @@ fn wasm_command<T>(
         "stack-size=1048576",
         "--stack-first",
     ])
-    .arg(format!("--export={SYM_SET_STRESS}"));
+    .arg(format!("--export={SYM_SET_STRESS}"))
+    .arg(format!("--export={SYM_FATAL}"));
     let wasi = (target == BuildTarget::Wasm32Wasi)
         .then(|| wasi_link_libraries(config))
         .transpose()?;
@@ -1020,6 +1021,7 @@ mod tests {
             "--export=beamrt_wasm_abi_version",
             "--export=beamrt_wasm_port_exit",
             "--export=beamrt_wasm_setenv",
+            "--export=beamrt_wasm_fatal",
         ] {
             assert!(args.contains(&OsStr::new(required)));
         }

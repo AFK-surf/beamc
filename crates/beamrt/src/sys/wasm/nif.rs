@@ -1,4 +1,4 @@
-use std::alloc::{alloc, dealloc, realloc as resize, Layout};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::c_void;
 use std::ptr;
 
@@ -28,6 +28,11 @@ pub fn now(clock: u32) -> timespec {
 
 // The NIF API is C-style: callers can free without passing a size. Save the
 // allocation size in a private prefix, preserving max_align_t alignment.
+//
+// These go to the system allocator, not the runtime's global one: as in OTP (`enif_alloc` is
+// `erts_alloc_fnf`, `erl_nif.c`), a failed allocation returns null to the NIF instead of
+// ending the instance. The runtime's own callers end the instance on null
+// (`fatal::out_of_memory`).
 const PREFIX: usize = 16;
 
 fn layout(size: usize) -> Option<Layout> {
@@ -38,7 +43,7 @@ pub unsafe fn malloc(size: usize) -> *mut c_void {
     let Some(layout) = layout(size) else {
         return ptr::null_mut();
     };
-    let base = alloc(layout);
+    let base = System.alloc(layout);
     if base.is_null() {
         return ptr::null_mut();
     }
@@ -59,7 +64,7 @@ pub unsafe fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
         return ptr::null_mut();
     };
     let base = ptr.cast::<u8>().sub(PREFIX);
-    let new = resize(base, allocation(base), layout.size());
+    let new = System.realloc(base, allocation(base), layout.size());
     if new.is_null() {
         return ptr::null_mut();
     }
@@ -70,7 +75,7 @@ pub unsafe fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 pub unsafe fn free(ptr: *mut c_void) {
     if !ptr.is_null() {
         let base = ptr.cast::<u8>().sub(PREFIX);
-        dealloc(base, allocation(base));
+        System.dealloc(base, allocation(base));
     }
 }
 

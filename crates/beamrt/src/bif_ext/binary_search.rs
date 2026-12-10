@@ -250,7 +250,7 @@ impl Replace {
         self.insert_pending = false;
     }
 
-    /// `system_limit` as soon as an output chunk cannot be allocated.
+    /// `system_limit` as soon as an output chunk's size is beyond what a `Vec` can hold.
     fn emit(&mut self, hay: Bytes, positions: &[usize]) -> Result<bool, Exc> {
         if let Some((source, from, to)) = self.pending.take() {
             let end = to.min(from + WINDOW);

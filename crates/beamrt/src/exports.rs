@@ -850,13 +850,11 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         if p.pending_exit.is_some() {
             return scheduler::exit_helper(p);
         }
-        gc::take_injected_alloc_shortfall(p);
         if p.heap_free() < need {
             // The caller bump-allocates `need` words next: never let it write past the block.
-            // The collector sizes its spaces so that this does not happen; should it, only
-            // this process ends, as when the collector cannot allocate its spaces.
-            gc::gc_out_of_memory(p, need);
-            return scheduler::exit_helper(p);
+            // The collector sizes its spaces so that this cannot happen (it ends the instance
+            // when it cannot get them): a runtime bug, not memory running out.
+            crate::fatal::collection_short(p.heap_free(), need);
         }
     }
     p.live_x = abi::CTX_X_REG_COUNT;

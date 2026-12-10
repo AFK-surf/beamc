@@ -75,7 +75,7 @@ fn fixture(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-/// The `libbeamrt.a` cargo built for this test run (`beamrt` is a dev-dependency), or
+/// The `libbeamrt.a` cargo built for this test run (`beamrt-static` is a dev-dependency), or
 /// `$BEAMRT_LIB` (same lookup as `e2e_beamrt_tests.rs`).
 fn libbeamrt() -> &'static Path {
     static LIB: OnceLock<PathBuf> = OnceLock::new();
@@ -102,7 +102,7 @@ fn libbeamrt() -> &'static Path {
             ) {
                 scan(dir, "libbeamrt");
                 scan(&dir.join("deps"), "libbeamrt-");
-                if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt")) {
+                if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt-static")) {
                     for e in rd.flatten() {
                         scan(&e.path().join("out"), "libbeamrt-");
                     }
@@ -113,7 +113,7 @@ fn libbeamrt() -> &'static Path {
         cands
             .into_iter()
             .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
-            .expect("libbeamrt.a not found (beamrt is a dev-dependency; or set BEAMRT_LIB)")
+            .expect("libbeamrt.a not found (beamrt-static is a dev-dependency; or set BEAMRT_LIB)")
     })
 }
 

@@ -367,12 +367,15 @@ impl<A: TermAlloc> TermHeap<A> {
         rt_heap::make_bignum(self, neg, limbs).0
     }
 
-    /// Copies `bytes` into a new binary (heap binary when small, refc otherwise).
+    /// Copies `bytes` into a new binary (heap binary when small, refc otherwise). For the
+    /// runtime's own modules: memory that is not there ends the instance
+    /// ([`crate::fatal::out_of_memory`]).
     pub fn binary(&mut self, bytes: &[u8]) -> Term {
-        self.try_binary(bytes).expect("out of memory")
+        self.try_binary(bytes).unwrap_or_else(|| crate::fatal::out_of_memory(bytes.len()))
     }
 
-    /// Fallible [`Heap::binary`] for `enif_*` entry points (never panics on OOM).
+    /// Fallible [`Heap::binary`] for `enif_*` entry points: `None` when the memory is not there,
+    /// as OTP's `enif_*` functions fail.
     pub fn try_binary(&mut self, bytes: &[u8]) -> Option<Term> {
         let (t, data) = self.try_new_binary(bytes.len())?;
         // SAFETY: `data` has room for `bytes.len()` bytes.
@@ -381,8 +384,9 @@ impl<A: TermAlloc> TermHeap<A> {
     }
 
     /// Allocates an uninitialized binary of `size` bytes; returns the term and its data pointer.
+    /// For the runtime's own modules: memory that is not there ends the instance.
     pub fn new_binary(&mut self, size: usize) -> (Term, *mut u8) {
-        self.try_new_binary(size).expect("out of memory")
+        self.try_new_binary(size).unwrap_or_else(|| crate::fatal::out_of_memory(size))
     }
 
     /// Fallible [`Heap::new_binary`]: `None` when the off-heap allocation fails.
