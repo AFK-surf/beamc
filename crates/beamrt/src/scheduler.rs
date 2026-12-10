@@ -840,6 +840,9 @@ pub struct TimerWheel {
     minima: Box<[u64; WHEEL_SLOTS * 2]>,
     nodes: Vec<TimerNode>,
     free_node: usize,
+    /// Timers held: nodes in use (for tests).
+    #[cfg(test)]
+    held: usize,
     next_order: u64,
     cursor: u64,
 }
@@ -853,6 +856,8 @@ impl TimerWheel {
             minima: Box::new([u64::MAX; WHEEL_SLOTS * 2]),
             nodes: Vec::new(),
             free_node: NO_TIMER,
+            #[cfg(test)]
+            held: 0,
             next_order: 0,
             cursor: 0,
         }
@@ -871,6 +876,10 @@ impl TimerWheel {
             prev: queue.tail,
             next: NO_TIMER,
         };
+        #[cfg(test)]
+        {
+            self.held += 1;
+        }
         let index = self.free_node;
         let index = if index == NO_TIMER {
             let index = self.nodes.len();
@@ -898,11 +907,26 @@ impl TimerWheel {
     }
 
     fn cancel(&mut self, index: usize, tref: u64) -> Option<Timer> {
-        let node = self.nodes.get(index)?;
-        let timer = node.timer.as_ref()?;
         // An extracted timer's index may already have been reused before
         // the expiring scheduler gets to the shared reference registry.
-        if !matches!(timer.kind, TimerKind::Send { tref: id, .. } if id == tref) {
+        self.remove_if(index, |kind| {
+            matches!(kind, TimerKind::Send { tref: id, .. } if *id == tref)
+        })
+    }
+
+    /// Removes the `receive ... after` timer of `pid`'s wait `gen`, if node `index` still holds it:
+    /// a timer that fired, or whose node was reused, is left alone.
+    fn cancel_recv(&mut self, index: usize, pid: u64, gen: u64) -> Option<Timer> {
+        self.remove_if(index, |kind| {
+            matches!(kind, TimerKind::Recv { pid: p, gen: g } if *p == pid && *g == gen)
+        })
+    }
+
+    /// Unlinks node `index` from its deadline's queue when it holds a timer `holds` accepts.
+    fn remove_if(&mut self, index: usize, holds: impl FnOnce(&TimerKind) -> bool) -> Option<Timer> {
+        let node = self.nodes.get(index)?;
+        let timer = node.timer.as_ref()?;
+        if !holds(&timer.kind) {
             return None;
         }
         let (deadline, prev, next) = (timer.deadline, node.prev, node.next);
@@ -922,8 +946,8 @@ impl TimerWheel {
         let removed = self.take_node(index);
         if empty {
             self.slots[slot].remove_empty_queue(deadline);
+            // Shrinking is left to `advance`: a lone wait empties the wheel each time it ends.
             self.update_slot(slot);
-            self.release_empty_nodes();
         }
         removed
     }
@@ -932,7 +956,12 @@ impl TimerWheel {
         let node = &mut self.nodes[index];
         node.next = self.free_node;
         self.free_node = index;
-        node.timer.take()
+        let timer = node.timer.take();
+        #[cfg(test)]
+        {
+            self.held -= usize::from(timer.is_some());
+        }
+        timer
     }
 
     fn release_empty_nodes(&mut self) {
@@ -1026,6 +1055,36 @@ impl TimerWheel {
     fn next_deadline(&self) -> Option<u64> {
         (self.occupied_words != 0).then_some(self.minima[1])
     }
+
+    /// The earliest deadline with a timer `live` accepts. Timers it rejects at the front are
+    /// removed on the way, so each is looked at once: O(1) amortized per removed timer, plus
+    /// one look at the front queue, instead of a walk over every pending timer. Wasm only (and
+    /// tests): removing what `live` rejects needs a single thread. On native a `Send` timer
+    /// missing from `timer_refs` may only be between the two steps of `cancel_timer`.
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn next_live_deadline(&mut self, mut live: impl FnMut(&TimerKind) -> bool) -> Option<u64> {
+        loop {
+            let deadline = self.next_deadline()?;
+            let slot = deadline as usize % WHEEL_SLOTS;
+            let mut index = self.slots[slot].queue_mut(deadline)?.head;
+            let mut stale = Vec::new();
+            while index != NO_TIMER {
+                let node = &self.nodes[index];
+                if node.timer.as_ref().is_some_and(|timer| live(&timer.kind)) {
+                    break;
+                }
+                stale.push(index);
+                index = node.next;
+            }
+            for &node in &stale {
+                self.remove_if(node, |_| true);
+            }
+            if index != NO_TIMER {
+                return Some(deadline);
+            }
+        }
+    }
+
 
     fn pending_timers(&self) -> impl Iterator<Item = &Timer> {
         self.slots
@@ -1574,9 +1633,10 @@ impl Scheduler {
         }
     }
 
-    pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) {
+    /// Arms a `receive ... after` timer; returns its wheel node for [`Self::remove_recv_timer`].
+    pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) -> usize {
         let mut wheel = self.lock_timers();
-        wheel.insert(Timer {
+        let node = wheel.insert(Timer {
             deadline,
             kind: TimerKind::Recv { pid, gen },
             order: 0,
@@ -1586,6 +1646,16 @@ impl Scheduler {
         if SCHED_ID.with(|s| s.get()) != self.id {
             self.wake();
         }
+        node
+    }
+
+    /// Removes a `receive ... after` timer whose wait ended before it fired. Leaving it until
+    /// its deadline would keep one wheel node per wait ended within the timeout.
+    fn remove_recv_timer(&self, node: usize, pid: u64, gen: u64) {
+        let mut wheel = self.lock_timers();
+        let removed = wheel.cancel_recv(node, pid, gen);
+        drop(wheel);
+        drop(removed);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1651,14 +1721,16 @@ impl Scheduler {
         }
         for t in fired {
             match t.kind {
-                TimerKind::Recv { pid, gen } => {
-                    if let Some(c) = lookup(pid) {
-                        if c.sh.wait_gen.load(Ordering::SeqCst) == gen {
-                            c.sh.timed_out.store(gen, Ordering::SeqCst);
-                            wake_process(&c);
-                        }
+                TimerKind::Recv { pid, gen } => match lookup(pid) {
+                    Some(c) if c.sh.wait_gen.load(Ordering::SeqCst) == gen => {
+                        c.sh.timed_out.store(gen, Ordering::SeqCst);
+                        wake_process(&c);
                     }
-                }
+                    // Kept as a defence: the wait ended after this timer left the wheel.
+                    _ => {
+                        STALE_RECV_TIMERS.fetch_add(1, Ordering::Relaxed);
+                    }
+                },
                 #[cfg(not(target_arch = "wasm32"))]
                 TimerKind::IdleHeap { pid } => {
                     if let Some(pr) = lookup(pid) {
@@ -2526,9 +2598,7 @@ fn reset_hibernating_process(p: &mut Process) {
     p.set_resume_fn(0);
     p.resume_args = [0; 3];
     p.mbox.reset();
-    if p.recv_timer.take().is_some() {
-        p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-    }
+    disarm_recv_timer(p);
     p.heap.last_live = 0;
     crate::gc::collect(p, 0, true);
     p.hibernating = true;
@@ -4064,13 +4134,52 @@ pub fn unalias(p: &mut Process, r: Eterm) -> bool {
 // Receive
 // ------------------------------------------------------------------------------------------
 
+/// `receive ... after` timers found dead in the wheel: fired for a wait that had already ended,
+/// or (on Wasm) skipped as the next deadline. Waits remove their timers when they end, so on
+/// Wasm (one thread) this stays 0. On native with several schedulers it can be above 0, and
+/// harmlessly so: `run_timers` takes due timers out under the wheel lock and fires them after
+/// releasing it, and in between another scheduler may end the wait; `wait_gen` makes such a
+/// fire a no-op. The soft real-time gate asserts 0 on one scheduler.
+pub(crate) static STALE_RECV_TIMERS: AtomicU64 = AtomicU64::new(0);
+
+/// `receive ... after`, `send_after` and `start_timer` timers in every scheduler's wheel (not
+/// the native schedulers' own heap maintenance timers). Walks the wheels: for tests.
+pub(crate) fn timer_wheel_len() -> usize {
+    runtime()
+        .schedulers
+        .iter()
+        .map(|s| {
+            let wheel = s.timers.lock().unwrap_or_else(|e| e.into_inner());
+            wheel
+                .pending_timers()
+                .filter(|timer| {
+                    matches!(timer.kind, TimerKind::Recv { .. } | TimerKind::Send { .. })
+                })
+                .count()
+        })
+        .sum()
+}
+
+/// Ends the process's `receive ... after` wait, if one is armed: a new wait generation makes
+/// a timer that already fired harmless, and the timer itself leaves the wheel. Returns whether
+/// a wait was armed.
+pub(crate) fn disarm_recv_timer(p: &mut Process) -> bool {
+    let Some(gen) = p.recv_timer.take() else {
+        return false;
+    };
+    p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+    let (sched, node) = std::mem::replace(&mut p.recv_timer_at, (0, NO_TIMER));
+    if let Some(sched) = runtime().schedulers.get(sched) {
+        sched.remove_recv_timer(node, p.id, gen);
+    }
+    true
+}
+
 /// Removes the peeked message (receive matched), disarms the receive timer and attaches the
 /// message fragment to the heap. Returns the message term.
 pub fn recv_remove(p: &mut Process) -> Eterm {
     p.paused_recv_ms = None;
-    if p.recv_timer.take().is_some() {
-        p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-    }
+    disarm_recv_timer(p);
     match p.mbox.remove() {
         Some(m) => {
             let t = m.term;
@@ -4083,8 +4192,7 @@ pub fn recv_remove(p: &mut Process) -> Eterm {
 }
 
 pub(crate) fn pause_recv_timer(process: &mut Process) {
-    if process.recv_timer.take().is_some() {
-        process.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+    if disarm_recv_timer(process) {
         process.paused_recv_ms = Some(
             process
                 .recv_timer_deadline
@@ -4108,7 +4216,9 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
     match p.recv_timer {
         Some(g) => {
             if sh.timed_out.load(Ordering::SeqCst) == g {
+                // The timer fired: the wheel no longer holds it.
                 p.recv_timer = None;
+                p.recv_timer_at = (0, NO_TIMER);
                 sh.wait_gen.fetch_add(1, Ordering::SeqCst);
                 p.mbox.reset();
                 return 0;
@@ -4130,7 +4240,8 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
                 #[cfg(target_arch = "wasm32")]
                 let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
                 p.recv_timer_deadline = deadline;
-                current_scheduler(p).add_recv_timer(deadline, p.id, g);
+                let sched = current_scheduler(p);
+                p.recv_timer_at = (sched.id, sched.add_recv_timer(deadline, p.id, g));
             }
         }
     }
@@ -4260,6 +4371,9 @@ pub(crate) struct ExitState {
 fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let p = unsafe { pr.proc_mut() };
     let me = p.pid();
+    // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
+    // with it.
+    disarm_recv_timer(p);
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
@@ -4980,6 +5094,100 @@ mod tests {
             assert!(wheel.cancel(handle, round).is_some());
         }
         assert_eq!(wheel.next_deadline(), None);
+    }
+
+    #[test]
+    fn timer_wheel_removes_ended_receive_waits_by_node() {
+        // A wait that ends by a message takes its timer out: after any number of waits the
+        // wheel holds only the armed ones, and its nodes are released when it empties.
+        let mut wheel = TimerWheel::new();
+        let armed = wheel.insert(Timer {
+            deadline: 5_000,
+            kind: TimerKind::Recv { pid: 1, gen: 1 },
+            order: 0,
+        });
+        for gen in 1..=100_000u64 {
+            let node = wheel.insert(Timer {
+                deadline: 5_000 + gen % 7,
+                kind: TimerKind::Recv { pid: 2, gen },
+                order: 0,
+            });
+            assert!(wheel.cancel_recv(node, 2, gen).is_some());
+            assert_eq!(wheel.held, 1);
+        }
+        assert!(wheel.nodes.len() <= 2, "{} nodes", wheel.nodes.len());
+        assert_eq!(wheel.next_deadline(), Some(5_000));
+        // Another wait's generation, or another process, leaves the timer in place.
+        assert!(wheel.cancel_recv(armed, 1, 2).is_none());
+        assert!(wheel.cancel_recv(armed, 2, 1).is_none());
+        assert!(wheel.cancel(armed, 1).is_none());
+        assert!(wheel.cancel_recv(armed, 1, 1).is_some());
+        assert_eq!((wheel.held, wheel.next_deadline()), (0, None));
+
+        // Removal keeps the room for nodes (no reallocation per wait); the next expiry that
+        // empties the wheel gives it back.
+        let burst: Vec<usize> = (1..=100_000u64)
+            .map(|gen| {
+                wheel.insert(Timer {
+                    deadline: 9_000 + gen,
+                    kind: TimerKind::Recv { pid: 3, gen },
+                    order: 0,
+                })
+            })
+            .collect();
+        for (node, gen) in burst.into_iter().zip(1..) {
+            assert!(wheel.cancel_recv(node, 3, gen).is_some());
+        }
+        assert_eq!(wheel.held, 0);
+        assert!(wheel.nodes.capacity() >= 100_000);
+        wheel.insert(receive_timer(200_000, 4));
+        let mut fired = Vec::new();
+        wheel.advance(200_000, &mut fired);
+        assert_eq!(fired.len(), 1);
+        assert!(wheel.nodes.capacity() <= 1, "{}", wheel.nodes.capacity());
+    }
+
+    #[test]
+    fn timer_wheel_recv_removal_spares_a_reused_node() {
+        // The timer fired and its node now holds another wait: removing the old wait is a no-op.
+        let mut wheel = TimerWheel::new();
+        let old = wheel.insert(receive_timer(1, 7));
+        let mut fired = Vec::new();
+        wheel.advance(1, &mut fired);
+        let new = wheel.insert(Timer {
+            deadline: 50,
+            kind: TimerKind::Recv { pid: 7, gen: 2 },
+            order: 0,
+        });
+        assert_eq!(old, new);
+        assert!(wheel.cancel_recv(old, 7, 1).is_none());
+        assert_eq!((wheel.held, wheel.next_deadline()), (1, Some(50)));
+    }
+
+    #[test]
+    fn timer_wheel_next_live_deadline_drops_dead_fronts_once() {
+        let mut wheel = TimerWheel::new();
+        for pid in 0..1_000 {
+            wheel.insert(receive_timer(10 + pid % 3, pid));
+        }
+        wheel.insert(receive_timer(12, 5_000));
+        wheel.insert(receive_timer(40, 5_001));
+        let mut looked = 0;
+        let live = |looked: &mut usize, kind: &TimerKind| {
+            *looked += 1;
+            matches!(kind, TimerKind::Recv { pid, .. } if *pid >= 5_000)
+        };
+        assert_eq!(wheel.next_live_deadline(|kind| live(&mut looked, kind)), Some(12));
+        // The dead timers at 10 and 11 and ahead of the live one at 12 are gone; the rest stay.
+        let first = looked;
+        assert!(first <= 1_001, "{first}");
+        looked = 0;
+        assert_eq!(wheel.next_live_deadline(|kind| live(&mut looked, kind)), Some(12));
+        assert_eq!(looked, 1, "a second query looks at the live front only");
+        assert_eq!(wheel.held, 1_002 - (first - 1));
+        // With every timer dead the wheel empties and there is no deadline.
+        assert_eq!(wheel.next_live_deadline(|_| false), None);
+        assert_eq!(wheel.held, 0);
     }
 
     #[test]

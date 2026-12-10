@@ -307,6 +307,16 @@ pub(crate) fn get_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
             let n = crate::gc::GC_OOM_KILLS.load(Ordering::Relaxed);
             return Ok(make_uint(p, n));
         }
+        // Timers the schedulers' wheels hold, and `receive ... after` timers found dead in
+        // them (beamrt-specific).
+        "timer_wheel_len" => {
+            let n = crate::scheduler::timer_wheel_len() as u64;
+            return Ok(make_uint(p, n));
+        }
+        "stale_recv_timers" => {
+            let n = crate::scheduler::STALE_RECV_TIMERS.load(Ordering::Relaxed);
+            return Ok(make_uint(p, n));
+        }
         // Only debug ERTS builds count `re` yield points.
         "re_yield_coverage" => return Ok(Eterm::UNDEFINED),
         "persistent_term" => {

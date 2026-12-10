@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check one-quantum Wasm latency (bulk byte BIFs over up to 64 MiB included), priority
-fairness and frozen time against native results, and that outputs and heaps the reactor
-cannot hold fail one process instead of the instance."""
+fairness and frozen time against native results, that steps (Wasm) and calls (native) do not
+slow down as receive ... after waits accumulate or with 10^5 timers pending, and that outputs
+and heaps the reactor cannot hold fail one process instead of the instance."""
 
 import argparse
 import importlib.util
@@ -52,7 +53,8 @@ def main():
         oom = subprocess.run([scratch / "native", "oom_groups"], stdout=subprocess.PIPE, check=True,
                              env=env, timeout=120).stdout.decode().split()
         assert len(oom) >= 6, oom
-        runs = [("measure",), ("frozen",)] + [("bulk", group) for group in groups]
+        runs = [("measure",), ("frozen",), ("recv_timers",), ("live_timers",)]
+        runs += [("bulk", group) for group in groups]
         runs += [("oom", group) for group in oom]
         for mode, *only in runs:
             baseline = scratch / f"{'_'.join([mode, *only])}.out"

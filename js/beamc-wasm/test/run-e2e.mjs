@@ -254,6 +254,29 @@ try {
   await bounded('download', results.download, downloadBaseline, () => download(3 * HUNDRED_MB));
   rss.stop();
 
+  // Upload time per MiB does not grow with the body. On workerd the body reaches the guest in
+  // 4 KiB pieces, one reactor step each, and every piece ends a receive with a 60 s timeout:
+  // the steps must not slow down as those waits add up (beamrt removes a wait's timer when it
+  // ends). The best of three 8 MiB uploads against the best of two 90 MiB ones: at most twice
+  // the time per MiB on workerd; recorded on the others.
+  const timedUpload = async bytes => {
+    const started = performance.now();
+    await upload(bytes);
+    return performance.now() - started;
+  };
+  const best = async (bytes, n) => {
+    let ms = Infinity;
+    for (let i = 0; i < n; ++i) ms = Math.min(ms, await timedUpload(bytes));
+    return ms;
+  };
+  const small = await best(8 << 20, 3);
+  const large = await best(90 << 20, 2);
+  const perMibRatio = +((large / 90) / (small / 8)).toFixed(2);
+  results.upload_scaling = { ms_8mib: Math.round(small), ms_90mib: Math.round(large), per_mib_ratio: perMibRatio };
+  console.error(`${kind} upload: 8 MiB in ${Math.round(small)} ms, 90 MiB in ${Math.round(large)} ms, `
+    + `${perMibRatio} times the time per MiB`);
+  if (kind === 'workerd') check(perMibRatio <= 2, `90 MiB took ${perMibRatio} times the time per MiB of 8 MiB`);
+
   // A handler that answers before reading a 1 MiB body: the client gets the answer.
   const rejected = await fetch(`${base}/reject`, { method: 'POST', body: new Uint8Array(1 << 20) });
   check(rejected.status === 413 && (await rejected.text()) === 'too large', `early 413: ${rejected.status}`);

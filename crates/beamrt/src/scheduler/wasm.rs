@@ -91,22 +91,24 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
 }
 
 impl Scheduler {
+    /// The earliest deadline of a timer that can still wake a process or deliver a message.
+    /// Dead timers at the front are dropped as they are found (`TimerWheel::next_live_deadline`).
     fn next_live_timer(&self, rt: &Runtime) -> Option<u64> {
         self.next_timer()?;
-        let wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wheel = self.lock_timers();
         let refs = rt.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
-        wheel
-            .pending_timers()
-            .filter_map(|timer| {
-                let live = match &timer.kind {
-                    TimerKind::Recv { pid, gen } => lookup(*pid).is_some_and(|p| {
-                        p.sh.alive.load(Ordering::Relaxed)
-                            && p.sh.wait_gen.load(Ordering::Relaxed) == *gen
-                    }),
-                    TimerKind::Send { tref, .. } => refs.contains_key(tref),
-                };
-                live.then_some(timer.deadline)
-            })
-            .min()
+        wheel.next_live_deadline(|kind| match kind {
+            TimerKind::Recv { pid, gen } => {
+                let live = lookup(*pid).is_some_and(|p| {
+                    p.sh.alive.load(Ordering::Relaxed)
+                        && p.sh.wait_gen.load(Ordering::Relaxed) == *gen
+                });
+                if !live {
+                    STALE_RECV_TIMERS.fetch_add(1, Ordering::Relaxed);
+                }
+                live
+            }
+            TimerKind::Send { tref, .. } => refs.contains_key(tref),
+        })
     }
 }
