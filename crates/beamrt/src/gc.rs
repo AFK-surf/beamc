@@ -72,6 +72,12 @@ pub(crate) fn inject_alloc_shortfall(pid: Eterm) {
     ALLOC_SHORTFALL.store(pid.0, Ordering::Release);
 }
 
+/// Clears a shortfall injected for `pid` that its process never took (it exited before
+/// collecting in `beamrt_gc_alloc`), so that a process reusing the pid is not hit.
+pub(crate) fn forget_injected_alloc_shortfall(pid: Eterm) {
+    let _ = ALLOC_SHORTFALL.compare_exchange(pid.0, 0, Ordering::AcqRel, Ordering::Relaxed);
+}
+
 /// Applies an injected shortfall to `p` once: its heap limit drops to its heap top.
 #[inline]
 pub(crate) fn take_injected_alloc_shortfall(p: &mut Process) {
@@ -2086,8 +2092,9 @@ fn collect_inner(
         // If pass 0 was already major, stay major; when `!major && !needs_old_rescan`,
         // a first retry (`retries == 0`) repacks young survivors into a properly sized
         // young block without premature promotion (`repack_minor = true`); the second
-        // retry forces an exact-size fullsweep so callers (`beamrt_gc_alloc`) are
-        // guaranteed at least `need` free words.
+        // retry forces a fullsweep, into a growth-sized space (exact-size only when that
+        // cannot be allocated), so callers (`beamrt_gc_alloc`) are guaranteed at least
+        // `need` free words.
         let retry_major = major || needs_old_rescan || retries >= 1;
         collect_inner(p, need, retry_major, retries + 1, !retry_major);
     }

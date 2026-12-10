@@ -32,6 +32,8 @@ main(["recv_timers"]) ->
     recv_timers();
 main(["live_timers"]) ->
     live_timers();
+main(["recv_timers_schedulers"]) ->
+    recv_timers_schedulers();
 main(["measure"]) ->
     Ticker = spawn_opt(fun ticker/0, [{priority, high}]),
     {Worker, Watch} = spawn_opt(fun() -> worker() end, [monitor, {priority, low}]),
@@ -579,3 +581,27 @@ arm(I, N) ->
 
 reverse([], Acc) -> Acc;
 reverse([H | T], Acc) -> reverse(T, [H | Acc]).
+
+%% Native only, on several schedulers: 16 caller/server pairs, 20,000 calls each with a 120 s
+%% timeout. A wait's timer sits in the wheel of the scheduler where the wait began and its
+%% process may end the wait on another one, after migrating: every timer still leaves its
+%% wheel. (stale_recv_timers is not checked: a timer firing as another scheduler ends its wait
+%% counts there, harmlessly.)
+recv_timers_schedulers() ->
+    erts_debug:set_internal_state(available_internal_state, true),
+    Parent = self(),
+    Pairs = [spawn(fun() ->
+                       Server = spawn(fun echo/0),
+                       pair_calls(Server, 20000),
+                       exit(Server, kill),
+                       Parent ! {done, self()}
+                   end) || _ <- dup(16, x, [])],
+    [receive {done, P} -> ok end || P <- Pairs],
+    erlang:display({schedulers_timer_wheel_len, erts_debug:get_internal_state(timer_wheel_len)}),
+    0 = erts_debug:get_internal_state(timer_wheel_len),
+    ok.
+
+pair_calls(_, 0) -> ok;
+pair_calls(Server, N) ->
+    N = call(Server, N),
+    pair_calls(Server, N - 1).

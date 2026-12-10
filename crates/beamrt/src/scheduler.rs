@@ -959,7 +959,8 @@ impl TimerWheel {
         let removed = self.take_node(index);
         if empty {
             self.slots[slot].remove_empty_queue(deadline);
-            // Shrinking is left to `advance`: a lone wait empties the wheel each time it ends.
+            // No shrinking here: a lone wait empties the wheel each time it ends. The capacity
+            // goes back only when an expiry empties the wheel (`release_empty_nodes`).
             self.update_slot(slot);
         }
         removed
@@ -977,6 +978,10 @@ impl TimerWheel {
         timer
     }
 
+    /// Gives the node array back when the wheel holds no timer. Only `advance` firing the last
+    /// timers empties the wheel this way (an empty wheel returns from `advance` early, and
+    /// removal does not shrink). A wheel that never empties on expiry (native `IdleHeap` timers,
+    /// a long `send_after`) keeps its peak capacity and reuses it: nothing leaks.
     fn release_empty_nodes(&mut self) {
         if self.occupied_words == 0 {
             self.nodes.clear();
@@ -4385,8 +4390,9 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let p = unsafe { pr.proc_mut() };
     let me = p.pid();
     // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
-    // with it.
+    // with it, and a fault injected for it and not taken.
     disarm_recv_timer(p);
+    crate::gc::forget_injected_alloc_shortfall(me);
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
@@ -5137,8 +5143,8 @@ mod tests {
         assert!(wheel.cancel_recv(armed, 1, 1).is_some());
         assert_eq!((wheel.held, wheel.next_deadline()), (0, None));
 
-        // Removal keeps the room for nodes (no reallocation per wait); the next expiry that
-        // empties the wheel gives it back.
+        // Removal keeps the room for nodes (no reallocation per wait); it goes back only when
+        // an expiry empties the wheel, as the last timer firing here does.
         let burst: Vec<usize> = (1..=100_000u64)
             .map(|gen| {
                 wheel.insert(Timer {

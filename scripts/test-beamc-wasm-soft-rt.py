@@ -53,6 +53,11 @@ def main():
         oom = subprocess.run([scratch / "native", "oom_groups"], stdout=subprocess.PIPE, check=True,
                              env=env, timeout=120).stdout.decode().split()
         assert len(oom) >= 6, oom
+        # Native on several schedulers: receive timeouts leave the wheel whichever scheduler
+        # ends the wait.
+        out = subprocess.run([scratch / "native", "recv_timers_schedulers"], stdout=subprocess.PIPE, check=True,
+                             env={**os.environ, "BEAMRT_SCHEDULERS": "8"}, timeout=120).stdout.decode()
+        assert "{schedulers_timer_wheel_len,0}" in out, out
         runs = [("measure",), ("frozen",), ("recv_timers",), ("live_timers",)]
         runs += [("bulk", group) for group in groups]
         runs += [("oom", group) for group in oom]
