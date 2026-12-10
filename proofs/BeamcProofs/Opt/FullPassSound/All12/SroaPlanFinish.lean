@@ -11,7 +11,7 @@ open scoped BeamcProofs.Opt.FullPassSound.SroaPlanExample
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Opt.Extracted
 
-theorem cleanup_wrapper : opt.rewrite.cleanup wrapper = ok wrapper := by
+theorem cleanup_wrapper : opt.rewrite.cleanup_then_schedule wrapper = ok wrapper := by
   replay_sroa_example
 
 theorem forward_wrapper : opt.rewrite.forward_single_pred_params wrapper = ok (0#u32, wrapper) := by
@@ -25,7 +25,7 @@ theorem unroll_scan_wrapper : (do
       ok (alloc.vec.Vec.new _) := by
   replay_sroa_example
 
-theorem cleanup_worker : opt.rewrite.cleanup worker = ok worker := by
+theorem cleanup_worker : opt.rewrite.cleanup_then_schedule worker = ok worker := by
   replay_sroa_example
 
 theorem forward_worker : opt.rewrite.forward_single_pred_params worker = ok (0#u32, worker) := by

@@ -24,7 +24,7 @@ private theorem fold_function_run : opt.fold.fold_function begun.p 0#usize begun
     conv_lhs => cbv
     with_unfolding_all rfl
 
-private theorem cleanup_run : opt.rewrite.cleanup tcoBeforeFn = ok tcoBeforeFn := by
+private theorem cleanup_run : opt.rewrite.cleanup_then_schedule tcoBeforeFn = ok tcoBeforeFn := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv

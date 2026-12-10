@@ -17,13 +17,13 @@ open BeamcProofs.Ssa (bind_eq_ok)
 history records its own pre, speculation, post and end-round stages. -/
 def FinishRowStages (f g : ssa.SsaFunction) : Prop :=
   ∃ cleaned rewritten count forwarded unrolled n u r intermediate,
-    opt.rewrite.cleanup f = ok cleaned ∧
+    opt.rewrite.cleanup_then_schedule f = ok cleaned ∧
     opt.rewrite.forward_single_pred_params cleaned = ok (count, rewritten) ∧
     Nonempty (ForwardRewrite.Forwarding cleaned forwarded n) ∧
     opt.spec.unroll_counted forwarded = ok (u, unrolled) ∧
     opt.rewrite.remat_consts unrolled = ok (r, rewritten) ∧
     n + u = ok intermediate ∧ intermediate + r = ok count ∧
-    opt.rewrite.cleanup rewritten = ok g
+    opt.rewrite.cleanup_then_schedule rewritten = ok g
 
 inductive FinishSweepHistory {initial : ssa.SsaProgram} :
     {p : ssa.SsaProgram} → {i : Usize} → Finish.Sweep initial p i → Prop where
@@ -89,10 +89,10 @@ structure RowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned g : ssa.SsaFunct
   cleanedLowered : CoreToFullSsa.program (replaceFunction p i cleaned) external = some cleanedCode
   resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
   checkedForward : FinishForwarding.StaticInput cleaned
-  first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
-    Nonempty (Cleanup.StaticInput p i phases external source)
-  last : cleaned ≠ g → ∀ phases : Cleanup.Execution cleaned g,
-    Nonempty (Cleanup.StaticInput (replaceFunction p i cleaned) i phases external cleanedCode)
+  first : f ≠ cleaned → ∀ phases : Cleanup.ScheduledExecution f cleaned,
+    Nonempty (Cleanup.ScheduledInput p i phases external source)
+  last : cleaned ≠ g → ∀ phases : Cleanup.ScheduledExecution cleaned g,
+    Nonempty (Cleanup.ScheduledInput (replaceFunction p i cleaned) i phases external cleanedCode)
 
 /-- Each visited function has a checked no-edit forwarding scan and static
 certificates for any cleanup rewrites. Inputs describe actual function rows
@@ -100,9 +100,9 @@ and lowerings, with no dynamic replay data. -/
 def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {p : ssa.SsaProgram} {i : Usize} {f cleaned forwarded g : ssa.SsaFunction} {n : U32},
     Sweep initial.p p i → p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup f = ok cleaned →
+    opt.rewrite.cleanup_then_schedule f = ok cleaned →
     opt.rewrite.forward_single_pred_params cleaned = ok (n, forwarded) →
-    opt.rewrite.cleanup forwarded = ok g →
+    opt.rewrite.cleanup_then_schedule forwarded = ok g →
     ∀ {source : Program}, CoreToFullSsa.program p external = some source →
     n = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)
 
@@ -125,10 +125,10 @@ structure BranchRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten 
   blocksFit : cleaned.blocks.val.length < 2 ^ 32
   ids : Gvn.FunctionIds (replaceFunction p i cleaned)
   exported : Gvn.ExportArity (replaceFunction p i cleaned) cleanedCode cleaned
-  first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
-    Nonempty (Cleanup.StaticInput p i phases external source)
-  last : rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
-    Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external forwardedCode)
+  first : f ≠ cleaned → ∀ phases : Cleanup.ScheduledExecution f cleaned,
+    Nonempty (Cleanup.ScheduledInput p i phases external source)
+  last : rewritten ≠ g → ∀ phases : Cleanup.ScheduledExecution rewritten g,
+    Nonempty (Cleanup.ScheduledInput (replaceFunction p i rewritten) i phases external forwardedCode)
 
 /-- Exact lowered programs around the recorded rematerialization and
 the cleanup that follows it. The inserted literals and each operand
@@ -142,10 +142,10 @@ structure RematRowChecks (p : ssa.SsaProgram) (i : Usize) (f cleaned rewritten g
   rematLowered : CoreToFullSsa.program (replaceFunction p i rewritten) external = some rematCode
   resultLowered : CoreToFullSsa.program (replaceFunction p i g) external = some resultCode
   remat : StaticCfg.Cfg cleanedCode rematCode
-  first : f ≠ cleaned → ∀ phases : Cleanup.Execution f cleaned,
-    Nonempty (Cleanup.StaticInput p i phases external source)
-  last : rewritten ≠ g → ∀ phases : Cleanup.Execution rewritten g,
-    Nonempty (Cleanup.StaticInput (replaceFunction p i rewritten) i phases external rematCode)
+  first : f ≠ cleaned → ∀ phases : Cleanup.ScheduledExecution f cleaned,
+    Nonempty (Cleanup.ScheduledInput p i phases external source)
+  last : rewritten ≠ g → ∀ phases : Cleanup.ScheduledExecution rewritten g,
+    Nonempty (Cleanup.ScheduledInput (replaceFunction p i rewritten) i phases external rematCode)
 
 /-- Check each recorded row against the no-edit, forwarding, or
 rematerialization proof at its actual pass boundaries. -/
@@ -153,12 +153,12 @@ def RecordedInput (initial : opt.OptRun) (external : Exports) : Prop :=
   ∀ {p : ssa.SsaProgram} {i : Usize}
     {f cleaned forwarded unrolled rewritten g : ssa.SsaFunction} {n unrolls copies count : U32},
     Sweep initial.p p i → p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup f = ok cleaned →
+    opt.rewrite.cleanup_then_schedule f = ok cleaned →
     opt.rewrite.forward_single_pred_params cleaned = ok (count, rewritten) →
     ForwardRewrite.Forwarding cleaned forwarded n →
     opt.spec.unroll_counted forwarded = ok (unrolls, unrolled) →
     opt.rewrite.remat_consts unrolled = ok (copies, rewritten) →
-    opt.rewrite.cleanup rewritten = ok g →
+    opt.rewrite.cleanup_then_schedule rewritten = ok g →
     ∀ {source : Program}, CoreToFullSsa.program p external = some source →
     (count = 0#u32 ∧ Nonempty (RowChecks p i f cleaned g external source)) ∨
     (0#u32 < n ∧ forwarded = rewritten ∧
@@ -173,18 +173,18 @@ theorem StaticInput.recorded {initial : opt.OptRun} {external : Exports}
 
 private theorem cleanup_stage {contract : ProgramPassContract} {p : ssa.SsaProgram}
     {i : Usize} {f g : ssa.SsaFunction} {external : Exports} {source target : Program}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.cleanup f = ok g)
+    (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.cleanup_then_schedule f = ok g)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p i g) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
-    (checked : f ≠ g → ∀ phases : Cleanup.Execution f g,
-      Nonempty (Cleanup.StaticInput p i phases external source)) :
+    (checked : f ≠ g → ∀ phases : Cleanup.ScheduledExecution f g,
+      Nonempty (Cleanup.ScheduledInput p i phases external source)) :
     ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     rw [Cleanup.replace_self selected, before] at after
     exact .ofIdentity contract (Option.some.inj after)
-  · exact .ofCleanupStatic ran selected before after outside
+  · exact .ofScheduledCleanupStatic ran selected before after outside
       (fun phases => Classical.choice (checked same phases))
 
 private theorem row_stage {contract : ProgramPassContract} {initial : opt.OptRun}

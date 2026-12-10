@@ -20,7 +20,7 @@ structure Row (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.Facts)
   tco : opt.tco.tco p fi facts = ok (tails, converted, tailFacts)
   selected : converted.functions.val[fi.val]? = some beforeHoist
   hoist : opt.bsm.hoist_starts beforeHoist tailFacts fi = ok (starts, hoisted, next)
-  cleanup : (0#u32 < starts ∧ opt.rewrite.cleanup hoisted = ok resultFunction) ∨
+  cleanup : (0#u32 < starts ∧ opt.rewrite.cleanup_then_schedule hoisted = ok resultFunction) ∨
     (¬0#u32 < starts ∧ resultFunction = hoisted)
   output : q = replaceFunction converted fi resultFunction
 

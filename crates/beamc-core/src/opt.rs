@@ -259,7 +259,7 @@ fn skip(run: &OptRun) -> bool {
 /// executable sets. Function-local (see `OptRun`).
 pub fn fold_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize) {
     fold::fold_function(p, i, fx, true);
-    rewrite::cleanup(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i]);
 }
 
 /// Step 4 epilogue (after `fold_one` on every function): reset executable sets, origins.
@@ -328,7 +328,7 @@ pub fn tco_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut Opt
     let h = bsm::hoist_starts(&mut p.functions[i], fx, i);
     if h > 0 {
         st.bs_starts_hoisted += h;
-        rewrite::cleanup(&mut p.functions[i]);
+        rewrite::cleanup_then_schedule(&mut p.functions[i]);
     }
 }
 
@@ -440,10 +440,10 @@ pub fn scalar_pre(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut 
     fold::canon_cmps(p, i, fx);
     fold::local_fixpoint(p, i, fx);
     fold::fold_function(p, i, fx, false);
-    rewrite::cleanup(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i]);
     st.sroa_phis += sroa::sroa_phis(p, i, fx);
     st.unboxed += unbox::unbox(p, i, fx);
-    rewrite::cleanup(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i]);
 }
 
 /// Round 1 only: speculative loop versioning of function `i` (appends clones, so it runs
@@ -461,7 +461,7 @@ pub fn scalar_spec(run: &mut OptRun, i: usize) {
     }
     run.st.spec_loops += created.len() as u32;
     if !created.is_empty() {
-        rewrite::cleanup(&mut run.p.functions[i]);
+        rewrite::cleanup_then_schedule(&mut run.p.functions[i]);
     }
 }
 
@@ -470,9 +470,9 @@ pub fn scalar_spec(run: &mut OptRun, i: usize) {
 pub fn scalar_post(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fold::peephole(p, i, fx);
     st.gvn_removed += gvn::gvn(p, i);
-    rewrite::cleanup(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i]);
     st.licm_hoisted += licm::licm(p, i, fx);
-    rewrite::cleanup(&mut p.functions[i]);
+    rewrite::cleanup_then_schedule(&mut p.functions[i]);
     st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);
 }
 
@@ -524,12 +524,13 @@ pub fn opt_end_round_skipping(
     given
 }
 
-/// Final, fact-independent cleanup of one function for the backend: standard cleanup,
-/// trivial-phi forwarding (see `rewrite::forward_single_pred_params`), cleanup again.
+/// Final, fact-independent cleanup of one function for the backend: cleanup and scheduler
+/// (`rewrite::cleanup_then_schedule`), trivial-phi forwarding (see
+/// `rewrite::forward_single_pred_params`), cleanup and scheduler again.
 pub fn finish_one(f: &mut crate::ssa::SsaFunction) {
-    rewrite::cleanup(f);
+    rewrite::cleanup_then_schedule(f);
     rewrite::forward_single_pred_params(f);
-    rewrite::cleanup(f);
+    rewrite::cleanup_then_schedule(f);
 }
 
 /// Escape-flag sanitizing after `finish_one` on every function.

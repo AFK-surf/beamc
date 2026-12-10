@@ -1032,7 +1032,7 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   firstOriginal : ssa.SsaFunction
   firstClean : ssa.SsaFunction
   firstSelected : folded.functions.val[fi.val]? = some firstOriginal
-  cleanupFirst : opt.rewrite.cleanup firstOriginal = ok firstClean
+  cleanupFirst : opt.rewrite.cleanup_then_schedule firstOriginal = ok firstClean
   phiProgram : ssa.SsaProgram
   phiFacts : opt.facts.Facts
   phiCount : U32
@@ -1044,7 +1044,7 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   secondOriginal : ssa.SsaFunction
   secondClean : ssa.SsaFunction
   secondSelected : unboxed.functions.val[fi.val]? = some secondOriginal
-  cleanupSecond : opt.rewrite.cleanup secondOriginal = ok secondClean
+  cleanupSecond : opt.rewrite.cleanup_then_schedule secondOriginal = ok secondClean
   install : q = replaceFunction unboxed fi secondClean
 
 theorem execution {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
@@ -1130,7 +1130,7 @@ inductive PhiChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.
 
 inductive CleanupChecks (p : ssa.SsaProgram) (fi : Usize)
     (f g : ssa.SsaFunction) (external : Exports) (source : Program) : Prop where
-  | phases (checked : ∀ run : Cleanup.Execution f g, Cleanup.StaticInput p fi run external source)
+  | phases (checked : ∀ run : Cleanup.ScheduledExecution f g, Cleanup.ScheduledInput p fi run external source)
 
 /-- Static checks for each phase in the recorded pre-pass. The phi check
 starts at the lowering produced by the first cleanup. -/
@@ -1154,7 +1154,7 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
 private theorem clean_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
-    (run : opt.rewrite.cleanup f = ok g)
+    (run : opt.rewrite.cleanup_then_schedule f = ok g)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : (∀ m n a pc, external m n a ≠ .function pc))
@@ -1165,7 +1165,7 @@ private theorem clean_stage {contract : ProgramPassContract}
     rw [Cleanup.replace_self selected, before] at after
     exact .ofIdentity contract (Option.some.inj after)
   · cases checks same with
-    | phases checked => exact .ofCleanupStatic run selected before after outside checked
+    | phases checked => exact .ofScheduledCleanupStatic run selected before after outside checked
 
 theorem stage {contract : ProgramPassContract} {p q : ssa.SsaProgram} {fi : Usize}
     {external : Exports} {source target : Program} {facts next : opt.facts.Facts}

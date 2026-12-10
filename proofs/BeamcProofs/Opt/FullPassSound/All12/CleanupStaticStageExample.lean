@@ -16,22 +16,12 @@ private theorem kept : replaceFunction input 0#usize beforeFn = input :=
 
 private theorem cleaned : replaceFunction input 0#usize afterFn = output := writeback
 
-private theorem no_schedule : Cleanup.NoSchedulableArithmetic afterFn := by
-  intro row member instruction present _
-  have empty : ∀ block ∈ afterFn.blocks.val, block.instrs.val = [] := by
-    intro block found
-    simp [afterFn] at found
-    subst block
-    rfl
-  rw [empty row member] at present
-  cases present
-
 private noncomputable def static_input {target : Program}
     (lowered : CoreToFullSsa.program output external = some target)
     (phases : Cleanup.Execution beforeFn afterFn) :
     Cleanup.StaticInput input 0#usize phases external referenceInput := by
-  rcases phases with ⟨firstPrune, merged, secondPrune, firstSweep, secondSweep, merges, swaps,
-    pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond, schedule⟩
+  rcases phases with ⟨firstPrune, merged, secondPrune, firstSweep, merges,
+    pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond⟩
   have firstSame := Result.ok_injective (pruneFirst.symm.trans prune_preserves_entry)
   subst firstPrune
   have mergeSame : merged = beforeFn :=
@@ -41,8 +31,6 @@ private noncomputable def static_input {target : Program}
   subst secondPrune
   have firstSwept := Result.ok_injective (sweepFirst.symm.trans removes_dead_constant)
   subst firstSweep
-  have secondSwept := Result.ok_injective (sweepSecond.symm.trans retains_return)
-  subst secondSweep
   refine {
     facts := BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified
     rows := by unfold BeamcProofs.Opt.Preserve.RowsFit; decide
@@ -60,8 +48,7 @@ private noncomputable def static_input {target : Program}
     merge := fun unequal => (unequal rfl).elim
     secondPrune := fun unequal => (unequal rfl).elim
     firstSweep := ?_
-    secondSweep := fun unequal => (unequal rfl).elim
-    noSchedule := no_schedule }
+    secondSweep := fun unequal => (unequal rfl).elim }
   rw [kept]
   exact fun _ => ⟨fun run =>
     let si := Dce.ProductionExample.static_input run
@@ -71,7 +58,7 @@ theorem cleanup_stage (contract : ProgramPassContract) :
     ∃ target, CoreToFullSsa.program output external = some target ∧
       ProductionOptStage contract referenceInput target := by
   obtain ⟨target, after⟩ := lower_output
-  exact ⟨target, after, .ofCleanupStatic cleanup_removes_constant rfl lower_input
+  exact ⟨target, after, .ofCleanupStatic cleanup_core_removes_constant rfl lower_input
     (cleaned.symm ▸ after) (by intro _ _ _ _ impossible; cases impossible) (static_input after)⟩
 
 end BeamcProofs.Opt.FullPassSound.CleanupStaticExample

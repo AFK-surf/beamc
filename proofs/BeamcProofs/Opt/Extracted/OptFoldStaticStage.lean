@@ -22,7 +22,7 @@ inductive CleanupHistory {initial : ssa.SsaProgram} {facts : opt.facts.Facts} :
       {prior : History initial facts p before fi} {inBounds : fi.val < p.functions.val.length}
       {run : opt.fold_one p before fi = ok (q, after)} {advance : fi + 1#usize = ok nextIndex}
       (earlier : CleanupHistory prior) (row : Row p q fi before after)
-      (phases : Cleanup.Execution row.beforeCleanup row.cleaned) :
+      (phases : Cleanup.ScheduledExecution row.beforeCleanup row.cleaned) :
       CleanupHistory (History.step prior inBounds run advance)
 
 theorem History.with_cleanup {initial p : ssa.SsaProgram} {facts next : opt.facts.Facts}
@@ -31,7 +31,7 @@ theorem History.with_cleanup {initial p : ssa.SsaProgram} {facts next : opt.fact
   | start => exact .start
   | step _ inBounds run advance ih =>
     obtain ⟨row⟩ := row_of_run run
-    obtain ⟨phases⟩ := Cleanup.execution row.cleanup
+    obtain ⟨phases⟩ := Cleanup.scheduled_execution row.cleanup
     exact .step (inBounds := inBounds) (run := run) (advance := advance) ih row phases
 
 theorem cleanup_history_of_run {initial out : opt.OptRun} (run : opt.opt_fold initial = ok out) :
@@ -62,8 +62,8 @@ structure RowChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.
   resultLowered : CoreToFullSsa.program q external = some resultCode
   fold : p ≠ row.folded → Nonempty (LiteralChecks p row.folded fi facts)
   cleanup : row.beforeCleanup ≠ row.cleaned →
-    ∀ phases : Cleanup.Execution row.beforeCleanup row.cleaned,
-      Cleanup.StaticInput row.folded fi phases external foldedCode
+    ∀ phases : Cleanup.ScheduledExecution row.beforeCleanup row.cleaned,
+      Cleanup.ScheduledInput row.folded fi phases external foldedCode
 
 /-- Check only the inputs and code of the actual rows of a successful sweep. -/
 def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
@@ -76,7 +76,7 @@ def StaticInput (initial : opt.OptRun) (external : Exports) : Prop :=
 private theorem row_stage {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     {external : Exports} {source : Program}
-    (row : Row p q fi facts next) (phases : Cleanup.Execution row.beforeCleanup row.cleaned)
+    (row : Row p q fi facts next) (phases : Cleanup.ScheduledExecution row.beforeCleanup row.cleaned)
     (checks : RowChecks row external)
     (before : CoreToFullSsa.program p external = some source)
     (outside : ∀ m n a pc, external m n a ≠ .function pc) :
@@ -94,7 +94,7 @@ private theorem row_stage {contract : ProgramPassContract}
     by_cases same : row.beforeCleanup = row.cleaned
     · rw [← same, Cleanup.replace_self row.selected] at after
       exact .ofIdentity contract (Option.some.inj (checks.foldedLowered.symm.trans after))
-    · exact .ofCleanupExecution phases row.selected checks.foldedLowered after outside (checks.cleanup same phases)
+    · exact .ofScheduledCleanupExecution phases row.selected checks.foldedLowered after outside (checks.cleanup same phases)
   exact ⟨fun runtime valid => (folded.sound runtime valid).trans (cleaned.sound runtime valid)⟩
 
 theorem cleanup_history_stage {contract : ProgramPassContract}

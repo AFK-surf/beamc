@@ -55,7 +55,7 @@ function back in the slot selected by the driver. -/
 abbrev CleanupLink {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop :=
   ∀ {p i f g}, p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup f = ok g →
+    opt.rewrite.cleanup_then_schedule f = ok g →
     Between runtime program initial p (replaceFunction p i g)
 
 theorem fold_one_refines {World : Type} (runtime : Runtime World)

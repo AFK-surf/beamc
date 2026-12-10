@@ -15,13 +15,13 @@ open Pipeline (replaceFunction)
 
 def Row.CleanupStages {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (row : Row p q fi facts next) : Prop :=
-  (0#u32 < row.starts ∧ Nonempty (Cleanup.Execution row.hoisted row.resultFunction)) ∨
+  (0#u32 < row.starts ∧ Nonempty (Cleanup.ScheduledExecution row.hoisted row.resultFunction)) ∨
     (¬0#u32 < row.starts ∧ row.resultFunction = row.hoisted)
 
 theorem Row.cleanup_stages {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}
     (row : Row p q fi facts next) : row.CleanupStages := by
   rcases row.cleanup with ⟨changed, executed⟩ | unchanged
-  · exact .inl ⟨changed, Cleanup.execution executed⟩
+  · exact .inl ⟨changed, Cleanup.scheduled_execution executed⟩
   · exact .inr unchanged
 
 /-- Each TCO slot retains the hoist and conditional cleanup phases that ran. -/
@@ -123,8 +123,8 @@ structure RowChecks {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.
   tail : p ≠ row.converted → TailChecks p fi
   hoist : row.beforeHoist ≠ row.hoisted → HoistChecks row.converted fi row.beforeHoist row.hoisted
   cleanup : row.hoisted ≠ row.resultFunction →
-    ∀ phases : Cleanup.Execution row.hoisted row.resultFunction,
-      Cleanup.StaticInput (replaceFunction row.converted fi row.hoisted) fi phases external hoistedCode
+    ∀ phases : Cleanup.ScheduledExecution row.hoisted row.resultFunction,
+      Cleanup.ScheduledInput (replaceFunction row.converted fi row.hoisted) fi phases external hoistedCode
 
 /-- Static checks refer to a slot the production sweep actually visits and a
 row unpacked from that invocation's result. -/
@@ -218,7 +218,7 @@ private theorem row_stage {contract : ProgramPassContract}
     · have sameProgram := row.output.trans (congrArg (replaceFunction row.converted fi) same.symm)
       exact same_lowering checks.hoistedLowered (sameProgram ▸ checks.resultLowered)
     · rcases cleanupStages with ⟨_, ⟨phases⟩⟩ | ⟨_, notRun⟩
-      · refine .ofCleanupExecution phases (Cleanup.replace_selected row.selected _) checks.hoistedLowered
+      · refine .ofScheduledCleanupExecution phases (Cleanup.replace_selected row.selected _) checks.hoistedLowered
           ?_ outside (checks.cleanup same phases)
         rw [Cleanup.replace_twice, ← row.output]
         exact checks.resultLowered

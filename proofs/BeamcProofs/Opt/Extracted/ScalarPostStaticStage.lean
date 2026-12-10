@@ -45,7 +45,7 @@ structure PeepholeChecks (p q : ssa.SsaProgram) (fi : Usize)
   input : ∀ run : PeepholeExecution p q fi facts next, run.original = f → PeepholeStaticInput run
 
 /-- The non-verifier premise of sink. Its verifier facts come from the second cleanup's input
-through `cleanup_preserves`. -/
+through `cleanup_then_schedule_preserves`. -/
 structure SinkChecks (f : ssa.SsaFunction) : Prop where
   literals : SinkLayout.RawLiteralBoxInputs f
 
@@ -68,13 +68,13 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
   peephole : p ≠ phases.peeled → PeepholeChecks p phases.peeled fi f facts phases.peeledFacts
   gvn : phases.peeled ≠ phases.numbered → FullPassSound.Gvn.VerifiedInput phases.peeled fi
   cleanupFirst : phases.beforeFirst ≠ phases.firstClean →
-    ∀ run : Cleanup.Execution phases.beforeFirst phases.firstClean,
-      Cleanup.StaticInput phases.numbered fi run external numberedCode
+    ∀ run : Cleanup.ScheduledExecution phases.beforeFirst phases.firstClean,
+      Cleanup.ScheduledInput phases.numbered fi run external numberedCode
   licm : replaceFunction phases.numbered fi phases.firstClean ≠ phases.hoisted →
     StaticHoistRounds fi (replaceFunction phases.numbered fi phases.firstClean) phases.peeledFacts
       (production_licm_rounds phases.licm)
   /-- The verifier facts of the second cleanup's input (the LICM output), needed when the second
-  cleanup or sink changes the function; they serve both (sink through `cleanup_preserves`).
+  cleanup or sink changes the function; they serve both (sink through `cleanup_then_schedule_preserves`).
   The `RowsFit` half is not yet established at runtime: an open premise. Deriving this field
   needs a LICM preservation lemma for both halves (`VerifiedFacts` and `RowsFit`, per round) and
   a `RowsFit` source for the LICM input: `HoistRoundDomain.checked` (row 13) gives only
@@ -83,8 +83,8 @@ structure StaticInput {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.fact
     BeamcProofs.Opt.Preserve.VerifiedFacts phases.beforeSecond ∧
       BeamcProofs.Opt.Preserve.RowsFit phases.beforeSecond.blocks.val
   cleanupSecond : phases.beforeSecond ≠ phases.secondClean →
-    ∀ run : Cleanup.Execution phases.beforeSecond phases.secondClean,
-      Cleanup.StaticFrame phases.hoisted fi run external hoistedCode
+    ∀ run : Cleanup.ScheduledExecution phases.beforeSecond phases.secondClean,
+      Cleanup.ScheduledFrame phases.hoisted fi run external hoistedCode
   sink : phases.secondClean ≠ phases.sunk → SinkChecks phases.secondClean
 
 private theorem peephole_stage {contract : ProgramPassContract}
@@ -110,17 +110,17 @@ private theorem peephole_stage {contract : ProgramPassContract}
 private theorem cleanup_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
     {source target : Program} (selected : p.functions.val[fi.val]? = some f)
-    (run : opt.rewrite.cleanup f = ok g)
+    (run : opt.rewrite.cleanup_then_schedule f = ok g)
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : ExternalWithoutCode external)
-    (checked : f ≠ g → ∀ phases : Cleanup.Execution f g,
-      Cleanup.StaticInput p fi phases external source) :
+    (checked : f ≠ g → ∀ phases : Cleanup.ScheduledExecution f g,
+      Cleanup.ScheduledInput p fi phases external source) :
     ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     exact unchanged (Cleanup.replace_self selected).symm before after
-  · exact .ofCleanupStatic run selected before after outside (checked same)
+  · exact .ofScheduledCleanupStatic run selected before after outside (checked same)
 
 /-- With code-free external resolution each actual LICM round lowers with
 the same resolver, even when it relocates internal export entry points. -/
@@ -241,12 +241,14 @@ theorem stage {contract : ProgramPassContract}
   have cleanedSecond : ProductionOptStage contract checks.hoistedCode checks.secondCleanCode :=
     cleanup_stage phases.secondSelected phases.cleanupSecond checks.hoistedLowered
       checks.secondCleanLowered outside fun same run =>
-        { toStaticFrame := checks.cleanupSecond same run
-          facts := (checks.second (.inl same)).1
-          rows := (checks.second (.inl same)).2 }
+        { cleanup := fun phases =>
+            { toStaticFrame := (checks.cleanupSecond same run).cleanup phases
+              facts := (checks.second (.inl same)).1
+              rows := (checks.second (.inl same)).2 }
+          noSchedule := (checks.cleanupSecond same run).noSchedule }
   have sunk : ProductionOptStage contract checks.secondCleanCode target :=
     sink_stage phases.sinkSelected phases.sink phases.result checks.secondCleanLowered after outside
-      (fun moved => BeamcProofs.Opt.Preserve.cleanup_preserves (checks.second (.inr moved)).1
+      (fun moved => BeamcProofs.Opt.Preserve.cleanup_then_schedule_preserves (checks.second (.inr moved)).1
         (checks.second (.inr moved)).2 phases.cleanupSecond) checks.sink
   exact ⟨fun runtime valid => (peeled.sound runtime valid).trans ((numbered.sound runtime valid).trans
     ((cleanedFirst.sound runtime valid).trans ((hoisted.sound runtime valid).trans

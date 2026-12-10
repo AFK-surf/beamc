@@ -12,7 +12,7 @@ set_option maxRecDepth 4096
 
 attribute [local cbv_opaque] arithAtomTable
 
-/-- Real Aeneas-extracted `opt.fold_one` (`opt.fold.fold_function` + `opt.rewrite.cleanup`)
+/-- Real Aeneas-extracted `opt.fold_one` (`opt.fold.fold_function` + `opt.rewrite.cleanup_then_schedule`)
 evaluated on the arithmetic fixture: folds `ConstSmall 15 + ConstSmall 12` into
 `ConstSmall 27` and eliminates the dead operand definitions. -/
 theorem arithFold_eval :

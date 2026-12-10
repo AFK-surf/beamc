@@ -421,7 +421,7 @@ pub fn spec_return(p: &mut SsaProgram, fx: &mut Facts, wi: usize) -> Option<usiz
         rewrite_chain(p, fx, si, w.id, order[q] as usize, sent, zero, one, &mut sh);
         q += 1;
     }
-    rewrite::cleanup(&mut p.functions[si]);
+    rewrite::cleanup_then_schedule(&mut p.functions[si]);
     fx.reset_exec_one(p, si);
     // ---- W: (r, ok) = S(params); ok ? BoxI64(r) : original body ----
     let params = w.blocks[0].params.clone();

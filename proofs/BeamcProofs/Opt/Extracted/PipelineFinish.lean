@@ -8,11 +8,11 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Spec FullMachine FullSsa
 open ForwardRewrite (Refines)
 
-/-- Every cleanup invocation includes both dead-code sweeps and the final
-adjacent arithmetic scheduler. Its scheduling proof must preserve side
+/-- Every stage-boundary cleanup (`cleanup_then_schedule`) includes both dead-code sweeps and
+the adjacent arithmetic scheduler that follows the cleanup. Its scheduling proof must preserve side
 exits and their register reads in the surrounding function context. -/
 theorem cleanup_refines {World : Type} (runtime : Runtime World)
-    {input output : ssa.SsaFunction} (run : opt.rewrite.cleanup input = ok output)
+    {input output : ssa.SsaFunction} (run : opt.rewrite.cleanup_then_schedule input = ok output)
     (program : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (unreachable : ∀ {f g}, opt.rewrite.remove_unreachable f = ok g →
       Refines runtime (program f) (program g) (initial f) (initial g))
@@ -23,34 +23,36 @@ theorem cleanup_refines {World : Type} (runtime : Runtime World)
     (schedule : ∀ {f g n}, opt.rewrite.schedule_coalesce_adjacent_arith f = ok (n, g) →
       Refines runtime (program f) (program g) (initial f) (initial g)) :
     Refines runtime (program input) (program output) (initial input) (initial output) := by
-  unfold opt.rewrite.cleanup at run
-  obtain ⟨_, first, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨⟨_, _⟩, joined, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, second, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, sweep, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, finalSweep, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold opt.rewrite.cleanup_then_schedule at run
+  obtain ⟨_, cleaned, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨_, _⟩, scheduled, saved⟩ := (bind_eq_ok _ _ _).mp run
   cases ok_injective saved
+  unfold opt.rewrite.cleanup at cleaned
+  obtain ⟨_, first, run⟩ := (bind_eq_ok _ _ _).mp cleaned
+  obtain ⟨⟨_, _⟩, joined, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, second, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, sweep, finalSweep⟩ := (bind_eq_ok _ _ _).mp run
   exact (unreachable first).trans ((merge joined).trans ((unreachable second).trans
     ((dce sweep).trans ((dce finalSweep).trans (schedule scheduled)))))
 
 theorem finish_one_stages {input output : ssa.SsaFunction}
     (run : opt.finish_one input = ok output) :
     ∃ cleaned forwarded count,
-      opt.rewrite.cleanup input = ok cleaned ∧
+      opt.rewrite.cleanup_then_schedule input = ok cleaned ∧
       opt.rewrite.forward_single_pred_params cleaned = ok (count, forwarded) ∧
-      opt.rewrite.cleanup forwarded = ok output := by
+      opt.rewrite.cleanup_then_schedule forwarded = ok output := by
   unfold opt.finish_one at run
   obtain ⟨cleaned, first, next⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨count, forwarded⟩, middle, last⟩ := (bind_eq_ok _ _ _).mp next
   exact ⟨cleaned, forwarded, count, first, middle, last⟩
 
 /-- The function context connects each intermediate function to its whole-program
-image. Cleanup has a separate link since it also runs arithmetic scheduling. -/
+image. The stage-boundary cleanup (`cleanup_then_schedule`) has a separate link since it
+also runs arithmetic scheduling. -/
 theorem finish_one_refines {World : Type} (runtime : Runtime World)
     {input output : ssa.SsaFunction} (run : opt.finish_one input = ok output)
     (program : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
-    (cleanup : ∀ {f g}, opt.rewrite.cleanup f = ok g →
+    (cleanup : ∀ {f g}, opt.rewrite.cleanup_then_schedule f = ok g →
       Refines runtime (program f) (program g) (initial f) (initial g))
     (forward : ∀ {f g forwarded unrolled n u r},
       ForwardRewrite.Forwarding f forwarded n →

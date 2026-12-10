@@ -100,7 +100,7 @@ private theorem dead_literal_checks {source : Program}
   · rw [← original]
     exact fun _ => edges_fit
 
-private theorem no_schedule : Cleanup.NoSchedulableArithmetic cleanedFn := by
+theorem no_schedule : Cleanup.NoSchedulableArithmetic cleanedFn := by
   intro block member instruction present candidate
   have same : block = row (vector [folded]) := List.mem_singleton.mp member
   rw [same] at present
@@ -115,8 +115,8 @@ noncomputable def cleanup_checks {source target : Program}
     (after : CoreToFullSsa.program cleaned external = some target)
     (phases : Cleanup.Execution afterFn cleanedFn) :
     Cleanup.StaticInput output 0#usize phases external source := by
-  rcases phases with ⟨firstPrune, merged, secondPrune, firstSweep, secondSweep, merges, swaps,
-    pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond, schedule⟩
+  rcases phases with ⟨firstPrune, merged, secondPrune, firstSweep, merges,
+    pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond⟩
   have same := Result.ok_injective (pruneFirst.symm.trans prune_preserves_block)
   subst firstPrune
   have same : merged = afterFn :=
@@ -126,8 +126,6 @@ noncomputable def cleanup_checks {source target : Program}
   subst secondPrune
   have same := Result.ok_injective (sweepFirst.symm.trans dce_removes_raw)
   subst firstSweep
-  have same := Result.ok_injective (sweepSecond.symm.trans dce_keeps_result)
-  subst secondSweep
   refine {
     facts := BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified
     rows := by unfold BeamcProofs.Opt.Preserve.RowsFit; decide
@@ -145,8 +143,7 @@ noncomputable def cleanup_checks {source target : Program}
     merge := fun different => (different rfl).elim
     secondPrune := fun different => (different rfl).elim
     firstSweep := ?_
-    secondSweep := fun different => (different rfl).elim
-    noSchedule := no_schedule }
+    secondSweep := fun different => (different rfl).elim }
   rw [retained_writeback]
   exact fun _ => ⟨fun run =>
     let si := dead_literal_checks before run

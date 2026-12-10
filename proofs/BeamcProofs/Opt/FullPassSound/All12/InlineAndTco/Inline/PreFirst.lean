@@ -31,7 +31,7 @@ theorem preFirst :
     (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
       prepared.p.functions 0#usize) _ = _
   rw [selectInlined, bind_ok]
-  change Aeneas.Std.bind (opt.rewrite.cleanup inlinedMain) _ = _
+  change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule inlinedMain) _ = _
   rw [cleanupFirst, bind_ok]
   change Aeneas.Std.bind (opt.sroa.sroa_phis collapsed.p 0#usize collapsed.fx) _ = _
   rw [noPhisFirst, bind_ok]
@@ -39,7 +39,7 @@ theorem preFirst :
   rw [addPhis, bind_ok, noUnboxFirst, bind_ok]
   change Aeneas.Std.bind (prepared.st.unboxed + 0#u32) _ = _
   rw [addUnboxed, bind_ok, selectCollapsed, bind_ok]
-  change Aeneas.Std.bind (opt.rewrite.cleanup inlineMainAfterFn) _ = _
+  change Aeneas.Std.bind (opt.rewrite.cleanup_then_schedule inlineMainAfterFn) _ = _
   rw [cleanupCollapsed, bind_ok]
   rfl
 

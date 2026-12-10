@@ -66,7 +66,7 @@ private theorem DualAbiDriverInputs.linked {World : Type} {ctx : DriverProjectio
 production edits and the state or fact evidence consumed by their proofs. -/
 structure ProductionDriverInputs {World : Type} (ctx : DriverProjection World)
     (runtime : Runtime World) : Prop where
-  cleanup : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.rewrite.cleanup f = ok g →
+  cleanup : ∀ {p i f g}, p.functions.val[i.val]? = some f → opt.rewrite.cleanup_then_schedule f = ok g →
     CleanupSites ctx runtime p i
   fold : ∀ {p q i facts next useExec} (run : FoldExecution p q i facts next useExec),
     Nonempty (FoldSite ctx runtime run)
