@@ -311,7 +311,10 @@ inductive Prim where
   | updateNativeRecord (keys : List Nat)
   /-- `put_record` creation with a `{M, N}` id (`erl_create_native_record`,
   `erl_record.c:344`): the declaration of `(M, N)` if it is exported, resolved
-  when the program is linked; `none` raises `{badrecord, {M, N}}`. -/
+  when the program is linked; `none` raises `{badrecord, {M, N}}`.
+  Closed world: OTP resolves `{M, N}` against the modules loaded when the instruction
+  runs; this semantics resolves it against every module of the program, as if all were
+  loaded (the AOT build links the whole program). -/
   | createRecord (layout : Option RecordLayout) (modAtom nameAtom : Nat) (keys : List Nat)
   /-- A `{M, N}` creation of another module's record before the whole program is linked.
   It occurs only in single-module decoding: `LiftSourceNames.projectModules` replaces every
