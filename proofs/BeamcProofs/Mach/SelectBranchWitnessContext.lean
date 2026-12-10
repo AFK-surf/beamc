@@ -14,7 +14,8 @@ def initial : mach.Sel :=
     use_counts := vec [], ops := vec [], cold := vec [], in_cold := false
     next_label := 3#u32, frame := 8#u32, stack_base := 0#u32, stack_cursor := 0#u32
     propagate := 0#u32, propagate_used := false, sp_next := 0#u32
-    skipped_safepoints := vec [], save_off := vec (List.replicate 64 (-1)#i32) (by simp; scalar_tac)
+    skipped_safepoints := vec [], sp_owner := vec [],
+    save_off := vec (List.replicate 64 (-1)#i32) (by simp; scalar_tac)
     det := ⟨0#usize, vec [], vec [], vec [], vec [], vec [], vec []⟩
     cur_b := 0#usize, cur_k := 0#usize, next_block := core.num.U32.MAX
     prims := vec [], jump_tables := vec [], webs, web_base := 0#u32, web_loc := vec []

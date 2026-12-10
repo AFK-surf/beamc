@@ -2209,6 +2209,9 @@ define_selector! {
     propagate_used: bool,
     sp_next: u32,
     skipped_safepoints: Vec<u32>,
+    /// Per safepoint index: the `(block << 32) | instr` whose selection allocated it
+    /// (`u64::MAX` = not allocated), checked against `LowFunction::safepoints`.
+    sp_owner: Vec<u64>,
     save_off: Vec<i32>,
     det: BlockLive,
     cur_b: usize,
@@ -2317,8 +2320,60 @@ fn take_label(next: &mut u32) -> u32 {
 
 fn next_safepoint(s: &mut Sel) -> u32 {
     let i = s.sp_next;
+    record_safepoint_owner(s, i);
     s.sp_next += 1;
     i
+}
+
+/// `Sel::sp_owner[i]` is the `(block << 32) | instr` whose selection allocated safepoint index
+/// `i` (`u64::MAX` = not allocated); `select_function` checks it against
+/// `LowFunction::safepoints`.
+fn record_safepoint_owner(s: &mut Sel, i: u32) {
+    let index = i as usize;
+    if index < s.sp_owner.len() {
+        s.sp_owner[index] = safepoint_owner(s.cur_b, s.cur_k);
+    }
+}
+
+/// Re-attribute the safepoint just allocated to instruction `instr` of the current block
+/// (for a fused instruction selected together with the terminator).
+fn attribute_last_safepoint(s: &mut Sel, instr: usize) {
+    if s.sp_next > 0 {
+        let index = (s.sp_next - 1) as usize;
+        if index < s.sp_owner.len() {
+            s.sp_owner[index] = safepoint_owner(s.cur_b, instr);
+        }
+    }
+}
+
+fn safepoint_owner(block: usize, instr: usize) -> u64 {
+    ((block as u64) << 32) | (instr as u64)
+}
+
+fn safepoint_owner_table(count: usize) -> Vec<u64> {
+    let mut owners = Vec::new();
+    owners.resize(count, u64::MAX);
+    owners
+}
+
+/// Every safepoint index was allocated while selecting exactly the Low instruction (or
+/// terminator) that `LowFunction::safepoints` assigns it, so its stack map carries that
+/// instruction's roots. The block-level count checks alone cannot see an index that moved
+/// between two instructions of the same block.
+fn safepoint_owners_match(owners: &[u64], safepoints: &[crate::lower_rt::Safepoint]) -> bool {
+    if owners.len() != safepoints.len() {
+        return false;
+    }
+    let mut i = 0;
+    let mut ok = true;
+    while i < owners.len() {
+        let sp = &safepoints[i];
+        if owners[i] != safepoint_owner(sp.block as usize, sp.instr as usize) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
 }
 
 fn vloc(s: &Sel, v: ValId) -> Result<MLoc, CompileError> {
@@ -8481,6 +8536,8 @@ fn emit_fused_branch(
         }
         FusedBranch::RecvPeek(dst) => {
             let cret = branch_fusion::recv_peek_message(s, dst)?;
+            // The peek's safepoint belongs to the fused instruction, not the terminator.
+            attribute_last_safepoint(s, fk);
             emit(s, MachOp::CmpRI { a: cret, imm: TERM_THE_NON_VALUE as i32 });
             Ok(Some(Cond::Ne))
         }
@@ -10375,6 +10432,7 @@ pub fn select_function_with_match_ctx(
         propagate_used: false,
         sp_next: 0,
         skipped_safepoints: Vec::new(),
+        sp_owner: safepoint_owner_table(low.safepoints.len()),
         save_off,
         det: BlockLive::empty(),
         cur_b: 0,
@@ -10399,6 +10457,9 @@ pub fn select_function_with_match_ctx(
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
     let sp_base = safepoint_block_offsets(f.blocks.len(), &low.safepoints);
     let mut s = select_function_blocks(s, &lv, &sp_base, safepoints.len())?;
+    if !safepoint_owners_match(&s.sp_owner, &low.safepoints) {
+        return Err(err("internal: safepoint owner mismatch"));
+    }
     let mut all = merge_function_ops(frame, grow_hot_start, s.ops, s.cold);
     append_propagation(&mut all, s.propagate_used, s.propagate, ri.rets[0], frame);
     omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);

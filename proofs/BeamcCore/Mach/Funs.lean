@@ -11238,8 +11238,8 @@ def mach.match_read.Read.load_with_remaining
   let total_bytes ← self.bits / 8#u8
   let b ← core.num.U8.is_power_of_two total_bytes
   let (lp, sf, s1, s2, s3, i, i1, i2, i3, i4, i5, i6, i7, s4, i8, i9, s5, t, v,
-    p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, bl, i16, i17,
-    i18, v6, v7, bw, i19, v8, o, o1, i20, b3, v9, b4, i21, b5) ←
+    p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, v6, bl, i16,
+    i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b3, v10, b4, i21, b5) ←
     if b
     then
       do
@@ -11252,9 +11252,9 @@ def mach.match_read.Read.load_with_remaining
         s6.target, s6.locs, s6.plan, s6.use_counts, s6.ops, s6.cold,
         s6.in_cold, s6.next_label, s6.frame, s6.stack_base, s6.stack_cursor,
         s6.propagate, s6.propagate_used, s6.sp_next, s6.skipped_safepoints,
-        s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block, s6.prims,
-        s6.jump_tables, s6.webs, s6.web_base, s6.web_loc, s6.bs_bound,
-        s6.heap_context, s6.leaf_skip, s6.elide_leaf, s6.rejoin,
+        s6.sp_owner, s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block,
+        s6.prims, s6.jump_tables, s6.webs, s6.web_base, s6.web_loc,
+        s6.bs_bound, s6.heap_context, s6.leaf_skip, s6.elide_leaf, s6.rejoin,
         s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds)
     else
       match remaining with
@@ -11269,10 +11269,10 @@ def mach.match_read.Read.load_with_remaining
           s6.target, s6.locs, s6.plan, s6.use_counts, s6.ops, s6.cold,
           s6.in_cold, s6.next_label, s6.frame, s6.stack_base, s6.stack_cursor,
           s6.propagate, s6.propagate_used, s6.sp_next, s6.skipped_safepoints,
-          s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block, s6.prims,
-          s6.jump_tables, s6.webs, s6.web_base, s6.web_loc, s6.bs_bound,
-          s6.heap_context, s6.leaf_skip, s6.elide_leaf, s6.rejoin,
-          s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds)
+          s6.sp_owner, s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block,
+          s6.prims, s6.jump_tables, s6.webs, s6.web_base, s6.web_loc,
+          s6.bs_bound, s6.heap_context, s6.leaf_skip, s6.elide_leaf,
+          s6.rejoin, s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds)
       | some rem_reg =>
         do
         let wide_bytes ← if total_bytes < 4#u8
@@ -11287,9 +11287,9 @@ def mach.match_read.Read.load_with_remaining
         let s10 ←
           mach.emit s9 (mach.MachOp.LoadIdx dst base index wide_bytes)
         let (lp1, sf1, s11, s12, s13, i23, i24, i25, i26, i27, i28, i29, i30,
-          s14, i31, i32, s15, t1, v10, p1, v11, v12, v13, b6, i33, i34, i35,
-          i36, i37, b7, i38, v14, v15, bl1, i39, i40, i41, v16, v17, bw1, i42,
-          v18, o2, o3, i43, b8, v19, b9, i44, b10) ←
+          s14, i31, i32, s15, t1, v11, p1, v12, v13, v14, b6, i33, i34, i35,
+          i36, i37, b7, i38, v15, v16, v17, bl1, i39, i40, i41, v18, v19, bw1,
+          i42, v20, o2, o3, i43, b8, v21, b9, i44, b10) ←
           if self.little
           then
             do
@@ -11305,8 +11305,8 @@ def mach.match_read.Read.load_with_remaining
               s17.plan, s17.use_counts, s17.ops, s17.cold, s17.in_cold,
               s17.next_label, s17.frame, s17.stack_base, s17.stack_cursor,
               s17.propagate, s17.propagate_used, s17.sp_next,
-              s17.skipped_safepoints, s17.save_off, s17.det, s17.cur_b,
-              s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
+              s17.skipped_safepoints, s17.sp_owner, s17.save_off, s17.det,
+              s17.cur_b, s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
               s17.webs, s17.web_base, s17.web_loc, s17.bs_bound,
               s17.heap_context, s17.leaf_skip, s17.elide_leaf, s17.rejoin,
               s17.compact_cold, s17.entry_match_ctx, s17.elide_entry_reds)
@@ -11325,8 +11325,8 @@ def mach.match_read.Read.load_with_remaining
               s17.plan, s17.use_counts, s17.ops, s17.cold, s17.in_cold,
               s17.next_label, s17.frame, s17.stack_base, s17.stack_cursor,
               s17.propagate, s17.propagate_used, s17.sp_next,
-              s17.skipped_safepoints, s17.save_off, s17.det, s17.cur_b,
-              s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
+              s17.skipped_safepoints, s17.sp_owner, s17.save_off, s17.det,
+              s17.cur_b, s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
               s17.webs, s17.web_base, s17.web_loc, s17.bs_bound,
               s17.heap_context, s17.leaf_skip, s17.elide_leaf, s17.rejoin,
               s17.compact_cold, s17.entry_match_ctx, s17.elide_entry_reds)
@@ -11354,11 +11354,11 @@ def mach.match_read.Read.load_with_remaining
                 },
               nothrow := s15,
               target := t1,
-              locs := v10,
+              locs := v11,
               plan := p1,
-              use_counts := v11,
-              ops := v12,
-              cold := v13,
+              use_counts := v12,
+              ops := v13,
+              cold := v14,
               in_cold := b6,
               next_label := i33,
               frame := i34,
@@ -11367,22 +11367,23 @@ def mach.match_read.Read.load_with_remaining
               propagate := i37,
               propagate_used := b7,
               sp_next := i38,
-              skipped_safepoints := v14,
-              save_off := v15,
+              skipped_safepoints := v15,
+              sp_owner := v16,
+              save_off := v17,
               det := bl1,
               cur_b := i39,
               cur_k := i40,
               next_block := i41,
-              prims := v16,
-              jump_tables := v17,
+              prims := v18,
+              jump_tables := v19,
               webs := bw1,
               web_base := i42,
-              web_loc := v18,
+              web_loc := v20,
               bs_bound := o2,
               heap_context := o3,
               leaf_skip := i43,
               elide_leaf := b8,
-              rejoin := v19,
+              rejoin := v21,
               compact_cold := b9,
               entry_match_ctx := i44,
               elide_entry_reds := b10
@@ -11400,11 +11401,11 @@ def mach.match_read.Read.load_with_remaining
           s19.plan, s19.use_counts, s19.ops, s19.cold, s16.in_cold,
           s19.next_label, s19.frame, s19.stack_base, s19.stack_cursor,
           s19.propagate, s19.propagate_used, s19.sp_next,
-          s19.skipped_safepoints, s19.save_off, s19.det, s19.cur_b, s19.cur_k,
-          s19.next_block, s19.prims, s19.jump_tables, s19.webs, s19.web_base,
-          s19.web_loc, s19.bs_bound, s19.heap_context, s19.leaf_skip,
-          s19.elide_leaf, s19.rejoin, s19.compact_cold, s19.entry_match_ctx,
-          s19.elide_entry_reds)
+          s19.skipped_safepoints, s19.sp_owner, s19.save_off, s19.det,
+          s19.cur_b, s19.cur_k, s19.next_block, s19.prims, s19.jump_tables,
+          s19.webs, s19.web_base, s19.web_loc, s19.bs_bound, s19.heap_context,
+          s19.leaf_skip, s19.elide_leaf, s19.rejoin, s19.compact_cold,
+          s19.entry_match_ctx, s19.elide_entry_reds)
   if self.signed
   then
     if self.bits < 64#u8
@@ -11448,21 +11449,22 @@ def mach.match_read.Read.load_with_remaining
             propagate_used := b2,
             sp_next := i15,
             skipped_safepoints := v4,
-            save_off := v5,
+            sp_owner := v5,
+            save_off := v6,
             det := bl,
             cur_b := i16,
             cur_k := i17,
             next_block := i18,
-            prims := v6,
-            jump_tables := v7,
+            prims := v7,
+            jump_tables := v8,
             webs := bw,
             web_base := i19,
-            web_loc := v8,
+            web_loc := v9,
             bs_bound := o,
             heap_context := o1,
             leaf_skip := i20,
             elide_leaf := b3,
-            rejoin := v9,
+            rejoin := v10,
             compact_cold := b4,
             entry_match_ctx := i21,
             elide_entry_reds := b5
@@ -11506,21 +11508,22 @@ def mach.match_read.Read.load_with_remaining
           propagate_used := b2,
           sp_next := i15,
           skipped_safepoints := v4,
-          save_off := v5,
+          sp_owner := v5,
+          save_off := v6,
           det := bl,
           cur_b := i16,
           cur_k := i17,
           next_block := i18,
-          prims := v6,
-          jump_tables := v7,
+          prims := v7,
+          jump_tables := v8,
           webs := bw,
           web_base := i19,
-          web_loc := v8,
+          web_loc := v9,
           bs_bound := o,
           heap_context := o1,
           leaf_skip := i20,
           elide_leaf := b3,
-          rejoin := v9,
+          rejoin := v10,
           compact_cold := b4,
           entry_match_ctx := i21,
           elide_entry_reds := b5
@@ -11563,21 +11566,22 @@ def mach.match_read.Read.load_with_remaining
         propagate_used := b2,
         sp_next := i15,
         skipped_safepoints := v4,
-        save_off := v5,
+        sp_owner := v5,
+        save_off := v6,
         det := bl,
         cur_b := i16,
         cur_k := i17,
         next_block := i18,
-        prims := v6,
-        jump_tables := v7,
+        prims := v7,
+        jump_tables := v8,
         webs := bw,
         web_base := i19,
-        web_loc := v8,
+        web_loc := v9,
         bs_bound := o,
         heap_context := o1,
         leaf_skip := i20,
         elide_leaf := b3,
-        rejoin := v9,
+        rejoin := v10,
         compact_cold := b4,
         entry_match_ctx := i21,
         elide_entry_reds := b5
@@ -11608,9 +11612,9 @@ def mach.match_read.Read.check_value
     then
       let s1 ← mach.emit s (mach.MachOp.MovRR tmp value)
       let (lp, sf, s2, s3, s4, i, i1, i2, i3, i4, i5, i6, i7, s5, i8, i9, s6,
-        t, v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, bl,
-        i16, i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3, i21, b4)
-        ←
+        t, v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, v6,
+        bl, i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21,
+        b4) ←
         if self.signed
         then
           do
@@ -11625,11 +11629,11 @@ def mach.match_read.Read.check_value
             s9.target, s9.locs, s9.plan, s9.use_counts, s9.ops, s9.cold,
             s9.in_cold, s9.next_label, s9.frame, s9.stack_base,
             s9.stack_cursor, s9.propagate, s9.propagate_used, s9.sp_next,
-            s9.skipped_safepoints, s9.save_off, s9.det, s9.cur_b, s9.cur_k,
-            s9.next_block, s9.prims, s9.jump_tables, s9.webs, s9.web_base,
-            s9.web_loc, s9.bs_bound, s9.heap_context, s9.leaf_skip,
-            s9.elide_leaf, s9.rejoin, s9.compact_cold, s9.entry_match_ctx,
-            s9.elide_entry_reds)
+            s9.skipped_safepoints, s9.sp_owner, s9.save_off, s9.det,
+            s9.cur_b, s9.cur_k, s9.next_block, s9.prims, s9.jump_tables,
+            s9.webs, s9.web_base, s9.web_loc, s9.bs_bound, s9.heap_context,
+            s9.leaf_skip, s9.elide_leaf, s9.rejoin, s9.compact_cold,
+            s9.entry_match_ctx, s9.elide_entry_reds)
         else
           do
           let i22 ← lift (UScalar.cast .U8 beamc_core.abi.SMALL_SHIFT)
@@ -11643,11 +11647,11 @@ def mach.match_read.Read.check_value
             s8.target, s8.locs, s8.plan, s8.use_counts, s8.ops, s8.cold,
             s8.in_cold, s8.next_label, s8.frame, s8.stack_base,
             s8.stack_cursor, s8.propagate, s8.propagate_used, s8.sp_next,
-            s8.skipped_safepoints, s8.save_off, s8.det, s8.cur_b, s8.cur_k,
-            s8.next_block, s8.prims, s8.jump_tables, s8.webs, s8.web_base,
-            s8.web_loc, s8.bs_bound, s8.heap_context, s8.leaf_skip,
-            s8.elide_leaf, s8.rejoin, s8.compact_cold, s8.entry_match_ctx,
-            s8.elide_entry_reds)
+            s8.skipped_safepoints, s8.sp_owner, s8.save_off, s8.det,
+            s8.cur_b, s8.cur_k, s8.next_block, s8.prims, s8.jump_tables,
+            s8.webs, s8.web_base, s8.web_loc, s8.bs_bound, s8.heap_context,
+            s8.leaf_skip, s8.elide_leaf, s8.rejoin, s8.compact_cold,
+            s8.entry_match_ctx, s8.elide_entry_reds)
       mach.emit
         {
           prog := lp,
@@ -11685,21 +11689,22 @@ def mach.match_read.Read.check_value
           propagate_used := b1,
           sp_next := i15,
           skipped_safepoints := v4,
-          save_off := v5,
+          sp_owner := v5,
+          save_off := v6,
           det := bl,
           cur_b := i16,
           cur_k := i17,
           next_block := i18,
-          prims := v6,
-          jump_tables := v7,
+          prims := v7,
+          jump_tables := v8,
           webs := bw,
           web_base := i19,
-          web_loc := v8,
+          web_loc := v9,
           bs_bound := o,
           heap_context := o1,
           leaf_skip := i20,
           elide_leaf := b2,
-          rejoin := v9,
+          rejoin := v10,
           compact_cold := b3,
           entry_match_ctx := i21,
           elide_entry_reds := b4
@@ -12198,11 +12203,37 @@ def mach.emit_reg_copy_if_needed
   then mach.emit s (mach.MachOp.MovRR dst src)
   else ok s
 
+/-- [beamc_core::mach::safepoint_owner]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.safepoint_owner
+  (block : Std.Usize) (instr : Std.Usize) : Result Std.U64 := do
+  let i ← lift (UScalar.cast .U64 block)
+  let i1 ← i <<< 32#i32
+  let i2 ← lift (UScalar.cast .U64 instr)
+  ok (i1 ||| i2)
+
+/-- [beamc_core::mach::record_safepoint_owner]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.record_safepoint_owner
+  (s : mach.Sel) (i : Std.U32) : Result mach.Sel := do
+  let index ← lift (UScalar.cast .Usize i)
+  let i1 := alloc.vec.Vec.len s.sp_owner
+  if index < i1
+  then
+    let i2 ← mach.safepoint_owner s.cur_b s.cur_k
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        s.sp_owner index
+    let v := index_mut_back i2
+    ok { s with sp_owner := v }
+  else ok s
+
 /-- [beamc_core::mach::next_safepoint]:
     Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.next_safepoint (s : mach.Sel) : Result (Std.U32 × mach.Sel) := do
-  let i ← s.sp_next + 1#u32
-  ok (s.sp_next, { s with sp_next := i })
+  let s1 ← mach.record_safepoint_owner s s.sp_next
+  let i ← s1.sp_next + 1#u32
+  ok (s.sp_next, { s1 with sp_next := i })
 
 /-- [beamc_core::mach::vtype]:
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -13389,8 +13420,8 @@ def mach.bs_emit_test
     let m ← lift (core.num.U64.wrapping_sub i 1#u64)
     let i1 ← 1#u64 <<< 31#i32
     let (lp, sf, s2, s3, s4, i2, i3, i4, i5, i6, i7, i8, i9, s5, i10, i11, s6,
-      t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, bl,
-      i18, i19, i20, v6, v7, bw, i21, v8, o, o1, i22, b2, v9, b3, i23, b4) ←
+      t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, v6, bl,
+      i18, i19, i20, v7, v8, bw, i21, v9, o, o1, i22, b2, v10, b3, i23, b4) ←
       if m < i1
       then
         do
@@ -13402,10 +13433,10 @@ def mach.bs_emit_test
           s7.target, s7.locs, s7.plan, s7.use_counts, s7.ops, s7.cold,
           s7.in_cold, s7.next_label, s7.frame, s7.stack_base, s7.stack_cursor,
           s7.propagate, s7.propagate_used, s7.sp_next, s7.skipped_safepoints,
-          s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block, s7.prims,
-          s7.jump_tables, s7.webs, s7.web_base, s7.web_loc, s7.bs_bound,
-          s7.heap_context, s7.leaf_skip, s7.elide_leaf, s7.rejoin,
-          s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds)
+          s7.sp_owner, s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block,
+          s7.prims, s7.jump_tables, s7.webs, s7.web_base, s7.web_loc,
+          s7.bs_bound, s7.heap_context, s7.leaf_skip, s7.elide_leaf,
+          s7.rejoin, s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds)
       else
         do
         let s7 ← mach.emit s1 (mach.MachOp.MovRI s.ri.s1 m)
@@ -13417,10 +13448,10 @@ def mach.bs_emit_test
           s8.target, s8.locs, s8.plan, s8.use_counts, s8.ops, s8.cold,
           s8.in_cold, s8.next_label, s8.frame, s8.stack_base, s8.stack_cursor,
           s8.propagate, s8.propagate_used, s8.sp_next, s8.skipped_safepoints,
-          s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block, s8.prims,
-          s8.jump_tables, s8.webs, s8.web_base, s8.web_loc, s8.bs_bound,
-          s8.heap_context, s8.leaf_skip, s8.elide_leaf, s8.rejoin,
-          s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds)
+          s8.sp_owner, s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block,
+          s8.prims, s8.jump_tables, s8.webs, s8.web_base, s8.web_loc,
+          s8.bs_bound, s8.heap_context, s8.leaf_skip, s8.elide_leaf,
+          s8.rejoin, s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds)
     let s7 ←
       mach.emit
         {
@@ -13459,21 +13490,22 @@ def mach.bs_emit_test
           propagate_used := b1,
           sp_next := i17,
           skipped_safepoints := v4,
-          save_off := v5,
+          sp_owner := v5,
+          save_off := v6,
           det := bl,
           cur_b := i18,
           cur_k := i19,
           next_block := i20,
-          prims := v6,
-          jump_tables := v7,
+          prims := v7,
+          jump_tables := v8,
           webs := bw,
           web_base := i21,
-          web_loc := v8,
+          web_loc := v9,
           bs_bound := o,
           heap_context := o1,
           leaf_skip := i22,
           elide_leaf := b2,
-          rejoin := v9,
+          rejoin := v10,
           compact_cold := b3,
           entry_match_ctx := i23,
           elide_entry_reds := b4
@@ -38206,8 +38238,8 @@ def mach.inline_bif.sel_flatmap_bif
           let s16 ← mach.emit s15 (mach.MachOp.Jcc mach.Cond.Ne hit)
           let (lp, sf, s17, s18, s19, i5, i6, i7, i8, i9, i10, i11, i12, s20,
             i13, i14, s21, t, v, p, v1, v2, v3, b1, i15, i16, i17, i18, i19,
-            b2, i20, v4, v5, bl, i21, i22, i23, v6, v7, bw, i24, v8, o, o1,
-            i25, b3, v9, b4, i26, b5) ←
+            b2, i20, v4, v5, v6, bl, i21, i22, i23, v7, v8, bw, i24, v9, o, o1,
+            i25, b3, v10, b4, i26, b5) ←
             match const_default with
             | none =>
               do
@@ -38220,11 +38252,12 @@ def mach.inline_bif.sel_flatmap_bif
                 s22.plan, s22.use_counts, s22.ops, s22.cold, s22.in_cold,
                 s22.next_label, s22.frame, s22.stack_base, s22.stack_cursor,
                 s22.propagate, s22.propagate_used, s22.sp_next,
-                s22.skipped_safepoints, s22.save_off, s22.det, s22.cur_b,
-                s22.cur_k, s22.next_block, s22.prims, s22.jump_tables,
-                s22.webs, s22.web_base, s22.web_loc, s22.bs_bound,
-                s22.heap_context, s22.leaf_skip, s22.elide_leaf, s22.rejoin,
-                s22.compact_cold, s22.entry_match_ctx, s22.elide_entry_reds)
+                s22.skipped_safepoints, s22.sp_owner, s22.save_off, s22.det,
+                s22.cur_b, s22.cur_k, s22.next_block, s22.prims,
+                s22.jump_tables, s22.webs, s22.web_base, s22.web_loc,
+                s22.bs_bound, s22.heap_context, s22.leaf_skip, s22.elide_leaf,
+                s22.rejoin, s22.compact_cold, s22.entry_match_ctx,
+                s22.elide_entry_reds)
             | some imm =>
               do
               let s22 ← mach.emit s16 (mach.MachOp.MovRI s16.ri.cret imm)
@@ -38235,11 +38268,12 @@ def mach.inline_bif.sel_flatmap_bif
                 s22.plan, s22.use_counts, s22.ops, s22.cold, s22.in_cold,
                 s22.next_label, s22.frame, s22.stack_base, s22.stack_cursor,
                 s22.propagate, s22.propagate_used, s22.sp_next,
-                s22.skipped_safepoints, s22.save_off, s22.det, s22.cur_b,
-                s22.cur_k, s22.next_block, s22.prims, s22.jump_tables,
-                s22.webs, s22.web_base, s22.web_loc, s22.bs_bound,
-                s22.heap_context, s22.leaf_skip, s22.elide_leaf, s22.rejoin,
-                s22.compact_cold, s22.entry_match_ctx, s22.elide_entry_reds)
+                s22.skipped_safepoints, s22.sp_owner, s22.save_off, s22.det,
+                s22.cur_b, s22.cur_k, s22.next_block, s22.prims,
+                s22.jump_tables, s22.webs, s22.web_base, s22.web_loc,
+                s22.bs_bound, s22.heap_context, s22.leaf_skip, s22.elide_leaf,
+                s22.rejoin, s22.compact_cold, s22.entry_match_ctx,
+                s22.elide_entry_reds)
           let s22 ←
             mach.emit
               {
@@ -38278,21 +38312,22 @@ def mach.inline_bif.sel_flatmap_bif
                 propagate_used := b2,
                 sp_next := i20,
                 skipped_safepoints := v4,
-                save_off := v5,
+                sp_owner := v5,
+                save_off := v6,
                 det := bl,
                 cur_b := i21,
                 cur_k := i22,
                 next_block := i23,
-                prims := v6,
-                jump_tables := v7,
+                prims := v7,
+                jump_tables := v8,
                 webs := bw,
                 web_base := i24,
-                web_loc := v8,
+                web_loc := v9,
                 bs_bound := o,
                 heap_context := o1,
                 leaf_skip := i25,
                 elide_leaf := b3,
-                rejoin := v9,
+                rejoin := v10,
                 compact_cold := b4,
                 entry_match_ctx := i26,
                 elide_entry_reds := b5
@@ -38312,9 +38347,9 @@ def mach.inline_bif.sel_flatmap_bif
             let i28 ← Slice.index_usize s27.ri.args 1#usize
             let s28 ← mach.emit s27 (mach.MachOp.MovRR i27 i28)
             let (lp1, sf1, s29, s30, s31, i29, i30, i31, i32, i33, i34, i35,
-              i36, s32, i37, i38, s33, t1, v10, p1, v11, v12, v13, b6, i39,
-              i40, i41, i42, i43, b7, i44, v14, v15, bl1, i45, i46, i47, v16,
-              v17, bw1, i48, v18, o2, o3, i49, b8, v19, b9, i50, b10) ←
+              i36, s32, i37, i38, s33, t1, v11, p1, v12, v13, v14, b6, i39,
+              i40, i41, i42, i43, b7, i44, v15, v16, v17, bl1, i45, i46, i47,
+              v18, v19, bw1, i48, v20, o2, o3, i49, b8, v21, b9, i50, b10) ←
               match const_default with
               | none =>
                 do
@@ -38327,11 +38362,12 @@ def mach.inline_bif.sel_flatmap_bif
                   s34.plan, s34.use_counts, s34.ops, s34.cold, s34.in_cold,
                   s34.next_label, s34.frame, s34.stack_base, s34.stack_cursor,
                   s34.propagate, s34.propagate_used, s34.sp_next,
-                  s34.skipped_safepoints, s34.save_off, s34.det, s34.cur_b,
-                  s34.cur_k, s34.next_block, s34.prims, s34.jump_tables,
-                  s34.webs, s34.web_base, s34.web_loc, s34.bs_bound,
-                  s34.heap_context, s34.leaf_skip, s34.elide_leaf, s34.rejoin,
-                  s34.compact_cold, s34.entry_match_ctx, s34.elide_entry_reds)
+                  s34.skipped_safepoints, s34.sp_owner, s34.save_off,
+                  s34.det, s34.cur_b, s34.cur_k, s34.next_block, s34.prims,
+                  s34.jump_tables, s34.webs, s34.web_base, s34.web_loc,
+                  s34.bs_bound, s34.heap_context, s34.leaf_skip,
+                  s34.elide_leaf, s34.rejoin, s34.compact_cold,
+                  s34.entry_match_ctx, s34.elide_entry_reds)
               | some imm =>
                 do
                 let i51 ← Slice.index_usize s28.ri.args 4#usize
@@ -38343,11 +38379,12 @@ def mach.inline_bif.sel_flatmap_bif
                   s34.plan, s34.use_counts, s34.ops, s34.cold, s34.in_cold,
                   s34.next_label, s34.frame, s34.stack_base, s34.stack_cursor,
                   s34.propagate, s34.propagate_used, s34.sp_next,
-                  s34.skipped_safepoints, s34.save_off, s34.det, s34.cur_b,
-                  s34.cur_k, s34.next_block, s34.prims, s34.jump_tables,
-                  s34.webs, s34.web_base, s34.web_loc, s34.bs_bound,
-                  s34.heap_context, s34.leaf_skip, s34.elide_leaf, s34.rejoin,
-                  s34.compact_cold, s34.entry_match_ctx, s34.elide_entry_reds)
+                  s34.skipped_safepoints, s34.sp_owner, s34.save_off,
+                  s34.det, s34.cur_b, s34.cur_k, s34.next_block, s34.prims,
+                  s34.jump_tables, s34.webs, s34.web_base, s34.web_loc,
+                  s34.bs_bound, s34.heap_context, s34.leaf_skip,
+                  s34.elide_leaf, s34.rejoin, s34.compact_cold,
+                  s34.entry_match_ctx, s34.elide_entry_reds)
             let i51 ← Slice.index_usize s30 1#usize
             let i52 ← lift (core.convert.num.FromU64U32.from direct_key_id)
             let s34 ←
@@ -38374,11 +38411,11 @@ def mach.inline_bif.sel_flatmap_bif
                     },
                   nothrow := s33,
                   target := t1,
-                  locs := v10,
+                  locs := v11,
                   plan := p1,
-                  use_counts := v11,
-                  ops := v12,
-                  cold := v13,
+                  use_counts := v12,
+                  ops := v13,
+                  cold := v14,
                   in_cold := b6,
                   next_label := i39,
                   frame := i40,
@@ -38387,22 +38424,23 @@ def mach.inline_bif.sel_flatmap_bif
                   propagate := i43,
                   propagate_used := b7,
                   sp_next := i44,
-                  skipped_safepoints := v14,
-                  save_off := v15,
+                  skipped_safepoints := v15,
+                  sp_owner := v16,
+                  save_off := v17,
                   det := bl1,
                   cur_b := i45,
                   cur_k := i46,
                   next_block := i47,
-                  prims := v16,
-                  jump_tables := v17,
+                  prims := v18,
+                  jump_tables := v19,
                   webs := bw1,
                   web_base := i48,
-                  web_loc := v18,
+                  web_loc := v20,
                   bs_bound := o2,
                   heap_context := o3,
                   leaf_skip := i49,
                   elide_leaf := b8,
-                  rejoin := v19,
+                  rejoin := v21,
                   compact_cold := b9,
                   entry_match_ctx := i50,
                   elide_entry_reds := b10
@@ -38462,8 +38500,8 @@ def mach.inline_bif.sel_flatmap_bif
         let s14 ← mach.emit s13 (mach.MachOp.Jcc mach.Cond.Ne hit)
         let (lp, sf, s15, s16, s17, i4, i5, i6, i7, i8, i9, i10, i11, s18, i12,
           i13, s19, t, v, p, v1, v2, v3, b1, i14, i15, i16, i17, i18, b2, i19,
-          v4, v5, bl, i20, i21, i22, v6, v7, bw, i23, v8, o, o1, i24, b3, v9,
-          b4, i25, b5) ←
+          v4, v5, v6, bl, i20, i21, i22, v7, v8, bw, i23, v9, o, o1, i24, b3,
+          v10, b4, i25, b5) ←
           match const_default with
           | none =>
             do
@@ -38477,8 +38515,8 @@ def mach.inline_bif.sel_flatmap_bif
               s20.plan, s20.use_counts, s20.ops, s20.cold, s20.in_cold,
               s20.next_label, s20.frame, s20.stack_base, s20.stack_cursor,
               s20.propagate, s20.propagate_used, s20.sp_next,
-              s20.skipped_safepoints, s20.save_off, s20.det, s20.cur_b,
-              s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
+              s20.skipped_safepoints, s20.sp_owner, s20.save_off, s20.det,
+              s20.cur_b, s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
               s20.webs, s20.web_base, s20.web_loc, s20.bs_bound,
               s20.heap_context, s20.leaf_skip, s20.elide_leaf, s20.rejoin,
               s20.compact_cold, s20.entry_match_ctx, s20.elide_entry_reds)
@@ -38492,8 +38530,8 @@ def mach.inline_bif.sel_flatmap_bif
               s20.plan, s20.use_counts, s20.ops, s20.cold, s20.in_cold,
               s20.next_label, s20.frame, s20.stack_base, s20.stack_cursor,
               s20.propagate, s20.propagate_used, s20.sp_next,
-              s20.skipped_safepoints, s20.save_off, s20.det, s20.cur_b,
-              s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
+              s20.skipped_safepoints, s20.sp_owner, s20.save_off, s20.det,
+              s20.cur_b, s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
               s20.webs, s20.web_base, s20.web_loc, s20.bs_bound,
               s20.heap_context, s20.leaf_skip, s20.elide_leaf, s20.rejoin,
               s20.compact_cold, s20.entry_match_ctx, s20.elide_entry_reds)
@@ -38535,21 +38573,22 @@ def mach.inline_bif.sel_flatmap_bif
               propagate_used := b2,
               sp_next := i19,
               skipped_safepoints := v4,
-              save_off := v5,
+              sp_owner := v5,
+              save_off := v6,
               det := bl,
               cur_b := i20,
               cur_k := i21,
               next_block := i22,
-              prims := v6,
-              jump_tables := v7,
+              prims := v7,
+              jump_tables := v8,
               webs := bw,
               web_base := i23,
-              web_loc := v8,
+              web_loc := v9,
               bs_bound := o,
               heap_context := o1,
               leaf_skip := i24,
               elide_leaf := b3,
-              rejoin := v9,
+              rejoin := v10,
               compact_cold := b4,
               entry_match_ctx := i25,
               elide_entry_reds := b5
@@ -38568,9 +38607,9 @@ def mach.inline_bif.sel_flatmap_bif
           let i27 ← Slice.index_usize s25.ri.args 1#usize
           let s26 ← mach.emit s25 (mach.MachOp.MovRR i26 i27)
           let (lp1, sf1, s27, s28, s29, i28, i29, i30, i31, i32, i33, i34, i35,
-            s30, i36, i37, s31, t1, v10, p1, v11, v12, v13, b6, i38, i39, i40,
-            i41, i42, b7, i43, v14, v15, bl1, i44, i45, i46, v16, v17, bw1,
-            i47, v18, o2, o3, i48, b8, v19, b9, i49, b10) ←
+            s30, i36, i37, s31, t1, v11, p1, v12, v13, v14, b6, i38, i39, i40,
+            i41, i42, b7, i43, v15, v16, v17, bl1, i44, i45, i46, v18, v19,
+            bw1, i47, v20, o2, o3, i48, b8, v21, b9, i49, b10) ←
             match const_default with
             | none =>
               do
@@ -38584,11 +38623,12 @@ def mach.inline_bif.sel_flatmap_bif
                 s32.plan, s32.use_counts, s32.ops, s32.cold, s32.in_cold,
                 s32.next_label, s32.frame, s32.stack_base, s32.stack_cursor,
                 s32.propagate, s32.propagate_used, s32.sp_next,
-                s32.skipped_safepoints, s32.save_off, s32.det, s32.cur_b,
-                s32.cur_k, s32.next_block, s32.prims, s32.jump_tables,
-                s32.webs, s32.web_base, s32.web_loc, s32.bs_bound,
-                s32.heap_context, s32.leaf_skip, s32.elide_leaf, s32.rejoin,
-                s32.compact_cold, s32.entry_match_ctx, s32.elide_entry_reds)
+                s32.skipped_safepoints, s32.sp_owner, s32.save_off, s32.det,
+                s32.cur_b, s32.cur_k, s32.next_block, s32.prims,
+                s32.jump_tables, s32.webs, s32.web_base, s32.web_loc,
+                s32.bs_bound, s32.heap_context, s32.leaf_skip, s32.elide_leaf,
+                s32.rejoin, s32.compact_cold, s32.entry_match_ctx,
+                s32.elide_entry_reds)
             | some imm =>
               do
               let i50 ← Slice.index_usize s26.ri.args 4#usize
@@ -38600,11 +38640,12 @@ def mach.inline_bif.sel_flatmap_bif
                 s32.plan, s32.use_counts, s32.ops, s32.cold, s32.in_cold,
                 s32.next_label, s32.frame, s32.stack_base, s32.stack_cursor,
                 s32.propagate, s32.propagate_used, s32.sp_next,
-                s32.skipped_safepoints, s32.save_off, s32.det, s32.cur_b,
-                s32.cur_k, s32.next_block, s32.prims, s32.jump_tables,
-                s32.webs, s32.web_base, s32.web_loc, s32.bs_bound,
-                s32.heap_context, s32.leaf_skip, s32.elide_leaf, s32.rejoin,
-                s32.compact_cold, s32.entry_match_ctx, s32.elide_entry_reds)
+                s32.skipped_safepoints, s32.sp_owner, s32.save_off, s32.det,
+                s32.cur_b, s32.cur_k, s32.next_block, s32.prims,
+                s32.jump_tables, s32.webs, s32.web_base, s32.web_loc,
+                s32.bs_bound, s32.heap_context, s32.leaf_skip, s32.elide_leaf,
+                s32.rejoin, s32.compact_cold, s32.entry_match_ctx,
+                s32.elide_entry_reds)
           let i50 ← Slice.index_usize s28 1#usize
           let i51 ← lift (core.convert.num.FromU64U32.from direct_key_id)
           let s32 ←
@@ -38631,11 +38672,11 @@ def mach.inline_bif.sel_flatmap_bif
                   },
                 nothrow := s31,
                 target := t1,
-                locs := v10,
+                locs := v11,
                 plan := p1,
-                use_counts := v11,
-                ops := v12,
-                cold := v13,
+                use_counts := v12,
+                ops := v13,
+                cold := v14,
                 in_cold := b6,
                 next_label := i38,
                 frame := i39,
@@ -38644,22 +38685,23 @@ def mach.inline_bif.sel_flatmap_bif
                 propagate := i42,
                 propagate_used := b7,
                 sp_next := i43,
-                skipped_safepoints := v14,
-                save_off := v15,
+                skipped_safepoints := v15,
+                sp_owner := v16,
+                save_off := v17,
                 det := bl1,
                 cur_b := i44,
                 cur_k := i45,
                 next_block := i46,
-                prims := v16,
-                jump_tables := v17,
+                prims := v18,
+                jump_tables := v19,
                 webs := bw1,
                 web_base := i47,
-                web_loc := v18,
+                web_loc := v20,
                 bs_bound := o2,
                 heap_context := o3,
                 leaf_skip := i48,
                 elide_leaf := b8,
-                rejoin := v19,
+                rejoin := v21,
                 compact_cold := b9,
                 entry_match_ctx := i49,
                 elide_entry_reds := b10
@@ -44509,9 +44551,9 @@ def mach.equality_tests
       let b ←
         mach.TermCmp.Insts.CoreCmpPartialEqTermCmp.eq mode mach.TermCmp.Exact
       let (lp, sf, s5, s6, s7, i, i1, i2, i3, i4, i5, i6, i7, s8, i8, i9, s9,
-        t, v, p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, bl,
-        i16, i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b3, v9, b4, i21, b5)
-        ←
+        t, v, p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, v6,
+        bl, i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b3, v10, b4, i21,
+        b5) ←
         if b
         then
           do
@@ -44532,11 +44574,11 @@ def mach.equality_tests
             s16.plan, s16.use_counts, s16.ops, s16.cold, s16.in_cold,
             s16.next_label, s16.frame, s16.stack_base, s16.stack_cursor,
             s16.propagate, s16.propagate_used, s16.sp_next,
-            s16.skipped_safepoints, s16.save_off, s16.det, s16.cur_b,
-            s16.cur_k, s16.next_block, s16.prims, s16.jump_tables, s16.webs,
-            s16.web_base, s16.web_loc, s16.bs_bound, s16.heap_context,
-            s16.leaf_skip, s16.elide_leaf, s16.rejoin, s16.compact_cold,
-            s16.entry_match_ctx, s16.elide_entry_reds)
+            s16.skipped_safepoints, s16.sp_owner, s16.save_off, s16.det,
+            s16.cur_b, s16.cur_k, s16.next_block, s16.prims, s16.jump_tables,
+            s16.webs, s16.web_base, s16.web_loc, s16.bs_bound,
+            s16.heap_context, s16.leaf_skip, s16.elide_leaf, s16.rejoin,
+            s16.compact_cold, s16.entry_match_ctx, s16.elide_entry_reds)
         else
           do
           let s10 ←
@@ -44552,11 +44594,11 @@ def mach.equality_tests
             s13.plan, s13.use_counts, s13.ops, s13.cold, s13.in_cold,
             s13.next_label, s13.frame, s13.stack_base, s13.stack_cursor,
             s13.propagate, s13.propagate_used, s13.sp_next,
-            s13.skipped_safepoints, s13.save_off, s13.det, s13.cur_b,
-            s13.cur_k, s13.next_block, s13.prims, s13.jump_tables, s13.webs,
-            s13.web_base, s13.web_loc, s13.bs_bound, s13.heap_context,
-            s13.leaf_skip, s13.elide_leaf, s13.rejoin, s13.compact_cold,
-            s13.entry_match_ctx, s13.elide_entry_reds)
+            s13.skipped_safepoints, s13.sp_owner, s13.save_off, s13.det,
+            s13.cur_b, s13.cur_k, s13.next_block, s13.prims, s13.jump_tables,
+            s13.webs, s13.web_base, s13.web_loc, s13.bs_bound,
+            s13.heap_context, s13.leaf_skip, s13.elide_leaf, s13.rejoin,
+            s13.compact_cold, s13.entry_match_ctx, s13.elide_entry_reds)
       let s10 ←
         mach.emit
           {
@@ -44595,21 +44637,22 @@ def mach.equality_tests
             propagate_used := b2,
             sp_next := i15,
             skipped_safepoints := v4,
-            save_off := v5,
+            sp_owner := v5,
+            save_off := v6,
             det := bl,
             cur_b := i16,
             cur_k := i17,
             next_block := i18,
-            prims := v6,
-            jump_tables := v7,
+            prims := v7,
+            jump_tables := v8,
             webs := bw,
             web_base := i19,
-            web_loc := v8,
+            web_loc := v9,
             bs_bound := o,
             heap_context := o1,
             leaf_skip := i20,
             elide_leaf := b3,
-            rejoin := v9,
+            rejoin := v10,
             compact_cold := b4,
             entry_match_ctx := i21,
             elide_entry_reds := b5
@@ -66193,8 +66236,8 @@ def mach.switch_opt.emit_key_range_check
   then ok s
   else
     let (lp, sf, s1, s2, s3, i, i1, i2, i3, i4, i5, i6, i7, s4, i8, i9, s5, t,
-      v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, bl, i16,
-      i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3, i21, b4) ←
+      v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, v6, bl,
+      i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21, b4) ←
       if signed
       then
         do
@@ -66212,11 +66255,11 @@ def mach.switch_opt.emit_key_range_check
           s10.plan, s10.use_counts, s10.ops, s10.cold, s10.in_cold,
           s10.next_label, s10.frame, s10.stack_base, s10.stack_cursor,
           s10.propagate, s10.propagate_used, s10.sp_next,
-          s10.skipped_safepoints, s10.save_off, s10.det, s10.cur_b, s10.cur_k,
-          s10.next_block, s10.prims, s10.jump_tables, s10.webs, s10.web_base,
-          s10.web_loc, s10.bs_bound, s10.heap_context, s10.leaf_skip,
-          s10.elide_leaf, s10.rejoin, s10.compact_cold, s10.entry_match_ctx,
-          s10.elide_entry_reds)
+          s10.skipped_safepoints, s10.sp_owner, s10.save_off, s10.det,
+          s10.cur_b, s10.cur_k, s10.next_block, s10.prims, s10.jump_tables,
+          s10.webs, s10.web_base, s10.web_loc, s10.bs_bound, s10.heap_context,
+          s10.leaf_skip, s10.elide_leaf, s10.rejoin, s10.compact_cold,
+          s10.entry_match_ctx, s10.elide_entry_reds)
       else
         do
         let s6 ← mach.emit s (mach.MachOp.MovRR s.ri.s0 key)
@@ -66230,10 +66273,10 @@ def mach.switch_opt.emit_key_range_check
           s9.target, s9.locs, s9.plan, s9.use_counts, s9.ops, s9.cold,
           s9.in_cold, s9.next_label, s9.frame, s9.stack_base, s9.stack_cursor,
           s9.propagate, s9.propagate_used, s9.sp_next, s9.skipped_safepoints,
-          s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block, s9.prims,
-          s9.jump_tables, s9.webs, s9.web_base, s9.web_loc, s9.bs_bound,
-          s9.heap_context, s9.leaf_skip, s9.elide_leaf, s9.rejoin,
-          s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds)
+          s9.sp_owner, s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block,
+          s9.prims, s9.jump_tables, s9.webs, s9.web_base, s9.web_loc,
+          s9.bs_bound, s9.heap_context, s9.leaf_skip, s9.elide_leaf,
+          s9.rejoin, s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds)
     mach.switch_opt.record_switch_propagation
       {
         prog := lp,
@@ -66271,21 +66314,22 @@ def mach.switch_opt.emit_key_range_check
         propagate_used := b1,
         sp_next := i15,
         skipped_safepoints := v4,
-        save_off := v5,
+        sp_owner := v5,
+        save_off := v6,
         det := bl,
         cur_b := i16,
         cur_k := i17,
         next_block := i18,
-        prims := v6,
-        jump_tables := v7,
+        prims := v7,
+        jump_tables := v8,
         webs := bw,
         web_base := i19,
-        web_loc := v8,
+        web_loc := v9,
         bs_bound := o,
         heap_context := o1,
         leaf_skip := i20,
         elide_leaf := b2,
-        rejoin := v9,
+        rejoin := v10,
         compact_cold := b3,
         entry_match_ctx := i21,
         elide_entry_reds := b4
@@ -69116,8 +69160,8 @@ def mach.type_guard.guard_branches_reg
     let s1 ← mach.emit s (mach.MachOp.Load s.ri.s0 reg i)
     let i1 ← 1#u32 <<< 24#i32
     let (lp, sf, s2, s3, s4, i2, i3, i4, i5, i6, i7, i8, i9, s5, i10, i11, s6,
-      t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, bl,
-      i18, i19, i20, v6, v7, bw, i21, v8, o, o1, i22, b2, v9, b3, i23, b4) ←
+      t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, v6, bl,
+      i18, i19, i20, v7, v8, bw, i21, v9, o, o1, i22, b2, v10, b3, i23, b4) ←
       if arity < i1
       then
         do
@@ -69132,10 +69176,10 @@ def mach.type_guard.guard_branches_reg
           s7.target, s7.locs, s7.plan, s7.use_counts, s7.ops, s7.cold,
           s7.in_cold, s7.next_label, s7.frame, s7.stack_base, s7.stack_cursor,
           s7.propagate, s7.propagate_used, s7.sp_next, s7.skipped_safepoints,
-          s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block, s7.prims,
-          s7.jump_tables, s7.webs, s7.web_base, s7.web_loc, s7.bs_bound,
-          s7.heap_context, s7.leaf_skip, s7.elide_leaf, s7.rejoin,
-          s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds)
+          s7.sp_owner, s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block,
+          s7.prims, s7.jump_tables, s7.webs, s7.web_base, s7.web_loc,
+          s7.bs_bound, s7.heap_context, s7.leaf_skip, s7.elide_leaf,
+          s7.rejoin, s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds)
       else
         do
         let s7 ←
@@ -69148,10 +69192,10 @@ def mach.type_guard.guard_branches_reg
           s8.target, s8.locs, s8.plan, s8.use_counts, s8.ops, s8.cold,
           s8.in_cold, s8.next_label, s8.frame, s8.stack_base, s8.stack_cursor,
           s8.propagate, s8.propagate_used, s8.sp_next, s8.skipped_safepoints,
-          s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block, s8.prims,
-          s8.jump_tables, s8.webs, s8.web_base, s8.web_loc, s8.bs_bound,
-          s8.heap_context, s8.leaf_skip, s8.elide_leaf, s8.rejoin,
-          s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds)
+          s8.sp_owner, s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block,
+          s8.prims, s8.jump_tables, s8.webs, s8.web_base, s8.web_loc,
+          s8.bs_bound, s8.heap_context, s8.leaf_skip, s8.elide_leaf,
+          s8.rejoin, s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds)
     mach.type_guard.branch_eq
       {
         prog := lp,
@@ -69189,21 +69233,22 @@ def mach.type_guard.guard_branches_reg
         propagate_used := b1,
         sp_next := i17,
         skipped_safepoints := v4,
-        save_off := v5,
+        sp_owner := v5,
+        save_off := v6,
         det := bl,
         cur_b := i18,
         cur_k := i19,
         next_block := i20,
-        prims := v6,
-        jump_tables := v7,
+        prims := v7,
+        jump_tables := v8,
         webs := bw,
         web_base := i21,
-        web_loc := v8,
+        web_loc := v9,
         bs_bound := o,
         heap_context := o1,
         leaf_skip := i22,
         elide_leaf := b2,
-        rejoin := v9,
+        rejoin := v10,
         compact_cold := b3,
         entry_match_ctx := i23,
         elide_entry_reds := b4
@@ -69391,6 +69436,26 @@ def mach.type_guard.tuple_arity_fused_branches
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     ok (r1, s)
+
+/-- [beamc_core::mach::attribute_last_safepoint]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.attribute_last_safepoint
+  (s : mach.Sel) (instr : Std.Usize) : Result mach.Sel := do
+  if s.sp_next > 0#u32
+  then
+    let i ← s.sp_next - 1#u32
+    let index ← lift (UScalar.cast .Usize i)
+    let i1 := alloc.vec.Vec.len s.sp_owner
+    if index < i1
+    then
+      let i2 ← mach.safepoint_owner s.cur_b instr
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
+          s.sp_owner index
+      let v := index_mut_back i2
+      ok { s with sp_owner := v }
+    else ok s
+  else ok s
 
 /-- [beamc_core::mach::emit_compare]:
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -72924,9 +72989,10 @@ def mach.emit_fused_branch
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
+      let s3 ← mach.attribute_last_safepoint s2 fk
       let i ← lift (UScalar.hcast .I32 beamc_core.abi.TERM_THE_NON_VALUE)
-      let s3 ← mach.emit s2 (mach.MachOp.CmpRI val i)
-      ok (core.result.Result.Ok (some mach.Cond.Ne), s3)
+      let s4 ← mach.emit s3 (mach.MachOp.CmpRI val i)
+      ok (core.result.Result.Ok (some mach.Cond.Ne), s4)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -78171,8 +78237,8 @@ def mach.byte_scan.emit_sized_short_word
   let (next, s1) ← mach.new_label s
   let s2 ← mach.byte_scan.check_short_word_size s1 remaining cost size next
   let (lp, sf, s3, s4, s5, i, i1, i2, i3, i4, i5, i6, i7, s6, i8, i9, s7, t1,
-    v, p1, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, bl, i16,
-    i17, i18, v6, v7, bw, i19, v8, o, o1, i20, b2, v9, b3, i21, b4) ←
+    v, p1, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, v6, bl,
+    i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21, b4) ←
     match padding with
     | none =>
       do
@@ -78185,9 +78251,9 @@ def mach.byte_scan.emit_sized_short_word
         s9.target, s9.locs, s9.plan, s9.use_counts, s9.ops, s9.cold,
         s9.in_cold, s9.next_label, s9.frame, s9.stack_base, s9.stack_cursor,
         s9.propagate, s9.propagate_used, s9.sp_next, s9.skipped_safepoints,
-        s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block, s9.prims,
-        s9.jump_tables, s9.webs, s9.web_base, s9.web_loc, s9.bs_bound,
-        s9.heap_context, s9.leaf_skip, s9.elide_leaf, s9.rejoin,
+        s9.sp_owner, s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block,
+        s9.prims, s9.jump_tables, s9.webs, s9.web_base, s9.web_loc,
+        s9.bs_bound, s9.heap_context, s9.leaf_skip, s9.elide_leaf, s9.rejoin,
         s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds)
     | some padding1 =>
       do
@@ -78201,11 +78267,11 @@ def mach.byte_scan.emit_sized_short_word
         s10.nothrow, s10.target, s10.locs, s10.plan, s10.use_counts,
         s10.ops, s10.cold, s10.in_cold, s10.next_label, s10.frame,
         s10.stack_base, s10.stack_cursor, s10.propagate, s10.propagate_used,
-        s10.sp_next, s10.skipped_safepoints, s10.save_off, s10.det, s10.cur_b,
-        s10.cur_k, s10.next_block, s10.prims, s10.jump_tables, s10.webs,
-        s10.web_base, s10.web_loc, s10.bs_bound, s10.heap_context,
-        s10.leaf_skip, s10.elide_leaf, s10.rejoin, s10.compact_cold,
-        s10.entry_match_ctx, s10.elide_entry_reds)
+        s10.sp_next, s10.skipped_safepoints, s10.sp_owner, s10.save_off,
+        s10.det, s10.cur_b, s10.cur_k, s10.next_block, s10.prims,
+        s10.jump_tables, s10.webs, s10.web_base, s10.web_loc, s10.bs_bound,
+        s10.heap_context, s10.leaf_skip, s10.elide_leaf, s10.rejoin,
+        s10.compact_cold, s10.entry_match_ctx, s10.elide_entry_reds)
   mach.emit
     {
       prog := lp,
@@ -78243,21 +78309,22 @@ def mach.byte_scan.emit_sized_short_word
       propagate_used := b1,
       sp_next := i15,
       skipped_safepoints := v4,
-      save_off := v5,
+      sp_owner := v5,
+      save_off := v6,
       det := bl,
       cur_b := i16,
       cur_k := i17,
       next_block := i18,
-      prims := v6,
-      jump_tables := v7,
+      prims := v7,
+      jump_tables := v8,
       webs := bw,
       web_base := i19,
-      web_loc := v8,
+      web_loc := v9,
       bs_bound := o,
       heap_context := o1,
       leaf_skip := i20,
       elide_leaf := b2,
-      rejoin := v9,
+      rejoin := v10,
       compact_cold := b3,
       entry_match_ctx := i21,
       elide_entry_reds := b4
@@ -78334,12 +78401,12 @@ def mach.byte_scan.emit_scan_loop.body
     (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) × mach.Plan × (alloc.vec.Vec
     Std.U8) × (alloc.vec.Vec mach.MachOp) × (alloc.vec.Vec mach.MachOp) ×
     Bool × Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32 × Bool ×
-    Std.U32 × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.I32) ×
-    lower_rt.BlockLive × Std.Usize × Std.Usize × Std.U32 × (alloc.vec.Vec
-    ssa.PrimOp) × (alloc.vec.Vec mach.JumpTable) × lower_rt.BsWebs × Std.U32
-    × (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) × (Option (Std.U32 ×
-    Std.U64)) × (Option ssa.ValId) × Std.U32 × Bool × (alloc.vec.Vec
-    (Std.U32 × Std.U64)) × Bool × Std.U64 × Bool))
+    Std.U32 × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U64) ×
+    (alloc.vec.Vec Std.I32) × lower_rt.BlockLive × Std.Usize × Std.Usize ×
+    Std.U32 × (alloc.vec.Vec ssa.PrimOp) × (alloc.vec.Vec mach.JumpTable) ×
+    lower_rt.BsWebs × Std.U32 × (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) ×
+    (Option (Std.U32 × Std.U64)) × (Option ssa.ValId) × Std.U32 × Bool ×
+    (alloc.vec.Vec (Std.U32 × Std.U64)) × Bool × Std.U64 × Bool))
   := do
   let s1 ← lift (Array.to_slice updates)
   let i1 := Slice.len s1
@@ -78359,10 +78426,11 @@ def mach.byte_scan.emit_scan_loop.body
       s.ri.stack_slack, s.ri.falloc, s.ri.fs0, s.ri.fs1, s.nothrow, s.target,
       s.locs, s.plan, s.use_counts, s.ops, s.cold, s.in_cold, s.next_label,
       s.frame, s.stack_base, s.stack_cursor, s.propagate, s.propagate_used,
-      s.sp_next, s.skipped_safepoints, s.save_off, s.det, s.cur_b, s.cur_k,
-      s.next_block, s.prims, s.jump_tables, s.webs, s.web_base, s.web_loc,
-      s.bs_bound, s.heap_context, s.leaf_skip, s.elide_leaf, s.rejoin,
-      s.compact_cold, s.entry_match_ctx, s.elide_entry_reds))
+      s.sp_next, s.skipped_safepoints, s.sp_owner, s.save_off, s.det,
+      s.cur_b, s.cur_k, s.next_block, s.prims, s.jump_tables, s.webs,
+      s.web_base, s.web_loc, s.bs_bound, s.heap_context, s.leaf_skip,
+      s.elide_leaf, s.rejoin, s.compact_cold, s.entry_match_ctx,
+      s.elide_entry_reds))
 
 /-- [beamc_core::mach::byte_scan::emit_scan]: loop 0:
     Source: 'crates/beamc-core/src/mach/byte_scan.rs' -/
@@ -78377,11 +78445,12 @@ def mach.byte_scan.emit_scan_loop
     mach.Plan × (alloc.vec.Vec Std.U8) × (alloc.vec.Vec mach.MachOp) ×
     (alloc.vec.Vec mach.MachOp) × Bool × Std.U32 × Std.U32 × Std.U32 ×
     Std.U32 × Std.U32 × Bool × Std.U32 × (alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.I32) × lower_rt.BlockLive × Std.Usize × Std.Usize ×
-    Std.U32 × (alloc.vec.Vec ssa.PrimOp) × (alloc.vec.Vec mach.JumpTable) ×
-    lower_rt.BsWebs × Std.U32 × (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) ×
-    (Option (Std.U32 × Std.U64)) × (Option ssa.ValId) × Std.U32 × Bool ×
-    (alloc.vec.Vec (Std.U32 × Std.U64)) × Bool × Std.U64 × Bool)
+    (alloc.vec.Vec Std.U64) × (alloc.vec.Vec Std.I32) × lower_rt.BlockLive ×
+    Std.Usize × Std.Usize × Std.U32 × (alloc.vec.Vec ssa.PrimOp) ×
+    (alloc.vec.Vec mach.JumpTable) × lower_rt.BsWebs × Std.U32 ×
+    (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) × (Option (Std.U32 × Std.U64))
+    × (Option ssa.ValId) × Std.U32 × Bool × (alloc.vec.Vec (Std.U32 ×
+    Std.U64)) × Bool × Std.U64 × Bool)
   := do
   loop
     (fun (s1, i1) => mach.byte_scan.emit_scan_loop.body word bits ctx updates
@@ -78498,8 +78567,8 @@ def mach.byte_scan.emit_scan
       else
         let (lp, sf, s23, s24, s25, i5, i6, i7, i8, i9, i10, i11, i12, s26,
           i13, i14, s27, t, v, p, v1, v2, v3, b2, i15, i16, i17, i18, i19, b3,
-          i20, v4, v5, bl, i21, i22, i23, v6, v7, bw, i24, v8, o, o1, i25, b4,
-          v9, b5, i26, b6) ←
+          i20, v4, v5, v6, bl, i21, i22, i23, v7, v8, bw, i24, v9, o, o1, i25,
+          b4, v10, b5, i26, b6) ←
           match partial_prefix with
           | none =>
             do
@@ -78513,8 +78582,8 @@ def mach.byte_scan.emit_scan
               s28.plan, s28.use_counts, s28.ops, s28.cold, s28.in_cold,
               s28.next_label, s28.frame, s28.stack_base, s28.stack_cursor,
               s28.propagate, s28.propagate_used, s28.sp_next,
-              s28.skipped_safepoints, s28.save_off, s28.det, s28.cur_b,
-              s28.cur_k, s28.next_block, s28.prims, s28.jump_tables,
+              s28.skipped_safepoints, s28.sp_owner, s28.save_off, s28.det,
+              s28.cur_b, s28.cur_k, s28.next_block, s28.prims, s28.jump_tables,
               s28.webs, s28.web_base, s28.web_loc, s28.bs_bound,
               s28.heap_context, s28.leaf_skip, s28.elide_leaf, s28.rejoin,
               s28.compact_cold, s28.entry_match_ctx, s28.elide_entry_reds)
@@ -78533,8 +78602,8 @@ def mach.byte_scan.emit_scan
               s30.plan, s30.use_counts, s30.ops, s30.cold, s30.in_cold,
               s30.next_label, s30.frame, s30.stack_base, s30.stack_cursor,
               s30.propagate, s30.propagate_used, s30.sp_next,
-              s30.skipped_safepoints, s30.save_off, s30.det, s30.cur_b,
-              s30.cur_k, s30.next_block, s30.prims, s30.jump_tables,
+              s30.skipped_safepoints, s30.sp_owner, s30.save_off, s30.det,
+              s30.cur_b, s30.cur_k, s30.next_block, s30.prims, s30.jump_tables,
               s30.webs, s30.web_base, s30.web_loc, s30.bs_bound,
               s30.heap_context, s30.leaf_skip, s30.elide_leaf, s30.rejoin,
               s30.compact_cold, s30.entry_match_ctx, s30.elide_entry_reds)
@@ -78576,21 +78645,22 @@ def mach.byte_scan.emit_scan
               propagate_used := b3,
               sp_next := i20,
               skipped_safepoints := v4,
-              save_off := v5,
+              sp_owner := v5,
+              save_off := v6,
               det := bl,
               cur_b := i21,
               cur_k := i22,
               next_block := i23,
-              prims := v6,
-              jump_tables := v7,
+              prims := v7,
+              jump_tables := v8,
               webs := bw,
               web_base := i24,
-              web_loc := v8,
+              web_loc := v9,
               bs_bound := o,
               heap_context := o1,
               leaf_skip := i25,
               elide_leaf := b4,
-              rejoin := v9,
+              rejoin := v10,
               compact_cold := b5,
               entry_match_ctx := i26,
               elide_entry_reds := b6
@@ -78607,9 +78677,9 @@ def mach.byte_scan.emit_scan
           match cf3 with
           | core.ops.control_flow.ControlFlow.Continue _ =>
             let (lp1, sf1, s32, s33, s34, i28, i29, i30, i31, i32, i33, i34,
-              i35, s35, i36, i37, s36, t1, v10, p1, v11, v12, v13, b7, i38,
-              i39, i40, i41, i42, b8, i43, v14, v15, bl1, i44, i45, i46, v16,
-              v17, bw1, i47, v18, o2, o3, i48, b9, v19, b10, i49, b11) ←
+              i35, s35, i36, i37, s36, t1, v11, p1, v12, v13, v14, b7, i38,
+              i39, i40, i41, i42, b8, i43, v15, v16, v17, bl1, i44, i45, i46,
+              v18, v19, bw1, i47, v20, o2, o3, i48, b9, v21, b10, i49, b11) ←
               mach.byte_scan.emit_scan_loop s31 s.ri.s0 bits val1
                 (Array.make 2#usize [
                   (remaining, mach.AluOp.Sub), (position, mach.AluOp.Add)
@@ -78638,11 +78708,11 @@ def mach.byte_scan.emit_scan
                     },
                   nothrow := s36,
                   target := t1,
-                  locs := v10,
+                  locs := v11,
                   plan := p1,
-                  use_counts := v11,
-                  ops := v12,
-                  cold := v13,
+                  use_counts := v12,
+                  ops := v13,
+                  cold := v14,
                   in_cold := b7,
                   next_label := i38,
                   frame := i39,
@@ -78651,22 +78721,23 @@ def mach.byte_scan.emit_scan
                   propagate := i42,
                   propagate_used := b8,
                   sp_next := i43,
-                  skipped_safepoints := v14,
-                  save_off := v15,
+                  skipped_safepoints := v15,
+                  sp_owner := v16,
+                  save_off := v17,
                   det := bl1,
                   cur_b := i44,
                   cur_k := i45,
                   next_block := i46,
-                  prims := v16,
-                  jump_tables := v17,
+                  prims := v18,
+                  jump_tables := v19,
                   webs := bw1,
                   web_base := i47,
-                  web_loc := v18,
+                  web_loc := v20,
                   bs_bound := o2,
                   heap_context := o3,
                   leaf_skip := i48,
                   elide_leaf := b9,
-                  rejoin := v19,
+                  rejoin := v21,
                   compact_cold := b10,
                   entry_match_ctx := i49,
                   elide_entry_reds := b11
@@ -78710,14 +78781,14 @@ def mach.byte_scan.emit_scan
               let s43 ← mach.emit s42 (mach.MachOp.Jcc mach.Cond.Ne scalar)
               let (ops, back) ←
                 if s43.in_cold
-                then ok (s43.cold, fun v20 => (s43.ops, v20))
-                else ok (s43.ops, fun v20 => (v20, s43.cold))
+                then ok (s43.cold, fun v22 => (s43.ops, v22))
+                else ok (s43.ops, fun v22 => (v22, s43.cold))
               let ops1 ←
                 mach.byte_scan.write_mask_prefix ops scratch.data scratch.temp
-              let (v20, v21) := back ops1
+              let (v22, v23) := back ops1
               let (r4, s44) ←
                 mach.byte_scan.emit_advance
-                  { s43 with ops := v20, cold := v21 } scan val1 scratch.data
+                  { s43 with ops := v22, cold := v23 } scan val1 scratch.data
                   scratch.temp advance scalar none true false
               let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
               match cf4 with
@@ -85233,7 +85304,7 @@ def mach.saved_csr_mask_for_locs
   mach.saved_csr_mask_for_locs_loop t locs 0#u8 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::from_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2247:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2250:1 -/
 def mach.Sel.from_parts
   (inputs : mach.SelectionInputs) (state : mach.SelectionState) :
   Result mach.Sel
@@ -85259,6 +85330,7 @@ def mach.Sel.from_parts
       propagate_used := state.propagate_used,
       sp_next := state.sp_next,
       skipped_safepoints := state.skipped_safepoints,
+      sp_owner := state.sp_owner,
       save_off := state.save_off,
       det := state.det,
       cur_b := state.cur_b,
@@ -85280,7 +85352,7 @@ def mach.Sel.from_parts
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2247:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2250:1 -/
 def mach.Sel.into_parts
   (self : mach.Sel) :
   Result (mach.SelectionInputs × mach.SelectionState)
@@ -85303,6 +85375,7 @@ def mach.Sel.into_parts
       propagate_used := self.propagate_used,
       sp_next := self.sp_next,
       skipped_safepoints := self.skipped_safepoints,
+      sp_owner := self.sp_owner,
       save_off := self.save_off,
       det := self.det,
       cur_b := self.cur_b,
@@ -85324,7 +85397,7 @@ def mach.Sel.into_parts
     })
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_state]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2247:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2250:1 -/
 def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
   ok
     {
@@ -85343,6 +85416,7 @@ def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
       propagate_used := self.propagate_used,
       sp_next := self.sp_next,
       skipped_safepoints := self.skipped_safepoints,
+      sp_owner := self.sp_owner,
       save_off := self.save_off,
       det := self.det,
       cur_b := self.cur_b,
@@ -85362,6 +85436,61 @@ def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
       entry_match_ctx := self.entry_match_ctx,
       elide_entry_reds := self.elide_entry_reds
     }
+
+/-- [beamc_core::mach::safepoint_owner_table]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.safepoint_owner_table
+  (count : Std.Usize) : Result (alloc.vec.Vec Std.U64) := do
+  alloc.vec.Vec.resize core.clone.CloneU64 (alloc.vec.Vec.new Std.U64) count
+    core.num.U64.MAX
+
+/-- [beamc_core::mach::safepoint_owners_match]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop_body]
+def mach.safepoint_owners_match_loop.body
+  (owners : Slice Std.U64) (safepoints : Slice lower_rt.Safepoint)
+  (i : Std.Usize) (ok1 : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i1 := Slice.len owners
+  if i < i1
+  then
+    let sp ← Slice.index_usize safepoints i
+    let i2 ← Slice.index_usize owners i
+    let i3 ← lift (UScalar.cast .Usize sp.block)
+    let i4 ← lift (UScalar.cast .Usize sp.instr)
+    let i5 ← mach.safepoint_owner i3 i4
+    let ok2 ← if i2 != i5
+                then ok false
+                else ok ok1
+    let i6 ← i + 1#usize
+    ok (cont (i6, ok2))
+  else ok (done ok1)
+
+/-- [beamc_core::mach::safepoint_owners_match]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop]
+def mach.safepoint_owners_match_loop
+  (owners : Slice Std.U64) (safepoints : Slice lower_rt.Safepoint)
+  (i : Std.Usize) (ok1 : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (i1, ok2) => mach.safepoint_owners_match_loop.body owners safepoints
+      i1 ok2)
+    (i, ok1)
+
+/-- [beamc_core::mach::safepoint_owners_match]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.safepoint_owners_match
+  (owners : Slice Std.U64) (safepoints : Slice lower_rt.Safepoint) :
+  Result Bool
+  := do
+  let i := Slice.len owners
+  let i1 := Slice.len safepoints
+  if i != i1
+  then ok false
+  else mach.safepoint_owners_match_loop owners safepoints 0#usize true
 
 /-- [beamc_core::mach::web_locations]: loop body 0:
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -94984,6 +95113,8 @@ def mach.select_function_with_match_ctx
         let ri ← mach.reg_info target
         let i3 := alloc.vec.Vec.len low.ssa.blocks
         let nb ← lift (UScalar.cast .U32 i3)
+        let i4 := alloc.vec.Vec.len low.safepoints
+        let v ← mach.safepoint_owner_table i4
         let bl ← lower_rt.BlockLive.empty
         let (r3, s8) ←
           mach.emit_function_prologue
@@ -95007,6 +95138,7 @@ def mach.select_function_with_match_ctx
               propagate_used := false,
               sp_next := 0#u32,
               skipped_safepoints := (alloc.vec.Vec.new Std.U32),
+              sp_owner := v,
               save_off,
               det := bl,
               cur_b := 0#usize,
@@ -95029,61 +95161,70 @@ def mach.select_function_with_match_ctx
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
         | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let i4 := alloc.vec.Vec.len low.ssa.blocks
+          let i5 := alloc.vec.Vec.len low.ssa.blocks
           let s9 := alloc.vec.Vec.deref low.safepoints
-          let sp_base ← mach.safepoint_block_offsets i4 s9
+          let sp_base ← mach.safepoint_block_offsets i5 s9
           let s10 := alloc.vec.Vec.deref sp_base
-          let i5 := alloc.vec.Vec.len val1
-          let r4 ← mach.select_function_blocks s8 lv s10 i5
+          let i6 := alloc.vec.Vec.len val1
+          let r4 ← mach.select_function_blocks s8 lv s10 i6
           let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
           match cf4 with
           | core.ops.control_flow.ControlFlow.Continue s11 =>
-            let all ← mach.merge_function_ops frame val2 s11.ops s11.cold
-            let i6 ← Slice.index_usize ri.rets 0#usize
-            let all1 ←
-              mach.append_propagation all s11.propagate_used s11.propagate i6
-                frame
-            let (s12, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut all1)
-            let s13 := alloc.vec.Vec.deref s11.skipped_safepoints
-            let (s14, val3) ← mach.omit_safepoints s12 val1 s13
-            let all2 := deref_mut_back s14
-            let (frame1, all3) ←
-              mach.finish_frame_ops target content saved_csr_mask frame all2
-            let s15 := alloc.vec.Vec.deref all3
-            let pre ← mach.peephole.elide_fallthrough_jmps s15
-            let s16 := alloc.vec.Vec.deref pre
-            let s17 := alloc.vec.Vec.deref s11.rejoin
-            let s18 := alloc.vec.Vec.deref s11.jump_tables
-            let ops ← mach.forward_spill_loads s16 ri s17 s11.next_label s18
-            let s19 := alloc.vec.Vec.deref ops
-            let (s20, deref_mut_back1) ←
-              lift (alloc.vec.Vec.deref_mut s11.jump_tables)
-            let (ops1, s21, i7) ←
-              mach.peephole.run s19 s20 s11.next_label ri target
-            let ops2 ← mach.target_barriers target ops1
-            let i8 := alloc.vec.Vec.len low.ssa.param_types
-            let i9 ← lift (UScalar.cast .U32 i8)
-            let i10 := alloc.vec.Vec.len low.ssa.ret_types
-            let i11 ← lift (UScalar.cast .U32 i10)
-            let v := deref_mut_back1 s21
-            ok (core.result.Result.Ok
-              {
-                id := low.ssa.id,
-                mod_atom := low.ssa.mod_atom,
-                fun_atom := low.ssa.fun_atom,
-                arity := low.ssa.arity,
-                nparams := i9,
-                nrets := i11,
-                frame_size := frame1,
-                saved_csr_mask,
-                num_labels := i7,
-                ops := ops2,
-                jump_tables := v,
-                safepoints := val3,
-                regalloc := wit1,
-                regalloc_source := source,
-                prims := s11.prims
-              })
+            let s12 := alloc.vec.Vec.deref s11.sp_owner
+            let s13 := alloc.vec.Vec.deref low.safepoints
+            let b ← mach.safepoint_owners_match s12 s13
+            if b
+            then
+              let all ← mach.merge_function_ops frame val2 s11.ops s11.cold
+              let i7 ← Slice.index_usize ri.rets 0#usize
+              let all1 ←
+                mach.append_propagation all s11.propagate_used s11.propagate i7
+                  frame
+              let (s14, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut all1)
+              let s15 := alloc.vec.Vec.deref s11.skipped_safepoints
+              let (s16, val3) ← mach.omit_safepoints s14 val1 s15
+              let all2 := deref_mut_back s16
+              let (frame1, all3) ←
+                mach.finish_frame_ops target content saved_csr_mask frame all2
+              let s17 := alloc.vec.Vec.deref all3
+              let pre ← mach.peephole.elide_fallthrough_jmps s17
+              let s18 := alloc.vec.Vec.deref pre
+              let s19 := alloc.vec.Vec.deref s11.rejoin
+              let s20 := alloc.vec.Vec.deref s11.jump_tables
+              let ops ←
+                mach.forward_spill_loads s18 ri s19 s11.next_label s20
+              let s21 := alloc.vec.Vec.deref ops
+              let (s22, deref_mut_back1) ←
+                lift (alloc.vec.Vec.deref_mut s11.jump_tables)
+              let (ops1, s23, i8) ←
+                mach.peephole.run s21 s22 s11.next_label ri target
+              let ops2 ← mach.target_barriers target ops1
+              let i9 := alloc.vec.Vec.len low.ssa.param_types
+              let i10 ← lift (UScalar.cast .U32 i9)
+              let i11 := alloc.vec.Vec.len low.ssa.ret_types
+              let i12 ← lift (UScalar.cast .U32 i11)
+              let v1 := deref_mut_back1 s23
+              ok (core.result.Result.Ok
+                {
+                  id := low.ssa.id,
+                  mod_atom := low.ssa.mod_atom,
+                  fun_atom := low.ssa.fun_atom,
+                  arity := low.ssa.arity,
+                  nparams := i10,
+                  nrets := i12,
+                  frame_size := frame1,
+                  saved_csr_mask,
+                  num_labels := i8,
+                  ops := ops2,
+                  jump_tables := v1,
+                  safepoints := val3,
+                  regalloc := wit1,
+                  regalloc_source := source,
+                  prims := s11.prims
+                })
+            else
+              let ce ← mach.err (toStr "internal: safepoint owner mismatch")
+              ok (core.result.Result.Err ce)
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               mach.PhysMachFunction (core.convert.FromSame BeamcCore.Opt.CompileError)

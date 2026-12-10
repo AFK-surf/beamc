@@ -1,4 +1,5 @@
 import BeamcProofs.Mach.SelectFunction
+import BeamcProofs.Mach.SafepointOwners
 
 namespace BeamcProofs.Mach.SelectRefinement
 
@@ -16,8 +17,10 @@ private theorem safepoint_keeps_code {s out : mach.Sel} {point : U32}
     (run : mach.next_safepoint s = ok (point, out)) :
     out.ops = s.ops ∧ out.in_cold = s.in_cold := by
   unfold mach.next_safepoint at run
-  obtain ⟨_, _, same⟩ := (bind_eq_ok _ _ _).mp run
-  cases Result.ok_injective same
+  obtain ⟨s1, recorded, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, finish⟩ := (bind_eq_ok _ _ _).mp run
+  cases Result.ok_injective finish
+  obtain ⟨_, rfl⟩ := BeamcProofs.Mach.record_safepoint_owner_shape recorded
   exact ⟨rfl, rfl⟩
 
 /-- A nonthrowing scalar direct call uses the production ABI argument and

@@ -43,6 +43,7 @@ theorem selectedRejoin : selected.rejoin = vec [] := congrArg BlockOutput.rejoin
 theorem selectedTables : selected.jump_tables = vec [] := congrArg BlockOutput.tables readSelected
 theorem selectedLabels : selected.next_label = 6#u32 := congrArg BlockOutput.labels readSelected
 theorem selectedPrimitives : selected.prims = vec [] := congrArg BlockOutput.primitives readSelected
+theorem selectedOwners : selected.sp_owner = vec [] := congrArg BlockOutput.owners readSelected
 
 theorem mergedRun :
     mach.merge_function_ops 8#u32 0#usize blockOutput.hot blockOutput.cold = ok mergedOps := by
