@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksMotionStep
 /-
   Every pair of moved states is a simulation site of the merge.
@@ -366,7 +367,7 @@ theorem merge_blocks_motion_cover {World : Type} {input : ssa.SsaProgram} {fi : 
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : FullPassSound.Gvn.ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :

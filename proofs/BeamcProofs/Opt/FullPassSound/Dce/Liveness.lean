@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Dce.DefinitionSites
 import BeamcProofs.Opt.FullPassSound.Dce.IncomingEdges
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierGraph
@@ -13,22 +14,20 @@ open Gvn (instructionCount)
 
 theorem Selection.verified_definitions {source target : ssa.SsaFunction}
     (selection : Selection source target)
-    (checked : ssa.verify.verify_code source = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts source)
     (fits : instructionCount source.blocks.val < 2 ^ 32) :
     ProductionDefinitions source selection.defs := by
-  obtain ⟨graph, definitions, _, _, _, _, numbered, collected, _⟩ :=
-    BeamcProofs.Ssa.verify_dom_checks source checked
+  obtain ⟨graph, definitions, numbered, collected, _⟩ := checked.dom
   obtain ⟨distinct, bounded⟩ :=
     Gvn.collect_defs_layout (Gvn.verifier_definition_nodes_fit numbered fits) collected
   exact production_definitions distinct bounded selection.definitions
 
 theorem verified_parameter_width {source : ssa.SsaFunction}
-    (checked : ssa.verify.verify_code source = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts source)
     (fits : instructionCount source.blocks.val < 2 ^ 32)
     {block : ssa.SsaBlock} (member : block ∈ source.blocks.val) :
     block.params.val.length ≤ 2 ^ 32 := by
-  obtain ⟨_, _, _, _, _, _, numbered, collected, _⟩ :=
-    BeamcProofs.Ssa.verify_dom_checks source checked
+  obtain ⟨_, _, numbered, collected, _⟩ := checked.dom
   obtain ⟨distinct, _⟩ :=
     Gvn.collect_defs_layout (Gvn.verifier_definition_nodes_fit numbered fits) collected
   obtain ⟨before, after, layout⟩ := List.append_of_mem member

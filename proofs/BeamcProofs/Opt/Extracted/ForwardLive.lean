@@ -113,10 +113,10 @@ theorem arm_binding_rank_lt (code : ReferenceFunctionCode program f base)
       exact List.mem_iff_getElem?.mpr ⟨k, by rw [List.getElem?_zip_eq_some]; exact ⟨param, arg⟩⟩
     simp only [controlOperands, List.mem_cons]
     exact .inr (List.mem_flatMap.mpr ⟨dEdge, dMember, List.mem_map.mpr ⟨_, pair, rfl⟩⟩)
-  obtain ⟨writer, wSite, wDom⟩ := code.terminator_reads_scope accepted fits edgesFit atO lowered argMember
+  obtain ⟨writer, wSite, wDom⟩ := code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit atO lowered argMember
   have site' : ReferenceWriteSite f base w (blockPc f base b') :=
     ⟨b', 0, blkB', blkB'.params.val, atB', rfl, List.mem_of_getElem? param', rfl⟩
-  have sameWriter := wSite.unique (verified_unique_destinations accepted fits) site'
+  have sameWriter := wSite.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits) site'
   subst sameWriter
   by_cases different : blockPc f base b' = blockPc f base o + blkO.instrs.val.length
   · rw [different]
@@ -135,7 +135,7 @@ theorem forward_resolved_kept (code : ReferenceFunctionCode program f base)
     (resolving : opt.rewrite.resolve_subst table.slice = ok resolved)
     {v : ssa.ValId} (good : ReachableScope code v) {w : ssa.ValId} (rewrite : opt.ir.r v resolved = ok w) :
     ¬ ForwardedParam f fwd w := by
-  have unique := verified_unique_destinations accepted fits
+  have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
   have sliceVal : table.slice.val = table.val := rfl
   have range : ∀ p, ForwardedParam f fwd p → p.val < table.slice.val.length := by
     rintro p ⟨b, k, blkB, _, _, atB, param⟩

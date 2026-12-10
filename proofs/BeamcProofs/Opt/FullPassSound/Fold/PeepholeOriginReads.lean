@@ -74,8 +74,8 @@ theorem reference_primitive_operand_origin {program : Program} {f : ssa.SsaFunct
   obtain ⟨operandPc, atOperand, alwaysBefore⟩ := code.scope_through_continuation blockAt inside operandScope here
   have atDest := ReferenceWriteSite.instruction (base := base) blockAt instructionAt written
   obtain ⟨actualPc, actualWriter, dominates⟩ := definitionScope
-  cases actualWriter.unique (verified_unique_destinations accepted fits) atDest
-  apply code.relate_reads_after_write accepted fits atDest atOperand (Nat.ne_of_gt afterEntry)
+  cases actualWriter.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits) atDest
+  apply code.relate_reads_after_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits atDest atOperand (Nat.ne_of_gt afterEntry)
     alwaysBefore _ run dominates
   intro initial args callers current history atPc
   obtain ⟨before, writes, earlier, beforeAt, transfer⟩ :=

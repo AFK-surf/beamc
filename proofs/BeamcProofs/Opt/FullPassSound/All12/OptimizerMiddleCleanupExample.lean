@@ -27,7 +27,7 @@ private theorem source_ids : FunctionIds prepared.p := by
 private theorem export_arity {source : Program}
     (lowered : CoreToFullSsa.program prepared.p external = some source) :
     ExportArity prepared.p source withLoopHeader := by
-  apply export_arity_of_table lowered source_ids (fi := 0#usize) rfl after_verified
+  apply export_arity_of_table lowered source_ids (fi := 0#usize) rfl (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified)
   · intro m n a id named _ f selected
     have same : withLoopHeader = f := Option.some.inj selected
     subst f
@@ -44,7 +44,7 @@ private theorem dce_checks {source : Program}
     (lowered : CoreToFullSsa.program prepared.p external = some source)
     (run : DceExecution prepared.p stable.p 0#usize) : Dce.StaticInput run source := by
   have same : withLoopHeader = run.original := Option.some.inj run.sourceAt
-  refine ⟨same ▸ after_verified, ?_, ?_, ?_, ?_, ?_, source_ids, same ▸ export_arity lowered⟩
+  refine ⟨same ▸ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified), ?_, ?_, ?_, ?_, ?_, source_ids, same ▸ export_arity lowered⟩
   · rw [← same]
     change 1 < 2 ^ 32
     decide
@@ -92,6 +92,8 @@ private theorem cleanup_checks {source target : Program}
     Cleanup.replace_self rfl
   have removed : replaceFunction prepared.p 0#usize tcoAfterFn = stable.p := rfl
   refine ⟨{
+    facts := BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified
+    rows := by unfold BeamcProofs.Opt.Preserve.RowsFit; decide
     prunedCode := source
     mergedCode := source
     prunedAgainCode := source
@@ -109,7 +111,9 @@ private theorem cleanup_checks {source target : Program}
     secondSweep := fun different => (different rfl).elim
     noSchedule := no_schedule }⟩
   rw [kept, removed]
-  exact fun _ => ⟨⟨_, rfl⟩, dce_checks before⟩
+  exact fun _ => ⟨fun run =>
+    let si := dce_checks before run
+    ⟨si.declarations, si.omitted, si.ids, si.exported⟩⟩
 
 theorem first_pre_checks {source target : Program}
     (before : CoreToFullSsa.program prepared.p external = some source)

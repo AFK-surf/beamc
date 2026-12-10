@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksAlias
 /-
   The production `merge_blocks` substitution table is a GVN alias table.
@@ -154,13 +155,13 @@ theorem binding_scoped {program : Program} {f : ssa.SsaFunction} {base : Nat}
 /-! ### 3. The production table -/
 
 /-- A verified `Jump` passes arguments of its parameters' value types. -/
-private theorem jump_types {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8)
+private theorem jump_types {f : ssa.SsaFunction} (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     {o : Nat} {blk dst : ssa.SsaBlock} {target : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId}
     (atO : f.blocks.val[o]? = some blk) (jump : blk.term = .Jump target args)
     (atDst : f.blocks.val[target.val]? = some dst) {k : Nat} {p x : ssa.ValId}
     (param : dst.params.val[k]? = some p) (arg : args.val[k]? = some x) :
     f.val_types.val[p.val]? = f.val_types.val[x.val]? := by
-  obtain ⟨_, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f accepted
+  obtain ⟨_, blocksOk⟩ := accepted.struct
   have oInside := (List.getElem?_eq_some_iff.mp atO).1
   have termOk := (blocksOk o oInside).1
   rw [(List.getElem?_eq_some_iff.mp atO).2, jump] at termOk
@@ -179,7 +180,7 @@ on a verified function, every entry of the production substitution table is a
 GVN reference alias with the same value type. -/
 theorem merge_scoped_aliases {program : Program} {f output : ssa.SsaFunction} {count : U32}
     {base : Nat} (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (run : opt.rewrite.merge_blocks f = ok (count, output))

@@ -48,7 +48,7 @@ theorem ScopedFacts.commit_conversion
       cases Option.some.inj shape
       exact ⟨.unboxI64, rfl, rfl, rfl⟩
   obtain ⟨prim, _, argShape, writes⟩ := operation
-  have scope := code.instruction_reads_scope verified fits edgesFit site.atRow found lowered
+  have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit site.atRow found lowered
     (id := src) (by simp [blockOperands, argShape])
   change ReferenceValueInScope code src (site.pc base) at scope
   rw [← current] at scope

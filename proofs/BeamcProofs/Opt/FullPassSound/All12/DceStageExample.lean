@@ -86,7 +86,7 @@ private theorem ids : FunctionIds input := by
   | succ i => simp at selected
 
 private theorem export_arity : ExportArity input referenceInput beforeFn := by
-  apply export_arity_of_table lower_input ids (fi := 0#usize) rfl verified
+  apply export_arity_of_table lower_input ids (fi := 0#usize) rfl (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified)
   · intro m n a id named _ f atSlot
     have eq : beforeFn = f := Option.some.inj atSlot
     subst f
@@ -120,7 +120,7 @@ theorem static_input
     (run : DceExecution input {input with functions := input.functions.set 0#usize afterFn} 0#usize) :
     StaticInput run referenceInput := by
   have selected : beforeFn = run.original := Option.some.inj run.sourceAt
-  refine ⟨selected ▸ verified, ?_, ?_, ?_, fun _ _ _ _ read => all_primitive_blocks_constant read,
+  refine ⟨selected ▸ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified), ?_, ?_, ?_, fun _ _ _ _ read => all_primitive_blocks_constant read,
     ?_, ids, selected ▸ export_arity⟩
   · rw [← selected]
     change 1 < 2 ^ 32

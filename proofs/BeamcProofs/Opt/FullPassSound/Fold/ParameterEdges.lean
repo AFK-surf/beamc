@@ -214,7 +214,7 @@ theorem reference_parameter_input {origin : SourcePoint f}
     have addressed : (block.params.val.map (slot code.entry.params.val))[k.val]? =
         some (slot code.entry.params.val param) := by
       rw [List.getElem?_map, atParam, Option.map_some]
-    have unique := verified_unique_destinations verified codeFit
+    have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit
     have noDuplicate := (List.nodup_flatMap.mp unique).1 _ (List.mem_of_getElem? atRow)
     have params : block.params.val.Nodup := (List.nodup_append.mp noDuplicate).1
     have noOverlap := params.map (CoreToFullSsa.slot_injective code.entry.params.val)
@@ -222,7 +222,7 @@ theorem reference_parameter_input {origin : SourcePoint f}
     have sameRegs : after.frame.regs = written := by rw [sameStep, frame]; rfl
     rw [sameRegs] at stored
     have sameValue := Option.some.inj (result.symm.trans stored)
-    have scope := code.terminator_reads_scope verified codeFit edgesFit origin.atRow compiled
+    have scope := code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit origin.atRow compiled
       (used input (List.mem_of_getElem? atInput))
     rw [← pc] at scope
     exact ⟨arm, arguments, input, listed, Dce.edge_arg_at origin.atRow listed atInput,

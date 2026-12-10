@@ -40,7 +40,7 @@ theorem outside_register_unchanged {program : Program} {f : ssa.SsaFunction} {ba
     rw [← ih]
     apply taken.registers.unchanged
     intro written
-    have samePc := code.write_only_at checked fits writtenAt withinCode edge written
+    have samePc := code.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits writtenAt withinCode edge written
     have same := SourcePoint.pc_injective (address.trans samePc)
     rw [same, exterior] at interior
     cases interior

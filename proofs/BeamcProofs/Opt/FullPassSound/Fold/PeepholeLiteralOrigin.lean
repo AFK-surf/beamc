@@ -106,7 +106,7 @@ private theorem LinkedPeephole.OriginInstruction.float_literal_scope
   have targetSite : ReferenceWriteSite run.updated base id newWrite :=
     ReferenceWriteSite.instruction targetRow inTarget writes
   obtain ⟨writer, sourceWriter, known⟩ := originalScope
-  rw [sourceWriter.unique (verified_unique_destinations verified codeFit) sourceSite] at known
+  rw [sourceWriter.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) sourceSite] at known
   have address : coordinates.layout run.original.mod_atom.val oldWrite = newWrite := by
     have relation := coordinates.next_address atRow piece
     change coordinates.layout run.original.mod_atom.val (blockPc run.original base originRow.val + column + 1) = _ at relation
@@ -140,7 +140,7 @@ private theorem reference_constant_value {program : Program} {f : ssa.SsaFunctio
   have aboveEntry : base < writePc :=
     instruction_continuation_after_base (List.getElem?_eq_some_iff.mp rowAt).1
   obtain ⟨writer, written, dominates⟩ := available
-  rw [written.unique (verified_unique_destinations verified fits) site] at dominates
+  rw [written.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) site] at dominates
   have permanent : PathAvoids (CfgSuccessor code.cfg) writePc base state.frame.point.pc → False :=
     dominates.elim (fun atEntry => (Nat.ne_of_gt aboveEntry atEntry).elim) (fun impossible => impossible)
   clear dominates
@@ -169,7 +169,7 @@ private theorem reference_constant_value {program : Program} {f : ssa.SsaFunctio
       rw [afterIs]
       simp only [State.withRegs, State.advance, State.atPc, RegFile.write, ite_true]
     · have unchanged := transfer.registers.registers.unchanged destination
-        (fun written => now (code.write_only_at verified fits site contains edge written))
+        (fun written => now (code.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits site contains edge written))
       rw [unchanged]
       exact ih (fun avoids => permanent (avoids.tail ⟨⟨writes, edge⟩, now⟩))
 

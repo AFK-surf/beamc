@@ -17,13 +17,6 @@ namespace BeamcProofs.Opt.Preserve
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Ssa
 
-/-- `dce` keeps the row budget. -/
-theorem dce_rows_of_run {f g : ssa.SsaFunction} (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
-    (run : opt.rewrite.dce f = ok g) : RowsFit g.blocks.val := by
-  obtain ⟨h0, _⟩ := h.struct.1
-  obtain ⟨sel⟩ := FullPassSound.Dce.production_selection (List.getElem?_eq_getElem h0) run
-  exact dce_rows sel (le_of_lt h.blocks) rows
-
 /-- **Every phase of a production cleanup preserves `VerifiedFacts`.** -/
 theorem Cleanup.Execution.verified {f g : ssa.SsaFunction}
     (phases : Extracted.Cleanup.Execution f g) (h : VerifiedFacts f) (rows : RowsFit f.blocks.val) :

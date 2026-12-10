@@ -437,7 +437,7 @@ theorem checked_primitive_result
       obtain ⟨claim, readClaim, shape⟩ := shape
       rw [bind_eq_ok] at shape
       obtain ⟨test, computed, inferred⟩ := shape
-      have srcScope := code.instruction_reads_scope verified fits edgesFit site.atRow found lowered
+      have srcScope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit site.atRow found lowered
         (id := src) (by simp [Compaction.blockOperands, one])
       change ReferenceValueInScope code src (site.pc base) at srcScope
       rw [← current] at srcScope
@@ -533,7 +533,7 @@ theorem ScopedFacts.commit_builtin
   have hargMem : arg ∈ args.val := List.mem_of_getElem? harg'
   have hargScope : ReferenceValueInScope code arg before.frame.point.pc := by
     rw [current]
-    exact code.instruction_reads_scope verified fits edgesFit site.atRow found lowers
+    exact code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit site.atRow found lowers
       (by simp [Compaction.blockOperands, controlOperands]; exact ⟨arg, hargMem, rfl⟩)
   have hargRead : (operand code.entry.params.val arg).read before.frame.regs = some argVal := by
     have hforall := List.mapM_eq_some_iff_forall₂.mp hmapM

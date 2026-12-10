@@ -51,7 +51,7 @@ theorem LinkedInsertion.retained_writes (insertion : LinkedInsertion linked)
     obtain ⟨writer, row, column, site⟩ := chosen.writePoint
     have physicalSlot : physical = slot linked.original.entry.params.val chosen.id := by
       simpa only [chosen.replaced, chosen.slotAt, List.mem_singleton] using slotMember
-    have samePc := linked.original.write_only_at checked fits site inside edge (physicalSlot ▸ written)
+    have samePc := linked.original.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits site inside edge (physicalSlot ▸ written)
     exact transfer.avoids_moved_writer retained (List.mem_of_getElem? listed) row column
       (SourcePoint.pc_injective samePc)
   obtain ⟨id, physicalSlot, site⟩ := linked.original.write_site inside edge written

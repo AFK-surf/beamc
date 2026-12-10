@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksEntry
 import BeamcProofs.Opt.Extracted.TcoStepCore
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
@@ -233,7 +234,7 @@ of the matching jump argument `x`: wherever `p` is in scope, `x` is in scope
 and both slots hold the same value along every reference run. -/
 theorem merge_value_alias {program : Program} {f output : ssa.SsaFunction} {count : U32}
     {base : Nat} (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (run : opt.rewrite.merge_blocks f = ok (count, output)) {preds : alloc.vec.Vec U32}
@@ -368,7 +369,7 @@ argument `x` hold the same value at every state of a reference run whose PC is
 dominated by `b`'s entry. -/
 theorem merge_param_alias {program : Program} {f output : ssa.SsaFunction} {count : U32}
     {base : Nat} (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (run : opt.rewrite.merge_blocks f = ok (count, output)) {preds : alloc.vec.Vec U32}

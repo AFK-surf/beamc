@@ -450,7 +450,7 @@ theorem sink_boxes_window_value {input : ssa.SsaProgram} {external : Exports} {s
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered member
   have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
   obtain ⟨_, inScope⟩ := history.scoped startBound (verified_scoped code accepted fits edgesFit)
-  have unique := history.uniqueDefs (verified_unique_destinations accepted fits)
+  have unique := history.uniqueDefs (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
   obtain ⟨bs, ks, original, dst, site, positionKeeps⟩ := sweep.inserted_site bucket inserted
   obtain ⟨operandsStable, resultStable⟩ := site.stable unique inScope reached
   refine ⟨bs, ks, original, dst, site, ?_⟩

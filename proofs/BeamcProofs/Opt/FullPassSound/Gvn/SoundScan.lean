@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ScannedChoice
 import BeamcProofs.Opt.FullPassSound.Gvn.Marking
 
@@ -59,7 +60,7 @@ theorem block_instruction_width {f : ssa.SsaFunction} {block : ssa.SsaBlock}
   omega
 
 private structure ScanHypotheses (f : ssa.SsaFunction) (segments : opt.cfg.SegCfg) : Prop where
-  verified : ssa.verify.verify_code f = ok 0#u8
+  verified : BeamcProofs.Opt.Preserve.VerifiedFacts f
   built : opt.cfg.build_seg f = ok segments
   instructionsFit : instructionCount f.blocks.val < 2 ^ 32
   gvnEdgesFit : SegmentEdgesFit f segments
@@ -394,7 +395,7 @@ theorem GvnExecution.scan_certified {program : Program} {base : Nat} {runtime : 
     {input optimized : ssa.SsaProgram} {fi : Std.Usize} {removed : Std.U32}
     (execution : GvnExecution input optimized fi removed)
     (code : ReferenceFunctionCode program execution.original base)
-    (checked : ssa.verify.verify_code execution.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts execution.original)
     (fits : instructionCount execution.original.blocks.val < 2 ^ 32)
     (gvnEdgesFit : SegmentEdgesFit execution.original execution.segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments execution.original = ok graph →

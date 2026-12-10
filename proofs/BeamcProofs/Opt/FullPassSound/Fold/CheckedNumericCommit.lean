@@ -37,10 +37,10 @@ theorem checked_binary_operands {program : Program} {f : ssa.SsaFunction} {base 
     | some b =>
       have exactArgs : args = [a, b] := by
         simpa [observedLeft, observedRight] using reads.symm
-      have left := code.instruction_reads_scope verified fits edgesFit atRow atOp compiled
+      have left := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atOp compiled
         (show operand code.entry.params.val lhs ∈ [operand code.entry.params.val lhs, operand code.entry.params.val rhs]
           from List.mem_cons_self)
-      have right := code.instruction_reads_scope verified fits edgesFit atRow atOp compiled
+      have right := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atOp compiled
         (show operand code.entry.params.val rhs ∈ [operand code.entry.params.val lhs, operand code.entry.params.val rhs]
           from List.mem_cons_of_mem _ List.mem_cons_self)
       exact ⟨a, b, exactArgs, known (positioned ▸ left) observedLeft, known (positioned ▸ right) observedRight⟩

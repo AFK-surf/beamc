@@ -59,7 +59,7 @@ private theorem ids : FunctionIds output := by
 private theorem export_arity {source : Program}
     (lowered : CoreToFullSsa.program output external = some source) :
     ExportArity output source afterFn := by
-  apply export_arity_of_table lowered ids (fi := 0#usize) rfl after_verified
+  apply export_arity_of_table lowered ids (fi := 0#usize) rfl (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified)
   · intro m n a id named _ f atSlot
     have same : f = afterFn := Option.some.inj atSlot.symm
     subst f
@@ -87,7 +87,7 @@ private theorem dead_literal_checks {source : Program}
     (run : DceExecution output (replaceFunction output 0#usize cleanedFn) 0#usize) :
     Dce.StaticInput run source := by
   have original : afterFn = run.original := Option.some.inj run.sourceAt
-  refine ⟨original ▸ after_verified, ?_, ?_, ?_, fun _ _ _ _ atCode => all_constant lowered atCode,
+  refine ⟨original ▸ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified), ?_, ?_, ?_, fun _ _ _ _ atCode => all_constant lowered atCode,
     ?_, ids, original ▸ export_arity lowered⟩
   · rw [← original]
     change 2 < 2 ^ 32
@@ -129,6 +129,8 @@ noncomputable def cleanup_checks {source target : Program}
   have same := Result.ok_injective (sweepSecond.symm.trans dce_keeps_result)
   subst secondSweep
   refine {
+    facts := BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify after_verified
+    rows := by unfold BeamcProofs.Opt.Preserve.RowsFit; decide
     prunedCode := source
     mergedCode := source
     prunedAgainCode := source
@@ -146,6 +148,8 @@ noncomputable def cleanup_checks {source target : Program}
     secondSweep := fun different => (different rfl).elim
     noSchedule := no_schedule }
   rw [retained_writeback]
-  exact fun _ => ⟨⟨_, rfl⟩, dead_literal_checks before⟩
+  exact fun _ => ⟨fun run =>
+    let si := dead_literal_checks before run
+    ⟨si.declarations, si.omitted, si.ids, si.exported⟩⟩
 
 end BeamcProofs.Opt.FullPassSound.OptFoldExample

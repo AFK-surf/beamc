@@ -156,7 +156,7 @@ theorem sink_boxes_sweep_refines (sourceAt : input.functions.val[fi.val]? = some
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered (List.mem_of_getElem? sourceAt)
   have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
   obtain ⟨bound, inScope⟩ := history.scoped startBound (verified_scoped code accepted fits edgesFit)
-  have unique := history.uniqueDefs (verified_unique_destinations accepted fits)
+  have unique := history.uniqueDefs (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
   refine ⟨sourceN, targetN, loweredN, afterN, ?_⟩
   intro World runtime readable call process point point' valid sourceEntry targetEntry
   rw [← code_entry_params codeS, ← linkS] at readable

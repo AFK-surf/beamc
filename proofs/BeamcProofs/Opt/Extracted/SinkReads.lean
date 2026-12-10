@@ -312,7 +312,7 @@ theorem sink_boxes_move_reads {input : ssa.SsaProgram} {external : Exports} {sou
   obtain ⟨base, code, _, _⟩ := linked_reference_function lowered member
   have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
   obtain ⟨bound, inScope⟩ := history.scoped startBound (verified_scoped code accepted fits edgesFit)
-  have unique := history.uniqueDefs (verified_unique_destinations accepted fits)
+  have unique := history.uniqueDefs (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
   exact sweep.move_reads bound unique inScope bucket inserted reached
 
 end BeamcProofs.Opt.Extracted.SinkLayout

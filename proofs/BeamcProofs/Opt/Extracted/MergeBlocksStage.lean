@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksMotionSite
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 import BeamcProofs.Opt.FullPassSound.Gvn.EntryLowering
@@ -84,7 +85,7 @@ theorem merge_blocks_sound {World : Type} (runtime : Runtime World) {input : ssa
     (before : CoreToFullSsa.program input external = some source)
     (after : CoreToFullSsa.program (mergedProgram input fi output) external = some target)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (ids : FunctionIds input) (exported : ExportArity input source f) :
     ProgramPipelineSound runtime source target := by
@@ -103,7 +104,7 @@ theorem merge_blocks_sound {World : Type} (runtime : Runtime World) {input : ssa
 /-- `merge_blocks` keeps the function header. -/
 theorem merge_blocks_header {f output : ssa.SsaFunction} {count : U32}
     (run : opt.rewrite.merge_blocks f = ok (count, output))
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32) :
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32) :
     output = { f with blocks := output.blocks } := by
   obtain ⟨plan⟩ := MergeBlocks.production_output run
   by_cases merged : 0#u32 < count
@@ -114,7 +115,7 @@ theorem merge_blocks_header {f output : ssa.SsaFunction} {count : U32}
 
 theorem merge_blocks_keeps_id {f output : ssa.SsaFunction} {count : U32}
     (run : opt.rewrite.merge_blocks f = ok (count, output))
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32) :
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32) :
     output.id = f.id := by
   rw [merge_blocks_header run accepted fits]
 
@@ -140,7 +141,7 @@ theorem ProductionOptStage.ofMergeBlocksVerified {contract : ProgramPassContract
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program q external = some target)
     (entries : ReferenceExternalEntries p external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (ids : FunctionIds p) (exported : ExportArity p source f) :
     ProductionOptStage contract source target := by

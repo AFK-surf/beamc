@@ -640,7 +640,7 @@ theorem LinkedPeephole.OriginInstruction.register_scope
   have targetSite : ReferenceWriteSite run.updated base id newWrite :=
     ReferenceWriteSite.instruction targetRow inTarget writes
   obtain ⟨writer, sourceWriter, known⟩ := originalScope
-  rw [sourceWriter.unique (verified_unique_destinations verified codeFit) sourceSite] at known
+  rw [sourceWriter.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) sourceSite] at known
   have address : coordinates.layout run.original.mod_atom.val oldWrite = newWrite := by
     have relation := coordinates.next_address atRow piece
     change coordinates.layout run.original.mod_atom.val (blockPc run.original base originRow.val + column + 1) = _ at relation

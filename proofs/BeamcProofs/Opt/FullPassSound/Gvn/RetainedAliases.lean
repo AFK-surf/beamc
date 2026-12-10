@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.SoundScan
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -456,7 +457,7 @@ private theorem resolve_retains_aliases {aliases resolved : Slice ssa.ValId} {li
 survives compaction. Out-of-table identity substitutions also survive. -/
 theorem GvnExecution.replacement_retained {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32} (run : GvnExecution input optimized fi removed)
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32) (value : ssa.ValId) :
     ¬ DeletedValue run.original run.marks (replacementId run.resolved value) := by
   have noMarks := initial_gvn_bitmap_empty run.initializeMarks

@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.RetainedAliases
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierReads
@@ -215,7 +216,7 @@ theorem GvnExecution.marked_representative_available {input optimized : ssa.SsaP
     {row column : Std.U32} (marked : Marked gvn.marks row.val column.val)
     {runtime : Runtime World} {process : Process World} {args : List FullVal}
     {callers : List Continuation} {state : State World}
-    (checked : ssa.verify.verify_code gvn.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts gvn.original)
     (observed : state.frame.point.pc = blockPc gvn.original base row.val + column.val)
     (run : ReferenceRun code.cfg runtime program process args callers state)
     (fits : instructionCount gvn.original.blocks.val < 2 ^ 32)

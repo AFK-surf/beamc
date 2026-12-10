@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksAbsorbed
 import BeamcProofs.Opt.Extracted.MergeBlocksLive
 import BeamcProofs.Opt.FullPassSound.Dce.EdgeExecution
@@ -281,7 +282,7 @@ theorem resolved_read (code : ReferenceFunctionCode program f base) {runtime : R
 
 /-- Every read of a lowered instruction of `f` agrees after resolution. -/
 theorem resolved_instruction_reads (code : ReferenceFunctionCode program f base) {runtime : Runtime World}
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (aliases : ScopedAliases code runtime resolved)
     (live : ∀ v, ReachableScope code v → ∀ w, opt.ir.r v resolved = ok w → ¬ AbsorbedParam f chains w)
@@ -307,7 +308,7 @@ theorem resolved_instruction_reads (code : ReferenceFunctionCode program f base)
 
 /-- Every read of a lowered terminator of `f` agrees after resolution. -/
 theorem resolved_terminator_reads (code : ReferenceFunctionCode program f base) {runtime : Runtime World}
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (aliases : ScopedAliases code runtime resolved)
     (live : ∀ v, ReachableScope code v → ∀ w, opt.ir.r v resolved = ok w → ¬ AbsorbedParam f chains w)

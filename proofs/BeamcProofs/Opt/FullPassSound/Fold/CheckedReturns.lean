@@ -50,7 +50,7 @@ theorem ScopedFacts.return_values
   have uses : operand code.entry.params.val id ∈ controlOperands
       (.retMany (outputs.val.map (operand code.entry.params.val))) :=
     List.mem_of_getElem? argument
-  have scope := code.terminator_reads_scope verified fits edgesFit atRow lowered uses
+  have scope := code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow lowered uses
   rw [← atPc] at scope
   have actual := known scope observed
   rw [FactsCheckProofs.deref_val] at actual

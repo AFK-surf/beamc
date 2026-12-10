@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCode
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -289,7 +290,7 @@ theorem GvnExecution.reference_lowering {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
     {source : Program} {external : Exports} {runtime : Runtime World}
     (before : CoreToFullSsa.program input external = some source)
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     (gvnEdgesFit : SegmentEdgesFit run.original run.segments)
     (verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph →

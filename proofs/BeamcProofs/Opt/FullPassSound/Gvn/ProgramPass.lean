@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.WholeExecution
 
 /-!
@@ -18,7 +19,7 @@ variable {input optimized : ssa.SsaProgram} {index : Usize} {removed : U32}
 
 /-- The edited function satisfies the production verifier and the word-width bounds of the extracted graphs. -/
 structure GvnInputDomain (run : GvnExecution input optimized index removed) : Prop where
-  checked : ssa.verify.verify_code run.original = .ok 0#u8
+  checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
   gvnEdgesFit : SegmentEdgesFit run.original run.segments
   verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = .ok graph →

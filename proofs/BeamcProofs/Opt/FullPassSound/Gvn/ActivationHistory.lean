@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.StepAgreement
 import BeamcProofs.Opt.FullPassSound.Gvn.Coordinates
 import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
@@ -235,7 +236,7 @@ theorem ActivationHistory.unchanged_code {linked : LinkedReference edit source t
 
 
 structure ScanSound {linked : LinkedGvn run source target} (runtime : Runtime World) : Prop where
-  checked : ssa.verify.verify_code run.original = .ok 0#u8
+  checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original
   fits : instructionCount run.original.blocks.val < 2 ^ 32
   verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = .ok graph →
     graph.slist.val.length < 2 ^ 32

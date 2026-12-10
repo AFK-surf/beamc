@@ -471,9 +471,9 @@ def segBase (blocks : List ssa.SsaBlock) (b : Nat) : Nat := ((blocks.take b).map
 def instrRows (blocks : List ssa.SsaBlock) (b : Nat) : Nat :=
   ((blocks.take b).map fun blk => blk.instrs.val.length).sum
 
-/-- Rows fit in `u32`. The extracted `ssa.verify.verify_code` does not check this; it is the
-size bound of the driver's stage-boundary check (`check_size`, #893), carried next to
-`VerifiedFacts` until that check is extracted. -/
+/-- Rows fit in `u32`. Nothing checks this at runtime at present: the extracted
+`ssa.verify.verify_code` does not, and no stage boundary does. It is an open premise, carried
+next to `VerifiedFacts`. -/
 def RowsFit (blocks : List ssa.SsaBlock) : Prop :=
   (blocks.map fun blk => blk.instrs.val.length + 1).sum < 2 ^ 32
 

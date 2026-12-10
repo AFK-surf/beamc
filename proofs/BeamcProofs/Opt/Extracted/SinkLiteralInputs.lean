@@ -81,7 +81,7 @@ private theorem scoped_raw_literal
     (scope : ReferenceValueInScope code id s.frame.point.pc) :
     (operand code.entry.params.val id).read s.frame.regs = some raw := by
   obtain ⟨writer, site, dominates⟩ := scope
-  have atWriter := site.unique (verified_unique_destinations verified fits)
+  have atWriter := site.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits)
     (ReferenceWriteSite.instruction (base := base) atRow atInstr defines)
   subst writer
   have afterEntry := instruction_continuation_after_base (base := base) (index := column)
@@ -132,7 +132,7 @@ theorem RawLiteralBoxInputs.readable
         some (.prim ⟨.boxI64, [operand code.entry.params.val src], [slot code.entry.params.val dst], none⟩) := rfl
     rw [lowerBox] at compiled
     cases Option.some.inj compiled
-    have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstr lowerBox
+    have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstr lowerBox
       (id := src) (by simp [blockOperands])
     have observed := scoped_raw_literal code reached history rowAt literalAt
       (by simp [verifierDestinations]) (lower_raw_integer typed) verified fits (pcAt.symm ▸ scope)
@@ -145,7 +145,7 @@ theorem RawLiteralBoxInputs.readable
     rw [lowerBox] at compiled
     simp only [movedOperands, argument, List.map_cons, List.map_nil] at compiled
     cases Option.some.inj compiled
-    have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstr lowerBox
+    have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstr lowerBox
       (id := src) (by simp [blockOperands])
     have observed := scoped_raw_literal code reached history rowAt literalAt
       (by simp [verifierDestinations]) (lower_raw_float typed) verified fits (pcAt.symm ▸ scope)

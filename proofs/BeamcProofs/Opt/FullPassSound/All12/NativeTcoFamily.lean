@@ -42,7 +42,7 @@ theorem ProductionOptStage.ofNativeTcoVerifiedEntry {contract : ProgramPassContr
     ProductionOptStage contract source target :=
   .ofNativeTcoVerified run sourceLink targetLink hverify hinstrSumBound idMatchesIndex exportArityFi
     externalNoMod valTypesBound
-    (fun f _ found entry => Gvn.verified_entry_nodup (hverify f found) (hinstrSumBound f found)
+    (fun f _ found entry => Gvn.verified_entry_nodup (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify (hverify f found)) (hinstrSumBound f found)
       (by rw [List.head?_eq_getElem?]; exact entry))
     convBoxed
 

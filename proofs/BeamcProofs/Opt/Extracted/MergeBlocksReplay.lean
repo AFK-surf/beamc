@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksCode
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Gvn.DefinedReads
@@ -97,7 +98,7 @@ theorem merge_kept_step (before : CoreToFullSsa.program input external = some so
     (after : CoreToFullSsa.program (absorbedProgram input fi chains fs)
       ((mergeEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (held : Spliced f preds rows chains) (counted : opt.rewrite.pred_counts f = ok preds)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
       f.val_types.val[old.val]? = f.val_types.val[new.val]?)
@@ -231,7 +232,7 @@ theorem merge_replay (before : CoreToFullSsa.program input external = some sourc
       ((mergeEdit).pcLayout.exports external) = some target)
     (entries : ReferenceExternalEntries input external) (held : Spliced f preds rows chains)
     (counted : opt.rewrite.pred_counts f = ok preds)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (typed : ∀ {old new : ssa.ValId}, opt.ir.r old resolved = ok new →
       f.val_types.val[old.val]? = f.val_types.val[new.val]?)
@@ -260,7 +261,7 @@ theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : s
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (entered : EntryReadable input source f) :
     ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
@@ -309,7 +310,7 @@ theorem merge_blocks_absorbed_sound {World : Type} (runtime : Runtime World) {in
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (entered : EntryReadable input source f) :
     ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)

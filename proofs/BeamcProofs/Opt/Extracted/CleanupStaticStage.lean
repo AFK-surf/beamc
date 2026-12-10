@@ -3,6 +3,9 @@ import BeamcProofs.Opt.Extracted.MergeBlocksStage
 import BeamcProofs.Opt.Extracted.PipelineFunction
 import BeamcProofs.Opt.Extracted.RemoveUnreachableDriver
 import BeamcProofs.Opt.Extracted.ScheduleArithmetic
+import BeamcProofs.Opt.Preserve.PruneUses
+import BeamcProofs.Opt.Preserve.MergePreserve
+import BeamcProofs.Opt.Preserve.DceFacts
 
 set_option Elab.async false
 set_option maxHeartbeats 3000000
@@ -84,13 +87,8 @@ theorem replace_twice (p : ssa.SsaProgram) (fi : Usize) (f g : ssa.SsaFunction) 
   apply alloc.vec.Vec.ext
   simp [alloc.vec.Vec.set_val_eq, List.set_set]
 
-structure PruneChecks (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Prop where
-  verified : ssa.verify.verify_code f = ok 0#u8
-  ids : FunctionIds p
-  noClosureCreation : ∀ row ∈ f.blocks.val, TcoConcrete.blockMakeFuns row = []
-
 structure MergeChecks (p : ssa.SsaProgram) (f : ssa.SsaFunction) (source : Program) : Prop where
-  verified : ssa.verify.verify_code f = ok 0#u8
+  verified : BeamcProofs.Opt.Preserve.VerifiedFacts f
   instructionsFit : instructionCount f.blocks.val < 2 ^ 32
   segmentsFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32
   ids : FunctionIds p
@@ -100,10 +98,29 @@ structure SweepChecks (p q : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction) 
   entry : ∃ block, f.blocks.val[0]? = some block
   input : ∀ run : DceExecution p q fi, Dce.StaticInput run source
 
+/-- The non-verifier facts a prune needs. -/
+structure PruneFrame (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Prop where
+  ids : FunctionIds p
+  noClosureCreation : ∀ row ∈ f.blocks.val, TcoConcrete.blockMakeFuns row = []
+
+/-- The non-verifier facts a merge needs. -/
+structure MergeFrame (p : ssa.SsaProgram) (f : ssa.SsaFunction) (source : Program) : Prop where
+  ids : FunctionIds p
+  exported : ExportArity p source f
+
+/-- The non-verifier facts a sweep needs. -/
+structure SweepFrame (p q : ssa.SsaProgram) (fi : Usize) (source : Program) : Prop where
+  input : ∀ run : DceExecution p q fi, Dce.StaticFrame run source
+
 /-- Static data for the programs encountered by the actual cleanup run.
-An unchanged phase needs only the corresponding lowering equality. -/
+The verifier facts are required of the cleanup's input only; every later phase gets them
+from the preservation lemmas (`prune_preserves`, `prune_reachable`, `merge_preserves`,
+`dce_preserves`). An unchanged phase needs only the corresponding lowering equality. -/
 structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunction}
     (stages : Execution f output) (external : Exports) (source : Program) where
+  facts : BeamcProofs.Opt.Preserve.VerifiedFacts f
+  /-- Not yet established at runtime: an open premise. -/
+  rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val
   prunedCode : Program
   mergedCode : Program
   prunedAgainCode : Program
@@ -114,17 +131,17 @@ structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
   prunedAgainLowered : CoreToFullSsa.program (replaceFunction p fi stages.secondPrune) external = some prunedAgainCode
   firstSweepLowered : CoreToFullSsa.program (replaceFunction p fi stages.firstSweep) external = some firstSweepCode
   lastSweepLowered : CoreToFullSsa.program (replaceFunction p fi stages.secondSweep) external = some lastSweepCode
-  firstPrune : f ≠ stages.firstPrune → PruneChecks p f
+  firstPrune : f ≠ stages.firstPrune → PruneFrame p f
   merge : stages.firstPrune ≠ stages.merged →
-    MergeChecks (replaceFunction p fi stages.firstPrune) stages.firstPrune prunedCode
+    MergeFrame (replaceFunction p fi stages.firstPrune) stages.firstPrune prunedCode
   secondPrune : stages.merged ≠ stages.secondPrune →
-    PruneChecks (replaceFunction p fi stages.merged) stages.merged
+    PruneFrame (replaceFunction p fi stages.merged) stages.merged
   firstSweep : stages.secondPrune ≠ stages.firstSweep →
-    SweepChecks (replaceFunction p fi stages.secondPrune) (replaceFunction p fi stages.firstSweep) fi
-      stages.secondPrune prunedAgainCode
+    SweepFrame (replaceFunction p fi stages.secondPrune) (replaceFunction p fi stages.firstSweep) fi
+      prunedAgainCode
   secondSweep : stages.firstSweep ≠ stages.secondSweep →
-    SweepChecks (replaceFunction p fi stages.firstSweep) (replaceFunction p fi stages.secondSweep) fi
-      stages.firstSweep firstSweepCode
+    SweepFrame (replaceFunction p fi stages.firstSweep) (replaceFunction p fi stages.secondSweep) fi
+      firstSweepCode
   noSchedule : NoSchedulableArithmetic stages.secondSweep
 
 private theorem prune_stage {contract : ProgramPassContract}
@@ -134,13 +151,14 @@ private theorem prune_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
-    (checked : f ≠ g → PruneChecks p f) : ProductionOptStage contract source target := by
+    (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
+    (checked : f ≠ g → PruneFrame p f) : ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     rw [replace_self selected, before] at after
     exact .ofIdentity contract (Option.some.inj after)
   · have domain := checked same
-    refine .ofRemoveUnreachableVerified run selected rfl before after domain.verified domain.ids
+    refine .ofRemoveUnreachableVerified run selected rfl before after facts domain.ids
       (outside _) ?_
     intro _ _ _ _ creator
     obtain ⟨row, member, found⟩ := List.mem_flatMap.mp creator
@@ -154,14 +172,17 @@ private theorem merge_stage {contract : ProgramPassContract}
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (entries : ReferenceExternalEntries p external)
-    (checked : f ≠ g → MergeChecks p f source) : ProductionOptStage contract source target := by
+    (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
+    (rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
+    (checked : f ≠ g → MergeFrame p f source) : ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     rw [replace_self selected, before] at after
     exact .ofIdentity contract (Option.some.inj after)
   · have domain := checked same
-    exact .ofMergeBlocksVerified run selected rfl before after entries domain.verified domain.instructionsFit
-      domain.segmentsFit domain.ids domain.exported
+    exact .ofMergeBlocksVerified run selected rfl before after entries facts
+      (BeamcProofs.Opt.Preserve.so_instr_sum_lt rows)
+      (fun _ built => BeamcProofs.Opt.Preserve.build_segments_slist_lt built) domain.ids domain.exported
 
 private theorem sweep_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
@@ -171,17 +192,20 @@ private theorem sweep_stage {contract : ProgramPassContract}
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (entries : ReferenceExternalEntries p external)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
-    (checked : f ≠ g → SweepChecks p (replaceFunction p fi g) fi f source) :
+    (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
+    (rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
+    (checked : f ≠ g → SweepFrame p (replaceFunction p fi g) fi source) :
     ProductionOptStage contract source target := by
   by_cases same : f = g
   · subst g
     rw [replace_self selected, before] at after
     exact .ofIdentity contract (Option.some.inj after)
   · have domain := checked same
-    obtain ⟨_, entry⟩ := domain.entry
+    have entry := List.getElem?_eq_getElem facts.struct.1.1
     obtain ⟨actual⟩ := dce_execution selected entry run
+    have original : actual.original = f := Option.some.inj (actual.sourceAt.symm.trans selected)
     obtain ⟨loweredTarget, lowered, stage⟩ := ProductionOptStage.ofDceVerified (contract := contract)
-      actual before entries (domain.input actual)
+      actual before entries ((domain.input actual).toInput (original ▸ facts) (original ▸ rows))
     have exportsFixed : actual.edit.pcLayout.exports external = external := by
       funext m n arity
       unfold PcLayout.exports
@@ -214,22 +238,30 @@ theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
     ProductionOptStage contract source target := by
   have entries {core : ssa.SsaProgram} : ReferenceExternalEntries core external :=
     fun m n a pc found => (outside m n a pc found).elim
+  -- the verifier facts of every phase's input, from the cleanup's input
+  obtain ⟨h1, rows1⟩ := BeamcProofs.Opt.Preserve.prune_preserves data.facts data.rows phases.pruneFirst
+  have reach1 := BeamcProofs.Opt.Preserve.prune_reachable data.facts data.rows phases.pruneFirst
+  obtain ⟨h2, rows2⟩ := BeamcProofs.Opt.Preserve.merge_preserves h1 rows1 reach1 phases.merge
+  obtain ⟨h3, rows3⟩ := BeamcProofs.Opt.Preserve.prune_preserves h2 rows2 phases.pruneSecond
+  have h4 := BeamcProofs.Opt.Preserve.dce_preserves h3 rows3 phases.sweepFirst
+  have rows4 := BeamcProofs.Opt.Preserve.dce_rows_of_run h3 rows3 phases.sweepFirst
   have first : ProductionOptStage contract source data.prunedCode :=
-    Cleanup.prune_stage selected phases.pruneFirst before data.prunedLowered outside data.firstPrune
+    Cleanup.prune_stage selected phases.pruneFirst before data.prunedLowered outside data.facts
+      data.firstPrune
   have second : ProductionOptStage contract data.prunedCode data.mergedCode :=
     Cleanup.merge_stage (Cleanup.replace_selected selected _) phases.merge data.prunedLowered
-      (by rw [Cleanup.replace_twice]; exact data.mergedLowered) entries
+      (by rw [Cleanup.replace_twice]; exact data.mergedLowered) entries h1 rows1
       data.merge
   have third : ProductionOptStage contract data.mergedCode data.prunedAgainCode :=
     Cleanup.prune_stage (Cleanup.replace_selected selected _) phases.pruneSecond data.mergedLowered
-      (by rw [Cleanup.replace_twice]; exact data.prunedAgainLowered) outside data.secondPrune
+      (by rw [Cleanup.replace_twice]; exact data.prunedAgainLowered) outside h2 data.secondPrune
   have fourth : ProductionOptStage contract data.prunedAgainCode data.firstSweepCode :=
     Cleanup.sweep_stage (Cleanup.replace_selected selected _) phases.sweepFirst data.prunedAgainLowered
-      (by rw [Cleanup.replace_twice]; exact data.firstSweepLowered) entries outside
+      (by rw [Cleanup.replace_twice]; exact data.firstSweepLowered) entries outside h3 rows3
       (by rw [Cleanup.replace_twice]; exact data.firstSweep)
   have fifth : ProductionOptStage contract data.firstSweepCode data.lastSweepCode :=
     Cleanup.sweep_stage (Cleanup.replace_selected selected _) phases.sweepSecond data.firstSweepLowered
-      (by rw [Cleanup.replace_twice]; exact data.lastSweepLowered) entries outside
+      (by rw [Cleanup.replace_twice]; exact data.lastSweepLowered) entries outside h4 rows4
       (by rw [Cleanup.replace_twice]; exact data.secondSweep)
   have same := Cleanup.schedule_unchanged data.noSchedule phases.schedule
   rw [same, data.lastSweepLowered] at after

@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Dce.Liveness
 import BeamcProofs.Opt.FullPassSound.Dce.Bindings
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierReads
@@ -104,12 +105,12 @@ theorem production_exit_uses {term : ssa.SsaTerm}
         rw [write, bind_ok]
 
 private theorem verifier_reads {source : ssa.SsaFunction}
-    (verified : ssa.verify.verify_code source = ok 0#u8) {row : Nat} {block : ssa.SsaBlock}
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts source) {row : Nat} {block : ssa.SsaBlock}
     (atRow : source.blocks.val[row]? = some block) :
     (∃ uses, ssa.verify.term_uses block.term (alloc.vec.Vec.new ssa.ValId) = ok uses) ∧
     (∀ {column : Nat} {instruction : ssa.SsaInstr}, block.instrs.val[column]? = some instruction →
       ∃ uses, ssa.verify.instr_uses instruction (alloc.vec.Vec.new ssa.ValId) = ok uses) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, checked⟩ := BeamcProofs.Ssa.verify_dom_checks source verified
+  obtain ⟨_, _, _, _, _, checked⟩ := verified.dom
   have inside := (List.getElem?_eq_some_iff.mp atRow).1
   let r : Usize := UScalar.ofNatCore row (vector_index_fits inside)
   have rValue : r.val = row := UScalar.ofNatCore_val_eq ..
@@ -133,7 +134,7 @@ private theorem verifier_reads {source : ssa.SsaFunction}
 
 theorem retained_instruction_reads {source target : ssa.SsaFunction}
     (selection : Selection source target)
-    (verified : ssa.verify.verify_code source = ok 0#u8)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts source)
     (definitions : ProductionDefinitions source selection.defs)
     (fit : source.blocks.val.length ≤ 2 ^ 32)
     (size : instructionCount source.blocks.val < 2 ^ 32)
@@ -165,7 +166,7 @@ theorem retained_instruction_reads {source target : ssa.SsaFunction}
     (by rwa [rValue]) (by rwa [cValue]) (by rwa [rValue, cValue]) usesValue
 
 theorem retained_exit_reads {source target : ssa.SsaFunction}
-    (selection : Selection source target) (verified : ssa.verify.verify_code source = ok 0#u8)
+    (selection : Selection source target) (verified : BeamcProofs.Opt.Preserve.VerifiedFacts source)
     {row base : Nat} {block : ssa.SsaBlock} {entry : List ssa.ValId} {link : Link}
     {resolve : ssa.FuncId → Option Nat} {actual : Term}
     (atRow : source.blocks.val[row]? = some block)

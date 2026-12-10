@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksTable
 import BeamcProofs.Opt.Extracted.MergeBlocksAlias
 /-
@@ -155,7 +156,7 @@ theorem Spliced.absorbed_one {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
 is reachable, bound to `w` by the `Jump` from `o`. If `w` is a parameter of
 a row `b'`, the entry of `b'` is strictly closer to the function entry. -/
 theorem binding_rank_lt {program : Program} {f output : ssa.SsaFunction} {count : U32} {base : Nat}
-    (code : ReferenceFunctionCode program f base) (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (code : ReferenceFunctionCode program f base) (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (plan : MergeBlocks.Output f output count) {chains : Nat → List Nat}

@@ -192,7 +192,7 @@ theorem ReusedPreheader.advance {insertion : LinkedInsertion linked} (reused : R
       have sameId := Extracted.CoreToFullSsa.slot_injective _
         (reads.symm.trans (matchSlot.trans chosen.slotAt))
       obtain ⟨writtenAt, _, column, site⟩ := chosen.writePoint
-      have equal := present.unique (verified_unique_destinations checked fits) (sameId.symm ▸ site)
+      have equal := present.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits) (sameId.symm ▸ site)
       have samePoint := SourcePoint.pc_injective (atPosition.trans equal)
       have zero := congrArg SourcePoint.column samePoint
       change 0 = writtenAt.column at zero

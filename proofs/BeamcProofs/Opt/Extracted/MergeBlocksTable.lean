@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksLayout
 import BeamcProofs.Opt.Extracted.RewriteSubst
 import BeamcProofs.Opt.Extracted.VerifyValueBounds
@@ -284,11 +285,11 @@ theorem MergeBlocks.Output.spliced_bindings_of {f output : ssa.SsaFunction} {cou
 
 /-- `spliced_bindings_of` for a function accepted by the verifier. -/
 theorem MergeBlocks.Output.spliced_bindings {f output : ssa.SsaFunction} {count : U32}
-    (plan : MergeBlocks.Output f output count) (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (plan : MergeBlocks.Output f output count) (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32) :
     ∃ chains, Spliced f plan.preds plan.rows chains ∧ TableBindings f chains plan.table :=
-  MergeBlocks.Output.spliced_bindings_of plan (BeamcProofs.Ssa.verify_struct f accepted)
-    (fun blk hblk => (VerifyBounds.verify_code_value_bounds accepted blk hblk).1)
+  MergeBlocks.Output.spliced_bindings_of plan accepted.struct
+    (fun blk hblk => (BeamcProofs.Opt.Preserve.value_bounds_of_facts accepted blk hblk).1)
     (FullPassSound.Gvn.verified_unique_destinations accepted fits)
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry

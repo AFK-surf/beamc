@@ -278,7 +278,7 @@ theorem verified_pos_scoped (accepted : ssa.verify.verify_code f = ok 0#u8)
   have reads : ssa.verify.instr_uses f.blocks.val[r.val].instrs.val[c.val] (alloc.vec.Vec.new ssa.ValId) =
       ok us := by
     simp only [rVal, cVal, bIs, kIs]; exact verifierRun
-  obtain ⟨writer, written, scope⟩ := code.verified_operand_writer accepted fits edgesFit r rInside c cInside reads member
+  obtain ⟨writer, written, scope⟩ := code.verified_operand_writer (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit r rInside c cInside reads member
   rw [rVal, cVal] at scope
   exact pdef_before_of_writer code written scope
 
@@ -307,7 +307,7 @@ theorem verified_pos_term_scoped (accepted : ssa.verify.verify_code f = ok 0#u8)
   have reads : ssa.verify.term_uses f.blocks.val[r.val].term (alloc.vec.Vec.new ssa.ValId) = ok vuses := by
     simp only [rVal, bIs]; exact verifierRun
   obtain ⟨writer, written, scope⟩ :=
-    code.verified_terminator_writer accepted fits edgesFit r rInside reads (same ▸ member)
+    code.verified_terminator_writer (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit r rInside reads (same ▸ member)
   simp only [rVal, bIs] at scope
   exact pdef_before_of_writer code written scope
 

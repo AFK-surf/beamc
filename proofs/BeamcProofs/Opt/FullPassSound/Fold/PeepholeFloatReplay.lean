@@ -67,7 +67,7 @@ theorem LinkedPeephole.OriginInstruction.float_values
       rw [argsMap, oneDst, List.map_singleton, List.map_singleton] at body
       exact ⟨exit, (Option.some.inj body).symm⟩
   obtain ⟨exit, rfl⟩ := decoded
-  have scope := linked.updated.instruction_reads_scope verified fits edgesFit atRow atInstruction lowers
+  have scope := linked.updated.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstruction lowers
     List.mem_cons_self
   have values := reference_float_conversion_origin unbox verified fits atRow atInstruction oneDst lowers
     distinct history available scope

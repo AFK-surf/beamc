@@ -43,7 +43,7 @@ theorem reference_taken_branch_facts {program : Program} {original staged : ssa.
   have operandAt : operand code.entry.params.val cond ∈ controlOperands actual := by
     rw [shape]
     exact List.mem_cons_self
-  have scope := code.terminator_reads_scope verified codeFit edgesFit atRow lowered operandAt
+  have scope := code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit atRow lowered operandAt
   rw [← pc] at scope
   have atCond : BranchReads (fun id value =>
       (operand code.entry.params.val id).read state.frame.regs = some value) cond taken :=

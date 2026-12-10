@@ -201,7 +201,7 @@ private theorem row_stage {contract : ProgramPassContract}
     · have domain := checks.tail same
       exact .ofNativeTcoVerified row.tco before checks.convertedLowered domain.verified
         domain.instructionsFit domain.ids domain.arity (fun f _ => outside f.mod_atom.val) domain.valuesFit
-        (fun f _ selected entry => verified_entry_nodup (domain.verified f selected)
+        (fun f _ selected entry => verified_entry_nodup (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify (domain.verified f selected))
           (domain.instructionsFit f selected) (by rwa [List.head?_eq_getElem?]))
         domain.boxed
   have hoist : ProductionOptStage contract checks.convertedCode checks.hoistedCode := by

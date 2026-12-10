@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLink
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -366,7 +367,7 @@ theorem ReferenceFunctionCode.cached_at_dominated_use {program : Program} {f : s
     {runtime : Runtime World} {process : Process World} {args : List FullVal}
     {callers : List Continuation} {state : State World}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (verifierEdgesFit : ∀ verifierGraph, ssa.verify.build_segments f = ok verifierGraph →
       verifierGraph.slist.val.length < 2 ^ 32)
@@ -405,7 +406,7 @@ theorem ReferenceFunctionCode.cached_at_dominated_use {program : Program} {f : s
     rwa [blockEqual, sameColumn]
   have instructionEqual : f.blocks.val[row.val].instrs.val[column.val] = source :=
     (List.getElem?_eq_some_iff.mp readInstruction).2
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, checked⟩ := BeamcProofs.Ssa.verify_dom_checks f accepted
+  obtain ⟨_, _, _, _, _, checked⟩ := accepted.dom
   obtain ⟨operands, _, _, _, collected, _, _, _, _⟩ := (checked row rowIn).2 column columnIn
   have enumerated : ssa.verify.instr_uses source (alloc.vec.Vec.new ssa.ValId) = ok operands :=
     instructionEqual ▸ collected
@@ -463,7 +464,7 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
     {runtime : Runtime World} {process : Process World} {args : List FullVal}
     {callers : List Continuation} {state : State World}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (gvnEdgesFit : SegmentEdgesFit f graph)
@@ -588,7 +589,7 @@ retain their values at a dominated use of that definition. -/
 theorem ReferenceFunctionCode.relate_reads_after_write {program : Program} {f : ssa.SsaFunction}
     {base originalPc representativePc : Nat} {original representative : ssa.ValId}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (originalSite : ReferenceWriteSite f base original originalPc)
     (representativeSite : ReferenceWriteSite f base representative representativePc)
@@ -630,7 +631,7 @@ theorem ReferenceFunctionCode.relate_reads_after_write {program : Program} {f : 
 theorem ReferenceFunctionCode.read_alias_of_write {program : Program} {f : ssa.SsaFunction}
     {base originalPc representativePc : Nat} {original representative : ssa.ValId}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (originalSite : ReferenceWriteSite f base original originalPc)
     (representativeSite : ReferenceWriteSite f base representative representativePc)
@@ -735,7 +736,7 @@ reads authorized by verifier dominance. -/
 theorem ReferenceValueAlias.of_write {program : Program} {f : ssa.SsaFunction} {base first second : Nat}
     {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
     {source target : ssa.ValId}
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (sourceSite : ReferenceWriteSite f base source second) (targetSite : ReferenceWriteSite f base target first)
     (isInstruction : second ≠ base)
@@ -761,7 +762,7 @@ the verifier at the corresponding source instruction. -/
 theorem ReferenceFunctionCode.keyed_reads_in_scope {program : Program} {f : ssa.SsaFunction}
     {base : Nat} {args : List Operand}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (row : Std.Usize) (rowInside : row.val < f.blocks.val.length)
@@ -769,7 +770,7 @@ theorem ReferenceFunctionCode.keyed_reads_in_scope {program : Program} {f : ssa.
     (reads : ReadsVerifierOperands f.blocks.val[row.val].instrs.val[column.val] code.entry.params.val args)
     {id : ssa.ValId} (member : Extracted.CoreToFullSsa.operand code.entry.params.val id ∈ args) :
     ReferenceValueInScope code id (blockPc f base row.val + column.val) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, checked⟩ := BeamcProofs.Ssa.verify_dom_checks f accepted
+  obtain ⟨_, _, _, _, _, checked⟩ := accepted.dom
   obtain ⟨operands, _, _, _, collected, _, _, _, _⟩ := (checked row rowInside).2 column columnInside
   have belongs : Extracted.CoreToFullSsa.slot code.entry.params.val id ∈ args.flatMap operandSlots := by
     apply List.mem_flatMap.mpr

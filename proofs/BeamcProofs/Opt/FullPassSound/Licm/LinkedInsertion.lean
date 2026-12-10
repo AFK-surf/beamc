@@ -239,7 +239,7 @@ theorem LinkedInsertion.unique_slot {p q : ssa.SsaProgram} {fi : Usize}
     (first.slotAt.symm.trans (fromA.symm.trans (fromB.trans second.slotAt)))
   obtain ⟨firstPoint, rowA, colA, writerA⟩ := first.writePoint
   obtain ⟨nextPoint, rowB, colB, writerB⟩ := second.writePoint
-  have atSame := writerA.unique (verified_unique_destinations checked fits) (sameId.symm ▸ writerB)
+  have atSame := writerA.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits) (sameId.symm ▸ writerB)
   have points := SourcePoint.pc_injective atSame
   have rows : a.1 = b.1 := rowA.symm.trans ((congrArg SourcePoint.row points).trans rowB)
   have columns : a.2 = b.2 := by

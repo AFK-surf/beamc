@@ -1594,7 +1594,7 @@ theorem intArithOperandRangeSound_of_runtime_stack {World : Type}
   have hmem : CoreToFullSsa.operand active.code.entry.params.val arg ∈ FullPassSound.Compaction.blockOperands actual :=
     arithRow_operand_mem_blockOperands harg hlow
   have hscope : FullPassSound.Gvn.ReferenceValueInScope active.code arg s.frame.point.pc := by
-    have hsc0 := active.code.instruction_reads_scope (hchecks.verified active.source)
+    have hsc0 := active.code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify (hchecks.verified active.source))
       (bounds.instructions active.fn (List.mem_of_getElem? active.source))
       (hchecks.edges active.source) hblkA hins hlow hmem
     have hpcA : s.frame.point.pc = CoreToFullSsa.blockPc active.fn active.base b + pos := by

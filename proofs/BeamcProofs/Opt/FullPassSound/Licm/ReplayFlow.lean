@@ -150,7 +150,7 @@ theorem LinkedInsertion.pending_after_retained {p q : ssa.SsaProgram} {fi : Usiz
     simpa only [chosen.replaced, List.mem_singleton] using written
   have sameId := Extracted.CoreToFullSsa.slot_injective _
     (slotEq.trans chosen.slotAt)
-  have samePc := site.unique (Gvn.verified_unique_destinations checked fits) (sameId.symm ▸ writerAt)
+  have samePc := site.unique (Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits) (sameId.symm ▸ writerAt)
   refine ⟨writer, site, notEntry, path.tail ⟨⟨_, edge⟩, ?_⟩⟩
   rw [samePc]
   intro atWriter

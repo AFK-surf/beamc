@@ -106,11 +106,11 @@ theorem comparison_at_branch {program : Program} {f : ssa.SsaFunction}
       body.op body.args := by
   obtain ⟨writer, actualWriter, dominates⟩ := scope
   have continuation := ReferenceWriteSite.instruction (base := base) rowAt sourceAt writes
-  have atWriter := actualWriter.unique (verified_unique_destinations accepted fits) continuation
+  have atWriter := actualWriter.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits) continuation
   have later := instruction_continuation_after_base (base := base) (index := repIndex.val)
     (List.getElem?_eq_some_iff.mp rowAt).1
   rw [atWriter] at dominates
-  exact code.cached_at_dominated_use accepted fits edgesFit rowAt sourceAt lowered writes stored quiet reads
+  exact code.cached_at_dominated_use (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit rowAt sourceAt lowered writes stored quiet reads
     (dominates.resolve_left (Nat.ne_of_lt later).symm) history
 
 end BeamcProofs.Opt.FullPassSound.Fold

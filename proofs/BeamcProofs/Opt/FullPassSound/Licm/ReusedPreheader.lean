@@ -195,7 +195,7 @@ theorem ReusedPreheader.jump_operand_unmoved {fi : Usize} {p q : ssa.SsaProgram}
     obtain ⟨id, _, readSlot⟩ := List.mem_map.mp (lowered_terminator_read_slots lowered visible)
     exact ⟨id, readSlot.symm⟩
   rcases operand_of_slot read recognizes with ⟨value, rfl⟩ | rfl | ⟨_, rfl⟩
-  · have inScope := linked.original.terminator_reads_scope checked instructionFits edgesFit
+  · have inScope := linked.original.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) instructionFits edgesFit
       reused.atBlock lowered read
     obtain ⟨scopePc, scopeSite, available⟩ := inScope
     obtain ⟨body, listed, writes⟩ := List.mem_flatMap.mp moved
@@ -207,7 +207,7 @@ theorem ReusedPreheader.jump_operand_unmoved {fi : Usize} {p q : ssa.SsaProgram}
     have writtenAt : physical = slot linked.original.entry.params.val chosen.id := by
       simpa only [chosen.replaced, chosen.slotAt, List.mem_singleton] using writes
     have sameId := Extracted.CoreToFullSsa.slot_injective _ (actualAt.symm.trans writtenAt)
-    have samePc := scopeSite.unique (verified_unique_destinations checked instructionFits)
+    have samePc := scopeSite.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) instructionFits)
       (sameId.symm ▸ writerSite)
     rw [samePc] at available
     have later : writer.pc linked.edit.referenceBase ≠ linked.edit.referenceBase := by

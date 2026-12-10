@@ -32,7 +32,7 @@ theorem verified_scope_ready {p : ssa.SsaProgram} {external : Exports} {source :
   intro f member
   obtain ⟨accepted, fits, edgesFit⟩ := verified f member
   obtain ⟨_, code, _, _⟩ := FullPassSound.Gvn.linked_reference_function lowered member
-  refine ⟨FullPassSound.Gvn.verified_unique_destinations accepted fits, fun blk blkMember v defined => ?_,
+  refine ⟨FullPassSound.Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits, fun blk blkMember v defined => ?_,
     verified_pos_scoped code accepted fits edgesFit, verified_pos_term_scoped code accepted fits edgesFit,
     BeamcProofs.Ssa.verify_code_blocks_bound accepted, fun blk blkMember => ?_⟩
   · obtain ⟨params, instrs, _⟩ := VerifyBounds.verify_code_value_bounds accepted blk blkMember

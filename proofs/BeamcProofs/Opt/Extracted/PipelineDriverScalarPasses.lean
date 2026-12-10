@@ -67,7 +67,7 @@ theorem GvnDriverSite.of_checked {World : Type} {ctx : DriverProjection World}
     Nonempty (GvnDriverSite ctx runtime run) := by
   obtain ⟨linked⟩ := run.linked_after before after exports
   exact ⟨⟨linked,
-    ⟨verify_all_function verified run.sourceAt, bounds.instructions _ (List.mem_of_getElem? run.sourceAt),
+    ⟨BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify (verify_all_function verified run.sourceAt), bounds.instructions _ (List.mem_of_getElem? run.sourceAt),
       gvnEdgesFit, verifierEdgesFit⟩, runtimeLink, entry⟩⟩
 
 theorem gvn_driver_refines {World : Type} {ctx : DriverProjection World}

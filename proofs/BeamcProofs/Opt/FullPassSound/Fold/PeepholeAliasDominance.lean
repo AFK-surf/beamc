@@ -73,7 +73,7 @@ theorem branch_alias_separated {program : Program} {f : ssa.SsaFunction} {base d
   have different : writer ≠ destination → False := by
     intro separate
     obtain ⟨previous, representative, earlier⟩ := dominates writer defined same
-    have unique := verified_unique_destinations verified fits
+    have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits
     have atDestination := representative.unique unique overwritten
     subst previous
     have left := strict_dominator_prefix separate path available
