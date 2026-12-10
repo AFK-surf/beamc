@@ -8,14 +8,10 @@ const SIZE_MASK: u64 = (1u64 << 59) - 1;
 pub(crate) const KILL: u64 = 1 << 60;
 const ERROR_LOGGER: u64 = 1 << 61;
 const SHARED_BINARIES: u64 = 1 << 62;
-// This is a per-process collection limit in words. It leaves room for the
-// GC copy space while leaving headroom under the 128 MiB linker cap.
-const DEFAULT_WORDS: u64 = if cfg!(target_arch = "wasm32") {
-    8 << 20
-} else {
-    0
-};
-static DEFAULT: AtomicU64 = AtomicU64::new(KILL | ERROR_LOGGER | DEFAULT_WORDS);
+// OTP's default on every target: no limit (`size => 0`), `kill` and `error_logger` on. A
+// per-process limit is the application's to set; memory the instance does not have ends
+// the instance (`fatal::out_of_memory`).
+static DEFAULT: AtomicU64 = AtomicU64::new(KILL | ERROR_LOGGER);
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MaxHeap(u64);

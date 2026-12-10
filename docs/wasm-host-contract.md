@@ -134,17 +134,14 @@ leave room for the JavaScript heap and other instances. For example, the Workers
 links at 96 MiB. Linear memory can grow and cannot shrink. Releasing guest allocations
 makes that storage reusable inside the instance.
 
-Wasm defaults to a per-process collection limit of 8,388,608 words (64 MiB), with
-`kill` enabled. The value is chosen for the default 128 MiB maximum, leaving room for the
-collector's copy space; it does not follow `BEAMC_WASM_MAX_MEMORY`, so at a lower maximum
-(96 MiB, say) linear memory can run out before the limit is reached. This limit uses the
-existing OTP `max_heap_size` accounting and is configurable with `erlang:system_flag/2`,
-`erlang:process_flag/2` or `spawn_opt/2,4`. It accounts for live BEAM stack words and
-coexisting collector spaces: a collection counts the space it copies from plus a to-space of
-about 2 to 2.7 times the live data, so a process is killed once it holds roughly 16 to 20 MiB
-of live heap. Runtime structures, reserved stack memory and JavaScript have separate
-accounting. Heap block pools and the released stack chunk retained by each process have
-separate limits.
+As in OTP and on native targets, `max_heap_size` defaults to no limit (`size => 0`). A
+per-process limit is the application's to set, with `erlang:system_flag/2`,
+`erlang:process_flag/2` or `spawn_opt/2,4`, and it uses OTP's accounting: a collection counts
+the space it copies from plus its new spaces (a to-space of about 2 to 2.7 times the live
+data, and a new old generation on a first promotion) and live BEAM stack words, so a process
+whose limit is L words is killed while it holds well under L words of live heap. Runtime
+structures, reserved stack memory and JavaScript are not counted. Memory the instance as a
+whole does not have ends the instance, below.
 
 When linear memory cannot grow far enough for an allocation, the instance ends, as OTP ends
 the node (`erts_exit` with "Cannot allocate …"). No process gets a catchable exception, so

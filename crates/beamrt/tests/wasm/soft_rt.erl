@@ -64,6 +64,23 @@ worker() ->
 sequence(0, Acc) -> Acc;
 sequence(N, Acc) -> sequence(N - 1, [N | Acc]).
 
+%% The default max_heap_size is OTP's on every target: no limit. Kozo's p5 (N parts of 26
+%% bytes of a 128 KiB binary, kept) runs to the end under it; a limit a process sets itself
+%% still ends just that process, with `killed`.
+default_max_heap(N) ->
+    #{size := 0} = erlang:system_info(max_heap_size),
+    Parts = fun() ->
+        B = binary:copy(<<"a short line of text here\n">>, 5042),
+        exit({parts, length([binary:part(B, (I - 1) * 26, 26) || I <- sequence(N, [])])})
+    end,
+    {P1, R1} = spawn_monitor(Parts),
+    Default = receive {'DOWN', R1, process, P1, Why1} -> Why1 end,
+    Hold = fun() -> exit({held, length(dup(100000, x, []))}) end,
+    {P2, R2} = spawn_opt(Hold, [monitor, {max_heap_size, #{size => 10000, kill => true,
+                                                              error_logger => false}}]),
+    Limited = receive {'DOWN', R2, process, P2, Why2} -> Why2 end,
+    {{parts, N}, killed} = {Default, Limited}.
+
 pairs(0, Acc) -> Acc;
 pairs(N, Acc) -> pairs(N - 1, [{N, N rem 3} | Acc]).
 
@@ -342,6 +359,7 @@ bulk_groups() ->
         {phash2, fun() -> binary:copy(Text, 4 * ?MIB) end, fun(B) -> erlang:phash2(B) end},
         {unicode, fun() -> binary:copy(Text, 2 * ?MIB) end,
          fun(B) -> unicode:characters_to_binary(B) end},
+        {default_max_heap, fun() -> 5000 end, fun default_max_heap/1},
         {append_shared_limit, fun() -> binary:copy(<<"a short line of text here\n">>, 5042) end,
          fun(Doc) -> {size, 126050} = append_limited(binary:split(Doc, <<"\n">>, [global])) end}
     ].
