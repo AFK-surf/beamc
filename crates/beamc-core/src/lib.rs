@@ -61,8 +61,9 @@ pub(crate) trait PipelineEnds<O> {
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
 /// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
-/// `0` production, `CERTIFIED | OPT_VERIFY` the certified build the top theorems speak about).
-/// In the certified build the optimizer does not run (`opt_ssa` is the lifted program).
+/// `0` production, `CERTIFIED_BUILD` the certified build the top theorems speak about).
+/// In the certified build the optimizer does not run: the lifted program, checked by the
+/// read-only `opt::wf::check_program`, goes to `lower_rt` unchanged.
 pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     inputs: &I,
     target: Target,
@@ -83,8 +84,11 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     }
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
-    // Certified build v0: the optimizer is the identity (no pass hands over a hop yet).
+    // Certified build v0: the optimizer does not run (no pass hands over a hop yet). The
+    // read-only IR contract check the optimizer starts with still runs, so the certified build
+    // accepts no program the default build rejects there.
     let opt_ssa = if mode & build_mode::CERTIFIED != 0 {
+        opt::wf::check_program(&core_ssa)?;
         core_ssa
     } else {
         opt::optimize_program(&core_ssa, program_witness)?
@@ -150,8 +154,8 @@ pub fn compile_program(
 
 /// The certified build (the mode the top theorems are stated at, `certifiedMode` in
 /// `proofs/BeamcProofs/Top/Pipeline.lean`): `compile_program_with` with the production ends in
-/// mode `CERTIFIED | OPT_VERIFY`: the one public entry of the certified build, which the driver's
-/// certified path (`DRIVER-PIPELINE`, Front K's follow-up PR) will call. The orchestration and its
+/// mode `CERTIFIED_BUILD`: the one public entry of the certified build, which the driver's
+/// certified path (`--certified`) calls. The orchestration and its
 /// ends are crate-private, so no caller can substitute other ends.
 pub fn compile_program_certified(
     raw_modules: &[&[u8]],
@@ -163,9 +167,61 @@ pub fn compile_program_certified(
         &SliceModules(raw_modules),
         target,
         program_witness,
-        build_mode::CERTIFIED | build_mode::OPT_VERIFY,
+        build_mode::CERTIFIED_BUILD,
         &mut ends,
     )
 }
 
 pub mod abi_names;
+
+#[cfg(test)]
+mod certified_build_tests {
+    use super::*;
+
+    /// Ends that keep the selected machine program instead of encoding it.
+    struct MachEnds;
+
+    impl PipelineEnds<mach::PhysMachProgram> for MachEnds {
+        fn record(&mut self, _: &beam::BeamModule, _: Vec<u8>, _: Vec<u8>, _: &[u8]) {}
+        fn extra_external(&self, _: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
+            Vec::new()
+        }
+        fn finish(
+            &mut self,
+            mach: &mach::PhysMachProgram,
+            _: Target,
+        ) -> Result<mach::PhysMachProgram, CompileError> {
+            Ok(mach.clone())
+        }
+    }
+
+    /// The certified build is decode → take reflection chunks → lift → `wf` check → `lower_rt`
+    /// → select: the optimizer is not on the path.
+    #[test]
+    fn certified_build_skips_the_optimizer() {
+        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        let w = witness::ProgramWitness::default();
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let mut modules = Vec::new();
+            for raw in raws {
+                let mut m = beam::decode_module(raw).expect("decodes");
+                let _ = beam::take_reflection_chunks(&mut m);
+                modules.push(m);
+            }
+            let core_ssa = ssa::program::lift_program(&beam::BeamProgram { modules }).expect("lifts");
+            opt::wf::check_program(&core_ssa).expect("wf");
+            let low = lower_rt::lower_program(&core_ssa, target).expect("lowers");
+            let expected =
+                mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
+            let certified = compile_program_with(
+                &SliceModules(&raws),
+                target,
+                &w,
+                build_mode::CERTIFIED_BUILD,
+                &mut MachEnds,
+            )
+            .expect("certified build compiles");
+            assert_eq!(certified, expected);
+        }
+    }
+}

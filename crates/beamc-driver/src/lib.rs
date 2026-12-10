@@ -619,12 +619,12 @@ impl<T> Drop for JoinOnDrop<T> {
 
 /// Certified build (`--certified`, lead ruling DRIVER-PIPELINE 2026-12-10): the image is exactly
 /// what core `compile_program_certified` returns, the function the top theorems are stated over
-/// (decode, lift, optimize, lower, select, encode, attach at the certified mode). The driver only
-/// inflates gzip inputs, puts the modules in [`canonical_module_order`] and computes the oracle
-/// witness, which core validates (untrusted, as everywhere). None of the driver's own parallel
-/// pipeline runs: no function masks (tree-shake keeps whole modules), no dead-function or
-/// literal pruning, no caches. Not supported yet, so an error: the `init:boot/1` entry (deferred
-/// on_load lift is not in `compile_program_with`).
+/// (decode, lift, lower, select, encode, attach; the certified build does not run the optimizer).
+/// The driver only inflates gzip inputs, puts the modules in [`canonical_module_order`] and
+/// computes the oracle witness, which core validates (untrusted, as everywhere). None of the
+/// driver's own parallel pipeline runs: no function masks (tree-shake keeps whole modules), no
+/// dead-function or literal pruning, no caches. Not supported yet, so an error: the
+/// `init:boot/1` entry (deferred on_load lift is not in `compile_program_with`).
 fn compile_certified(
     raw: &[&[u8]],
     target: Target,

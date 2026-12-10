@@ -35,17 +35,18 @@ The default production build is outside the conclusion until it coincides with t
 build; each switch the default build does not set is a scope row (`SCOPE-VERIFY-*`,
 `SCOPE-NOCACHE`, `SCOPE-PROOFMODE`, printed by `top-obligations.sh`).
 
-**Today the certified build is a scope statement, not a parameter.** The single mode of
-`compile_program` that sets the three switches and the per-stage switches behind them (Front K's `pass_enabled`, C2's lowering
-checks, V2's `linear_check`, B2's encoding route) are not on `main`, and no binder of the top
-theorems names a mode. What exists: omitting `--cache-dir` turns every cache above off (they all
+**Today the certified build is a parameter only the optimizer step reads.** The per-stage
+switches behind the three switches above (Front K's `pass_enabled`, C2's lowering checks, V2's
+`linear_check`, B2's encoding route) are not on `main` yet; the top theorems name the mode
+(`certifiedMode`), the other stages do not read it. What exists: omitting `--cache-dir` turns every cache above off (they all
 go through `cas::Cas`); `BEAMC_VERIFY_SELECTION=strict` and `BEAMC_VERIFY_ENCODED=1` turn the two
 validators on. The orchestration is a definition (`Production.compileProgram` is the extracted
 `compile_program_with`, ORCH) and takes the build mode (`build_mode`, `mode : u64`); the top
-theorems are stated at `certifiedMode` (`CERTIFIED | OPT_VERIFY`), so the certified build is one
-value of that parameter, not a claim about the build outside Lean. The optimizer bypass reads the
-mode (`OptimizeStep`: in the certified build the optimizer step is the identity, so the optimizer
-fields of `OpenObligations` are owed only by the default build); the per-stage switches (Front K's
+theorems are stated at `certifiedMode` (`build_mode::CERTIFIED_BUILD`, as extracted), so the
+certified build is one value of that parameter, not a claim about the build outside Lean. The
+optimizer bypass reads the mode (`OptimizeStep`: in the certified build only the read-only
+`wf::check_program` runs and the optimizer step is the identity, so the optimizer fields of
+`OpenObligations` are owed only by the default build); the per-stage switches (Front K's
 `stage_proven`, C2) read it when they land.
 
 Progress is measured on two axes next to `OPEN TOTAL`: coverage (the share of functions and

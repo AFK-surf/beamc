@@ -101,20 +101,19 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                BEAMC_THREADS=N caps the worker threads)
   --certified                  certified build: for an object (-o x.o), the code and tables are
                                exactly what core compile_program_certified returns (the function
-                               the top theorems are stated over: decode, lift, optimize, lower,
-                               select, encode; verify_encoded always runs inside core); an
+                               the top theorems are stated over: decode, lift, lower, select,
+                               encode; the certified build does not run the optimizer;
+                               verify_encoded always runs inside core); an
                                executable also gets the driver's entry glue, bundle tables and
                                symbol pruning. Core compiles sequentially; no build cache (an
                                error with --cache-dir); no function masks or dead-function /
                                literal pruning (larger objects). Native targets only (Linux,
                                OpenBSD, macOS). Errors on: Wasm, the init:boot/1 entry,
                                BEAMC_LINEAR_CHECK (not run on this path yet). Not yet covered:
-                               the optimizer still runs inside core until its certified bypass
-                               lands; the serialized object's stack-map and line tables
-                               are checked against the compiled program's tables
-                               (verify_object_tables; for an executable the descriptor
-                               comes from the driver's entry glue); its other tables
-                               and the linker are trusted
+                               the serialized object's stack-map and line tables are checked
+                               against the compiled program's tables (verify_object_tables; for
+                               an executable the descriptor comes from the driver's entry
+                               glue); its other tables and the linker are trusted
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the

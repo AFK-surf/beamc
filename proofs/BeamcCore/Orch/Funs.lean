@@ -31,6 +31,18 @@ namespace BeamcCore.Orch
     Visibility: public -/
 @[global_simps, irreducible] def build_mode.CERTIFIED : Std.U64 := 1#u64
 
+/-- [beamc_core::build_mode::OPT_VERIFY]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_VERIFY : Std.U64 := 2#u64
+
+/-- [beamc_core::build_mode::CERTIFIED_BUILD]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def build_mode.CERTIFIED_BUILD : Std.U64 :=
+  build_mode.CERTIFIED ||| build_mode.OPT_VERIFY
+
 /-- [beamc_core::compile_program_with]: loop body 0:
     Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop_body]
@@ -67,19 +79,28 @@ def compile_program_with_loop.body
       let i1 ← lift (mode &&& build_mode.CERTIFIED)
       if i1 != 0#u64
       then
-        let r1 ← lower_rt.lower_program val target
+        let r1 ← opt.wf.check_program val
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val1 =>
-          let extra_external ← PipelineEndsInst.extra_external ends val1
-          let s := alloc.vec.Vec.deref program_witness.regalloc
-          let s1 := alloc.vec.Vec.deref extra_external
-          let r2 ← mach.select_and_validate_with_external val1 target s s1
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let r2 ← lower_rt.lower_program val target
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val2 =>
-            let (r3, ends1) ← PipelineEndsInst.finish ends val2 target
-            ok (done (r3, ends1))
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let extra_external ← PipelineEndsInst.extra_external ends val1
+            let s := alloc.vec.Vec.deref program_witness.regalloc
+            let s1 := alloc.vec.Vec.deref extra_external
+            let r3 ← mach.select_and_validate_with_external val1 target s s1
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let (r4, ends1) ← PipelineEndsInst.finish ends val2 target
+              ok (done (r4, ends1))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

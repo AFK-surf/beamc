@@ -6,6 +6,10 @@
 pub const CERTIFIED: u64 = 1;
 /// Route B translation-validated optimizer steps on (they count as proven when set).
 pub const OPT_VERIFY: u64 = 2;
+/// The certified build: the mode `compile_program_certified` passes and the top theorems are
+/// stated at (`certifiedMode` in `proofs/BeamcProofs/Top/Pipeline.lean` is this constant, as
+/// extracted in the `orch` slice).
+pub const CERTIFIED_BUILD: u64 = CERTIFIED | OPT_VERIFY;
 
 // Optimizer stage ids (1–99).
 pub const OPT_SCHEDULE: u32 = 1;

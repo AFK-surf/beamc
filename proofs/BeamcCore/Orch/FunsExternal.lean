@@ -10,7 +10,7 @@ public import BeamcCore.Beam.Funs
 
 open Aeneas Aeneas.Std Result
 
-/-! The six stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
+/-! The seven stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
 are the stage slices' translations of the same Rust functions. Hand-written, axiom-free. -/
 
 namespace BeamcCore.Orch
@@ -35,6 +35,10 @@ def ssa.program.lift_program (prog : BeamcCore.Lift.beam.BeamProgram) :
   match r with
   | .Ok p => ok (.Ok p)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
+/-- `opt::wf::check_program` (Opt stages): the read-only IR contract check, the one optimizer
+entry the certified build still runs. -/
+def opt.wf.check_program := BeamcCore.Opt.opt.wf.check_program
 
 /-- `opt::optimize_program` (Opt stages). -/
 def opt.optimize_program := BeamcCore.Opt.opt.optimize_program

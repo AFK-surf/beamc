@@ -443,7 +443,8 @@ extract_reflect() {
   fi
 }
 
-# `compile_program_with` (the orchestration of `compile_program`): its six stage calls are
+# `compile_program_with` (the orchestration of `compile_program`) and `build_mode::CERTIFIED_BUILD`:
+# its seven stage calls are
 # `--opaque` and resolved by `BeamcCore/Orch/FunsExternal.lean` to the existing translations;
 # `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
 extract_orch() {
@@ -451,9 +452,11 @@ extract_orch() {
   local llbc="$WORK/orch.llbc" log="$WORK/orch.log"
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
     --start-from crate::compile_program_with \
+    --start-from crate::build_mode::CERTIFIED_BUILD \
     --opaque crate::beam::decode_module \
     --opaque crate::beam::take_reflection_chunks \
     --opaque crate::ssa::program::lift_program \
+    --opaque crate::opt::wf::check_program \
     --opaque crate::opt::optimize_program \
     --opaque crate::lower_rt::lower_program \
     --opaque crate::mach::select_and_validate_with_external \
