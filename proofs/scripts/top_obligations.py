@@ -321,6 +321,7 @@ THEOREM_BINDERS = {
     "coherent": ("premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"),
     "linked": ("premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"),
     "fragment": ("premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"),
+    "interned": ("premise", "NativeModel.InternedAtomsAgree: beamrt interns the caller-sensitive atoms erlang / load_nif after the loader's table: at their index in model.link.names when the program has them, past the table otherwise (META-RT class: guaranteed by the runtime loader, not proved)"),
 }
 # Hypotheses inside the conclusion (read from Top.lean): "domain" rows only range the statement
 # over its subject; "premise" rows are guaranteed outside the proof and counted in PREMISES.

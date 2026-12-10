@@ -127,7 +127,9 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
   reaches a fail-stop state (`FAILSTOP-SCOPE`);
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
-  empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`.
+  empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
+* the runtime's ids of `erlang` / `load_nif` name other atoms of the program: caller-sensitive
+  dispatch would then see the wrong call; hence the premise `InternedAtomsAgree`.
 `META-LOAD` therefore requires `boot` to cover every spawn of `beamrt` exactly, and `META-RT`
 requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
 else.
@@ -192,6 +194,8 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     (coherent : model.Coherent)
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))
+    (interned : model.InternedAtomsAgree)
+    (linkTable : model.link.names = st.core.atom_table.val)
     (obligations : OpenObligations isa reds model block st witness img obj) :
     ∃ source, SourceProgramOf model.link st.beam source ∧ EndToEndRefines isa reds model obj source := by
   obtain ⟨plan, prepared, _, _⟩ := LiftProgram.lift_program_tables compiled.lifted
@@ -201,7 +205,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
   refine ⟨_, sourceOf, fun call process native booted => ⟨obligations.bootExported _ sourceOf call process
     native booted, fun start entry safe => ?_⟩⟩
   have sim := obligations.compose obligations.backend obligations.backend.gcCovered agrees coherent
-  obtain ⟨point, lowEntry, chain⟩ := obligations.chain compiled.optimized booted
+  obtain ⟨point, lowEntry, chain⟩ := obligations.chain compiled.optimized interned linkTable booted
   have lift := obligations.liftHop plan rawSource names prepared projected call process native start
     booted entry
   obtain ⟨hop⟩ := SafeHop.trans lift chain safe
@@ -218,8 +222,9 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
     (ran : prod.driver raw target witness = some obj) (coherent : model.Coherent)
-    (_linked : LinkAgrees model.link (prod.canonicalOrder raw) target witness)
+    (linked : LinkAgrees model.link (prod.canonicalOrder raw) target witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target witness)
+    (interned : model.InternedAtomsAgree)
     (obligations : EndToEndObligations isa reds model block prod raw target witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines isa reds model obj source := by
@@ -227,7 +232,8 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
-    (fragment _ st spec) (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
+    (fragment _ st spec) interned (linked _ st spec)
+    (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
 /-- The bytes at `pc` implement the straight-line effect of `op` on x86-64. -/
@@ -250,6 +256,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
+    (interned : model.InternedAtomsAgree)
     (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -260,7 +267,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
-    coherent linked fragment obligations
+    coherent linked fragment interned obligations
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics (`a64LTS`, reduction checks by `a64RedsBackend`). -/
@@ -271,6 +278,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     (ran : prod.driver raw target.1 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
+    (interned : model.InternedAtomsAgree)
     (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -281,6 +289,6 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
-    coherent linked fragment obligations
+    coherent linked fragment interned obligations
 
 end BeamcProofs.Top

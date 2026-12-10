@@ -260,25 +260,26 @@ structure Program where
   atomTable : List String := []
   funs : FunEntries := fun _ _ => none
 
-/-- The runtime's id `id` for the atom `atom` is consistent with the program's atom table:
-either the table has `atom` at `id`, or the program never mentions `atom` and the runtime
-interned it past the end of the table (so `id` names no atom of the program). The runtime looks
+/-- The runtime's id `id` for the atom `atom` is consistent with the atom table `table`:
+either the table has `atom` at `id`, or the table does not mention `atom` and the runtime
+interned it past the end of the table (so `id` names no atom of the table). The runtime looks
 caller-sensitive builtins up by name; a program need not contain them. -/
-def Program.AtomIdAgrees (p : Program) (id : Nat) (atom : String) : Prop :=
-  p.atomTable[id]? = some atom ∨ (atom ∉ p.atomTable ∧ p.atomTable.length ≤ id)
+def AtomIdAgrees (table : List String) (id : Nat) (atom : String) : Prop :=
+  table[id]? = some atom ∨ (atom ∉ table ∧ table.length ≤ id)
+
+/-- An id inside the table that agrees with the runtime's id for `atom` holds `atom`. -/
+theorem AtomIdAgrees.get {table : List String} {id : Nat} {atom : String}
+    (agrees : AtomIdAgrees table id atom) (inside : id < table.length) :
+    table[id]? = some atom := by
+  rcases agrees with here | ⟨_, past⟩
+  · exact here
+  · exact absurd inside (Nat.not_lt.mpr past)
 
 /-- Caller-sensitive runtime dispatch must use the loader names from the
 same linked atom namespace as the compiler. -/
 def Program.LoaderAtomsAgree (p : Program) (atoms : CallerSensitiveAtoms) : Prop :=
-  p.AtomIdAgrees atoms.erlang "erlang" ∧ p.AtomIdAgrees atoms.loadNif "load_nif"
-
-/-- An id inside the table that agrees with the runtime's id for `atom` holds `atom`. -/
-theorem Program.AtomIdAgrees.get {p : Program} {id : Nat} {atom : String}
-    (agrees : p.AtomIdAgrees id atom) (inside : id < p.atomTable.length) :
-    p.atomTable[id]? = some atom := by
-  rcases agrees with here | ⟨_, past⟩
-  · exact here
-  · exact absurd inside (Nat.not_lt.mpr past)
+  AtomIdAgrees p.atomTable atoms.erlang "erlang" ∧
+    AtomIdAgrees p.atomTable atoms.loadNif "load_nif"
 
 /-- A linked program and its oracle agree on the caller-sensitive builtin.
 A reference fragment without names can still run, with cross-module copying
@@ -289,8 +290,7 @@ def Program.RuntimeLinked (p : Program) (runtime : Runtime World) : Prop :=
 theorem Program.runtimeLinked_of_atoms {p q : Program} {runtime : Runtime World}
     (atoms : q.atomTable = p.atomTable) (linked : p.RuntimeLinked runtime) :
     q.RuntimeLinked runtime := by
-  simpa only [Program.RuntimeLinked, Program.LoaderAtomsAgree, Program.AtomIdAgrees, atoms]
-    using linked
+  simpa only [Program.RuntimeLinked, Program.LoaderAtomsAgree, atoms] using linked
 
 /-- Bind fresh local definitions to the next block's parameter slots. RHS values
 were all evaluated in the previous block; updating the parameter vector can't
