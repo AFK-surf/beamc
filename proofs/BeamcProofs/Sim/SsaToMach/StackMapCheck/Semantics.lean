@@ -88,6 +88,13 @@ def reads : Block → List Operand
   | .control t => termReads t
   | .ext b => extReads b
 
+/-- Slots an extended row writes **on its success (fall-through) path only**. A `primitive`,
+`caughtPrimitive` or `caughtCall` that leaves through its failure target or handler writes none of
+these slots (`execExtPrimitive` binds results only on `.values`; `finishCaughtCall` writes the
+call's return slots only when the call returns), so a liveness rule for that exit must not treat
+them as killed: `LiveAt.side` keeps them (it removes only the target's parameters), and
+`LiveStep.instr_step` re-establishes the relation at the failure target with the registers
+unchanged. -/
 def extWrites : ExtBlock → List Nat
   | .primitive _ _ writes _ | .landing _ writes | .caughtPrimitive _ _ writes _ => writes
   | .caughtCall call _ => termWrites call
