@@ -62,6 +62,10 @@ jobs:
         run: |
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+      - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
+        run: |
+          cargo run -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
+            | diff -u tests/fixtures/f0/f0-trace.txt -
       - name: Drop Cargo units this build did not use (main)
         if: github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true'
         run: bash scripts/ci-prune-cargo-target.sh prune
