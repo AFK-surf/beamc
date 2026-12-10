@@ -8,16 +8,19 @@ namespace BeamcProofs.Opt.Inline
 open BeamcCore.Opt
 open BeamcProofs.Spec
 
-/-- The FullSsa runtime's caller-sensitive ids must name the loader in the
-extracted optimizer's atom table. -/
+/-- The FullSsa runtime's caller-sensitive ids name the loader in the extracted optimizer's atom
+table whenever they lie inside it. Ids past the table belong to atoms the program does not
+mention (`FullSsa.Program.AtomIdAgrees`); a call names only ids inside the table. -/
 def LoaderAtomsAgree (atoms : Slice String) (ids : CallerSensitiveAtoms) : Prop :=
-  isErlangBif atoms ids.erlang ids.loadNif (toStr "load_nif") = true
+  ids.erlang < atoms.val.length → ids.loadNif < atoms.val.length →
+    isErlangBif atoms ids.erlang ids.loadNif (toStr "load_nif") = true
 
 /-- Copied resolver entries make identical requests to the full runtime oracle.
 The statement is uniform in the number of inlining hops and the resolver kind. -/
 theorem copied_bif_request {atoms : Slice String} {ids : CallerSensitiveAtoms}
     {site : CallSite} {source current : ssa.SsaFunction} {m f : Nat} {args : List FullVal}
-    (names : LoaderAtomsAgree atoms ids) (copied : CopiedCall atoms site source current)
+    (names : LoaderAtomsAgree atoms ids) (bounded : m < atoms.val.length ∧ f < atoms.val.length)
+    (copied : CopiedCall atoms site source current)
     (resolved : ResolvesBif atoms site ⟨m, f, args.length⟩) :
     BifRequest.at ids current.mod_atom.val m f args =
       BifRequest.at ids source.mod_atom.val m f args := by
@@ -28,6 +31,7 @@ theorem copied_bif_request {atoms : Slice String} {ids : CallerSensitiveAtoms}
   have hf : f = ids.loadNif := by tauto
   have arity : args.length = 2 := by tauto
   subst m f
+  have names := names bounded.1 bounded.2
   have sensitiveTarget :
       (⟨ids.erlang, ids.loadNif, args.length⟩ : BifTarget).isCallerModSensitive atoms = true := by
     change isErlangBif atoms ids.erlang ids.loadNif (toStr "load_nif") = true at names
@@ -39,21 +43,23 @@ preserves the outcome, resulting process (including world) and event. -/
 theorem copied_bif_execution {atoms : Slice String} {site : CallSite}
     {source current : ssa.SsaFunction} (runtime : Runtime World) (process : Process World)
     {m f : Nat} {args : List FullVal} (names : LoaderAtomsAgree atoms runtime.atoms)
+    (bounded : m < atoms.val.length ∧ f < atoms.val.length)
     (copied : CopiedCall atoms site source current)
     (resolved : ResolvesBif atoms site ⟨m, f, args.length⟩) :
     runtime.callBif process current.mod_atom.val m f args =
       runtime.callBif process source.mod_atom.val m f args := by
-  simp only [Runtime.callBif, copied_bif_request names copied resolved]
+  simp only [Runtime.callBif, copied_bif_request names bounded copied resolved]
 
 /-- Static BIFs in FullSsa.execPrim use this primitive evaluation. Dynamic
 calls use the same runtime interface after resolving an exported BIF. -/
 theorem copied_bif_primitive {atoms : Slice String} {site : CallSite}
     {source current : ssa.SsaFunction} (runtime : Runtime World) (process : Process World)
     {m f : Nat} {args : List FullVal} (names : LoaderAtomsAgree atoms runtime.atoms)
+    (bounded : m < atoms.val.length ∧ f < atoms.val.length)
     (copied : CopiedCall atoms site source current)
     (resolved : ResolvesBif atoms site ⟨m, f, args.length⟩) :
     (Prim.callBif m f).eval runtime current.mod_atom.val process args =
       (Prim.callBif m f).eval runtime source.mod_atom.val process args := by
-  simp only [Prim.eval, copied_bif_execution runtime process names copied resolved]
+  simp only [Prim.eval, copied_bif_execution runtime process names bounded copied resolved]
 
 end BeamcProofs.Opt.Inline

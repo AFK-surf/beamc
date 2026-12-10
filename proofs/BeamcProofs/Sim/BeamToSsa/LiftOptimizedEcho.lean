@@ -75,10 +75,14 @@ theorem production_echo_returns :
   have linked : (echoProgram atoms).RuntimeLinked echoRuntime := by
     right
     have table := (CoreToFullSsa.program_tables (projectEcho atoms)).1
-    simp only [FullSsa.Program.LoaderAtomsAgree, table]
-    change atoms.val[25]? = some "erlang" ∧ atoms.val[33]? = some "load_nif"
-    rw [show atoms.val = echoAtoms from names]
-    exact ⟨rfl, rfl⟩
+    simp only [FullSsa.Program.LoaderAtomsAgree, FullSsa.Program.AtomIdAgrees, table]
+    refine ⟨Or.inl ?_, Or.inl ?_⟩
+    · change atoms.val[25]? = some "erlang"
+      rw [show atoms.val = echoAtoms from names]
+      rfl
+    · change atoms.val[33]? = some "load_nif"
+      rw [show atoms.val = echoAtoms from names]
+      rfl
   have fits : plan.literals.val.length < 2 ^ 32 := by rw [literals]; decide
   have sequential := echoSequential prepared planned finished
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward ids) echoRuntime id :=
