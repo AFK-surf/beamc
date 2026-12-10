@@ -1,0 +1,338 @@
+import BeamcProofs.Spec.FullPrim
+
+/-!
+# Differential runner for the reference primitives
+
+Reads `Id\tPrim\tArgs` lines (format in `scripts/specfuzz/sfterm.py`), evaluates each
+case with `Spec.Prim.eval` and prints `Id\tV <values>`, `Id\tX <class> <reason>` or
+`Id\tS` (the specification is stuck: `PrimOutcome.malformed`).
+
+This file only parses, prints and sequences calls to the specification. It must not
+reimplement any primitive semantics: every result comes from `Prim.eval`.
+-/
+
+namespace SpecFuzz
+
+open BeamcProofs.Spec
+
+/-! ## Atom table -/
+
+/-- ABI well-known atoms in id order (`beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES`),
+followed by the atoms the runtime record names. -/
+def initialAtoms : Array String := #[
+  "false", "true", "ok", "error", "undefined", "badarg", "badarith", "badmatch",
+  "function_clause", "case_clause", "if_clause", "undef", "badarity", "badfun", "badmap",
+  "badkey", "badrecord", "system_limit", "normal", "kill", "killed", "exit", "throw", "nil",
+  "dynamic_code_loading_disabled",
+  "all", "erlang", "load_nif", "try_clause", "EXIT", "infinity", "timeout_value"]
+
+abbrev M := StateT (Array String) (Except String)
+
+def intern (atomName : String) : M Nat := do
+  let names ← get
+  match names.toList.idxOf? atomName with
+  | some i => return i
+  | none => set (names.push atomName); return names.size
+
+def idOf (atomName : String) : Nat := (initialAtoms.toList.idxOf? atomName).getD 0
+
+def runtime : Runtime Unit where
+  atoms := ⟨idOf "erlang", idOf "load_nif"⟩
+  tryClauseAtom := idOf "try_clause"
+  exceptionExitAtom := idOf "EXIT"
+  infinityAtom := idOf "infinity"
+  timeoutValueAtom := idOf "timeout_value"
+  allAtom := idOf "all"
+  -- BIFs are an oracle the specification does not define; none is exercised here.
+  invokeBif := fun w _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, w)
+  send := fun w _ _ _ => (.raised ⟨.error, .atom atomBadarg, .nil⟩, w)
+  wait := fun w _ _ => (.blocked, w)
+
+def process0 : Process Unit :=
+  { pid := ⟨0, 0, 0, 0⟩, reds := 4000, heap := #[], mailbox := {}, world := () }
+
+/-! ## Term syntax -/
+
+def hexDigit (c : Char) : Option Nat :=
+  if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c ∧ c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+  else none
+
+def hexBytes (s : List Char) : Except String (List UInt8) :=
+  match s with
+  | [] => .ok []
+  | a :: b :: rest => do
+    let (some x, some y) := (hexDigit a, hexDigit b) | .error s!"bad hex {String.ofList s}"
+    return UInt8.ofNat (16 * x + y) :: (← hexBytes rest)
+  | _ => .error "odd hex length"
+
+def hexNat (s : List Char) : Except String Nat :=
+  s.foldlM (fun acc c => match hexDigit c with
+    | some d => .ok (16 * acc + d)
+    | none => .error s!"bad hex digit {c}") 0
+
+def span (p : Char → Bool) : List Char → List Char × List Char
+  | [] => ([], [])
+  | c :: cs => if p c then let (a, b) := span p cs; (c :: a, b) else ([], c :: cs)
+
+def isHex (c : Char) : Bool := (hexDigit c).isSome
+
+def bytesToBits (n : Nat) (bytes : List UInt8) : List Bool :=
+  ((BitSlice.ofBytes bytes).bits).take n
+
+def pairs : List FullVal → Except String (List (FullVal × FullVal))
+  | [] => .ok []
+  | k :: v :: rest => return (k, v) :: (← pairs rest)
+  | [_] => .error "odd map entry list"
+
+instance : Inhabited (M α) := ⟨throw "unreachable"⟩
+
+mutual
+partial def term : List Char → M (FullVal × List Char)
+  | 'I' :: cs => do
+    let (w, rest) := span (fun c => c == '-' || c.isDigit) cs
+    match (String.ofList w).toInt? with
+    | some n => return (.int n, rest)
+    | none => throw s!"bad integer {String.ofList w}"
+  | 'F' :: cs => do
+    let (w, rest) := span isHex cs
+    if w.length ≠ 16 then throw "float needs 16 hex digits"
+    return (.floatBits (UInt64.ofNat (← hexNat w)), rest)
+  | 'i' :: cs => do
+    let (w, rest) := span (fun c => c == '-' || c.isDigit) cs
+    match (String.ofList w).toInt? with
+    | some n => return (.i64 (Int64.ofInt n), rest)
+    | none => throw "bad i64"
+  | 'f' :: cs => do
+    let (w, rest) := span isHex cs
+    if w.length ≠ 16 then throw "f64 needs 16 hex digits"
+    return (.f64 (UInt64.ofNat (← hexNat w)), rest)
+  | 'b' :: c :: rest => return (.bool (c == '1'), rest)
+  | 'A' :: cs => do
+    let (w, rest) := span isHex cs
+    let bytes ← hexBytes w
+    match String.fromUTF8? ⟨bytes.toArray⟩ with
+    | some atomName => return (.atom (← intern atomName), rest)
+    | none => throw "bad utf8 atom"
+  | 'N' :: rest => return (.nil, rest)
+  | 'L' :: rest => do
+    let (args, rest) ← argList rest
+    match args with
+    | [h, t] => return (.cons h t, rest)
+    | _ => throw "cons arity"
+  | 'T' :: rest => do
+    let (args, rest) ← argList rest
+    return (.tuple args, rest)
+  | 'M' :: rest => do
+    let (args, rest) ← argList rest
+    return (.map (← pairs args), rest)
+  | 'B' :: cs => do
+    let (n, rest) := span Char.isDigit cs
+    let ':' :: rest := rest | throw "bitstring syntax"
+    let (w, rest) := span isHex rest
+    let bits := (String.ofList n).toNat!
+    if w.length ≠ 2 * ((bits + 7) / 8) then throw "bitstring payload length"
+    return (.bitstring ⟨bytesToBits bits (← hexBytes w)⟩, rest)
+  | cs => throw s!"bad term at {String.ofList (cs.take 20)}"
+
+partial def argList : List Char → M (List FullVal × List Char)
+  | '(' :: ')' :: rest => return ([], rest)
+  | '(' :: rest => argItems rest []
+  | _ => throw "expected ("
+
+partial def argItems (cs : List Char) (acc : List FullVal) : M (List FullVal × List Char) := do
+  let (t, rest) ← term cs
+  match rest with
+  | ',' :: rest => argItems rest (acc ++ [t])
+  | ')' :: rest => return (acc ++ [t], rest)
+  | _ => throw "expected , or )"
+end
+
+partial def terms : List Char → M (List FullVal)
+  | [] => return []
+  | ' ' :: rest => terms rest
+  | cs => do
+    let (t, rest) ← term cs
+    return t :: (← terms rest)
+
+def hex2 (b : UInt8) : String :=
+  let d := fun (n : Nat) => "0123456789abcdef".toList[n]!
+  String.ofList [d (b.toNat / 16), d (b.toNat % 16)]
+
+def hex16 (w : UInt64) : String :=
+  String.join ((List.range 8).reverse.map fun i => hex2 (UInt8.ofNat ((w.toNat >>> (8 * i)) % 256)))
+
+def bitsHex (bits : List Bool) : String :=
+  let padded := bits ++ List.replicate ((8 - bits.length % 8) % 8) false
+  let rec go : List Bool → String
+    | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
+      let byte := [b0, b1, b2, b3, b4, b5, b6, b7].foldl (fun acc b => 2 * acc + b.toNat) 0
+      hex2 (UInt8.ofNat byte) ++ go rest
+    | _ => ""
+  go padded
+
+partial def render (names : Array String) : FullVal → String
+  | .int n => s!"I{n}"
+  | .floatBits b => s!"F{hex16 b}"
+  | .atom a => "A" ++ String.join ((names[a]?.getD s!"#{a}").toUTF8.data.toList.map hex2)
+  | .nil => "N"
+  | .cons h t => s!"L({render names h},{render names t})"
+  | .tuple es => "T(" ++ ",".intercalate (es.map (render names)) ++ ")"
+  | .map es => "M(" ++ ",".intercalate (es.map fun (k, v) => render names k ++ "," ++ render names v) ++ ")"
+  | .bitstring s => s!"B{s.bits.length}:{bitsHex s.bits}"
+  | .i64 v => s!"i{v.toInt}"
+  | .f64 b => s!"f{hex16 b}"
+  | .bool b => if b then "b1" else "b0"
+  | .matchCtx a => s!"?ctx{a}"
+  | .fn .. => "?fn" | .record .. => "?record" | .pid _ => "?pid" | .port _ => "?port"
+  | .ref _ => "?ref" | .rawStacktrace .. => "?rawstack"
+
+def showClass : ExcClass → String
+  | .error => "error" | .exit => "exit" | .throw => "throw"
+
+def showOutcome (names : Array String) : PrimOutcome Unit → String
+  | .values vs _ _ => "V" ++ String.join (vs.map fun v => " " ++ render names v)
+  | .failed e _ _ => s!"X {showClass e.cls} {render names e.reason}"
+  | .malformed => "S"
+
+/-! ## Primitive syntax -/
+
+def endian : String → Except String Endian
+  | "big" => .ok .big
+  | "little" => .ok .little
+  | e => .error s!"bad endian {e}"
+
+/-- `kind:unit:endian[:hint]`; the trailing hint only shapes the OTP source. -/
+def segment (tok : String) : M BinSegment := do
+  match tok.splitOn ":" with
+  | "integer" :: u :: e :: _ => return .integer (.fromOperand u.toNat!) (← endian e)
+  | "float" :: u :: e :: _ => return .float (.fromOperand u.toNat!) (← endian e)
+  | "binary" :: u :: _ => return .bits (.fromOperand u.toNat!)
+  | "append" :: u :: _ => return .bits (.defaultSize u.toNat!)
+  | ["utf8"] => return .utf8
+  | ["utf16", e] => return .utf16 (← endian e)
+  | ["utf32", e] => return .utf32 (← endian e)
+  | ["string", h] => return .string (← hexBytes h.toList)
+  | _ => throw s!"bad segment {tok}"
+
+def comparison : String → Except String Comparison
+  | "lt" => .ok .lt | "ge" => .ok .ge | "eq" => .ok .eq | "ne" => .ok .ne
+  | "neExact" => .ok .neExact
+  | c => .error s!"bad comparison {c}"
+
+def i64op : String → Except String I64Op
+  | "add" => .ok .add | "sub" => .ok .sub | "mul" => .ok .mul
+  | c => .error s!"bad i64 op {c}"
+
+/-- Comparison prims carry the final atom table, so they are built after the operands. -/
+def prim (names : Array String) (tokens : List String) : M Prim := do
+  match tokens with
+  | ["add"] => return .add
+  | ["sub"] => return .sub
+  | ["mul"] => return .mul
+  | ["intDiv"] => return .intDiv false
+  | ["intRem"] => return .intRem false
+  | ["intDivRaw"] => return .intDiv true
+  | ["intRemRaw"] => return .intRem true
+  | ["isFloat"] => return .isFloat
+  | ["floatFromTerm"] => return .floatFromTerm
+  | ["floatBox"] => return .floatBox
+  | ["floatUnbox"] => return .floatUnbox
+  | ["boxI64"] => return .boxI64
+  | ["unboxI64"] => return .unboxI64
+  | ["checkedI64", op] => return .checkedI64 (← i64op op)
+  | ["cmpI64Lt"] => return .cmpI64Lt
+  | ["cmpI64Eq"] => return .cmpI64Eq
+  | ["cmpI64LtTerm"] => return .cmpI64LtTerm
+  | ["cmpI64EqTerm"] => return .cmpI64EqTerm
+  | ["exact"] => return .requireExact
+  | ["cmp", op] => return .requireComparison (← comparison op) names.toList
+  | ["tupleGet", i] => return .tupleGet i.toNat!
+  | ["consHead"] => return .consHead
+  | ["consTail"] => return .consTail
+  | ["makeTuple"] => return .makeTuple
+  | ["putMapAssoc"] => return .putMapAssoc
+  | ["putMapExact"] => return .putMapExact
+  | ["getMapElements"] => return .getMapElements
+  | ["hasMapFields"] => return .hasMapFields
+  | "bsCreateBin" :: segs => return .bsCreateBin (← segs.mapM segment)
+  | _ => throw s!"unknown prim {" ".intercalate tokens}"
+
+/-! ## Bit-syntax matching
+
+`bsMatch` cases chain the primitives that the frontend emits for one `bs_match`
+instruction: `bsStartMatch`, then one primitive per command. Commands are
+`int:unit:endian:signed` (size operand), `bin:unit` (size operand), `skip:unit` (size
+operand), `tail`, `ensure:width` (exact) and `atleast:width:unit`. The output is the list
+of extracted values, or the atom `nomatch` when any primitive takes its failure exit. -/
+def matchCommand (tok : String) : M (Prim × Bool × Bool) := do
+  -- (primitive, consumes a size operand, produces a value)
+  match tok.splitOn ":" with
+  | ["int", u, e, s] => return (.bsGetInteger u.toNat! (← endian e) (s == "signed"), true, true)
+  | ["bin", u] => return (.bsGetBinary u.toNat!, true, true)
+  | ["skip", u] => return (.bsSkip u.toNat!, true, false)
+  | ["tail"] => return (.bsGetTail, false, true)
+  | ["ensure", w] => return (.bsEnsure w.toNat! none, false, false)
+  | ["atleast", w, u] => return (.bsEnsure w.toNat! (some u.toNat!), false, false)
+  | _ => throw s!"bad match command {tok}"
+
+def runMatch (names : Array String) (cmds : List String) (args : List FullVal) : M String := do
+  let subject :: sizes := args | throw "bsMatch needs a subject"
+  let cmds ← cmds.mapM matchCommand
+  let start := Prim.eval runtime 0 process0 .bsStartMatch [subject]
+  let .values [ctx] p _ := start
+    | match start with
+      | .failed .. =>
+        let noMatchAtom ← intern "nomatch"
+        return s!"V {render (← get) (.atom noMatchAtom)}"
+      | _ => return showOutcome names start
+  let rec go (p : Process Unit) (cmds : List (Prim × Bool × Bool)) (sizes : List FullVal)
+      (acc : List FullVal) : M String := do
+    match cmds with
+    | [] =>
+      let table ← get
+      return "V" ++ String.join (acc.map fun v => " " ++ render table v)
+    | (op, sized, _) :: rest =>
+      let (opArgs, sizes) ← if sized then
+          match sizes with
+          | s :: more => pure ([ctx, s], more)
+          | [] => throw "missing size operand"
+        else pure ([ctx], sizes)
+      match Prim.eval runtime 0 p op opArgs with
+      | .values vs p' _ => go p' rest sizes (acc ++ vs)
+      | .failed .. =>
+        let noMatchAtom ← intern "nomatch"
+        return s!"V {render (← get) (.atom noMatchAtom)}"
+      | .malformed => return "S"
+  go p cmds sizes []
+
+/-! ## Driver -/
+
+def runCase (line : String) : Except String String := do
+  let [cid, primText, argText] := line.splitOn "\t" | .error s!"bad line {line}"
+  let tokens := (primText.splitOn " ").filter (· ≠ "")
+  let act : M String := do
+    let args ← terms argText.toList
+    match tokens with
+    | "bsMatch" :: cmds => runMatch (← get) cmds args
+    | _ =>
+      let op ← prim (← get) tokens
+      let out := Prim.eval runtime 0 process0 op args
+      -- `show` needs the table after any atom the result interned.
+      return showOutcome (← get) out
+  let (out, _) ← act.run initialAtoms
+  return s!"{cid}\t{out}"
+
+def main (argv : List String) : IO UInt32 := do
+  let [path] := argv | IO.eprintln "usage: spec_fuzz CASES"; return 2
+  let out ← IO.getStdout
+  for line in ← IO.FS.lines path do
+    if line.isEmpty then continue
+    match runCase line with
+    | .ok s => out.putStrLn s
+    | .error e => out.putStrLn s!"{(line.splitOn "\t").head!}\tE {e}"
+  return 0
+
+end SpecFuzz
+
+def main (argv : List String) : IO UInt32 := SpecFuzz.main argv
