@@ -456,6 +456,10 @@ import BeamcProofs.Spec.F0Builtins
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.Sim.MachRel
+import BeamcProofs.Sim.F0.CertWF
+import BeamcProofs.Sim.F0.Moves
+import BeamcProofs.Sim.F0.Return
+import BeamcProofs.Sim.F0.Silent
 import BeamcProofs.Sim.SsaToMach.ColdStack
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.SsaSym.Fails
