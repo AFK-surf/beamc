@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Licm.RoundHop
 import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
 
 namespace BeamcProofs.Opt.FullPassSound.Licm
@@ -67,6 +68,20 @@ namespace BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn Licm
 
+/-- The production LICM stage, resumably: every successful round hands over its simulation, and
+the rounds are chained with `ProductionOptStageR.trans`. -/
+theorem ProductionOptStageR.ofLicmVerified {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Facts} {count : U32}
+    (executed : opt.licm.licm p fi fx = ok (count, q, fx'))
+    {external : Exports} {source : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (entries : ReferenceExternalEntries p external)
+    (input : StaticHoistRounds fi p fx (production_licm_rounds executed)) :
+    ∃ (relocated : Exports) (target : Program),
+      ReferenceExternalEntries q relocated ∧ CoreToFullSsa.program q relocated = some target ∧
+      ProductionOptStageR contract source target :=
+  input.checked.resumableStage before entries
+
 /-- Lift the result of production LICM through every actual successful
 constant-hoisting round, including relocation across inserted preheaders. -/
 theorem ProductionOptStage.ofLicmVerified {contract : ProgramPassContract}
@@ -79,10 +94,8 @@ theorem ProductionOptStage.ofLicmVerified {contract : ProgramPassContract}
     ∃ (relocated : Exports) (target : Program),
       ReferenceExternalEntries q relocated ∧ CoreToFullSsa.program q relocated = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨relocated, target, pass, covered, lowered, applied⟩ :=
-    production_licm_program_pass executed before entries input.checked
-  refine ⟨relocated, target, covered, lowered, ?_⟩
-  rw [← applied]
-  exact ProductionOptStage.ofProgramPass contract pass source
+  obtain ⟨relocated, target, covered, lowered, stage⟩ :=
+    ProductionOptStageR.ofLicmVerified (contract := contract) executed before entries input
+  exact ⟨relocated, target, covered, lowered, stage.toProductionOptStage⟩
 
 end BeamcProofs.Opt.FullPassSound

@@ -7,8 +7,9 @@ lemma (continuing target steps), and collapse both into `ForwardRewrite.Refines`
 `InfiniteTraceRefinesAt` from the entry states. When the bundle holds for every related pair (not
 only for pairs reached from the entry states) it is already a stuttering simulation of the raw
 semantics, whose `suspended` case is the bundle's blocked case: `StutteringSimulation.ofMatchStep`.
-With a lemma matching a stuck target with a source that gets stuck after a silent prefix (or at
-once) it is a resumable hop:
+With a lemma matching a stuck target with a source that gets stuck after some steps (`Segment`
+constrains no trace; at once for a lockstep bundle) it is a resumable hop. Stuck matching is what
+lets source safety (`SafeFrom`) transfer down the chain:
 `ResumableHop.ofMatchStep`.
 -/
 import BeamcProofs.Opt.Extracted.ProgramSimulation

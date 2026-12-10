@@ -182,6 +182,25 @@ open Spec FullMachine FullSsa Extracted Gvn Fold
 
 /-- Link both ends of an actual production Peephole execution and derive
 its replay directly from the checked SSA and fact tables. -/
+theorem ProductionOptStageR.ofPeepholeVerified {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
+    (run : PeepholeExecution p q i facts next) (coordinates : PeepholeCoordinates run)
+    {source target : Program} {external : Exports}
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program q (coordinates.layout.exports external) = some target)
+    (entries : ReferenceExternalEntries p external)
+    (declarations : Dce.checkClosureDeclarations p q = true)
+    (checked : PeepholeStaticInput run) : ProductionOptStageR contract source target := by
+  obtain ⟨linked⟩ := linked_peephole coordinates before after entries declarations
+  exact ⟨⟨fun runtime _ => linked.soundUnder (checked.replay linked runtime)⟩,
+    fun {_} runtime _ _ call process {_ _} valid ht hs =>
+      fun _ => ⟨Top.ResumableHop.ofStuttering (checked.replay linked runtime).simulation
+        ((checked.replay linked runtime).simulation_initial call process valid ht hs)
+        (fun related stuck => by
+          obtain ⟨n, trace, s', path, sourceStuck⟩ :=
+            (checked.replay linked runtime).simulation_stuck related stuck
+          exact ⟨n, trace, s', path.resume, sourceStuck⟩)⟩⟩
+
 theorem ProductionOptStage.ofPeepholeVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {i : Usize} {facts next : opt.facts.Facts}
     (run : PeepholeExecution p q i facts next) (coordinates : PeepholeCoordinates run)
@@ -190,8 +209,7 @@ theorem ProductionOptStage.ofPeepholeVerified {contract : ProgramPassContract}
     (after : CoreToFullSsa.program q (coordinates.layout.exports external) = some target)
     (entries : ReferenceExternalEntries p external)
     (declarations : Dce.checkClosureDeclarations p q = true)
-    (checked : PeepholeStaticInput run) : ProductionOptStage contract source target := by
-  obtain ⟨linked⟩ := linked_peephole coordinates before after entries declarations
-  exact ⟨fun runtime _ => linked.soundUnder (checked.replay linked runtime)⟩
+    (checked : PeepholeStaticInput run) : ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofPeepholeVerified run coordinates before after entries declarations checked).toProductionOptStage
 
 end BeamcProofs.Opt.FullPassSound
