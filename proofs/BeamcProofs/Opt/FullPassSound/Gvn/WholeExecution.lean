@@ -28,7 +28,7 @@ private theorem StackAgreement.empty_handlers {layout : PcLayout} {masks : List 
     · subst saved
       have eq := congrArg Frame.handlers paired.frame.control
       change right.frame.handlers = left.frame.handlers.map (layout.handler left.frame.point.modAtom) at eq
-      refine ⟨?_, paired.handler.trans (empty _ List.mem_cons_self).2⟩
+      refine ⟨?_, by rw [paired.handler, (empty _ List.mem_cons_self).2]; rfl⟩
       rw [eq, (empty _ List.mem_cons_self).1]
       rfl
     · exact ih (fun saved member => empty saved (List.mem_cons_of_mem _ member)) saved member
