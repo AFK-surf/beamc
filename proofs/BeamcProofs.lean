@@ -435,3 +435,7 @@ import BeamcProofs.SsaSym.ArenaInstr
 import BeamcProofs.SsaSym.Term
 import BeamcProofs.SsaSym.Commute
 import BeamcProofs.RouteB.BlockDefs
+import BeamcProofs.RouteB.BlockRuns
+import BeamcProofs.RouteB.BlockFloat
+import BeamcProofs.RouteB.BlockSeg
+import BeamcProofs.RouteB.BlockPair
