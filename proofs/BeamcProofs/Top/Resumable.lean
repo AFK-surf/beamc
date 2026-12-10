@@ -79,7 +79,12 @@ private theorem prefix_cat {a b c : Trace} (lower : b <+: c) : a ++ b <+: a ++ c
 
 /-- An infinite run of a step function goes through every segment from a state on it: the source
 is a `StepFn`, a function, so its run from a state is unique (`InfiniteRun` fixes each step's
-result as `step (states n)`). -/
+result as `step (states n)`).
+
+**The top-level source must be a `StepFn`.** `refines` uses this to find what is owed on the
+source's infinite run: `realize` is existential (some path emits the lag), which is enough only
+because the source has a single run. A relational source would need a universal `realize` (every
+run from the state emits the lag) for `diverges`. -/
 private theorem infiniteRun_segment {S : Type} {step : StepFn S} {start : S} {states : Nat → S}
     {events : Nat → Trace} (run : InfiniteRun step start states events)
     {a b : S} {k : Nat} {trace : Trace} (segment : Segment step a k trace b) :
@@ -242,7 +247,10 @@ end Chain
 /-- **The interface gives the conclusion.** A native simulation into a source semantics, related
 at the entry with nothing owed, with native progress, gives every clause of `NativeRefines`;
 divergence always lands in an infinite source run. What the native run owes when it stops is
-emitted by the source afterwards (`realize`), so finite native prefixes stay prefixes. -/
+emitted by the source afterwards (`realize`), so finite native prefixes stay prefixes.
+
+The source is a `StepFn` (deterministic): `diverges` relies on it through `infiniteRun_segment`.
+Over a relational source the existential `realize` would not suffice; a universal one would. -/
 theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
     {abi : EventABI St W} (endsIsFinal : ∀ n trace final, EventFinal abi n trace final → ends n trace final)
     {native : EventState St W} {start : State W} (related : sim.related native start [])
