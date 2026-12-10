@@ -183,6 +183,44 @@ cd proofs && lake build BeamcProofs    # build all proofs
 bash proofs/scripts/audit.sh --verbose # enforce 0 sorry / 0 bv_decide / standard axioms only
 ```
 
+### Certified build (`--certified`)
+
+`--certified` compiles the program with core `beamc_core::compile_program_certified`, the
+function the top theorems are stated over. Its pipeline is decode, lift, optimize, lower,
+select, then encode with `verify_encoded`. It is called with mode `CERTIFIED | OPT_VERIFY`,
+but no core stage reads the mode yet. The driver writes
+that image to an object and links it as usual. Before the call, the driver only does three
+things: it inflates gzip inputs, puts the modules in `canonical_module_order`, and computes
+the oracle witness, which core validates.
+
+None of the driver's parallel pipeline runs. For a plain object (`-o x.o`), the result is
+the same, byte for byte, as core's image written by `write_object`; `crates/beamc-driver/tests/certified_build_tests.rs` checks
+this.
+
+**What a certified build gives up**
+- Core compiles sequentially. The driver's input decoding and the oracle witness still run in
+  parallel.
+- It has no dead-function or literal pruning, and no function masks, so objects are larger.
+
+**Rejected with an error**
+- **`--cache-dir`.** A certified build uses no build cache. All caches live in the one CAS
+  that `--cache-dir` opens; there is no implicit cache directory.
+- **Wasm targets.** Core has no Wasm target. OpenBSD targets are accepted: they use core's
+  Linux code generation.
+- **The `init:boot/1` entry.** It needs the deferred on_load lift, which
+  `compile_program_with` does not have yet.
+
+**Not yet covered**
+- **The optimizer.** It still runs inside core until its certified bypass reads the mode.
+- **Executable post-processing.** For an executable, the driver adds its entry glue and bundle
+  tables to core's image and prunes symbols. Static-NIF C-ABI wrappers are always present,
+  because core emits them.
+- **Object repacking.** The driver repacks the stack map, line table, literals and startup
+  tables into the object. The B2 `verify_object_tables` check (V1.7d) will cover this.
+- **Linking.** The linker (`TCB-LINK`) remains trusted.
+- **Module selection.** Module-level tree-shaking, which decides which modules form the
+  program, is still done by the driver.
+
 ### Post-encoding validation (`verify_encoded`)
 
 `crates/beamc-core/src/encode/verify.rs` checks a native build's final `.text` and tables

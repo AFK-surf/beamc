@@ -1,0 +1,141 @@
+//! Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the image is exactly what
+//! core `compile_program_certified` returns, with no build cache. One test per binary: the
+//! switch is process-wide.
+
+use beamc_core::beam::{decode_module, BeamProgram};
+use beamc_core::witness::ProgramWitness;
+use beamc_core::Target;
+use beamc_driver::{cas::Cas, target::BuildTarget, wasm, Bundle, Timings};
+use std::path::Path;
+
+fn driver(refs: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
+    let p = beamc_driver::compile_beams(refs, Target::LinuxX86_64, oracle)
+        .map_err(|e| format!("{e:?}"))?;
+    beamc_driver::write_object(&p)
+}
+
+/// The reference: core `compile_program_certified` on uncompressed inputs already in
+/// canonical module order.
+fn core(raws: &[&[u8]], oracle: bool) -> Vec<u8> {
+    let w = if oracle {
+        let beam = BeamProgram { modules: raws.iter().map(|r| decode_module(r).unwrap()).collect() };
+        let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+        beamc_oracle::analyze_program_for(&beam, &ssa, Target::LinuxX86_64)
+    } else {
+        ProgramWitness::default()
+    };
+    let p = beamc_core::compile_program_certified(raws, Target::LinuxX86_64, &w).unwrap();
+    beamc_driver::write_object(&p).unwrap()
+}
+
+fn gzip(raw: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    e.write_all(raw).unwrap();
+    e.finish().unwrap()
+}
+
+#[test]
+fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let raws: Vec<Vec<u8>> = ["arith.beam", "data_ops.beam", "native_rec.beam", "proc_ring.beam"]
+        .iter()
+        .map(|n| std::fs::read(root.join(n)).expect("fixture"))
+        .collect();
+
+    beamc_driver::set_certified_build(true);
+    let mut results = Vec::new();
+    for raw in &raws {
+        let refs = [raw.as_slice()];
+        for oracle in [true, false] {
+            let a = driver(&refs, oracle);
+            let b = driver(&refs, oracle);
+            results.push((a, b, core(&refs, oracle)));
+        }
+    }
+
+    // A multi-module program, given in two different input orders and partly gzip-compressed:
+    // the driver inflates and orders canonically, so both builds are core's image on the
+    // canonically ordered plain inputs.
+    let clbg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clbg_fixtures");
+    let multi: Vec<Vec<u8>> = [
+        "binarytrees.beam",
+        "otp29/lists.beam",
+        "otp29/io_lib.beam",
+        "otp29/io_lib_format.beam",
+        "otp29/io_real.beam",
+        "shim/rpc.beam",
+    ]
+    .iter()
+    .map(|n| std::fs::read(clbg.join(n)).expect("clbg fixture"))
+    .collect();
+    let modules: Vec<_> = multi.iter().map(|r| decode_module(r).unwrap()).collect();
+    let order = beamc_driver::canonical_module_order(&modules);
+    let canonical: Vec<&[u8]> = order.iter().map(|&i| multi[i].as_slice()).collect();
+    let zipped = gzip(&multi[2]);
+    let forward: Vec<&[u8]> =
+        multi.iter().enumerate().map(|(i, r)| if i == 2 { &zipped[..] } else { &r[..] }).collect();
+    let backward: Vec<&[u8]> = forward.iter().rev().copied().collect();
+    for oracle in [true, false] {
+        let reference = core(&canonical, oracle);
+        let a = driver(&forward, oracle);
+        let b = driver(&backward, oracle);
+        results.push((a, b, reference));
+    }
+
+    let dir = std::env::temp_dir().join(format!("beamc-certified-cas-{}", std::process::id()));
+    let cas = Cas::open(&dir).expect("open CAS");
+    let refs = [raws[0].as_slice()];
+    let native_cached =
+        beamc_driver::compile_beams_with_cache(&refs, Target::LinuxX86_64, true, Some(&cas));
+    let whole_cached = beamc_driver::compile_beams_cas(&refs, Target::LinuxX86_64, true, &cas, b"");
+    let boot = beamc_driver::compile_beams_timed_with_mode(
+        &refs,
+        Target::LinuxX86_64,
+        true,
+        None,
+        true,
+        &mut Timings::default(),
+    );
+    let options = wasm::Options {
+        target: BuildTarget::Wasm32Wasi,
+        use_oracle: true,
+        defer_on_load: false,
+        stress_gc: false,
+        tier: beamc_wasm::Tier::Direct,
+        entry: None,
+        bundle: &Bundle::default(),
+    };
+    let wasm = wasm::compile_beams(&refs, &options, None, None, None, &mut Timings::default());
+    let ssa_entry = beamc_driver::compile_ssa(
+        &Default::default(),
+        Target::LinuxX86_64,
+        &ProgramWitness::default(),
+    );
+    beamc_driver::set_certified_build(false);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    for (a, b, c) in results {
+        let a = a.expect("certified build");
+        assert_eq!(a, b.expect("certified build"), "byte-identical across two runs");
+        assert_eq!(a, c, "the object is core compile_program_certified's image");
+    }
+    assert!(native_cached.is_err(), "--certified with a cache must fail (native)");
+    assert!(whole_cached.is_err(), "--certified with a cache must fail (whole-program CAS)");
+    assert!(boot.is_err(), "--certified rejects the deferred on_load (init:boot/1) lift");
+    assert!(wasm.is_err(), "--certified rejects Wasm targets (core has none)");
+    assert!(ssa_entry.is_err(), "the SSA-level backend entry is not a certified build");
+
+    // The CLI refuses --cache-dir before any work.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--certified", "--cache-dir"])
+        .arg(&dir)
+        .arg("-o")
+        .arg(dir.join("x.o"))
+        .arg(root.join("arith.beam"))
+        .output()
+        .expect("run beamc");
+    assert!(!out.status.success(), "beamc --certified --cache-dir must fail");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--cache-dir"));
+    assert!(!dir.exists(), "no cache directory is created");
+}
