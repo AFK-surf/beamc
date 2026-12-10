@@ -94,11 +94,11 @@ pub fn resident_pages(lo: usize, hi: usize) -> usize {
 
 /// Reserves a native stack slab and protects guard pages where required.
 /// Returns its base address and the guard size for each stack in it.
-pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize) -> (usize, usize) {
+pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize, hint: usize) -> (usize, usize) {
     let len = reserve * capacity;
     let base = unsafe {
         libc::mmap(
-            core::ptr::null_mut(),
+            hint as *mut core::ffi::c_void,
             len,
             libc::PROT_READ | libc::PROT_WRITE,
             STACK_MAP_FLAGS,
@@ -131,6 +131,13 @@ pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize) -> (usize, usi
     #[cfg(not(target_os = "openbsd"))]
     let guard = 0;
     (base, guard)
+}
+
+/// Unmaps a slab `reserve_stack_slab` returned (`len = reserve * capacity`).
+///
+/// SAFETY: the entire range is mapped and no stack in it was handed out.
+pub(crate) unsafe fn unmap_stack_slab(base: usize, len: usize) {
+    libc::munmap(base as *mut core::ffi::c_void, len);
 }
 
 /// SAFETY: the entire range is mapped and no process owns a stack in it.
