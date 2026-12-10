@@ -895,6 +895,9 @@ pub struct V3Cache<'a> {
     pub global: usize,
     /// Of those, the ones whose marker came from the pack (`run_local` skipped).
     pub known_global: usize,
+    /// Workers whose neutral shell was not all placeholders after their batch (their results
+    /// were discarded). Always 0 unless a V3 step writes outside its own function.
+    pub shell_violations: usize,
     /// How many local runs reached `spec_loops`, `redirect_all` and the worker check.
     pub steps: crate::v3_cache::LocalCounts,
 }
@@ -911,6 +914,7 @@ impl<'a> V3Cache<'a> {
             local: 0,
             global: 0,
             known_global: 0,
+            shell_violations: 0,
             steps: Default::default(),
         }
     }
@@ -969,10 +973,15 @@ fn v3_local_phase(run: &OptRun, cache: Option<&mut V3Cache<'_>>) -> Vec<Slot> {
             let Some((pk, _)) = pack else {
                 return (Some(ctx), None, None, false);
             };
-            let key = ctx.key();
+            let Some(key) = ctx.key() else {
+                // A length beyond the `u32` prefix: not cached, run on the global path.
+                return (None, None, Some(Outcome::Global), false);
+            };
             match pk.get(&key).map(|b| v3_cache::decode_outcome(b, &key, i)) {
                 Some(Ok(o)) => (None, Some(key), Some(o), false),
-                Some(Err(_)) => (Some(ctx), Some(key), None, true),
+                // A rejected entry stays in the pack (first occurrence wins), so the result is
+                // not offered for storing again (`Pack::supersede`, B2 V1.7b).
+                Some(Err(_)) => (Some(ctx), None, None, true),
                 None => (Some(ctx), Some(key), None, false),
             }
         });
@@ -1026,6 +1035,7 @@ fn v3_local_phase(run: &OptRun, cache: Option<&mut V3Cache<'_>>) -> Vec<Slot> {
     let cursor = AtomicUsize::new(0);
     let results: Mutex<Vec<(usize, Slot)>> = Mutex::new(Vec::with_capacity(order.len()));
     let counts = Mutex::new(LocalCounts::default());
+    let violations = AtomicUsize::new(0);
     let ctxs = &ctxs;
     let order = &order;
     let job = || {
@@ -1040,12 +1050,25 @@ fn v3_local_phase(run: &OptRun, cache: Option<&mut V3Cache<'_>>) -> Vec<Slot> {
             for &i in &order[start..(start + chunk).min(order.len())] {
                 let (ctx, key) = ctxs[i].as_ref().expect("a miss keeps its context");
                 let o = v3_cache::run_local(&mut sh, ctx, &mut c);
-                let stored = key.map(|k| (k, v3_cache::encode_outcome(&k, &o)));
+                let stored = key.and_then(|k| v3_cache::encode_outcome(&k, &o).map(|b| (k, b)));
                 let slot = match o {
                     Outcome::Local(e) => Slot::Local(e, stored),
                     Outcome::Global => Slot::Global(stored),
                 };
                 local.push((i, slot));
+            }
+        }
+        // The shell must be all placeholders again: otherwise a step wrote outside its own
+        // function, and every result this worker produced after that write may depend on it.
+        // None of them is used (they run on the global path, uncached).
+        if !sh.is_neutral() {
+            eprintln!(
+                "beamc: warning: V3 local runner left state in its shell; {} functions recomputed on the global path",
+                local.len()
+            );
+            violations.fetch_add(1, Ordering::Relaxed);
+            for (_, slot) in local.iter_mut() {
+                *slot = Slot::Global(None);
             }
         }
         results.lock().unwrap().extend(local);
@@ -1070,6 +1093,7 @@ fn v3_local_phase(run: &OptRun, cache: Option<&mut V3Cache<'_>>) -> Vec<Slot> {
         c.local += slots.iter().filter(|s| matches!(s, Slot::Local(..))).count();
         c.global += slots.iter().filter(|s| matches!(s, Slot::Global(_))).count();
         c.steps.add(&counts.into_inner().unwrap());
+        c.shell_violations += violations.into_inner();
     }
     slots
 }

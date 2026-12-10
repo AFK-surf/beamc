@@ -330,6 +330,9 @@ pub struct V3CacheStats {
     pub global: usize,
     /// Of those, the ones whose marker came from the cache (`run_local` skipped).
     pub known_global: usize,
+    /// Workers whose neutral shell was left dirty (results discarded; always 0 unless a V3
+    /// step writes outside its own function).
+    pub shell_violations: usize,
     /// How many local runs reached `spec_loops`, `redirect_all` and the worker check.
     pub steps: v3_cache::LocalCounts,
 }
@@ -676,6 +679,7 @@ fn compile_beams_deferred(
                     local: c.local,
                     global: c.global,
                     known_global: c.known_global,
+                    shell_violations: c.shell_violations,
                     steps: c.steps,
                 };
             }
