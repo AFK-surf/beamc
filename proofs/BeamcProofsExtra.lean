@@ -133,7 +133,6 @@ import BeamcProofs.Opt.Extracted.BsmVerifyBridge
 import BeamcProofs.Opt.Extracted.BsmVerifyWitness
 import BeamcProofs.Opt.Extracted.BsmWholeFunction
 import BeamcProofs.Opt.Extracted.BsmZeroCallback
-import BeamcProofs.Opt.Extracted.CoreToFullSsaExtAgree
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtLift
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtPrims
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtReceive
