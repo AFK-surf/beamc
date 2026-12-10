@@ -2949,6 +2949,57 @@ fn split_wide_update_record_produces_chained_chunks_under_x_reg_limit() {
 }
 
 #[test]
+fn split_wide_map_get_elements_writes_no_destination_before_its_last_failure_point() {
+    // One MapGetElements with 20 keys and a failure edge → args.len() = 21 > CTX_X_REG_COUNT.
+    let (mut f, b0, p) = Fb::new(0, 1, &[T], &[T], CallConv::Boxed);
+    let (b_fail, _) = f.block(&[]);
+    let mut args: Vec<ValId> = vec![p[0]];
+    let mut dsts: Vec<ValId> = Vec::new();
+    for i in 0..20 {
+        args.push(f.small(b0, T, 100 + i));
+        dsts.push(f.v(T));
+    }
+    f.i(
+        b0,
+        SsaInstr::Prim {
+            dsts: dsts.clone(),
+            op: PrimOp::MapGetElements,
+            args,
+            fail: Some(b_fail),
+        },
+    );
+    f.t(b0, SsaTerm::Return(vec![dsts[19]]));
+    let nil = f.v(T);
+    f.i(b_fail, SsaInstr::ConstNil { dst: nil });
+    f.t(b_fail, SsaTerm::Return(vec![nil]));
+    let orig = f.done();
+    let split = lower_rt::split_wide_ops(&orig, 0);
+    // Two chunks (15 + 5 keys): validate chunk 0 into temporaries, chunk 1 into its
+    // destinations, chunk 0 again into its destinations.
+    let chunks: Vec<&SsaInstr> = split.blocks[0]
+        .instrs
+        .iter()
+        .filter(|i| matches!(i, SsaInstr::Prim { op: PrimOp::MapGetElements, .. }))
+        .collect();
+    assert_eq!(chunks.len(), 3);
+    let chunk_dsts = |i: &SsaInstr| match i {
+        SsaInstr::Prim { dsts, args, fail, .. } => {
+            assert!(args.len() <= abi::CTX_X_REG_COUNT && dsts.len() <= abi::CTX_X_REG_COUNT);
+            assert_eq!(*fail, Some(b_fail));
+            dsts.clone()
+        }
+        _ => unreachable!(),
+    };
+    // Every instruction that can still fail before the last chunk succeeds writes only fresh
+    // values, never one of the original destinations.
+    assert!(chunk_dsts(chunks[0]).iter().all(|d| !dsts.contains(d)));
+    assert_eq!(chunk_dsts(chunks[1]), dsts[15..].to_vec());
+    assert_eq!(chunk_dsts(chunks[2]), dsts[..15].to_vec());
+    beamc_core::ssa::verify_function(&split).unwrap();
+    lower_rt::lower_function(&orig).unwrap();
+}
+
+#[test]
 fn split_wide_bs_create_bin_chains_with_append() {
     // BsCreateBin with 10 integer segments of (value, size) each → 20 args > CTX_X_REG_COUNT.
     let (mut f, b0, _p) = Fb::new(0, 1, &[], &[T], CallConv::Boxed);

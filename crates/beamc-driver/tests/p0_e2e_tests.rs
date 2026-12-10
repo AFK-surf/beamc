@@ -198,6 +198,13 @@ fn e2e_repro_literal_maps() {
     );
 }
 
+/// A 20-key map pattern (one `get_map_elements` that `split_wide_ops` chunks) under GC
+/// pressure, including misses in the first and the last chunk.
+#[test]
+fn e2e_repro_wide_map_match() {
+    assert_matches_expected_and_otp("repro_wide_map_match", "9481500\n");
+}
+
 #[test]
 fn e2e_repro_deep_list_etf() {
     assert_matches_expected_and_otp("repro_deep_list_etf", "{true,true,true,true,true}\n");

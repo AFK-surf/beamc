@@ -2862,8 +2862,16 @@ fn split_put_record(
     }
 }
 
-/// `MapGetElements`: `[map, k1, …, kN]` → `[v1, …, vN]`. Chain chunks of ≤ 15 keys each.
+/// `MapGetElements`: `[map, k1, …, kN]` → `[v1, …, vN]` in chunks of ≤ 15 keys each, so that a
+/// failing lookup writes none of `dsts` (the unsplit instruction binds its results only on
+/// success):
+/// 1. every chunk but the last looks its keys up into fresh temporaries (it may fail; the
+///    temporaries are dead afterwards);
+/// 2. the last chunk looks its keys up into its own `dsts` (it may fail, writing nothing);
+/// 3. every chunk but the last looks its keys up again, now into its `dsts`. The map and the keys
+///    are unchanged since step 1 found them, so these lookups do not fail.
 fn split_map_get_elements(
+    val_types: &mut Vec<ValType>,
     out: &mut Vec<SsaInstr>,
     dsts: &[ValId],
     args: &[ValId],
@@ -2872,32 +2880,59 @@ fn split_map_get_elements(
     let max_keys = CTX_X_REG_COUNT - 1;
     let n_keys = args.len() - 1;
     let n_chunks = (n_keys + max_keys - 1) / max_keys;
-    let base = args[0];
+    // Step 1: validate the leading chunks into temporaries.
     let mut c = 0;
-    while c < n_chunks {
-        let k0 = c * max_keys;
-        let k1 = if k0 + max_keys < n_keys {
-            k0 + max_keys
-        } else {
-            n_keys
-        };
-        let mut chunk_args: Vec<ValId> = Vec::with_capacity(1 + (k1 - k0));
-        let mut chunk_dsts: Vec<ValId> = Vec::with_capacity(k1 - k0);
-        chunk_args.push(base);
-        let mut p = k0;
-        while p < k1 {
-            chunk_args.push(args[1 + p]);
-            chunk_dsts.push(dsts[p]);
-            p += 1;
-        }
-        out.push(SsaInstr::Prim {
-            dsts: chunk_dsts,
-            op: PrimOp::MapGetElements,
-            args: chunk_args,
-            fail,
-        });
+    while c + 1 < n_chunks {
+        push_map_get_chunk(val_types, out, None, args, c, max_keys, n_keys, fail);
         c += 1;
     }
+    // Step 2: the last chunk into its own destinations.
+    push_map_get_chunk(val_types, out, Some(dsts), args, n_chunks - 1, max_keys, n_keys, fail);
+    // Step 3: the leading chunks again, into their destinations.
+    c = 0;
+    while c + 1 < n_chunks {
+        push_map_get_chunk(val_types, out, Some(dsts), args, c, max_keys, n_keys, fail);
+        c += 1;
+    }
+}
+
+/// One `MapGetElements` chunk `c` of `split_map_get_elements`: keys `[c * max_keys, …)` of
+/// `args[1..]`, results into the matching `dsts` (`Some`) or into fresh temporaries (`None`).
+#[allow(clippy::too_many_arguments)]
+fn push_map_get_chunk(
+    val_types: &mut Vec<ValType>,
+    out: &mut Vec<SsaInstr>,
+    dsts: Option<&[ValId]>,
+    args: &[ValId],
+    c: usize,
+    max_keys: usize,
+    n_keys: usize,
+    fail: Option<BlockId>,
+) {
+    let k0 = c * max_keys;
+    let k1 = if k0 + max_keys < n_keys {
+        k0 + max_keys
+    } else {
+        n_keys
+    };
+    let mut chunk_args: Vec<ValId> = Vec::with_capacity(1 + (k1 - k0));
+    let mut chunk_dsts: Vec<ValId> = Vec::with_capacity(k1 - k0);
+    chunk_args.push(args[0]);
+    let mut p = k0;
+    while p < k1 {
+        chunk_args.push(args[1 + p]);
+        match dsts {
+            Some(d) => chunk_dsts.push(d[p]),
+            None => chunk_dsts.push(new_term_val(val_types)),
+        }
+        p += 1;
+    }
+    out.push(SsaInstr::Prim {
+        dsts: chunk_dsts,
+        op: PrimOp::MapGetElements,
+        args: chunk_args,
+        fail,
+    });
 }
 
 fn bs_segment_args(seg: &BsSegment) -> usize {
@@ -3114,7 +3149,7 @@ fn split_wide_instr(
         } else if args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT {
             if let PrimOp::MapGetElements = op {
                 if args.len() == 1 + dsts.len() {
-                    split_map_get_elements(ni, dsts, args, *fail);
+                    split_map_get_elements(val_types, ni, dsts, args, *fail);
                     handled = true;
                 }
             }
