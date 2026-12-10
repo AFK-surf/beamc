@@ -211,6 +211,27 @@ function creditObserver(driver) {
 }
 
 export function cases({ module, adapter: baseAdapter, vectors, platform }) {
+  // Wraps the port_command import while `start` creates a reactor: `hook(size, command)`
+  // answers in its place, seen from the runtime's side.
+  const withPortCommand = async (hook, start) => {
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = (wasm, imports) => {
+      const command = imports.beamrt_host.port_command;
+      imports.beamrt_host.port_command = (port, ptr, size) => hook(size, () => command(port, ptr, size));
+      return instantiate.call(WebAssembly, wasm, imports);
+    };
+    try {
+      return await start();
+    } finally {
+      WebAssembly.instantiate = instantiate;
+    }
+  };
+  // Records what port_command answers for packets of `len` bytes.
+  const withPortCommandSpy = (answers, len, start) => withPortCommand((size, command) => {
+    const answer = command();
+    if (size === len) answers.push(answer);
+    return answer;
+  }, start);
   const reactorFor = (scenario, options = {}) => createReactor(module, {
     adapter: baseAdapter,
     ...options,
@@ -609,21 +630,39 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       await exitsWith(reactor, 0);
     },
 
-    async 'packets past a step\'s budget raise a retryable eio, and the port lives on'() {
+    async 'packets past a step\'s budget get HOST_BUSY uncopied, and their senders go on next step'() {
       const ctl = ctlDriver();
       let commands = 0;
       const sink = { names: ['test:sink'], dataOps: [], open() {}, command() { commands += 1; } };
-      const reactor = await reactorFor('step-overrun', { drivers: [ctl, sink], limits: { maxFrameBytes: 1024 } });
+      const answers = [];
+      const reactor = await withPortCommandSpy(answers, 1000,
+        () => reactorFor('step-overrun', { drivers: [ctl, sink], limits: { maxFrameBytes: 1024 } }));
       await ctl.expect('step-overrun:ok');
       await exitsWith(reactor, 0);
-      // Packets outside dataOps: 64 KiB per step across ports, so 65 commands of 1,000 bytes
-      // pass, the rest of the step's raise eio uncopied, and one in a later step passes.
-      check(commands === 66, `${commands} commands reached the driver`);
+      // Packets outside dataOps: 64 KiB per step across ports. 65 packets of 1,000 bytes are
+      // taken (0); the 66th gets HOST_BUSY (1), uncopied, and its sender waits; next step the
+      // runtime offers it again, then the last 4 and one more, all taken.
+      const want = [...Array(65).fill(0), 1, ...Array(6).fill(0)];
+      check(JSON.stringify(answers) === JSON.stringify(want), `port_command answered ${JSON.stringify(answers)}`);
+      check(commands === 71, `${commands} commands reached the driver`);
+    },
+
+    async '128 processes sending 60,000-byte head frames in one step are all delivered, none with eio'() {
+      const ctl = ctlDriver();
+      let commands = 0;
+      const sink = { names: ['test:sink'], dataOps: [], open() {}, command() { commands += 1; } };
+      const answers = [];
+      const reactor = await withPortCommandSpy(answers, 60000, () => reactorFor('busy-burst', { drivers: [ctl, sink] }));
+      await ctl.expect('busy-burst:ok');
+      await exitsWith(reactor, 0);
+      const busy = answers.filter(answer => answer === 1).length;
+      check(commands === 128, `${commands} frames reached the driver`);
+      check(busy > 0, 'the burst went past the step\'s budget (no HOST_BUSY seen)');
+      check(answers.every(answer => answer === 0 || answer === 1), `port_command answered ${JSON.stringify(answers)}`);
     },
 
     async 'a grant the host refuses ends the exchange with the error, not a stall'() {
       const ctl = ctlDriver();
-      const sink = { names: ['test:sink'], dataOps: [], open() {}, command() {} };
       const rpc = rpcDriver({
         names: ['test:grantrpc'],
         methods: {
@@ -635,7 +674,9 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
           }),
         },
       });
-      const reactor = await reactorFor('grant-fail', { drivers: [ctl, rpc, sink], limits: { maxFrameBytes: 1024 } });
+      // CREDIT frames are the only 5-byte packets here: refuse them as a permanent failure.
+      const reactor = await withPortCommand((size, command) => (size === 5 ? -1 : command()),
+        () => reactorFor('grant-fail', { drivers: [ctl, rpc] }));
       await ctl.expect('grant-fail:ok');
       await exitsWith(reactor, 0);
     },

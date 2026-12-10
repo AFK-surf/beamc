@@ -218,10 +218,12 @@ copies it, inside `port_command`: a frame of the driver's `dataOps` from the por
 so the data the host holds is bounded by the credit it granted; any other packet from one
 step's budget of 64 x `maxFrameBytes` (4 MiB) across all ports, at `frameCost` each. A data
 frame past the credit breaks the protocol: it is not copied, its port ends with ERROR `badarg`
-after the packets queued before, and the port's later packets are dropped. The step's budget is
-a safeguard per step, as the runtime charges `port_command` one reduction whatever its size: a
-packet past it is not copied either, and `port_command` raises a retryable `eio`, as before;
-the port lives on, since no protocol was broken.
+after the packets queued before, and the port's later packets are dropped. Past the step's
+budget a packet is not copied either, but no protocol was broken: `port_command` answers
+`HOST_BUSY` (1), the packet stays in the runtime, its sender waits, and the next step goes on
+(the runtime reports more work, so the reactor steps again). A step's first packet is always
+taken, so a waiting sender always gets through. A runtime up to .15 takes `HOST_BUSY` as any
+failure and raises `eio`, which is what this budget did before.
 
 `limits.maxOpenPorts` (default 1024) makes `open_port` raise `emfile` once that many ports are
 open or closed with a platform resource not yet released (`hold`). Reaching it means resources

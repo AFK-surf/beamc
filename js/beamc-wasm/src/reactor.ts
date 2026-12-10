@@ -2,7 +2,7 @@
 // macrotasks. It knows host ports only through the HostDriver interface.
 
 import {
-  EXITED, FATAL_BLOCK_BYTES, FATAL_FIELDS, FATAL_INTERNAL_ERROR, FATAL_OUT_OF_MEMORY, FATAL_MAGIC, HOST_ABI_VERSION, HOST_OK, HOST_REASONS, IDLE,
+  EXITED, FATAL_BLOCK_BYTES, FATAL_FIELDS, FATAL_INTERNAL_ERROR, FATAL_OUT_OF_MEMORY, FATAL_MAGIC, HOST_ABI_VERSION, HOST_BUSY, HOST_OK, HOST_REASONS, IDLE,
   MORE_WORK, RANDOM_CHUNK, STEP_ERROR,
   WAIT_TIMER, isPortReason, type PortEnd, type PortReason, type Term,
 } from './abi.js';
@@ -218,10 +218,9 @@ const INITIAL_TIME_BUDGET = 8 * QUANTUM;
 const MIN_BUDGET = QUANTUM;
 const MAX_BUDGET = 0x7fffffff;
 // Frames outside every driver's dataOps are not charged to credit: one step may queue at
-// most this many maxFrameBytes of them, across all ports (at frameCost each), and
-// port_command past it raises a retryable eio. A safeguard per step: beamrt charges
-// port_command one reduction whatever its size. Data frames are bounded by the credit
-// granted.
+// most this many maxFrameBytes of them, across all ports (at frameCost each). Past it
+// port_command answers HOST_BUSY: the runtime keeps the frame, its sender waits, and the
+// next step goes on. Data frames are bounded by the credit granted.
 const OUTBOX_FRAMES = 64;
 const MIN_SCRATCH = 4096;
 
@@ -391,9 +390,9 @@ class ReactorCore<Env> implements Reactor<Env> {
         if (record.overrun) return HOST_OK;
         // Paid before the host copies it. A data frame comes from the port's credit: past it
         // is the guest breaking the protocol, so the frame is not copied and the port ends
-        // with badarg after the commands queued before. Any other frame comes from the
-        // step's budget, a safeguard: past it the frame is not copied either, and the
-        // sender gets a retryable eio, as no protocol was broken.
+        // with badarg after the commands queued before (never HOST_BUSY). Any other frame
+        // comes from the step's budget: past it the frame is not copied, and the answer is
+        // HOST_BUSY, as no protocol was broken; the runtime offers it again next step.
         const data = len > 0 && this.#dataOps.get(record.driver)![this.#view(ptr, 1)[0]!] === 1;
         const cost = frameCost(data ? len - 1 : len);
         if (data) {
@@ -404,7 +403,12 @@ class ReactorCore<Env> implements Reactor<Env> {
           }
           record.credit -= cost;
         } else {
-          if (this.#uncharged + cost > OUTBOX_FRAMES * this.#limits.maxFrameBytes) return -1;
+          // Progress, as agreed with the runtime: a step's first frame is always taken (a frame
+          // is at most maxFrameBytes, the budget 64 of them), or a busy sender could wait
+          // forever. `#uncharged > 0` keeps that true whatever the limits.
+          if (this.#uncharged > 0 && this.#uncharged + cost > OUTBOX_FRAMES * this.#limits.maxFrameBytes) {
+            return HOST_BUSY;
+          }
           this.#uncharged += cost;
         }
         this.#outbox.push({ kind: 'command', port: record, payload: this.#view(ptr, len).slice() });

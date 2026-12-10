@@ -37,6 +37,7 @@ fn scalar_constants_match() {
     assert_eq!(constant("HOST_OK"), i64::from(HOST_OK));
     assert_eq!(constant("HOST_ERROR"), i64::from(HOST_ERROR));
     assert_eq!(constant("HOST_REENTRANT"), i64::from(HOST_REENTRANT));
+    assert_eq!(constant("HOST_BUSY"), i64::from(HOST_BUSY));
     // JavaScript sees the all-ones i64 step result as -1n.
     assert_eq!(constant("STEP_ERROR"), STEP_ERROR as i64);
     assert_eq!(constant("MORE_WORK"), i64::from(MORE_WORK));
