@@ -107,9 +107,9 @@ MACH_EVENT_OPS = ["CallFunc", "CallRt", "TailJmpFunc", "GrowStack", "FrameEnter"
 MACH_DATA_NO_EFFECT = []
 # Byte facts of the production encoder that the per-op lemmas do not give.
 ENCODE_GAPS = [
-    "ENC-X86-REL8 (Front B, V1.R1): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved)",
+    "ENC-X86-REL8 (B2, V1.9; Front B's ISA part is done): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved); what is left is an X86Layout over the relaxed bytes, built by verify_encoded",
     "ENC-A64-BRANCH (Front B + B2): A64 Jmp/Jcc bytes after relax_with_tbz and the a64_pairs fused groups (cbz / tbz); B2's opaque row a64-pair is the validator side",
-    "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, FragX86 register ranges) shown for every op the selector emits",
+    "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits",
     "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits",
 ]
 # Scope: one row per translation validator the conclusion relies on that does not run in a default
@@ -143,7 +143,7 @@ LOWHOP_OPEN = [
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending"),
     "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6, open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
-    "simulates": (9, "owner decomposition: V2 G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec* (closes only when it holds for the extracted ssa_sym definitions, or the hand-written SsaSym/Mirror.lean is proved equal to them; theorems about the mirror alone do not lower this weight), L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
+    "simulates": (9, "owner decomposition: V2 G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps (on x86 with the Mach env instantiated as logicFlags = shiftFlags = true, which the peephole CmpRI 0 elimination in mach/peephole.rs relies on: CmpZeroFlags::All / ZeroOnly must match flags := (r, 0) / xflags := zero r; the Mach-to-ISA side is proved for both values), L2 SSA symbolic semantics vs FullSsa.exec* (closes only when it holds for the extracted ssa_sym definitions, or the hand-written SsaSym/Mirror.lean is proved equal to them; theorems about the mirror alone do not lower this weight), L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
 }
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
 OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
