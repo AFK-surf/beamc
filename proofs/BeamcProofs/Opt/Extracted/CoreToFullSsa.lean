@@ -556,6 +556,65 @@ def programLink (p : ssa.SsaProgram) : Link :=
   let literals := literalTable p
   ⟨callee p, exportId p, closureEntries p, fun id => literals[id]?.join⟩
 
+/-- A value that is not a raw machine word (`.i64` / `.f64`): the shape of every literal. -/
+def NotRaw (v : FullVal) : Prop := (∀ n, v ≠ .i64 n) ∧ ∀ b, v ≠ .f64 b
+
+private theorem literalNode_ne_i64 {records : List ssa.SsaRecordDef}
+    {earlier : Array (Option FullVal)} {node : ssa.LitNode} {n : Int64} :
+    literalNode records earlier node ≠ some (.i64 n) := by
+  cases node <;> simp only [literalNode] <;> (try split) <;> simp [Option.bind_eq_some_iff]
+
+private theorem literalNode_ne_f64 {records : List ssa.SsaRecordDef}
+    {earlier : Array (Option FullVal)} {node : ssa.LitNode} {b : UInt64} :
+    literalNode records earlier node ≠ some (.f64 b) := by
+  cases node <;> simp only [literalNode] <;> (try split) <;> simp [Option.bind_eq_some_iff]
+
+/-- Every decoded literal is `NotRaw`. -/
+theorem literalTable_notRaw (p : ssa.SsaProgram) {i : Nat} {v : FullVal}
+    (found : (literalTable p)[i]? = some (some v)) : NotRaw v := by
+  have keep : ∀ (nodes : List ssa.LitNode) (values : Array (Option FullVal)),
+      (∀ (i : Nat) (v : FullVal), values[i]? = some (some v) → NotRaw v) →
+      ∀ (i : Nat) (v : FullVal), (nodes.foldl (fun es node => es.push (literalNode p.records.val es node)) values)[i]? =
+        some (some v) → NotRaw v := by
+    intro nodes
+    induction nodes with
+    | nil => intro values known; simpa using known
+    | cons node rest ih =>
+      intro values known
+      apply ih
+      intro i v hv
+      rw [Array.getElem?_push] at hv
+      split at hv
+      · have single := Option.some.inj hv
+        exact ⟨fun n hn => literalNode_ne_i64 (hn ▸ single),
+          fun b hb => literalNode_ne_f64 (hb ▸ single)⟩
+      · exact known i v hv
+  exact keep _ _ (by simp) i v found
+
+/-- The program link's literals are `NotRaw`. -/
+theorem programLink_literal_notRaw (p : ssa.SsaProgram) {i : Nat} {v : FullVal}
+    (found : (programLink p).literal i = some v) : NotRaw v := by
+  simp only [programLink, Option.join_eq_some_iff] at found
+  exact literalTable_notRaw p found
+
+/-- `ConstLiteral` lowers, for a `Term` destination, to a `move` of the linked literal. -/
+theorem instr_literal_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst : ssa.ValId} {id : U32} {link : Link} {actual : Block}
+    (h : instr f base entry (.ConstLiteral dst id) link = some actual) :
+    f.val_types.val[dst.val]? = some .Term ∧ ∃ v, link.literal id.val = some v ∧
+      actual = .prim ⟨.move, [.constant v], [slot entry dst], none⟩ := by
+  simp only [instr, Option.bind_eq_bind] at h
+  cases hvt : valueType f dst <;> simp only [hvt] at h
+  · cases h
+  · rename_i ty
+    cases ty with
+    | Term =>
+      cases hlit : link.literal id.val <;> simp only [hlit, Option.bind_none, Option.bind_some,
+        Option.pure_def, Option.some.injEq] at h
+      · cases h
+      · exact ⟨hvt, _, rfl, h.symm⟩
+    | _ => simp at h
+
 theorem programLink_exportId (p : ssa.SsaProgram) (m n a : Nat) :
     (programLink p).exportId m n a =
       p.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
@@ -677,6 +736,184 @@ theorem instr_divide_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.
        exact ⟨_, exit, (Option.some.inj built).symm, by simpa [valueType] using ‹valueType f dst = _›⟩)
     | (obtain ⟨raw, hraw, _⟩ := Option.bind_eq_some_iff.mp h'
        cases hraw)
+
+/-- A direct call to a function of the caller's own module never goes through the export
+table: it is `callDirect` (boxed callee) or `callWorker` (unboxed worker). -/
+theorem directCall_import_remote {caller : Nat} {entry : List ssa.ValId} {link : Link}
+    {id : ssa.FuncId} {args : List ssa.ValId} {mode : CallMode} {m n : Nat}
+    {operands : List Operand} {mode' : CallMode}
+    (h : directCall caller entry link id args mode = some (.callImport m n operands mode')) :
+    ∃ g pc, link.callee id = some (g, pc) ∧ g.mod_atom.val ≠ caller := by
+  unfold directCall at h
+  obtain ⟨⟨g, pc⟩, found, h⟩ := Option.bind_eq_some_iff.mp h
+  refine ⟨g, pc, found, fun same => ?_⟩
+  dsimp only at h
+  cases hconv : g.conv <;> rw [hconv] at h <;> dsimp only at h <;> (repeat' split at h) <;>
+    simp_all [Option.bind_eq_some_iff]
+
+/-- `directCall` produces a native call, a worker call or an import. -/
+theorem directCall_shape {caller : Nat} {entry : List ssa.ValId} {link : Link}
+    {id : ssa.FuncId} {args : List ssa.ValId} {mode : CallMode} {t : Term}
+    (h : directCall caller entry link id args mode = some t) :
+    (∃ pc ops, t = .callDirect pc ops mode) ∨ (∃ pc reps ops, t = .callWorker pc reps ops mode) ∨
+      (∃ m n ops, t = .callImport m n ops mode) := by
+  unfold directCall at h
+  obtain ⟨⟨g, pc⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
+  dsimp only at h
+  repeat' split at h
+  all_goals first
+    | (solve | cases h)
+    | (cases Option.some.inj h
+       first
+         | exact .inl ⟨_, _, rfl⟩
+         | exact .inr (.inr ⟨_, _, _, rfl⟩))
+    | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+       cases Option.some.inj h
+       exact .inr (.inl ⟨_, _, _, rfl⟩))
+
+/-- Only call rows lower to call terms: every other control row is a reduction check. -/
+theorem instr_control_noncall {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {ins : ssa.SsaInstr} {t : Term}
+    (h : instr f base entry ins link = some (.control t))
+    (notDirect : ∀ ds c xs fl, ins ≠ .CallDirect ds c xs fl)
+    (notBif : ∀ d m n xs fl, ins ≠ .CallBif d m n xs fl)
+    (notApply : ∀ d m n xs fl, ins ≠ .CallApply d m n xs fl)
+    (notFun : ∀ d g xs fl, ins ≠ .CallFun d g xs fl)
+    (notPrimBif : ∀ ds b m n xs fl, ins ≠ .Prim ds (.Bif b m n) xs fl) :
+    ∃ c, t = .checkReductions c := by
+  cases ins
+  case CallDirect => exact absurd rfl (notDirect _ _ _ _)
+  case CallBif => exact absurd rfl (notBif _ _ _ _ _)
+  case CallApply => exact absurd rfl (notApply _ _ _ _ _)
+  case CallFun => exact absurd rfl (notFun _ _ _ _)
+  case Prim ds op xs fl =>
+    cases op
+    case Bif b m n => exact absurd rfl (notPrimBif _ _ _ _ _ _)
+    all_goals
+      simp only [instr] at h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+  case ConstLiteral =>
+    obtain ⟨_, _, _, h'⟩ := instr_literal_shape h
+    cases h'
+  all_goals simp only [instr, operation, arith, divide] at h
+  all_goals first
+    | exact ⟨_, (Block.control.inj (Option.some.inj h)).symm⟩
+    | (repeat' split at h) <;> simp_all [Option.bind_eq_some_iff, Option.map_eq_some_iff]
+
+/-- A lowered terminator returning many values is a source `Return`. -/
+theorem term_retMany {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {source : ssa.SsaTerm} {ops : List Operand}
+    (h : term f base entry localEntry source link = some (.retMany ops)) :
+    ∃ vs, source = .Return vs ∧ ops = vs.val.map (operand entry) := by
+  cases source
+  case Return vs => exact ⟨vs, rfl, (Term.retMany.inj (Option.some.inj h)).symm⟩
+  case TailCallDirect c xs =>
+    simp only [term] at h
+    split at h
+    · rcases directCall_shape h with ⟨_, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+  all_goals simp only [term] at h
+  all_goals first
+    | (solve | cases h)
+    | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+       first
+         | (solve | cases h)
+         | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h))
+
+/-- A lowered terminator returning one register is a source `Unreachable`. -/
+theorem term_ret {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {source : ssa.SsaTerm} {op : Operand}
+    (h : term f base entry localEntry source link = some (.ret op)) : source = .Unreachable := by
+  cases source
+  case Unreachable => rfl
+  case TailCallDirect c xs =>
+    simp only [term] at h
+    split at h
+    · rcases directCall_shape h with ⟨_, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+    · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+  all_goals simp only [term] at h
+  all_goals first
+    | (solve | cases h)
+    | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+       first
+         | (solve | cases h)
+         | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h))
+
+/-- `CallDirect` without an exception edge lowers to the control block of `directCall`. -/
+theorem instr_callDirect {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {dsts args : alloc.vec.Vec ssa.ValId} {id : ssa.FuncId} {fail : Option ssa.BlockId} {actual : Block}
+    (h : instr f base entry (.CallDirect dsts id args fail) link = some actual) :
+    fail = none ∧ ∃ t, actual = .control t ∧
+      directCall f.mod_atom.val entry link id args.val (.keepMany (dsts.val.map (slot entry))) = some t := by
+  cases fail with
+  | some _ => cases h
+  | none =>
+    obtain ⟨t, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨rfl, t, rfl, found⟩
+
+/-- A lowered `CallDirect` is a native call, a worker call or an import. -/
+theorem instr_callDirect_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {dsts args : alloc.vec.Vec ssa.ValId} {id : ssa.FuncId} {fail : Option ssa.BlockId}
+    {t : Term} (h : instr f base entry (.CallDirect dsts id args fail) link = some (.control t)) :
+    (∃ pc ops md, t = .callDirect pc ops md) ∨ (∃ pc reps ops md, t = .callWorker pc reps ops md) ∨
+      ∃ m n ops md, t = .callImport m n ops md := by
+  obtain ⟨_, t', ht, call⟩ := instr_callDirect h
+  cases Block.control.inj ht
+  rcases directCall_shape call with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
+  · exact .inl ⟨_, _, _, rfl⟩
+  · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
+  · exact .inr (.inr ⟨_, _, _, _, rfl⟩)
+
+/-- A `CallDirect` lowered to an import calls a function of another module. -/
+theorem instr_callDirect_import {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {dsts args : alloc.vec.Vec ssa.ValId} {id : ssa.FuncId} {fail : Option ssa.BlockId}
+    {m n : Nat} {ops : List Operand} {md : CallMode}
+    (h : instr f base entry (.CallDirect dsts id args fail) link = some (.control (.callImport m n ops md))) :
+    ∃ g pc, link.callee id = some (g, pc) ∧ g.mod_atom.val ≠ f.mod_atom.val := by
+  obtain ⟨_, t', ht, call⟩ := instr_callDirect h
+  cases Block.control.inj ht
+  exact directCall_import_remote call
+
+/-- A `TailCallDirect` terminator, for a linked callee, lowers to `directCall` in tail mode. -/
+theorem term_tailCallDirect {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {id : ssa.FuncId}
+    {args : alloc.vec.Vec ssa.ValId} {g : ssa.SsaFunction} {pc : Nat} {t : Term}
+    (found : link.callee id = some (g, pc))
+    (h : term f base entry localEntry (.TailCallDirect id args) link = some t) :
+    directCall f.mod_atom.val entry link id args.val .tail = some t := by
+  simpa only [term, found] using h
+
+/-- A lowered `TailCallDirect` is a native call, a worker call or an import. -/
+theorem term_tailCallDirect_shape {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {id : ssa.FuncId}
+    {args : alloc.vec.Vec ssa.ValId} {t : Term}
+    (h : term f base entry localEntry (.TailCallDirect id args) link = some t) :
+    (∃ pc ops md, t = .callDirect pc ops md) ∨ (∃ pc reps ops md, t = .callWorker pc reps ops md) ∨
+      ∃ m n ops md, t = .callImport m n ops md := by
+  simp only [term] at h
+  split at h
+  · rcases directCall_shape h with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
+    · exact .inl ⟨_, _, _, rfl⟩
+    · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
+    · exact .inr (.inr ⟨_, _, _, _, rfl⟩)
+  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact .inl ⟨_, _, _, rfl⟩
+
+/-- A `TailCallDirect` lowered to an import calls a function of another module. -/
+theorem term_tailCallDirect_import {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {id : ssa.FuncId}
+    {args : alloc.vec.Vec ssa.ValId} {m n : Nat} {ops : List Operand} {md : CallMode}
+    (h : term f base entry localEntry (.TailCallDirect id args) link = some (.callImport m n ops md)) :
+    ∃ g pc, link.callee id = some (g, pc) ∧ g.mod_atom.val ≠ f.mod_atom.val := by
+  simp only [term] at h
+  split at h
+  · exact directCall_import_remote h
+  · obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+    cases h
 
 private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
     Option (Nat × Array Block) := do
