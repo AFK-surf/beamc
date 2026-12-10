@@ -204,6 +204,14 @@ SCOPE_VERIFY = [
     "VERIFY-LINEAR-ROWS (V2): the F0 template lemmas (Sim/F0) take the linear checker's verdict as hand-written Lean mirrors of mach_verify::linear (table.rs): Cert.WellFormed (Sim/F0/CertWF.lean) and each *RowOk (SilentRowOk, ReturnRowOk, JumpRowOk, RaiseRowOk, TailMfaRowOk, RedsRowOk, RedsColdOk, EntryBodyOk, ProbeOk); nothing yet proves that the extracted linear_check accepting implies them. Closes with the mach_verify extraction slice plus the theorem extracted linear_check accepts => Cert.WellFormed and each *RowOk (target 12-12 18:00 UTC)",
     "SCOPE-VERIFY-ENCODED (B2): verify_encoded (V1.7a) is off by default (--verify-encoded / BEAMC_VERIFY_ENCODED=1; README R-CACHE-0)",
 ]
+# Named premises of the F0 MachEv -> lowered FullSsa hop (F0 rows 21, 22; Sim/F0/Hop.lean), each
+# with its closure route (non-mechanical).
+F0_HOP_PREMISES = [
+    "F0-ROWCERT (V2): RowCert / F0Rows / EntryCert (Sim/F0/HopRows.lean): every certified boundary is an F0 row with its *RowOk, its lowered FullSsa row shape and a rank strictly decreasing along empty-instance successors (silent row -> pc+1, jump without moves and edge ops -> target, elided reds_check without moves -> pc+1). The row shapes follow from Cert.WellFormed.loweredInstr / loweredTerm by computing instrExt / termBlockExt (to be derived in Lean, no extraction needed); the *RowOk and the rank need the mach_verify extraction slice: the rank is the linear checker's walk order (a block entered without code is unlabelled and not yet walked: mach_verify/linear/matcher.rs:1583-1603, mod.rs:257/274/284-287; regression test empty_instance_cycles_are_rejected). Closes with VERIFY-LINEAR-ROWS",
+    "F0-STACKTRACE (V2, temporary): ExitStacktraceErased (Sim/F0/HopRows.lean): the trace word raise records decodes only to NIL; false of the real runtime, used only by raise_ends and tail_raised_ends; removed (not discharged) when V5's stripFinal compares exits up to the stack trace in RankedSimulationRel.finished / TemplateSim.ends (PR due 12-11 10:00 UTC)",
+    "F0-TRACE-TOTAL (V2 with C2, R-RT-Raise, row 22 only): TraceReprTotal (Sim/F0/Hop.lean): some stack trace decodes from every recorded trace word, so the state raise returns to ends. Closes when Abi.traceRepr is defined from the runtime's trace encoding (exc_trace = NIL plus the raw trace)",
+    "F0-FRAMEENTER-TOTAL (V2, row 22 only): FrameEnterTotal (Sim/F0/Hop.lean): a nonzero FrameEnter of a function's own frame has a post-state; proved for Arch.x86 / Arch.a64 under Prog.FrameFits (frameEnterTotal_x86 / _a64, Sim/F0/FrameEnter.lean). Closes when the hop is instantiated at a concrete Arch (with the concrete Abi of AbiOk)",
+]
 # Fail-stop model gaps (non-mechanical): where the fail-stop clause of the conclusion (EventABI.failStopAt)
 # says less than it seems to, or more than the runtime does.
 FAILSTOP_GAPS = [
@@ -660,6 +668,7 @@ def main(obligations_file):
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
+        ("F0-HOP: named premises of the F0 MachEv -> FullSsa hop", len(F0_HOP_PREMISES), "non-mechanical"),
         ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known.tsv, %d cases)" % sum(n for _, n in known),
          len(known), "mechanical (classes of %s)" % KNOWN_TSV),
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
@@ -751,6 +760,9 @@ def main(obligations_file):
         print("    " + p)
     print("  FAILSTOP items:")
     for p in FAILSTOP_GAPS:
+        print("    " + p)
+    print("  F0-HOP premises:")
+    for p in F0_HOP_PREMISES:
         print("    " + p)
     print("  SPEC-OTP classes (owner F-B; a class closes when known.tsv has no case of it):")
     for cls, n in known:
