@@ -692,7 +692,7 @@ struct BsInputs<'a> {
 }
 
 impl Iterator for BsInputs<'_> {
-    type Item = Result<EncodedSegment, BadArg>;
+    type Item = Result<EncodedSegment, crate::binary::BsError>;
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
@@ -704,12 +704,12 @@ impl Iterator for BsInputs<'_> {
         let unit = self.rd.u32();
         let flags = rt_flags(self.rd.u32());
         if kind == BSK_STRING {
-            return Some(EncodedSegment::literal(self.rd.bytes(), unit));
+            return Some(EncodedSegment::literal(self.rd.bytes(), unit).map_err(Into::into));
         }
         self.rd.skip_bytes();
         let i = self.next_arg;
         if i + 2 > self.nargs {
-            return Some(Err(BadArg));
+            return Some(Err(BadArg.into()));
         }
         self.next_arg = i + 2;
         let registers = &self.proc.ctx.x_regs;
@@ -728,7 +728,7 @@ impl Iterator for BsInputs<'_> {
             BSK_UTF8 => (binary::BS_UTF8, size),
             BSK_UTF16 => (binary::BS_UTF16, size),
             BSK_UTF32 => (binary::BS_UTF32, size),
-            _ => return Some(Err(BadArg)),
+            _ => return Some(Err(BadArg.into())),
         };
         Some(EncodedSegment::parse(BsSegment {
             kind,

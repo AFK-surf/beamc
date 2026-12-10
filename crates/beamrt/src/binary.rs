@@ -1433,7 +1433,7 @@ pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result
 /// Reads and validates immutable inputs before allocating the result on the process heap.
 #[inline(always)]
 pub(crate) fn bs_prepare(
-    mut inputs: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+    mut inputs: impl Iterator<Item = Result<EncodedSegment, BsError>> + Clone,
 ) -> Result<BsOutput, BsError> {
     let first = match inputs.next() {
         Some(first) => first?,
@@ -1519,7 +1519,7 @@ pub(crate) fn bs_prepare(
 fn bs_append(
     bin: Eterm,
     size: usize,
-    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+    tail: impl Iterator<Item = Result<EncodedSegment, BsError>> + Clone,
 ) -> Result<Option<BsOutput>, BsError> {
     let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
     // The source term keeps rc live. The reservation grants sole access to its
@@ -1547,7 +1547,7 @@ fn bs_append(
 fn copy_append(
     bin: Eterm,
     size: usize,
-    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+    tail: impl Iterator<Item = Result<EncodedSegment, BsError>> + Clone,
 ) -> Result<Option<BsOutput>, BsError> {
     let mut tail_bits = 0u64;
     let mut all_aligned = true;
@@ -1628,9 +1628,9 @@ fn copy_bytes(src: &[u8], dst: &mut [MaybeUninit<u8>]) {
 
 #[inline(always)]
 fn write_aligned_tail(
-    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>>,
+    tail: impl Iterator<Item = Result<EncodedSegment, BsError>>,
     dst: &mut [MaybeUninit<u8>],
-) -> Result<Option<usize>, BadArg> {
+) -> Result<Option<usize>, BsError> {
     let mut offset = 0usize;
     for input in tail {
         let segment = input?;
@@ -1682,19 +1682,34 @@ impl EncodedSegment {
     }
 
     #[inline(always)]
-    pub(crate) fn parse(s: BsSegment) -> Result<Self, BadArg> {
+    pub(crate) fn parse(s: BsSegment) -> Result<Self, BsError> {
         let v = Eterm(s.value);
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
         let size_t = Eterm(s.size);
         let unit = s.unit.max(1) as u64;
         let explicit = if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY) {
             if let Some(x) = size_t.as_small() {
-                let ux = u64::try_from(x).map_err(|_| BadArg)?;
-                Some(ux.checked_mul(unit).ok_or(BadArg)?)
+                let ux = u64::try_from(x).map_err(|_| BsError::BadArg)?;
+                // A size in bits that is not a non-negative signed 64-bit number is
+                // `system_limit`, as OTP raises when a segment size overflows; it is checked
+                // before anything is allocated.
+                Some(
+                    ux.checked_mul(unit)
+                        .filter(|&bits| bits <= i64::MAX as u64)
+                        .ok_or(BsError::SystemLimit)?,
+                )
+            } else if size_t.is_bignum() {
+                // Past the largest small integer: `system_limit` when positive (OTP's bit
+                // syntax does the same), `badarg` when negative.
+                return Err(if size_t.subtag() == abi::HDR_BIGNUM_NEG {
+                    BsError::BadArg
+                } else {
+                    BsError::SystemLimit
+                });
             } else if is_default_size(size_t) {
                 None
             } else {
-                return Err(BadArg);
+                return Err(BsError::BadArg);
             }
         } else {
             None
@@ -1714,10 +1729,10 @@ impl EncodedSegment {
                         return Ok(Self::Bits(encoded, bits as u32));
                     }
                 } else if !v.is_bignum() {
-                    return Err(BadArg);
+                    return Err(BsError::BadArg);
                 }
                 if bits.div_ceil(8) > MAX_INT_SEG_BYTES as u64 {
-                    return Err(BadArg);
+                    return Err(BsError::BadArg);
                 }
                 Self::Integer(v, bits, little)
             }
@@ -1734,7 +1749,7 @@ impl EncodedSegment {
                     64 => Width::F64,
                     32 => Width::F32,
                     16 => Width::F16,
-                    _ => return Err(BadArg),
+                    _ => return Err(BsError::BadArg),
                 };
                 let b = if let (Some(n), Width::F32) = (v.as_small(), width) {
                     round(n < 0, &[n.unsigned_abs()], 0, width)
@@ -1754,10 +1769,10 @@ impl EncodedSegment {
                     return Ok(Self::WholeRefc(v, size));
                 }
                 if !v.is_bitstring() {
-                    return Err(BadArg);
+                    return Err(BsError::BadArg);
                 }
                 let (base, off, bits) = parts(v);
-                return Self::binary(base, off, bits, explicit, unit);
+                return Ok(Self::binary(base, off, bits, explicit, unit)?);
             }
             BS_UTF8 | BS_UTF16 | BS_UTF32 => {
                 let codepoint = v
@@ -1779,7 +1794,7 @@ impl EncodedSegment {
                 };
                 Self::Bits(value, bits)
             }
-            _ => return Err(BadArg),
+            _ => return Err(BsError::BadArg),
         })
     }
 
@@ -1999,6 +2014,9 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
                 return None;
             }
             let f = match size_bits {
+                // A float of no bits matches as 0.0, consuming nothing, as OTP's
+                // `erts_bs_get_float_2` does (`erl_bits.c:550-565`).
+                0 => 0.0,
                 64 => {
                     let b = read_bits(ms.base(), ms.offset, 64);
                     f64::from_bits(if little { b.swap_bytes() } else { b })
@@ -2283,24 +2301,29 @@ mod tests {
         };
         let t = bs_create(&mut f, &[whole(acc), odd]).unwrap();
         assert_eq!(bit_size(t), 8 * want.len() as u64 + 3);
-        // A size that is neither a small nor the default is `badarg`, on the append path
-        // (refc first segment) and the generic one (heap binary) alike.
+        // A size that is not an integer is `badarg`, and one past the largest small integer
+        // `system_limit` (as in OTP), on the append path (refc first segment) and the generic
+        // one (heap binary) alike.
         let small_bin = crate::heap::make_binary(&mut f, b"abc");
         let big = crate::heap::make_bignum(&mut f, false, &[0, 2]); // 1 bsl 65
-        for bad in [crate::atom!("foo"), big, Eterm::NIL] {
+        for (bad, err) in [
+            (crate::atom!("foo"), BsError::BadArg),
+            (Eterm::NIL, BsError::BadArg),
+            (big, BsError::SystemLimit),
+        ] {
             for bin in [acc, small_bin] {
                 let seg = BsSegment {
                     size: bad.0,
                     ..whole(bin)
                 };
-                assert_eq!(bs_create(&mut f, &[seg, byte(1)]), Err(BsError::BadArg));
-                assert_eq!(bs_create(&mut f, &[seg]), Err(BsError::BadArg));
+                assert_eq!(bs_create(&mut f, &[seg, byte(1)]), Err(err));
+                assert_eq!(bs_create(&mut f, &[seg]), Err(err));
             }
             let int = BsSegment {
                 size: bad.0,
                 ..byte(1)
             };
-            assert_eq!(bs_create(&mut f, &[int]), Err(BsError::BadArg));
+            assert_eq!(bs_create(&mut f, &[int]), Err(err));
         }
     }
 
