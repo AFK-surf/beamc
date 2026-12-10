@@ -1,4 +1,3 @@
-import BeamcProofs.Opt.FullPassSound.Scope
 import BeamcProofs.Spec.FullSsaExtTargets
 /-!
 # Machine steps of a full-form program, by row kind
@@ -12,7 +11,7 @@ lifter adapters.
 * `unwind_next` / `Unwound`: where a successful `unwind` lands: a handler of the raising frame,
   or the exception edge (`callHandler`) of a saved caller below frames without handlers.
 * `ExtTransition` / `ext_transition_next`: every `.next` step is a local step of the active
-  activation (same stack and module, `ssaLocalStep`), an exception that left the activation
+  activation (same stack and module; `Block.isLocal` rows), an exception that left the activation
   (`raised`, with the raising state and exception: `RaisedFrom`), a direct call, a re-entry, an
   import, closure or apply call (`Invocation`, `ClosureInvocation`, `ApplyInvocation`, each with
   its raise branch), a return, or a protected call (`caughtCall`, with the inner call and the
@@ -22,11 +21,19 @@ lifter adapters.
 * `ext_step_blocked`: only a wait row blocks (a protected call never does).
 -/
 
-namespace BeamcProofs.Opt.FullPassSound.ExtSteps
+namespace BeamcProofs.Spec.FullSsa.Steps
 
-open Spec FullMachine FullSsa
+open FullMachine
 
 variable {World : Type}
+
+/-- The rows that run inside the active activation: every row but the calls, returns, the
+local re-entry and the protected call. -/
+def _root_.BeamcProofs.Spec.FullSsa.Block.isLocal : Block → Bool
+  | .control (.callDirect ..) | .control (.reenterLocal ..) | .control (.callWorker ..)
+  | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..)
+  | .control (.ret ..) | .control (.retMany ..) | .ext (.caughtCall ..) => false
+  | _ => true
 
 -- The row-kind proofs share one `repeat' first | …` closer list; not every closer fires in every row.
 set_option linter.unusedTactic false
@@ -109,6 +116,25 @@ theorem RaisedFrom.of_raise {before s after : State World} {exc : Exception} {tr
   have raised := (raisedFrom_of_raise run).2
   rw [frame, stack] at raised
   exact raised
+
+/-- Without a handler in the frame or an exception edge on the stack, an exception never lands. -/
+theorem Unwound.false_of_clear {process : Process World} {exc : Exception} {frame : Frame}
+    {stack : List Continuation} {after : State World} (landed : Unwound process exc frame stack after)
+    (clear : frame.handlers = [])
+    (saved : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none) : False := by
+  induction landed with
+  | here found => rw [clear] at found; cases found
+  | caller _ edge =>
+    rw [(saved _ List.mem_cons_self).2] at edge
+    cases edge
+  | pass _ _ _ ih =>
+    exact ih (saved _ List.mem_cons_self).1 (fun c member => saved c (List.mem_cons_of_mem _ member))
+
+theorem RaisedFrom.false_of_clear {frame : Frame} {stack : List Continuation} {after : State World}
+    (raised : RaisedFrom frame stack after) (clear : frame.handlers = [])
+    (saved : ∀ c ∈ stack, c.frame.handlers = [] ∧ c.callHandler = none) : False := by
+  obtain ⟨_, _, _, _, _, landed⟩ := raised
+  exact landed.false_of_clear clear saved
 
 /-! ## Rows of the active activation -/
 
@@ -235,9 +261,9 @@ private theorem localOrRaised_execWait (runtime : Runtime World) (before : State
         | _ => trivial
   | _ => trivial
 
-/-- Every row of the active activation (`ssaLocalBlock`) continues in it or raises out of it. -/
+/-- Every row of the active activation (`Block.isLocal`) continues in it or raises out of it. -/
 theorem localOrRaised_exec (runtime : Runtime World) (program : Program) (before : State World)
-    {block : Block} (localBlock : ssaLocalBlock block = true) :
+    {block : Block} (localBlock : Block.isLocal block = true) :
     LocalOrRaised before (exec runtime program before block) := by
   cases block with
   | prim body =>
@@ -251,7 +277,7 @@ theorem localOrRaised_exec (runtime : Runtime World) (program : Program) (before
       | dsimp (config := {failIfUnchanged := true}) only
       | split
   | control term =>
-    cases term <;> simp only [ssaLocalBlock, Bool.false_eq_true] at localBlock
+    cases term <;> simp only [Block.isLocal, Bool.false_eq_true] at localBlock
     all_goals simp only [exec, execTerm]
     all_goals
       repeat' first
@@ -270,7 +296,7 @@ theorem localOrRaised_exec (runtime : Runtime World) (program : Program) (before
         | dsimp (config := {failIfUnchanged := true}) only
         | split
   | ext body =>
-    cases body <;> simp only [ssaLocalBlock, Bool.false_eq_true] at localBlock
+    cases body <;> simp only [Block.isLocal, Bool.false_eq_true] at localBlock
     all_goals simp only [exec, execExt]
     all_goals
       repeat' first
@@ -457,14 +483,18 @@ def markCaught (handler : Handler) (saved : Continuation) : Continuation :=
 documentation). -/
 inductive ExtTransition (runtime : Runtime World) (program : Program)
     (before after : State World) : Prop where
-  /-- A row of the active activation that keeps the stack and module. -/
-  | localStep {trace : Trace} :
-      ssaLocalStep runtime program before = .next trace after →
+  /-- A row of the active activation that keeps the stack and module (`ssaLocalStep` in
+`Opt/FullPassSound/Scope.lean`). -/
+  | localStep {block : Block} {trace : Trace} :
+      (program.blocks before.currentModule)[before.frame.point.pc]? = some block →
+      Block.isLocal block = true →
+      step runtime program before = .next trace after →
+      before.stack = after.stack → before.currentModule = after.currentModule →
       ExtTransition runtime program before after
   /-- A row of the active activation whose exception left it. -/
   | raised {block : Block} :
       (program.blocks before.currentModule)[before.frame.point.pc]? = some block →
-      ssaLocalBlock block = true →
+      Block.isLocal block = true →
       RaisedFrom before.frame before.stack after →
       ExtTransition runtime program before after
   /-- A direct or worker call of a function of the same module. -/
@@ -543,10 +573,10 @@ private theorem local_call_enters {runtime : Runtime World} {before after : Stat
 private theorem control_transition {runtime : Runtime World} {program : Program}
     {before after : State World} {trace : Trace} {term : Term}
     (fetched : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
-    (nonLocal : ssaLocalBlock (.control term) = false)
+    (nonLocal : Block.isLocal (.control term) = false)
     (taken : execTerm runtime program before term = .next trace after) :
     ExtTransition runtime program before after := by
-  cases term <;> simp only [ssaLocalBlock, Bool.true_eq_false] at nonLocal
+  cases term <;> simp only [Block.isLocal, Bool.true_eq_false] at nonLocal
   all_goals rw [execTerm] at taken
   case callDirect pc args mode =>
     cases read : args.mapM (Operand.read before.frame.regs) <;> rw [read] at taken
@@ -602,21 +632,19 @@ theorem ext_transition_next {runtime : Runtime World} {program : Program}
   | none => rw [step, fetched] at taken; cases taken
   | some block =>
     simp only [step, fetched] at taken
-    cases localBlock : ssaLocalBlock block with
+    cases localBlock : Block.isLocal block with
     | true =>
       have outcome := localOrRaised_exec runtime program before localBlock
       rw [taken] at outcome
       rcases outcome with ⟨stack, moduleEq⟩ | raised
-      · refine .localStep (trace := trace) (scopedStep_next.mpr ⟨?_, ⟨?_, stack, moduleEq⟩⟩)
-        · simp only [step, fetched]; exact taken
-        · simp only [ssaLocalPoint, fetched, Option.any_some, localBlock]
+      · exact .localStep fetched localBlock (by simp only [step, fetched]; exact taken) stack moduleEq
       · exact .raised fetched localBlock raised
     | false =>
       cases block with
-      | prim body => simp [ssaLocalBlock] at localBlock
+      | prim body => simp [Block.isLocal] at localBlock
       | control term => exact control_transition fetched localBlock taken
       | ext body =>
-        cases body <;> simp only [ssaLocalBlock, reduceCtorEq] at localBlock
+        cases body <;> simp only [Block.isLocal, reduceCtorEq] at localBlock
         rename_i call handler
         simp only [exec, execExt] at taken
         split at taken
@@ -788,4 +816,4 @@ theorem ext_step_blocked {runtime : Runtime World} {program : Program}
           | dsimp (config := {failIfUnchanged := true}) only
           | split
 
-end BeamcProofs.Opt.FullPassSound.ExtSteps
+end BeamcProofs.Spec.FullSsa.Steps

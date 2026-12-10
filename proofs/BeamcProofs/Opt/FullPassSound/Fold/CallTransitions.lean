@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferencePreemption
 import BeamcProofs.Opt.FullPassSound.Gvn.CallAgreement
+import BeamcProofs.Spec.FullSsaSteps
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -30,66 +31,40 @@ inductive ExportInvocation (runtime : Runtime World) (exports : Exports)
       returnValues { before with process } [value] = .next trace after →
       ExportInvocation runtime exports before modAtom funAtom args mode after
 
-private theorem next_without_prefix {after : State World} {prefixTrace trace : Trace}
-    {step : TracedStep (State World)} (taken : step.prepend prefixTrace = .next trace after) :
-    ∃ events, step = .next events after := by
-  cases step <;> simp only [TracedStep.prepend, TracedStep.next.injEq] at taken
-  all_goals first | obtain ⟨_, rfl⟩ := taken; exact ⟨_, rfl⟩ | cases taken
+/-- An entered call carries no trace. -/
+theorem enterCall_next_nil {s after : State World} {point : Point} {args : List FullVal}
+    {mode : CallMode} {trace : Trace} (run : enterCall s point args mode = .next trace after) :
+    enterCall s point args mode = .next [] after := by
+  cases mode <;> simp_all [enterCall]
 
-private theorem no_success_raising {before after : State World} {trace : Trace}
-    (handlers : NoReferenceHandlers before) (exception : Exception) :
-    before.raise exception ≠ .next trace after := by
-  change unwind before.process exception before.frame before.stack ≠ _
-  rw [unwind_empty_handlers before.process exception handlers.1 handlers.2]
-  intro impossible
-  cases impossible
+/-- Without handlers, an invocation of the step classification (`FullSsa.Steps.Invocation`) does
+not raise. -/
+theorem ExportInvocation.of_steps {runtime : Runtime World} {exports : Exports} {before after : State World}
+    {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
+    (handlers : NoReferenceHandlers before)
+    (invoked : FullSsa.Steps.Invocation runtime exports before modAtom funAtom args mode after) :
+    ExportInvocation runtime exports before modAtom funAtom args mode after := by
+  cases invoked with
+  | enter resolved run => exact .enter resolved (enterCall_next_nil run)
+  | write resolved called slot =>
+    exact .write resolved called (by rcases slot with rfl | rfl <;> rfl)
+  | tail resolved called tail run => exact .tail resolved called tail run
+  | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
 theorem export_invocation_next
     {runtime : Runtime World} {exports : Exports} {before after : State World}
     {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
     (taken : invokeExport runtime exports before modAtom funAtom args mode = .next trace after) :
-    ExportInvocation runtime exports before modAtom funAtom args mode after := by
-  unfold invokeExport at taken
-  cases resolved : exports modAtom funAtom args.length <;> rw [resolved] at taken
-  case function pc =>
-    have events : trace = [] := by
-      cases mode <;> exact (TracedStep.next.inj taken).1.symm
-    exact .enter resolved (events ▸ taken)
-  case undefined =>
-    exact (no_success_raising handlers _ taken).elim
-  case builtin =>
-    cases called : runtime.callBif before.process before.currentModule modAtom funAtom args with
-    | mk outcome rest =>
-      obtain ⟨process, event⟩ := rest
-      rw [called] at taken
-      obtain ⟨events, outcomeNext⟩ := next_without_prefix taken
-      cases outcome with
-      | raised exception =>
-        exact (no_success_raising (before := { before with process }) handlers exception outcomeNext).elim
-      | returned value =>
-        cases mode with
-        | tail => exact .tail resolved called rfl outcomeNext
-        | keep dst =>
-          cases (TracedStep.next.inj outcomeNext).2
-          exact .write resolved called rfl
-        | keepMany destinations =>
-          cases destinations with
-          | nil => cases outcomeNext
-          | cons dst rest =>
-            cases rest with
-            | nil =>
-              cases (TracedStep.next.inj outcomeNext).2
-              exact .write resolved called rfl
-            | cons _ _ => cases outcomeNext
+    ExportInvocation runtime exports before modAtom funAtom args mode after :=
+  .of_steps handlers (FullSsa.Steps.invokeExport_next taken)
 
 theorem external_call_next {runtime : Runtime World} {exports : Exports} {before after : State World}
     {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
     (taken : callExt runtime exports before modAtom funAtom args mode = .next trace after) :
-    ExportInvocation runtime exports (before.charge runtime 1).2 modAtom funAtom args mode after := by
-  obtain ⟨_, actual⟩ := next_without_prefix taken
-  exact export_invocation_next handlers actual
+    ExportInvocation runtime exports (before.charge runtime 1).2 modAtom funAtom args mode after :=
+  .of_steps handlers (FullSsa.Steps.callExt_next taken)
 
 theorem apply_call_next {runtime : Runtime World} {exports : Exports} {before after : State World}
     {modValue funValue : FullVal} {args : List FullVal} {mode : CallMode} {trace : Trace}
@@ -97,13 +72,10 @@ theorem apply_call_next {runtime : Runtime World} {exports : Exports} {before af
     (taken : FullMachine.apply runtime exports before modValue funValue args mode = .next trace after) :
     ∃ modAtom funAtom, modValue = .atom modAtom ∧ funValue = .atom funAtom ∧
       ExportInvocation runtime exports (before.charge runtime 1).2 modAtom funAtom args mode after := by
-  obtain ⟨_, actual⟩ := next_without_prefix taken
-  cases modValue <;> try exact (no_success_raising (before := (before.charge runtime 1).2) handlers _ actual).elim
-  case atom m =>
-    cases funValue <;> try exact (no_success_raising (before := (before.charge runtime 1).2) handlers _ actual).elim
-    case atom n =>
-      obtain ⟨_, invoked⟩ := next_without_prefix actual
-      exact ⟨m, n, rfl, rfl, export_invocation_next handlers invoked⟩
+  cases FullSsa.Steps.apply_next taken with
+  | invoke moduleAtom functionAtom invoked =>
+    exact ⟨_, _, moduleAtom, functionAtom, .of_steps handlers invoked⟩
+  | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
 
 /-- The local closure's verified function entry receives the actual call
 arguments followed by its captures. Exported handles use the export table. -/
@@ -123,43 +95,26 @@ inductive ClosureInvocation (runtime : Runtime World) (exports : Exports) (funs 
       ExportInvocation runtime exports (before.charge runtime 1).2 m n args mode after →
       ClosureInvocation runtime exports funs before closure args mode after
 
+
+/-- Without handlers, a closure invocation of the step classification does not raise. -/
+theorem ClosureInvocation.of_steps {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
+    {before after : State World} {closure : FullVal} {args : List FullVal} {mode : CallMode}
+    (handlers : NoReferenceHandlers before)
+    (invoked : FullSsa.Steps.ClosureInvocation runtime exports funs (before.charge runtime 1).2 closure args
+      mode after) :
+    ClosureInvocation runtime exports funs before closure args mode after := by
+  cases invoked with
+  | localFunction shape count found signature run =>
+    exact .localFunction shape count found signature (enterCall_next_nil run)
+  | exported shape invoked => exact .exported shape (.of_steps handlers invoked)
+  | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
+
 theorem closure_call_next {runtime : Runtime World} {exports : Exports} {funs : FunEntries}
     {before after : State World} {closure : FullVal} {args : List FullVal}
     {mode : CallMode} {trace : Trace}
     (handlers : NoReferenceHandlers before)
     (taken : callFun runtime exports funs before closure args mode = .next trace after) :
-    ClosureInvocation runtime exports funs before closure args mode after := by
-  obtain ⟨_, actual⟩ := next_without_prefix taken
-  cases closure <;> try exact (no_success_raising (before := (before.charge runtime 1).2) handlers _ actual).elim
-  case «fn» target captures =>
-    obtain ⟨events, called⟩ := next_without_prefix actual
-    cases target with
-    | «local» m index arity =>
-      change (if args.length ≠ arity then _ else _) = TracedStep.next events after at called
-      split at called
-      · exact (no_success_raising (before := (before.charge runtime 1).2) handlers _ called).elim
-      · rename_i length
-        have count : args.length = arity := Classical.not_not.mp length
-        cases found : funs m index with
-        | none => rw [found] at called; cases called
-        | some entry =>
-          rw [found] at called
-          change (if entry.signature = ⟨arity, captures.length⟩ then
-            enterCall (before.charge runtime 1).2 ⟨m, entry.pc⟩ (args ++ captures) mode
-            else .stuck) = TracedStep.next events after at called
-          split at called
-          · rename_i signature
-            have quiet : events = [] := by
-              cases mode <;> exact (TracedStep.next.inj called).1.symm
-            exact .localFunction rfl count found signature (quiet ▸ called)
-          · cases called
-    | exported m n arity =>
-      change (if args.length = arity then _ else _) = TracedStep.next events after at called
-      split at called
-      · rename_i count
-        subst arity
-        exact .exported rfl (export_invocation_next handlers called)
-      · exact (no_success_raising (before := (before.charge runtime 1).2) handlers _ called).elim
-    | legacy _ => cases called
+    ClosureInvocation runtime exports funs before closure args mode after :=
+  .of_steps handlers (FullSsa.Steps.callFun_next taken)
 
 end BeamcProofs.Opt.FullPassSound.Fold
