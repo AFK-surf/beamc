@@ -615,11 +615,12 @@ theorem x86_frame_enter_exit (code : List Std.U8) (s : X86St) (frame m : Nat) (h
 `Ret` (here), `Trap` (`Trap.lean`), `CallFunc`, `CallInd`, `TailJmpFunc` (`X86CallEmit`, `X86Call`),
 `TailJmpInd` (B3's `x86_emit_tailJmpInd`), and `CallRt`, which production `encode_function` emits
 as a `CallFunc` to its native thunk (`x86_64.rs:1081-1085`, `native::runtime_call`), so its facts
-are the `CallFunc` ones. `GrowStack` is not listed: `encode_function` sends it to a shared setup
-stub (`cold_copies::Sites`, B2's `grow` row), never to `emit_op`'s own arm. The bridges to
+are the `CallFunc` ones. `GrowStack`: `encode_function` sends it to a shared setup stub
+(`cold_copies::Sites`), never to `emit_op`'s own arm; its facts are on that production path
+(`X86GrowSite`, `X86GrowMachEv`, V1.6b). The bridges to
 `MachEv` are in `X86FrameMachEv` / `X86CallMachEv` / `RetTrapMachEv`. Read by `top-obligations.sh`. -/
 def EncodedEvX86 : beamc_core.mach.MachOp → Prop
-  | .FrameEnter _ | .FrameExit _ | .Ret | .Trap => True
+  | .FrameEnter _ | .FrameExit _ | .Ret | .Trap | .GrowStack _ => True
   | .CallFunc _ _ | .CallInd _ _ | .TailJmpFunc _ | .TailJmpInd _ | .CallRt _ _ => True
   | _ => False
 
