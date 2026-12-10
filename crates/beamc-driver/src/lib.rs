@@ -29,7 +29,7 @@ pub use cabi_scan::{
     wasm_link_extra_static_nifs,
 };
 pub use pipeline::{
-    fresh_build_required, set_verify_encoded, verified_outputs, verify_encoded_enabled, Timings,
+    certified_build, fresh_build_required, set_certified_build, set_verify_encoded, verified_outputs, verify_encoded_enabled, Timings,
 };
 
 use std::borrow::Cow;
@@ -240,6 +240,14 @@ pub fn compile_ssa_timed(
     witness: &ProgramWitness,
     t: &mut Timings,
 ) -> Result<CompiledProgram, CompileError> {
+    if pipeline::certified_build() {
+        return Err(CompileError::new(
+            "certified",
+            "--certified compiles whole programs with core compile_program_certified; the \
+             SSA-level backend entry is not part of a certified build"
+                .into(),
+        ));
+    }
     compile_ssa_timed_with_options(prog, target, witness, t, AssemblyOptions::default())
 }
 
@@ -594,6 +602,60 @@ impl<T> Drop for JoinOnDrop<T> {
     }
 }
 
+/// Certified build (`--certified`, lead ruling DRIVER-PIPELINE 2026-12-10): the image is exactly
+/// what core `compile_program_certified` returns, the function the top theorems are stated over
+/// (decode, lift, optimize, lower, select, encode, attach at the certified mode). The driver only
+/// inflates gzip inputs, puts the modules in [`canonical_module_order`] and computes the oracle
+/// witness, which core validates (untrusted, as everywhere). None of the driver's own parallel
+/// pipeline runs: no function masks (tree-shake keeps whole modules), no dead-function or
+/// literal pruning, no caches. Not supported yet, so an error: the `init:boot/1` entry (deferred
+/// on_load lift is not in `compile_program_with`).
+fn compile_certified(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    defer_on_load: bool,
+    predecoded: Option<Vec<BeamModule>>,
+    t: &mut Timings,
+) -> Result<BuildOutput, CompileError> {
+    if defer_on_load {
+        return Err(CompileError::new(
+            "certified",
+            "--certified does not support the init:boot/1 entry yet: core compile_program_with \
+             has no deferred on_load lift"
+                .into(),
+        ));
+    }
+    let canonical = CanonicalInputs::new(raw, None, predecoded)?;
+    let inflated = canonical
+        .raw
+        .iter()
+        .map(|r| beam_bytes(r))
+        .collect::<Result<Vec<_>, _>>()?;
+    let inputs: Vec<&[u8]> = inflated.iter().map(|b| b.as_ref()).collect();
+    t.mark("certified.inputs");
+    let witness = if use_oracle {
+        let beam = beam::BeamProgram { modules: canonical.modules };
+        let ssa = beamc_core::ssa::lift_program(&beam)?;
+        beamc_oracle::analyze_program_for(&beam, &ssa, target)
+    } else {
+        drop_in_background(canonical.modules);
+        ProgramWitness::default()
+    };
+    t.mark("certified.witness");
+    let program = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    t.mark("certified.compile_program");
+    Ok(BuildOutput {
+        program,
+        irc_hits: 0,
+        irc_misses: 0,
+        ssa_functions: 0,
+        pruned_functions: 0,
+        backend: Default::default(),
+        v3: V3CacheStats::default(),
+    })
+}
+
 /// `compile_beams_timed` whose cache writes may still be running: the caller joins the
 /// returned threads (Track 11B-2: they overlap with writing the object).
 #[allow(clippy::too_many_arguments)]
@@ -608,6 +670,13 @@ fn compile_beams_deferred(
     predecoded: Option<Vec<BeamModule>>,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
+    pipeline::certified_cache_check(cache.is_some())?;
+    if pipeline::certified_build() {
+        return Ok((
+            compile_certified(raw, target, use_oracle, defer_on_load, predecoded, t)?,
+            Vec::new(),
+        ));
+    }
     let fbip_path = fbip_stats_path(cache.is_some())?;
     let mut v3s = V3CacheStats::default();
     let mut flushes: Vec<JoinOnDrop<()>> = Vec::new();

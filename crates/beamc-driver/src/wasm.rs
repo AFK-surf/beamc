@@ -133,6 +133,13 @@ pub fn compile_beams(
             ),
         ));
     }
+    if crate::pipeline::certified_build() {
+        // Core has no Wasm target: a certified build cannot be the theorem's function here.
+        return Err(CompileError::new(
+            "certified",
+            format!("--certified: core has no {} target", options.target),
+        ));
+    }
     let fbip_path = fbip_stats_path(cache.is_some())?;
     let key = cache.map(|cache| (cache, object_key(raw, options, func_masks)));
     if let Some((cache, key)) = &key {

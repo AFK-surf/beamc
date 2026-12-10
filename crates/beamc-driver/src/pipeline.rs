@@ -1481,7 +1481,10 @@ fn verify_selection_fail_closed() -> bool {
 /// produced (and validated) in this build. The single predicate every cache read consults
 /// (to be replaced by B2's structural cache-key / credential scheme).
 pub fn fresh_build_required() -> bool {
-    verify_encoded_enabled() || verify_selection_fail_closed() || linear_check_fail_closed()
+    verify_encoded_enabled()
+        || verify_selection_fail_closed()
+        || linear_check_fail_closed()
+        || certified_build()
 }
 
 /// Single-pass fragment checker gate (`BEAMC_LINEAR_CHECK`, `mach_verify::linear`), checking
@@ -1711,6 +1714,33 @@ static VERIFIED_OUTPUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 /// How many outputs `verify_encoded` validated in this process so far.
 pub fn verified_outputs() -> u64 {
     VERIFIED_OUTPUTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static CERTIFIED_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the program is compiled
+/// by core `compile_program_certified` (the function the top theorems are stated over) instead of
+/// this parallel pipeline; see `compile_certified` in `lib.rs`. The build mode it fixes
+/// (`CERTIFIED | OPT_VERIFY`) is what core's stages read.
+pub fn set_certified_build(on: bool) {
+    CERTIFIED_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn certified_build() -> bool {
+    CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A certified build uses no build cache: every cached artifact (IRC witnesses, whole-program
+/// and pre-tree-shake objects, link cache, `v3_cache`, `backend_cache`, Wasm modules) lives in
+/// one `cas::Cas`, so a certified build with a cache is an error, never a silent cache bypass.
+pub fn certified_cache_check(has_cache: bool) -> Result<(), crate::CompileError> {
+    if has_cache && certified_build() {
+        return Err(crate::CompileError::new(
+            "certified",
+            "--certified builds use no build cache; drop --cache-dir".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// `verify_encoded` switch: 0 = from `BEAMC_VERIFY_ENCODED` (default off), 1 = on, 2 = off.
