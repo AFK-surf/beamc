@@ -346,6 +346,59 @@ private def lowerFrameAndTypes (ctx : Context) (op : Nat) (args : List BeamArg) 
     let scopeName ← atomName ctx.module scope
     typeTest ctx (.recordAccessible (if scopeName = "external" then none else some ctx.modAtom))
       fail [← registerOperand src]
+-- F-B: float group (OTP 29.1.2 genop 96–102; 94/95 are obsolete and rejected).
+
+/-- Float registers `{fr,N}` with `N < MAX_REG` (`beam_file.c`, tag `z`/2)
+occupy slots after the X/Y registers and the match-context scratch slot. -/
+def floatRegister : BeamArg → Option Nat
+  | .FReg r => if r.val < 1024 then some (2049 + r.val) else none
+  | _ => none
+
+/-- The `p` operand: a label operand of zero, meaning no failure label. -/
+private def noFail : BeamArg → Bool
+  | .Label v => v.val = 0
+  | _ => false
+
+private def floatOp : Nat → Option FloatOp
+  | 98 => some .add
+  | 99 => some .sub
+  | 100 => some .mul
+  | 101 => some .div
+  | _ => none
+
+/-- OTP 29.1.2 `ops.tab` (emu and JIT):
+`fmove Arg=l Dst=d => fstore`, `fmove Arg=dq Dst=l => fload`,
+`fconv` from a register, literal, integer, atom or nil,
+`fadd p FR1 FR2 FR3 => i_fadd …` (likewise `fsub`/`fmul`/`fdiv`) and
+`fnegate p FR1 FR2 => i_fnegate …`. A nonzero failure label matches no
+transformation and the loader rejects the module. -/
+private def lowerFloat (ctx : Context) (op : Nat) (args : List BeamArg) :
+    Option FullBeam.Instr :=
+  match op, args with
+  | 96, [src, dst] =>
+    match floatRegister src, floatRegister dst with
+    | some fr, none => do
+      return .exec .floatBox [.reg fr] [← register dst]
+    | none, some fr => do
+      let src ← match src with
+        | .XReg _ | .YReg _ | .TypedReg .. | .LiteralRef _ => ctx.src src
+        | _ => none
+      return .exec .floatLoad [src] [fr]
+    | _, _ => none
+  | 97, [src, dst] => do
+    let fr ← floatRegister dst
+    let src ← match src with
+      | .FReg _ | .Label _ | .List _ | .AllocList _ => none
+      | _ => ctx.src src
+    return .exec .floatFromTerm [src] [fr]
+  | 102, [fail, a, dst] => do
+    if !noFail fail then none else
+    return .exec .floatNegate [.reg (← floatRegister a)] [← floatRegister dst]
+  | op, [fail, a, b, dst] => do
+    let kind ← floatOp op
+    if !noFail fail then none else
+    return .exec (.floatArith kind) [.reg (← floatRegister a), .reg (← floatRegister b)]
+      [← floatRegister dst]
   | _, _ => none
 
 private def comparison : Nat → Option Comparison
@@ -535,6 +588,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
   | _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
       <|> lowerFrameAndTypes ctx op args
+      <|> lowerFloat ctx op args
 
 private inductive MatchCommand where
   | ensure (width : Nat) (unit : Option Nat)
