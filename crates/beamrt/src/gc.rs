@@ -1317,6 +1317,26 @@ pub fn collect(p: &mut Process, need: usize, force_major: bool) {
     collect_inner(p, need, force_major, 0, false);
 }
 
+/// Runs the collection `p` asked for (`Process::gc_wanted`: a full young heap, large
+/// fragments, or off-heap binaries past the virtual binary heap) at the entry of a runtime
+/// call that may create off-heap binaries, before it does. Compiled code calls such entries at
+/// a call safepoint: natively through its compiled thunk (`compiled_thunks!(@os_body)`), which
+/// records `saved_pc`/`saved_sp` and saves the callee-saved registers the stack map may name
+/// to `Process::cs_regs`, and reloads them from there on return (`return_to_compiled`), so the
+/// collection updates register roots in place; on Wasm through a saved site, with no register
+/// roots. The operands are in `x[0..live_x]`. OTP does the same at `bs_create_bin`
+/// (`test_bin_vheap`, `erts/emulator/beam/jit/beam_jit_common.cpp:769-780` and `:816-846`).
+/// Otherwise binary pressure only lowers `heap_limit`, and a loop whose compiled code
+/// allocates nothing else collects at its next reduction yield: the binaries it builds and
+/// drops pile up for a whole slice.
+///
+/// The caller handles `pending_exit` afterwards (`max_heap_size` can end the process).
+pub(crate) fn collect_wanted_at_call(p: &mut Process, live_x: usize) {
+    if p.gc_wanted() {
+        collect_at_call(p, live_x);
+    }
+}
+
 /// Collects at a dynamic-call safepoint (`beamrt_apply_mfa`, Track 9C) when the heap asks
 /// for it: the call's arguments are in `x[0..arity]`, every other live value is in the
 /// caller's StackMap'd frame slots (beamc records a safepoint for the resolver call itself,

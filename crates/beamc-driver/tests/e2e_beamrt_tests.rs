@@ -147,6 +147,19 @@ fn e2e_min_bin_vheap_size() {
     assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
 }
 
+/// Binaries a loop builds and drops are collected at the next construction once they pass
+/// the virtual binary heap, not at the end of the slice (`gc::collect_wanted_at_call`).
+#[test]
+fn e2e_dead_binaries_are_collected_at_the_next_construction() {
+    let exe = build_exe(
+        "dead_binaries",
+        &[e2e_fixture("dead_binaries.beam")],
+        "dead_binaries",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
+}
+
 #[test]
 fn e2e_ram_file_driver() {
     let exe = build_exe(
