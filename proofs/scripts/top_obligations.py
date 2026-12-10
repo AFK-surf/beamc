@@ -45,10 +45,19 @@ DRIVER_ITEMS = [
 ]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
 LARGE = {
-    "lowSem": "C2: liveness simulation + one simulation per lower_rt rewrite family (count: C2)",
+    "lowSem": "C2, 6 sub-tasks: L1 split_wide_ops, L2 insert_cycle_reductions, L3 rebuild_heap_checks, L4 elide_float_checks, L5 literal_placement sink, L6 composition; blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
     "liftCoverage": "lifter / Front C: one site lemma per lifted BEAM instruction family (count: Front C)",
 }
-LIVENESS = "LIVENESS: native divergence / blocking matches the source (no backend counterpart of ProgramPipelineSound.infinite)"
+# RESUME-SCOPE: the conclusion covers a process from its start up to its first blocking receive
+# (`TracedStep.run` stops at `.blocked`). Covering the rest needs, per hop, a relation between
+# source and target states that `.blocked` → resume preserves, and the conclusion restated over it.
+RESUME_SCOPE = [
+    "RESUME-SCOPE conclusion: NativeRefines restated over scheduler resumption (each .blocked tr next resumed at next) (V5)",
+    "RESUME-SCOPE lift: a lift relation preserved across block/resume (LiftReverse.StopSite.blocked relates no resumed states)",
+    "RESUME-SCOPE optimizer: an exported contract that keeps StutteringSimulation.suspended (ProgramPipelineSound is entry-state based)",
+    "RESUME-SCOPE lower_rt: the same for P-LOWSEM",
+    "RESUME-SCOPE backend: TraceSelection has no .blocked case; represents is not carried across a block",
+]
 META_REMOVABLE = [
     ("META-EXTRACT-ORCH", "Production.compileProgram / reflectedIds are the extractions of lib.rs:41 / module_reflection.rs:90"),
     ("META-EXTRACT-ENCODE", "Production.encodeProgram is the extraction of encode_program + module_reflection::attach"),
@@ -57,7 +66,8 @@ META_REMOVABLE = [
 ]
 TCB = [
     ("META-DRIVER", "Production.driver is what beamc-driver writes, after the system linker and the runtime loader"),
-    ("META-LOAD", "NativeModel.boot covers exactly every beamrt spawn (non-empty)"),
+    ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); processes spawned with a closure are outside the statement"),
+    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait; the native side receives through NativeModel.abi (otherEvent, bifAt / resumeBif), which must agree with runtime.wait / send (no Lean statement relates them)"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
 ]
 
@@ -174,7 +184,8 @@ def main(obligations_file):
          sum(machop_open.values()), "mechanical (parsed from FragX86 / FragA64)"),
         ("optimizer: 14 input premises + 7 Route B + forward", len(OPTIMIZER_ITEMS), "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
-        ("LIVENESS (not in the conclusion)", 1, "non-mechanical"),
+        ("RESUME-SCOPE: after the first blocking receive (not in the conclusion)", len(RESUME_SCOPE),
+         "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
     ]
     total = sum(n for _, n, _ in layers)
@@ -198,7 +209,9 @@ def main(obligations_file):
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
-    print("  " + LIVENESS)
+    print("  RESUME-SCOPE (the conclusion covers a process up to its first blocking receive):")
+    for p in RESUME_SCOPE:
+        print("    " + p)
     print("  META removable:")
     for i, d in META_REMOVABLE:
         print("    %-20s %s" % (i, d))

@@ -7,6 +7,15 @@ final bytes of that image on the target ISA, with the trusted runtime model (BIF
 receives and copying GC at safepoints, `NativeModel`), only does what the BEAM source program
 may do, as long as the source program has defined behavior.
 
+**Scope.** The conclusion covers one process **from its start up to its first blocking
+`receive`**: the source semantics observes a run through `TracedStep.run`, which stops at
+`.blocked` (`Spec/EventTrace.lean:141-150`; a receive with no message and no timeout blocks at
+`Spec/FullMachine.lean:303`). What the process does after the scheduler resumes it — for a server
+process, most of its life — is not covered yet (open items `RESUME-SCOPE`). Processes are
+started at exported functions (`NativeModel.boot`); one spawned with a closure is not covered.
+Everything outside the process (other processes, message arrival, links, ETS) is the trusted
+oracle `Runtime` (TCB item `TCB-ORACLE`).
+
 * **Compiler**: the hypothesis is that the production driver turned the raw module bytes into the
   loaded image `obj` (`Production.driver … = some obj`). The unextracted production functions
   are explicit parameters (`Production`); obligations `ORCH` and `DRIVER` say how they decompose:
@@ -23,10 +32,13 @@ may do, as long as the source program has defined behavior.
   guarantee for a `.beam` file whose behavior the BEAM semantics leaves undefined.
 * **Conclusion**: `NativeRefines`, quantified over **every** native execution of the final bytes
   (`EventPath` of the ISA + runtime event semantics): its language-level events are a prefix of a
-  source run's, a native exit or return is a source exit or return with the same events, and
-  the native machine never gets stuck. **Liveness is not claimed**: a native run may diverge or
-  block silently where the source would continue. This is the open item `LIVENESS` of the census
-  (no backend counterpart of `ProgramPipelineSound.infinite`).
+  source run's; a native exit or return is a source exit or return with the same events; the
+  native machine never gets stuck; and an infinite native run is matched by an infinite source
+  run with the same language-level events, or by a source run that blocks after exactly those
+  events (`diverges`, `DivergeMatch`). Terminating, diverging and blocking source runs are all
+  compatible with these clauses together (`Top/Witness.lean` checks the blocking case); stuck ones
+  are excluded by `SourceSafe`. Not claimed: what happens after the scheduler resumes a blocked
+  process (see **Scope**).
   The conclusion does not mention the instruction groups of `TraceSelection`, so an instance
   with `group := False` cannot make it hold vacuously; completeness is an obligation
   (`BackendSim.complete`, `BackendSim.terminal`).
@@ -97,7 +109,8 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
   refine ⟨_, sourceOf, fun call process native booted => ⟨obligations.bootExported _ sourceOf call process
     native booted, fun start entry safe => ?_⟩⟩
   have sim := obligations.compose obligations.backend obligations.backend.gcCovered agrees
-  obtain ⟨point, lowEntry, lowered⟩ := obligations.lowRefines compiled.optimized booted
+  obtain ⟨point, lowEntry, lowered, loweredInfinite, loweredBlocks⟩ :=
+    obligations.lowRefines compiled.optimized booted
   have verified := selected_lift_refines obligations.liftLinks obligations.liftRepresentable
     lowered sim.selection (sim.entry call process native booted point lowEntry)
   have canonical := verified.canonical obligations.liftRepresentable projected
@@ -105,11 +118,28 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     (obligations.liftCoverage plan rawSource names prepared projected call process native start booted
       entry safe)
   refine ⟨fun trace reached path => ?_, fun trace reached last final path ended => ?_,
-    sim.progress call process native booted⟩
+    sim.progress call process native booted, fun states events run => ?_⟩
   · obtain ⟨selected, run, isPrefix⟩ := sim.complete call process native booted trace reached path
     obtain ⟨events, ⟨fuel, ran⟩, same⟩ := canonical.finite (eraseRuntimeEvents selected) ⟨selected, run, rfl⟩
     exact ⟨fuel, by rw [ran, same]; exact erase_prefix isPrefix⟩
   · exact canonical.terminal (sim.terminal call process native booted trace reached last final path ended)
+  · have liftDiverge := obligations.liftDiverges plan rawSource names prepared projected call process
+      native start booted entry safe
+    have liftBlock := obligations.liftBlocks plan rawSource names prepared projected call process
+      native start booted entry safe
+    rcases sim.diverges call process native booted point lowEntry states events run with
+      ⟨lowStates, lowEvents, lowRun, lowSame⟩ | ⟨blocked, lowBlocked, lowPrefix⟩
+    · obtain ⟨midStates, midEvents, midRun, midSame⟩ := loweredInfinite lowStates lowEvents lowRun
+      rcases liftDiverge midStates midEvents midRun with
+        ⟨srcStates, srcEvents, srcRun, srcSame⟩ | ⟨srcBlocked, srcBlocks, srcPrefix⟩
+      · exact .inl ⟨srcStates, srcEvents, srcRun,
+          fun visible => (srcSame visible).trans ((midSame visible).trans (lowSame visible))⟩
+      · exact .inr ⟨srcBlocked, srcBlocks,
+          fun visible => (lowSame visible).symm.trans ((midSame visible).symm.trans (srcPrefix visible))⟩
+    · obtain ⟨mid, midBlocks, midSame⟩ := loweredBlocks blocked lowBlocked
+      obtain ⟨origin, originBlocks, originSame⟩ := liftBlock mid midBlocks
+      exact .inr ⟨origin, originBlocks, fun visible => by
+        rw [lowPrefix visible, originSame, midSame]⟩
 
 /-- The architecture-independent statement: the driver turned the raw modules into `obj`. `isa`
 and `reds` are the ISA semantics and the reduction-counter view of the final bytes `obj.text`;

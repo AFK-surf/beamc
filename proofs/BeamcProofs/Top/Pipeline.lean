@@ -10,7 +10,8 @@ The compiler, the source program and the native execution, as the top-level theo
   by the reference front end (`LiftSourceNames.projectModules`, `FullBeam` semantics).
 * `NativeModel` is the trusted part: the event ABI of the runtime, the loader and the scheduler.
 * `NativeRefines` is the conclusion: every execution of the final bytes is a prefix of a source
-  execution, and every native exit or return is one the source reaches.
+  execution, every native exit or return is one the source reaches, the machine never gets
+  stuck, and an infinite native execution is matched by an infinite or blocking source run.
 -/
 import BeamcProofs.Sim.EndToEnd.CompilerStatic
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Lowering
@@ -26,7 +27,7 @@ open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall InfiniteRun VisiblePrefix)
 
 /-! ## The compiler -/
 
@@ -170,13 +171,40 @@ abbrev NativeEdge {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.S
     (model : NativeModel isa.St World) (obj : Image) :=
   EventEdge isa model.abi model.runtime reds obj.redsSites
 
+/-- An infinite native execution: `states n` steps to `states (n + 1)` emitting `events n`. -/
+def NativeInfiniteRun {S World : Type} (edge : EventState S World → Trace → EventState S World → Prop)
+    (native : EventState S World) (states : Nat → EventState S World) (events : Nat → Trace) : Prop :=
+  states 0 = native ∧ ∀ n, edge (states n) (events n) (states (n + 1))
+
+/-- A run from `start` reaches a step that blocks (`TracedStep.blocked`: a receive with no message
+and no timeout), having emitted `events`, the blocking step's own events included. In this
+single-process semantics a blocked run is observed up to the block; resumption by the scheduler
+is outside it (`LIVENESS-RESUME`). -/
+def BlocksAfter {S : Type} (step : S → TracedStep S) (start : S) (events : Trace) : Prop :=
+  ∃ fuel pre s tr t, TracedStep.run step fuel start = (pre, some (.inr s)) ∧
+    step s = .blocked tr t ∧ events = pre ++ tr
+
+/-- What an infinite execution emitting `events` must correspond to in a run of `step` from
+`start`: an infinite run with the same language-level events, or a run that blocks after
+emitting exactly the language-level events the execution emits. -/
+def DivergeMatch {S : Type} (step : S → TracedStep S) (start : S) (events : Nat → Trace) : Prop :=
+  (∃ originStates originEvents, InfiniteRun step start originStates originEvents ∧
+    ∀ visible, VisiblePrefix originEvents visible ↔ VisiblePrefix events visible) ∨
+  ∃ blocked, BlocksAfter step start blocked ∧
+    ∀ visible, VisiblePrefix events visible ↔ visible <+: eraseRuntimeEvents blocked
+
 /-- **The conclusion.** Every native execution from `native` emits, up to scheduler yields and
 GC safepoint events, a prefix of what some source execution from `start` emits; a native exit
-or return is reached by a source run with the same result and the same events; and the native
-machine never gets stuck (every reachable state steps or ends). Not covered: liveness — a native
-run that diverges silently, or blocks forever, while the source would go on to emit more events
-or terminate (`ProgramPipelineSound.infinite` exists for the optimizer but no backend
-counterpart does). -/
+or return is reached by a source run with the same result and the same events; the native
+machine never gets stuck (every reachable state steps or ends); and an infinite native execution
+is matched by an infinite source run with the same language-level events, or by a source run that
+blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
+while the source would emit more or terminate.
+
+The four kinds of source run are all compatible with the conclusion: a terminating source
+(`terminal`), a diverging one (`diverges`, left), one that blocks (`diverges`, right: the native
+process may wait in a loop that emits nothing visible) and one that gets stuck (excluded by
+`SourceSafe`). `Top/Witness.lean` checks the blocking case on a minimal instance. -/
 structure NativeRefines {S World : Type} (edge : EventState S World → Trace → EventState S World → Prop)
     (abi : EventABI S World) (native : EventState S World)
     (step : State World → TracedStep (State World)) (start : State World) : Prop where
@@ -188,5 +216,7 @@ structure NativeRefines {S World : Type} (edge : EventState S World → Trace �
       eraseRuntimeEvents events = eraseRuntimeEvents (trace ++ last)
   progress : ∀ trace reached, EventPath edge native trace reached →
     (∃ events next, edge reached events next) ∨ ∃ last final, EventFinal abi reached last final
+  diverges : ∀ states events, NativeInfiniteRun edge native states events →
+    DivergeMatch step start events
 
 end BeamcProofs.Top
