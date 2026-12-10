@@ -320,7 +320,7 @@ theorem check_arg_ranges.spec (m : BeamModule) (defined : Slice Bool) (a : BeamA
   unfold check_arg_ranges
   split
   · simp
-  · simp
+  · step*
   · step*
   · step*
   · step*

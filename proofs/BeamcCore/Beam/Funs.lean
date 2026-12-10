@@ -9039,8 +9039,8 @@ def beam.scan_attributes
 @[rust_loop]
 def beam.validate.record_keys_loop
   (t : Slice beam.NativeRecordDef) (ids : Slice Std.U32)
-  (keys : alloc.vec.Vec Std.U64) (k : Std.Usize) :
-  Result (alloc.vec.Vec Std.U64)
+  (keys : alloc.vec.Vec Std.U64) (ok1 : Bool) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U64) × Bool)
   := do
   let i := Slice.len t
   if k < i
@@ -9048,29 +9048,31 @@ def beam.validate.record_keys_loop
     let nrd ← Slice.index_usize t k
     let a ← lift (UScalar.cast .Usize nrd.name_atom)
     let i1 := Slice.len ids
-    let «name» ←
-      if a < i1
-      then do
-           let i2 ← Slice.index_usize ids a
-           ok (UScalar.cast .U64 i2)
-      else do
-           let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
-           i2 + 1#u64
-    let keys1 ← alloc.vec.Vec.push keys «name»
-    let k1 ← k + 1#usize
-    beam.validate.record_keys_loop t ids keys1 k1
-  else ok keys
+    if a < i1
+    then
+      let i2 ← Slice.index_usize ids a
+      let i3 ← lift (UScalar.cast .U64 i2)
+      let keys1 ← alloc.vec.Vec.push keys i3
+      let k1 ← k + 1#usize
+      beam.validate.record_keys_loop t ids keys1 ok1 k1
+    else
+      let k1 := Slice.len t
+      beam.validate.record_keys_loop t ids keys false k1
+  else ok (keys, ok1)
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::record_keys]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.record_keys
   (t : Slice beam.NativeRecordDef) (ids : Slice Std.U32) :
-  Result (alloc.vec.Vec Std.U64)
+  Result (Option (alloc.vec.Vec Std.U64))
   := do
   let i := Slice.len t
   let keys := alloc.vec.Vec.with_capacity Std.U64 i
-  beam.validate.record_keys_loop t ids keys 0#usize
+  let (keys1, ok1) ← beam.validate.record_keys_loop t ids keys true 0#usize
+  if ok1
+  then ok (some keys1)
+  else ok none
 
 /-- [beamc_core::beam::validate::fun_index_keys]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -9103,8 +9105,8 @@ def beam.validate.fun_index_keys
 @[rust_loop]
 def beam.validate.export_keys_loop
   (t : Slice beam.ExportEntry) (ids : Slice Std.U32)
-  (keys : alloc.vec.Vec Std.U64) (k : Std.Usize) :
-  Result (alloc.vec.Vec Std.U64)
+  (keys : alloc.vec.Vec Std.U64) (ok1 : Bool) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U64) × Bool)
   := do
   let i := Slice.len t
   if k < i
@@ -9112,32 +9114,34 @@ def beam.validate.export_keys_loop
     let ee ← Slice.index_usize t k
     let a ← lift (UScalar.cast .Usize ee.fun_atom)
     let i1 := Slice.len ids
-    let «name» ←
-      if a < i1
-      then do
-           let i2 ← Slice.index_usize ids a
-           ok (UScalar.cast .U64 i2)
-      else do
-           let i2 ← lift (UScalar.cast .U64 core.num.U32.MAX)
-           i2 + 1#u64
-    let i2 ← «name» <<< 32#i32
-    let i3 ← lift (UScalar.cast .U64 ee.arity)
-    let i4 ← lift (i2 ||| i3)
-    let keys1 ← alloc.vec.Vec.push keys i4
-    let k1 ← k + 1#usize
-    beam.validate.export_keys_loop t ids keys1 k1
-  else ok keys
+    if a < i1
+    then
+      let i2 ← Slice.index_usize ids a
+      let i3 ← lift (UScalar.cast .U64 i2)
+      let i4 ← i3 <<< 32#i32
+      let i5 ← lift (UScalar.cast .U64 ee.arity)
+      let i6 ← lift (i4 ||| i5)
+      let keys1 ← alloc.vec.Vec.push keys i6
+      let k1 ← k + 1#usize
+      beam.validate.export_keys_loop t ids keys1 ok1 k1
+    else
+      let k1 := Slice.len t
+      beam.validate.export_keys_loop t ids keys false k1
+  else ok (keys, ok1)
 partial_fixpoint
 
 /-- [beamc_core::beam::validate::export_keys]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.export_keys
   (t : Slice beam.ExportEntry) (ids : Slice Std.U32) :
-  Result (alloc.vec.Vec Std.U64)
+  Result (Option (alloc.vec.Vec Std.U64))
   := do
   let i := Slice.len t
   let keys := alloc.vec.Vec.with_capacity Std.U64 i
-  beam.validate.export_keys_loop t ids keys 0#usize
+  let (keys1, ok1) ← beam.validate.export_keys_loop t ids keys true 0#usize
+  if ok1
+  then ok (some keys1)
+  else ok none
 
 /-- [beamc_core::beam::validate::first_misnamed_export]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -9433,50 +9437,61 @@ def beam.validate.check_conformance
     else
       let s4 := alloc.vec.Vec.deref m.exports
       let s5 := alloc.vec.Vec.deref ids
-      let v1 ← beam.validate.export_keys s4 s5
-      let s6 := alloc.vec.Vec.deref v1
-      let o1 ← beam.keys.first_repeated_key s6
+      let o1 ← beam.validate.export_keys s4 s5
       match o1 with
       | none =>
-        let s7 := alloc.vec.Vec.deref m.funs
-        let v2 ← beam.validate.fun_index_keys s7
-        let s8 := alloc.vec.Vec.deref v2
-        let o2 ← beam.keys.first_repeated_key s8
+        let ce ← beam.derr (toStr "export name outside the atom table")
+        ok (core.result.Result.Err ce)
+      | some keys =>
+        let s6 := alloc.vec.Vec.deref keys
+        let o2 ← beam.keys.first_repeated_key s6
         match o2 with
         | none =>
-          let s9 := alloc.vec.Vec.deref m.records
-          let s10 := alloc.vec.Vec.deref ids
-          let v3 ← beam.validate.record_keys s9 s10
-          let s11 := alloc.vec.Vec.deref v3
-          let o3 ← beam.keys.first_repeated_key s11
+          let s7 := alloc.vec.Vec.deref m.funs
+          let v1 ← beam.validate.fun_index_keys s7
+          let s8 := alloc.vec.Vec.deref v1
+          let o3 ← beam.keys.first_repeated_key s8
           match o3 with
           | none =>
-            let s12 := alloc.vec.Vec.deref m.funs
-            let f ← beam.validate.first_shared_fun_label s12 m.label_count
-            let i1 := alloc.vec.Vec.len m.funs
-            if f < i1
-            then
-              let fe ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  beam.FunEntry) m.funs f
-              let i2 ← lift (UScalar.cast .U64 fe.label)
-              let ce ←
-                beam.derr_n (toStr
-                  "lambda label already used by another lambda") i2
+            let s9 := alloc.vec.Vec.deref m.records
+            let s10 := alloc.vec.Vec.deref ids
+            let o4 ← beam.validate.record_keys s9 s10
+            match o4 with
+            | none =>
+              let ce ← beam.derr (toStr "record name outside the atom table")
               ok (core.result.Result.Err ce)
-            else ok (core.result.Result.Ok ())
-          | some r =>
-            let i1 ← lift (UScalar.cast .U64 r)
-            let ce ← beam.derr_n (toStr "duplicate record name") i1
+            | some keys1 =>
+              let s11 := alloc.vec.Vec.deref keys1
+              let o5 ← beam.keys.first_repeated_key s11
+              match o5 with
+              | none =>
+                let s12 := alloc.vec.Vec.deref m.funs
+                let f ←
+                  beam.validate.first_shared_fun_label s12 m.label_count
+                let i1 := alloc.vec.Vec.len m.funs
+                if f < i1
+                then
+                  let fe ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      beam.FunEntry) m.funs f
+                  let i2 ← lift (UScalar.cast .U64 fe.label)
+                  let ce ←
+                    beam.derr_n (toStr
+                      "lambda label already used by another lambda") i2
+                  ok (core.result.Result.Err ce)
+                else ok (core.result.Result.Ok ())
+              | some r =>
+                let i1 ← lift (UScalar.cast .U64 r)
+                let ce ← beam.derr_n (toStr "duplicate record name") i1
+                ok (core.result.Result.Err ce)
+          | some f =>
+            let i1 ← lift (UScalar.cast .U64 f)
+            let ce ← beam.derr_n (toStr "duplicate lambda index") i1
             ok (core.result.Result.Err ce)
-        | some f =>
-          let i1 ← lift (UScalar.cast .U64 f)
-          let ce ← beam.derr_n (toStr "duplicate lambda index") i1
+        | some e1 =>
+          let i1 ← lift (UScalar.cast .U64 e1)
+          let ce ← beam.derr_n (toStr "duplicate export") i1
           ok (core.result.Result.Err ce)
-      | some e1 =>
-        let i1 ← lift (UScalar.cast .U64 e1)
-        let ce ← beam.derr_n (toStr "duplicate export") i1
-        ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::validate::is_entry]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -10320,15 +10335,741 @@ def beam.validate.check_call_arities
   | none => ok (core.result.Result.Ok ())
   | some ce => ok (core.result.Result.Err ce)
 
-/-- [beamc_core::beam::opcodes::OP_CALL_FUN2]
+/-- [beamc_core::beam::validate::check_code_end]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_code_end
+  (m : beam.BeamModule) (entry_arity : Slice Std.U32) (func_count : Std.U32) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let r ← beam.validate.check_call_arities m entry_arity
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let n := alloc.vec.Vec.len m.code
+    if n = 0#usize
+    then
+      let ce ← beam.derr (toStr "code does not end with int_code_end")
+      ok (core.result.Result.Err ce)
+    else
+      let i ← n - 1#usize
+      let bi ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamInstr) m.code i
+      if bi.opcode != beam.opcodes.OP_INT_CODE_END
+      then
+        let ce ← beam.derr (toStr "code does not end with int_code_end")
+        ok (core.result.Result.Err ce)
+      else
+        if func_count != m.function_count
+        then
+          let i1 ← lift (UScalar.cast .U64 func_count)
+          let ce ← beam.derr_n (toStr "function count mismatch") i1
+          ok (core.result.Result.Err ce)
+        else ok (core.result.Result.Ok ())
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::beam::validate::label_def]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.label_def
+  (ins : beam.BeamInstr) (label_count : Std.U32) (defined : Slice Bool) :
+  Result (core.result.Result Std.U64 CompileError)
+  := do
+  let ba ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+      ins.args 0#usize
+  match ba with
+  | beam.BeamArg.LiteralInt _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.BigInt _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.Atom _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.XReg _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.YReg _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.FReg _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.Label _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.LiteralRef _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.FloatBits _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.List _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.AllocList _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.TypedReg _ _ _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.Unsigned v =>
+    if v = 0#u64
+    then
+      let ce ← beam.derr_n (toStr "label number out of range") v
+      ok (core.result.Result.Err ce)
+    else
+      let i ← lift (UScalar.cast .U64 label_count)
+      if v >= i
+      then
+        let ce ← beam.derr_n (toStr "label number out of range") v
+        ok (core.result.Result.Err ce)
+      else
+        let i1 ← lift (UScalar.cast .Usize v)
+        let b ← Slice.index_usize defined i1
+        if b
+        then
+          let ce ← beam.derr_n (toStr "duplicate label") v
+          ok (core.result.Result.Err ce)
+        else ok (core.result.Result.Ok v)
+  | beam.BeamArg.Nil =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+  | beam.BeamArg.Char _ =>
+    let ce ← beam.derr (toStr "label operand must be unsigned")
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::beam::validate::define_labels]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.define_labels_loop
+  (m : beam.BeamModule) (defined : Slice Bool) (err : Option CompileError)
+  (i : Std.Usize) :
+  Result ((Slice Bool) × (Option CompileError))
+  := do
+  let i1 := alloc.vec.Vec.len m.code
+  if i < i1
+  then
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.BeamInstr) m.code i
+    if bi.opcode = beam.opcodes.OP_LABEL
+    then
+      let r ← beam.validate.label_def bi m.label_count defined
+      match r with
+      | core.result.Result.Ok l =>
+        let i2 ← lift (UScalar.cast .Usize l)
+        let s ← Slice.update defined i2 true
+        let i3 ← i + 1#usize
+        beam.validate.define_labels_loop m s err i3
+      | core.result.Result.Err ce =>
+        let i2 := alloc.vec.Vec.len m.code
+        beam.validate.define_labels_loop m defined (some ce) i2
+    else
+      let i2 ← i + 1#usize
+      beam.validate.define_labels_loop m defined err i2
+  else ok (defined, err)
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::define_labels]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.define_labels
+  (m : beam.BeamModule) (defined : Slice Bool) :
+  Result ((core.result.Result Unit CompileError) × (Slice Bool))
+  := do
+  let (defined1, err) ←
+    beam.validate.define_labels_loop m defined none 0#usize
+  match err with
+  | none => ok (core.result.Result.Ok (), defined1)
+  | some ce => ok (core.result.Result.Err ce, defined1)
+
+/-- [beamc_core::beam::validate::check_labels]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_labels
+  (m : beam.BeamModule) :
+  Result (core.result.Result (alloc.vec.Vec Bool) CompileError)
+  := do
+  let b ← alloc.vec.Vec.is_empty m.atoms
+  if b
+  then
+    let ce ← beam.derr (toStr "empty atom table")
+    ok (core.result.Result.Err ce)
+  else
+    if m.label_count = 0#u32
+    then
+      let i ← lift (UScalar.cast .U64 m.label_count)
+      let ce ← beam.derr_n (toStr "invalid label count") i
+      ok (core.result.Result.Err ce)
+    else
+      let i ← lift (UScalar.cast .Usize m.label_count)
+      let i1 := alloc.vec.Vec.len m.code
+      let i2 ← i1 + 1#usize
+      if i > i2
+      then
+        let i3 ← lift (UScalar.cast .U64 m.label_count)
+        let ce ← beam.derr_n (toStr "invalid label count") i3
+        ok (core.result.Result.Err ce)
+      else
+        let i3 ← lift (UScalar.cast .Usize m.label_count)
+        let defined ←
+          alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i3
+            false
+        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut defined)
+        let (r, s1) ← beam.validate.define_labels m s
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let defined1 := deref_mut_back s1
+          ok (core.result.Result.Ok defined1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            (alloc.vec.Vec Bool) (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::beam::validate::heap_need]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.heap_need_loop
+  (items : alloc.vec.Vec (Std.U32 × Std.U32)) (sum : Std.U64) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (Std.U64 × Bool)
+  := do
+  let i := alloc.vec.Vec.len items
+  if k < i
+  then
+    let (kind, number) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) items k
+    let size ←
+      if kind = 0#u32
+      then ok 1#u64
+      else
+        if kind = 1#u32
+        then ok 2#u64
+        else if kind = 2#u32
+             then ok 2#u64
+             else ok 0#u64
+    if size = 0#u64
+    then
+      let k1 := alloc.vec.Vec.len items
+      beam.validate.heap_need_loop items sum false k1
+    else
+      let i1 ← lift (UScalar.cast .U64 number)
+      let i2 ← 2147483647#u64 / 3#u64
+      if i1 > i2
+      then
+        let k1 := alloc.vec.Vec.len items
+        beam.validate.heap_need_loop items sum false k1
+      else
+        let i3 ← lift (UScalar.cast .U64 number)
+        let i4 ← size * i3
+        let sum1 ← sum + i4
+        if sum1 > 2147483647#u64
+        then
+          let k1 := alloc.vec.Vec.len items
+          beam.validate.heap_need_loop items sum1 false k1
+        else
+          let k1 ← k + 1#usize
+          beam.validate.heap_need_loop items sum1 ok1 k1
+  else ok (sum, ok1)
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::heap_need]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.heap_need (a : beam.BeamArg) : Result (Option Std.U64) := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok none
+  | beam.BeamArg.BigInt _ => ok none
+  | beam.BeamArg.Atom _ => ok none
+  | beam.BeamArg.XReg _ => ok none
+  | beam.BeamArg.YReg _ => ok none
+  | beam.BeamArg.FReg _ => ok none
+  | beam.BeamArg.Label _ => ok none
+  | beam.BeamArg.LiteralRef _ => ok none
+  | beam.BeamArg.FloatBits _ => ok none
+  | beam.BeamArg.List _ => ok none
+  | beam.BeamArg.AllocList items =>
+    let i := alloc.vec.Vec.len items
+    if i > 3#usize
+    then ok none
+    else
+      let (sum, ok1) ← beam.validate.heap_need_loop items 0#u64 true 0#usize
+      if ok1
+      then ok (some sum)
+      else ok none
+  | beam.BeamArg.TypedReg _ _ _ => ok none
+  | beam.BeamArg.Unsigned w => ok (some w)
+  | beam.BeamArg.Nil => ok none
+  | beam.BeamArg.Char _ => ok none
+
+/-- [beamc_core::beam::opcodes::OP_TEST_HEAP]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
-@[global_simps, irreducible] def beam.opcodes.OP_CALL_FUN2 : Std.U16 := 178#u16
+@[global_simps, irreducible] def beam.opcodes.OP_TEST_HEAP : Std.U16 := 16#u16
+
+/-- [beamc_core::beam::opcodes::OP_ALLOCATE_HEAP]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_ALLOCATE_HEAP : Std.U16 := 13#u16
+
+/-- [beamc_core::beam::validate::heap_need_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.heap_need_ok (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode = beam.opcodes.OP_ALLOCATE_HEAP
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 1#usize
+    let o ← beam.validate.heap_need ba
+    ok (core.option.Option.is_some o)
+  else
+    if ins.opcode = beam.opcodes.OP_TEST_HEAP
+    then
+      let ba ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamArg) ins.args 0#usize
+      let o ← beam.validate.heap_need ba
+      ok (core.option.Option.is_some o)
+    else ok true
+
+/-- [beamc_core::beam::opcodes::OP_SELECT_TUPLE_ARITY]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_SELECT_TUPLE_ARITY : Std.U16 := 60#u16
+
+/-- [beamc_core::beam::opcodes::OP_SELECT_VAL]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_SELECT_VAL : Std.U16 := 59#u16
+
+/-- [beamc_core::beam::validate::select_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.select_ok (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode != beam.opcodes.OP_SELECT_VAL
+  then
+    if ins.opcode != beam.opcodes.OP_SELECT_TUPLE_ARITY
+    then ok true
+    else
+      let ba ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamArg) ins.args 2#usize
+      match ba with
+      | beam.BeamArg.LiteralInt _ => ok false
+      | beam.BeamArg.BigInt _ => ok false
+      | beam.BeamArg.Atom _ => ok false
+      | beam.BeamArg.XReg _ => ok false
+      | beam.BeamArg.YReg _ => ok false
+      | beam.BeamArg.FReg _ => ok false
+      | beam.BeamArg.Label _ => ok false
+      | beam.BeamArg.LiteralRef _ => ok false
+      | beam.BeamArg.FloatBits _ => ok false
+      | beam.BeamArg.List choices =>
+        let i := alloc.vec.Vec.len choices
+        let i1 ← i % 2#usize
+        ok (i1 = 0#usize)
+      | beam.BeamArg.AllocList _ => ok false
+      | beam.BeamArg.TypedReg _ _ _ => ok false
+      | beam.BeamArg.Unsigned _ => ok false
+      | beam.BeamArg.Nil => ok false
+      | beam.BeamArg.Char _ => ok false
+  else
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 2#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List choices =>
+      let i := alloc.vec.Vec.len choices
+      let i1 ← i % 2#usize
+      ok (i1 = 0#usize)
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::is_small_y_reg]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.is_small_y_reg (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg r => ok (r < beam.MAX_REG)
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::all_y_regs]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.all_y_regs_loop
+  (regs : Slice beam.BeamArg) (ok1 : Bool) (k : Std.Usize) : Result Bool := do
+  let i := Slice.len regs
+  if k < i
+  then
+    let ba ← Slice.index_usize regs k
+    let b ← beam.validate.is_small_y_reg ba
+    if b
+    then let k1 ← k + 1#usize
+         beam.validate.all_y_regs_loop regs ok1 k1
+    else let k1 := Slice.len regs
+         beam.validate.all_y_regs_loop regs false k1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::all_y_regs]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[reducible]
+def beam.validate.all_y_regs (regs : Slice beam.BeamArg) : Result Bool := do
+  beam.validate.all_y_regs_loop regs true 0#usize
+
+/-- [beamc_core::beam::opcodes::OP_INIT_YREGS]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_INIT_YREGS : Std.U16 := 172#u16
+
+/-- [beamc_core::beam::validate::init_yregs_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.init_yregs_ok (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode != beam.opcodes.OP_INIT_YREGS
+  then ok true
+  else
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 0#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List regs =>
+      let s := alloc.vec.Vec.deref regs
+      beam.validate.all_y_regs s
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::beam::opcodes::OP_TRIM]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_TRIM : Std.U16 := 136#u16
+
+/-- [beamc_core::beam::validate::trim_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.trim_ok (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode != beam.opcodes.OP_TRIM
+  then ok true
+  else
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 0#usize
+    let ba1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 1#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok true
+    | beam.BeamArg.BigInt _ => ok true
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok true
+    | beam.BeamArg.YReg _ => ok true
+    | beam.BeamArg.FReg _ => ok true
+    | beam.BeamArg.Label _ => ok true
+    | beam.BeamArg.LiteralRef _ => ok true
+    | beam.BeamArg.FloatBits _ => ok true
+    | beam.BeamArg.List _ => ok true
+    | beam.BeamArg.AllocList _ => ok true
+    | beam.BeamArg.TypedReg _ _ _ => ok true
+    | beam.BeamArg.Unsigned n =>
+      match ba1 with
+      | beam.BeamArg.LiteralInt _ => ok true
+      | beam.BeamArg.BigInt _ => ok true
+      | beam.BeamArg.Atom _ => ok true
+      | beam.BeamArg.XReg _ => ok true
+      | beam.BeamArg.YReg _ => ok true
+      | beam.BeamArg.FReg _ => ok true
+      | beam.BeamArg.Label _ => ok true
+      | beam.BeamArg.LiteralRef _ => ok true
+      | beam.BeamArg.FloatBits _ => ok true
+      | beam.BeamArg.List _ => ok true
+      | beam.BeamArg.AllocList _ => ok true
+      | beam.BeamArg.TypedReg _ _ _ => ok true
+      | beam.BeamArg.Unsigned r =>
+        let i ← lift (UScalar.cast .U64 beam.MAX_REG)
+        if n <= i
+        then
+          let i1 ← lift (UScalar.cast .U64 beam.MAX_REG)
+          let i2 ← i1 - n
+          ok (r <= i2)
+        else ok false
+      | beam.BeamArg.Nil => ok true
+      | beam.BeamArg.Char _ => ok true
+    | beam.BeamArg.Nil => ok true
+    | beam.BeamArg.Char _ => ok true
+
+/-- [beamc_core::beam::validate::record_scope_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.record_scope_ok (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode != 190#u16
+  then ok true
+  else
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 2#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::is_reg]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.is_reg (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok true
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok true
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::native_record_source_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.native_record_source_ok
+  (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode != 186#u16
+  then
+    if ins.opcode != 187#u16
+    then
+      if ins.opcode != 190#u16
+      then ok true
+      else
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) ins.args 1#usize
+        beam.validate.is_reg ba
+    else
+      let ba ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamArg) ins.args 1#usize
+      beam.validate.is_reg ba
+  else
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 1#usize
+    beam.validate.is_reg ba
+
+/-- [beamc_core::beam::validate::tagged_tuple_arity_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.tagged_tuple_arity_ok
+  (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode != 159#u16
+  then ok true
+  else
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 2#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok true
+    | beam.BeamArg.BigInt _ => ok true
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok true
+    | beam.BeamArg.YReg _ => ok true
+    | beam.BeamArg.FReg _ => ok true
+    | beam.BeamArg.Label _ => ok true
+    | beam.BeamArg.LiteralRef _ => ok true
+    | beam.BeamArg.FloatBits _ => ok true
+    | beam.BeamArg.List _ => ok true
+    | beam.BeamArg.AllocList _ => ok true
+    | beam.BeamArg.TypedReg _ _ _ => ok true
+    | beam.BeamArg.Unsigned i =>
+      match i with
+      | 0#uscalar => ok false
+      | _ => ok true
+    | beam.BeamArg.Nil => ok true
+    | beam.BeamArg.Char _ => ok true
+
+/-- [beamc_core::beam::validate::is_type_test]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.is_type_test (op : Std.U16) : Result Bool := do
+  match op with
+  | 45#uscalar => ok true
+  | 46#uscalar => ok true
+  | 47#uscalar => ok true
+  | 49#uscalar => ok true
+  | 50#uscalar => ok true
+  | 51#uscalar => ok true
+  | 53#uscalar => ok true
+  | 55#uscalar => ok true
+  | 77#uscalar => ok true
+  | 114#uscalar => ok true
+  | 115#uscalar => ok true
+  | 129#uscalar => ok true
+  | 159#uscalar => ok true
+  | 186#uscalar => ok true
+  | 187#uscalar => ok true
+  | 190#uscalar => ok true
+  | _ => ok false
+
+/-- [beamc_core::beam::validate::type_test_fail_label_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.type_test_fail_label_ok
+  (ins : beam.BeamInstr) : Result Bool := do
+  let b ← beam.validate.is_type_test ins.opcode
+  if b
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 0#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok true
+    | beam.BeamArg.BigInt _ => ok true
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok true
+    | beam.BeamArg.YReg _ => ok true
+    | beam.BeamArg.FReg _ => ok true
+    | beam.BeamArg.Label i =>
+      match i with
+      | 0#uscalar => ok false
+      | _ => ok true
+    | beam.BeamArg.LiteralRef _ => ok true
+    | beam.BeamArg.FloatBits _ => ok true
+    | beam.BeamArg.List _ => ok true
+    | beam.BeamArg.AllocList _ => ok true
+    | beam.BeamArg.TypedReg _ _ _ => ok true
+    | beam.BeamArg.Unsigned _ => ok true
+    | beam.BeamArg.Nil => ok true
+    | beam.BeamArg.Char _ => ok true
+  else ok true
+
+/-- [beamc_core::beam::validate::check_loader_shape]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_loader_shape
+  (ins : beam.BeamInstr) : Result (core.result.Result Unit CompileError) := do
+  let b ← beam.validate.tagged_tuple_arity_ok ins
+  if b
+  then
+    let b1 ← beam.validate.native_record_source_ok ins
+    if b1
+    then
+      let b2 ← beam.validate.record_scope_ok ins
+      if b2
+      then
+        let b3 ← beam.validate.heap_need_ok ins
+        if b3
+        then
+          let b4 ← beam.validate.type_test_fail_label_ok ins
+          if b4
+          then
+            let b5 ← beam.validate.trim_ok ins
+            if b5
+            then
+              let b6 ← beam.validate.init_yregs_ok ins
+              if b6
+              then
+                let b7 ← beam.validate.select_ok ins
+                if b7
+                then ok (core.result.Result.Ok ())
+                else
+                  let i ← lift (UScalar.cast .U64 ins.opcode)
+                  let ce ←
+                    beam.derr_n (toStr
+                      "operand shape rejected by the OTP validator for opcode")
+                      i
+                  ok (core.result.Result.Err ce)
+              else
+                let i ← lift (UScalar.cast .U64 ins.opcode)
+                let ce ←
+                  beam.derr_n (toStr
+                    "operand shape rejected by the OTP validator for opcode") i
+                ok (core.result.Result.Err ce)
+            else
+              let i ← lift (UScalar.cast .U64 ins.opcode)
+              let ce ←
+                beam.derr_n (toStr
+                  "operand shape rejected by the OTP validator for opcode") i
+              ok (core.result.Result.Err ce)
+          else
+            let i ← lift (UScalar.cast .U64 ins.opcode)
+            let ce ←
+              beam.derr_n (toStr
+                "operand shape rejected by the OTP validator for opcode") i
+            ok (core.result.Result.Err ce)
+        else
+          let i ← lift (UScalar.cast .U64 ins.opcode)
+          let ce ←
+            beam.derr_n (toStr
+              "operand shape not loadable by OTP 29 for opcode") i
+          ok (core.result.Result.Err ce)
+      else
+        let i ← lift (UScalar.cast .U64 ins.opcode)
+        let ce ←
+          beam.derr_n (toStr "operand shape not loadable by OTP 29 for opcode")
+            i
+        ok (core.result.Result.Err ce)
+    else
+      let i ← lift (UScalar.cast .U64 ins.opcode)
+      let ce ←
+        beam.derr_n (toStr "operand shape not loadable by OTP 29 for opcode") i
+      ok (core.result.Result.Err ce)
+  else
+    let i ← lift (UScalar.cast .U64 ins.opcode)
+    let ce ←
+      beam.derr_n (toStr "operand shape not loadable by OTP 29 for opcode") i
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::beam::opcodes::OP_CALL_FUN2]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_CALL_FUN2 : Std.U16 := 178#u16
 
 /-- [beamc_core::beam::opcodes::OP_APPLY_LAST]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
@@ -10362,12 +11103,6 @@ def beam.opcodes.OP_ALLOCATE_HEAP_ZERO : Std.U16 := 15#u16
     Visibility: public -/
 @[global_simps, irreducible]
 def beam.opcodes.OP_ALLOCATE_ZERO : Std.U16 := 14#u16
-
-/-- [beamc_core::beam::opcodes::OP_ALLOCATE_HEAP]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def beam.opcodes.OP_ALLOCATE_HEAP : Std.U16 := 13#u16
 
 /-- [beamc_core::beam::opcodes::OP_ALLOCATE]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
@@ -12132,64 +12867,6 @@ def beam.validate.check_bounds
                                     ok (core.result.Result.Err ce)
                                 else ok (core.result.Result.Ok ())
 
-/-- [beamc_core::beam::opcodes::OP_DEBUG_LINE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def beam.opcodes.OP_DEBUG_LINE : Std.U16 := 184#u16
-
-/-- [beamc_core::beam::opcodes::OP_EXECUTABLE_LINE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def beam.opcodes.OP_EXECUTABLE_LINE : Std.U16 := 183#u16
-
-/-- [beamc_core::beam::opcodes::OP_LINE]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def beam.opcodes.OP_LINE : Std.U16 := 153#u16
-
-/-- [beamc_core::beam::validate::preceded_by_label]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-@[rust_loop]
-def beam.validate.preceded_by_label_loop
-  (m : beam.BeamModule) (j : Std.Usize) (found : Bool) (stop : Bool) :
-  Result Bool
-  := do
-  if j > 0#usize
-  then
-    if found
-    then ok found
-    else
-      if stop
-      then ok found
-      else
-        let j1 ← j - 1#usize
-        let bi ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            beam.BeamInstr) m.code j1
-        if bi.opcode = beam.opcodes.OP_LABEL
-        then beam.validate.preceded_by_label_loop m j1 true stop
-        else
-          if bi.opcode != beam.opcodes.OP_LINE
-          then
-            if bi.opcode != beam.opcodes.OP_EXECUTABLE_LINE
-            then
-              if bi.opcode != beam.opcodes.OP_DEBUG_LINE
-              then beam.validate.preceded_by_label_loop m j1 found true
-              else beam.validate.preceded_by_label_loop m j1 found stop
-            else beam.validate.preceded_by_label_loop m j1 found stop
-          else beam.validate.preceded_by_label_loop m j1 found stop
-  else ok found
-partial_fixpoint
-
-/-- [beamc_core::beam::validate::preceded_by_label]:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-@[reducible]
-def beam.validate.preceded_by_label
-  (m : beam.BeamModule) (i : Std.Usize) : Result Bool := do
-  beam.validate.preceded_by_label_loop m i false false
-
 /-- [beamc_core::beam::opcodes::OP_TRY]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -12204,17 +12881,6 @@ def beam.validate.preceded_by_label
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_JUMP : Std.U16 := 61#u16
-
-/-- [beamc_core::beam::opcodes::OP_SELECT_TUPLE_ARITY]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def beam.opcodes.OP_SELECT_TUPLE_ARITY : Std.U16 := 60#u16
-
-/-- [beamc_core::beam::opcodes::OP_SELECT_VAL]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def beam.opcodes.OP_SELECT_VAL : Std.U16 := 59#u16
 
 /-- [beamc_core::beam::opcodes::OP_WAIT_TIMEOUT]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
@@ -12315,26 +12981,6 @@ def beam.validate.is_source (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Unsigned _ => ok false
   | beam.BeamArg.Nil => ok true
   | beam.BeamArg.Char _ => ok true
-
-/-- [beamc_core::beam::validate::is_reg]:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.is_reg (a : beam.BeamArg) : Result Bool := do
-  match a with
-  | beam.BeamArg.LiteralInt _ => ok false
-  | beam.BeamArg.BigInt _ => ok false
-  | beam.BeamArg.Atom _ => ok false
-  | beam.BeamArg.XReg _ => ok true
-  | beam.BeamArg.YReg _ => ok true
-  | beam.BeamArg.FReg _ => ok false
-  | beam.BeamArg.Label _ => ok false
-  | beam.BeamArg.LiteralRef _ => ok false
-  | beam.BeamArg.FloatBits _ => ok false
-  | beam.BeamArg.List _ => ok false
-  | beam.BeamArg.AllocList _ => ok false
-  | beam.BeamArg.TypedReg _ _ _ => ok true
-  | beam.BeamArg.Unsigned _ => ok false
-  | beam.BeamArg.Nil => ok false
-  | beam.BeamArg.Char _ => ok false
 
 /-- [beamc_core::beam::validate::operand_kind_ok]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -12626,7 +13272,13 @@ def beam.validate.check_arg_ranges
   := do
   match a with
   | beam.BeamArg.LiteralInt _ => ok (core.result.Result.Ok ())
-  | beam.BeamArg.BigInt _ => ok (core.result.Result.Ok ())
+  | beam.BeamArg.BigInt bytes =>
+    let b ← alloc.vec.Vec.is_empty bytes
+    if b
+    then
+      let ce ← beam.derr (toStr "empty integer operand")
+      ok (core.result.Result.Err ce)
+    else ok (core.result.Result.Ok ())
   | beam.BeamArg.Atom i =>
     let i1 ← lift (UScalar.cast .Usize i)
     let i2 := alloc.vec.Vec.len m.atoms
@@ -12748,37 +13400,33 @@ partial_fixpoint
 
 end
 
-/-- [beamc_core::beam::validate::check_instr]:
+/-- [beamc_core::beam::validate::check_instr_operands]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.check_instr
-  (m : beam.BeamModule) (defined : Slice Bool) (i : Std.Usize)
-  (entry_arity : Slice Std.U32) :
-  Result ((core.result.Result Bool CompileError) × (Slice Std.U32))
+def beam.validate.check_instr_operands
+  (m : beam.BeamModule) (defined : Slice Bool) (ins : beam.BeamInstr) :
+  Result (core.result.Result Unit CompileError)
   := do
-  let ins ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
-      m.code i
-  let i1 ← lift (UScalar.cast .U32 ins.opcode)
-  let o ← beam.opcodes.op_info i1
+  let i ← lift (UScalar.cast .U32 ins.opcode)
+  let o ← beam.opcodes.op_info i
   match o with
   | none =>
-    let i2 ← lift (UScalar.cast .U64 ins.opcode)
-    let ce ← beam.derr_n (toStr "unknown opcode") i2
-    ok (core.result.Result.Err ce, entry_arity)
+    let i1 ← lift (UScalar.cast .U64 ins.opcode)
+    let ce ← beam.derr_n (toStr "unknown opcode") i1
+    ok (core.result.Result.Err ce)
   | some oi =>
     if oi.obsolete
     then
-      let i2 ← lift (UScalar.cast .U64 ins.opcode)
-      let ce ← beam.derr_n (toStr "opcode is not loadable by OTP 29") i2
-      ok (core.result.Result.Err ce, entry_arity)
+      let i1 ← lift (UScalar.cast .U64 ins.opcode)
+      let ce ← beam.derr_n (toStr "opcode is not loadable by OTP 29") i1
+      ok (core.result.Result.Err ce)
     else
-      let i2 := alloc.vec.Vec.len ins.args
-      let i3 ← lift (UScalar.cast .Usize oi.arity)
-      if i2 != i3
+      let i1 := alloc.vec.Vec.len ins.args
+      let i2 ← lift (UScalar.cast .Usize oi.arity)
+      if i1 != i2
       then
-        let i4 ← lift (UScalar.cast .U64 ins.opcode)
-        let ce ← beam.derr_n (toStr "operand count mismatch for opcode") i4
-        ok (core.result.Result.Err ce, entry_arity)
+        let i3 ← lift (UScalar.cast .U64 ins.opcode)
+        let ce ← beam.derr_n (toStr "operand count mismatch for opcode") i3
+        ok (core.result.Result.Err ce)
       else
         let s ← core.str.Str.as_bytes oi.spec
         let s1 := alloc.vec.Vec.deref ins.args
@@ -12791,396 +13439,393 @@ def beam.validate.check_instr
           let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
           match cf1 with
           | core.ops.control_flow.ControlFlow.Continue _ =>
-            if ins.opcode = beam.opcodes.OP_INT_CODE_END
-            then
-              let i4 ← i + 1#usize
-              let i5 := alloc.vec.Vec.len m.code
-              if i4 != i5
-              then
-                let ce ← beam.derr (toStr "int_code_end before end of code")
-                ok (core.result.Result.Err ce, entry_arity)
-              else
-                let r2 ← beam.validate.check_bounds ins
-                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue _ =>
-                  if ins.opcode != beam.opcodes.OP_FUNC_INFO
-                  then ok (core.result.Result.Ok false, entry_arity)
-                  else
-                    let ba ←
-                      alloc.vec.Vec.index
-                        (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
-                        ins.args 0#usize
-                    match ba with
-                    | beam.BeamArg.LiteralInt _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.BigInt _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Atom i6 =>
-                      match i6 with
-                      | 0#uscalar =>
-                        let ba1 ←
-                          alloc.vec.Vec.index
-                            (core.slice.index.SliceIndexUsizeSlice
-                            beam.BeamArg) ins.args 2#usize
-                        match ba1 with
-                        | beam.BeamArg.LiteralInt _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.BigInt _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.Atom _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.XReg _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.YReg _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.FReg _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.Label _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.LiteralRef _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.FloatBits _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.List _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.AllocList _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.TypedReg _ _ _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.Unsigned a =>
-                          if a <= 255#u64
-                          then
-                            let arity ← lift (UScalar.cast .U32 a)
-                            let b ← beam.validate.preceded_by_label m i
-                            if b
-                            then
-                              let o1 ← beam.validate.label_of m i4
-                              match o1 with
-                              | none =>
-                                let ce ←
-                                  beam.derr (toStr
-                                    "func_info is not followed by an entry label")
-                                ok (core.result.Result.Err ce, entry_arity)
-                              | some l =>
-                                let i7 ← arity + 1#u32
-                                let i8 ← lift (UScalar.cast .Usize l)
-                                let entry_arity1 ←
-                                  Slice.update entry_arity i8 i7
-                                ok (core.result.Result.Ok true, entry_arity1)
-                            else
-                              let ce ←
-                                beam.derr (toStr
-                                  "func_info is not preceded by a label")
-                              ok (core.result.Result.Err ce, entry_arity)
-                          else
-                            let ce ←
-                              beam.derr (toStr "func_info arity out of range")
-                            ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.Nil =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                        | beam.BeamArg.Char _ =>
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                      | _ =>
-                        let ce ←
-                          beam.derr (toStr
-                            "func_info module is not the module name")
-                        ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.XReg _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.YReg _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.FReg _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Label _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.LiteralRef _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.FloatBits _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.List _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.AllocList _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.TypedReg _ _ _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Unsigned _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Nil =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                    | beam.BeamArg.Char _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r3 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      Bool (core.convert.FromSame CompileError) residual
-                  ok (r3, entry_arity)
-            else
-              let r2 ← beam.validate.check_bounds ins
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                if ins.opcode != beam.opcodes.OP_FUNC_INFO
-                then ok (core.result.Result.Ok false, entry_arity)
-                else
-                  let ba ←
-                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                      beam.BeamArg) ins.args 0#usize
-                  match ba with
-                  | beam.BeamArg.LiteralInt _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.BigInt _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.Atom i4 =>
-                    match i4 with
-                    | 0#uscalar =>
-                      let ba1 ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
-                          ins.args 2#usize
-                      match ba1 with
-                      | beam.BeamArg.LiteralInt _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.BigInt _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.Atom _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.XReg _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.YReg _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.FReg _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.Label _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.LiteralRef _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.FloatBits _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.List _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.AllocList _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.TypedReg _ _ _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.Unsigned a =>
-                        if a <= 255#u64
-                        then
-                          let arity ← lift (UScalar.cast .U32 a)
-                          let b ← beam.validate.preceded_by_label m i
-                          if b
-                          then
-                            let i5 ← i + 1#usize
-                            let o1 ← beam.validate.label_of m i5
-                            match o1 with
-                            | none =>
-                              let ce ←
-                                beam.derr (toStr
-                                  "func_info is not followed by an entry label")
-                              ok (core.result.Result.Err ce, entry_arity)
-                            | some l =>
-                              let i6 ← arity + 1#u32
-                              let i7 ← lift (UScalar.cast .Usize l)
-                              let entry_arity1 ←
-                                Slice.update entry_arity i7 i6
-                              ok (core.result.Result.Ok true, entry_arity1)
-                          else
-                            let ce ←
-                              beam.derr (toStr
-                                "func_info is not preceded by a label")
-                            ok (core.result.Result.Err ce, entry_arity)
-                        else
-                          let ce ←
-                            beam.derr (toStr "func_info arity out of range")
-                          ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.Nil =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                      | beam.BeamArg.Char _ =>
-                        let ce ←
-                          beam.derr (toStr "func_info arity out of range")
-                        ok (core.result.Result.Err ce, entry_arity)
-                    | _ =>
-                      let ce ←
-                        beam.derr (toStr
-                          "func_info module is not the module name")
-                      ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.XReg _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.YReg _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.FReg _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.Label _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.LiteralRef _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.FloatBits _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.List _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.AllocList _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.TypedReg _ _ _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.Unsigned _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.Nil =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-                  | beam.BeamArg.Char _ =>
-                    let ce ←
-                      beam.derr (toStr
-                        "func_info module is not the module name")
-                    ok (core.result.Result.Err ce, entry_arity)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Bool (core.convert.FromSame CompileError) residual
-                ok (r3, entry_arity)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r2 ←
+            let r2 ← beam.validate.check_bounds ins
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              beam.validate.check_loader_shape ins
+            | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Bool (core.convert.FromSame CompileError) residual
-            ok (r2, entry_arity)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r1 ←
+                Unit (core.convert.FromSame CompileError) residual
+          | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Bool (core.convert.FromSame CompileError) residual
-          ok (r1, entry_arity)
+              Unit (core.convert.FromSame CompileError) residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::beam::opcodes::OP_DEBUG_LINE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_DEBUG_LINE : Std.U16 := 184#u16
+
+/-- [beamc_core::beam::opcodes::OP_EXECUTABLE_LINE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_EXECUTABLE_LINE : Std.U16 := 183#u16
+
+/-- [beamc_core::beam::opcodes::OP_LINE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_LINE : Std.U16 := 153#u16
+
+/-- [beamc_core::beam::validate::preceded_by_label]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.preceded_by_label_loop
+  (m : beam.BeamModule) (j : Std.Usize) (found : Bool) (stop : Bool) :
+  Result Bool
+  := do
+  if j > 0#usize
+  then
+    if found
+    then ok found
+    else
+      if stop
+      then ok found
+      else
+        let j1 ← j - 1#usize
+        let bi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamInstr) m.code j1
+        if bi.opcode = beam.opcodes.OP_LABEL
+        then beam.validate.preceded_by_label_loop m j1 true stop
+        else
+          if bi.opcode != beam.opcodes.OP_LINE
+          then
+            if bi.opcode != beam.opcodes.OP_EXECUTABLE_LINE
+            then
+              if bi.opcode != beam.opcodes.OP_DEBUG_LINE
+              then beam.validate.preceded_by_label_loop m j1 found true
+              else beam.validate.preceded_by_label_loop m j1 found stop
+            else beam.validate.preceded_by_label_loop m j1 found stop
+          else beam.validate.preceded_by_label_loop m j1 found stop
+  else ok found
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::preceded_by_label]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[reducible]
+def beam.validate.preceded_by_label
+  (m : beam.BeamModule) (i : Std.Usize) : Result Bool := do
+  beam.validate.preceded_by_label_loop m i false false
+
+/-- [beamc_core::beam::validate::check_instr]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_instr
+  (m : beam.BeamModule) (defined : Slice Bool) (i : Std.Usize)
+  (entry_arity : Slice Std.U32) :
+  Result ((core.result.Result Bool CompileError) × (Slice Std.U32))
+  := do
+  let ins ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      m.code i
+  let r ← beam.validate.check_instr_operands m defined ins
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    if ins.opcode = beam.opcodes.OP_INT_CODE_END
+    then
+      let i1 ← i + 1#usize
+      let i2 := alloc.vec.Vec.len m.code
+      if i1 != i2
+      then
+        let ce ← beam.derr (toStr "int_code_end before end of code")
+        ok (core.result.Result.Err ce, entry_arity)
+      else
+        if ins.opcode != beam.opcodes.OP_FUNC_INFO
+        then ok (core.result.Result.Ok false, entry_arity)
+        else
+          let ba ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.BeamArg) ins.args 0#usize
+          match ba with
+          | beam.BeamArg.LiteralInt _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.BigInt _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.Atom i3 =>
+            match i3 with
+            | 0#uscalar =>
+              let ba1 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  beam.BeamArg) ins.args 2#usize
+              match ba1 with
+              | beam.BeamArg.LiteralInt _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.BigInt _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.Atom _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.XReg _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.YReg _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.FReg _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.Label _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.LiteralRef _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.FloatBits _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.List _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.AllocList _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.TypedReg _ _ _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.Unsigned a =>
+                if a <= 255#u64
+                then
+                  let arity ← lift (UScalar.cast .U32 a)
+                  let b ← beam.validate.preceded_by_label m i
+                  if b
+                  then
+                    let o ← beam.validate.label_of m i1
+                    match o with
+                    | none =>
+                      let ce ←
+                        beam.derr (toStr
+                          "func_info is not followed by an entry label")
+                      ok (core.result.Result.Err ce, entry_arity)
+                    | some l =>
+                      let i4 ← arity + 1#u32
+                      let i5 ← lift (UScalar.cast .Usize l)
+                      let entry_arity1 ← Slice.update entry_arity i5 i4
+                      ok (core.result.Result.Ok true, entry_arity1)
+                  else
+                    let ce ←
+                      beam.derr (toStr "func_info is not preceded by a label")
+                    ok (core.result.Result.Err ce, entry_arity)
+                else
+                  let ce ← beam.derr (toStr "func_info arity out of range")
+                  ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.Nil =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+              | beam.BeamArg.Char _ =>
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+            | _ =>
+              let ce ←
+                beam.derr (toStr "func_info module is not the module name")
+              ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.XReg _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.YReg _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.FReg _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.Label _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.LiteralRef _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.FloatBits _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.List _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.AllocList _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.TypedReg _ _ _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.Unsigned _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.Nil =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+          | beam.BeamArg.Char _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+    else
+      if ins.opcode != beam.opcodes.OP_FUNC_INFO
+      then ok (core.result.Result.Ok false, entry_arity)
+      else
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) ins.args 0#usize
+        match ba with
+        | beam.BeamArg.LiteralInt _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.BigInt _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.Atom i1 =>
+          match i1 with
+          | 0#uscalar =>
+            let ba1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                beam.BeamArg) ins.args 2#usize
+            match ba1 with
+            | beam.BeamArg.LiteralInt _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.BigInt _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.Atom _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.XReg _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.YReg _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.FReg _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.Label _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.LiteralRef _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.FloatBits _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.List _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.AllocList _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.TypedReg _ _ _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.Unsigned a =>
+              if a <= 255#u64
+              then
+                let arity ← lift (UScalar.cast .U32 a)
+                let b ← beam.validate.preceded_by_label m i
+                if b
+                then
+                  let i2 ← i + 1#usize
+                  let o ← beam.validate.label_of m i2
+                  match o with
+                  | none =>
+                    let ce ←
+                      beam.derr (toStr
+                        "func_info is not followed by an entry label")
+                    ok (core.result.Result.Err ce, entry_arity)
+                  | some l =>
+                    let i3 ← arity + 1#u32
+                    let i4 ← lift (UScalar.cast .Usize l)
+                    let entry_arity1 ← Slice.update entry_arity i4 i3
+                    ok (core.result.Result.Ok true, entry_arity1)
+                else
+                  let ce ←
+                    beam.derr (toStr "func_info is not preceded by a label")
+                  ok (core.result.Result.Err ce, entry_arity)
+              else
+                let ce ← beam.derr (toStr "func_info arity out of range")
+                ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.Nil =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+            | beam.BeamArg.Char _ =>
+              let ce ← beam.derr (toStr "func_info arity out of range")
+              ok (core.result.Result.Err ce, entry_arity)
+          | _ =>
+            let ce ←
+              beam.derr (toStr "func_info module is not the module name")
+            ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.XReg _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.YReg _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.FReg _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.Label _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.LiteralRef _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.FloatBits _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.List _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.AllocList _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.TypedReg _ _ _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.Unsigned _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.Nil =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+        | beam.BeamArg.Char _ =>
+          let ce ←
+            beam.derr (toStr "func_info module is not the module name")
+          ok (core.result.Result.Err ce, entry_arity)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Bool (core.convert.FromSame CompileError) residual
+    ok (r1, entry_arity)
 
 /-- [beamc_core::beam::validate::check_instrs]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
@@ -13220,211 +13865,42 @@ def beam.validate.check_instrs
   | none => ok (core.result.Result.Ok func_count, entry_arity1)
   | some ce => ok (core.result.Result.Err ce, entry_arity1)
 
-/-- [beamc_core::beam::validate::label_def]:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.label_def
-  (ins : beam.BeamInstr) (label_count : Std.U32) (defined : Slice Bool) :
-  Result (core.result.Result Std.U64 CompileError)
-  := do
-  let ba ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
-      ins.args 0#usize
-  match ba with
-  | beam.BeamArg.LiteralInt _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.BigInt _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.Atom _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.XReg _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.YReg _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.FReg _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.Label _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.LiteralRef _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.FloatBits _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.List _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.AllocList _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.TypedReg _ _ _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.Unsigned v =>
-    if v = 0#u64
-    then
-      let ce ← beam.derr_n (toStr "label number out of range") v
-      ok (core.result.Result.Err ce)
-    else
-      let i ← lift (UScalar.cast .U64 label_count)
-      if v >= i
-      then
-        let ce ← beam.derr_n (toStr "label number out of range") v
-        ok (core.result.Result.Err ce)
-      else
-        let i1 ← lift (UScalar.cast .Usize v)
-        let b ← Slice.index_usize defined i1
-        if b
-        then
-          let ce ← beam.derr_n (toStr "duplicate label") v
-          ok (core.result.Result.Err ce)
-        else ok (core.result.Result.Ok v)
-  | beam.BeamArg.Nil =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-  | beam.BeamArg.Char _ =>
-    let ce ← beam.derr (toStr "label operand must be unsigned")
-    ok (core.result.Result.Err ce)
-
-/-- [beamc_core::beam::validate::define_labels]: loop 0:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-@[rust_loop]
-def beam.validate.define_labels_loop
-  (m : beam.BeamModule) (defined : Slice Bool) (err : Option CompileError)
-  (i : Std.Usize) :
-  Result ((Slice Bool) × (Option CompileError))
-  := do
-  let i1 := alloc.vec.Vec.len m.code
-  if i < i1
-  then
-    let bi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        beam.BeamInstr) m.code i
-    if bi.opcode = beam.opcodes.OP_LABEL
-    then
-      let r ← beam.validate.label_def bi m.label_count defined
-      match r with
-      | core.result.Result.Ok l =>
-        let i2 ← lift (UScalar.cast .Usize l)
-        let s ← Slice.update defined i2 true
-        let i3 ← i + 1#usize
-        beam.validate.define_labels_loop m s err i3
-      | core.result.Result.Err ce =>
-        let i2 := alloc.vec.Vec.len m.code
-        beam.validate.define_labels_loop m defined (some ce) i2
-    else
-      let i2 ← i + 1#usize
-      beam.validate.define_labels_loop m defined err i2
-  else ok (defined, err)
-partial_fixpoint
-
-/-- [beamc_core::beam::validate::define_labels]:
-    Source: 'crates/beamc-core/src/beam/validate.rs' -/
-def beam.validate.define_labels
-  (m : beam.BeamModule) (defined : Slice Bool) :
-  Result ((core.result.Result Unit CompileError) × (Slice Bool))
-  := do
-  let (defined1, err) ←
-    beam.validate.define_labels_loop m defined none 0#usize
-  match err with
-  | none => ok (core.result.Result.Ok (), defined1)
-  | some ce => ok (core.result.Result.Err ce, defined1)
-
 /-- [beamc_core::beam::validate::check_code]:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 def beam.validate.check_code
   (m : beam.BeamModule) :
   Result (core.result.Result (alloc.vec.Vec Std.U32) CompileError)
   := do
-  let b ← alloc.vec.Vec.is_empty m.atoms
-  if b
-  then
-    let ce ← beam.derr (toStr "empty atom table")
-    ok (core.result.Result.Err ce)
-  else
-    if m.label_count = 0#u32
-    then
-      let i ← lift (UScalar.cast .U64 m.label_count)
-      let ce ← beam.derr_n (toStr "invalid label count") i
-      ok (core.result.Result.Err ce)
-    else
-      let i ← lift (UScalar.cast .Usize m.label_count)
-      let i1 := alloc.vec.Vec.len m.code
-      let i2 ← i1 + 1#usize
-      if i > i2
-      then
-        let i3 ← lift (UScalar.cast .U64 m.label_count)
-        let ce ← beam.derr_n (toStr "invalid label count") i3
-        ok (core.result.Result.Err ce)
-      else
-        let i3 ← lift (UScalar.cast .Usize m.label_count)
-        let defined ←
-          alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i3
-            false
-        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut defined)
-        let (r, s1) ← beam.validate.define_labels m s
-        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-        match cf with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          let i4 ← lift (UScalar.cast .Usize m.label_count)
-          let entry_arity ←
-            alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
-              Std.U32) i4 0#u32
-          let defined1 := deref_mut_back s1
-          let s2 := alloc.vec.Vec.deref defined1
-          let (s3, deref_mut_back1) ←
-            lift (alloc.vec.Vec.deref_mut entry_arity)
-          let (r1, s4) ← beam.validate.check_instrs m s2 s3
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            let entry_arity1 := deref_mut_back1 s4
-            let s5 := alloc.vec.Vec.deref entry_arity1
-            let r2 ← beam.validate.check_call_arities m s5
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let n := alloc.vec.Vec.len m.code
-              if n = 0#usize
-              then
-                let ce ←
-                  beam.derr (toStr "code does not end with int_code_end")
-                ok (core.result.Result.Err ce)
-              else
-                let i5 ← n - 1#usize
-                let bi ←
-                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                    beam.BeamInstr) m.code i5
-                if bi.opcode != beam.opcodes.OP_INT_CODE_END
-                then
-                  let ce ←
-                    beam.derr (toStr "code does not end with int_code_end")
-                  ok (core.result.Result.Err ce)
-                else
-                  if val != m.function_count
-                  then
-                    let i6 ← lift (UScalar.cast .U64 val)
-                    let ce ← beam.derr_n (toStr "function count mismatch") i6
-                    ok (core.result.Result.Err ce)
-                  else ok (core.result.Result.Ok entry_arity1)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError)
-                residual
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError)
-              residual
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError)
-            residual
+  let r ← beam.validate.check_labels m
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (UScalar.cast .Usize m.label_count)
+    let entry_arity ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+        0#u32
+    let s := alloc.vec.Vec.deref val
+    let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut entry_arity)
+    let (r1, s2) ← beam.validate.check_instrs m s s1
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let entry_arity1 := deref_mut_back s2
+      let s3 := alloc.vec.Vec.deref entry_arity1
+      let r2 ← beam.validate.check_code_end m s3 val1
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        ok (core.result.Result.Ok entry_arity1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      (alloc.vec.Vec Std.U32) (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::validate::check_literals]: loop 0:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
