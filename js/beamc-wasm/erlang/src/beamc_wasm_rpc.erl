@@ -90,8 +90,12 @@ open(Name, Method, Args, Options) ->
 recv(Port, Timeout) ->
     receive
         {Port, {data, <<?CHUNK, Data/binary>>}} ->
-            grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            {chunk, Data};
+            case beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))) of
+                ok -> {chunk, Data};
+                {error, Reason} ->
+                    close(Port),
+                    {error, Reason}
+            end;
         {Port, {data, <<?CREDIT_TO_GUEST, _:32>>}} ->
             recv(Port, Timeout);
         {Port, {data, <<?REPLY, Result/binary>>}} ->
@@ -134,15 +138,6 @@ flush(Port) ->
         {'DOWN', _, port, Port, _} -> flush(Port)
     after 0 ->
         ok
-    end.
-
-grant(_Port, 0) -> ok;
-grant(Port, Bytes) ->
-    %% After its terminal frame the host ends the port, possibly before this chunk is read.
-    try erlang:port_command(Port, beamc_wasm_frame:credit(Bytes)) of
-        true -> ok
-    catch
-        error:badarg -> ok
     end.
 
 deadline(infinity) -> infinity;

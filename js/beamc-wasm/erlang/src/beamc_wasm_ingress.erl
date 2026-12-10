@@ -73,17 +73,14 @@ supervise(Name, Listener, Handler, Acceptors) ->
 accept(Name, Listener, Handler) ->
     case beamc_wasm_port:open(Name) of
         {ok, Port} ->
-            ok = beamc_wasm_port:command(Port, [<<?ACCEPT, 0:32>>, beamc_wasm_frame:str(Listener)]),
-            receive
-                {Port, {data, <<?REQUEST, Flags, Rest/binary>>}} ->
-                    {ok, [Method, Url, Headers, Body]} = beamc_wasm_frame:decode([str, str, kv, rest], Rest),
-                    Request = #{port => Port, method => Method, url => Url, headers => Headers,
-                                body => case Flags band ?STREAM of 0 -> Body; _ -> stream end},
-                    hand_off(Port, Request, Handler),
-                    accept(Name, Listener, Handler);
-                {'DOWN', _, port, Port, Reason} ->
-                    beamc_wasm_port:finish(Port, ok),
-                    exit({slot_closed, Reason})
+            case beamc_wasm_port:command(Port, [<<?ACCEPT, 0:32>>, beamc_wasm_frame:str(Listener)]) of
+                ok -> await_request(Port, Name, Listener, Handler);
+                {error, Reason} ->
+                    %% The host refused the ACCEPT: this slot never opened. Retry after a
+                    %% pause, as for a port that could not be opened.
+                    beamc_wasm_port:close(Port),
+                    receive after 100 -> ok end,
+                    exit({no_slot, Reason})
             end;
         {error, enotsup} ->
             exit({no_slot, enotsup});
@@ -91,6 +88,19 @@ accept(Name, Listener, Handler) ->
             %% emfile and the like may pass: retry after a pause, not in a tight loop.
             receive after 100 -> ok end,
             exit({no_slot, Reason})
+    end.
+
+await_request(Port, Name, Listener, Handler) ->
+    receive
+        {Port, {data, <<?REQUEST, Flags, Rest/binary>>}} ->
+            {ok, [Method, Url, Headers, Body]} = beamc_wasm_frame:decode([str, str, kv, rest], Rest),
+            Request = #{port => Port, method => Method, url => Url, headers => Headers,
+                        body => case Flags band ?STREAM of 0 -> Body; _ -> stream end},
+            hand_off(Port, Request, Handler),
+            accept(Name, Listener, Handler);
+        {'DOWN', _, port, Port, Reason} ->
+            beamc_wasm_port:finish(Port, ok),
+            exit({slot_closed, Reason})
     end.
 
 hand_off(Port, Request, Handler) ->
@@ -153,8 +163,12 @@ read_chunk(#{port := Port}, Timeout) ->
         done -> eof;
         undefined ->
             put(?STATE(Port), reading),
-            beamc_wasm_port:grant(Port, ?BODY_WINDOW),
-            body_frame(Port, Timeout);
+            case beamc_wasm_port:grant(Port, ?BODY_WINDOW) of
+                ok -> body_frame(Port, Timeout);
+                {error, Reason} ->
+                    beamc_wasm_port:close(Port),
+                    {error, Reason}
+            end;
         reading ->
             body_frame(Port, Timeout)
     end.
@@ -162,8 +176,7 @@ read_chunk(#{port := Port}, Timeout) ->
 body_frame(Port, Timeout) ->
     receive
         {Port, {data, <<?REQUEST_BODY, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
-            {data, Data};
+            beamc_wasm_port:received(Port, byte_size(Data), {data, Data});
         {Port, {data, <<?REQUEST_END>>}} ->
             put(?STATE(Port), done),
             eof;
