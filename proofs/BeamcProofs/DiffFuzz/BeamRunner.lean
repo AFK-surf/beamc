@@ -943,6 +943,7 @@ private def runLine (answers : List (String × String)) (line : String) : String
               (.returned msg, { world with pending := world.pending ++ [(false, msg)] })
             else (.returned msg, world)
           | _ => (.raised badargExc, world)
+        fetch := fun world _ => (world.pending, { world with pending := [] })
         wait := fun world _ duration =>
           if !world.pending.isEmpty then
             (.arrived world.pending, { world with pending := [] })
