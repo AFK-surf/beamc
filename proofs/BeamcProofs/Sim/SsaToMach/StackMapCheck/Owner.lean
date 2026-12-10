@@ -1,8 +1,8 @@
 /-
 From a safepoint entry's label to its instruction: in an accepted table, entry `i` labelled
-`(b, k)` (with `k` an instruction of block `b`, and fewer than `2^32` instructions in that block)
-lies in instruction `k`'s range, so it carries every GC-traced value live across `k` and only
-roots defined on every path to it.
+`(b, k)` (with `k` an instruction of block `b`)
+lies in instruction `k`'s range (the checker bounds every block below `2^32 - 1` instructions),
+so it carries every GC-traced value live across `k` and only roots defined on every path to it.
 -/
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Sound
 
@@ -88,13 +88,14 @@ theorem labelled_entry_roots {f : ssa.SsaFunction} {webs : lower_rt.BsWebs}
     {sps : Slice lower_rt.Safepoint} (sound : StackMapSound f webs sps) {i b k : Nat}
     {blk : ssa.SsaBlock} (hi : i < sps.val.length) (lb : sps.val[i].block.val = b)
     (lk : sps.val[i].instr.val = k) (atB : f.blocks.val[b]? = some blk)
-    (kLt : k < blk.instrs.val.length) (small : blk.instrs.val.length < 2 ^ 32) :
+    (kLt : k < blk.instrs.val.length) :
     (∀ v, LiveAcross f b k v → GcVal f v →
       ∃ r ∈ sps.val[i].roots.val, r.1.val = v ∧
         ∃ h : v < f.val_types.val.length, kindOf f.val_types.val[v] = some r.2) ∧
     ∀ r ∈ sps.val[i].roots.val, ¬ Undef f r.1.val b k := by
   classical
-  obtain ⟨nbSmall, consts, _, pos, pos0, posN, per⟩ := sound
+  have small : blk.instrs.val.length < 2 ^ 32 := by have := sound.2.1 _ _ atB; omega
+  obtain ⟨nbSmall, _, consts, _, pos, pos0, posN, per⟩ := sound
   have bLt : b < f.blocks.val.length := (List.getElem?_eq_some_iff.1 atB).1
   have mono : ∀ b', b' < f.blocks.val.length → pos b' ≤ pos (b' + 1) := by
     intro b' h

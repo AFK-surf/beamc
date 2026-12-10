@@ -147,6 +147,20 @@ fn ascending_in_range(vals: &[ValId], lo: usize, hi: usize, nv: usize) -> bool {
     ok
 }
 
+/// Every block has fewer than `u32::MAX` instructions, so safepoint labels `(block, instr)`
+/// (`u32` fields) name instructions exactly.
+fn instrs_small(f: &SsaFunction) -> bool {
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if f.blocks[b].instrs.len() >= u32::MAX as usize {
+            ok = false;
+        }
+        b += 1;
+    }
+    ok
+}
+
 /// CSR shape of the certificate: `nb + 1` monotone offsets covering `vals`, every block's
 /// list strictly ascending and in range.
 fn cert_shape_ok(lv: &Liveness, nb: usize, nv: usize) -> bool {
@@ -427,6 +441,9 @@ pub fn verify_lower_rt(
     let nv = f.val_types.len();
     if nb >= u32::MAX as usize {
         return Err(err("too many blocks"));
+    }
+    if !instrs_small(f) {
+        return Err(err("too many instructions in a block"));
     }
     if !cert_shape_ok(lv, nb, nv) {
         return Err(err("liveness certificate is malformed"));

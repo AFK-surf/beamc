@@ -78,8 +78,8 @@ private theorem pair_decode {a b c d : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) 
 line's `SelectionRootsSound` is to establish exactly this structure (and remove `noCsr`).
 
 * `pB` — **P-B**: safepoint `i` was allocated for the instruction its entry names;
-* `pBSim` — **P-B-SIM** (with **P-LABEL32**): a frame stopped in instruction `(b, k)` is at the
-  call carrying a safepoint allocated for `(b, k)`;
+* `pBSim` — **P-B-SIM**: a frame stopped in instruction `(b, k)` is at the call carrying a
+  safepoint allocated for `(b, k)`;
 * `pRaRoots` — **P-RA-ROOTS**: tagged root rows are spilled values (`P_RA_ROOTS`);
 * `pRaLive` — **P-RA-LIVE** (location part; the value part is `SafepointRelFull`): a rooted
   value's frame location is its `ValueRoot` slot;
@@ -89,8 +89,7 @@ structure SelectionRoots {W : Type} (p : ssa.SsaProgram) (s : FullMachine.State 
     (place : Nat → Nat → Option Loc) : Prop where
   pB : ∀ f fm, fns f = some fm → P_B fm.low fm.owners
   pBSim : ∀ d pt, callPoint s d = some pt → ∀ f base b k, InstrPoint p pt f base b k →
-    ∃ i fm, spAt d = some (f, i) ∧ fns f = some fm ∧ fm.owners[i]? = some ((b <<< 32) ||| k) ∧
-      ∃ blk, f.blocks.val[b]? = some blk ∧ blk.instrs.val.length < 2 ^ 32
+    ∃ i fm, spAt d = some (f, i) ∧ fns f = some fm ∧ fm.owners[i]? = some ((b <<< 32) ||| k)
   pRaRoots : ∀ f fm, fns f = some fm → P_RA_ROOTS fm
   pRaLive : ∀ d f i fm (x : ssa.ValId) cold off, spAt d = some (f, i) → fns f = some fm →
     ValueRoot fm.input cold x off →
@@ -125,18 +124,17 @@ theorem checked_stack_maps_full {W : Type} {p : ssa.SsaProgram} {s : FullMachine
     CoversFull p s place frames := by
   intro d r v live
   obtain ⟨pt, regs, f, base, b, k, x, cp, _, ip, ⟨across, isTerm⟩, rEq, _⟩ := live
-  obtain ⟨i, fm, sp, fmAt, own, blk, atB, small⟩ := sel.pBSim d pt cp f base b k ip
+  obtain ⟨i, fm, sp, fmAt, own⟩ := sel.pBSim d pt cp f base b k ip
+  obtain ⟨_, _, blk, atB, kLt, _⟩ := ip
   obtain ⟨ssaEq, sound⟩ := h1 f fm fmAt
   rw [ssaEq] at sound
   obtain ⟨olen, oeq⟩ := sel.pB f fm fmAt
   have iLt : i < fm.low.safepoints.val.length := by
     have := (List.getElem?_eq_some_iff.1 own).1
     omega
-  have kLt : k < blk.instrs.val.length := by
-    obtain ⟨_, _, blk', atB', kLt', _⟩ := ip
-    rw [atB] at atB'; cases Option.some.inj atB'; exact kLt'
   have bLt : b < f.blocks.val.length := (List.getElem?_eq_some_iff.1 atB).1
   have nbSmall := sound.1
+  have smallK := sound.2.1 b blk atB
   have labels := oeq i iLt
   rw [own] at labels
   obtain ⟨lb, lk⟩ := pair_decode (by omega) (by omega)
@@ -146,7 +144,7 @@ theorem checked_stack_maps_full {W : Type} {p : ssa.SsaProgram} {s : FullMachine
   have iLt' : i < fm.low.safepoints.deref.val.length := by rw [hsv]; exact iLt
   have geq : fm.low.safepoints.deref.val[i] = fm.low.safepoints.val[i] := List.getElem_of_eq hsv _
   obtain ⟨rooted, _⟩ := labelled_entry_roots sound (i := i) (b := b) (k := k) iLt'
-    (by rw [geq]; exact lb.symm) (by rw [geq]; exact lk.symm) atB kLt small
+    (by rw [geq]; exact lb.symm) (by rw [geq]; exact lk.symm) atB kLt
   have xLt : x.val < f.val_types.val.length := (List.getElem?_eq_some_iff.1 isTerm).1
   have termAt : f.val_types.val[x.val] = .Term :=
     Option.some.inj ((List.getElem?_eq_getElem xLt).symm.trans isTerm)
