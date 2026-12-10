@@ -54,6 +54,10 @@ All tracks share:
   cargo test -p <your-crate> <specific_test>
   bash scripts/check-aeneas-subset.sh
   ```
+- Changing extracted `beamc-core` code: before a slice re-extraction (30+ minutes), run
+  `python3 scripts/aeneas-probe.py` (needs `proofs/scripts/setup-aeneas.sh`). It runs Charon + Aeneas on only
+  the functions changed since `origin/main`, every other function opaque, and reports translation errors
+  such as `Could not match the contexts` in seconds to minutes.
 - Before requesting Neon review:
   ```sh
   cargo check --workspace --all-targets
