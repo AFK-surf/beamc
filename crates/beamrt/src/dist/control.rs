@@ -460,7 +460,9 @@ pub(crate) fn create_channel(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 fn run_port(proc: &mut crate::Proc, driver: Arc<Driver>, node: Eterm, key: (u64, u32)) {
-    while let Some(message) = proc.receive_any(None) {
+    // Returning (not `die_now`) when the receiver is killed: `driver` and the frame buffers are
+    // dropped here, and the process exits with its pending reason.
+    while let Some(message) = proc.receive_any_or_exit() {
         if message == atom("dist_input") {
             let mut drained = 0;
             for _ in 0..32 {

@@ -9,7 +9,11 @@
 //! checked before anything is allocated. The `erl_nif` allocation functions are not either:
 //! as in OTP, they return null (or 0) to the NIF.
 //!
-//! The exit allocates nothing and does not unwind. It writes one fixed line to stderr: the
+//! A panic of the runtime is a broken invariant too: the panic hook every program installs
+//! ([`install_panic_hook`]) ends the instance as [`collection_short`] does.
+//!
+//! The exit allocates nothing and does not unwind. It writes one fixed line to stderr, best
+//! effort (only if stderr can take it without blocking, see [`report`]): the
 //! native write first sets `SIGPIPE` to be ignored (a `std::sync::Once`, already done by
 //! then on any program that wrote output), and the WASI one goes through `std`'s stderr
 //! lock, which nothing holds across an allocation. Then:
@@ -75,7 +79,7 @@ pub fn out_of_memory(bytes: usize) -> ! {
         line.push(b"beamrt: fatal: out of memory: cannot allocate ");
         line.push_decimal(bytes as u64);
         line.push(b" bytes\n");
-        let _ = crate::sys::fd::write_fd_all(2, line.as_bytes());
+        report(line.as_bytes());
     }
     #[cfg(not(target_arch = "wasm32"))]
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
@@ -101,7 +105,7 @@ pub fn collection_short(free: usize, need: usize) -> ! {
         line.push(b" of ");
         line.push_decimal(need as u64);
         line.push(b" words needed\n");
-        let _ = crate::sys::fd::write_fd_all(2, line.as_bytes());
+        report(line.as_bytes());
     }
     #[cfg(not(target_arch = "wasm32"))]
     std::process::abort();
@@ -109,15 +113,98 @@ pub fn collection_short(free: usize, need: usize) -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// Ends the runtime instance: the runtime panicked (a broken invariant, a failed `expect`,
+/// a thread that could not be created...). Installed as the panic hook of every program
+/// ([`install_panic_hook`]), it runs before any unwinding on the panicking thread, so a panic
+/// ends the instance whatever thread it is on and whatever the panic strategy of the build;
+/// as [`collection_short`]: native `abort()`, Wasm records `FATAL_INTERNAL_ERROR` and traps.
+///
+/// The hook itself allocates nothing; a panic with formatting arguments has its message
+/// allocated by `std` before the hook runs, and if that allocation fails the instance ends
+/// through [`out_of_memory`] (`_exit(75)`) instead.
+#[cold]
+#[inline(never)]
+pub fn panicked(info: &std::panic::PanicHookInfo<'_>) -> ! {
+    if enter() {
+        #[cfg(target_arch = "wasm32")]
+        record(beamc_wasm_abi::FATAL_INTERNAL_ERROR, 0);
+        let mut line = Line::new();
+        line.push(b"beamrt: fatal: internal error: panic");
+        if let Some(at) = info.location() {
+            line.push(b" at ");
+            line.push(at.file().as_bytes());
+            line.push(b":");
+            line.push_decimal(u64::from(at.line()));
+        }
+        if let Some(message) = info.payload_as_str() {
+            line.push(b": ");
+            line.push(message.as_bytes());
+        }
+        line.push_end(b"\n");
+        report(line.as_bytes());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::process::abort();
+    #[cfg(target_arch = "wasm32")]
+    core::arch::wasm32::unreachable()
+}
+
+/// Makes every panic of the runtime end the instance ([`panicked`]). Called once when a
+/// program starts; Rust hosts that only link the library (tests, benchmarks) keep their own.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| panicked(info)));
+}
+
+/// Writes the fatal line to stderr, best effort: it may not hold up the exit. Native: one
+/// `write` only when `poll` (timeout 0) reports stderr writable; the line is shorter than
+/// `PIPE_BUF`, so on a pipe (`POLLOUT`: at least that much room) the write does not block.
+/// Not writable (a full pipe nobody reads, a terminal stopped by flow control) or an error:
+/// the line is skipped. Wasm: the host's `fd_write` cannot block the instance on its own.
+///
+/// Known corners, accepted because the inherited fd 2 must not be switched to `O_NONBLOCK`
+/// (that would change it for every process sharing it): another thread may fill the pipe
+/// between `poll` and `write`, and a terminal stopped by flow control with less room than the
+/// line can still make the `write` wait.
+fn report(line: &[u8]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        const _: () = assert!(LINE_CAPACITY <= 512); // POSIX `PIPE_BUF` is at least 512
+        let mut fd = libc::pollfd {
+            fd: 2,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: plain libc calls on a local `pollfd` and the line's bytes; SIGPIPE is
+        // ignored first, so a closed pipe makes the write fail instead of killing the process.
+        crate::sys::fd::ignore_sigpipe();
+        unsafe {
+            if libc::poll(&mut fd, 1, 0) == 1 && fd.revents & libc::POLLOUT != 0 {
+                let _ = libc::write(2, line.as_ptr().cast(), line.len());
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = crate::sys::fd::write_fd_all(2, line);
+}
+
+const LINE_CAPACITY: usize = 256;
+
 /// A fixed-size line built without allocating.
 struct Line {
-    buf: [u8; 96],
+    buf: [u8; LINE_CAPACITY],
     len: usize,
 }
 
 impl Line {
     const fn new() -> Self {
-        Line { buf: [0; 96], len: 0 }
+        Line { buf: [0; LINE_CAPACITY], len: 0 }
+    }
+
+    /// Appends `bytes`, overwriting the tail if the line is full (its end always fits).
+    fn push_end(&mut self, bytes: &[u8]) {
+        let at = self.len.min(self.buf.len() - bytes.len());
+        self.buf[at..at + bytes.len()].copy_from_slice(bytes);
+        self.len = at + bytes.len();
     }
 
     fn push(&mut self, bytes: &[u8]) {

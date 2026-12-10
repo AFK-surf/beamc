@@ -234,3 +234,20 @@ A broken invariant of the runtime is reported the same way, as an internal error
 
 `libbeamrt.a`, the archive every program links, carries the runtime's global allocator. The archive is built by `crates/beamrt-static` (`cargo build -p beamrt-static`). The runtime library itself (`crates/beamrt`, a Rust library) defines none, so Rust hosts that link it keep their own allocator. Those hosts are the compiler's tests and the benchmarks, and in them a failed allocation is Rust's default abort.
 
+
+## Runtime failures (panics, stack overflow)
+
+A broken invariant of the runtime ends the whole instance, as OTP's `erl_exit`/`ERTS_ABORT_EXIT`
+ends the node:
+- **A panic** of the runtime on any thread (a failed `expect`, an `unreachable!`, a thread or
+  descriptor that could not be had) aborts the native program after one line
+  `beamrt: fatal: internal error: panic at <file>:<line>: <message>` on stderr (`SIGABRT`, a
+  core dump), or on Wasm records `FATAL_INTERNAL_ERROR` and traps. Every program installs this
+  panic hook at start, so the ending does not depend on the build's panic strategy or on which
+  thread panicked. A Rust host's `Proc` body that panics no longer exits its process with
+  `{rust_panic, Message}`: it ends the instance too.
+- **A fatal line is best effort**: it is written only when stderr can take it at once; when
+  stderr is not writable (a full pipe nobody reads, for one) it is skipped and the instance
+  ends immediately, with the same status.
+- **An OS stack overflow** of a scheduler thread hits the thread's guard page and ends the
+  native program with `SIGSEGV`. Process stacks are checked by the runtime itself.

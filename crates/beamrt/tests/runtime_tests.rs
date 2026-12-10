@@ -68,12 +68,6 @@ fn refc_binary_pressure_requests_collection() {
 }
 
 #[test]
-fn panic_becomes_exit_reason() {
-    let r = run(|_| panic!("boom"));
-    assert_eq!(r, "{rust_panic,<<\"boom\">>}");
-}
-
-#[test]
 fn ping_pong_and_selective_receive() {
     let r = run(|p| {
         let me = p.pid();

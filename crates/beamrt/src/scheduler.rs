@@ -2973,19 +2973,14 @@ extern "C" fn rust_entry(ctx: *mut ProcessCtx) -> u64 {
     };
     if let Some(f) = f {
         let mut h = unsafe { Proc::from_raw(p) };
+        // Only a `KillToken` (`die_now` in an unwinding build) ends the body early. Any panic
+        // ends the instance: a program's panic hook (`fatal::panicked`) aborts before anything
+        // unwinds, and in a Rust host without it the panic is not turned into an exit reason
+        // either.
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut h)));
-        let p = unsafe { from_ctx(ctx) };
         if let Err(e) = r {
             if !e.is::<KillToken>() {
-                let msg = e
-                    .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
-                    .or_else(|| e.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "panic".into());
-                p.exit_reason = Some(OwnedTerm::build(|f| {
-                    let b = heap::make_binary(f, msg.as_bytes());
-                    heap::make_tuple(f, &[crate::atom!("rust_panic"), b])
-                }));
+                std::process::abort();
             }
         }
     }
@@ -4336,7 +4331,11 @@ pub(crate) fn exit_helper(p: &mut Process) -> u64 {
     return BLOCK;
 }
 
-/// Terminates a stackful Rust `Proc` body and runs its destructors.
+/// Terminates a stackful Rust `Proc` body. In an unwinding build this unwinds it to
+/// `rust_entry`, running its destructors; in an aborting one (the program archive on OpenBSD
+/// and Wasm) the body's frames are left as they are, so a Rust body that runs in programs
+/// must not reach it: it returns when its `Proc` calls report a pending exit (as the
+/// distribution port receiver does with [`Proc::receive_any_or_exit`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn die_now(p: &mut Process) -> ! {
     mark_exit(p);
@@ -4346,9 +4345,12 @@ pub fn die_now(p: &mut Process) -> ! {
 #[cfg(not(target_arch = "wasm32"))]
 fn leave_process_stack(p: &mut Process) -> ! {
     let sp = asm_ctx::current_sp();
+    #[cfg(panic = "unwind")]
     if matches!(p.entry, Entry::Rust(_)) && sp >= p.stack_lo() && sp < p.stack_hi() {
         std::panic::resume_unwind(Box::new(KillToken));
     }
+    #[cfg(not(panic = "unwind"))]
+    let _ = sp;
     unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
     unreachable!("exited process resumed");
 }
