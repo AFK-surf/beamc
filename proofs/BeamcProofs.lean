@@ -445,6 +445,9 @@ import BeamcProofs.EncodeX86.LoadIdx
 import BeamcProofs.Sim.MachToIsa.X86BlockLoadIdx
 import BeamcProofs.Sim.MachToIsa.A64BlockLoadIdx
 import BeamcProofs.Sim.MachToIsa.Trap
+import BeamcProofs.Spec.F0Builtins
+import BeamcProofs.Sim.FullRepr
+import BeamcProofs.Sim.MachEv
 import BeamcProofs.Sim.SsaToMach.ColdStack
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.SsaSym.Fails
