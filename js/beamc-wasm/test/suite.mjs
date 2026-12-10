@@ -847,6 +847,31 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       if (platform.addressPolicy === false) return 'no policy on resolved addresses here: names only (README, TCP)';
     },
 
+    async 'tcp: a process that takes the messages itself (message/2) gets data past its window, eof and closed'() {
+      const ctl = ctlDriver();
+      let reads = 0;
+      const transport = {
+        async connect() {
+          let sent = 0;
+          const readable = new ReadableStream({
+            pull(controller) {
+              reads += 1;
+              if (sent === 3) controller.close();
+              else {
+                sent += 1;
+                controller.enqueue(new Uint8Array(1000).fill(sent));
+              }
+            },
+          }, { highWaterMark: 0 });
+          return { readable, writable: new WritableStream(), remote: 'fake', alpn: '', close: async () => undefined };
+        },
+      };
+      const reactor = await reactorFor('tcp-active', { drivers: [ctl, tcpDriver(transport)] });
+      await ctl.expect('tcp-active:ok');
+      await exitsWith(reactor, 0);
+      check(reads === 4, `${reads} socket reads: three chunks and the end`);
+    },
+
     async 'tcp: before STARTTLS the host reads once per recv, and plaintext left unread fails the upgrade'() {
       // A transport of our own: it counts the socket reads and gives what the test feeds.
       const ctl = ctlDriver();

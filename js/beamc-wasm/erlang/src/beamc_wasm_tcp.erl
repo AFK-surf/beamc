@@ -15,7 +15,7 @@
 %% read still outstanding: that plaintext would pass for data from inside TLS.
 -module(beamc_wasm_tcp).
 
--export([connect/3, send/2, send/3, recv/2, shutdown/1, starttls/2, close/1, remote/1, alpn/1]).
+-export([connect/3, send/2, send/3, recv/2, message/2, shutdown/1, starttls/2, close/1, remote/1, alpn/1]).
 
 -define(CONNECT, 1).
 -define(DATA, 2).
@@ -137,33 +137,81 @@ command(Port, Frame) ->
 
 %% Received data, eof once the peer sends no more, or closed once both directions ended.
 %% Reading grants the host credit for more. After eof, recv does not wait: it answers closed
-%% or the error if the port has ended meanwhile, else eof again.
+%% or the error if the port has ended meanwhile, else eof again. Frames are handled by
+%% message/2; recv waits for them, and before a STARTTLS upgrade asks for a read when nothing
+%% is there.
 -spec recv(port(), timeout()) -> {ok, binary()} | eof | closed | timeout | {error, term()}.
 recv(Port, Timeout) ->
     case get(?EOF_SEEN(Port)) =:= true of
-        true -> receive_data(Port, 0, eof);
-        false -> recv_more(Port, Timeout)
+        true -> recv_loop(Port, beamc_wasm_port:deadline(0), eof);
+        false -> recv_loop(Port, beamc_wasm_port:deadline(Timeout), timeout)
     end.
 
-recv_more(Port, Timeout) ->
-    case get(?PULL(Port)) of
-        undefined ->
-            receive_data(Port, Timeout);
-        _ ->
-            %% Data a read already brought comes first; else ask for a read, once.
-            receive
-                {Port, {data, <<?DATA_IN, Data/binary>>}} ->
-                    received(Port, Data);
-                {Port, {data, <<?READ_DONE>>}} ->
-                    put(?PULL(Port), idle),
-                    recv_more(Port, Timeout)
-            after 0 ->
+%% What is there comes first; else, before an upgrade, ask for a read (once), then wait
+%% until Deadline: internal frames do not extend it. On is what a wait that times out
+%% answers.
+recv_loop(Port, Deadline, On) ->
+    receive
+        {Port, {data, _}} = Msg -> recv_result(Port, Deadline, On, message(Port, Msg));
+        {'DOWN', _, port, Port, _} = Msg -> recv_result(Port, Deadline, On, message(Port, Msg))
+    after 0 ->
+        case On =:= timeout andalso get(?PULL(Port)) =:= idle of
+            true ->
                 case ask_read(Port) of
-                    ok -> receive_data(Port, Timeout);
+                    ok -> recv_wait(Port, Deadline, On);
                     Error -> Error
-                end
-            end
+                end;
+            false ->
+                recv_wait(Port, Deadline, On)
+        end
     end.
+
+recv_wait(Port, Deadline, On) ->
+    receive
+        {Port, {data, _}} = Msg -> recv_result(Port, Deadline, On, message(Port, Msg));
+        {'DOWN', _, port, Port, _} = Msg -> recv_result(Port, Deadline, On, message(Port, Msg))
+    after beamc_wasm_port:remaining(Deadline) ->
+        On
+    end.
+
+%% An internal frame: look again, which asks for the next read once a read is delivered.
+recv_result(Port, Deadline, On, ignore) -> recv_loop(Port, Deadline, On);
+recv_result(_Port, _Deadline, _On, Result) -> Result.
+
+%% What a message of the port's means, for a process that receives the port's messages
+%% itself, as with gen_tcp's active mode (a gen_server's handle_info, say). The same handling
+%% as recv/2: data grants the host credit back, so calling this is consuming it, and data
+%% still in the mailbox stays within the receive window. ignore is an internal frame (credit,
+%% a read delivered), already handled; unknown is a message that is not this connection's,
+%% {'EXIT', Port, _} included (a process that traps exits gets it after the result that ended
+%% the connection was delivered: ignore it). Before a STARTTLS upgrade nothing is read unless
+%% asked: use recv/2 until starttls/2 has returned, as message/2 never asks for a read and no
+%% data would arrive. Use the connection in the process that
+%% connected it (in a gen_server, connect in init/1): its state is in that process.
+-spec message(port(), term()) -> {ok, binary()} | eof | closed | {error, term()} | ignore | unknown.
+message(Port, {Port, {data, <<?DATA_IN, Data/binary>>}}) ->
+    received(Port, Data);
+message(Port, {Port, {data, <<?READ_DONE>>}}) ->
+    get(?PULL(Port)) =:= undefined orelse put(?PULL(Port), idle),
+    ignore;
+message(Port, {Port, {data, <<?EOF>>}}) ->
+    get(?PULL(Port)) =:= undefined orelse put(?PULL(Port), idle),
+    put(?EOF_SEEN(Port), true),
+    eof;
+message(Port, {Port, {data, <<?CLOSED>>}}) ->
+    finish(Port, closed);
+message(Port, {Port, {data, <<?CREDIT_TO_GUEST, Bytes:32>>}}) ->
+    beamc_wasm_port:add_credit(Port, Bytes),
+    ignore;
+message(Port, {Port, {data, <<?ERROR, Body/binary>>}}) ->
+    finish(Port, {error, beamc_wasm_frame:decode_error(Body)});
+message(Port, {Port, {data, Frame}}) ->
+    close(Port),
+    {error, {badframe, Frame}};
+message(Port, {'DOWN', _, port, Port, Reason}) ->
+    finish(Port, {error, {port_exit, Reason}});
+message(_Port, _Msg) ->
+    unknown.
 
 received(Port, Data) ->
     case beamc_wasm_port:received(Port, byte_size(Data), {ok, Data}) of
@@ -177,41 +225,6 @@ ask_read(Port) ->
         idle ->
             put(?PULL(Port), reading),
             command(Port, <<?READ>>)
-    end.
-
-receive_data(Port, Timeout) ->
-    receive_data(Port, Timeout, timeout).
-
-%% Waits for the next frame; On is what a wait that times out answers.
-receive_data(Port, Timeout, On) ->
-    receive
-        {Port, {data, <<?DATA_IN, Data/binary>>}} ->
-            received(Port, Data);
-        {Port, {data, <<?READ_DONE>>}} ->
-            %% The read is delivered (and taken, as recv takes what is there first): read again.
-            put(?PULL(Port), idle),
-            case ask_read(Port) of
-                ok -> receive_data(Port, Timeout, On);
-                Error -> Error
-            end;
-        {Port, {data, <<?EOF>>}} ->
-            get(?PULL(Port)) =:= undefined orelse put(?PULL(Port), idle),
-            put(?EOF_SEEN(Port), true),
-            eof;
-        {Port, {data, <<?CLOSED>>}} ->
-            finish(Port, closed);
-        {Port, {data, <<?CREDIT_TO_GUEST, Bytes:32>>}} ->
-            beamc_wasm_port:add_credit(Port, Bytes),
-            receive_data(Port, Timeout, On);
-        {Port, {data, <<?ERROR, Body/binary>>}} ->
-            finish(Port, {error, beamc_wasm_frame:decode_error(Body)});
-        {Port, {data, Frame}} ->
-            close(Port),
-            {error, {badframe, Frame}};
-        {'DOWN', _, port, Port, Reason} ->
-            finish(Port, {error, {port_exit, Reason}})
-    after Timeout ->
-        On
     end.
 
 %% Half-closes: no more data from this side. Reading goes on until eof.
