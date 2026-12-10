@@ -18,16 +18,20 @@ Deliberate differences from `8f466d8`, proposed to V2 as interface changes:
   values. The mirror adds `i64C`, `boolC` and `f64C`, so that `int` / `floatC` are the
   boxed term forms only.
 * **`Mul` on `I64`** (`OP_MUL_I64` = 12), requested by Front K for
-  schedule; V2 adds the Rust rule. `Mul` on `Term` stays unsupported.
+  schedule, and `Mul` on `Term` without an exit (`OP_MUL_TERM` = 13, `Raising`).
 * **I64 arithmetic without an exit is `Raising`** for now. `CoreToFullSsa` lowers it to
   `checkedI64` with no fail block, which raises `badarith` on overflow. The lead ruled
-  (2026-12-10) that its specified meaning is wrapping and pure. Front C changes the FullSsa
-  lowering after C1a; this branch then becomes `pure`, and `OP_*_I64` denotes the
-  wrapping result.
+  (2026-12-10) that its specified meaning is wrapping and pure. Once Front C changes the
+  FullSsa lowering (after C1a), this form gets its own operation codes
+  `OP_ADD/SUB/MUL_I64_WRAP`: pure, with no `Fails` node. `OP_*_I64` keeps the checked
+  meaning that the forms with an overflow exit need. One code cannot serve both: with
+  wrapping, `Fails` would always be false and the exit would never be taken.
 * The arena's `MAX_NODES` overflow (Rust returns node 0 and sets `overflow`) is not
   modelled. The extracted statements carry `ar.overflow = false` as a premise.
 * Word nodes (`Imm`, `Add` … `Opaque`) have no value-level meaning and are collapsed
-  into `word`.
+  into one `word` constructor. Arena indices therefore line up with the Rust arena only on
+  the value layer: two distinct Rust word nodes are equal here. The bridge lemma to the
+  extracted definitions must state its index correspondence for value nodes only.
 -/
 
 namespace BeamcProofs.SsaSym
@@ -51,6 +55,8 @@ def OP_CONS_HEAD : Nat := 8
 def OP_CONS_TAIL : Nat := 9
 /-- `OP_MUL_I64` (V2, for schedule's reordered `Mul`). -/
 def OP_MUL_I64 : Nat := 12
+/-- `OP_MUL_TERM` (V2). -/
+def OP_MUL_TERM : Nat := 13
 
 /-- The value layer of `ssa_sym::sym::Node`. -/
 inductive Node where
@@ -133,9 +139,8 @@ def valTypeCode : ssa.ValType → Nat
 def hasType (f : ssa.SsaFunction) (v : ssa.ValId) (t : ssa.ValType) : Bool :=
   (valType f v).map valTypeCode == some (valTypeCode t)
 
-private def pureDef (ar : Arena) (dst : ssa.ValId) (n : Node) : Arena × InstrSym :=
-  let (ar, s) := ar.intern n
-  (ar, ⟨.pure, [(dst, s)], NONE, none⟩)
+def pureDef (ar : Arena) (dst : ssa.ValId) (n : Node) : Arena × InstrSym :=
+  ((ar.intern n).1, ⟨.pure, [(dst, (ar.intern n).2)], NONE, none⟩)
 
 /-- `instr_sym`, with operand symbols `args` in `instr_uses` order. -/
 def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) :
@@ -148,16 +153,16 @@ def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : Lis
     let all (t : ssa.ValType) := hasType f dst t && hasType f lhs t && hasType f rhs t
     if all .I64 then
       let o := if kind = 0 then OP_ADD_I64 else if kind = 1 then OP_SUB_I64 else OP_MUL_I64
-      let (ar, s) := ar.intern (.op o a b)
-      let (ar, fl) := ar.intern (.fails o a b)
+      let r₁ := ar.intern (.op o a b)
+      let r₂ := r₁.1.intern (.fails o a b)
       match overflow with
-      | some _ => (ar, ⟨.fallible, [(dst, s)], fl, overflow⟩)
-      | none => (ar, ⟨.raising, [(dst, s)], fl, none⟩)
-    else if all .Term && overflow.isNone && kind < 2 then
-      let o := if kind = 0 then OP_ADD_TERM else OP_SUB_TERM
-      let (ar, s) := ar.intern (.op o a b)
-      let (ar, fl) := ar.intern (.fails o a b)
-      (ar, ⟨.raising, [(dst, s)], fl, none⟩)
+      | some _ => (r₂.1, ⟨.fallible, [(dst, r₁.2)], r₂.2, overflow⟩)
+      | none => (r₂.1, ⟨.raising, [(dst, r₁.2)], r₂.2, none⟩)
+    else if all .Term && overflow.isNone then
+      let o := if kind = 0 then OP_ADD_TERM else if kind = 1 then OP_SUB_TERM else OP_MUL_TERM
+      let r₁ := ar.intern (.op o a b)
+      let r₂ := r₁.1.intern (.fails o a b)
+      (r₂.1, ⟨.raising, [(dst, r₁.2)], r₂.2, none⟩)
     else (ar, .other .unsupported)
   match ins with
   | .ConstSmall dst n =>
@@ -190,8 +195,8 @@ def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : Lis
     else (ar, .other .unsupported)
   | .TupleGet dst tuple idx =>
     if hasType f tuple .Term && hasType f dst .Term then
-      let (ar, i) := ar.intern (.int (idx.val : Int))
-      pureDef ar dst (.op OP_TUPLE_GET (arg args 0) i)
+      let rᵢ := ar.intern (.int (idx.val : Int))
+      pureDef rᵢ.1 dst (.op OP_TUPLE_GET (arg args 0) rᵢ.2)
     else (ar, .other .unsupported)
   | .ConsHead dst list | .ConsTail dst list =>
     if hasType f list .Term && hasType f dst .Term then

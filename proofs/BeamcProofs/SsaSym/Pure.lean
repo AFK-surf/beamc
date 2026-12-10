@@ -391,12 +391,8 @@ theorem execPrim_pure (runtime : Runtime World) (s : State World) (body : PrimBl
 theorem opRow_pure {o : Nat} {a : FullVal} {b : Option FullVal} {p : Prim}
     {args : List FullVal} (row : opRow o a b = some (p, args)) : p.valueNumberable = true := by
   unfold opRow at row
-  repeat' split at row
-  all_goals
+  split at row <;> (try split_ifs at row) <;>
     first
-    | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at row
-       obtain ⟨_, _, rfl, rfl⟩ := row
-       rfl)
     | (simp only [Option.some.injEq, Prod.mk.injEq] at row
        obtain ⟨rfl, rfl⟩ := row
        rfl)

@@ -429,3 +429,6 @@ import BeamcProofs.Sim.MachToIsa.X86DecodeBoundary
 import BeamcProofs.Sim.SsaToMach.ColdStack
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.SsaSym.Fails
+import BeamcProofs.SsaSym.ArenaInstr
+import BeamcProofs.SsaSym.Term
+import BeamcProofs.SsaSym.Commute
