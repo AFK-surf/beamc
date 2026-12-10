@@ -40,41 +40,103 @@ impl CompileError {
     }
 }
 
-/// Top-level verified compilation pipeline (V1 -> V7) for a closed-world program.
-pub fn compile_program(
-    raw_modules: &[&[u8]],
+/// The raw `.beam` modules of one compilation, by index (`compile_program_with`'s input: a
+/// slice of slices is outside the Aeneas subset, so the orchestration reads them through this).
+pub trait RawModules {
+    fn count(&self) -> usize;
+    fn module(&self, i: usize) -> &[u8];
+}
+
+/// The non-extracted ends of the pipeline (`compile_program_with`): module reflection is kept
+/// per module (`record`, given the chunks `beam::take_reflection_chunks` took out of it), names
+/// the extra external functions instruction selection must keep (`extra_external`), and the
+/// encoder plus `module_reflection::attach` produce the output (`finish`).
+pub trait PipelineEnds<O> {
+    fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]);
+    fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId>;
+    fn finish(&mut self, mach: &mach::PhysMachProgram, target: Target) -> Result<O, CompileError>;
+}
+
+/// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
+/// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
+/// select and validate, then the ends' `finish`.
+pub fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
+    inputs: &I,
     target: Target,
     program_witness: &witness::ProgramWitness,
-) -> Result<encode::CompiledProgram, CompileError> {
-    let mut modules = Vec::with_capacity(raw_modules.len());
-    let mut reflection = Vec::with_capacity(raw_modules.len());
+    ends: &mut E,
+) -> Result<O, CompileError> {
+    let n = inputs.count();
+    let mut modules = Vec::with_capacity(n);
     let mut i = 0;
-    while i < raw_modules.len() {
-        let raw = raw_modules[i];
+    while i < n {
+        let raw = inputs.module(i);
         let mut module = beam::decode_module(raw)?;
-        // The only change reflection makes to the module (`stripReflection` in the proofs);
-        // `from_parts` reads it only.
         let (attributes, compile) = beam::take_reflection_chunks(&mut module);
-        reflection.push(module_reflection::ModuleReflection::from_parts(
-            &module, attributes, compile, raw,
-        ));
+        ends.record(&module, attributes, compile, raw);
         modules.push(module);
         i += 1;
     }
     let beam_prog = beam::BeamProgram { modules };
-    let core_ssa = ssa::lift_program(&beam_prog)?;
+    let core_ssa = ssa::program::lift_program(&beam_prog)?;
     let opt_ssa = opt::optimize_program(&core_ssa, program_witness)?;
     let low_ssa = lower_rt::lower_program(&opt_ssa, target)?;
-    let extra_external = module_reflection::reflected_fun_ids_for_low(&low_ssa, &reflection);
+    let extra_external = ends.extra_external(&low_ssa);
     let mach_prog = mach::select_and_validate_with_external(
         &low_ssa,
         target,
         &program_witness.regalloc,
         &extra_external,
     )?;
-    let mut program = encode::encode_program(&mach_prog, target)?;
-    module_reflection::attach(&mut program, reflection)?;
-    Ok(program)
+    ends.finish(&mach_prog, target)
+}
+
+struct SliceModules<'a>(&'a [&'a [u8]]);
+
+impl RawModules for SliceModules<'_> {
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+    fn module(&self, i: usize) -> &[u8] {
+        self.0[i]
+    }
+}
+
+/// The production ends: `ModuleReflection`, `reflected_fun_ids_for_low`, `encode_program` and
+/// `module_reflection::attach`.
+struct ProductionEnds {
+    reflection: Vec<module_reflection::ModuleReflection>,
+}
+
+impl PipelineEnds<encode::CompiledProgram> for ProductionEnds {
+    fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
+        self.reflection.push(module_reflection::ModuleReflection::from_parts(
+            module, attributes, compile, raw,
+        ));
+    }
+    fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
+        module_reflection::reflected_fun_ids_for_low(low, &self.reflection)
+    }
+    fn finish(
+        &mut self,
+        mach: &mach::PhysMachProgram,
+        target: Target,
+    ) -> Result<encode::CompiledProgram, CompileError> {
+        let mut program = encode::encode_program(mach, target)?;
+        module_reflection::attach(&mut program, core::mem::take(&mut self.reflection))?;
+        Ok(program)
+    }
+}
+
+/// Top-level verified compilation pipeline (V1 -> V7) for a closed-world program:
+/// `compile_program_with` with the production ends.
+pub fn compile_program(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    compile_program_with(&SliceModules(raw_modules), target, program_witness, &mut ends)
 }
 
 pub mod abi_names;

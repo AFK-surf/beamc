@@ -40,9 +40,11 @@ checks, V2's `linear_check`, B2's encoding route) are not on `main`, and no bind
 theorems names a mode. What exists: omitting `--cache-dir` turns every cache above off (they all
 go through `cas::Cas`); `BEAMC_VERIFY_SELECTION=strict` and `BEAMC_VERIFY_ENCODED=1` turn the two
 validators on. What cannot be set yet: the optimizer runs its default pass set, including passes
-without a hop. The mode enters the statement as a parameter of `compile_program` when the
-orchestration becomes a definition (`Production.compileProgram`, ORCH): the certified build is
-then one value of that parameter, not a claim about the build outside Lean.
+without a hop. The orchestration is a definition (`Production.compileProgram` is the extracted
+`compile_program_with`, ORCH); the mode enters it as a parameter with Front K's
+`build_mode` (`mode : u64`, passed by `compile_program_with` to the optimizer and `lower_rt`):
+the certified build is then one value of that parameter, not a claim about the build outside
+Lean.
 
 Progress is measured on two axes next to `OPEN TOTAL`: coverage (the share of functions and
 modules of the OTP corpus the certified build accepts) and cost (the certified build's compile
@@ -127,6 +129,7 @@ requires `abi` to mark exactly the runtime's exits, returns and runtime-call sit
 else.
 -/
 import BeamcProofs.Top.Obligations
+import BeamcProofs.Top.Orch
 
 namespace BeamcProofs.Top
 
@@ -217,9 +220,10 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
-  obtain ⟨st, spec, encoded⟩ := obligations.orchestration img compiledImg
+  obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
+    Orch.compileProgram_spec prod (prod.canonicalOrder raw) target witness img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
-    (fragment _ st spec) (obligations.compilation st img spec encoded agrees)
+    (fragment _ st spec) (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
 /-- The bytes at `pc` implement the straight-line effect of `op` on x86-64. -/

@@ -9,6 +9,7 @@
 #   bash proofs/scripts/extract.sh --slice mach       # production register validation and Mach kernels
 #   bash proofs/scripts/extract.sh --slice verify     # post-encoding validator encode::verify (V1.7c)
 #   bash proofs/scripts/extract.sh --slice reflect    # beam::take_reflection_chunks, over the Beam slice's types
+#   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -39,12 +40,12 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1 ;;
     --slice) shift; SLICES+=("$1") ;;
     --slice=*) SLICES+=("${1#--slice=}") ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "extract.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect orch)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -422,6 +423,41 @@ extract_reflect() {
   fi
 }
 
+# `compile_program_with` (the orchestration of `compile_program`): its six stage calls are
+# `--opaque` and resolved by `BeamcCore/Orch/FunsExternal.lean` to the existing translations;
+# `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
+extract_orch() {
+  local raw="$WORK/out-orch" generated="$WORK/orch" dst="$HERE/BeamcCore/Orch"
+  local llbc="$WORK/orch.llbc" log="$WORK/orch.log"
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::compile_program_with \
+    --opaque crate::beam::decode_module \
+    --opaque crate::beam::take_reflection_chunks \
+    --opaque crate::ssa::program::lift_program \
+    --opaque crate::opt::optimize_program \
+    --opaque crate::lower_rt::lower_program \
+    --opaque crate::mach::select_and_validate_with_external \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/Orch -namespace BeamcCore.Orch "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/Orch" "$HERE/BeamcCore" "$generated" \
+    BeamcCore.Orch || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # Extract one `--opaque`-bounded sub-slice of `crate::mach` into `$WORK/out-mach-<name>`.
 extract_mach_part() {
   local name="$1" starts="$2" opaques="$3"
@@ -633,6 +669,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = mach ]; then
     if extract_mach; then
       report mach proofs/BeamcCore/Mach
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = orch ]; then
+    if extract_orch; then
+      report orch proofs/BeamcCore/Orch
     else
       STATUS=1
     fi

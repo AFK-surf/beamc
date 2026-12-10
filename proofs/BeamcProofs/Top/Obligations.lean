@@ -403,13 +403,6 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : witness.ProgramWitness)
     (obj : Image) : Type where
-  /-- [O] `ORCH` (proposed Front K, next extraction sync): `compile_program` is the extracted
-  stages followed by `encode_program` / `attach`, exactly as `lib.rs:41-71` orders them. Becomes
-  `rfl`-level once the orchestration (without `encode`) is in an extracted slice. -/
-  orchestration : ∀ img, prod.compileProgram (prod.canonicalOrder raw) target witness = some img →
-    ∃ st, CompileSpec (prod.canonicalOrder raw) target witness
-        (prod.reflectedIds st.low (prod.canonicalOrder raw)) st ∧
-      prod.encodeProgram (prod.canonicalOrder raw) st.mach target = some img
   /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables`): what the driver wrote is
   what `compile_program` returns on the driver's module order (`DriverAgrees`, which also covers
   `P-OBJ`). -/
@@ -417,9 +410,10 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     ∃ img, prod.compileProgram (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
   /-- [S] The open obligations of the compilation the driver run denotes. -/
-  compilation : ∀ st img, CompileSpec (prod.canonicalOrder raw) target witness
-      (prod.reflectedIds st.low (prod.canonicalOrder raw)) st →
-    prod.encodeProgram (prod.canonicalOrder raw) st.mach target = some img → DriverAgrees obj img →
-    OpenObligations isa reds model block st witness img obj
+  compilation : ∀ st img, (∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
+      CompileSpec (prod.canonicalOrder raw) target witness (alloc.vec.Vec.deref extra) st ∧
+      prod.ends.extra_external eR st.low = ok extra ∧
+      prod.ends.finish eR st.mach target = ok (.Ok img, e1)) →
+    DriverAgrees obj img → OpenObligations isa reds model block st witness img obj
 
 end BeamcProofs.Top
