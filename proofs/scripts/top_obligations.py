@@ -44,7 +44,7 @@ OPTIMIZER_ITEMS = (
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
     "cache-key argument for v3_cache",
-    "cache-key argument for backend_cache",
+    "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
 ]
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
 # Weights (rule R8, lead 02:39): a field that merged several earlier items carries their number,
@@ -68,8 +68,16 @@ META_REMOVABLE = [
     ("META-REFLECT", "stripReflection is ModuleReflection::from_module's effect on the module (take Attr / CInf)"),
     ("META-IMAGE", "an Image is a CompiledProgram as loaded: text with relocations applied, tables by address"),
 ]
+# ASSUMED-DRIVER (lead 04:17): assertions about driver code that is not extracted. Each has a
+# constructive argument and tests but no Lean proof; it is neither an open formal obligation nor
+# permanently trusted. Every entry says what would have to be extracted to prove it. Moving an
+# item here from OPEN TOTAL is not proof progress: reports give all three numbers.
+ASSUMED_DRIVER = [
+    ("META-DRIVER", "Production.driver is the composition beamc-driver performs (read modules, compile_program, encode, write the object, invoke the linker)",
+     "extract beamc-driver's build path (main.rs / build.rs) up to the linker invocation"),
+]
 TCB = [
-    ("META-DRIVER", "Production.driver is what beamc-driver writes, after the system linker and the runtime loader"),
+    ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt; and the native wait (a runtime call, ABI to be fixed by V2's R-RT-RecvWait) agrees with runtime.wait. The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
@@ -229,7 +237,9 @@ def main(obligations_file):
     print("\n== Open items, layered (scoreboard) ==")
     print("OPEN TOTAL (weighted, authoritative): %d   FIELDS (Lean fields and rows, mechanical): %d"
           % (total, fields_total))
-    print("(TCB, not counted: %d   sub-goals, not counted: %d)" % (len(TCB), len(sub)))
+    print("ASSUMED-DRIVER (driver assertions argued and tested, not proved in Lean): %d   TCB (trusted, permanent): %d"
+          % (len(ASSUMED_DRIVER), len(TCB)))
+    print("(sub-goals, not counted: %d)" % len(sub))
     for label, n, kind in layers:
         print("  %3d  %-70s [%s]" % (n, label, kind))
     print("\n  top-level [O] fields:")
@@ -256,6 +266,9 @@ def main(obligations_file):
     print("  META removable:")
     for i, d in META_REMOVABLE:
         print("    %-20s %s" % (i, d))
+    print("\n== ASSUMED-DRIVER (driver code not extracted; argued and tested, not proved; not counted) ==")
+    for i, d, need in ASSUMED_DRIVER:
+        print("  %-20s %s\n  %-20s to prove: %s" % (i, d, "", need))
     print("\n== TCB (trusted, permanent, not counted) ==")
     for i, d in TCB:
         print("  %-20s %s" % (i, d))
