@@ -19,6 +19,20 @@ theorem key_equality (first second : opt.gvn.Key) :
   split <;> simp_all
   split <;> simp_all
 
+/-- The key component that records whether a checked arithmetic
+instruction has an overflow exit: `1` with an exit, `0` without. -/
+def exitCode (exit : Option ssa.BlockId) : Std.U64 :=
+  if exit.isSome then 1#u64 else 0#u64
+
+@[simp] theorem exit_code_eq (exit : Option ssa.BlockId) :
+    opt.gvn.exit_code exit = ok (exitCode exit) := by
+  cases exit <;> rfl
+
+theorem exitCode_inj {first second : Option ssa.BlockId}
+    (same : exitCode first = exitCode second) : first.isSome = second.isSome := by
+  have values := congrArg UScalar.val same
+  cases first <;> cases second <;> simp_all [exitCode]
+
 theorem ordered_operands_commute (left right : ssa.ValId) :
     opt.gvn.ordered left right = opt.gvn.ordered right left := by
   by_cases leftFirst : left ≤ right
@@ -41,7 +55,7 @@ theorem key_type_matches_destination {types : Slice ssa.ValType} {instr : ssa.Ss
     (numbered : opt.gvn.key_of types instr = ok (some (key, dst))) :
     ∃ ty, types.val[dst.val]? = some ty ∧ opt.gvn.ty_code ty = ok key.ty := by
   have checked : opt.gvn.tc types dst = ok key.ty := by
-    cases instr <;> simp only [opt.gvn.key_of, lift, bind_ok, bind_eq_ok] at numbered
+    cases instr <;> simp only [opt.gvn.key_of, exit_code_eq, lift, bind_ok, bind_eq_ok] at numbered
     all_goals
       first
       | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, dst) :=

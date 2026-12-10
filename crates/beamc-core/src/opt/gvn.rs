@@ -39,6 +39,17 @@ fn ordered(x: ValId, y: ValId) -> (u64, u64) {
     }
 }
 
+/// Whether arithmetic carries an overflow exit. It is part of the key, so a row without an
+/// exit never replaces one with an exit: the replaced row's overflow branch would be lost
+/// (an exit-free row's semantics do not say that it does not overflow). `IntDiv`, `IntRem`
+/// and `UnboxI64` always carry their failure exit.
+fn exit_code(exit: &Option<crate::ssa::BlockId>) -> u64 {
+    match exit {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
 /// Key of a value-numberable instruction (operands already substituted).
 fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
     match i {
@@ -99,7 +110,12 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
             },
             *dst,
         )),
-        SsaInstr::Add { dst, lhs, rhs, .. } => {
+        SsaInstr::Add {
+            dst,
+            lhs,
+            rhs,
+            overflow,
+        } => {
             let (a, b) = ordered(*lhs, *rhs);
             Some((
                 Key {
@@ -107,22 +123,32 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
                     ty: tc(tys, *dst),
                     a,
                     b,
-                    c: 0,
+                    c: exit_code(overflow),
                 },
                 *dst,
             ))
         }
-        SsaInstr::Sub { dst, lhs, rhs, .. } => Some((
+        SsaInstr::Sub {
+            dst,
+            lhs,
+            rhs,
+            overflow,
+        } => Some((
             Key {
                 op: 8,
                 ty: tc(tys, *dst),
                 a: lhs.0 as u64,
                 b: rhs.0 as u64,
-                c: 0,
+                c: exit_code(overflow),
             },
             *dst,
         )),
-        SsaInstr::Mul { dst, lhs, rhs, .. } => {
+        SsaInstr::Mul {
+            dst,
+            lhs,
+            rhs,
+            overflow,
+        } => {
             let (a, b) = ordered(*lhs, *rhs);
             Some((
                 Key {
@@ -130,7 +156,7 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
                     ty: tc(tys, *dst),
                     a,
                     b,
-                    c: 0,
+                    c: exit_code(overflow),
                 },
                 *dst,
             ))
@@ -348,6 +374,56 @@ mod tests {
     use crate::ssa::verify::{VERIFY_OK, verify_code};
     use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaTerm};
     use alloc::vec;
+
+    /// An exit-free `Add` does not replace a later `Add` with an overflow exit (that row's
+    /// overflow branch would be lost), and neither the other way round.
+    #[test]
+    fn exit_free_arithmetic_does_not_replace_checked_arithmetic() {
+        let (a, b) = (ValId(0), ValId(1));
+        let instrs = vec![
+            SsaInstr::Add {
+                dst: ValId(2),
+                lhs: a,
+                rhs: b,
+                overflow: None,
+            },
+            SsaInstr::Add {
+                dst: ValId(3),
+                lhs: a,
+                rhs: b,
+                overflow: Some(BlockId(1)),
+            },
+        ];
+        let mut p = SsaProgram {
+            functions: vec![SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 2,
+                conv: CallConv::UnboxedWorker,
+                param_types: vec![ValType::I64, ValType::I64],
+                ret_types: vec![ValType::I64, ValType::I64],
+                val_types: vec![ValType::I64; 4],
+                blocks: vec![
+                    SsaBlock {
+                        id: BlockId(0),
+                        params: vec![a, b],
+                        instrs: instrs.clone(),
+                        term: SsaTerm::Return(vec![ValId(2), ValId(3)]),
+                    },
+                    SsaBlock {
+                        id: BlockId(1),
+                        params: Vec::new(),
+                        instrs: Vec::new(),
+                        term: SsaTerm::Unreachable,
+                    },
+                ],
+            }],
+            ..SsaProgram::default()
+        };
+        assert_eq!(gvn(&mut p, 0), 0);
+        assert_eq!(p.functions[0].blocks[0].instrs, instrs);
+    }
 
     #[test]
     fn value_numbering_keeps_distinct_result_types() {
