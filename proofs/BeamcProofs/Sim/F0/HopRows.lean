@@ -25,10 +25,10 @@ empty instances (a jump to itself with no ops) would leave the op at that bounda
 * `HopOk`: the template lemmas' named premises (`ArchOk`, `AbiOk`, `HeapViewWriteOutside`,
   `FullReprFunctional`, `FullReprNotNonValue`), determinism (`ProgOk`), `FrameFits`,
   `Cert.WellFormed`, the F0 restriction `F0ApplyBifOnly`, `beamc_xret ≠ 0`, and `F0Rows`: every
-  certified boundary is one of the F0 rows above with its `*RowOk` and its lowered `FullSsa` row.
-  The `FullSsa` row shapes follow from `Cert.WellFormed.loweredInstr` / `loweredTerm`
-  (`programExt`) by computing `instrExt` / `termBlockExt`; that computation is not written yet, so
-  `RowCert` states them (open with `VERIFY-LINEAR-ROWS`, like each `*RowOk`).
+  certified boundary is one of the F0 rows above, given by its SSA form (`fc.InstrAt` /
+  `fc.TermAt`) and its `*RowOk` (open with `VERIFY-LINEAR-ROWS`). The lowered `FullSsa` row
+  follows from `Cert.WellFormed.loweredInstr` / `loweredTerm` (`lowered_reds`, `lowered_return`,
+  `lowered_tail`, `lowered_raise`, `lowered_jump`).
 * `ExitStacktraceErased` (**temporary**): see its docstring. It is used in exactly two places, the
   ends of `raise` (`raise_ends`) and of `tail_mfa`'s raised branch (`tail_raised_ends`).
 
