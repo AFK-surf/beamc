@@ -21,15 +21,16 @@ inductive RegionLiteralTest : Prim → List FullVal → FullVal → Prop where
   | i64LtTerm (left right : Int64) :
       RegionLiteralTest .cmpI64LtTerm [.i64 left, .i64 right]
         (.atom (if left < right then atomTrue else atomFalse))
-  | isFloat (value : FullVal) :
-      RegionLiteralTest .isFloat [value] (.bool (match value with | .floatBits _ => true | _ => false))
+  | isFloat (boxed : Bool) (value : FullVal) :
+      RegionLiteralTest (.isFloat boxed) [value]
+        (FullVal.ofBool boxed (match value with | .floatBits _ => true | _ => false))
 
 private theorem RegionLiteralTest.eval {World : Type} {op : Prim} {inputs : List FullVal}
     {value : FullVal} (checked : RegionLiteralTest op inputs value)
     (runtime : Runtime World) (caller : Nat) (process : Process World) :
     Prim.eval runtime caller process op inputs = .values [value] process [] := by
   cases checked with
-  | isFloat input => cases input <;> rfl
+  | isFloat boxed input => cases input <;> rfl
   | _ => rfl
 
 /-- Structural checks for a sequence of row edits at the same PC.

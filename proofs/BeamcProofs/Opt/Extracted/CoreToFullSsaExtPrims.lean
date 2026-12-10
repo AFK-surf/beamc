@@ -17,6 +17,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
 
+set_option maxHeartbeats 1000000 in
 /-- An uncaught production primitive outside the domain of `instr` becomes
 the lowered row of its `FullSsa` primitive. -/
 theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base : Nat}
@@ -27,7 +28,7 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
     (notTest : testPrim op = none)
     (lowered : primitiveWithOperands names op (args.val.map (operand entry)) = some (translated, operands)) :
     instrExt names f base entry (.Prim dsts op args none) link resume =
-      some (lowerPrimitive translated operands (dsts.val.map (slot entry)) none) := by
+      some (lowerPrimitive (boxResult f dsts.val translated) operands (dsts.val.map (slot entry)) none) := by
   cases op
   case Bif k m n => exact absurd rfl (notBif k m n)
   case GetException => exact absurd rfl notLanding.1
@@ -59,7 +60,8 @@ theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base 
     (exit : CoreToFullSsa.Internal.continuation f base fail = some failure)
     (ordinary : fail.bind (exceptionTarget f base) = none) :
     instrExt names f base entry (.Prim dsts op args fail) link resume =
-      some (lowerPrimitive translated operands (dsts.val.map (slot entry)) failure) := by
+      some (lowerPrimitive (boxResult f dsts.val translated) operands (dsts.val.map (slot entry))
+        failure) := by
   have noCall : callEdge (.Prim dsts op args fail) = none := by
     cases fail with
     | none => cases op <;> rfl
@@ -97,11 +99,12 @@ theorem instrExt_testArity_fail {names : List String} {f : ssa.SsaFunction} {bas
     (found : f.blocks.val[e.val]? = some target) (empty : target.params.val = [])
     (ordinary : handlerAt f e = none) :
     instrExt names f base entry (.Prim dsts (.TestArity n) args (some e)) link resume =
-      some (.ext (.primitive (.tupleArity n.val) (args.val.map (operand entry))
+      some (.ext (.primitive (boxResult f dsts.val (.tupleArity n.val)) (args.val.map (operand entry))
         (dsts.val.map (slot entry)) (some (blockPc f base e.val)))) := by
-  simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
-    CoreToFullSsa.Internal.continuation, found, empty, primitiveBlock, exceptionTarget, ordinary,
-    lowerPrimitive]
+  by_cases boxed : boxedFor f dsts.val = true <;>
+    simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+      CoreToFullSsa.Internal.continuation, found, empty, primitiveBlock, exceptionTarget, ordinary,
+      lowerPrimitive, boxed]
 
 /-- A timeout check with an ordinary failure edge. -/
 theorem instrExt_checkTimeout_fail {names : List String} {f : ssa.SsaFunction} {base : Nat}

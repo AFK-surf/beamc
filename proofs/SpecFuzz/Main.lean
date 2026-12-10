@@ -267,7 +267,9 @@ def prim (names : Array String) (tokens : List String) : M Prim := do
   | ["intRem"] => return .intRem false
   | ["intDivRaw"] => return .intDiv true
   | ["intRemRaw"] => return .intRem true
-  | ["isFloat"] => return .isFloat
+  -- `isFloat` into a `Bool` register (raw result); `isFloat boxed` into a `Term` one.
+  | ["isFloat"] => return .isFloat false
+  | ["isFloat", "boxed"] => return .isFloat true
   | ["floatFromTerm"] => return .floatFromTerm
   | ["floatBox"] => return .floatBox
   | ["floatUnbox"] => return .floatUnbox

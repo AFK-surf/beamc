@@ -1548,6 +1548,49 @@ private theorem hoist_isI64_eq {source target : Program}
     | none => rfl
     | some ty => cases ty <;> first | rfl | exact absurd hvtT hnotI64
 
+/-- A Boolean result's representation is preserved by the hoist: the types of existing
+values are kept, and every new value is a `Term`. -/
+private theorem hoist_boxedFor_eq {source target : Program}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi h : Usize}
+    {edit : Hoist before after facts next fi h}
+    (lay : HoistExtProgramLayout source target edit) (dsts : List ssa.ValId) :
+    CoreToFullSsa.boxedFor before dsts = CoreToFullSsa.boxedFor after dsts := by
+  match dsts with
+  | [] => rfl
+  | _ :: _ :: _ => rfl
+  | [dst] =>
+    simp only [CoreToFullSsa.boxedFor]
+    cases hvt : before.val_types.val[dst.val]? with
+    | some ty => rw [lay.proj.valTypesMono dst ty hvt]
+    | none =>
+      have hnotBool : after.val_types.val[dst.val]? ≠ some .Bool := by
+        intro hBool
+        have hge : before.val_types.val.length ≤ dst.val := List.getElem?_eq_none_iff.mp hvt
+        have htermOnly : ∀ {n : Nat} {fn : ssa.SsaFunction} {fxn : opt.facts.Facts},
+            EdgeRewrites fi edit.fail edit.position edit.marks edit.incoming before facts n fn fxn →
+            ∀ k, before.val_types.val.length ≤ k → fn.val_types.val[k]? ≠ some .Bool := by
+          intro n fn fxn rew; induction rew with
+          | start => intro k hk; rw [List.getElem?_eq_none hk]; simp
+          | @advance _ _ _ fcur _ _ _ _ _ step ih =>
+            cases step with
+            | existing _ _ => exact ih
+            | insert _ _ hem =>
+              obtain ⟨em⟩ := hem; have hvtEm := (emitted_struct em).2.2.2.2.2.2.2.1
+              intro k hk; rw [hvtEm]
+              by_cases hlt : k < fcur.val_types.val.length
+              · rw [List.getElem?_append_left hlt]; exact ih k hk
+              · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)]
+                cases k - fcur.val_types.val.length <;> simp
+        have h1 := congrArg (fun f : ssa.SsaFunction => f.val_types)
+          (RewriteSubst.apply_subst_rows edit.substituted).2.1
+        have h2 := congrArg (fun f : ssa.SsaFunction => f.val_types) edit.preparedEq
+        have hprepVt : after.val_types = edit.inserted.val_types := h1.trans h2
+        rw [hprepVt] at hBool
+        exact htermOnly edit.emitted dst.val hge hBool
+      cases hvtT : after.val_types.val[dst.val]? with
+      | none => rfl
+      | some ty => cases ty <;> first | rfl | exact absurd hvtT hnotBool
+
 /-- **Constructive `HoistRetainedInstrStatic` (`hoist_instr_subst_static`):**
 Derives `HoistRetainedInstrStatic lay bU row ins ins'` for ANY retained instruction `(bU, row)`
 from `opt.ir.instr_subst_uses`, `CoreToFullSsa.function`, `HoistLinkCompat`, and `HoistBeforeSsaWf`. -/
@@ -2118,7 +2161,8 @@ private theorem hoist_instr_subst_static {source target : Program}
           | some eT =>
             simp only [hcS] at hprojS; simp only [hcT] at hprojT
             cases hprojS; cases hprojT
-            refine .prim hus hsub0 hprojS0 hprojT0 rfl husesNonExempt ?_
+            refine .prim hus hsub0 hprojS0 hprojT0 (by
+                rw [CoreToFullSsa.resultRep_of_boxedFor (hoist_boxedFor_eq lay _)]) husesNonExempt ?_
               (hoist_continuation_match lay hwf hblkS hinsMem (fun fb hEq => by subst hEq; rfl) hcS hcT)
             intro dsts' hmapS _ d hd
             have hdstsEq : dsts' = dsts.val := by

@@ -381,13 +381,13 @@ condition and leaves both process and cursor unchanged. -/
 theorem runtime_guard {World : Type} {before after : ssa.SsaFunction} {c : opt.spec.Counted}
     (group : BitstringGroup before after c) (runtime : Runtime World) (caller : Nat)
     {process : Process World} {address : Nat} {ctx : MatchCtx}
-    (live : process.heap[address]? = some ctx) :
-    Prim.eval runtime caller process (.bsEnsureAtLeast group.width.val c.bs_unit.val false)
+    (boxed : Bool) (live : process.heap[address]? = some ctx) :
+    Prim.eval runtime caller process (.bsEnsureAtLeast group.width.val c.bs_unit.val boxed)
       [.matchCtx address] =
-    .values [.bool (decide (3 * c.bs_step.val + c.bs_bits.val ≤ ctx.remaining) &&
+    .values [FullVal.ofBool boxed (decide (3 * c.bs_step.val + c.bs_bits.val ≤ ctx.remaining) &&
       ((ctx.remaining - (3 * c.bs_step.val + c.bs_bits.val)) % max 1 c.bs_unit.val == 0))] process := by
-  simp only [Prim.eval_bsEnsureAtLeast runtime caller false live, group.widthValue,
-    Bool.false_eq_true, ite_false]
+  rw [Prim.eval_bsEnsureAtLeast runtime caller boxed live, group.widthValue]
+  cases boxed <;> rfl
 
 /-- The actual last guard instruction writes the branch value in FullSsa. -/
 theorem runtime_guard_step {World : Type} {before after : ssa.SsaFunction} {c : opt.spec.Counted}
@@ -403,13 +403,14 @@ theorem runtime_guard_step {World : Type} {before after : ssa.SsaFunction} {c : 
       ((ctx.remaining - (3 * c.bs_step.val + c.bs_bits.val)) % max 1 c.bs_unit.val == 0)
     step runtime program s =
       .next [] (s.advance.withRegs
-        (s.frame.regs.write (CoreToFullSsa.slot entry group.entryCondition) (.bool passed))) := by
+        (s.frame.regs.write (CoreToFullSsa.slot entry group.entryCondition)
+          (FullVal.ofBool (CoreToFullSsa.boxedFor after [group.entryCondition]) passed))) := by
   apply UnrollSimulation.primitive_step runtime program (args := [.matchCtx address])
   · rw [code, group.headerAt, Option.bind_some, group.headerCode, List.getLast?_append]
     simpa using CoreToFullSsa.instr_bsEnsureAtLeast_bool (base := base) (entry := entry)
       (link := link) (bits := group.width) (unit := c.bs_unit) group.guardDest group.guardArg
   · simp [read]
-  · exact runtime_guard group runtime s.currentModule live
+  · exact runtime_guard group runtime s.currentModule _ live
 
 /-- When the grouped check succeeds, any actual scalar cursor at its
 corresponding position and on the same bitstring passes the scalar test. -/
@@ -424,10 +425,10 @@ theorem runtime_scalar_guard {World : Type} {before after : ssa.SsaFunction} {c 
       [.matchCtx address] = .values [.bool true] start) :
     Prim.eval runtime caller current (.bsEnsureAtLeast c.bs_bits.val c.bs_unit.val false)
       [.matchCtx address] = .values [.bool true] current := by
-  have valid := (runtime_guard group runtime caller initialLive).symm.trans fast
+  have valid := (runtime_guard group runtime caller false initialLive).symm.trans fast
   have condition : (decide (3 * c.bs_step.val + c.bs_bits.val ≤ initial.remaining) &&
       ((initial.remaining - (3 * c.bs_step.val + c.bs_bits.val)) % max 1 c.bs_unit.val == 0)) =
-      true := by simpa only [PrimOutcome.values.injEq, List.cons.injEq, FullVal.bool.injEq,
+      true := by simpa only [FullVal.ofBool_raw, PrimOutcome.values.injEq, List.cons.injEq, FullVal.bool.injEq,
         and_true] using valid
   have ⟨enough, aligned⟩ := Bool.and_eq_true_iff.mp condition
   have ⟨room, congruent⟩ := scalar_guard stride (of_decide_eq_true enough)

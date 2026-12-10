@@ -319,10 +319,38 @@ private theorem test_heap_mono (runtime : Runtime World) (caller : Nat) (proc : 
     (∀ exc proc' tr, (ExtPrim.test op boxed).eval runtime caller proc args = .failed exc proc' tr →
       proc.heap.size ≤ proc'.heap.size) := by
   have values := (primEval_heap_mono runtime caller proc op args).1
-  simp only [ExtPrim.eval]
+  have unfolded : (ExtPrim.test op boxed).eval runtime caller proc args =
+      match op.eval runtime caller proc args with
+      | .values _ next events =>
+        .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events
+      | .failed _ _ _ =>
+        .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] proc
+      | .malformed => .malformed := rfl
+  rw [unfolded]
   split <;> refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;> cases h
   · exact values _ _ _ (by assumption)
   · exact Nat.le_refl _
+
+/-- A boxed Boolean row keeps the heap behaviour of its inner primitive. -/
+private theorem boxBool_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
+    (inner : ExtPrim) (args : List FullVal)
+    (ih : (∀ defs proc' tr, inner.eval runtime caller proc args = .values defs proc' tr →
+      proc.heap.size ≤ proc'.heap.size) ∧
+    (∀ exc proc' tr, inner.eval runtime caller proc args = .failed exc proc' tr →
+      proc.heap.size ≤ proc'.heap.size)) :
+    (∀ defs proc' tr, (ExtPrim.boxBool inner).eval runtime caller proc args = .values defs proc' tr →
+      proc.heap.size ≤ proc'.heap.size) ∧
+    (∀ exc proc' tr, (ExtPrim.boxBool inner).eval runtime caller proc args = .failed exc proc' tr →
+      proc.heap.size ≤ proc'.heap.size) := by
+  have unfolded : (ExtPrim.boxBool inner).eval runtime caller proc args =
+      match inner.eval runtime caller proc args with
+      | .values [.bool value] next events => .values [FullVal.ofBool true value] next events
+      | outcome => outcome := rfl
+  rw [unfolded]
+  split
+  · rename_i equal
+    exact ⟨fun _ _ _ h => by cases h; exact ih.1 _ _ _ equal, fun _ _ _ h => by cases h⟩
+  · exact ih
 
 private theorem extPrimEval_heap_mono (runtime : Runtime World) (caller : Nat) (proc : Process World)
     (op : ExtPrim) (args : List FullVal) :
@@ -330,13 +358,18 @@ private theorem extPrimEval_heap_mono (runtime : Runtime World) (caller : Nat) (
       proc.heap.size ≤ proc'.heap.size) ∧
     (∀ exc proc' tr, op.eval runtime caller proc args = .failed exc proc' tr →
       proc.heap.size ≤ proc'.heap.size) := by
-  unfold ExtPrim.eval
-  split
+  induction op generalizing args
+  case boxBool inner ih => exact boxBool_heap_mono runtime caller proc inner args (ih args)
+  case test op boxed => exact test_heap_mono runtime caller proc op boxed args
+  all_goals unfold ExtPrim.eval
+  all_goals (try split)
+  all_goals (try (exfalso; contradiction))
   all_goals first
     | exact primEval_heap_mono runtime caller proc _ _
     | exact test_heap_mono runtime caller proc _ _ args
     | (refine ⟨fun _ _ _ h => ?_, fun _ _ _ h => ?_⟩ <;>
-        (repeat' split at h) <;> (first | (cases h; exact Nat.le_refl _) | cases h))
+        (repeat' split at h) <;>
+          (first | (cases h; exact Nat.le_refl _) | cases h | (exfalso; simp_all) | simp_all))
 
 private theorem waitTimeout_heap_eq (runtime : Runtime World) {s s' : State World} {resume : Nat}
     {value : FullVal} {tr : Trace} (h : waitTimeout runtime s resume value = .next tr s') :

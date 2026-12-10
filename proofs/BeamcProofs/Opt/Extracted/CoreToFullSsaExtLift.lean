@@ -47,6 +47,7 @@ def toExt : LiftSsaExt.Primitive → ExtPrim
   | .checkTimeout => .checkTimeout
   | .raise kind => .raise kind
   | .test op boxed => .test op boxed
+  | .boxBool inner => .boxBool (toExt inner)
 
 def ofExt : ExtPrim → LiftSsaExt.Primitive
   | .reference op => .reference op
@@ -63,12 +64,13 @@ def ofExt : ExtPrim → LiftSsaExt.Primitive
   | .checkTimeout => .checkTimeout
   | .raise kind => .raise kind
   | .test op boxed => .test op boxed
+  | .boxBool inner => .boxBool (ofExt inner)
 
 theorem ofExt_toExt (p : LiftSsaExt.Primitive) : ofExt (toExt p) = p := by
-  cases p <;> simp [toExt, ofExt, cmpOfExt_extCmp]
+  induction p <;> simp_all [toExt, ofExt, cmpOfExt_extCmp]
 
 theorem toExt_ofExt (p : ExtPrim) : toExt (ofExt p) = p := by
-  cases p <;> simp [toExt, ofExt, extCmp_cmpOfExt]
+  induction p <;> simp_all [toExt, ofExt, extCmp_cmpOfExt]
 
 /-- Both sides give the same primitive table. -/
 theorem liftPrim_eq (names : List String) (op : ssa.PrimOp) :
@@ -115,6 +117,13 @@ theorem liftPrimitiveWithOperands_eq (names : List String) (op : ssa.PrimOp) (ar
       | none => rfl
       | some r => rfl
     all_goals rfl
+
+/-- Both sides pick the same result representation. -/
+theorem toExt_boxResult (f : ssa.SsaFunction) (dsts : List ssa.ValId) (p : LiftSsaExt.Primitive) :
+    toExt (LiftSsaExt.boxResult f dsts p) = boxResult f dsts (toExt p) := by
+  cases p <;> by_cases boxed : boxedFor f dsts = true <;>
+    simp [LiftSsaExt.boxResult, boxResult, toExt, LiftSsaExt.Primitive.producesBool,
+      extProducesBool, boxed]
 
 /-- The lift terminator translation is `termExt`. -/
 theorem liftTerm_eq : @LiftSsaExt.term = @termExt := by

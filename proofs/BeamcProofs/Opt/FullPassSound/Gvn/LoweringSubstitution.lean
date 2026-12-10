@@ -125,6 +125,8 @@ def referenceTypeReads : ssa.SsaInstr → List ssa.ValId
   | .Add dst _ _ _ | .Sub dst _ _ _ | .Mul dst _ _ _ => [dst]
   | .IntDiv dst lhs rhs _ | .IntRem dst lhs rhs _ => [dst, lhs, rhs]
   | .CmpEq dst lhs rhs | .CmpLt dst lhs rhs => [dst, lhs, rhs]
+  -- A Boolean primitive's representation follows its destination type (`resultRep`).
+  | .Prim dsts op _ _ => if (Extracted.CoreToFullSsa.prim op).isSome then dsts.val else []
   | _ => []
 
 /-- Concrete operand retargeting commutes with reference instruction
@@ -632,7 +634,15 @@ theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source
   case' CallBif _ _ _ _ exit => cases exit
   case' CallFun _ _ _ exit => cases exit
   case' CallApply _ _ _ _ exit => cases exit
-  case' Prim _ _ _ exit => cases exit
+  case' Prim dsts op _ exit =>
+    rcases (show Extracted.CoreToFullSsa.prim op = none ∨
+        ∀ p, Extracted.CoreToFullSsa.resultRep target dsts.val p =
+          Extracted.CoreToFullSsa.resultRep source dsts.val p from by
+      cases hp : Extracted.CoreToFullSsa.prim op
+      · exact .inl rfl
+      · exact .inr fun p => Extracted.CoreToFullSsa.resultRep_congr
+          (fun d hd => types d (by simp [referenceTypeReads, hp, hd])) p) with hnone | hrep
+    all_goals cases exit
   all_goals try rfl
   all_goals simp (config := {failIfUnchanged := false}) only [mapInstructionExits, Option.map_none]
   all_goals simp only [Extracted.CoreToFullSsa.instr]

@@ -127,7 +127,7 @@ theorem moved_step {runtime : Runtime World} {program : Program} {s first : Stat
 
 /-- Primitives that keep the heap, as in `SinkPositions`. -/
 def HeapReader : Prim → Prop
-  | .move | .boxI64 | .floatBox | .floatUnbox | .isFloat | .bsGetPosition | .bsEnsureAtLeast ..
+  | .move | .boxI64 | .floatBox | .floatUnbox | .isFloat _ | .bsGetPosition | .bsEnsureAtLeast ..
   | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm
   | .makeTuple | .makeFun _ | .tupleGet _
   | .consHead | .consTail | .discard => True
@@ -158,10 +158,13 @@ theorem kept_heap_block {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
     · simp [opt.ir.is_pure_prim, bind_ok] at keeps
     · obtain ⟨translated, opcode, continuation⟩ := Option.bind_eq_some_iff.mp linked
       obtain ⟨failure, _, result⟩ := Option.bind_eq_some_iff.mp continuation
-      have equal : Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
-          dsts.val.map (CoreToFullSsa.slot entry), failure⟩ = projected := Option.some.inj result
+      have equal : Block.prim ⟨CoreToFullSsa.resultRep f dsts.val translated,
+          args.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry),
+          failure⟩ = projected := Option.some.inj result
       subst projected
-      change HeapReader translated
+      change HeapReader (CoreToFullSsa.resultRep f dsts.val translated)
+      suffices reads : HeapReader translated by
+        cases translated <;> simp_all [HeapReader, CoreToFullSsa.resultRep]
       cases op <;> cases exit <;> simp [opt.ir.is_pure_prim, bind_ok] at keeps
       all_goals simp [CoreToFullSsa.prim] at opcode
       all_goals first

@@ -79,7 +79,12 @@ theorem reference_type_reads_bounded {f : ssa.SsaFunction} {row : U32} {column :
   cases instruction <;>
     simp only [referenceTypeReads, verifierInstructionUses, verifierDestinations, List.mem_cons,
       List.not_mem_nil, or_false] at reads ⊢
-  all_goals first | exact .inl reads | exact reads
+  all_goals first
+    | exact .inl reads
+    | exact reads
+    | (split at reads
+       · exact .inl reads
+       · exact absurd reads List.not_mem_nil)
 
 variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
   {run : PeepholeExecution input output fi initial final}

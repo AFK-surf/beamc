@@ -23,11 +23,26 @@ private theorem test_eval_terminal (runtime : Runtime World) (caller : Nat)
   simp only [Primitive.eval, FullSsa.ExtPrim.eval]
   split <;> simp_all [primitiveHasNoTerminal] <;> rfl
 
+/-- A boxed Boolean row records the events of its inner primitive. -/
+private theorem boxBool_eval_terminal (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (inner : Primitive) (args : List FullVal)
+    (ih : primitiveHasNoTerminal (inner.eval runtime caller process args)) :
+    primitiveHasNoTerminal ((Primitive.boxBool inner).eval runtime caller process args) := by
+  simp only [Primitive.eval]
+  split
+  · rename_i equal
+    rw [equal] at ih
+    exact ih
+  · exact ih
+
 private theorem primitive_eval_terminal (runtime : Runtime World) (caller : Nat)
     (process : Process World) (op : Primitive) (args : List FullVal) :
     primitiveHasNoTerminal (op.eval runtime caller process args) := by
-  unfold Primitive.eval
-  split
+  induction op generalizing args
+  case boxBool inner ih => exact boxBool_eval_terminal runtime caller process inner args (ih args)
+  case test op boxed => exact test_eval_terminal runtime caller process op boxed args
+  all_goals unfold Primitive.eval
+  all_goals (try split)
   all_goals
     first
     | exact eval_terminal _ _ _ _ _

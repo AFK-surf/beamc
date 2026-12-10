@@ -235,10 +235,49 @@ private def divide (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
   let prim := if remainder then Prim.intRem raw else Prim.intDiv raw
   return operation entry prim dst [operand entry lhs, operand entry rhs] exit
 
+/-- Whether a Boolean result is boxed: for a single destination, unless it is `Bool`-typed
+(production's `finish_bool` keeps the raw 0/1 only for a `Bool`/`I64` destination, and
+`wf.rs` admits only `Bool` or `Term` results for tests and comparisons). With no destination or
+with several (not a Boolean producer's row), `false`. -/
+def boxedFor (f : ssa.SsaFunction) : List ssa.ValId → Bool
+  | [dst] =>
+    match f.val_types.val[dst.val]? with
+    | some .Bool => false
+    | _ => true
+  | _ => false
+
+/-- A Boolean reference primitive (`isFloat`, `bsEnsureAtLeast`) takes the representation its
+destination selects (`boxedFor`); every other primitive is unchanged. -/
+@[simp] def resultRep (f : ssa.SsaFunction) (dsts : List ssa.ValId) : Prim → Prim
+  | .isFloat _ => .isFloat (boxedFor f dsts)
+  | .bsEnsureAtLeast width unit _ => .bsEnsureAtLeast width unit (boxedFor f dsts)
+  | other => other
+
+/-- The representation depends on the function only through `boxedFor`. -/
+theorem resultRep_of_boxedFor {f g : ssa.SsaFunction} {dsts : List ssa.ValId}
+    (same : boxedFor f dsts = boxedFor g dsts) (p : Prim) :
+    resultRep f dsts p = resultRep g dsts p := by
+  cases p <;> simp only [resultRep, same]
+
+/-- Two functions that agree on the types of the destinations pick the same representation. -/
+theorem resultRep_congr {f g : ssa.SsaFunction} {dsts : List ssa.ValId}
+    (types : ∀ d ∈ dsts, g.val_types.val[d.val]? = f.val_types.val[d.val]?) (p : Prim) :
+    resultRep g dsts p = resultRep f dsts p := by
+  have same : boxedFor g dsts = boxedFor f dsts := by
+    match dsts, types with
+    | [], _ => rfl
+    | [d], types => simp only [boxedFor, types d (by simp)]
+    | _ :: _ :: _, _ => rfl
+  exact resultRep_of_boxedFor same p
+
+theorem resultRep_bsStartMatch {f : ssa.SsaFunction} {dsts : List ssa.ValId} {p : Prim}
+    (h : resultRep f dsts p = .bsStartMatch) : p = .bsStartMatch := by
+  cases p <;> simp_all
+
 /-- CoreSSA primitives whose argument and result shapes are represented by
 the reference machine. The compiler-only tuple reuse hint has no result effect. -/
 def prim : ssa.PrimOp → Option Prim
-  | .TypeTest .Float => some .isFloat
+  | .TypeTest .Float => some (.isFloat false)
   | .FloatBox => some .floatBox
   | .FloatUnbox => some .floatUnbox
   | .FloatFromTerm => some .floatFromTerm
@@ -311,6 +350,7 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
       | _ => none
     | _, _ => do
       let translated ← prim op
+      let translated := resultRep f dsts.val translated
       let exit ← continuation f base fail
       return .prim ⟨translated, args.val.map (operand entry), dsts.val.map (slot entry), exit⟩
   | .CallDirect dsts id args none, link =>
@@ -362,7 +402,7 @@ theorem instr_bsEnsureAtLeast_bool {f : ssa.SsaFunction} {base : Nat}
     {dst context : ssa.ValId} {bits : U64} {unit : U32}
     (destinations : dsts.val = [dst]) (arguments : args.val = [context]) :
     instr f base entry (.Prim dsts (.BsEnsureAtLeast bits unit) args none) link =
-      some (.prim ⟨.bsEnsureAtLeast bits.val unit.val false, [operand entry context],
+      some (.prim ⟨.bsEnsureAtLeast bits.val unit.val (boxedFor f [dst]), [operand entry context],
         [slot entry dst], none⟩) := by
   simp [instr, prim, destinations, arguments, continuation]
 
@@ -1503,7 +1543,9 @@ protected theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : Li
         · rw [hc] at h; cases h
         · rw [hc] at h; dsimp only at h; cases h
           refine ⟨rfl, fun hst => ?_, fun p hfail => ?_⟩
-          · dsimp only at hst; subst hst
+          · dsimp only at hst
+            have hst := resultRep_bsStartMatch hst
+            subst hst
             have hop := prim_eq_bsStartMatch hp
             subst hop
             exact ⟨dsts, args, fail, rfl⟩

@@ -50,12 +50,18 @@ theorem float_projection (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.Va
     (link : CoreToFullSsa.Link) {op : ssa.PrimOp} {prim : Prim} {dst src : ssa.ValId} {code : ssa.SsaInstr}
     (shape : FloatConversion op dst src code) (operation : CoreToFullSsa.prim op = some prim) :
     CoreToFullSsa.instr f base entry code link =
-      some (.prim ⟨prim, [CoreToFullSsa.operand entry src], [CoreToFullSsa.slot entry dst], none⟩) := by
+      some (.prim ⟨CoreToFullSsa.resultRep f [dst] prim, [CoreToFullSsa.operand entry src],
+        [CoreToFullSsa.slot entry dst], none⟩) := by
   cases code <;> try contradiction
   rename_i dsts actual args fail
   obtain ⟨rfl, dstsEq, argsEq, rfl⟩ := shape
   simp [CoreToFullSsa.instr, operation, dstsEq, argsEq]
-  cases actual <;> first | rfl | cases operation
+  cases actual
+  all_goals (try (rename_i kind; cases kind))
+  all_goals first
+    | rfl
+    | (simp_all [CoreToFullSsa.prim]; done)
+    | (simp [CoreToFullSsa.prim] at operation)
 
 theorem int_roundtrip (runtime : Runtime World) (caller : Nat) (process : Process World)
     (value : Int) (range : fixMin ≤ value ∧ value ≤ fixMax) :
@@ -71,7 +77,7 @@ theorem int_roundtrip (runtime : Runtime World) (caller : Nat) (process : Proces
   rw [← original]
 
 theorem float_roundtrip (runtime : Runtime World) (caller : Nat) (process : Process World) (bits : UInt64) :
-    Prim.eval runtime caller process .isFloat [.floatBits bits] = .values [.bool true] process ∧
+    Prim.eval runtime caller process (.isFloat false) [.floatBits bits] = .values [.bool true] process ∧
     Prim.eval runtime caller process .floatUnbox [.floatBits bits] = .values [.f64 bits] process ∧
     Prim.eval runtime caller process .floatBox [.f64 bits] = .values [.floatBits bits] process :=
   ⟨rfl, rfl, rfl⟩

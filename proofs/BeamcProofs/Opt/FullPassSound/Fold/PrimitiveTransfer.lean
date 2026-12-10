@@ -230,7 +230,7 @@ private theorem compiled_reference_primitive {actual : Block}
     (ordinary : ∀ intrinsic modAtom funAtom, op ≠ .Bif intrinsic modAtom funAtom)
     (lowered : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts op args fail) code.link = some actual) :
     ∃ op' exit, CoreToFullSsa.prim op = some op' ∧
-      actual = .prim ⟨op', args.val.map (operand code.entry.params.val),
+      actual = .prim ⟨CoreToFullSsa.resultRep f dsts.val op', args.val.map (operand code.entry.params.val),
         dsts.val.map (slot code.entry.params.val), exit⟩ := by
   cases op
   case Bif intrinsic modAtom funAtom => exact False.elim (ordinary intrinsic modAtom funAtom rfl)
@@ -242,7 +242,7 @@ private theorem compiled_reference_primitive {actual : Block}
 
 private theorem floating_test_arity {a : List FullVal} {before after : Process World} {trace : Trace}
     {caller : Nat}
-    (actual : Prim.eval runtime caller before .isFloat a = .values [value] after trace) :
+    {rep : Bool} (actual : Prim.eval runtime caller before (.isFloat rep) a = .values [value] after trace) :
     a.length = 1 := by
   cases a with
   | nil => cases actual
@@ -301,11 +301,13 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
   obtain ⟨semantic, exit, selected, rfl⟩ :=
     compiled_reference_primitive (fun intrinsic modAtom funAtom equal => b ⟨intrinsic, modAtom, funAtom, equal⟩) lowered
   have ready : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts op args fail) code.link =
-      some (.prim ⟨semantic, args.val.map (operand code.entry.params.val), [slot code.entry.params.val dst], exit⟩) := by
+      some (.prim ⟨CoreToFullSsa.resultRep f dsts.val semantic, args.val.map (operand code.entry.params.val),
+        [slot code.entry.params.val dst], exit⟩) := by
     simpa only [definesOne, List.map_cons, List.map_nil] using lowered
   have writes : dst ∈ verifierDestinations (.Prim dsts op args fail) := by
     simp [verifierDestinations, definesOne]
   cases op <;> simp only [CoreToFullSsa.prim, reduceCtorEq] at selected
+  all_goals (try (obtain rfl := Option.some.inj selected; simp only [CoreToFullSsa.resultRep] at ready))
   all_goals try solve | cases Result.ok_injective outs; trivial
   case FloatBox =>
     cases Option.some.inj selected
@@ -407,6 +409,7 @@ theorem checked_primitive_result
   subst single
   rw [onlyResult] at evaluated
   cases op <;> simp only [CoreToFullSsa.prim, reduceCtorEq] at loweredOp
+  all_goals (try (obtain rfl := Option.some.inj loweredOp; simp only [CoreToFullSsa.resultRep] at evaluated))
   all_goals try solve | cases Result.ok_injective shape; trivial
   case FloatBox =>
     cases Option.some.inj loweredOp

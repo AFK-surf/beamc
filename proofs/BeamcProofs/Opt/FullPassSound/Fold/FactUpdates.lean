@@ -28,6 +28,12 @@ def factValue : FullVal → V
   | .floatBits _ | .f64 _ => .float
   | _ => .other
 
+/-- The fact lattice already identifies a raw Boolean with the atom of the same truth
+value, so both representations (`FullVal.ofBool`) have the same abstract value. -/
+theorem factValue_ofBool (boxed value : Bool) :
+    factValue (FullVal.ofBool boxed value) = factValue (.bool value) := by
+  cases boxed <;> cases value <;> rfl
+
 /-- A fact holds for all values realized in the indicated SSA slot. The
 realization relation can include multiple visits and recursive activations. -/
 def ValueFacts (realized : Nat → Nat → FullVal → Prop) (rows : FactRows) : Prop :=
