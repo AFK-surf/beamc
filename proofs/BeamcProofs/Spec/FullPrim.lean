@@ -121,6 +121,10 @@ inductive TypeTest where
   | map
   deriving Repr
 
+/-- A `.legacy` fun only arises from embedding a core `Spec.Val` (`FullVal.ofVal`);
+no FullBeam instruction creates one, and calling it is stuck as well
+(`FullMachine` `callFun`). It carries no arity, so `is_function/2` on it is left
+undefined. SPEC-UNMODELED: legacy fun arity. -/
 private def funArity : FunRef → Option Nat
   | .local _ _ arity | .exported _ _ arity => some arity
   | .legacy _ => none
