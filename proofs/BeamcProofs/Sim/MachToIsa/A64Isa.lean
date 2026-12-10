@@ -189,6 +189,10 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
         else BitVec.ofNat 64 s.pc + (hi ++ lo).signExtend 64)).adv
   /-- `BR Xn` (Arm ARM C6.2, BR): branch to the address in `Xn` (`31` reads `XZR`). -/
   | br {s rn} : ExecA64 s (.br rn) { s with pc := (s.rz rn).toNat }
+  /-- `BLR Xn` (Arm ARM C6.2, BLR): branch with link to the address in `Xn` (`31` reads `XZR`).
+  The target is read before the link write (`X30 := PC + 4`), so `BLR X30` jumps to the old
+  `X30`. -/
+  | blr {s rn} : ExecA64 s (.blr rn) { s.wz 30 (BitVec.ofNat 64 (s.pc + 4)) with pc := (s.rz rn).toNat }
   | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
       ExecA64 s (.branch false imm26) { s with pc := t }
   | branchLink {s imm26 t} : brTarget s.pc imm26.toInt = some t →

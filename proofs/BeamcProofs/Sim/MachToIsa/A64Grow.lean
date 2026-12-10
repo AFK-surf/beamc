@@ -417,10 +417,10 @@ theorem a64_emit_growStack (e : encode.aarch64.A64Emitter) (st : encode.aarch64.
       (by simpa using hr16) d17 d18 hd4 hc
 
 /-- `MachEv` (G1) ops whose production bytes have their ISA-level facts here: `a64_emit_frameEnter`, `a64_emit_frameExit`, `a64_emit_ret`, `a64_emit_growStack` + `a64_grow_prefix_run` / `a64_grow_suffix_run`, `a64_emit_trap` + `brk0_no_step` (`Trap.lean`).
-Read by `top-obligations.sh`. The bridges to `MachEv`'s posts come with `MachEv` itself; the call
-ops are V1.5. -/
+Read by `top-obligations.sh`; the call ops' lemmas are in `A64Call.lean` / `A64CallEv.lean` (V1.5). -/
 def EncodedEvA64 : beamc_core.mach.MachOp → Prop
   | .FrameEnter _ | .FrameExit _ | .Ret | .GrowStack _ | .Trap => True
+  | .CallFunc _ _ | .CallInd _ _ | .TailJmpFunc _ | .TailJmpInd _ | .CallRt _ _ => True
   | _ => False
 
 end BeamcProofs.Sim

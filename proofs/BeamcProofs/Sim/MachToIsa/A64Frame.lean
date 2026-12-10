@@ -20,11 +20,13 @@ def a64FrameSaves (mask : Nat) : List Nat := selCsrs a64CsrList mask ++ [30]
 `frame - 8 (n + 1 - k)` and LR at `frame - 8`. -/
 def a64SlotBase (frame mask : Nat) : Nat := frame - 8 * ((selCsrs a64CsrList mask).length + 1)
 
-/-- Frame sizes the frame proofs cover: nonzero, 8-byte multiples, room for the save slots,
-at most `32768` (`mach::MAX_FRAME_BYTES` is `32752`). -/
+/-- Frame sizes the frame proofs cover: nonzero, 16-byte multiples, room for the save slots,
+at most `32768` (`mach::MAX_FRAME_BYTES` is `32752`); 16-byte multiples keep SP aligned. -/
 structure A64FrameOk (frame mask : Nat) : Prop where
   ne : frame ≠ 0
-  al : frame % 8 = 0
+  /-- SP stays 16-aligned after the frame is allocated (the SP-based `STP`/`LDP` would fault on
+  hardware otherwise; the ISA model does not check alignment). -/
+  al : frame % 16 = 0
   room : 8 * ((selCsrs a64CsrList mask).length + 1) ≤ frame
   le : frame ≤ 32768
 
@@ -78,7 +80,7 @@ theorem a64_emit_frameEnter (e : encode.aarch64.A64Emitter) (st : encode.aarch64
                    (a64SlotBase frame.val st.saved_csr_mask.val)
                    ((a64FrameSaves st.saved_csr_mask.val).map s.x) } := by
   have hfv := frame_i32 frame hf.le
-  have hroom := hf.room; have hal := hf.al; have hle := hf.le; have hne0 := hf.ne
+  have hroom := hf.room; have hal : frame.val % 8 = 0 := (by have := hf.al; omega); have hle := hf.le; have hne0 := hf.ne
   have hn7 := selCsrs_len7 st.saved_csr_mask.val
   obtain ⟨e1, ws1, he1, hb1, hl1, hr1⟩ := sp_adjust_run e true frame hf.ne (by omega) (by omega)
   have hbuf1 : e1.buf.val.length + 64 ≤ U32.max := by rw [hb1, List.length_append, flat_len]; omega
@@ -232,7 +234,7 @@ theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (
                    (a64FrameSaves mask.val),
                  sp := s.sp + BitVec.ofNat 64 frame.val } := by
   have hfv := frame_i32 frame hf.le
-  have hroom := hf.room; have hal := hf.al; have hle := hf.le; have hne0 := hf.ne
+  have hroom := hf.room; have hal : frame.val % 8 = 0 := (by have := hf.al; omega); have hle := hf.le; have hne0 := hf.ne
   have hn7 := selCsrs_len7 mask.val
   have finish : ∀ (e2 : encode.aarch64.A64Emitter) ws2,
       e2.buf.val = e.buf.val ++ (ws2.map le32).flatten → ws2.length ≤ 9 →

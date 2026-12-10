@@ -299,6 +299,7 @@ private def execX86Pfx0W0 (n : Nat) (s : X86St) (op : List (BitVec 8))
     else if op1 = 0xFF#8 then
       match reg, rm, imm with
       | 4#4, some (.reg r), [] => some { s with pc := (s.r r.toNat).toNat }
+      | 2#4, some (.reg r), [] => some (s.call n (s.r r.toNat).toNat)
       | _, _, _ => none
     else none
   | _ => none
@@ -649,6 +650,7 @@ private theorem execX86Pfx0W0_sound {n : Nat} {s s' : X86St} {op : List (BitVec 
                 subst hff
                 split at h
                 · cases h; exact ExecX86.jmpReg
+                · cases h; exact ExecX86.callReg
                 · cases h
               · cases h
   · cases h

@@ -136,6 +136,7 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     simp only [X86St.adv, X86St.writeXmm]
     rw [Function.update_of_ne (by omega : 14 ≠ 32 + _)]
   | call => simp [X86St.call, X86St.write, Function.update]
+  | callReg => simp [X86St.call, X86St.write, Function.update]
   | ret => simp [X86St.ret, X86St.write, Function.update]
   | _ => rfl
 
