@@ -702,6 +702,8 @@ pub struct Process {
     pub monitor_aliases: Vec<(u64, AliasMode)>,
     /// Generation of the armed `receive ... after` timer.
     pub recv_timer: Option<u64>,
+    /// Where that timer sits: its scheduler and wheel node, to remove it when the wait ends.
+    pub(crate) recv_timer_at: (usize, usize),
     pub(crate) recv_timer_deadline: u64,
     pub(crate) paused_recv_ms: Option<u64>,
     pub trap: Option<Trap>,
@@ -899,6 +901,7 @@ impl Process {
             aliases: Vec::new(),
             monitor_aliases: Vec::new(),
             recv_timer: None,
+            recv_timer_at: (0, usize::MAX),
             recv_timer_deadline: 0,
             paused_recv_ms: None,
             trap: None,

@@ -1604,9 +1604,7 @@ fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
 
 #[inline]
 fn recv_timeout(p: &mut Process) {
-    if p.recv_timer.take().is_some() {
-        p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
-    }
+    crate::scheduler::disarm_recv_timer(p);
     p.mbox.reset();
 }
 

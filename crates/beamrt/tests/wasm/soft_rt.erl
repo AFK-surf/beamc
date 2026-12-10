@@ -28,6 +28,10 @@ main(["bulk" | Groups]) ->
     {Worker, Watch} = spawn_opt(fun() -> bulk_worker(Groups) end, [monitor, {priority, low}]),
     receive {'DOWN', Watch, process, Worker, Reason} -> normal = Reason end,
     Ticker ! stop;
+main(["recv_timers"]) ->
+    recv_timers();
+main(["live_timers"]) ->
+    live_timers();
 main(["measure"]) ->
     Ticker = spawn_opt(fun ticker/0, [{priority, high}]),
     {Worker, Watch} = spawn_opt(fun() -> worker() end, [monitor, {priority, low}]),
@@ -408,3 +412,147 @@ big_iodata(Chunk, N) ->
     Entry = [N band 255, binary:part(Chunk, 1, 1000),
              [binary:part(Chunk, 1001, ?MIB div 2 - 1001) | binary:part(Chunk, ?MIB div 2, ?MIB div 2)]],
     [Entry, big_iodata(Chunk, N - 1)].
+
+%% receive ... after waits that end by a message: the timers leave the wheel, so steps do not
+%% get slower as such waits accumulate within the timeout. Clients call a server with a
+%% 120 s timeout (the long waits of host drivers keep the most timers), and in the measured
+%% windows sleep 1 ms after every 2 calls, so the scheduler goes idle and looks for the next
+%% timer at the end of a step. The Wasm runner compares the
+%% step times of recv_early and recv_late, around 100,000 calls; here the wheel's size and
+%% the timers found dead are checked, then the timer semantics around the removal.
+-define(RECV_CLIENTS, 16).
+-define(RECV_WINDOW, 4000).
+-define(RECV_BULK, 100000).
+
+recv_timers() ->
+    erts_debug:set_internal_state(available_internal_state, true),
+    Stale = erts_debug:get_internal_state(stale_recv_timers),
+    Server = spawn(fun echo/0),
+    %% A first window warms up the engine (Wasm tiers up) and is not measured.
+    _ = timed_calls(Server, ?RECV_WINDOW),
+    erlang:display({start, recv_early}),
+    _ = timed_calls(Server, ?RECV_WINDOW),
+    erlang:display({finish, recv_early}),
+    Early = timed_calls(Server, ?RECV_WINDOW, 0),
+    _ = timed_calls(Server, ?RECV_BULK, 0),
+    erlang:display({start, recv_late}),
+    _ = timed_calls(Server, ?RECV_WINDOW),
+    erlang:display({finish, recv_late}),
+    Late = timed_calls(Server, ?RECV_WINDOW, 0),
+    %% Native: the same calls without sleeping (a busy machine stretches 1 ms sleeps), timed on
+    %% the wall clock; the Wasm runner's clock counts steps. The late calls may take at most
+    %% twice as long as the early ones, with 20 ms to spare.
+    Steady = Late =< 2 * Early + 20000,
+    erlang:display({recv_late_within_twice_early, Steady}),
+    Steady orelse erlang:display({recv_windows_us, Early, Late}),
+    true = Steady,
+    %% Only the server and this process are waiting, neither with a timeout: no timer is left
+    %% of the 120,000 waits, and none of them fired into an ended wait. That none did holds
+    %% on Wasm and on one native scheduler, as the gate runs it (BEAMRT_SCHEDULERS=1): with
+    %% several, a timer may fire just as another scheduler ends its wait (harmless).
+    Left = erts_debug:get_internal_state(timer_wheel_len),
+    Fired = erts_debug:get_internal_state(stale_recv_timers) - Stale,
+    erlang:display({timer_wheel_len, Left}),
+    erlang:display({stale_recv_timers, Fired}),
+    {0, 0} = {Left, Fired},
+    recv_semantics(),
+    exit(Server, kill),
+    ok.
+
+echo() ->
+    receive {From, Ref, Msg} -> From ! {Ref, Msg} end,
+    echo().
+
+call(Server, Msg) ->
+    Ref = make_ref(),
+    Server ! {self(), Ref, Msg},
+    receive {Ref, Reply} -> Reply after 120000 -> timeout end.
+
+%% ?RECV_CLIENTS clients make Calls calls in all, each sleeping 1 ms after every Sleep calls
+%% (0: never); the microseconds it took.
+timed_calls(Server, Calls) ->
+    timed_calls(Server, Calls, 2).
+
+timed_calls(Server, Calls, Sleep) ->
+    Started = erlang:monotonic_time(microsecond),
+    Parent = self(),
+    Clients = [spawn_link(fun() -> client(Server, Calls div ?RECV_CLIENTS, Sleep), Parent ! {done, self()} end)
+               || _ <- dup(?RECV_CLIENTS, x, [])],
+    [receive {done, C} -> ok end || C <- Clients],
+    erlang:monotonic_time(microsecond) - Started.
+
+client(_, 0, _) -> ok;
+client(Server, N, Sleep) ->
+    N = call(Server, N),
+    Sleep > 0 andalso N rem Sleep =:= 0 andalso receive after 1 -> true end,
+    client(Server, N - 1, Sleep).
+
+wheel() -> erts_debug:get_internal_state(timer_wheel_len).
+
+recv_semantics() ->
+    Base = wheel(),
+    %% A wait that times out: its timer fires and leaves the wheel.
+    timeout = receive never -> got after 2 -> timeout end,
+    erlang:display({timed_out_wait_leaves_wheel, wheel() =:= Base}),
+    %% A process killed, or exiting on a signal, while it waits takes its timer with it.
+    Waiter = fun() -> receive never -> ok after 60000 -> ok end end,
+    Killed = spawn(Waiter),
+    Exited = spawn(Waiter),
+    wait_until(fun() -> wheel() =:= Base + 2 end),
+    exit(Killed, kill),
+    exit(Exited, shutdown),
+    wait_until(fun() -> wheel() =:= Base end),
+    erlang:display({killed_and_exited_waits_leave_wheel, wheel() =:= Base}),
+    %% send_after, start_timer and cancel_timer are their own timers, untouched by removal.
+    T1 = erlang:send_after(30, self(), first),
+    T2 = erlang:start_timer(10, self(), second),
+    T3 = erlang:send_after(60000, self(), never),
+    Left = erlang:cancel_timer(T3),
+    erlang:display({cancel_timer_left, is_integer(Left) andalso Left > 50000 andalso Left =< 60000}),
+    false = erlang:cancel_timer(T3),
+    Order = [receive {timeout, T2, second} -> second end, receive first -> first end],
+    erlang:display({timer_order, Order, erlang:read_timer(T1)}),
+    %% A timeout shorter than the wait for a reply still fires.
+    erlang:display({short_timeout, receive never -> got after 1 -> timeout end}),
+    erlang:display({timers_left, wheel() =:= Base}).
+
+wait_until(Check) ->
+    case Check() of
+        true -> ok;
+        false -> receive after 1 -> wait_until(Check) end
+    end.
+
+%% Live timers: the same calls with 10^3, 10^4 and 10^5 timers pending (send_after, 10 to
+%% 30 minutes out, spread over the wheel's slots and revolutions). Finding the next deadline
+%% does not walk them: the Wasm runner holds the mean step of live_1e5 to twice that of
+%% live_1e3, and here the native calls (without sleeping) are held the same way.
+live_timers() ->
+    Server = spawn(fun echo/0),
+    _ = timed_calls(Server, 2 * ?RECV_WINDOW),
+    Windows = live_windows(Server, [1000, 10000, 100000], 0, []),
+    [{1000, Small}, _, {100000, Large}] = Windows,
+    Steady = Large =< 2 * Small + 20000,
+    erlang:display({live_1e5_within_twice_1e3, Steady}),
+    Steady orelse erlang:display({live_windows_us, Windows}),
+    true = Steady,
+    exit(Server, kill),
+    ok.
+
+live_windows(_, [], _, Acc) ->
+    reverse(Acc, []);
+live_windows(Server, [Level | Levels], Armed, Acc) ->
+    arm(Armed, Level),
+    Group = list_to_atom("live_" ++ integer_to_list(Level)),
+    erlang:display({start, Group}),
+    _ = timed_calls(Server, ?RECV_WINDOW),
+    erlang:display({finish, Group}),
+    Us = timed_calls(Server, ?RECV_WINDOW, 0),
+    live_windows(Server, Levels, Level, [{Level, Us} | Acc]).
+
+arm(N, N) -> ok;
+arm(I, N) ->
+    erlang:send_after(600000 + (I * 7919) rem 1200000, self(), {timer, I}),
+    arm(I + 1, N).
+
+reverse([], Acc) -> Acc;
+reverse([H | T], Acc) -> reverse(T, [H | Acc]).

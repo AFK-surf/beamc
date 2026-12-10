@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-// node run-wasm-soft-rt.mjs ABI.mjs REACTOR.wasm measure|frozen|bulk|oom NATIVE.out [GROUP...]
+// node run-wasm-soft-rt.mjs ABI.mjs REACTOR.wasm measure|frozen|recv_timers|live_timers|bulk|oom NATIVE.out [GROUP...]
 // `bulk` runs the bulk byte BIF groups of soft_rt.erl (the named ones, or all), prints every
 // group's step count, slowest step, ticker gap and linear memory, then holds each group's
 // steps under 50 ms with the ticker running. `oom` runs the out-of-memory groups the same
@@ -167,6 +167,29 @@ if (mode === "bulk" || mode === "oom") {
   assert.equal(stats.size, only.length || stats.size);
   assert(stats.size > 0);
   console.log(JSON.stringify({ mode, initialBytes, peak }));
+} else if (mode === "recv_timers") {
+  // Steps must not get slower as receive ... after waits that ended accumulate: the mean step
+  // of recv_late, after 100,000 such waits, is at most twice that of recv_early (plus 50 us,
+  // for steps of a few microseconds).
+  const mean = group => {
+    const { samples } = stats.get(group);
+    assert(samples.length >= 50, `${group} ran in ${samples.length} steps`);
+    return samples.reduce((a, b) => a + b, 0) / samples.length;
+  };
+  const [early, late] = [mean("recv_early"), mean("recv_late")];
+  console.log(JSON.stringify({ mode, earlyStepMs: Number(early.toFixed(4)), lateStepMs: Number(late.toFixed(4)),
+    steps: [stats.get("recv_early").samples.length, stats.get("recv_late").samples.length], initialBytes, peak }));
+  assert(late <= 2 * early + 0.05, `recv_late steps took ${late.toFixed(4)} ms, recv_early ${early.toFixed(4)} ms`);
+} else if (mode === "live_timers") {
+  // With 10^5 timers pending a step costs at most twice what it does with 10^3 (plus 50 us).
+  const mean = group => {
+    const { samples } = stats.get(group);
+    assert(samples.length >= 50, `${group} ran in ${samples.length} steps`);
+    return samples.reduce((a, b) => a + b, 0) / samples.length;
+  };
+  const levels = ["live_1000", "live_10000", "live_100000"].map(mean);
+  console.log(JSON.stringify({ mode, stepMs: levels.map(ms => Number(ms.toFixed(4))), initialBytes, peak }));
+  assert(levels[2] <= 2 * levels[0] + 0.05, `steps took ${levels[2].toFixed(4)} ms with 10^5 timers, ${levels[0].toFixed(4)} ms with 10^3`);
 } else if (mode === "frozen") {
   assert(more > 0);
   assert.equal(frozenWaits, 4);
