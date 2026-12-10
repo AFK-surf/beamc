@@ -121,24 +121,33 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     fm.frame = g.frame_size
   /-- [G] `SELECTION-ROOTS` (V2 `verify_selection`, `SelectionRootsSound`; it subsumes `P-B`,
   `P-B-SIM`, `P-RA-ROOTS`, `P-RA-LIVE` (location part) and `P-RA-CSR`): at every reachable state of
-  the lowered program, each stopped frame is at a selected safepoint whose final row lists every
-  live tagged value at its frame location. -/
+  the lowered program stopped at a GC point (`GcPoint`: the active frame at a safepoint
+  instruction, `lower_rt.instr_is_safepoint_w`; by `META-RT` the only states beamrt collects at),
+  each stopped frame is at a selected safepoint whose final row lists every live tagged value at
+  its frame location.
+  Not at every reachable state: `callPoint s 0` is the active frame, which at an ordinary
+  instruction has no safepoint row (`SsaToMach.selectionRootsSound_false_of_no_safepoints`). -/
   selectionRoots : ∀ s, ProgramReachable model.runtime lowered s →
+    SsaToMach.GcPoint (loweredProgram st.optimized st.low) fns s →
     SsaToMach.SelectionRootsSound (loweredProgram st.optimized st.low) s fns (spAt s) (place s)
   /-- [G] `P-B2` (B2 `verify_encoded`: Rust V1.7a, Lean V1.9): the image's stack-map table holds
   the selected rows at the return addresses. -/
   encodedRows : ∀ f fm, fns f = some fm →
     SsaToMach.P_B2 img.stackMap (retAddr f) (retained f) fm.maps.val fm.frame.val
   /-- [G] `P-RA-FRAME` (V2 selection simulation, retained-ness with B2's table): a stopped frame's
-  return address is its safepoint's, and that safepoint is retained. -/
-  frameReturns : ∀ s, ProgramReachable model.runtime lowered s → ∀ d f i, spAt s d = some (f, i) →
+  return address is its safepoint's, and that safepoint is retained, at every reachable state
+  stopped at a GC point. -/
+  frameReturns : ∀ s, ProgramReachable model.runtime lowered s →
+    SsaToMach.GcPoint (loweredProgram st.optimized st.low) fns s → ∀ d f i, spAt s d = some (f, i) →
     retained f i = true ∧ ∃ pc, frameRA s d = some pc ∧ retAddr f i = some pc
   /-- [G] `P-RGC1` (trusted runtime, `R-GC-1`, `walk_frame_views` `crates/beamrt/src/gc.rs`): the
-  collector reads each frame's row at that frame's return address. Stated over the witness
+  collector reads each frame's row at that frame's return address, at every reachable state stopped
+  at a GC point. Stated over the witness
   `frames`, so on its own it is easy to meet; tying `frames` to what the collector reads off a
   native state is part of `BACKEND-COMPOSE` until V2's `R-RT-*` contract moves it into
   `NativeModel`. -/
-  collectorReads : ∀ s, ProgramReachable model.runtime lowered s → ∀ d pc, frameRA s d = some pc →
+  collectorReads : ∀ s, ProgramReachable model.runtime lowered s →
+    SsaToMach.GcPoint (loweredProgram st.optimized st.low) fns s → ∀ d pc, frameRA s d = some pc →
     (frames s)[d]? = img.stackMap pc
   /-- [W] Address in the image of op `k` of function `i`. -/
   opAddr : Nat → Nat → Nat
@@ -158,15 +167,17 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
       ∀ c, img.redsSites (reds.pc reached.cpu) = some c → ∃ taken t, reds.check reached.cpu c taken t
 
-/-- What the GC premises give: at every reachable state of the lowered program, the rows the
-collector reads cover every live tagged root (`CoversFull`), so a copying collection preserves
-the program's values (`gc_preserves_full`). -/
+/-- What the GC premises give: at every reachable state of the lowered program stopped at a GC
+point (`GcPoint`), the rows the collector reads cover every live tagged root (`CoversFull`), so a
+copying collection there preserves the program's values (`gc_preserves_full`). A GC edge of the
+native semantics must start from such a state (part of `BACKEND-COMPOSE`). -/
 def BackendParts.GcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
     {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
     {external : Exports}
     (parts : BackendParts isa reds model block st img obj external) : Prop :=
   ∀ s, ProgramReachable model.runtime parts.lowered s →
+    SsaToMach.GcPoint (loweredProgram st.optimized st.low) parts.fns s →
     SsaToMach.CoversFull (loweredProgram st.optimized st.low) s (parts.place s) (parts.frames s)
 
 theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
@@ -174,8 +185,8 @@ theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
     {external : Exports}
     (parts : BackendParts isa reds model block st img obj external) : parts.GcCovered :=
-  fun s reachable => SsaToMach.covers_full_of_selection (parts.selectionRoots s reachable)
-    parts.encodedRows (parts.frameReturns s reachable) (parts.collectorReads s reachable)
+  fun s reachable gc => SsaToMach.covers_full_of_selection (parts.selectionRoots s reachable gc)
+    parts.encodedRows (parts.frameReturns s reachable gc) (parts.collectorReads s reachable gc)
 
 /-- **P-OBJ / driver**: the sections the production driver writes, as loaded, agree with the image
 `compile_program` returns, which the encoder obligations are about. The production `beamc-driver` does not call
