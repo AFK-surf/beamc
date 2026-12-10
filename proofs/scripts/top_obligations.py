@@ -99,6 +99,9 @@ MACH_CONTROL = ["Label", "Jmp", "Jcc"]
 # B3's SWITCH-TABLE) are checked by verify_encoded itself (ENCODE, V1.9); B2's opaque rows
 # rt-thunk, grow, sites and shared stubs cover the unextracted expected bytes.
 # MachEv ops whose production bytes have ISA-level facts (EncodedEv*, Front B V1.2 Trap, V1.4).
+# Production is encode_function, not emit_op alone: CallRt is emitted as a CallFunc to its native
+# thunk (native::runtime_call), so its lemmas are the CallFunc ones; GrowStack goes to a shared
+# setup stub (B2's grow row) and has no lemma until its bridge (V1.6b).
 EV_COVERED = {}
 # Each EncodedEv* arm must name an op listed here, and every listed theorem must exist.
 EV_LEMMA_FILES = {
@@ -115,9 +118,8 @@ EV_LEMMAS = {
                "CallInd": ["x86_emit_callInd", "x86_callInd_run", "x86_callInd_machEv"],
                "TailJmpFunc": ["x86_emit_tailJmpFunc", "x86_tailJmpFunc_run", "x86_tailJmpFunc_machEv"],
                "TailJmpInd": ["x86_emit_tailJmpInd", "x86_tailJmpInd_run", "x86_tailJmpInd_machEv"],
-               "CallRt": ["x86_emit_callRt", "x86_callRt_prefix_run"],
+               "CallRt": ["x86_emit_callFunc", "x86_callFunc_run", "x86_callFunc_machEv"],
                "Ret": ["x86_emit_ret", "x86_ret_run", "x86_ret_machEv", "x86_retTop_machEv", "x86_xret_machEv"],
-               "GrowStack": ["x86_emit_growStack", "x86_growStack_prefix_run", "x86_growStack_suffix_run"],
                "Trap": ["x86_emit_trap", "ud2_no_step", "x86_trap_machEv"]},
     "aarch64": {"FrameEnter": ["a64_emit_frameEnter", "a64_emit_frameEnter_machEv"],
                 "FrameExit": ["a64_emit_frameExit", "a64_emit_frameExit_machEv"],
@@ -125,9 +127,8 @@ EV_LEMMAS = {
                 "CallInd": ["a64_emit_callInd", "a64_blr_run", "a64_callInd_machEv"],
                 "TailJmpFunc": ["a64_emit_tailJmpFunc", "a64_b_run", "a64_tailJmpFunc_machEv"],
                 "TailJmpInd": ["a64_emit_tailJmpInd", "a64_tailJmpInd_run", "a64_tailJmpInd_machEv"],
-                "CallRt": ["a64_emit_callRt", "a64_callRt_prefix_run"],
+                "CallRt": ["a64_emit_callFunc", "a64_bl_run", "a64_callFunc_machEv"],
                 "Ret": ["a64_emit_ret", "a64_ret_machEv", "a64_retTop_machEv", "a64_xret_machEv"],
-                "GrowStack": ["a64_emit_growStack", "a64_grow_prefix_run", "a64_grow_suffix_run"],
                 "Trap": ["a64_emit_trap", "brk0_no_step", "a64_trap_machEv"]},
 }
 MACH_EVENT_OPS = ["CallFunc", "CallRt", "TailJmpFunc", "GrowStack", "FrameEnter", "FrameExit", "Ret",
@@ -143,7 +144,7 @@ ENCODE_GAPS = [
     "ENC-A64-BRANCH (Front B + B2): A64 Jmp/Jcc bytes after relax_with_tbz and the a64_pairs fused groups (cbz / tbz); B2's opaque row a64-pair is the validator side",
     "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits; and of the V1.4 frame lemmas: 8 * |saved CSRs| <= frame < 2^31, saved_csr_mask < 8 (frame_size_for_csr / MAX_FRAME_BYTES make them true; not yet proved from them)",
     "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits; and of the V1.4 frame lemmas: A64FrameOk (frame % 16 = 0, i.e. SP stays 16-aligned for the SP-based STP/LDP, 8 * (|saved| + 1) <= frame <= 32768; true by frame_size_for_csr / MAX_FRAME_BYTES, not yet proved from them)",
-    "EV-BRIDGE (Front B + V2; marker only: covers 5 ops x 2 ISAs = 10 bridges (FrameEnter, FrameExit, Ret, GrowStack, Trap on x86-64 and AArch64), counted in the simulates weight): 8 are proved: FrameEnter / FrameExit (x86_frameEnter_machEv, x86_frameExit_machEv, a64_emit_frameEnter_machEv, a64_emit_frameExit_machEv), Ret (x86_ret_machEv, a64_ret_machEv: RetPost at the ISA address raOf arch m, which the ret edge requires to be prog.retAddr fr.func fr.retOp; on AArch64 the caller's constants are flagless, as RegsRel requires; as for the call ops, no theorem yet builds the MachEvStep.ret edge itself from the layout witness; retTop / xret / xretTop: x86_retTop_machEv, x86_xret_machEv, a64_retTop_machEv, a64_xret_machEv, the beamc_xret trampoline itself being R-RT-XENTRY) and Trap (x86_trap_machEv, a64_trap_machEv: the trap edge to .fault, and no ISA step at ud2 / brk #0); 2 remain: GrowStack has ISA run facts (the grow prefix/suffix runs) but no theorem yet connects them to MachEv's rtCall edge with the .grow row (RowSat, CallSiteOk). The call / tail ops are bridged to CallPost / TailPost as well (V1.5: x86_callFunc_machEv, x86_callInd_machEv, a64_callInd_machEv, ...), under layout premises the layout witness (B2 V1.9) must supply: the return address is Prog.retAddr (hra) and the rel32 / imm26 target or the target register is the callee's funcAt entry (hent / htgt / hentry); no theorem yet builds the MachEvStep edge from them. CallRt: emission and the ISA prefix up to the call are proved (x86_callRt_prefix_run, a64_callRt_prefix_run); the post-return suffix (callRtSuffixBytes, a64CallRtPost) has byte facts but no run lemma yet, and the call itself is the trusted rtCall row",
+    "EV-BRIDGE (Front B + V2; marker only: covers 5 ops x 2 ISAs = 10 bridges (FrameEnter, FrameExit, Ret, GrowStack, Trap on x86-64 and AArch64), counted in the simulates weight): 8 are proved: FrameEnter / FrameExit (x86_frameEnter_machEv, x86_frameExit_machEv, a64_emit_frameEnter_machEv, a64_emit_frameExit_machEv), Ret (x86_ret_machEv, a64_ret_machEv: RetPost at the ISA address raOf arch m, which the ret edge requires to be prog.retAddr fr.func fr.retOp; on AArch64 the caller's constants are flagless, as RegsRel requires; as for the call ops, no theorem yet builds the MachEvStep.ret edge itself from the layout witness; retTop / xret / xretTop: x86_retTop_machEv, x86_xret_machEv, a64_retTop_machEv, a64_xret_machEv, the beamc_xret trampoline itself being R-RT-XENTRY) and Trap (x86_trap_machEv, a64_trap_machEv: the trap edge to .fault, and no ISA step at ud2 / brk #0); 2 remain: GrowStack on both ISAs. Production encode_function never runs emit_op's GrowStack arm (x86: cold_copies::Sites matches it as a setup site since sync marks it cold; A64: a64_setup::emit_grow_stack, mov x10, x30 + bl to a shared stub), so the earlier emit_op-arm lemmas were removed (V1.4 over-count, +2 here); the bridge goes through the production site, the shared stub and the R-GROW thunk contract to MachEv's rtCall edge with the .grow row (V1.6b). The call / tail ops are bridged to CallPost / TailPost as well (V1.5: x86_callFunc_machEv, x86_callInd_machEv, a64_callInd_machEv, ...), under layout premises the layout witness (B2 V1.9) must supply: the return address is Prog.retAddr (hra) and the rel32 / imm26 target or the target register is the callee's funcAt entry (hent / htgt / hentry); no theorem yet builds the MachEvStep edge from them. CallRt: production emits a CallFunc to its native thunk (native::runtime_call), so its bytes are the CallFunc ones (x86_callFunc_machEv / a64_callFunc_machEv up to the thunk entry; setup sites that fold argument moves into a stub are B2's sites row); the runtime call itself is the trusted rtCall row",
 ]
 # Owners of the optimizer input premise rows: K2's per-pass preservation line
 # shrinks; rows on Route B's path move to Front K; rows with no work in flight are orphans.
