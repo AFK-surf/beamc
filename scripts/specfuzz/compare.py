@@ -67,7 +67,7 @@ def project(prim, r):
     failed = r[0] == "X" and r[1] == "error" and r[2] == BADARG
     if r[0] == "V" and head.startswith("cmpI64") and r[1] and isinstance(r[1][0], sfterm.Atom):
         return r  # the *Term variants already return atoms
-    if head in ("cmp", "exact", "hasMapFields"):
+    if head in ("cmp", "exact", "hasMapFields", "typeTest"):
         if r == ("V", ()):
             return ("V", (TRUE,))
         if failed:

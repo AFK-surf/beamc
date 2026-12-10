@@ -247,6 +247,18 @@ def prim (names : Array String) (tokens : List String) : M Prim := do
   | ["cmpI64LtTerm"] => return .cmpI64LtTerm
   | ["cmpI64EqTerm"] => return .cmpI64EqTerm
   | ["exact"] => return .requireExact
+  | ["typeTest", t] =>
+    let test ← match t.splitOn ":" with
+      | ["integer"] => pure TypeTest.integer | ["float"] => pure .float
+      | ["number"] => pure .number | ["pid"] => pure .pid | ["reference"] => pure .reference
+      | ["port"] => pure .port | ["binary"] => pure .binary | ["list"] => pure .list
+      | ["function"] => pure .function | ["boolean"] => pure .boolean
+      | ["functionArity"] => pure .functionArity | ["bitstring"] => pure .bitstring
+      | ["atom"] => pure .atom | ["nil"] => pure .nil | ["nonEmptyList"] => pure .nonEmptyList
+      | ["tuple"] => pure .tuple | ["map"] => pure .map
+      | ["taggedTuple", n, tag] => pure (.taggedTuple n.toNat! (← intern tag))
+      | _ => throw s!"bad type test {t}"
+    return .typeTest test
   | ["cmp", op] => return .requireComparison (← comparison op) names.toList
   | ["tupleGet", i] => return .tupleGet i.toNat!
   | ["consHead"] => return .consHead

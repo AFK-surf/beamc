@@ -136,6 +136,23 @@ def compare_pairs(rng, n):
     return out
 
 
+def gen_typetests(rng, scale, add):
+    """BEAM type-test instructions on BEAM terms (funs, pids, ports and references have no
+    term syntax here, so only their negative cases are covered)."""
+    tests = ["integer", "float", "number", "pid", "reference", "port", "binary", "list",
+             "function", "boolean", "bitstring", "atom", "nil", "nonEmptyList", "tuple", "map"]
+    for _ in range(25 * scale):
+        for t in tests:
+            add(f"typeTest {t}", [rand_term(rng, 2) if rng.random() < 0.8 else rng.choice(ATOMS + [NIL, Bits(7, b"\x02")])])
+        tag = rng.choice(["a", "ok", "true"])
+        n = rng.randint(1, 4)
+        cand = rng.choice([Tup([Atom(tag)] + [rand_term(rng, 0) for _ in range(n - 1)]),
+                           Tup([Atom(tag)] + [rand_term(rng, 0) for _ in range(rng.randint(0, 4))]),
+                           Tup([rand_term(rng, 0) for _ in range(n)]), rand_term(rng, 1)])
+        add(f"typeTest taggedTuple:{n}:{tag}", [cand])
+        add("typeTest functionArity", [rand_term(rng, 1), rng.choice([0, 1, -1, 2**64, Atom("a")])])
+
+
 def gen(seed, scale, structural=True):
     rng = random.Random(seed)
     cases = []
@@ -167,6 +184,7 @@ def gen(seed, scale, structural=True):
         gen_bits(rng, scale, add)
         gen_oracle(rng, scale, add)
         gen_internal(rng, scale, add)
+        gen_typetests(random.Random(seed + 5), scale, add)
     return cases
 
 
