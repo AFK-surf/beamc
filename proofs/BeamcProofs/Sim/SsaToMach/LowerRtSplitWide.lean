@@ -17,8 +17,10 @@ each chain computes what the original primitive computes:
 None of these operations changes the process or emits an event. `BsCreateBin` and `PutRecord`
 splitting are outside the `CoreToFullSsa` image (D1) and not covered.
 
-The program-level simulation (a chain of rows for one row, fresh result slots, partial result
-writes on a failing chain that are dead at the failure target, relocated pcs) is part 2.
+The program-level simulation is part 2: a chain of rows stands for one row, intermediate results go
+to fresh slots, and pcs are relocated. A failing chain writes only fresh slots: `split_map_put` /
+`split_update_record` write the destination in their last chunk only, and `split_map_get_elements`
+looks every key up into fresh temporaries before it writes any destination (#970).
 -/
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Spec.FullPrim
@@ -32,7 +34,11 @@ variable {World : Type}
 open private mapPutMany mapPut mapGet mapGetMany updateTuple evalIndependent taggedError badarg
   from BeamcProofs.Spec.FullPrim
 
-/-- Continue a successful one-result outcome with `next`; pass failures through. -/
+/-- Continue a successful one-result outcome with `next`; pass failures through.
+
+It drops the first outcome's process and trace: `next` must be computed from the original process.
+This is sound only for pure primitives (no process change, no event), which the three chunked
+operations are; it must not be used to chain primitives that change the process. -/
 def chain1 (r : PrimOutcome World) (next : FullVal → PrimOutcome World) : PrimOutcome World :=
   match r with
   | .values [v] _ _ => next v
@@ -127,7 +133,7 @@ theorem updateTuple_length : ∀ (fields : List FullVal) (is : List Nat) (vs : L
 
 theorem updateRecord_split (runtime : Runtime World) (caller : Nat) (process : Process World)
     (size : Nat) (t : FullVal) (i₁ i₂ : List Nat) (v₁ v₂ : List FullVal)
-    (same : i₁.length = v₁.length) (nonempty : v₁ ≠ []) :
+    (same : i₁.length = v₁.length) :
     Prim.eval runtime caller process (.updateRecord size (i₁ ++ i₂)) (t :: (v₁ ++ v₂)) =
       chain1 (Prim.eval runtime caller process (.updateRecord size i₁) (t :: v₁)) fun t' =>
         Prim.eval runtime caller process (.updateRecord size i₂) (t' :: v₂) := by
@@ -143,9 +149,7 @@ theorem updateRecord_split (runtime : Runtime World) (caller : Nat) (process : P
         have : f'.length = size := (updateTuple_length _ _ _ _ h).trans len
         simp [chain1, this]
     · simp [len, chain1]
-  all_goals
-    obtain ⟨v, vs, rfl⟩ := List.exists_cons_of_ne_nil nonempty
-    simp [Prim.eval, evalIndependent, chain1]
+  all_goals simp [Prim.eval, evalIndependent, chain1]
 
 /-! ### Map reads -/
 
