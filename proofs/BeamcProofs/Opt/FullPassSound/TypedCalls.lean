@@ -16,9 +16,12 @@ types it expects (`TypedStack`). Every reachable state of an F1 program satisfie
 
 **Fragment (`F1Program`).** Every function passes `verify_code` and the typed `wf` rules, its
 rows are the numeric rows of `TypedNumeric.lean`, `ConstLiteral`, and `CallDirect` to a function
-of the same module; its terminators are anything but `TailCallApply`, `TailCallFun` and
-`Unreachable`, and a `TailCallDirect` stays in the module. Dynamic and cross-module calls come
+of the same module; its terminators are anything but `TailCallApply` and `TailCallFun`, and a
+`TailCallDirect` stays in the module (`Unreachable` lowers to `ret (.param 0)`, which reads
+nothing and so never steps). Dynamic and cross-module calls come
 with a later fragment.
+
+`F1Program.wf` is discharged by `wf` acceptance: `wfTyped_of_check_program` (`TypedWf.lean`).
 
 **Named premises.**
 * `BoxedSigs`: exported functions take and return `Term`s only. `wf` checks it once Front K's
@@ -57,7 +60,7 @@ def F1Row (core : ssa.SsaProgram) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) : P
 /-- The terminators of F1 programs. -/
 def F1Term (core : ssa.SsaProgram) (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
   | .TailCallDirect c _ => ∃ g, core.functions.val[c.val]? = some g ∧ g.mod_atom.val = f.mod_atom.val
-  | .TailCallApply .. | .TailCallFun .. | .Unreachable => False
+  | .TailCallApply .. | .TailCallFun .. => False
   | _ => True
 
 /-- Per-function checks of an F1 program. -/
@@ -788,9 +791,10 @@ theorem TypedExecution.returned (checks : F1Program core) {before after : State 
       rw [hsrc] at retTyped
       have typed := forall₂_typed fr.active.known retTyped (operand_reads reads)
       exact exec.callers.return_values returns rfl afterReached (exec.agree.typed typed)
-    · have kind := fr.terminator checks atRow
-      rw [CoreToFullSsa.term_ret compiled] at kind
-      exact (show False from kind).elim
+    · rw [CoreToFullSsa.term_ret compiled] at compiled
+      simp only [CoreToFullSsa.term, Option.some.injEq, Term.ret.injEq] at compiled
+      subst compiled
+      simp [Operand.read] at reads
 
 /-- F1 code makes no closure or apply call. -/
 theorem TypedExecution.no_dynamic (checks : F1Program core) {before : State World}
@@ -919,6 +923,8 @@ structure TypedFrameAt (core : ssa.SsaProgram) (program : Program) (fi : Nat) (f
   code : ReferenceFunctionCode program fn base
   source : core.functions.val[fi]? = some fn
   placed : InstalledCodePlacement core fn base
+  codeLink : code.link = CoreToFullSsa.programLink core
+  codeResolve : code.resolve = fun _ => none
   mod : frame.point.modAtom = fn.mod_atom.val
   pc : code.cfg.contains frame.point.pc
   typed : RegsTyped fn code.entry.params.val frame.regs
@@ -931,8 +937,8 @@ def TypedFrameOf (core : ssa.SsaProgram) (program : Program) (frame : Frame) : P
 def TypedState (core : ssa.SsaProgram) (program : Program) (s : State World) : Prop :=
   TypedFrameOf core program s.frame ∧ ∀ c ∈ s.stack, TypedFrameOf core program c.frame
 
-/-- **Uniqueness.** One module pc lies in the code of one function. -/
-theorem TypedFrameAt.unique {fi fi' : Nat} {frame : Frame} (a : TypedFrameAt core program fi frame)
+/-- One module pc lies in the code of one function. -/
+theorem TypedFrameAt.unique_code {fi fi' : Nat} {frame : Frame} (a : TypedFrameAt core program fi frame)
     (b : TypedFrameAt core program fi' frame) : a.fn = b.fn ∧ a.base = b.base := by
   have sa := lowered_function_size a.code.entryRead a.code.lowered
   have sb := lowered_function_size b.code.entryRead b.code.lowered
@@ -945,10 +951,20 @@ theorem TypedFrameAt.unique {fi fi' : Nat} {frame : Frame} (a : TypedFrameAt cor
   · rw [blockPc_all]
     omega
 
+/-- **Uniqueness.** One module pc lies in the code of one function, at one index. -/
+theorem TypedFrameAt.unique
+    (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
+    {fi fi' : Nat} {frame : Frame} (a : TypedFrameAt core program fi frame)
+    (b : TypedFrameAt core program fi' frame) : fi = fi' ∧ a.fn = b.fn ∧ a.base = b.base := by
+  obtain ⟨sameFn, sameBase⟩ := a.unique_code b
+  refine ⟨?_, sameFn, sameBase⟩
+  rw [← indexed a.source, ← indexed b.source, sameFn]
+
 /-- The active frame of the invariant. -/
 def TypedFrame.toAt {state : State World} (fr : TypedFrame core runtime program state) :
     TypedFrameAt core program fr.fi state.frame :=
-  ⟨fr.fn, fr.base, fr.code, fr.source, fr.placed, fr.history.run.functionRun.inModule,
+  ⟨fr.fn, fr.base, fr.code, fr.source, fr.placed, fr.codeLink, fr.codeResolve,
+    fr.history.run.functionRun.inModule,
     fr.history.run.functionRun.inFunction fr.code.closed, fr.active.known⟩
 
 /-- Every saved frame of the invariant's stack is typed. -/
@@ -962,7 +978,8 @@ theorem TypedStack.frames {rets : List ssa.ValType} {stack : List Continuation}
     rcases List.mem_cons.mp member with rfl | later
     · rw [savedFrame]
       exact ⟨caller.fi, ⟨⟨caller.fn, caller.base, caller.code, caller.source, caller.placed,
-        caller.history.run.functionRun.inModule, inside, caller.active.known⟩⟩⟩
+        caller.codeLink, caller.codeResolve, caller.history.run.functionRun.inModule, inside,
+        caller.active.known⟩⟩⟩
     · exact ih c later
 
 /-- **F1 register typing (the statement `MachRel` uses).** In every reachable state of an F1
