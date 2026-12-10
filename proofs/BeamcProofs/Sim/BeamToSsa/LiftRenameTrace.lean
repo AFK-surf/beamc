@@ -231,6 +231,7 @@ def executeSource (runtime : Runtime World) (tables : FullBeam.Program) (s : Sta
   | .missingClosure => .stuck
   | .tailClosure fn args => FullBeam.exec runtime tables s
       (.callFun fn args (if s.frame.handlers.isEmpty then .tail else .keep 0))
+  | .trim op => op.step s
 
 theorem step_fetch (runtime : Runtime World) (source : SourceProgram) (s : State World) :
     sourceStep runtime source s =
@@ -450,6 +451,19 @@ theorem execute_renamed {names : ModuleNames} {runtime : Runtime World}
   cases ins with
   | reference ins => exact reference_step compatible unique site
   | missingClosure => rfl
+  | trim op =>
+    have commute : op.regs (regs (forward names) s.frame.regs) =
+        regs (forward names) (op.regs s.frame.regs) := by
+      funext slot
+      simp only [SourceTrim.regs, regs]
+      split
+      · split <;> rfl
+      · rfl
+    show TracedStep.next [] ((stateWith (forward names) worldMap s).advance.withRegs
+        (op.regs (regs (forward names) s.frame.regs))) =
+      outcomeWith (forward names) worldMap (.next [] (s.advance.withRegs (op.regs s.frame.regs)))
+    rw [commute]
+    rfl
   | tailClosure fn args =>
     exact reference_closure compatible unique site.literals site.operation
   | guard guard =>

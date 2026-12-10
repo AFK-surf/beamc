@@ -574,6 +574,63 @@ def decodeRaise (ctx : Frontend.Context) (ins : beam.BeamInstr) : Option SourceR
   | 180 => tagged beamc_core.abi.ATOM_BADRECORD
   | _ => none
 
+-- F-A: frame management (OTP 29.1.2)
+
+/-- `trim N Remaining` (genop 136, `genop.tab:493-496`) drops the N lowest Y
+slots of the frame: the loader keeps only `i_trim N` (`emu/ops.tab:135`), whose
+body is `E += N` (`emu/instrs.tab:593-604`). The remaining slots are renumbered,
+y(i) becoming the old y(i + N), and the frame holds `Remaining` slots
+(`beam_validator.erl:620-626` requires `N + Remaining` to be the frame size).
+The validator renumbers uninitialized slots as well (`trim_stack`,
+`beam_validator.erl:2046-2060`), so a slot is copied with its absence. Y slots
+occupy `[1024, 2048)` of the register file (`Frontend.register`); X registers
+and the scratch slots above are untouched. -/
+structure SourceTrim where
+  count : Nat
+  remaining : Nat
+
+def SourceTrim.regs (instruction : SourceTrim) (regs : RegFile) : RegFile := fun slot =>
+  if 1024 ≤ slot ∧ slot < 2048 then
+    if slot - 1024 < instruction.remaining then regs (slot + instruction.count) else none
+  else regs slot
+
+def SourceTrim.step (instruction : SourceTrim) (state : State World) : TracedStep (State World) :=
+  .next [] (state.advance.withRegs (instruction.regs state.frame.regs))
+
+/-- The frame has at most 1024 Y slots (`Frontend.register`). -/
+def decodeTrim (ins : beam.BeamInstr) : Option SourceTrim :=
+  match ins.opcode.val, ins.args.val with
+  | 136, [.Unsigned count, .Unsigned remaining] =>
+    if count.val + remaining.val ≤ 1024 then some ⟨count.val, remaining.val⟩ else none
+  | _, _ => none
+
+/-- Example of the renumbering: after `trim N Remaining`, Y register i
+(slot `1024 + i`, see `Frontend.register`) holds what Y register `i + N` held,
+for every `i < Remaining`. -/
+theorem SourceTrim.regs_kept (instruction : SourceTrim) (regs : RegFile) {i : Nat}
+    (inside : i < instruction.remaining) (bounded : i < 1024) :
+    instruction.regs regs (1024 + i) = regs (1024 + (i + instruction.count)) := by
+  simp only [SourceTrim.regs]
+  rw [if_pos ⟨by omega, by omega⟩, if_pos (by omega), Nat.add_assoc]
+
+/-- Y registers at or above `Remaining` leave the frame. -/
+theorem SourceTrim.regs_dropped (instruction : SourceTrim) (regs : RegFile) {i : Nat}
+    (outside : instruction.remaining ≤ i) (bounded : i < 1024) :
+    instruction.regs regs (1024 + i) = none := by
+  simp only [SourceTrim.regs]
+  rw [if_pos ⟨by omega, by omega⟩, if_neg (by omega)]
+
+/-- X registers and slots above the Y window are unchanged. -/
+theorem SourceTrim.regs_other (instruction : SourceTrim) (regs : RegFile) {slot : Nat}
+    (outside : slot < 1024 ∨ 2048 ≤ slot) :
+    instruction.regs regs slot = regs slot := by
+  simp only [SourceTrim.regs]
+  rw [if_neg (by omega)]
+
+theorem register_yreg (r : U32) (bounded : r.val < 1024) :
+    Frontend.register (.YReg r) = some (1024 + r.val) := by
+  simp [Frontend.register, bounded]
+
 inductive SourceInstruction where
   | reference (instruction : FullBeam.Instr)
   | guard (instruction : SourceGuard)
@@ -582,6 +639,8 @@ inductive SourceInstruction where
   | raise (instruction : SourceRaise)
   | missingClosure
   | tailClosure (fn : FullBeam.Src) (args : List FullBeam.Src)
+  -- F-A: frame management
+  | trim (instruction : SourceTrim)
 
 def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
     Option (List SourceInstruction) :=
@@ -596,7 +655,10 @@ def lowerSource (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) :
       | none =>
         match decodeSelect ctx ins with
         | some select => some [.select select]
-        | none => (decodeRaise ctx ins).map fun instruction => [.raise instruction]
+        | none =>
+          match decodeRaise ctx ins with
+          | some instruction => some [.raise instruction]
+          | none => (decodeTrim ins).map fun instruction => [.trim instruction]
 
 def sourcePieces (ctx : Frontend.Context) : Option (List (List SourceInstruction)) :=
   ctx.module.code.val.zipIdx.mapM fun (ins, index) => do
@@ -623,9 +685,12 @@ private theorem lowered_guard_cast {ctx : Frontend.Context} {pc : Nat} {ins : be
       · split at lowered
         · cases lowered
           simp at member
-        · obtain ⟨instruction, _, lower⟩ := Option.map_eq_some_iff.mp lowered
-          cases lower
-          simp at member
+        · split at lowered
+          · cases lowered
+            simp at member
+          · obtain ⟨instruction, _, lower⟩ := Option.map_eq_some_iff.mp lowered
+            cases lower
+            simp at member
 
 private theorem source_pieces_guard_cast {ctx : Frontend.Context}
     {pieces : List (List SourceInstruction)} {guard : SourceGuard}
@@ -735,6 +800,7 @@ def sourceStep (runtime : Runtime World) (program : SourceProgram)
       -- sites require an empty handler stack.
       FullBeam.exec runtime tables source (.callFun fn args
         (if source.frame.handlers.isEmpty then .tail else .keep 0))
+    | some (.trim instruction) => instruction.step source
     | some .missingClosure | none => .stuck
 
 theorem source_step_reference (runtime : Runtime World) (p : FullBeam.Program) (s : State World) :
@@ -780,6 +846,15 @@ theorem source_fetch_raise (runtime : Runtime World) (p : SourceProgram) (s : St
   | reference => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
   | extended tables code =>
     change (code s.currentModule)[s.frame.point.pc]? = some (.raise instruction) at fetched
+    simp only [sourceStep, fetched]
+
+theorem source_fetch_trim (runtime : Runtime World) (p : SourceProgram) (s : State World)
+    {instruction : SourceTrim} (fetched : p.fetch s.frame.point = some (.trim instruction)) :
+    sourceStep runtime p s = instruction.step s := by
+  cases p with
+  | reference => simp [SourceProgram.fetch, Option.map_eq_some_iff] at fetched
+  | extended tables code =>
+    change (code s.currentModule)[s.frame.point.pc]? = some (.trim instruction) at fetched
     simp only [sourceStep, fetched]
 
 def SourceProgram.tables : SourceProgram → FullBeam.Program

@@ -266,6 +266,88 @@ private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
       ((← ctx.src record) :: (← updates.mapM (ctx.src ∘ Prod.snd))) [← register dst]
   | _, _ => none
 
+-- F-A: frame management / type tests / timeout (OTP 29.1.2)
+
+/-- The heap need of `test_heap` and `allocate_heap`, as the OTP 29.1.2 loader
+computes it (`erts/emulator/beam/beam_file.c:2230-2278`,
+`marshal_allocation_list`). An allocation list has at most three entries; kind 0
+counts words, kind 1 floats (`FLOAT_SIZE_OBJECT` = 2 words on 64-bit targets,
+`erl_term.h:526`) and kind 2 funs (`ERL_FUN_SIZE` = 2 words, `erl_fun.h:65-99`).
+The loader rejects any other kind and any sum above `ERTS_SINT32_MAX`. -/
+def allocationWords (items : List (U32 × U32)) : Option Nat :=
+  if items.length ≤ 3 then go items 0 else none
+where
+  go : List (U32 × U32) → Nat → Option Nat
+    | [], sum => some sum
+    | (kind, number) :: rest, sum => do
+      if number.val > 2147483647 / 3 then none else
+      let size ← match kind.val with
+        | 0 => some 1
+        | 1 => some 2
+        | 2 => some 2
+        | _ => none
+      let total := sum + size * number.val
+      if total > 2147483647 then none else go rest total
+
+def heapNeed : BeamArg → Option Nat
+  | .Unsigned words => some words.val
+  | .AllocList items => allocationWords items.val
+  | _ => none
+
+/-- `init_yregs` names plain Y registers only (`beam_validator.erl:429-437`). -/
+def yRegister : BeamArg → Option Nat
+  | .YReg r => if r.val < 1024 then some (1024 + r.val) else none
+  | _ => none
+
+/-- A type test branches to a real label: `beam_validator:type_test/4` rejects
+the exception label 0 (`beam_validator.erl:1917-1921`). -/
+private def typeTest (ctx : Context) (test : TypeTest) (fail : BeamArg)
+    (args : List BeamArg) : Option FullBeam.Instr := do
+  return .exec (.typeTest test) (← args.mapM ctx.src) [] (some (← ctx.jumpTarget fail))
+
+/-- Native-record tests load only with a register operand (`emu/ops.tab:1631-1664`). -/
+private def registerOperand (arg : BeamArg) : Option BeamArg :=
+  (register arg).map fun _ => arg
+
+private def lowerFrameAndTypes (ctx : Context) (op : Nat) (args : List BeamArg) :
+    Option FullBeam.Instr :=
+  match op, args with
+  -- `allocate_heap` 13 is `allocate` (inert in this machine, see opcode 12)
+  -- followed by the heap test of `test_heap` (`genop.tab:98-103`).
+  | 13, [.Unsigned _, heap, .Unsigned _] => do
+    return .exec (.gcSafepoint (← heapNeed heap)) [] []
+  | 22, [] => some (.exec .recvTimeout [] [])
+  | 172, [.List regs] => do
+    let dsts ← regs.val.mapM yRegister
+    return .exec (.nilFill dsts.length) [] dsts
+  | 45, [fail, src] => typeTest ctx .integer fail [src]
+  | 46, [fail, src] => typeTest ctx .float fail [src]
+  | 47, [fail, src] => typeTest ctx .number fail [src]
+  | 49, [fail, src] => typeTest ctx .pid fail [src]
+  | 50, [fail, src] => typeTest ctx .reference fail [src]
+  | 51, [fail, src] => typeTest ctx .port fail [src]
+  | 53, [fail, src] => typeTest ctx .binary fail [src]
+  | 55, [fail, src] => typeTest ctx .list fail [src]
+  | 77, [fail, src] => typeTest ctx .function fail [src]
+  | 114, [fail, src] => typeTest ctx .boolean fail [src]
+  | 115, [fail, src, arity] => typeTest ctx .functionArity fail [src, arity]
+  | 129, [fail, src] => typeTest ctx .bitstring fail [src]
+  -- The emulator compares the arity word and then reads element 1, so a
+  -- zero arity is outside the instruction (`instrs.tab:1023-1030`).
+  | 159, [fail, src, .Unsigned arity, tag@(.Atom _)] => do
+    if arity.val = 0 then none else
+      typeTest ctx (.taggedTuple arity.val (← ctx.atom tag)) fail [src]
+  | 186, [fail, src] => do
+    typeTest ctx .anyNativeRecord fail [← registerOperand src]
+  | 187, [fail, src, modArg@(.Atom _), nameArg@(.Atom _)] => do
+    typeTest ctx (.nativeRecord (← ctx.atom modArg) (← ctx.atom nameArg)) fail
+      [← registerOperand src]
+  | 190, [fail, src, scope] => do
+    let scopeName ← atomName ctx.module scope
+    typeTest ctx (.recordAccessible (if scopeName = "external" then none else some ctx.modAtom))
+      fail [← registerOperand src]
+  | _, _ => none
+
 private def comparison : Nat → Option Comparison
   | 39 => some .lt
   | 40 => some .ge
@@ -350,8 +432,8 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     let [fail, .Unsigned _, .Unsigned i, a, b, c, dst] := args | none
     lowerBif ctx (← ctx.failTarget fail) i [a, b, c] dst
   | 16 => do
-    let [.Unsigned words, .Unsigned _] := args | none
-    some (.exec (.gcSafepoint words.val) [] [])
+    let [heap, .Unsigned _] := args | none
+    some (.exec (.gcSafepoint (← heapNeed heap)) [] [])
   | 17 => do
     let [dst] := args | none
     return .exec .move [.lit .nil] [← register dst]
@@ -452,6 +534,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     let [_, .Unsigned n, f] := args | none
     return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
   | _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
+      <|> lowerFrameAndTypes ctx op args
 
 private inductive MatchCommand where
   | ensure (width : Nat) (unit : Option Nat)
