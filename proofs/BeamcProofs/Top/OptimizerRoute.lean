@@ -61,7 +61,7 @@ structure OptimizerStaticRoute {World : Type} (runtime : Runtime World) (p q : s
   of the fold cleanup). -/
   fold : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      OptFold.StaticInput execution.begun external
+      OptFold.StaticInput contract execution.begun external
   /-- [O] `OPT-INLINE-KEYS` kind (b): inline changed nothing (`.unchanged` mode). The changed-output
   theorems `InlineRefinement.semantic_refinement` / `InlineResolve.semantic_refinement` keep the
   open premise `cover`. -/
@@ -106,7 +106,7 @@ theorem OptimizerStaticRoute.refines {World : Type} {runtime : Runtime World}
   have checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
       ∀ execution : OptimizerPrefix.Execution p plan q stats,
-        Nonempty (OptimizerPrefix.StaticInput execution external) := by
+        Nonempty (OptimizerPrefix.StaticInput route.contract execution external) := by
     intro stats withStats execution
     obtain ⟨⟨folded, foldLowered⟩, ⟨inlined, inlineLowered⟩, ⟨prepared, prepareLowered⟩⟩ :=
       route.stagesLink withStats execution

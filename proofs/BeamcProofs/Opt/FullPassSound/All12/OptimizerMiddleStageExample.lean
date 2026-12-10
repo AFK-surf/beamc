@@ -136,8 +136,8 @@ theorem scalar_rounds_change_loop (contract : ProgramPassContract) :
   have outside : ScalarPost.ExternalWithoutCode external := by
     intro _ _ _ _ impossible
     cases impossible
-  have foldChecks : OptFold.StaticInput execution.begun external :=
-    atBegin.symm ▸ OptimizerPrefixExample.fold_checks sourceCode
+  have foldChecks : OptFold.StaticInput contract execution.begun external :=
+    atBegin.symm ▸ OptimizerPrefixExample.fold_checks (contract := contract) sourceCode
   have inlineChecks : InlineTco.StaticInput execution.foldChecked external :=
     atFold.symm ▸ InlineTcoExample.checked_fixture midCode
   have sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized emptyProgramWitness external :=

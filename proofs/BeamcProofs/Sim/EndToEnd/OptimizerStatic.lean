@@ -42,7 +42,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_static {World : Type} {runtime 
     (after : CoreToFullSsa.program q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      Nonempty (OptimizerPrefix.StaticInput execution external))
+      Nonempty (OptimizerPrefix.StaticInput contract execution external))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
@@ -63,7 +63,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_execution_static {World : Type}
     (after : CoreToFullSsa.program q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      Nonempty (OptimizerPrefix.RecordedInput execution external))
+      Nonempty (OptimizerPrefix.RecordedInput contract execution external))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
@@ -88,7 +88,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_fold_cleanup_static {World : Ty
     (after : CoreToFullSsa.program q external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      Nonempty (OptimizerPrefix.StaticInput execution external))
+      Nonempty (OptimizerPrefix.StaticInput contract execution external))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
@@ -117,7 +117,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_plain_static {World : Type} {ru
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
       ∀ execution : OptimizerPrefix.Execution p plan q stats,
-        Nonempty (OptimizerPrefix.StaticInput execution external))
+        Nonempty (OptimizerPrefix.StaticInput contract execution external))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
@@ -140,7 +140,7 @@ theorem VerifiedOptimizerRun.of_optimize_program_plain_with_history {World : Typ
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
       ∀ execution : OptimizerPrefix.Execution p plan q stats,
-        Nonempty (OptimizerPrefix.RecordedInput execution external))
+        Nonempty (OptimizerPrefix.RecordedInput contract execution external))
     (frontend : ForwardRewrite.Refines runtime source input start (State.initial sourcePoint process call.args))
     (linked : input.RuntimeLinked runtime)
     (callValid : call.ValidFor input) (sourceEntry : call.entry input = some sourcePoint)
