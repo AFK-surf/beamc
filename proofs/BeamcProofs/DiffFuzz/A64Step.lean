@@ -223,6 +223,10 @@ def execA64Step (s : A64St) (i : A64.Inst) : Option A64St :=
     some (s.wz rd (if page then (BitVec.ofNat 64 s.pc &&& ~~~0xFFF#64) + ((hi ++ lo).signExtend 64 <<< 12)
       else BitVec.ofNat 64 s.pc + (hi ++ lo).signExtend 64)).adv
   | .br rn => some { s with pc := (s.rz rn).toNat }
+  | .pair load mode rt1 rt2 rn imm7 =>
+    if mode ≠ 0 ∧ (load = true → rt1 ≠ rt2) ∧ (mode ≠ 2 → rn = 31) then
+      some (s.pairExec load mode rt1 rt2 rn imm7)
+    else none
   | _ => none
 
 set_option maxHeartbeats 1200000 in
@@ -365,6 +369,11 @@ theorem execA64Step_sound {s s' : A64St} {i : A64.Inst}
   | sdiv rd rn rm => dsimp only [execA64Step] at h; cases h; exact ExecA64.sdiv
   | adr page rd lo hi => dsimp only [execA64Step] at h; cases h; exact ExecA64.adr
   | br rn => dsimp only [execA64Step] at h; cases h; exact ExecA64.br
+  | pair load mode rt1 rt2 rn imm7 =>
+    dsimp only [execA64Step] at h
+    split at h
+    · next hc => cases h; exact ExecA64.pair hc.1 hc.2.1 hc.2.2
+    · cases h
   | _ => dsimp only [execA64Step] at h; cases h
 
 /-- The one nondeterministic `ExecA64` case: `FSUB Dd, Dn, Dn` on a nonfinite `Dn`
@@ -461,6 +470,9 @@ theorem execA64Step_complete {s s' : A64St} {i : A64.Inst}
   case branchLink imm t ht => simp [execA64Step.eq_def, ht]
   case bcondTaken cond imm t hc ht => simp [execA64Step.eq_def, hc, ht]
   case bcondNot cond imm hc => simp [execA64Step.eq_def, hc]
+  case pair load mode rt1 rt2 rn imm7 h0 h1 h2 =>
+    simp only [execA64Step.eq_def]
+    rw [ite_eq_left ⟨h0, h1, h2⟩]
   all_goals rfl
 
 /-- Single step of the executable AArch64 semantics over a code buffer. -/
