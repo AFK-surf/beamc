@@ -9,6 +9,8 @@ fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
+# `extract.sh --affected-since` points EXTRACT_CRATE at the base checkout.
+crate="${EXTRACT_CRATE:-$repo/crates/beamc-core}"
 deps="$repo/proofs/.deps"
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$deps/rust-toolchain")
 if [[ -z "$toolchain" ]]; then
@@ -25,7 +27,7 @@ export PATH="$deps/bin:$HOME/.cargo/bin:$PATH"
 source "$repo/proofs/scripts/aeneas-normalize.sh"
 export CARGO_TARGET_DIR="$work/target"
 
-(cd "$repo/crates/beamc-core" &&
+(cd "$crate" &&
   charon cargo --preset=aeneas --sysroot default \
     --start-from crate::lower_rt::verify_cycle_reductions \
     --start-from crate::lower_rt::block_reds_cost \
@@ -209,7 +211,7 @@ Path(sys.argv[2]).write_text(
 )
 PY
 
-(cd "$repo/crates/beamc-core" &&
+(cd "$crate" &&
   charon cargo --preset=aeneas --sysroot default \
     --start-from crate::lower_rt::verify_function_shape \
     --include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone' \
@@ -220,7 +222,7 @@ python3 "$here/project-shape.py" "$work/shape-out/BeamcCore/LowerRt" "$work/Shap
 
 # The safepoint checker and the `lower_program` call tree use `LowFunction` /
 # `Safepoint` from `Mach/Types.lean` (which imports `Funs.lean`): a separate file after Mach.
-(cd "$repo/crates/beamc-core" &&
+(cd "$crate" &&
   charon cargo --preset=aeneas --sysroot default \
     --start-from crate::lower_rt::lower_program \
     --start-from crate::lower_rt::low_program_from \

@@ -11,6 +11,9 @@
 #   bash proofs/scripts/extract.sh --slice reflect    # beam::take_reflection_chunks, over the Beam slice's types
 #   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
+#   bash proofs/scripts/extract.sh --check-inputs  # Charon only: fail if an input changed (CI)
+#   bash proofs/scripts/extract.sh --affected-since origin/main  # Charon only: slices whose inputs
+#                                    # differ between that commit (or checkout dir) and the work tree
 #
 # Aeneas outputs are cached by input digest (`aeneas-normalize.sh`; ~/.cache/beamc-aeneas-out,
 # `AENEAS_OUTPUT_CACHE=` turns it off); `--check` never uses the cache.
@@ -28,22 +31,33 @@
 # unrelated edit elsewhere in a file does not make the slices that extract from it stale. Every
 # run ends with `check-slice-collisions.py`: no name may be emitted by two slices that a module
 # opens together (that is an "Ambiguous term" in Lean).
+#
+# `proofs/BeamcCore/extract-inputs.json` records the digest of every Aeneas run's input (the
+# normalized `.llbc`, Aeneas version and flags; `scripts/extract-inputs.py`). A regeneration
+# updates the rows of the slices it ran; `--check-inputs` runs only Charon (seconds per slice)
+# and fails, naming the slice to regenerate, when a Rust change reached an extracted item but
+# the models were not regenerated.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-CRATE="$REPO/crates/beamc-core"
+CRATE="${EXTRACT_CRATE:-$REPO/crates/beamc-core}"
 DEPS="$HERE/.deps"
 WORK="$HERE/.lake/extract"
 
 CHECK=0
+INPUTS_ONLY=0
+AFFECTED_BASE=""
 SLICES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK=1 ;;
+    --check-inputs) INPUTS_ONLY=1 ;;
     --slice) shift; SLICES+=("$1") ;;
     --slice=*) SLICES+=("${1#--slice=}") ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    --affected-since) shift; INPUTS_ONLY=1; AFFECTED_BASE="$1" ;;
+    --affected-since=*) INPUTS_ONLY=1; AFFECTED_BASE="${1#--affected-since=}" ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "extract.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -280,6 +294,9 @@ slice_externals() {
 OPT_STAGES_TRANSLATED=0
 translate_opt_stages() {
   [ "$OPT_STAGES_TRANSLATED" -eq 1 ] && return 0
+  # One manifest key whichever slice ran it (`--slice opt` or `--slice opt-stages`).
+  local EXTRACT_SLICE=opt-stages
+  export EXTRACT_SLICE
   local raw="$WORK/out-opt-stages" log="$WORK/opt-stages.log"
   local leaf entry
   local -a args=()
@@ -654,6 +671,80 @@ export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
 source "$HERE/scripts/aeneas-normalize.sh"
 
 mkdir -p "$WORK"
+export EXTRACT_INPUTS_PY="$HERE/scripts/extract-inputs.py"
+MANIFEST="$HERE/BeamcCore/extract-inputs.json"
+if [ "$INPUTS_ONLY" -eq 1 ]; then
+  # Each slice runs in a child extract.sh whose `aeneas` only records the input digest and whose
+  # `python3` post-processing is skipped (there is no Aeneas output to post-process).
+  export EXTRACT_INPUTS_MODE=check
+  python3() { if [ "${EXTRACT_INPUTS_MODE:-}" = check ]; then return 0; fi; command python3 "$@"; }
+  export -f python3
+  collect_inputs() { # <log> <label>: Charon for every slice, input digests into <log>
+    export EXTRACT_INPUTS_LOG="$1"
+    : >"$EXTRACT_INPUTS_LOG"
+    for s in "${SLICES[@]}"; do
+      t0=$(date +%s)
+      # --check: every sub-extractor compares instead of copying, so the missing Aeneas output
+      # can never replace a committed model.
+      EXTRACT_SLICE="$s" bash "$0" --check --slice "$s" >"$WORK/inputs-$2-$s.out" 2>&1 || true
+      echo "extract.sh: inputs of $s at $2 ($(( $(date +%s) - t0 ))s)"
+    done
+  }
+  collect_inputs "$WORK/inputs.log" head
+  if [ -z "$AFFECTED_BASE" ]; then
+    if command python3 "$EXTRACT_INPUTS_PY" check "$MANIFEST" "$EXTRACT_INPUTS_LOG" "${SLICES[@]}"; then
+      exit 0
+    fi
+    echo "extract.sh: Charon output of each slice: $WORK/inputs-head-<slice>.out" >&2
+    exit 1
+  fi
+  # --affected-since: the same digests for the crate at AFFECTED_BASE, under this work tree's slice
+  # definitions. Those definitions and the post-processing are part of every slice's input, so
+  # when the extraction tooling itself differs from the base, every slice is affected.
+  tooling=$(command python3 "$EXTRACT_INPUTS_PY" tooling-files)
+  if [ -d "$AFFECTED_BASE" ]; then
+    differs=""
+    for f in $tooling; do
+      if ! cmp -s "$REPO/$f" "$AFFECTED_BASE/$f"; then differs="$differs $f"; fi
+    done
+  else
+    # shellcheck disable=SC2086
+    differs=$(git -C "$REPO" diff --name-only "$AFFECTED_BASE" -- $tooling | tr '\n' ' ')
+  fi
+  if [ -n "${differs// /}" ]; then
+    echo "extract-inputs: the extraction tooling differs from $AFFECTED_BASE ($differs): every slice is affected"
+    echo "regenerate (or --check) each: $(printf -- '--slice %s ' "${SLICES[@]}")"
+    exit 1
+  fi
+  base=$(mktemp -d "$WORK/affected-base.XXXXXX")
+  trap 'rm -rf "$base"' EXIT
+  if [ -d "$AFFECTED_BASE" ]; then # a checkout (worktree) of the base
+    mkdir -p "$base/crates"
+    cp -R "$AFFECTED_BASE/Cargo.toml" "$AFFECTED_BASE/Cargo.lock" "$base/"
+    cp -R "$AFFECTED_BASE/crates/beamc-core" "$base/crates/"
+    rm -rf "$base/crates/beamc-core/target"
+  else
+    git -C "$REPO" archive "$AFFECTED_BASE" Cargo.toml Cargo.lock crates/beamc-core | tar -x -C "$base"
+  fi
+  # A one-member workspace: the other members are not part of the archive.
+  command python3 - "$base/Cargo.toml" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+s = re.sub(r"members\s*=\s*\[[^\]]*\]", 'members = ["crates/beamc-core"]', s, count=1)
+open(p, "w").write(s)
+PY
+  export EXTRACT_EXPECT_SRC="$base"
+  export EXTRACT_CRATE="$base/crates/beamc-core"
+  collect_inputs "$WORK/inputs-base.log" base
+  command python3 "$EXTRACT_INPUTS_PY" affected "$WORK/inputs-base.log" "$WORK/inputs.log" "$AFFECTED_BASE" \
+    "${SLICES[@]}"
+  exit $?
+fi
+if [ "${EXTRACT_INPUTS_MODE:-}" != check ]; then
+  export EXTRACT_INPUTS_LOG="$WORK/inputs.log"
+  : >"$EXTRACT_INPUTS_LOG"
+fi
 STATUS=0
 # A sub-extractor that succeeded either regenerated its files or, with --check, found them
 # identical (a difference makes it fail).
@@ -665,6 +756,7 @@ report() {
   fi
 }
 for s in "${SLICES[@]}"; do
+  export EXTRACT_SLICE="$s"
   if [ "$s" = regcheck-ext ]; then
     if extract_regcheck_ext; then
       report regcheck-ext proofs/BeamcCore/Opt/RegCheckExt.lean
@@ -768,6 +860,8 @@ for s in "${SLICES[@]}"; do
   # shellcheck disable=SC2046
   aeneas -backend lean -split-files -no-progress-bar $(slice_aeneas_flags "$s") -dest "$out" \
     -subdir "BeamcCore/$dir" -namespace "$(slice_ns "$s")" "$llbc" >>"$log" 2>&1 || rc=$?
+  # Inputs only: the opt-stages digest was recorded by translate_opt_stages before the opt run.
+  if [ "${EXTRACT_INPUTS_MODE:-}" = check ]; then continue; fi
   if [ "$rc" -ne 0 ] || grep -q 'Error' "$log" || [ ! -f "$out/BeamcCore/$dir/Funs.lean" ]; then
     echo "extract.sh: aeneas exit status $rc" >&2
     grep -A3 'Error' "$log" >&2 || cat "$log" >&2
@@ -836,6 +930,7 @@ for s in "${SLICES[@]}"; do
     printf 'extract.sh: %-7s -> proofs/BeamcCore/%s (%.1fs)\n' "$s" "$dir" "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print b-a}')"
   fi
 done
+if [ "${EXTRACT_INPUTS_MODE:-}" = check ]; then exit 0; fi
 # Two slices must not both emit a name that some module sees through both namespaces.
 if ! python3 "$HERE/scripts/check-slice-collisions.py" "$HERE" >"$WORK/collisions.log"; then
   grep -A20 AMBIGUOUS "$WORK/collisions.log" >&2
@@ -843,5 +938,14 @@ if ! python3 "$HERE/scripts/check-slice-collisions.py" "$HERE" >"$WORK/collision
   STATUS=1
 else
   tail -n 1 "$WORK/collisions.log"
+fi
+if [ "$STATUS" -eq 0 ]; then
+  if [ "$CHECK" -eq 1 ]; then
+    if [ -f "$MANIFEST" ]; then
+      python3 "$EXTRACT_INPUTS_PY" check "$MANIFEST" "$EXTRACT_INPUTS_LOG" "${SLICES[@]}" || STATUS=1
+    fi
+  else
+    python3 "$EXTRACT_INPUTS_PY" update "$MANIFEST" "$EXTRACT_INPUTS_LOG" "${SLICES[@]}"
+  fi
 fi
 exit $STATUS

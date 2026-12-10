@@ -1,0 +1,105 @@
+name: Extraction inputs
+
+# Static check, no Lean / lake (Lean never runs in CI): every Aeneas model in proofs/BeamcCore
+# must have been generated from the current Rust. `extract.sh --check-inputs` runs only Charon
+# (seconds per slice), digests each normalized `.llbc` with the Aeneas version and flags, and
+# compares with proofs/BeamcCore/extract-inputs.json. A red run names the slice to regenerate.
+on:
+  # No path filter: the inputs include the root Cargo files, the extraction and projection scripts
+  # and setup-aeneas.sh, and the job only runs Charon.
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+concurrency:
+  group: extract-inputs-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # Pinned with proofs/scripts/setup-aeneas.sh (AENEAS_TAG); the release carries charon and the
+  # Rust nightly it was built against (rust-toolchain).
+  AENEAS_TAG: nightly-2026.11.30-b434e6e
+
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches setup-aeneas.sh
+        run: grep -q "^AENEAS_TAG=\"$AENEAS_TAG\"$" proofs/scripts/setup-aeneas.sh
+      - name: Restore Charon / Aeneas binaries
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: proofs/.deps
+          key: extract-tools-v2-${{ env.AENEAS_TAG }}
+      - name: Download Charon / Aeneas (release ${{ env.AENEAS_TAG }})
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_TAG/aeneas-linux-x86_64.tar.gz" -o "$tmp/a.tgz"
+          tar -xzf "$tmp/a.tgz" -C "$tmp"
+          root=$(dirname "$(find "$tmp" -name aeneas -type f -perm -u+x | head -n1)")
+          mkdir -p proofs/.deps/bin proofs/.deps/aeneas
+          cp "$root/charon" "$root/charon-driver" "$root/aeneas" proofs/.deps/bin/
+          cp "$root/rust-toolchain" proofs/.deps/rust-toolchain
+          # extract.sh runs setup-aeneas.sh (never in CI) when this directory is missing
+          cp -R "$root/backends/lean/." proofs/.deps/aeneas/
+      - name: Rust nightly for Charon
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' proofs/.deps/rust-toolchain)
+          rustup toolchain install "$channel" --profile minimal --component rustc-dev,llvm-tools,rust-src
+      - name: Restore Charon's cargo build
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: extract-cargo-${{ env.AENEAS_TAG }}-${{ github.sha }}
+          restore-keys: extract-cargo-${{ env.AENEAS_TAG }}-
+      - name: Extraction inputs match proofs/BeamcCore/extract-inputs.json
+        run: |
+          if [ ! -f proofs/BeamcCore/extract-inputs.json ]; then
+            echo "::notice::no proofs/BeamcCore/extract-inputs.json yet: nothing to compare (the first manifest lands in its own PR)"
+            exit 0
+          fi
+          bash proofs/scripts/extract.sh --check-inputs
+
+  # The models are extracted on Linux and on the tha machines (macOS) with the same release tag;
+  # this regenerates the small slices on Linux and compares them byte for byte with the committed
+  # models (no Lean: `extract.sh --check` runs Charon + Aeneas and diffs the generated text).
+  linux-models:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore Charon / Aeneas binaries
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: proofs/.deps
+          key: extract-tools-v2-${{ env.AENEAS_TAG }}
+      - name: Download Charon / Aeneas (release ${{ env.AENEAS_TAG }})
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_TAG/aeneas-linux-x86_64.tar.gz" -o "$tmp/a.tgz"
+          tar -xzf "$tmp/a.tgz" -C "$tmp"
+          root=$(dirname "$(find "$tmp" -name aeneas -type f -perm -u+x | head -n1)")
+          mkdir -p proofs/.deps/bin proofs/.deps/aeneas
+          cp "$root/charon" "$root/charon-driver" "$root/aeneas" proofs/.deps/bin/
+          cp "$root/rust-toolchain" proofs/.deps/rust-toolchain
+          cp -R "$root/backends/lean/." proofs/.deps/aeneas/
+      - name: Rust nightly for Charon
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' proofs/.deps/rust-toolchain)
+          rustup toolchain install "$channel" --profile minimal --component rustc-dev,llvm-tools,rust-src
+      - name: Small slices regenerate byte-identical on Linux
+        run: bash proofs/scripts/extract.sh --check --slice abi --slice encode --slice beam --slice reflect --slice regcheck-ext --slice bsm-ext

@@ -12,11 +12,12 @@
 # so the callers' exit-status and `grep Error` checks see the same thing. A hit is used only when
 # `-dest` does not exist yet or is empty. `AENEAS_OUTPUT_CACHE=` disables the cache;
 # `extract.sh --check` always runs without it. With $EXTRACT_INPUTS_LOG set, every successful
-# run appends "<slice>/<llbc> <digest>" to it.
+# run appends "<slice>/<llbc> <digest>" to it. With EXTRACT_INPUTS_MODE=check
+# (`extract.sh --check-inputs` / `--affected-since`) it records the digest and runs nothing.
 EXTRACT_INPUTS_PY="${EXTRACT_INPUTS_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/extract-inputs.py}"
 export EXTRACT_INPUTS_PY
 aeneas() {
-  local rc=0 dest="" prev="" arg llbc="" digest="" hit=0 out="" entry="" tmp=""
+  local rc=0 dest="" prev="" arg llbc="" digest="" portable="" hit=0 out="" entry="" tmp=""
   local cache="${AENEAS_OUTPUT_CACHE-$HOME/.cache/beamc-aeneas-out}"
   for arg in "$@"; do
     if [ "$prev" = -dest ]; then dest="$arg"; fi
@@ -24,7 +25,14 @@ aeneas() {
     prev="$arg"
   done
   if [ -n "$llbc" ] && [ -f "$llbc" ] && { [ -n "$cache" ] || [ -n "${EXTRACT_INPUTS_LOG:-}" ]; }; then
-    digest=$(command python3 "$EXTRACT_INPUTS_PY" digest "$llbc" "$(type -P aeneas)" -- "$@" | awk '{print $2}')
+    read -r _ digest portable < <(command python3 "$EXTRACT_INPUTS_PY" digest "$llbc" "$(type -P aeneas)" -- "$@")
+  fi
+  if [ "${EXTRACT_INPUTS_MODE:-}" = check ]; then
+    # `extract.sh --check-inputs` / `--affected-since`: record the input digest, run nothing.
+    if [ -n "$digest" ] && [ -n "${EXTRACT_INPUTS_LOG:-}" ]; then
+      echo "${EXTRACT_SLICE:-?}/$(basename "$llbc" .llbc) $portable" >>"$EXTRACT_INPUTS_LOG"
+    fi
+    return 0
   fi
   [ -n "$digest" ] && [ -n "$cache" ] && entry="$cache/$digest"
   if [ -n "$entry" ] && [ -n "$dest" ] && [ -f "$entry/out.tar.gz" ] && [ -f "$entry/log" ] &&
@@ -34,7 +42,7 @@ aeneas() {
       cat "$entry/log"
       touch "$entry"
       if [ -n "${EXTRACT_INPUTS_LOG:-}" ]; then
-        echo "${EXTRACT_SLICE:-?}/$(basename "$llbc" .llbc) $digest" >>"$EXTRACT_INPUTS_LOG"
+        echo "${EXTRACT_SLICE:-?}/$(basename "$llbc" .llbc) $portable" >>"$EXTRACT_INPUTS_LOG"
       fi
       return 0
     fi
@@ -59,7 +67,7 @@ aeneas() {
   fi
   rm -f "$out"
   if [ "$rc" -eq 0 ] && [ -n "$digest" ] && [ -n "${EXTRACT_INPUTS_LOG:-}" ]; then
-    echo "${EXTRACT_SLICE:-?}/$(basename "$llbc" .llbc) $digest" >>"$EXTRACT_INPUTS_LOG"
+    echo "${EXTRACT_SLICE:-?}/$(basename "$llbc" .llbc) $portable" >>"$EXTRACT_INPUTS_LOG"
   fi
   return "$rc"
 }
