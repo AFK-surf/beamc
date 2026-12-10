@@ -281,27 +281,33 @@ theorem RankedSimulation.path_segment {X Y : Type} {e : X → Trace → X → Pr
     exact ⟨k + k', early ++ late, y₂, segment.append rest,
       by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, projected, same], final⟩
 
-/-- **Progress through two hops** (`BackendSim.progress`'s shape). From related entries, every
-state the target reaches takes a step or ends, provided:
+/-- **Progress through two hops.** From related entries, every state the target reaches takes a
+step, ends, or is at a fail-stop (`failStop`: an instance-level failure such as a failed stack
+growth or runtime call, which the target reports rather than steps out of), provided:
 * `local_`: the first hop's local progress — a target state related to a middle state that takes
-  a step or ends (and satisfies `guard`), itself takes a step or ends;
+  a step or ends (and satisfies `guard`), itself takes a step, ends or fail-stops;
 * `deadEnd`: the second hop's matching of dead ends — a middle state related to a source state
   that neither steps nor ends is matched by a source run reaching a stuck state;
-* `safe`: the source never gets stuck from its entry. -/
-theorem progress_of_hops {guard : M → Prop}
+* `safe`: the source never gets stuck from its entry.
+
+This is stronger in its premises than `BackendSim.progress` (`Top/Obligations.lean`) as stated
+today, which assumes only the boot relation: it additionally needs the two entry relations and the
+source's `SafeFrom`, the premises `BackendSim.simulates` already has. Progress is only claimed when
+the source itself cannot get stuck. -/
+theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop)
     (outer : RankedSimulationRel edge ends midEdge midEnds guard)
     (hop : RankedSimulation midEdge midEnds (resumeStep low))
     (hopGuard : ∀ {m s}, hop.related m s → guard m)
     (local_ : ∀ {t m}, outer.related t m → guard m →
       ((∃ trace m', midEdge m trace m') ∨ ∃ last final, midEnds m last final) →
-      (∃ events t', edge t events t') ∨ ∃ last final, ends t last final)
+      (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t)
     (deadEnd : ∀ {m s}, hop.related m s → (¬ ∃ trace m', midEdge m trace m') →
       (¬ ∃ last final, midEnds m last final) →
       ∃ n trace s', Segment (resumeStep low) s n trace s' ∧ low s' = .stuck)
     {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀) (startHop : hop.related m₀ s₀)
     (safe : SafeFrom low s₀) :
     ∀ trace t, EventPath edge t₀ trace t →
-      (∃ events t', edge t events t') ∨ ∃ last final, ends t last final := by
+      (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t := by
   intro trace t path
   obtain ⟨k, sourceTrace, s, segment, _, m, related, hopRelated⟩ :=
     RankedSimulation.path_segment (outer.compose hop m₀ hopGuard) ⟨m₀, startOuter, startHop⟩ path
