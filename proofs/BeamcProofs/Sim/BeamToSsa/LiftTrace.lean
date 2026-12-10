@@ -112,7 +112,7 @@ theorem production_closure_name
   have sourceIsInput := LiftProgram.prepared_program (deferOnLoad := false) prepared
   obtain ⟨_, _, namesAt, fetchAt⟩ := LiftSourceNames.project_module_at allProjected
     (sourceIsInput.symm ▸ moduleAt) contextAt named sourceProjected forward backward
-  apply LiftSourceNames.canonical_make_fun (fetched := (fetchAt pc).trans fetch)
+  apply LiftSourceNames.canonical_make_fun (fetched := (fetchAt pc).trans (by rw [fetch]; rfl))
   rw [namesAt]
   exact LiftIndirect.closure_name member resolved valid forward
 

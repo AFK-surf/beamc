@@ -74,9 +74,10 @@ def createBinOps : List Nat := [177]
 the OTP loader merges adjacent `=:=` commands and such a value changes the merged test, and
 erlc does not produce it (a faithful refusal). -/
 def bsMatchOps : List Nat := [182]
-/-- `S6` `put_record` 189: updates (whatever the id), local creation and `{M, N}` creation of
-this module's records are modelled; creation of another module's record needs the
-whole-program record table, and a record missing from `Recs` is refused. -/
+/-- `S6` `put_record` 189: updates (whatever the id), local creation and `{M, N}` creation are
+modelled; another module's record is resolved against the whole program's declarations when
+`LiftSourceNames.projectModules` links the modules. A local creation of a record missing from
+`Recs` is refused. -/
 def putRecordOps : List Nat := [189]
 /-- `S7` odd-length field lists: `put_map_assoc` 154, `put_map_exact` 155,
 `get_map_elements` 158, `update_record` 181, `get_record_elements` 188. -/

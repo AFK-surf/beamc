@@ -14,10 +14,6 @@ structure Context where
   modAtom : Nat
   literals : List (Option FullVal)
   offsets : Array Nat
-  /-- The exported native record declarations of the whole linked program by
-  module and name, when the projection sees every module; `none` when a
-  single module is decoded on its own. -/
-  records : Option (Nat → Nat → Option RecordLayout) := none
 
 def Context.src (ctx : Context) := source ctx.link ctx.module ctx.literals
 
@@ -246,23 +242,18 @@ def Context.recordLayout (ctx : Context) (arg : BeamArg) : Option RecordLayout :
     | _ => none
   ctx.layoutNamed nameAtom
 
-/-- The declaration that a `{M, N}` creation id resolves to: `some none`
-raises `{badrecord, {M, N}}` (undeclared or not exported,
-`erl_create_native_record`, `erl_record.c:344`); `none` when another
-module's declarations are not visible to this projection. -/
-def Context.externalLayout (ctx : Context) (modAtom nameAtom : Nat) :
-    Option (Option RecordLayout) :=
-  let exported := fun (layout : RecordLayout) => layout.visibility == .exportedFields
-  if modAtom = ctx.modAtom then some ((ctx.layoutNamed nameAtom).filter exported)
-  else ctx.records.map fun table => (table modAtom nameAtom).filter exported
+/-- A `{M, N}` creation (`erl_create_native_record`, `erl_record.c:344`) uses the
+exported declaration of `(M, N)`; an undeclared or unexported one raises
+`{badrecord, {M, N}}`. -/
+def exportedLayout (layout : Option RecordLayout) : Option RecordLayout :=
+  layout.filter fun layout => layout.visibility == .exportedFields
 
-/-- Without the program's declaration table, a creation that names another
-module's record is not lowered: the projection rejects it instead of
-choosing a declaration. -/
-theorem Context.externalLayout_foreign_unknown (ctx : Context) {modAtom nameAtom : Nat}
-    (single : ctx.records = none) (foreign : modAtom ≠ ctx.modAtom) :
-    ctx.externalLayout modAtom nameAtom = none := by
-  simp [Context.externalLayout, single, foreign]
+/-- The `{M, N}` creation instruction: a record of this module resolves here; a record of
+another module is left pending until the whole program is linked
+(`LiftSourceNames.projectModules`). -/
+def Context.createExternal (ctx : Context) (modAtom nameAtom : Nat) (keys : List Nat) : Prim :=
+  if modAtom = ctx.modAtom then .createRecord (exportedLayout (ctx.layoutNamed nameAtom)) modAtom nameAtom keys
+  else .createRecordPending modAtom nameAtom keys
 
 private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
@@ -300,8 +291,7 @@ private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
       match id with
       | .LiteralRef i => do
         let .tuple [.atom modAtom, .atom nameAtom] ← ctx.literals[i.val]?.join | none
-        let layout ← ctx.externalLayout modAtom nameAtom
-        pure (.exec (.createRecord layout modAtom nameAtom keys) values [dst] fail)
+        pure (.exec (ctx.createExternal modAtom nameAtom keys) values [dst] fail)
       | _ => pure (.exec (.putRecord (← ctx.recordLayout id) true keys) values [dst] fail)
     | _ => pure (.exec (.updateNativeRecord keys) (.reg (← register record) :: values) [dst] fail)
   | 181, [.Atom _, .Unsigned size, record, dst, .List updates] => do

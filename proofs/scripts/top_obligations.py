@@ -179,7 +179,7 @@ SCOPE_FRAGMENT_OWNERS = {
     "bitFlags": "S3 flags: native modelled by F-B #1050; flag bits outside {2, 4, 16} and improper flag lists are not modelled",
     "createBin": "S4 bs_create_bin integer unit / literal all / system_limit: reference semantics modelled by F-B #1050",
     "bsMatch": "S5 bs_match =:= value >= 2^width: F-B proposes a faithful refusal (the OTP loader merges adjacent =:=, erlc does not produce it); stays counted until the lead rules",
-    "putRecord": "S6 put_record: '_' update, local and own-module {M,N} creation modelled by F-B #1050; creation of another module's record needs the whole-program record table in projectModules (F-B follow-up PR)",
+    "putRecord": "S6 put_record: updates, local creation and {M,N} creation modelled (F-B #1050; another module's record is resolved against the whole program in projectModules, F-B record-table PR)",
     "fieldLists": "S7 odd-length field lists: unowned",
     "atomsUnique": "U1 atom names distinct: E1 relaxes the reference (OTP accepts duplicates), after this PR",
     "exportsUnique": "U2 export keys distinct: beamc rejects at encode, invisible in Lean; pending the lead",

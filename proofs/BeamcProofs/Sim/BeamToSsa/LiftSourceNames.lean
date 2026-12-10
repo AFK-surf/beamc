@@ -59,7 +59,50 @@ private def code (p : SourceProgram) (module : Nat) : Array SourceInstruction :=
   | .reference old => (old.code module).map .reference
   | .extended _ rows => rows module
 
-private def combine (link : Frontend.Linkage) (entries : List (Nat × (SourceProgram × Names))) :
+/-- The declared native records of every module of the plan, by module atom and record name
+(each module's `Recs` chunk, as `Frontend.Context.layoutNamed` reads it). -/
+def programRecords (link : Frontend.Linkage) (plan : Plan) (literals : Nat → List (Option FullVal))
+    (modAtom nameAtom : Nat) : Option RecordLayout :=
+  (List.range plan.prog.modules.val.length).findSome? fun i => do
+    let m ← plan.prog.modules.val[i]?
+    let ctx ← Frontend.moduleContext link m (literals i)
+    if ctx.modAtom = modAtom then ctx.layoutNamed nameAtom else none
+
+/-- Whether an instruction is a record creation still waiting for the program's declarations. -/
+def isPending : SourceInstruction → Bool
+  | .reference (.exec (.createRecordPending ..) ..) => true
+  | _ => false
+
+/-- Resolve a pending `{M, N}` creation against the whole program's declarations: the exported
+declaration of `(M, N)`, or `none` (`{badrecord, {M, N}}`) when there is none. Every other
+instruction is unchanged. -/
+def resolveRecords (table : Nat → Nat → Option RecordLayout) : SourceInstruction → SourceInstruction
+  | .reference (.exec (.createRecordPending m n keys) args writes fail) =>
+    .reference (.exec (.createRecord (Frontend.exportedLayout (table m n)) m n keys) args writes fail)
+  | other => other
+
+theorem resolveRecords_not_pending (table : Nat → Nat → Option RecordLayout)
+    (instruction : SourceInstruction) : isPending (resolveRecords table instruction) = false := by
+  cases instruction with
+  | reference ins =>
+    cases ins with
+    | exec op args writes fail => cases op <;> rfl
+    | _ => rfl
+  | _ => rfl
+
+theorem resolveRecords_of_not_pending (table : Nat → Nat → Option RecordLayout)
+    {instruction : SourceInstruction} (settled : isPending instruction = false) :
+    resolveRecords table instruction = instruction := by
+  cases instruction with
+  | reference ins =>
+    cases ins with
+    | exec op args writes fail =>
+      cases op <;> first | rfl | (simp [isPending] at settled)
+    | _ => rfl
+  | _ => rfl
+
+private def combine (link : Frontend.Linkage) (table : Nat → Nat → Option RecordLayout)
+    (entries : List (Nat × (SourceProgram × Names))) :
     SourceProgram × ModuleNames :=
   let tables : FullBeam.Program := {
     code := fun _ => #[]
@@ -71,7 +114,7 @@ private def combine (link : Frontend.Linkage) (entries : List (Nat × (SourcePro
     funs := fun m id => (entries.lookup m).bind fun (p, _) => p.tables.funs m id
   }
   let source : SourceProgram := .extended tables fun m =>
-    ((entries.lookup m).map fun (p, _) => code p m).getD #[]
+    (((entries.lookup m).map fun (p, _) => code p m).getD #[]).map (resolveRecords table)
   (source, fun m => ((entries.lookup m).map Prod.snd).getD [])
 
 /-- Link all projected modules from the same plan as the lifter. Program code
@@ -80,7 +123,24 @@ An ambiguous module atom or an ambiguous reverse closure name is rejected. -/
 def projectModules (link : Frontend.Linkage) (plan : Plan)
     (literals : Nat → List (Option FullVal)) : Option (SourceProgram × ModuleNames) := do
   let entries ← (List.range plan.prog.modules.val.length).mapM (preparedModule link plan literals)
-  if (entries.map Prod.fst).Nodup then some (combine link entries) else none
+  if (entries.map Prod.fst).Nodup then some (combine link (programRecords link plan literals) entries)
+  else none
+
+/-- No pending record creation survives linking: every `{M, N}` creation of the projected
+program names its declaration or raises `{badrecord, {M, N}}`. -/
+theorem projectModules_no_pending {link : Frontend.Linkage} {plan : Plan}
+    {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
+    (projected : projectModules link plan literals = some (raw, names))
+    {point : Point} {instruction : SourceInstruction} (fetched : raw.fetch point = some instruction) :
+    isPending instruction = false := by
+  unfold projectModules at projected
+  obtain ⟨rows, _, projected⟩ := Option.bind_eq_some_iff.mp projected
+  split at projected
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
+    simp only [combine, SourceProgram.fetch, Array.getElem?_map, Option.map_eq_some_iff] at fetched
+    obtain ⟨original, _, rfl⟩ := fetched
+    exact resolveRecords_not_pending _ original
+  · cases projected
 
 private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
     {literals : Nat → List (Option FullVal)} {raw : SourceProgram} {names : ModuleNames}
@@ -90,7 +150,8 @@ private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
     (moduleRun : preparedModule link plan literals i = some (m, source, entries)) :
     raw.tables.funs m = source.tables.funs m ∧
       raw.tables.exports m = source.tables.exports m ∧ names m = entries ∧
-      ∀ pc, raw.fetch ⟨m, pc⟩ = source.fetch ⟨m, pc⟩ := by
+      ∀ pc, raw.fetch ⟨m, pc⟩ =
+        (source.fetch ⟨m, pc⟩).map (resolveRecords (programRecords link plan literals)) := by
   unfold projectModules at projected
   obtain ⟨rows, assembled, projected⟩ := Option.bind_eq_some_iff.mp projected
   split at projected
@@ -126,7 +187,7 @@ private theorem prepared_entry_lookup {link : Frontend.Linkage} {plan : Plan}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj projected)
     refine ⟨by simp [SourceProgram.tables, found],
       by simp [SourceProgram.tables, found], by simp [found], fun pc => ?_⟩
-    cases source <;> simp [found, code, SourceProgram.fetch]
+    cases source <;> simp [found, code, SourceProgram.fetch, Array.getElem?_map, Option.map_map]
   · cases projected
 
 /-- The selected names and code come from the decoded module at the exact
@@ -144,7 +205,8 @@ theorem project_module_at {link : Frontend.Linkage} {plan : Plan}
     raw.tables.funs mc.mod_atom.val = source.tables.funs mc.mod_atom.val ∧
       raw.tables.exports mc.mod_atom.val = source.tables.exports mc.mod_atom.val ∧
       names mc.mod_atom.val = closureNames m mc ∧
-      ∀ pc, raw.fetch ⟨mc.mod_atom.val, pc⟩ = source.fetch ⟨mc.mod_atom.val, pc⟩ :=
+      ∀ pc, raw.fetch ⟨mc.mod_atom.val, pc⟩ =
+        (source.fetch ⟨mc.mod_atom.val, pc⟩).map (resolveRecords (programRecords link plan literals)) :=
   prepared_entry_lookup projected (List.getElem?_eq_some_iff.mp moduleAt).1
     (prepared_module_at moduleAt contextAt named sourceProjected forward backward)
 
