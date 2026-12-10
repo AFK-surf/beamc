@@ -317,7 +317,14 @@ oom_groups() ->
                                        "wasm32" ++ _ -> {Text, 1 bsl 28};
                                        _ -> {binary:copy(Text, 4), 1 bsl 58}
                                    end end,
-         fun({B, N}) -> try binary:copy(B, N) of _ -> copied catch error:system_limit -> system_limit end end}
+         fun({B, N}) -> try binary:copy(B, N) of _ -> copied catch error:system_limit -> system_limit end end},
+        %% An integer segment of 2^35 + 32 bits on Wasm (2^32 + 4 bytes, past what a wasm32
+        %% binary can hold), and of 2^63 bits natively (past a signed 64-bit bit count).
+        {int_segment_size_limit, fun() -> case erlang:system_info(system_architecture) of
+                                              "wasm32" ++ _ -> (1 bsl 30) + 1;
+                                              _ -> 1 bsl 58
+                                          end end,
+         fun(N) -> try <<1:N/unit:32>> of _ -> built catch error:system_limit -> system_limit end end}
     ].
 
 bulk_groups() ->

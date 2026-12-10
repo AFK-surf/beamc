@@ -1,6 +1,7 @@
 //! Preemptible bulk byte work shared by the BIFs whose cost grows with the bytes they touch:
-//! copying into an output sized exactly once (`binary:copy/1,2`; on Wasm also
-//! `list_to_bitstring/1` and the large-output path of `iolist_to_binary/1`), measuring iodata (`iolist_size/1`) and
+//! copying into an output sized exactly once (`binary:copy/1,2`; with [`OutputSizing::MeasureFirst`]
+//! also `list_to_bitstring/1` and the large-output path of `iolist_to_binary/1`), measuring
+//! iodata (`iolist_size/1`) and
 //! comparing binaries (`binary:longest_common_prefix/1`, `binary:longest_common_suffix/1`).
 //!
 //! It also owns how a large output buffer grows. An output whose length is known up front
@@ -38,10 +39,28 @@ pub(crate) const COPY_BYTES_PER_RED: usize = 1024;
 /// Bytes handled between budget checks.
 const CHUNK: usize = 64 * COPY_BYTES_PER_RED;
 
-/// Whether outputs of a length the input determines are measured first and allocated once
-/// (Wasm, and this crate's unit tests), or grown by doubling (native targets, where a second
-/// walk over a long byte list costs more than the doubling's copies).
-pub(crate) const MEASURE_FIRST: bool = cfg!(any(target_arch = "wasm32", test));
+/// How an output whose length the input determines (`list_to_bitstring/1`, the large-output
+/// path of `iolist_to_binary/1`) gets its buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutputSizing {
+    /// Walk the input once to measure it, allocate the result exactly, then copy: the
+    /// output never needs more memory than its own size.
+    MeasureFirst,
+    /// Copy in one walk into a buffer that doubles as it fills, then join: no second walk,
+    /// but up to twice the output's size while it grows.
+    GrowThenJoin,
+}
+
+/// The target's sizing. It follows whether freed memory goes back to the system. Wasm's
+/// linear memory never shrinks, so every buffer a doubling abandons stays as a high-water
+/// mark (a 64 MiB result took over 128 MiB): measure first. Native allocators return large
+/// blocks as they are freed, and a second walk over a long list costs 16-60% more time than
+/// the doubling's copies (Linux x86-64): grow and join.
+pub(crate) const OUTPUT_SIZING: OutputSizing = if cfg!(target_arch = "wasm32") {
+    OutputSizing::MeasureFirst
+} else {
+    OutputSizing::GrowThenJoin
+};
 
 /// Outputs past this many bytes continue in fixed chunks.
 pub(crate) const LARGE_OUTPUT: usize = 1 << 20;
@@ -648,9 +667,14 @@ fn put_short(w: &mut binary::BitWriter, t: Eterm) -> bool {
     true
 }
 
-/// `list_to_bitstring/1`: on Wasm measures the list and allocates the result once; copies
-/// in slices everywhere.
+/// `list_to_bitstring/1`, sized by the target's [`OUTPUT_SIZING`]; copies in slices.
 pub(crate) fn list_to_bitstring(p: &mut Process, a: &[Eterm]) -> BifResult {
+    list_to_bitstring_sized(p, a, OUTPUT_SIZING)
+}
+
+/// [`list_to_bitstring`] with the sizing given: the first call picks the phase, which a
+/// trap keeps, so every resumption continues the same way.
+pub(crate) fn list_to_bitstring_sized(p: &mut Process, a: &[Eterm], sizing: OutputSizing) -> BifResult {
     use crate::bif::{set_trap, take_trap, BIF_BITLIST};
 
     let resumed = if p.trap.is_some() {
@@ -669,9 +693,7 @@ pub(crate) fn list_to_bitstring(p: &mut Process, a: &[Eterm]) -> BifResult {
             charge(p, (bytes / COPY_BYTES_PER_RED + cells / crate::bif::ELEMS_PER_RED) as i64);
             return Ok(bits.finish(p));
         }
-        // On Wasm the result is allocated once (see `bif::PRESIZE_BYTES`); native targets
-        // copy in one pass into a growing buffer.
-        if MEASURE_FIRST {
+        if sizing == OutputSizing::MeasureFirst {
             BitlistPhase::Size(IoSize::new(IoWalk::new(a[0], true), Measure::Bits))
         } else {
             BitlistPhase::Copy {
@@ -856,6 +878,39 @@ mod tests {
         );
         p.ctx.reds_left = i64::MAX;
         p
+    }
+
+    /// Both sizings give the same bitstring across slices, whichever the target uses.
+    #[test]
+    fn list_to_bitstring_gives_the_same_bits_with_either_sizing() {
+        let mut want: Option<Vec<u8>> = None;
+        for sizing in [OutputSizing::MeasureFirst, OutputSizing::GrowThenJoin] {
+            let mut p = process();
+            let backing = heap::make_binary(&mut p, &[0b1010_0000]);
+            let bits = heap::make_sub_binary(&mut p, backing, 0, 3);
+            let mut cells = Vec::new();
+            for i in 0..200_000u32 {
+                cells.push(if i % 3 == 0 { bits } else { Eterm::small(i64::from(i % 251)) });
+            }
+            let list = heap::make_list(&mut p, &cells);
+            let mut slices = 0;
+            let out = loop {
+                p.ctx.reds_left = 1000;
+                match list_to_bitstring_sized(&mut p, &[list], sizing) {
+                    Ok(t) => break t,
+                    Err(e) => assert_eq!(e, Exc::trap(), "{sizing:?}"),
+                }
+                slices += 1;
+            };
+            assert!(slices > 1, "{sizing:?} took one slice");
+            let (base, off, size) = binary::parts(out);
+            assert_eq!(off, 0);
+            let bytes = unsafe { core::slice::from_raw_parts(base, size.div_ceil(8) as usize) }.to_vec();
+            match &want {
+                None => want = Some(bytes),
+                Some(w) => assert_eq!(&bytes, w, "{sizing:?}"),
+            }
+        }
     }
 
     /// Past `LARGE_OUTPUT` every chunk is allocated once at `OUT_CHUNK`, and joining in

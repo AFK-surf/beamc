@@ -1547,13 +1547,12 @@ struct IoState {
     segments: heap::ListBuilder,
     binary_offset: usize,
     presize: Presize,
+    sizing: crate::bulk::OutputSizing,
 }
 
-/// Output bytes after which, on Wasm, the rest of the input is measured and the output
-/// buffer grown once to its exact length. Doubling a large buffer needs the old and the new
-/// one at once, and on Wasm's grow-only linear memory every doubling stays as a high-water
-/// mark: a 64 MiB result took over 128 MiB. Native targets keep doubling, which costs less
-/// than walking a long byte list twice.
+/// Output bytes after which, with [`crate::bulk::OutputSizing::MeasureFirst`], the rest of
+/// the input is measured and the output buffer grown once to its exact length (smaller
+/// outputs just grow). With `GrowThenJoin` the buffer keeps doubling.
 const PRESIZE_BYTES: usize = 1 << 20;
 
 enum Presize {
@@ -1563,19 +1562,24 @@ enum Presize {
 }
 
 impl IoState {
-    fn new(out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>, stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>) -> Self {
+    fn new(
+        out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>,
+        stack: IoBuffer<Eterm, SMALL_IOLIST_TAILS>,
+        sizing: crate::bulk::OutputSizing,
+    ) -> Self {
         Self {
             out,
             stack,
             segments: heap::ListBuilder::new(),
             binary_offset: 0,
             presize: Presize::Pending,
+            sizing,
         }
     }
 
     #[inline(always)]
     fn needs_presize(&self) -> bool {
-        crate::bulk::MEASURE_FIRST
+        self.sizing == crate::bulk::OutputSizing::MeasureFirst
             && self.out.spill.len() >= PRESIZE_BYTES
             && !matches!(self.presize, Presize::Done)
     }
@@ -1961,7 +1965,7 @@ fn short_iolist_to_binary_medium(
     out.extend(prefix);
     let mut stack = IoBuffer::new();
     stack.extend(unsafe { core::slice::from_raw_parts(tails.as_ptr().cast(), tail_count) });
-    let state = IoState::new(out, stack);
+    let state = IoState::new(out, stack, crate::bulk::OUTPUT_SIZING);
     continue_iolist(p, state, cur, steps % ELEMS_PER_RED, false)
 }
 
@@ -1983,7 +1987,7 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
         .unwrap_or_else(|| {
             let mut stack = IoBuffer::new();
             stack.push(data);
-            IoState::new(IoBuffer::new(), stack)
+            IoState::new(IoBuffer::new(), stack, crate::bulk::OUTPUT_SIZING)
         });
     let cur = st.stack.pop().unwrap_or(Eterm::NIL);
     continue_iolist(p, st, cur, 0, iovec)
@@ -5038,6 +5042,59 @@ mod tests {
         }
     }
 
+    /// Past the presize point, both sizings give the same binary across slices, whichever the
+    /// target uses.
+    #[test]
+    fn iolist_to_binary_gives_the_same_bytes_with_either_sizing() {
+        let mut want: Option<Vec<u8>> = None;
+        for sizing in [crate::bulk::OutputSizing::MeasureFirst, crate::bulk::OutputSizing::GrowThenJoin] {
+            let mut p = Process::new(
+                1,
+                crate::process::Entry::Rust(None),
+                crate::process::MIN_HEAP_SIZE,
+                crate::asm_ctx::alloc_stack(64 * 1024),
+            );
+            let chunk: Vec<u8> = (0..65_536u32).map(|i| (i % 253) as u8).collect();
+            let bin = heap::make_binary(&mut p, &chunk);
+            let mut cells = Vec::new();
+            for i in 0..48 {
+                cells.push(bin);
+                cells.push(heap::make_list(&mut p, &[Eterm::small(i), Eterm::small(255 - i)]));
+            }
+            let data = heap::make_list(&mut p, &cells);
+            p.ctx.reds_left = 1000;
+            let mut result = continue_iolist(
+                &mut p,
+                IoState::new(IoBuffer::new(), IoBuffer::new(), sizing),
+                data,
+                0,
+                false,
+            );
+            let mut slices = 1;
+            let mut presized = false;
+            while result == Err(Exc::trap()) {
+                presized |= p
+                    .trap
+                    .as_ref()
+                    .and_then(|trap| trap.state.downcast_ref::<IoState>())
+                    .is_some_and(|st| !matches!(st.presize, Presize::Pending));
+                p.ctx.reds_left = 1000;
+                result = b_iolist_to_binary(&mut p, &[data]);
+                slices += 1;
+            }
+            assert!(slices > 1, "{sizing:?} took one slice");
+            // Measuring first measured the rest once the output passed `PRESIZE_BYTES`;
+            // growing never does.
+            assert_eq!(presized, sizing == crate::bulk::OutputSizing::MeasureFirst, "{sizing:?}");
+            let bytes = crate::binary::as_bytes(result.expect("iodata")).unwrap().to_vec();
+            assert_eq!(bytes.len(), 48 * (65_536 + 2));
+            match &want {
+                None => want = Some(bytes),
+                Some(w) => assert_eq!(&bytes, w, "{sizing:?}"),
+            }
+        }
+    }
+
     #[test]
     fn iolist_short_handoff_preserves_output_and_reductions() {
         fn run(p: &mut Process, data: Eterm, short: bool) -> (Result<Vec<u8>, Exc>, Vec<i64>) {
@@ -5047,7 +5104,7 @@ mod tests {
             } else {
                 continue_iolist(
                     p,
-                    IoState::new(IoBuffer::new(), IoBuffer::new()),
+                    IoState::new(IoBuffer::new(), IoBuffer::new(), crate::bulk::OUTPUT_SIZING),
                     data,
                     0,
                     false,

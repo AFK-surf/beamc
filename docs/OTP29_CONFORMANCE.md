@@ -213,6 +213,18 @@ exception. `error:system_limit` is raised only for sizes beyond what can be repr
 OTP's bit syntax raises it when a size overflows (`erl_bits.c`). `max_heap_size` keeps its
 per-process OTP semantics: the process alone ends, with reason `killed`.
 
+In bit syntax construction, OTP's boundary itself depends on the JIT architecture. Both raise
+`system_limit` for a size operand that is not a small integer, and x86-64 otherwise only for
+a bit count past a signed 64-bit number (`x86/instr_bs.cpp`). arm64 also raises it whenever
+the unit is not 1 and the size is 2^52 or more (`arm/instr_bs.cpp`): on OTP 29 arm64
+`<<1:(1 bsl 52)/unit:8>>` is `system_limit`, while `<<1:(1 bsl 51)/unit:8>>` and
+`<<1:(1 bsl 57)>>` try to allocate and end the VM. beamc takes the x86-64 rule on every
+target: a bit count that is a non-negative signed 64-bit number is allocated, unless the
+target cannot hold that many bytes (a wasm32 binary of 2^31 bytes or more is
+`system_limit`). For a unit above 1 with 2^52 ≤ size and size × unit ≤ 2^63 − 1, beamc
+therefore differs from OTP on arm64: OTP raises a catchable `system_limit`, beamc allocates,
+and memory that is not there ends the instance.
+
 Where the boundary lies:
 - **The runtime's own allocations** end the instance. This covers the process heaps, messages, ETS, ports, runtime modules such as `prim_file` and `zlib`, and Rust's `Vec` and `Box` inside the runtime.
 - **The `erl_nif` allocation functions** keep OTP's contract. As in OTP 29 (`enif_alloc` and `enif_realloc` are `erts_alloc_fnf`, `erl_nif.c`), `enif_alloc` and `enif_realloc` return `NULL`, and `enif_alloc_binary` and `enif_realloc_binary` return 0, when the memory is not there; the NIF must act on it.
