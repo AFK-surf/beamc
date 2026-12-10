@@ -233,6 +233,8 @@ SKIPS = {
         "standalone_os_signal_default_and_lifecycle": "OS signals and external OS processes",
         "csr_gc_yield_tailcall_and_exception_e2e": "native register allocation and hand-built SSA",
         "e2e_int_bitwise_unbox_spec_and_edge_cases": "hand-built SSA, no BEAM input",
+        "e2e_dead_binaries_keep_the_resident_set_bounded": "native resident set size of the OS process",
+        "dead_binaries_construction_keeps_a_root_in_a_callee_saved_register": "native register allocation and stack maps",
     },
     "float_opt": {
         test: "native code generation or SSA inspection, no comparative BEAM execution"
