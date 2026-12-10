@@ -2,7 +2,10 @@
 `lake env lean DiffFuzzMain/F0RunDataCheck.lean`: the values `Top/F0/RunData.lean` and
 `RunDataA64.lean` define, elaborated from the generated source, are exactly those a fresh run of
 the extracted stages gives (compared through their `ToJson` images). This guards the printer: a
-value it dropped or changed would differ here. Outside the kernel; no `native_decide`.
+value it dropped or changed would differ here. Then two cross-checks against the Rust run
+(`tests/fixtures/f0/f0-trace.txt`, `F0_TRACE`): the selected program's atom table is the encoded
+program's (`ATOMS`), and its functions are the encoded ones (`FUNC`: module, function, arity, in
+order). Outside the kernel; no `native_decide`.
 -/
 import BeamcProofs.DiffFuzz.F0Stages
 import BeamcProofs.Top.F0.RunDataA64
@@ -23,7 +26,24 @@ open BeamcProofs.Top.F0.RunData
       ("witnessF0", toJson witnessF0 == toJson witness),
       ("extraF0", toJson extraF0 == toJson extra.toArray),
       ("stF0", toJson stF0 == toJson st),
-      ("stF0A64", toJson stF0A64 == toJson a64)]
+      ("stF0A64", toJson stF0A64 == toJson a64),
+      ("f0Imports", f0Imports == imports st),
+      ("f0Link.names", f0Link.names == st.core.atom_table.val)]
+    -- Against the Rust run of the same input.
+    let trace ← IO.FS.lines ((← IO.getEnv "F0_TRACE").getD "../tests/fixtures/f0/f0-trace.txt")
+    let atoms : List String := match trace.toList.find? (·.startsWith "ATOMS ") with
+      | some l => match Json.parse ("[" ++ (l.drop 6).toString ++ "]") >>= fromJson? with
+        | .ok (xs : Array String) => xs.toList
+        | .error _ => []
+      | none => []
+    let funcs : List (Nat × Nat × Nat) := trace.toList.filterMap fun l =>
+      match (l.splitOn " ") with
+      | ["FUNC", m, f, a, _, _, _] => some (m.toNat!, f.toNat!, a.toNat!)
+      | _ => none
+    let selected := stF0.mach.functions.val.map fun f => (f.mod_atom.val, f.fun_atom.val, f.arity.val)
+    let checks := checks ++ [
+      ("rust ATOMS = stF0.mach.atom_table", !atoms.isEmpty && atoms == stF0.mach.atom_table.val),
+      ("rust FUNC = stF0.mach.functions", !funcs.isEmpty && funcs == selected)]
     for (n, ok) in checks do
       IO.println s!"ROUNDTRIP {n} {if ok then "ok" else "DIFFERS"}"
     unless checks.all (·.2) do throw (IO.userError "RunData differs from a fresh run")

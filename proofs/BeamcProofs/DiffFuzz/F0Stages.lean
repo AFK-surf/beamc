@@ -51,13 +51,26 @@ def stages (target : BeamcCore.Opt.Target) (raw : List (Slice Std.U8)) (extra : 
     | _ => throw "take_reflection_chunks"
   let beam : BeamcCore.Lift.beam.BeamProgram := { modules := vec modules }
   let core ← ok? "lift_program" (BeamcCore.Lift.ssa.program.lift_program beam)
-  let _ ← ok? "wf.check_program" (BeamcCore.Opt.opt.wf.check_program core)
+  let _ ← ok? "wf.check_program" (BeamcCore.Orch.opt.wf.check_program core)
   let optimized := core
   let low ← ok? "lower_program" (BeamcCore.LowerRt.lower_rt.lower_program optimized target)
   let extraS : Slice BeamcCore.Opt.ssa.FuncId := slice (extra.map fun n => (⟨BitVec.ofNat _ n⟩ : Std.U32))
   let mach ← ok? "select_and_validate_with_external"
     (BeamcCore.Mach.mach.select_and_validate_with_external low target witness.regalloc.deref extraS)
   return { modules, beam, core, optimized, low, mach }
+
+/-- The functions the program imports, as atom ids of the lifted program's atom table: each
+module's `ImpT` entries, resolved through that module's own atom table. A one-module program
+calls nothing it defines through `ImpT`, so these are its external calls (the linkage's
+builtins). -/
+def imports (st : BeamcProofs.Top.Stages) : List (Nat × Nat × Nat) :=
+  let names := st.core.atom_table.val
+  st.modules.flatMap fun m => m.imports.val.filterMap fun i => do
+    let mn ← m.atoms.val[i.mod_atom.val]?
+    let fn ← m.atoms.val[i.fun_atom.val]?
+    let mi ← names.idxOf? mn
+    let fi ← names.idxOf? fn
+    pure (mi, fi, i.arity.val)
 
 def readRaw (path : String) : IO (Slice Std.U8) := do
   let b ← IO.FS.readBinFile path
