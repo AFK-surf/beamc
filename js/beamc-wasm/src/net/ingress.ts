@@ -19,7 +19,7 @@
 
 import type { HostDriver, PortHandle } from '../reactor.js';
 import {
-  dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_GUEST, OP_CREDIT_TO_HOST, creditFrame, pumpToGuest,
+  dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_HOST, pumpToGuest,
   streamFromGuest,
 } from '../protocol.js';
 import { limitsOf } from '../internal.js';
@@ -153,7 +153,7 @@ export function ingressDriver(options: IngressOptions = {}): IngressDriver {
     const body = frame.rest();
     if (!exchange.respond) throw new Error('a response without a request');
     if (flags & INGRESS_STREAM && !nullBodyStatus(status)) {
-      const download = streamFromGuest(port, bytes => creditFrame(OP_CREDIT_TO_GUEST, bytes), undefined, {
+      const download = streamFromGuest(port, undefined, {
         onCancel: () => port.exit('econnreset'),
       });
       exchange.download = download;

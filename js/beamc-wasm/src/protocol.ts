@@ -267,7 +267,7 @@ export function pumpToGuest(
           reader.cancel(port.signal.reason).catch(noop);
           return 'closed';
         }
-        credit -= n;
+        credit -= frameCost(n);
         pending = pending.subarray(n);
       }
     } finally {
@@ -288,19 +288,65 @@ export function pumpToGuest(
 }
 
 /**
+ * The credit a host granted the guest for sending, on one port. grant() delivers the CREDIT
+ * frame and counts it; take() is called for every data frame the guest sends and answers
+ * false when the frame exceeds what was granted: the caller fails the port, so a guest that
+ * ignores its credit cannot make the host buffer without bound. streamFromGuest, wsDriver and
+ * tcpDriver keep their accounts here.
+ */
+/**
+ * What a data frame of `bytes` costs in credit: its size, and at least 1, so that a guest
+ * cannot send empty frames without bound. Grants given back for sent frames use the same
+ * cost. On the guest side beamc_wasm_port:frame_cost/1 is the same rule.
+ */
+export function frameCost(bytes: number): number {
+  return Math.max(1, bytes);
+}
+
+export class GuestCredit {
+  #left = 0;
+
+  constructor(private readonly port: PortHandle<any>) {}
+
+  /** Grants `bytes` more; false if the frame could not be delivered (nothing is counted). */
+  grant(bytes: number): boolean {
+    if (!(bytes > 0)) return true;
+    if (!this.port.deliver(creditFrame(OP_CREDIT_TO_GUEST, bytes))) return false;
+    this.#left += bytes;
+    return true;
+  }
+
+  /**
+   * Spends the cost of a data frame of `bytes`: frameCost(bytes), so that empty frames are
+   * paid for too. False, spending nothing, if that is more than is left.
+   */
+  take(bytes: number): boolean {
+    const cost = frameCost(bytes);
+    if (cost > this.#left) return false;
+    this.#left -= cost;
+    return true;
+  }
+
+  get left(): number {
+    return this.#left;
+  }
+}
+
+/**
  * Pull mode: a ReadableStream of guest data. Each pull() grants the guest the bytes the
- * stream's queue wants (up to `highWaterMark`, by default the reactor's window), delivered
- * as the frame `grant(bytes)` returns. Feed the data of guest frames to push() (which keeps
+ * stream's queue wants (up to `highWaterMark`, by default the reactor's window), counted at
+ * frameCost per chunk, in a CREDIT frame (OP_CREDIT_TO_GUEST). Feed the data of guest frames to push() (which keeps
  * the chunk without copying it: do not change it afterwards), and call
  * end() or error() for the guest's end or error. A guest that sends beyond its credit
- * fails the port. The stream errors if the port closes first. `opts.onCancel` runs when
+ * fails the port with badarg (an ERROR frame). The stream errors if the port closes first. `opts.onCancel` runs when
  * the consumer cancels; what that means for the port is the caller's choice.
  */
 export function streamFromGuest(
   port: PortHandle<any>,
-  grant: (bytes: number) => Uint8Array,
   highWaterMark?: number,
-  opts?: { onCancel?: (reason: unknown) => void },
+  opts?: {
+    onCancel?: (reason: unknown) => void;
+  },
 ): {
   readable: ReadableStream<Uint8Array>;
   push(chunk: Uint8Array): void;
@@ -308,7 +354,7 @@ export function streamFromGuest(
   error(reason: unknown): void;
 } {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
-  let outstanding = 0;
+  const credit = new GuestCredit(port);
   let closed = false;
   const finish = () => {
     closed = true;
@@ -326,8 +372,8 @@ export function streamFromGuest(
         controller = c;
       },
       pull(c) {
-        const want = (c.desiredSize ?? 0) - outstanding;
-        if (want > 0 && !closed && port.deliver(grant(want))) outstanding += want;
+        const want = (c.desiredSize ?? 0) - credit.left;
+        if (want > 0 && !closed) credit.grant(want);
       },
       cancel(reason) {
         if (closed) return;
@@ -335,20 +381,21 @@ export function streamFromGuest(
         opts?.onCancel?.(reason);
       },
     },
-    { highWaterMark: highWaterMark ?? limitsOf(port).window, size: chunk => chunk.byteLength },
+    // Queued chunks count at their credit cost: empty ones fill the queue as well.
+    { highWaterMark: highWaterMark ?? limitsOf(port).window, size: chunk => frameCost(chunk.byteLength) },
   );
   return {
     readable,
     push(chunk) {
       if (closed) return;
-      if (chunk.length > outstanding) {
+      if (!credit.take(chunk.length)) {
         finish();
-        const error = new RangeError('the guest sent more data than it was granted');
-        controller.error(error);
-        port.fail(error);
+        // Sending past the credit is always the guest breaking the protocol: badarg.
+        const message = 'the guest sent more data than it was granted';
+        controller.error(new RangeError(message));
+        failPort(port, 'badarg', message);
         return;
       }
-      outstanding -= chunk.length;
       // Taken as is, not copied: the caller hands over a chunk it no longer changes.
       controller.enqueue(chunk);
     },

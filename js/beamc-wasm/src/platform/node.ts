@@ -5,6 +5,7 @@ import {
   TIME_SLICE, compileWasm, immediateYield, standardAdapter,
   type AdapterOptions, type RuntimeAdapter,
 } from '../adapter.js';
+import { standardWs, type WsTransport } from '../net/ws.js';
 
 /** A 4 ms slice unless `slice` is given. */
 export function nodeAdapter(options: AdapterOptions = {}): RuntimeAdapter {
@@ -103,7 +104,7 @@ export function requestUrl(target: string, host: string): URL | undefined {
     const rest = target.slice(target.indexOf('//') + 2);
     const authorityEnd = rest.search(/[/?#]/);
     const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
-    if (authority.includes('@')) return undefined;
+    if (authority.includes('@') || authority.includes('\\')) return undefined;
     pathAndQuery = authorityEnd === -1 ? '/' : rest.slice(authorityEnd);
     if (pathAndQuery.startsWith('?')) pathAndQuery = `/${pathAndQuery}`;
   } else {
@@ -221,3 +222,8 @@ export function toNodeListener(handle: (request: Request) => Promise<Response>) 
     }
   };
 }
+
+export { nodeTcp, type NodeTcpOptions } from './node-tcp.js';
+
+/** This platform's WebSocket transport for wsDriver: the global WebSocket, where there is one. */
+export const platformWs: WsTransport | undefined = typeof globalThis.WebSocket === 'function' ? standardWs() : undefined;

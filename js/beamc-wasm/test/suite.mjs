@@ -4,9 +4,9 @@
 // platform adapter. Only public package entry points are imported.
 import { createReactor, HOST_REASONS } from '@beamc/wasm';
 import {
-  FrameReader, FrameWriter, OP_CREDIT_TO_GUEST, creditFrame, errorFrame, finishPort, streamFromGuest,
+  FrameReader, FrameWriter, errorFrame, finishPort, streamFromGuest,
 } from '@beamc/wasm/protocol';
-import { httpDriver, ingressDriver, supportsStreamingUploads } from '@beamc/wasm/net';
+import { httpDriver, ingressDriver, supportsStreamingUploads, tcpDriver, wsDriver } from '@beamc/wasm/net';
 import { rpcDriver } from '@beamc/wasm/rpc';
 import { kvDriver } from './thirdparty-kv.mjs';
 
@@ -508,7 +508,7 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
         names: ['test:upload', 'test:upload-cancel'],
         open(port) {
           const cancel = port.name === 'test:upload-cancel';
-          const stream = streamFromGuest(port, n => creditFrame(OP_CREDIT_TO_GUEST, n), 65536, {
+          const stream = streamFromGuest(port, 65536, {
             onCancel: () => port.exit('econnreset'),
           });
           streams.set(port, stream);
@@ -623,6 +623,251 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       await ctl.expect('golden:ok');
       await exitsWith(reactor, 0);
       metrics.vectors = vectors.length;
+    },
+
+    async 'ws: subprotocols, headers, text, binary, fragments, both closes, 1009, policy and bad input'() {
+      const servers = platform.servers;
+      if (!servers) return 'skipped: no peers on this platform';
+      const ctl = ctlDriver();
+      const policy = req => (new URL(req.url).hostname === 'denied.example' ? 'eacces' : true);
+      const reactor = await reactorFor('ws', {
+        drivers: [ctl, wsDriver(platform.ws, { policy, maxMessageBytes: 1 << 20 })],
+        env: { NET_HOST: servers.host, HTTP_PORT: String(servers.http), BROWSER: platform.browser ? '1' : '0' },
+      });
+      await ctl.expect('ws:ok');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'tcp: echo, half-close, TLS with SNI and ALPN, STARTTLS, policy by name and address, refusals'() {
+      if (platform.browser) {
+        const ctl = ctlDriver();
+        const reactor = await reactorFor('tcp-web', { drivers: [ctl, tcpDriver()] });
+        await ctl.expect('tcp-web:ok');
+        await exitsWith(reactor, 0);
+        return 'browsers have no TCP: open_port raises enotsup';
+      }
+      const servers = platform.servers;
+      if (!servers) return 'skipped: no peers on this platform';
+      const ctl = ctlDriver();
+      const loopback = address => address === '127.0.0.1' || address === '::1' || address.startsWith('::ffff:127.');
+      const policy = req => (req.host === 'denied.example' ? 'eacces' : true);
+      // Allows the name localhost but none of its addresses: refused by the resolved address.
+      const noLoopback = req => (loopback(req.host) ? 'eacces' : true);
+      const reactor = await reactorFor('tcp', {
+        drivers: [ctl, tcpDriver(platform.tcp, { policy }), tcpDriver(platform.tcp, { names: ['test:tcp-noloopback'], policy: noLoopback })],
+        env: {
+          NET_HOST: servers.host, TCP_PORT: String(servers.tcp), TLS_PORT: String(servers.tls),
+          STARTTLS_PORT: String(servers.starttls), CLOSED_PORT: String(servers.closed), ALPN: platform.alpn ? '1' : '0', STARTTLS: platform.starttls === false ? '0' : '1',
+          ADDRESS_POLICY: platform.addressPolicy === false ? '0' : '1',
+        },
+      });
+      await ctl.expect('tcp:ok');
+      await exitsWith(reactor, 0);
+      if (platform.addressPolicy === false) return 'no policy on resolved addresses here: names only (README, TCP)';
+    },
+
+    async 'tcp: before STARTTLS the host reads once per recv, and plaintext left unread fails the upgrade'() {
+      // A transport of our own: it counts the socket reads and gives what the test feeds.
+      const ctl = ctlDriver();
+      let reads = 0;
+      // Each connection's data, fed by the test; null ends the stream (EOF).
+      const sockets = [];
+      const give = (chunk, at = 0) => {
+        const socket = sockets[at];
+        socket.feed.push(typeof chunk === 'string' ? utf8.encode(chunk) : chunk);
+        socket.fed?.();
+      };
+      const transport = {
+        async connect() {
+          const socket = { feed: [], fed: undefined };
+          sockets.push(socket);
+          const readable = new ReadableStream({
+            async pull(controller) {
+              reads += 1;
+              while (!socket.feed.length) await new Promise(resolve => { socket.fed = resolve; });
+              const chunk = socket.feed.shift();
+              if (chunk === null) controller.close();
+              else controller.enqueue(chunk);
+            },
+          }, { highWaterMark: 0 });
+          return {
+            readable, writable: new WritableStream(), remote: 'fake', alpn: '',
+            close: async () => undefined,
+            startTls: async () => { throw new Error('the test does not upgrade'); },
+          };
+        },
+      };
+      const reads0 = n => check(reads === n, `${reads} socket reads, expected ${n}`);
+      const reactor = await reactorFor('tcp-pull', { drivers: [ctl, tcpDriver(transport)] });
+      await ctl.expect('connected');
+      reads0(0);
+      give('x1'); give('x2'); give('x3');
+      ctl.send('go');
+      await ctl.expect('three');
+      reads0(3);
+      // One read of 65,546 bytes goes as two frames: still one read.
+      give(new Uint8Array(65546).fill(7));
+      ctl.send('go');
+      await ctl.expect('split');
+      reads0(4);
+      // recv times out twice with the read outstanding: still one read.
+      ctl.send('go');
+      await ctl.expect('waiting');
+      reads0(5);
+      give('late');
+      ctl.send('go');
+      // Plaintext read and not taken: the upgrade fails.
+      await ctl.expect('asked');
+      give('stale');
+      await sleep(50);
+      ctl.send('go');
+      // A read outstanding: the upgrade fails. Then a third connection reaches EOF before
+      // any upgrade, and recv answers eof again without waiting for a read that never comes.
+      await ctl.expect('eof?');
+      give(null, 2);
+      ctl.send('go');
+      await ctl.expect('tcp-pull:ok');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'ws: without a transport every open is enotsup'() {
+      const ctl = ctlDriver();
+      const reactor = await reactorFor('ws-none', { drivers: [ctl, wsDriver()] });
+      await ctl.expect('ws-none:ok');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'ws and tcp: a guest sending past its credit fails the port'() {
+      // Peers that never drain: the WebSocket's bufferedAmount stays high, and TCP writes
+      // never complete, so no credit comes back.
+      const ctl = ctlDriver();
+      const ws = {
+        async connect() {
+          return { protocol: '', extensions: '', send() {}, close() {}, bufferedAmount: () => 1 << 30 };
+        },
+      };
+      const tcp = {
+        async connect() {
+          return {
+            readable: new ReadableStream({}, { highWaterMark: 0 }),
+            writable: new WritableStream({ write: () => new Promise(() => undefined) }),
+            remote: 'fake', alpn: '', close: async () => undefined,
+          };
+        },
+      };
+      const reactor = await reactorFor('overrun', { drivers: [ctl, wsDriver(ws), tcpDriver(tcp)] });
+      await ctl.expect('overrun:ok');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'tcp: a port killed during a STARTTLS upgrade closes its socket'() {
+      const servers = platform.servers;
+      if (!servers?.stall || platform.browser) return 'skipped: no peers on this platform';
+      const stats = async () => (await fetch(`http://${servers.host}:${servers.http}/stats`)).json();
+      const base = (await stats()).tcp;
+      const ctl = ctlDriver();
+      const reactor = await reactorFor('net-abort', {
+        drivers: [ctl, tcpDriver(platform.tcp)],
+        env: { STALL_PORT: String(servers.stall) },
+      });
+      await ctl.expect('upgrading');
+      for (let started = Date.now(); (await stats()).tcp !== base + 1; await sleep(20)) {
+        if (Date.now() - started > 5000) throw new Failure('the upgrading connection never opened');
+      }
+      ctl.send('kill');
+      await ctl.expect('killed');
+      const started = Date.now();
+      let now = await stats();
+      while (now.tcp !== base && Date.now() - started < 3000) {
+        await sleep(20);
+        now = await stats();
+      }
+      // workerd cannot close a socket in the middle of a TLS handshake: close() neither
+      // settles nor closes it, and the request's end frees it (README, TCP).
+      const kept = platform.closesDuringTls === false;
+      if (!kept) check(now.tcp === base, `after the port was killed: ${now.tcp} connections open, ${base} before`);
+      ctl.send('go');
+      await ctl.expect('net-abort:ok');
+      await exitsWith(reactor, 0);
+      if (kept) return 'the platform keeps a socket in a TLS handshake until the request ends';
+    },
+
+    async 'ws, tcp and http uploads: empty data frames cost credit too'() {
+      // Peers that never drain or read, and a window of 1,024: a guest that bypasses the
+      // modules and sends empty frames runs out of credit after 1,024 of them. The other way,
+      // a peer flooding empty messages at a guest that does not read hits maxBuffered (64)
+      // past the guest's window (16): each costs 1 there too.
+      const ctl = ctlDriver();
+      const flood = { events: undefined, code: undefined };
+      const ws = {
+        async connect({ url, events }) {
+          if (url.hostname === 'flood.example') flood.events = events;
+          return {
+            protocol: '', extensions: '', send() {}, bufferedAmount: () => 1 << 30,
+            close(code) { if (url.hostname === 'flood.example') flood.code ??= code; },
+          };
+        },
+      };
+      const tcp = {
+        async connect() {
+          return {
+            readable: new ReadableStream({}, { highWaterMark: 0 }),
+            writable: new WritableStream({ write: () => new Promise(() => undefined) }),
+            remote: 'fake', alpn: '', close: async () => undefined,
+          };
+        },
+      };
+      const http = httpDriver({ fetch: () => new Promise(() => undefined), streamingUploads: true });
+      const reactor = await reactorFor('empty-frames', {
+        drivers: [ctl, wsDriver(ws, { maxBuffered: 64 }), tcpDriver(tcp), http], limits: { window: 1024 },
+      });
+      await ctl.expect('flood');
+      let sent = 0;
+      while (flood.code === undefined && sent < 10000) {
+        flood.events.message('');
+        sent += 1;
+      }
+      check(flood.code === 1009 && sent === 16 + 64 + 1, `the flood ended with ${flood.code} after ${sent} messages`);
+      ctl.send('flooded');
+      await ctl.expect('empty-frames:ok');
+      await exitsWith(reactor, 0);
+    },
+
+    async 'ws and tcp connections end with the VM: dispose, exit and trap'(metrics) {
+      const servers = platform.servers;
+      if (!servers || platform.browser) return 'skipped: no peers on this platform';
+      const stats = async () => (await fetch(`http://${servers.host}:${servers.http}/stats`)).json();
+      const before = await stats();
+      const ended = {};
+      for (const end of ['dispose', 'exit', 'trap']) {
+        const ctl = ctlDriver();
+        const handles = platform.activeHandles?.();
+        const reactor = await reactorFor('net-hold', {
+          drivers: [ctl, wsDriver(platform.ws), tcpDriver(platform.tcp)],
+          env: { NET_HOST: servers.host, TCP_PORT: String(servers.tcp), HTTP_PORT: String(servers.http) },
+          onFatal: () => undefined,
+        });
+        await ctl.expect('held');
+        const during = await stats();
+        check(during.tcp === before.tcp + 1 && during.ws === before.ws + 1, `while held: ${JSON.stringify(during)}`);
+        if (end === 'dispose') reactor.dispose();
+        else ctl.send(end);
+        await reactor.exited.catch(() => undefined);
+        const started = Date.now();
+        let now = await stats();
+        while ((now.tcp !== before.tcp || now.ws !== before.ws) && Date.now() - started < 3000) {
+          await sleep(20);
+          now = await stats();
+        }
+        check(now.tcp === before.tcp && now.ws === before.ws, `after ${end}: ${JSON.stringify(now)}, before ${JSON.stringify(before)}`);
+        ended[end] = Date.now() - started;
+        if (handles !== undefined) {
+          await sleep(50);
+          const after = platform.activeHandles();
+          check(after <= handles, `after ${end}: ${after} active socket handles, ${handles} before`);
+        }
+      }
+      metrics.closed_within_ms = ended;
     },
 
     async 'http: headers, a 48 MiB download, streamed and buffered uploads, refusals and terminal frames'(metrics) {

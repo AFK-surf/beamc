@@ -279,6 +279,230 @@ scenario("ingress") ->
     end,
     receive never -> ok end;
 
+scenario("tcp") ->
+    Ctl = ctl(),
+    Tcp = beamc_wasm_tcp,
+    Host = os:getenv("NET_HOST"),
+    Port = fun(Name) -> list_to_integer(os:getenv(Name)) end,
+    %% Echo of 1 MiB both ways within credit, then a half-close: the server answers our end
+    %% with "bye" and its own end.
+    {ok, S} = Tcp:connect(Host, Port("TCP_PORT"), #{}),
+    Block = pattern(65536),
+    [begin ok = Tcp:send(S, Block), {ok, Block} = read_exactly(S, 65536, []) end || _ <- lists:seq(1, 16)],
+    ok = Tcp:shutdown(S),
+    {ok, <<"bye">>} = read_all(S, []),
+    %% TLS with SNI and, where the platform has it, ALPN.
+    Alpn = os:getenv("ALPN") =:= "1",
+    {ok, T} = Tcp:connect("localhost", Port("TLS_PORT"),
+                          #{tls => on, alpn => case Alpn of true -> ["beamc-test"]; false -> [] end}),
+    case Alpn of true -> <<"beamc-test">> = Tcp:alpn(T); false -> ok end,
+    Small = pattern(100000),
+    ok = Tcp:send(T, Small),
+    {ok, Small} = read_exactly(T, byte_size(Small), []),
+    ok = Tcp:close(T),
+    case Alpn of
+        true -> ok;
+        false ->
+            {error, {<<"enotsup">>, _}} =
+                Tcp:connect("localhost", Port("TLS_PORT"), #{tls => on, alpn => ["beamc-test"]})
+    end,
+    %% STARTTLS: plain until both sides upgrade, where the platform can (not Workers).
+    case os:getenv("STARTTLS") =:= "1" of
+        true ->
+            {ok, U} = Tcp:connect("localhost", Port("STARTTLS_PORT"), #{tls => starttls}),
+            ok = Tcp:send(U, <<"STARTTLS\r\n">>),
+            {ok, <<"GO\r\n">>} = read_exactly(U, 4, []),
+            ok = Tcp:starttls(U, 10000),
+            ok = Tcp:send(U, <<"secret">>),
+            {ok, <<"secret">>} = read_exactly(U, 6, []),
+            ok = Tcp:close(U);
+        false ->
+            {error, {<<"enotsup">>, _}} = Tcp:connect("localhost", Port("STARTTLS_PORT"), #{tls => starttls})
+    end,
+    %% Refusals and failures are errors, not hangs.
+    {error, {<<"eacces">>, _}} = Tcp:connect("denied.example", 443, #{}),
+    {error, {<<"eacces">>, _}} = Tcp:connect("DENIED.example.", 443, #{}),
+    %% An IPv4-mapped IPv6 literal is the IPv4 address to the policy.
+    {error, {<<"eacces">>, _}} = Tcp:connect("::ffff:127.0.0.1", Port("TCP_PORT"), #{port_name => "test:tcp-noloopback"}),
+    %% A policy on the resolved address, where the platform can apply one (the suite reports
+    %% the platforms that cannot).
+    case os:getenv("ADDRESS_POLICY") =:= "1" of
+        true ->
+            {error, {<<"eacces">>, _}} = Tcp:connect("localhost", Port("TCP_PORT"), #{port_name => "test:tcp-noloopback"});
+        false -> ok
+    end,
+    {error, {<<"badarg">>, _}} = Tcp:connect("a b", 80, #{}),
+    {error, {<<"badarg">>, _}} = Tcp:connect(Host, 80, #{server_name => "x/y"}),
+    {error, {<<"econnrefused">>, _}} = Tcp:connect(Host, list_to_integer(os:getenv("CLOSED_PORT")), #{}),
+    send(Ctl, <<"tcp:ok">>);
+
+scenario("tcp-web") ->
+    Ctl = ctl(),
+    {error, enotsup} = beamc_wasm_tcp:connect("example.com", 443, #{}),
+    send(Ctl, <<"tcp-web:ok">>);
+
+scenario("ws") ->
+    Ctl = ctl(),
+    Ws = beamc_wasm_ws,
+    Base = ["ws://", os:getenv("NET_HOST"), ":", os:getenv("HTTP_PORT")],
+    Browser = os:getenv("BROWSER") =:= "1",
+    Headers = case Browser of true -> []; false -> [{<<"x-test">>, <<"hi">>}] end,
+    {ok, S} = Ws:connect([Base, "/echo"], #{protocols => ["chat", "other"], headers => Headers}),
+    <<"chat">> = Ws:protocol(S),
+    case Browser of true -> ok; false -> {text, <<"header hi">>} = Ws:recv(S, 5000) end,
+    ok = Ws:send(S, {text, <<"hello ✓"/utf8>>}),
+    {text, <<"hello ✓"/utf8>>} = Ws:recv(S, 5000),
+    Big = pattern(200000),
+    ok = Ws:send(S, {binary, Big}),
+    {binary, Big} = Ws:recv(S, 5000),
+    %% Larger than the host's credit window (256 KiB): sent piece by piece as credit returns.
+    Bigger = pattern(300000),
+    ok = Ws:send(S, {binary, Bigger}),
+    {binary, Bigger} = Ws:recv(S, 5000),
+    ok = Ws:send(S, {binary, <<>>}),
+    {binary, <<>>} = Ws:recv(S, 5000),
+    %% The closing handshake: our close, the server's answer.
+    ok = Ws:close(S, 1000, <<"done">>),
+    {closed, 1000, _, true} = Ws:recv(S, 5000),
+    %% The server closes.
+    {ok, C} = Ws:connect([Base, "/close"], #{}),
+    ok = Ws:send(C, {text, <<"x">>}),
+    {closed, 4001, <<"bye">>, _} = Ws:recv(C, 5000),
+    %% A guest that does not read: the host buffers 4 MiB, then closes with 1009.
+    {ok, F} = Ws:connect([Base, "/flood?n=200&size=65536"], #{window => 65536}),
+    receive after 1000 -> ok end,
+    {error, {<<"enomem">>, _}} = drain_ws(F),
+    %% A message over maxMessageBytes (1 MiB here): the host closes with 1009, enomem.
+    {ok, M} = Ws:connect([Base, "/echo"], #{}),
+    case Ws:send(M, {binary, pattern(1200000)}) of
+        ok -> {error, {<<"enomem">>, _}} = Ws:recv(M, 5000);
+        {error, {<<"enomem">>, _}} -> ok
+    end,
+    %% Refusals, bad input and headers a browser cannot send. The policy sees the canonical
+    %% host: case and a trailing dot do not get around it.
+    {error, {<<"eacces">>, _}} = Ws:connect("ws://denied.example/", #{}),
+    {error, {<<"eacces">>, _}} = Ws:connect("ws://DENIED.example./", #{}),
+    {error, {<<"badarg">>, _}} = Ws:connect([Base, "/echo"], #{headers => [{<<"Host">>, <<"x">>}]}),
+    {error, {<<"badarg">>, _}} = Ws:connect([Base, "/echo"], #{headers => [{<<"sec-websocket-key">>, <<"x">>}]}),
+    {error, {<<"badarg">>, _}} = Ws:connect("http://example.com/", #{}),
+    {error, {<<"badarg">>, _}} = Ws:connect([Base, "/echo"], #{protocols => ["a b"]}),
+    {error, {<<"badarg">>, _}} = Ws:connect([Base, "/echo"], #{headers => [{<<"x">>, <<"a\r\nb">>}]}),
+    case Browser of
+        true -> {error, {<<"enotsup">>, _}} = Ws:connect([Base, "/echo"], #{headers => [{<<"x-test">>, <<"hi">>}]});
+        false -> ok
+    end,
+    send(Ctl, <<"ws:ok">>);
+
+scenario("tcp-pull") ->
+    %% Against the test's own transport (suite.mjs), which counts socket reads.
+    Ctl = ctl(),
+    Tcp = beamc_wasm_tcp,
+    {ok, S} = Tcp:connect("fake.example", 1, #{tls => starttls}),
+    send(Ctl, <<"connected">>),
+    <<"go">> = wait(Ctl),
+    [{ok, <<"x", _>>} = Tcp:recv(S, 5000) || _ <- [1, 2, 3]],
+    send(Ctl, <<"three">>),
+    <<"go">> = wait(Ctl),
+    {ok, A} = Tcp:recv(S, 5000),
+    {ok, B} = Tcp:recv(S, 5000),
+    65546 = byte_size(A) + byte_size(B),
+    send(Ctl, <<"split">>),
+    <<"go">> = wait(Ctl),
+    timeout = Tcp:recv(S, 0),
+    timeout = Tcp:recv(S, 50),
+    send(Ctl, <<"waiting">>),
+    <<"go">> = wait(Ctl),
+    {ok, <<"late">>} = Tcp:recv(S, 5000),
+    %% A read asked for and its plaintext not taken: no upgrade.
+    timeout = Tcp:recv(S, 0),
+    send(Ctl, <<"asked">>),
+    <<"go">> = wait(Ctl),
+    {error, plaintext_after_starttls} = Tcp:starttls(S, 5000),
+    %% A read still outstanding: no upgrade either.
+    {ok, S2} = Tcp:connect("fake.example", 1, #{tls => starttls}),
+    timeout = Tcp:recv(S2, 0),
+    {error, read_outstanding} = Tcp:starttls(S2, 5000),
+    %% EOF before the upgrade: later recvs answer eof at once (no READ that would never end).
+    {ok, S3} = Tcp:connect("fake.example", 1, #{tls => starttls}),
+    send(Ctl, <<"eof?">>),
+    <<"go">> = wait(Ctl),
+    eof = Tcp:recv(S3, 5000),
+    eof = Tcp:recv(S3, infinity),
+    send(Ctl, <<"tcp-pull:ok">>);
+
+scenario("ws-none") ->
+    %% A ws driver made without a transport.
+    {error, enotsup} = beamc_wasm_ws:connect("ws://example.com/", #{}),
+    send(ctl(), <<"ws-none:ok">>);
+
+scenario("overrun") ->
+    %% A guest that bypasses beamc_wasm_ws and beamc_wasm_tcp and sends past its credit,
+    %% against a peer that never drains (the test's transports): the host fails the port.
+    Ctl = ctl(),
+    Piece = pattern(60000),
+    {ok, W} = beamc_wasm_ws:connect("ws://fake.example/", #{}),
+    [_ = beamc_wasm_port:command(W, [3, Piece]) || _ <- lists:seq(1, 5)],
+    {error, {<<"badarg">>, _}} = beamc_wasm_ws:recv(W, 5000),
+    {ok, T} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
+    [_ = beamc_wasm_port:command(T, [2, Piece]) || _ <- lists:seq(1, 5)],
+    {error, {<<"badarg">>, _}} = beamc_wasm_tcp:recv(T, 5000),
+    send(Ctl, <<"overrun:ok">>);
+
+scenario("net-abort") ->
+    %% A port killed during a STARTTLS upgrade the peer never completes: the host closes the
+    %% socket (the test counts the peer's open connections).
+    Ctl = ctl(),
+    Parent = self(),
+    Tls = spawn(fun() ->
+                        {ok, U} = beamc_wasm_tcp:connect("localhost", list_to_integer(os:getenv("STALL_PORT")),
+                                                         #{tls => starttls}),
+                        ok = beamc_wasm_tcp:send(U, <<"STARTTLS\r\n">>),
+                        {ok, <<"GO\r\n">>} = beamc_wasm_tcp:recv(U, 5000),
+                        Parent ! upgrading,
+                        beamc_wasm_tcp:starttls(U, infinity)
+                end),
+    receive upgrading -> ok end,
+    send(Ctl, <<"upgrading">>),
+    <<"kill">> = wait(Ctl),
+    exit(Tls, kill),
+    send(Ctl, <<"killed">>),
+    <<"go">> = wait(Ctl),
+    send(Ctl, <<"net-abort:ok">>);
+
+scenario("empty-frames") ->
+    %% Empty data frames sent past the credit (a window of 1,024, peers that never drain):
+    %% each costs 1, so the 1,025th fails the port.
+    Ctl = ctl(),
+    Empty = fun(Port, Op) -> [_ = beamc_wasm_port:command(Port, <<Op>>) || _ <- lists:seq(1, 1025)] end,
+    {ok, W} = beamc_wasm_ws:connect("ws://fake.example/", #{}),
+    Empty(W, 3),
+    {error, {<<"badarg">>, _}} = beamc_wasm_ws:recv(W, 5000),
+    {ok, T} = beamc_wasm_tcp:connect("fake.example", 1, #{}),
+    Empty(T, 2),
+    {error, {<<"badarg">>, _}} = beamc_wasm_tcp:recv(T, 5000),
+    {ok, H} = beamc_wasm_http:open("POST", "http://fake.example/up", [], #{stream_body => true}),
+    Empty(H, 2),
+    {error, {<<"badarg">>, _}} = beamc_wasm_http:recv(H, 5000),
+    %% A peer flooding empty messages: the guest reads none until the host gave up.
+    {ok, F} = beamc_wasm_ws:connect("ws://flood.example/", #{window => 16}),
+    send(Ctl, <<"flood">>),
+    <<"flooded">> = wait(Ctl),
+    {error, {<<"enomem">>, _}} = drain_ws(F, 0),
+    send(Ctl, <<"empty-frames:ok">>);
+
+scenario("net-hold") ->
+    %% Connections that only the end of the VM closes.
+    Ctl = ctl(),
+    Host = os:getenv("NET_HOST"),
+    {ok, _} = beamc_wasm_tcp:connect(Host, list_to_integer(os:getenv("TCP_PORT")), #{}),
+    {ok, _} = beamc_wasm_ws:connect(["ws://", Host, ":", os:getenv("HTTP_PORT"), "/echo"], #{}),
+    send(Ctl, <<"held">>),
+    case wait(Ctl) of
+        <<"exit">> -> erlang:halt(0);
+        <<"trap">> -> js_host_trap:trap();
+        _ -> receive after infinity -> ok end
+    end;
+
 scenario("ingress-exit-early") ->
     %% A guest whose main returns before any acceptor exists.
     ok;
@@ -289,6 +513,13 @@ scenario(Other) ->
 %% ---- helpers ----------------------------------------------------------------------
 
 utf8(Chars) -> << <<C/utf8>> || C <- Chars >>.
+
+%% Reads a WebSocket to its end: 16 empty messages (its window) arrive before the end.
+drain_ws(Port, 16) ->
+    beamc_wasm_ws:recv(Port, 5000);
+drain_ws(Port, N) ->
+    {text, <<>>} = beamc_wasm_ws:recv(Port, 5000),
+    drain_ws(Port, N + 1).
 
 ctl() ->
     erlang:open_port({host, "test:ctl"}, [binary]).
@@ -323,6 +554,28 @@ upload(Port, Sent, Total, Credit) ->
     N = lists:min([Credit, 30000, Total - Sent]),
     true = erlang:port_command(Port, <<2, (pattern(Sent, Sent + N, <<>>))/binary>>),
     upload(Port, Sent + N, Total, Credit - N).
+
+read_exactly(_S, 0, Acc) -> {ok, iolist_to_binary(lists:reverse(Acc))};
+read_exactly(S, N, Acc) ->
+    case beamc_wasm_tcp:recv(S, 10000) of
+        {ok, Data} -> read_exactly(S, N - byte_size(Data), [Data | Acc]);
+        Other -> Other
+    end.
+
+read_all(S, Acc) ->
+    case beamc_wasm_tcp:recv(S, 10000) of
+        {ok, Data} -> read_all(S, [Data | Acc]);
+        eof ->
+            closed = beamc_wasm_tcp:recv(S, 10000),
+            {ok, iolist_to_binary(lists:reverse(Acc))};
+        Other -> Other
+    end.
+
+drain_ws(S) ->
+    case beamc_wasm_ws:recv(S, 10000) of
+        {binary, _} -> drain_ws(S);
+        Other -> Other
+    end.
 
 drain(Port, Bytes, Sum) ->
     case beamc_wasm_http:recv(Port, 30000) of

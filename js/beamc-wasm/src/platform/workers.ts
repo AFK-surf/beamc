@@ -7,6 +7,7 @@
 // Keep a long-lived reactor in a Durable Object.
 
 // This entry is the only one that imports cloudflare:*, for BeamDurableObject.
+import { connect as socketConnect } from 'cloudflare:sockets';
 import { DurableObject } from 'cloudflare:workers';
 import {
   WORKERS_SLICE, standardAdapter, timeoutYield,
@@ -14,6 +15,9 @@ import {
 } from '../adapter.js';
 import { httpDriver, type HttpDriverOptions } from '../net/http.js';
 import { ingressDriver, type IngressDriver, type IngressOptions } from '../net/ingress.js';
+import type { TcpConnectOptions, TcpSocket, TcpTransport } from '../net/tcp.js';
+import { isIpLiteral } from '../net/validate.js';
+import type { WsConnection, WsTransport } from '../net/ws.js';
 import { createReactor, type HostDriver, type Reactor, type ReactorOptions } from '../reactor.js';
 
 function requireModule(source: WasmSource): Promise<WebAssembly.Module> {
@@ -179,3 +183,127 @@ export abstract class BeamDurableObject<Env = unknown> extends DurableObject<Env
     (await this.reactor()).wake();
   }
 }
+
+// ---- TCP through cloudflare:sockets -------------------------------------------------------
+
+interface CloudflareSocket {
+  readonly readable: ReadableStream<Uint8Array>;
+  readonly writable: WritableStream<Uint8Array>;
+  readonly opened: Promise<{ remoteAddress?: string }>;
+  close(): Promise<void>;
+  startTls(): CloudflareSocket;
+}
+
+async function adopt(socket: CloudflareSocket, o: TcpConnectOptions): Promise<TcpSocket> {
+  const onAbort = () => {
+    socket.close().catch(() => undefined);
+  };
+  // The port may have closed already (during a STARTTLS upgrade): a listener added now would
+  // never run.
+  if (o.signal.aborted) {
+    onAbort();
+    throw Object.assign(new Error('the port closed'), { reason: 'econnreset' });
+  }
+  o.signal.addEventListener('abort', onAbort, { once: true });
+  let info: { remoteAddress?: string };
+  try {
+    info = await socket.opened;
+  } catch (error) {
+    throw Object.assign(new Error(`connecting to ${o.host}:${o.port} failed: ${(error as Error).message}`), { reason: 'econnrefused' });
+  }
+  const remote = info.remoteAddress ?? '';
+  // Workers resolve names themselves: an address is known only after connecting, and only
+  // when the runtime reports one (workerd reports the name connected to). Close a connection
+  // the policy refuses at once; it was made, though (README, "Policies").
+  const address = remote.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (isIpLiteral(address) && o.allowAddress && !o.allowAddress(address)) {
+    await socket.close().catch(() => undefined);
+    throw Object.assign(new Error(`the host policy refused the address ${address}`), { reason: 'eacces' });
+  }
+  return {
+    readable: socket.readable,
+    writable: socket.writable,
+    remote,
+    alpn: '',
+    close: () => socket.close(),
+    // The upgraded connection checks the certificate against the host connected to. The
+    // driver has released the plaintext streams, with no read outstanding (tcp.ts, pull).
+    startTls: o.tls === 'starttls' ? () => adopt(socket.startTls(), { ...o, tls: 'on' }) : undefined,
+  };
+}
+
+/**
+ * The TCP transport of Workers and Durable Objects. ALPN, and a TLS server name other than the
+ * host, are not supported: enotsup.
+ */
+export function workersTcp(): TcpTransport {
+  return {
+    async connect(o: TcpConnectOptions): Promise<TcpSocket> {
+      if (o.alpn?.length) throw Object.assign(new Error('Workers sockets do not negotiate ALPN'), { reason: 'enotsup' });
+      // TLS names the host connected to (SNI and the certificate check); no other name can be set.
+      if (o.serverName && o.serverName !== o.host) {
+        throw Object.assign(new Error('Workers sockets take the TLS server name from the host'), { reason: 'enotsup' });
+      }
+      const socket = socketConnect({ hostname: o.host, port: o.port }, {
+        secureTransport: o.tls, allowHalfOpen: true,
+      }) as unknown as CloudflareSocket;
+      return adopt(socket, o);
+    },
+  };
+}
+
+// ---- WebSocket through fetch ---------------------------------------------------------------
+
+/**
+ * The WebSocket transport of Workers and Durable Objects: an Upgrade request through fetch,
+ * then accept() on the socket it answers with. Pass it to wsDriver({ transport }). Sending is
+ * held back by the socket's bufferedAmount where the runtime has it (workerd since
+ * 2026-11-15); on an older runtime there is none, and the guest's credit comes back as each
+ * send returns.
+ */
+export function workersWs(doFetch: typeof fetch = fetch): WsTransport {
+  return {
+    async connect({ url, protocols, headers, events, signal }): Promise<WsConnection> {
+      const http = new URL(url.href);
+      http.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+      const request = new Headers(headers);
+      request.set('upgrade', 'websocket');
+      if (protocols.length) request.set('sec-websocket-protocol', protocols.join(', '));
+      // A redirect is not followed: the policy saw only this URL. The port closing aborts the
+      // handshake, but not the upgraded connection: aborting the fetch after the 101 would
+      // drop it without a close frame (1006) and leave the TCP connection open; the driver's
+      // close() ends it instead.
+      const handshake = new AbortController();
+      const abort = () => handshake.abort(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      let response: Response;
+      try {
+        response = await doFetch(http.href, { headers: request, redirect: 'manual', signal: handshake.signal });
+      } finally {
+        signal.removeEventListener('abort', abort);
+      }
+      const socket = (response as Response & { webSocket?: WebSocket & { accept(): void } }).webSocket;
+      if (response.status !== 101 || !socket) {
+        await response.body?.cancel().catch(() => undefined);
+        throw Object.assign(new Error(`the WebSocket handshake answered ${response.status}`), { reason: 'econnrefused' });
+      }
+      socket.accept();
+      socket.binaryType = 'arraybuffer';
+      socket.addEventListener('message', event => events.message((event as MessageEvent).data as string | ArrayBuffer));
+      socket.addEventListener('close', event => {
+        const close = event as CloseEvent;
+        events.close(close.code, close.reason, close.wasClean);
+      });
+      return {
+        protocol: response.headers.get('sec-websocket-protocol') ?? '',
+        extensions: response.headers.get('sec-websocket-extensions') ?? '',
+        send: data => socket.send(data as string | ArrayBuffer),
+        close: (code, reason) => socket.close(code, reason),
+        bufferedAmount: () => (socket as { bufferedAmount?: number }).bufferedAmount ?? 0,
+      };
+    },
+  };
+}
+
+/** This platform's WebSocket transport for wsDriver. */
+export const platformWs: WsTransport = workersWs();

@@ -162,7 +162,7 @@ read_chunk(#{port := Port}, Timeout) ->
 body_frame(Port, Timeout) ->
     receive
         {Port, {data, <<?REQUEST_BODY, Data/binary>>}} ->
-            beamc_wasm_port:grant(Port, byte_size(Data)),
+            beamc_wasm_port:grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
             {data, Data};
         {Port, {data, <<?REQUEST_END>>}} ->
             put(?STATE(Port), done),

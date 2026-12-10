@@ -30,6 +30,7 @@ const accepted = [
   ['/a%2fb%5cc?d=%2F', H, 'http://h:1/a%2fb%5cc?d=%2F'],
   ['/"{}<>`', H, 'http://h:1/%22%7B%7D%3C%3E%60'],
   ['/a/.../b', H, 'http://h:1/a/.../b'],
+  ['/a%00b', H, 'http://h:1/a%00b'],
   [long, H, `http://h:1${long}`],
   // Absolute form: its raw path and query on the Host header's origin.
   ['http://other/x?y=1', H, 'http://h:1/x?y=1'],
@@ -60,6 +61,9 @@ const refused = [
   ['/a/%2E%2e/admin', H],
   ['/./a', H],
   ['/a/.', H],
+  ['/a/.%2E/b', H],
+  ['http://other#x', H],
+  ['http://other\\evil/x', H],
   ['/a b', H],
   ['/a\tb', H],
   ['/a\u0000b', H],

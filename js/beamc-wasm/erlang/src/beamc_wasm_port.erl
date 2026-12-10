@@ -7,7 +7,7 @@
 %% {error, {port_exit, Reason}} instead of hanging.
 -module(beamc_wasm_port).
 
--export([open/1, monitor/1, command/2, grant/2, credit/1, add_credit/2, take_credit/2,
+-export([open/1, monitor/1, command/2, grant/2, frame_cost/1, credit/1, add_credit/2, take_credit/2,
          await_credit/2, finish/2, close/1, deadline/1, remaining/1]).
 
 -define(MONITOR(Port), {?MODULE, monitor, Port}).
@@ -45,6 +45,12 @@ command(Port, Frame) ->
         error:Reason -> {error, Reason}
     end.
 
+%% What a data frame of Bytes costs in credit, in both directions: its size and at least 1,
+%% so empty frames are paid for too (frameCost in @beamc/wasm). Grant back frame_cost/1 of
+%% every data frame received.
+-spec frame_cost(non_neg_integer()) -> pos_integer().
+frame_cost(Bytes) -> max(1, Bytes).
+
 %% Grants the host more bytes of data: <<16#0F, Bytes:32>>.
 -spec grant(port(), non_neg_integer()) -> ok.
 grant(_Port, 0) -> ok;
@@ -66,12 +72,14 @@ add_credit(Port, Bytes) ->
     put(?CREDIT(Port), credit(Port) + Bytes),
     ok.
 
-%% Spends up to Wanted bytes of credit and returns how many.
+%% Spends the credit of one data frame of up to Wanted bytes and returns its size. A frame
+%% costs its size and at least 1, empty or not, as the host counts (frameCost in
+%% @beamc/wasm): call it, after await_credit/2, for every data frame, empty ones included.
 -spec take_credit(port(), non_neg_integer()) -> non_neg_integer().
 take_credit(Port, Wanted) ->
     Credit = credit(Port),
     Taken = min(Credit, Wanted),
-    put(?CREDIT(Port), Credit - Taken),
+    put(?CREDIT(Port), max(0, Credit - frame_cost(Taken))),
     Taken.
 
 %% Waits for host credit: {ok, Credit} with Credit > 0, timeout, or an error when an ERROR

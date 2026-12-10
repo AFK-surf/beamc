@@ -5,6 +5,7 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startServers } from './servers.mjs';
 import { bundle, printReport, start } from './tools.mjs';
 
 const args = process.argv.slice(2);
@@ -23,14 +24,27 @@ const freePort = () => new Promise(resolve => {
 
 const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-workerd-'));
 let child;
+let peers;
 try {
   bundle(new URL('./workerd-entry.mjs', import.meta.url).pathname, join(scratch, 'entry.js'),
     { platform: 'browser', conditions: ['workerd', 'worker'], external: ['./suite.wasm', 'cloudflare:*'] });
   copyFileSync(wasmPath, join(scratch, 'suite.wasm'));
+  peers = await startServers();
+  writeFileSync(join(scratch, 'ca.pem'), peers.ca);
+  const closed = await freePort();
+  const net = JSON.stringify({
+    host: '127.0.0.1', tcp: peers.tcp, tls: peers.tls, starttls: peers.starttls, http: peers.http, closed,
+    stall: peers.stall,
+  });
   const port = await freePort();
   writeFileSync(join(scratch, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
-  services = [ (name = "main", worker = .suite) ],
+  services = [
+    (name = "main", worker = .suite),
+    # The test peers listen on 127.0.0.1, and their certificate is this run's own.
+    (name = "internet", network = (allow = ["public", "private", "local"],
+      tlsOptions = (trustBrowserCas = true, trustedCertificates = [ embed "ca.pem" ]))),
+  ],
   sockets = [ (name = "http", address = "127.0.0.1:${port}", http = (), service = "main") ],
 );
 const suite :Workerd.Worker = (
@@ -41,7 +55,11 @@ const suite :Workerd.Worker = (
   compatibilityDate = "2026-11-29",
   durableObjectNamespaces = [ (className = "SuiteObject", uniqueKey = "beamc-wasm-suite") ],
   durableObjectStorage = (inMemory = void),
-  bindings = [ (name = "SUITE", durableObjectNamespace = "SuiteObject") ],
+  bindings = [
+    (name = "SUITE", durableObjectNamespace = "SuiteObject"),
+    (name = "NET", text = ${JSON.stringify(net)}),
+  ],
+  globalOutbound = "internet",
 );
 `);
   child = start(workerd, ['serve', join(scratch, 'config.capnp')]);
@@ -79,6 +97,7 @@ const suite :Workerd.Worker = (
   if (log.trim()) console.error(log.trim());
   process.exitCode = ok ? 0 : 1;
 } finally {
+  await peers?.stop();
   child?.kill();
   await child?.exited;
   rmSync(scratch, { recursive: true, force: true });

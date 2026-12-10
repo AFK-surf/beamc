@@ -4,6 +4,7 @@ import {
   TIME_SLICE, compileWasm, immediateYield, standardAdapter,
   type AdapterOptions, type RuntimeAdapter,
 } from '../adapter.js';
+import { standardWs, type WsTransport } from '../net/ws.js';
 
 declare const Bun: { file(path: string | URL): { arrayBuffer(): Promise<ArrayBuffer> } };
 
@@ -23,3 +24,9 @@ export async function loadWasm(path: string | URL): Promise<WebAssembly.Module> 
 }
 
 export const platformAdapter = bunAdapter;
+
+// Bun runs node:net and node:tls: the same TCP transport as Node.
+export { nodeTcp, type NodeTcpOptions } from './node-tcp.js';
+
+/** This platform's WebSocket transport for wsDriver: the global WebSocket, where there is one. */
+export const platformWs: WsTransport | undefined = typeof globalThis.WebSocket === 'function' ? standardWs() : undefined;
