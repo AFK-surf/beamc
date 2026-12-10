@@ -27,6 +27,8 @@ inductive X86Writes : Inst → BitVec 4 → Prop where
       X86Writes ⟨0, true, [0xC1], (shiftDigit op).bv.setWidth 4, some (.reg d), [amt]⟩ d
   | ror {d amt} : X86Writes ⟨0, true, [0xC1], 1, some (.reg d), [amt]⟩ d
   | bswap {w d} : X86Writes ⟨0, w, [0x0F, 0xC8], d, none, []⟩ d
+  | pop {d} : X86Writes ⟨0, false, [0x58], d, none, []⟩ d
+  | leaRip {d disp} : X86Writes ⟨0, true, [0x8D], d, some (.rip disp), []⟩ d
 
 private theorem write_keep_reds (s : X86St) (d : BitVec 4) (v : BitVec 64) (hd : d ≠ 14) :
     (s.write d v).r 14 = s.r 14 := by
@@ -90,6 +92,17 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     apply write_keep_reds
     rintro rfl
     exact hi .bswap
+  | pop =>
+    simp only [X86St.pop, X86St.adv]
+    rw [write_keep_reds _ _ _ (by rintro rfl; exact hi .pop)]
+    simp [X86St.write, Function.update]
+  | leaRip =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .leaRip
+  | push => simp [X86St.push, X86St.adv, X86St.write, Function.update]
+  | cqo => simp [X86St.adv, X86St.write, Function.update]
+  | idiv => simp [X86St.adv, X86St.write, Function.update]
   | movqGF =>
     apply write_keep_reds
     rintro rfl
@@ -141,6 +154,7 @@ private theorem branch_keep_reds {n s s' d0 d1 d2 d3}
   | @aluRR op r => cases op <;> cases (congrArg Inst.w hi)
   | setCC => cases (congrArg Inst.rm hi)
   | bswap => cases (congrArg Inst.imm hi)
+  | pop => cases (congrArg Inst.imm hi)
   | _ => cases (congrArg Inst.w hi)
 
 private theorem x86_check_debits (code : List Std.U8) (s : X86St) (c : Nat) (s' : X86St)

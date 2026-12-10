@@ -9,6 +9,7 @@ import BeamcProofs.Sim.MachToIsa.A64BlockMul
 import BeamcProofs.Sim.MachToIsa.A64BlockSetCC
 import BeamcProofs.Sim.MachToIsa.A64BlockFloat
 import BeamcProofs.Sim.MachToIsa.A64BlockBitops
+import BeamcProofs.Sim.MachToIsa.A64BlockSym
 
 open Aeneas Aeneas.Std Result
 
@@ -212,5 +213,14 @@ theorem a64_emit_op_block (e : encode.aarch64.A64Emitter) (st : encode.aarch64.O
       e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ BlockA64 ws (effOp op) (EffPre op) := by
   obtain ⟨e', ws, run, bytes, _, block⟩ := emit_op_straight e st ops i pb op hop hs (by cases op <;> exact hf) hnf h
   exact ⟨e', ws, run, bytes, block⟩
+
+/-- Ops whose block lemma runs on the words after the encoder's fixups are patched (the field
+values `verify_encoded` checks), enabled by the Mach env agreeing with those values:
+`a64_divrem_block` (`env.div = some ⟨17, 15, false⟩`), `a64_leaSym_block` (`env.syms`),
+`a64_primDesc_block` (`env.prims`, words of `emit_primitive_id`). -/
+def EncodedPatchedA64 : mach.MachOp → Prop
+  | .DivRem _ => True
+  | .LeaSym d _ | .PrimDesc d _ => A64Reg d.val
+  | _ => False
 
 end BeamcProofs.Sim

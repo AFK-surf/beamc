@@ -7,6 +7,8 @@ import BeamcProofs.EncodeX86.Memory
 import BeamcProofs.Sim.MachToIsa.X86BlockFloat
 import BeamcProofs.Sim.MachToIsa.X86BlockBitops
 import BeamcProofs.EncodeX86.Bitops
+import BeamcProofs.Sim.MachToIsa.X86BlockDivRem
+import BeamcProofs.Sim.MachToIsa.X86BlockSym
 
 open Aeneas Aeneas.Std Result
 
@@ -224,5 +226,14 @@ theorem x86_emit_op_block (e : Em) (st : encode.x86_64.OpsState)
       e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) (EffPre op) := by
   obtain ⟨e', bs, run, bytes, _, block⟩ := x86_emit_op_straight e st ops i pb op hop hs (by cases op <;> exact hf) h
   exact ⟨e', bs, run, bytes, block⟩
+
+/-- Ops whose block lemma runs on the bytes after the encoder's fixups are patched (the field
+values `verify_encoded` checks), enabled by the Mach env agreeing with those values:
+`x86_divrem_block` (`env.div = some ⟨10, 11, true⟩`), `x86_leaSym_block` (`env.syms`), `x86_primDesc_block`
+(`env.prims`, bytes of `emit_primitive_id`). -/
+def EncodedPatchedX86 : mach.MachOp → Prop
+  | .DivRem _ => True
+  | .LeaSym d _ | .PrimDesc d _ => d.val < 16
+  | _ => False
 
 end BeamcProofs.Sim

@@ -36,6 +36,19 @@ inductive FlagSrc where
   /-- A binary64 comparison. -/
   | fcmp (order : F64.Comparison)
 
+/-- The scratch pair of `DivRem` (`S0 = S0 / S1`) and whether the expansion leaves saved words
+below RSP: x86-64 `⟨10, 11, true⟩` (`r10`, `r11`, `push rax; push rdx`), AArch64
+`⟨17, 15, false⟩` (`x17`, `x15`, `encode/aarch64.rs` `S0` / `S1`). -/
+structure DivConfig where
+  s0 : Nat
+  s1 : Nat
+  /-- x86-64: the expansion pushes RAX and RDX, so the 16 bytes below RSP are overwritten.
+  The Mach memory model does not describe the stack limit; this relies on the backend's
+  existing assumption that the per-process stack has room below RSP for the expansion (the
+  Rust side counts DivRem's 24-byte peak and excludes it from call outlining,
+  `encode/x86_64.rs` `classify_call_outline_op`). -/
+  save : Bool
+
 /-- Constants of the current function's machine code: global primitive-descriptor ids, symbol
 addresses, and the scratch registers of `DivRem`. -/
 structure MachConsts where
@@ -43,10 +56,9 @@ structure MachConsts where
   (`PrimTable` patches it into `emit_primitive_id`'s immediate). -/
   prims : Std.U32 → BitVec 64 := fun _ => 0
   syms : mach.SymRef → BitVec 64 := fun _ => 0
-  divS0 : Nat := 10
-  divS1 : Nat := 11
-  /-- x86-64 `DivRem` leaves the saved RAX/RDX below RSP (`push`es); AArch64 does not. -/
-  divSave : Bool := true
+  /-- The target's `DivRem` configuration. There is no default: a state whose function has no
+  configured target takes no `DivRem` step. -/
+  div : Option DivConfig := none
 
 instance : Inhabited MachConsts := ⟨{}⟩
 
@@ -116,6 +128,26 @@ def bswapVal (wide : Bool) (a : BitVec 64) : BitVec 64 :=
 
 /-- `MachOp::RorRI`: both encoders mask the rotate count to six bits. -/
 def rorVal (a : BitVec 64) (amt : Std.U8) : BitVec 64 := a.rotateRight (amt.val % 64)
+
+/-- `MachOp::DivRem`: signed division truncated toward zero (`rem = false`) or its remainder,
+which has the dividend's sign (`rem = true`). -/
+def divRemVal (rem : Bool) (a b : BitVec 64) : BitVec 64 := if rem then a.srem b else a.sdiv b
+
+/-- The selector's guarantees for `DivRem` on the target's scratch pair (`env.div`, which
+must be configured): a non-zero divisor and no `MIN / -1`. -/
+def MState.divCfg (m : MState) : DivConfig := m.env.div.getD ⟨0, 0, false⟩
+
+def MState.divDefined (m : MState) : Prop :=
+  m.env.div.isSome ∧ m.regs m.divCfg.s1 ≠ 0 ∧
+    (m.regs m.divCfg.s0 ≠ BitVec.intMin 64 ∨ m.regs m.divCfg.s1 ≠ -1)
+
+/-- `DivRem`: `S0 := S0 / S1` (or `%`), flags forgotten. On x86-64 (`save`) the
+expansion's `push rax; push rdx` leave the old RAX and RDX at `RSP-8` / `RSP-16`. -/
+def MState.divRem (m : MState) (rem : Bool) : MState :=
+  { (m.set m.divCfg.s0 (divRemVal rem (m.regs m.divCfg.s0) (m.regs m.divCfg.s1))).setFlags none with
+    mem := if m.divCfg.save then
+        (m.mem.write64 (m.regs 4 - 8) (m.regs 0)).write64 (m.regs 4 - 8 - 8) (m.regs 2)
+      else m.mem }
 
 def MState.shift (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) : MState :=
   (m.set d (shiftVal op (m.regs n) (amt.val % 64))).setFlags none
@@ -188,6 +220,14 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   /-- The rotate forgets the flags: x86-64 `ror` rewrites CF (and OF for a count of one). -/
   | rorRI {m d amt} : ops[m.pc]? = some (.RorRI d amt) → IsGpr d →
       MachStep ops m ((m.set d.val (rorVal (m.regs d.val) amt)).setFlags none).adv
+  | divRem {m rem} : ops[m.pc]? = some (.DivRem rem) → m.divDefined →
+      MachStep ops m (m.divRem rem).adv
+  /-- The symbol's address is a constant of the function (`env.syms`). -/
+  | leaSym {m d sym} : ops[m.pc]? = some (.LeaSym d sym) → IsGpr d →
+      MachStep ops m (m.set d.val (m.env.syms sym)).adv
+  /-- The descriptor's global id is a constant of the function (`env.prims`). -/
+  | primDesc {m d l} : ops[m.pc]? = some (.PrimDesc d l) → IsGpr d →
+      MachStep ops m (m.set d.val (m.env.prims l)).adv
   | floatBin {m op d a b} : ops[m.pc]? = some (.FloatBin op d a b) →
       IsFpr d → IsFpr a → IsFpr b → F64.binEnabled op (m.regs a.val) (m.regs b.val) →
       MachStep ops m (m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))).adv
@@ -211,11 +251,25 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   | jccNot {m c l} : ops[m.pc]? = some (.Jcc c l) → m.condition c = some false →
       MachStep ops m m.adv
 
+/-- No step changes the function's constants (`env`): they are fixed when the function is
+entered (`MachEv` switches them on call / return / tail edges). -/
+theorem MachStep.env_eq {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops m m') :
+    m'.env = m.env := by
+  cases h <;> rfl
+
 /-- The local machine program as an LTS. Return and scheduler observations enter at its boundary. -/
 def machLTS (ops : List mach.MachOp) : LTS where
   St := MState
   step m e m' := e = none ∧ MachStep ops m m'
   final _ _ := False
+
+/-- The constants are the same at both ends of every local run. -/
+theorem machLTS_env_eq {ops : List mach.MachOp} {m m' : MState} {tr : List Obs}
+    (h : Spec.Mach.Star (machLTS ops) m tr m') : m'.env = m.env := by
+  refine Spec.Mach.Star.rec (L := machLTS ops)
+    (motive := fun a _ b _ => (b : MState).env = (a : MState).env) (fun _ => rfl) ?_ h
+  intro _ _ _ _ _ hs _ ih
+  exact ih.trans hs.2.env_eq
 
 /-! ## Reductions with the real check cost -/
 

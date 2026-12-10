@@ -29,6 +29,8 @@ COMPOSE_PREMISES = [
     "binding the GC witnesses (spAt, place, frameRA, frames) to native states",
     "binding the ENCODE witness opAddr to the image layout the selection's groups run over (B2, V1.9: verify_encoded soundness supplies the real opAddr and non-empty byte spans; until then opAddr is a free witness and an empty span meets block)",
     "using gc_preserves_full with the coverage GcCovered hands over",
+    "binding the Mach env (prims, syms, div configuration) to the image's tables and patched fields (B2, V1.9 field checks; V2 for the call/ret env switch in MachEv)",
+    "x86 LTS is nondeterministic since ExecX86.idiv (undefined CF): the native simulation needs every ISA run matched, so BlockX86's one-run form is not enough for rules with havoc (x86_divrem_block_every_cf covers DivRem for every CF; Front B to make the block shape universal with the V1.2 xflags work)",
 ]
 # Layer 3: optimizer stages expanded. The input premises of proved passes are read from
 # `Top/OptimizerInputs.lean` (mechanical: every row names a Lean field resolved at build time);
@@ -85,9 +87,11 @@ DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
     "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
 ]
-# Mach -> ISA (the ENCODE scope). MachOp constructors split four ways; the
-# script checks the split is a partition of the extracted MachOp and that EffectOp matches
-# Top/Obligations.lean. ENCODE quantifies over EffectOp only; per-op block lemmas are read from
+# Mach -> ISA (the ENCODE scope). MachOp constructors split five ways (EffectOp and EnvEffectOp
+# are read from Top/Obligations.lean); the script checks the split is a partition of the
+# extracted MachOp. EnvEffectOp ops (DivRem, LeaSym, PrimDesc) have an effOp meaning and block
+# lemmas whose premise is the Mach env agreeing with the target and the image's patched fields
+# (EncodedPatched*); one row per (op, ISA) until Top's block takes that premise (V5). ENCODE quantifies over EffectOp only; per-op block lemmas are read from
 # FragX86 / FragA64 (the per-op lemmas on the extracted emit_op, which production calls op by op).
 MACH_CONTROL = ["Label", "Jmp", "Jcc"]
 # Their meaning is part of MachEv (G1); one row per (op, ISA) for the byte facts MachEv needs.
@@ -97,9 +101,9 @@ MACH_CONTROL = ["Label", "Jmp", "Jcc"]
 MACH_EVENT_OPS = ["CallFunc", "CallRt", "TailJmpFunc", "GrowStack", "FrameEnter", "FrameExit", "Ret",
                   "Trap", "CallInd", "TailJmpInd"]
 # Data ops effOp does not model yet: one row per (op, ISA) for effOp semantics + block lemma.
-# LeaSym's relocation (B3's LEASYM-RELOC) and PrimDesc's patched ID (B3's PRIM-PATCH) close with
-# these rows; their unextracted parts are B2's opaque rows sym-names, prim and witness-prims.
-MACH_DATA_NO_EFFECT = ["DivRem", "LeaSym", "PrimDesc", "LoadIdx", "FloatNeg", "FloatCmp"]
+# (LeaSym's relocation and PrimDesc's patched ID are now the env-premise rows above; their
+# unextracted parts are B2's opaque rows sym-names, prim and witness-prims.)
+MACH_DATA_NO_EFFECT = ["LoadIdx", "FloatNeg", "FloatCmp"]
 # Byte facts of the production encoder that the per-op lemmas do not give.
 ENCODE_GAPS = [
     "ENC-X86-REL8 (Front B, V1.R1): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved)",
@@ -252,11 +256,11 @@ def input_premises(root):
     return rows
 
 
-def effect_ops(root):
+def effect_ops(root, name="EffectOp"):
     src = open(root + "/BeamcProofs/Top/Obligations.lean").read()
-    d = re.search(r"^def EffectOp : .*?\n(.*?)\n  \| _ => False", src, re.S | re.M)
+    d = re.search(r"^def %s : .*?\n(.*?)\n  \| _ => False" % name, src, re.S | re.M)
     if not d:
-        fail("EffectOp not found in Top/Obligations.lean")
+        fail("%s not found in Top/Obligations.lean" % name)
     return re.findall(r"\.(\w+) \.\.", d.group(1))
 
 
@@ -275,6 +279,9 @@ def encode_opaque_rules(root):
     return rows
 
 
+PATCHED = {}
+
+
 def mach_ops(root):
     types = open(root + "/BeamcCore/Encode/Types.lean").read()
     body = re.search(r"^inductive mach\.MachOp where\n(.*?)\n\n", types, re.S | re.M).group(1)
@@ -282,8 +289,14 @@ def mach_ops(root):
     covered = {}
     # Encoded* (Front B V1.2a) are the ops with a block lemma on the extracted emit_op; Frag* is
     # the frozen set of the legacy emit_ops path, used until Encoded* lands.
-    for isa, path, names in [("x86_64", "/BeamcProofs/Sim/MachToIsa/X86EmitOp.lean", ("EncodedX86", "FragX86")),
-                             ("aarch64", "/BeamcProofs/Sim/MachToIsa/A64EmitOp.lean", ("EncodedA64", "FragA64"))]:
+    # EncodedPatched* (B3 V1.3) are the ops whose block lemma runs on the bytes after the
+    # encoder's fixups are patched (the field values `verify_encoded` checks), with the Mach env
+    # agreement as the enabling premise. Top's `block` (position-free, `EffPre` only) cannot use
+    # them yet, so they are parsed and reported but not counted as covered until V5 generalizes
+    # `x86Block` / `a64Block`.
+    for isa, path, names, patched in [
+            ("x86_64", "/BeamcProofs/Sim/MachToIsa/X86EmitOp.lean", ("EncodedX86", "FragX86"), "EncodedPatchedX86"),
+            ("aarch64", "/BeamcProofs/Sim/MachToIsa/A64EmitOp.lean", ("EncodedA64", "FragA64"), "EncodedPatchedA64")]:
         src = open(root + path).read()
         d = None
         for name in names:
@@ -295,13 +308,20 @@ def mach_ops(root):
             break
         if not d:
             fail("neither %s found in %s" % (" nor ".join(names), path))
-        d = d.group(1)
-        names = set()
-        for arm in re.findall(r"^  \|(.*?)=>\s*(.*)$", d, re.M):
-            if arm[1].strip() == "False":
-                continue
-            names.update(re.findall(r"\.(\w+)", arm[0]))
+        def arms(body):
+            found = set()
+            for arm in re.findall(r"^  \|(.*?)=>\s*(.*)$", body, re.M):
+                if arm[1].strip() == "False":
+                    continue
+                found.update(re.findall(r"\.(\w+)", arm[0]))
+            return found
+        names = arms(d.group(1))
         covered[isa] = [c for c in ctors if c in names]
+        if re.search(r"^def %s\b" % patched, src, re.M) is not None:
+            pd = re.search(r"^def %s : .*?\n(.*?)\n\n" % patched, src, re.S | re.M)
+            if pd is None:
+                fail("%s is defined in %s but the census cannot parse it" % (patched, path))
+            PATCHED[isa] = [c for c in ctors if c in arms(pd.group(1))]
     return ctors, covered
 
 
@@ -333,9 +353,10 @@ def main(obligations_file):
     ctors, covered = mach_ops(root)
     premises = input_premises(root)
     effect = effect_ops(root)
-    parts = [set(effect), set(MACH_CONTROL), set(MACH_EVENT_OPS), set(MACH_DATA_NO_EFFECT)]
+    env_ops = effect_ops(root, "EnvEffectOp")
+    parts = [set(effect), set(env_ops), set(MACH_CONTROL), set(MACH_EVENT_OPS), set(MACH_DATA_NO_EFFECT)]
     if sum(len(x) for x in parts) != len(ctors) or set().union(*parts) != set(ctors):
-        fail("MachOp split (EffectOp / control / MachEv / no effOp meaning) is not a partition of %s"
+        fail("MachOp split (EffectOp / EnvEffectOp / control / MachEv / no effOp meaning) is not a partition of %s"
              % " ".join(ctors))
     opaque_rules = encode_opaque_rules(root)
 
@@ -355,7 +376,9 @@ def main(obligations_file):
         ("ENCODE: EffectOp ops x ISA without a block lemma (%s)" % ", ".join(
             "%s %d/%d" % (isa, len([o for o in effect if o in c]), len(effect)) for isa, c in covered.items()),
          sum(len([o for o in effect if o not in c]) for c in covered.values()),
-         "mechanical (EffectOp from Top/Obligations.lean, lemmas from FragX86 / FragA64)"),
+         "mechanical (EffectOp from Top/Obligations.lean, lemmas from Encoded* (Frag* before V1.2a))"),
+        ("Mach data ops with an env-premise block lemma, not yet taken by Top's block x ISA (%s)" % " ".join(env_ops),
+         len(env_ops) * len(covered), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
         ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
          len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
         ("MachEv (G1) byte facts: call / runtime / frame ops x ISA", len(MACH_EVENT_OPS) * len(covered),
@@ -402,6 +425,11 @@ def main(obligations_file):
     print("  EffectOp ops without a block lemma:")
     for isa, c in covered.items():
         print("    %-8s %s" % (isa, " ".join(x for x in effect if x not in c) or "-"))
+    print("  env-premise ops (block lemma enabled by the Mach env agreeing with the image; EncodedPatched*):")
+    for isa in covered:
+        have = PATCHED.get(isa, [])
+        print("    %-8s with lemma: %s; without: %s" % (isa, " ".join(o for o in env_ops if o in have) or "-",
+              " ".join(o for o in env_ops if o not in have) or "-"))
     print("  data ops without an effOp meaning (per ISA): " + " ".join(MACH_DATA_NO_EFFECT))
     print("  MachEv byte facts (per ISA): " + " ".join(MACH_EVENT_OPS))
     print("  ENCODE gaps:")

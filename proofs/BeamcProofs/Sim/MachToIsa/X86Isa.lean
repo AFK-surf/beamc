@@ -95,6 +95,20 @@ def X86St.call (s : X86St) (size target : Nat) : X86St :=
   let rsp := s.r 4 - 8
   { s.write 4 rsp with pc := target, mem := s.mem.write64 rsp (BitVec.ofNat 64 (s.pc + size)) }
 
+/-- `PUSH r64`: `RSP -= 8`, then the operand value read before the decrement is stored at the
+new `RSP`. -/
+def X86St.push (s : X86St) (v : BitVec 64) : X86St :=
+  let rsp := s.r 4 - 8
+  { s.write 4 rsp with mem := s.mem.write64 rsp v }
+
+/-- `POP r64`: the word at `RSP` is loaded, `RSP += 8`, and then the destination is written
+(so `pop rsp` keeps the loaded word). -/
+def X86St.pop (s : X86St) (d : BitVec 4) : X86St :=
+  (s.write 4 (s.r 4 + 8)).write d (s.mem.read64 (s.r 4))
+
+/-- The signed 128-bit dividend `RDX:RAX` of `IDIV r/m64`. -/
+def X86St.dividend (s : X86St) : Int := (s.r 2).toInt * 2 ^ 64 + (s.r 0).toNat
+
 /-- Near returns pop the saved RIP and restore RSP. -/
 def X86St.ret (s : X86St) : X86St :=
   { s.write 4 (s.r 4 + 8) with pc := (s.mem.read64 (s.r 4)).toNat }
@@ -223,6 +237,33 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   /-- `BSWAP r64` / `BSWAP r32` (the 32-bit form zero-extends); flags are unchanged. -/
   | bswap {n s w d} :
       ExecX86 n s ⟨0, w, [0x0F, 0xC8], d, none, []⟩ ((s.write d (bswapVal w (s.r d.toNat))).adv n)
+  /-- `PUSH r64` (`50+rd`, Intel SDM vol. 2B, PUSH); flags are unchanged. -/
+  | push {n s r} : ExecX86 n s ⟨0, false, [0x50], r, none, []⟩ ((s.push (s.r r.toNat)).adv n)
+  /-- `POP r64` (`58+rd`, SDM vol. 2B, POP); flags are unchanged. -/
+  | pop {n s r} : ExecX86 n s ⟨0, false, [0x58], r, none, []⟩ ((s.pop r).adv n)
+  /-- `CQO` (`REX.W 99`, SDM vol. 2A, CWD/CDQ/CQO): `RDX` := the sign of `RAX`; flags are
+  unchanged. -/
+  | cqo {n s} : ExecX86 n s ⟨0, true, [0x99], 0, none, []⟩
+      ((s.write 2 (if (s.r 0).msb then -1 else 0)).adv n)
+  /-- `IDIV r/m64` (`REX.W F7 /7`, SDM vol. 2A, IDIV): `RDX:RAX` divided by the signed operand,
+  truncated toward zero; `RAX` := quotient, `RDX` := remainder (with the dividend's sign). A zero
+  divisor or a quotient outside the signed 64-bit range raises `#DE`, which has no step here.
+  CF, OF, SF, ZF, AF and PF are undefined: CF takes any value, the others are unknown. -/
+  | idiv {n s r cf} : (s.r r.toNat).toInt ≠ 0 →
+      -2 ^ 63 ≤ s.dividend.tdiv (s.r r.toNat).toInt → s.dividend.tdiv (s.r r.toNat).toInt < 2 ^ 63 →
+      ExecX86 n s ⟨0, true, [0xF7], 7, some (.reg r), []⟩
+        ((({ s with flags := ⟨none, none, cf, none, none⟩ }.write 0
+          (BitVec.ofInt 64 (s.dividend.tdiv (s.r r.toNat).toInt))).write 2
+          (BitVec.ofInt 64 (s.dividend.tmod (s.r r.toNat).toInt))).adv n)
+  /-- `LEA r64, [rip + disp32]` (`REX.W 8D /r` with `mod = 00`, `r/m = 101`; SDM vol. 2A, LEA,
+  and vol. 2A §2.2.1.6, RIP-relative addressing): the address of the next instruction plus the
+  sign-extended displacement, modulo `2^64`; flags are unchanged. -/
+  | leaRip {n s d disp} : ExecX86 n s ⟨0, true, [0x8D], d, some (.rip disp), []⟩
+      ((s.write d (BitVec.ofNat 64 (s.pc + n) + disp.signExtend 64)).adv n)
+  /-- `JMP r/m64` (`FF /4`, SDM vol. 2A, JMP, near absolute indirect): `RIP` := the register;
+  flags are unchanged. -/
+  | jmpReg {n s r} : ExecX86 n s ⟨0, false, [0xFF], 4, some (.reg r), []⟩
+      { s with pc := (s.r r.toNat).toNat }
   | call {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0xE8], 0, none, [a, b, c, d]⟩ (s.call n t)
   | ret {s} : ExecX86 1 s ⟨0, false, [0xC3], 0, none, []⟩ s.ret
