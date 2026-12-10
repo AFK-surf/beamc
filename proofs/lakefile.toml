@@ -28,3 +28,8 @@ root = "DiffFuzzMain.A64Runner"
 [[lean_exe]]
 name = "beam_diff_runner"
 root = "DiffFuzzMain.BeamRunner"
+
+# OTP <-> reference-semantics differential runner (`scripts/specfuzz/`).
+[[lean_exe]]
+name = "spec_fuzz"
+root = "SpecFuzz.Main"

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-PROOF_ROOTS = {"BeamcProofs", "BeamcCore", "DiffFuzzMain"}
+PROOF_ROOTS = {"BeamcProofs", "BeamcCore", "DiffFuzzMain", "SpecFuzz"}
 PATHS = tuple(
     path for root in sorted(PROOF_ROOTS) for path in (f"proofs/{root}.lean", f"proofs/{root}")
 )

@@ -81,7 +81,7 @@ mach_model_bad = re.compile(banned + r'|(?<![\w.])opaque(?![\w])')
 files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
 proof_files = set(files)
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
-runners = sorted((root / 'DiffFuzzMain').rglob('*.lean'))
+runners = sorted((root / 'DiffFuzzMain').rglob('*.lean')) + sorted((root / 'SpecFuzz').rglob('*.lean'))
 known = set(files + models + runners)
 bad = 0
 imports = {}
@@ -116,7 +116,7 @@ for group, pat in ((files + runners, proof_bad), (models, model_bad)):
                 bad += 1
 for module, dependencies in imports.items():
     for dep in sorted(dependencies - imports.keys()):
-        if dep.startswith(('BeamcProofs', 'BeamcCore', 'DiffFuzzMain')):
+        if dep.startswith(('BeamcProofs', 'BeamcCore', 'DiffFuzzMain', 'SpecFuzz')):
             print(f'audit: {module} imports missing project module {dep}')
             bad += 1
 for module in sorted(heartbeat_modules):
