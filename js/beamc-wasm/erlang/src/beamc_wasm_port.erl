@@ -75,11 +75,13 @@ add_credit(Port, Bytes) ->
 %% Spends the credit of one data frame of up to Wanted bytes and returns its size. A frame
 %% costs its size and at least 1, empty or not, as the host counts (frameCost in
 %% @beamc/wasm): call it, after await_credit/2, for every data frame, empty ones included.
+%% Without credit it fails with badarg: the frame would break the protocol.
 -spec take_credit(port(), non_neg_integer()) -> non_neg_integer().
 take_credit(Port, Wanted) ->
     Credit = credit(Port),
+    Credit > 0 orelse error(badarg),
     Taken = min(Credit, Wanted),
-    put(?CREDIT(Port), max(0, Credit - frame_cost(Taken))),
+    put(?CREDIT(Port), Credit - frame_cost(Taken)),
     Taken.
 
 %% Waits for host credit: {ok, Credit} with Credit > 0, timeout, or an error when an ERROR

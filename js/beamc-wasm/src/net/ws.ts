@@ -17,7 +17,7 @@
 import type { HostDriver, PortHandle } from '../reactor.js';
 import { limitsOf } from '../internal.js';
 import {
-  FrameReader, FrameWriter, GuestCredit, OP_CREDIT_TO_HOST, dataFrame, failPort, finishPort, frameCost,
+  FrameReader, FrameWriter, HostCredit, OP_CREDIT_TO_HOST, dataFrame, failPort, finishPort, frameCost,
 } from '../protocol.js';
 import { bindToPort, messageOf, reasonOf, serverRuntime, type NetPolicy } from './common.js';
 import { checkWsHeaders, isToken, wsUrl } from './validate.js';
@@ -139,7 +139,7 @@ interface Session {
   /** Received data awaiting the guest's credit: [op, bytes] pieces. */
   queue: Array<[number, Uint8Array]>;
   queued: number;
-  credit: number;
+  credit: HostCredit;
   /** The peer's close, delivered once the queue drains. */
   closed: [number, string, boolean] | undefined;
   /** The guest sent CLOSE: no more data from it. */
@@ -149,8 +149,6 @@ interface Session {
   assembled: number;
   /** Guest bytes received since the last grant. */
   owed: number;
-  /** What the guest may still send: more fails the port (GuestCredit). */
-  sendCredit: GuestCredit;
   drainTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -187,16 +185,17 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
   /** Moves received data to the guest as far as its credit goes; then the peer's close. */
   function flush(port: PortHandle<any>, session: Session) {
     const maxChunk = limitsOf(port).maxFrameBytes - 1;
-    while (session.queue.length && session.credit > 0 && port.isOpen) {
+    while (session.queue.length && port.isOpen) {
       const piece = session.queue[0]!;
       const [op, bytes] = piece;
-      const n = Math.min(bytes.length, maxChunk, session.credit);
+      const n = session.credit.fit(bytes.length, maxChunk);
+      if (n === undefined) break;
       const last = n === bytes.length;
       // A piece that is not the end of its message goes as FRAGMENT.
       if (!port.deliver(dataFrame(last ? op : TO_GUEST | WS_FRAGMENT, bytes.subarray(0, n)))) return;
       // Each frame costs frameCost: an empty message too, so the peer cannot pass any number
       // of them to the guest, or queue them here, for free.
-      session.credit -= frameCost(n);
+      session.credit.spend(n);
       session.queued -= frameCost(n);
       if (last) session.queue.shift();
       else piece[1] = bytes.subarray(n);
@@ -213,7 +212,7 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
     const bytes = text ? utf8.encode(data) : new Uint8Array(data);
     session.queue.push([TO_GUEST | (text ? WS_TEXT : WS_BINARY), bytes]);
     session.queued += frameCost(bytes.length);
-    if (session.queued - session.credit > maxBuffered) {
+    if (session.queued - session.credit.left > maxBuffered) {
       safeClose(session.conn, 1009, 'the guest reads too slowly');
       failPort(port, 'enomem', `more than ${maxBuffered} received bytes beyond the guest's credit`);
       return;
@@ -228,7 +227,7 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
     if ((session.conn?.bufferedAmount() ?? 0) <= window) {
       const owed = session.owed;
       session.owed = 0;
-      session.sendCredit.grant(owed);
+      port.credit.grant(owed);
       return;
     }
     session.drainTimer = setTimeout(() => {
@@ -245,14 +244,24 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
     if (!headers || !protocols.every(isToken)) return failPort(port, 'badarg', 'invalid subprotocol or header');
     const verdict = options.policy?.({ kind: 'ws', url: url.href }) ?? true;
     if (verdict !== true) return failPort(port, verdict, `the host policy refused ${url.href}`);
+    // The port keeps its place in maxOpenPorts until the connection has closed, or the
+    // handshake failed or was given up.
+    const release = port.hold();
     const events: WsEvents = {
       message: data => received(port, session, data),
       close: (code, reason, clean) => {
+        release();
         session.closed = [code, reason, clean];
         flush(port, session);
       },
     };
-    const conn = await transport!.connect({ url, protocols, headers, events, signal: port.signal });
+    let conn: WsConnection;
+    try {
+      conn = await transport!.connect({ url, protocols, headers, events, signal: port.signal });
+    } catch (error) {
+      release();
+      throw error;
+    }
     const bound = bindToPort(port, () => {
       clearTimeout(session.drainTimer);
       session.drainTimer = undefined;
@@ -261,15 +270,14 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
     if (!bound) return;
     session.conn = conn;
     if (!port.deliver(new FrameWriter().u8(WS_OPEN).str(conn.protocol).str(conn.extensions).finish())) return;
-    session.sendCredit.grant(limitsOf(port).window);
-    session.credit += window;
+    port.credit.grant(limitsOf(port).window);
+    session.credit.add(window);
     flush(port, session);
   }
 
   function send(port: PortHandle<any>, session: Session, op: number, data: Uint8Array) {
     const conn = session.conn;
     if (!conn || session.closing) return failPort(port, 'badarg', 'data on a WebSocket that is not open');
-    if (!session.sendCredit.take(data.length)) return failPort(port, 'badarg', 'the guest sent more than its credit');
     session.owed += frameCost(data.length);
     session.assembled += data.length;
     if (session.assembled > maxMessage) {
@@ -310,13 +318,14 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
 
   return {
     names: options.names ?? ['beamc:ws/1'],
+    dataOps: [WS_TEXT, WS_BINARY, WS_FRAGMENT],
     admit() {
       return transport ? true : 'enotsup';
     },
     open(port) {
       sessions.set(port, {
-        started: false, conn: undefined, queue: [], queued: 0, credit: 0, closed: undefined, closing: false,
-        assembling: [], assembled: 0, owed: 0, drainTimer: undefined, sendCredit: new GuestCredit(port),
+        started: false, conn: undefined, queue: [], queued: 0, credit: new HostCredit(), closed: undefined, closing: false,
+        assembling: [], assembled: 0, owed: 0, drainTimer: undefined,
       });
     },
     command(port, payload) {
@@ -324,7 +333,7 @@ export function wsDriver(transport?: WsTransport, options: WsDriverOptions = {})
       const frame = new FrameReader(payload);
       const op = frame.u8();
       if (op === OP_CREDIT_TO_HOST) {
-        session.credit += frame.u32();
+        session.credit.add(frame.u32());
         flush(port, session);
       } else if (op === WS_CONNECT && !session.started) {
         session.started = true;

@@ -2,7 +2,7 @@
 // and Bun, run-browser.mjs for Chromium/WebKit/Firefox, run-workerd.mjs for a Worker and a
 // Durable Object) passes the same guest module (test/erlang/js_host_suite.erl) and its
 // platform adapter. Only public package entry points are imported.
-import { createReactor, HOST_REASONS } from '@beamc/wasm';
+import { createReactor, HOST_REASONS, stdioLines } from '@beamc/wasm';
 import {
   FrameReader, FrameWriter, errorFrame, finishPort, streamFromGuest,
 } from '@beamc/wasm/protocol';
@@ -83,6 +83,7 @@ function ctlDriver() {
       opened = resolve;
     }),
     names: ['test:ctl'],
+    dataOps: [],
     open(port) {
       ctl.port = port;
       opened(port);
@@ -254,9 +255,10 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       const ctl = ctlDriver();
       const seen = {};
       let reactor;
-      const finish = { names: ['test:finish'], port: undefined, open(port) { finish.port = port; }, command() {} };
+      const finish = { names: ['test:finish'], dataOps: [], port: undefined, open(port) { finish.port = port; }, command() {} };
       const queue = {
         names: ['test:queue'],
+        dataOps: [],
         admit() {
           // Inside beamrt_wasm_step: an immediate call would be rejected as reentrant.
           seen.state = reactor.state;
@@ -284,7 +286,7 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
     async 'a trap fails the instance and aborts its ports'() {
       const ctl = ctlDriver();
       const fatal = [];
-      const probe = { names: ['test:probe'], port: undefined, cause: undefined,
+      const probe = { names: ['test:probe'], dataOps: [], port: undefined, cause: undefined,
         open(port) { probe.port = port; }, command() {}, closed(_port, cause) { probe.cause = cause; } };
       const reactor = await reactorFor('trap', { drivers: [ctl, probe], onFatal: error => fatal.push(error) });
       await ctl.expect('trap:armed');
@@ -441,6 +443,7 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       // Observe CALL windows and CREDIT frames without touching the driver's internals.
       const observed = {
         names: driver.names,
+        dataOps: driver.dataOps,
         open(port) {
           granted.set(port.signal, { total: 0 });
           return driver.open(port);
@@ -453,10 +456,15 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
         },
         closed: (port, cause) => driver.closed?.(port, cause),
       };
-      // Drivers whose terminal frame cannot be delivered, or is of an unknown kind.
+      // Drivers whose terminal frame cannot be delivered, or is of an unknown kind, and one
+      // whose open() returns a promise: open is synchronous, so that fails the port.
       const broken = {
-        names: ['test:oversize', 'test:badop'],
-        open() {},
+        names: ['test:oversize', 'test:badop', 'test:async-open'],
+        dataOps: [],
+        open(port) {
+          // An async open() that rejects later: reported, not an unhandled rejection.
+          if (port.name === 'test:async-open') return Promise.reject(new Error('open rejected later'));
+        },
         command(port) {
           port.deliver(port.name === 'test:badop' ? Uint8Array.of(0x99) : new Uint8Array(70000));
           port.exit('normal');
@@ -477,7 +485,9 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       ctl.send('aborted');
       await ctl.expect('rpc:ok');
       await exitsWith(reactor, 0);
-      check(errors.length === 2 && errors.every(error => /exceeds maxFrameBytes/.test(error.message)),
+      check(errors.length === 6 && errors.filter(error => /exceeds maxFrameBytes/.test(error.message)).length === 2 &&
+        errors.filter(error => /open is synchronous/.test(error.message)).length === 2 &&
+        errors.filter(error => /open rejected later/.test(error.message)).length === 2,
         `the undeliverable frames were reported: ${errors.map(String)}`);
       check(aborted.get('trapped'), 'the trapping caller\'s timeout aborted the host method');
       metrics.max_bytes_read_beyond_credit = maxAhead;
@@ -506,9 +516,10 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       const results = {};
       const upload = {
         names: ['test:upload', 'test:upload-cancel'],
+        dataOps: [2],
         open(port) {
           const cancel = port.name === 'test:upload-cancel';
-          const stream = streamFromGuest(port, 65536, {
+          const stream = streamFromGuest(port, {
             onCancel: () => port.exit('econnreset'),
           });
           streams.set(port, stream);
@@ -553,6 +564,52 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       await exitsWith(reactor, 0);
     },
 
+    async 'packets past a step\'s budget raise a retryable eio, and the port lives on'() {
+      const ctl = ctlDriver();
+      let commands = 0;
+      const sink = { names: ['test:sink'], dataOps: [], open() {}, command() { commands += 1; } };
+      const reactor = await reactorFor('step-overrun', { drivers: [ctl, sink], limits: { maxFrameBytes: 1024 } });
+      await ctl.expect('step-overrun:ok');
+      await exitsWith(reactor, 0);
+      // Packets outside dataOps: 64 KiB per step across ports, so 65 commands of 1,000 bytes
+      // pass, the rest of the step's raise eio uncopied, and one in a later step passes.
+      check(commands === 66, `${commands} commands reached the driver`);
+    },
+
+    async 'a data frame past the credit ends the port before the driver sees it'() {
+      const ctl = ctlDriver();
+      let commands = 0;
+      const nogrant = { names: ['test:nogrant'], dataOps: [2], open() {}, command() { commands += 1; } };
+      const reactor = await reactorFor('no-grant', { drivers: [ctl, nogrant] });
+      await ctl.expect('no-grant:ok');
+      await exitsWith(reactor, 0);
+      check(commands === 0, `${commands} commands reached the driver`);
+    },
+
+    async 'a port keeps its place in maxOpenPorts until its socket is released'() {
+      const ctl = ctlDriver();
+      const closes = [];
+      const tcp = {
+        async connect() {
+          return {
+            readable: new ReadableStream({}, { highWaterMark: 0 }),
+            writable: new WritableStream(),
+            remote: 'fake', alpn: '',
+            close: () => new Promise(resolve => closes.push(resolve)),
+          };
+        },
+      };
+      const reactor = await reactorFor('hold', { drivers: [ctl, tcpDriver(tcp)], limits: { maxOpenPorts: 3 } });
+      await ctl.expect('closed');
+      await until(() => closes.length === 2, 'both sockets to be closing');
+      ctl.send('go');
+      await ctl.expect('refused');
+      for (const resolve of closes) resolve();
+      ctl.send('released');
+      await ctl.expect('hold:ok');
+      await exitsWith(reactor, 0);
+    },
+
     async 'admission: unknown names, refusals, prefixes and port limits'() {
       const ctl = ctlDriver();
       const errors = [];
@@ -565,10 +622,10 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       });
       const drivers = [
         ctl,
-        { names: ['test:deny'], admit: () => 'eacces', open() {}, command() {} },
-        { names: ['test:throw'], admit() { throw new Error('admit bug'); }, open() {}, command() {} },
-        { names: ['test:pre*'], ...handler('prefix') },
-        { names: ['test:pre/exact'], ...handler('exact') },
+        { names: ['test:deny'], dataOps: [], admit: () => 'eacces', open() {}, command() {} },
+        { names: ['test:throw'], dataOps: [], admit() { throw new Error('admit bug'); }, open() {}, command() {} },
+        { names: ['test:pre*'], dataOps: [], ...handler('prefix') },
+        { names: ['test:pre/exact'], dataOps: [], ...handler('exact') },
       ];
       const reactor = await reactorFor('admit', {
         drivers,
@@ -583,12 +640,31 @@ export function cases({ module, adapter: baseAdapter, vectors, platform }) {
       await exitsWith(reactor, 0);
     },
 
-    async 'stdio is decoded as UTF-8 and split into lines'() {
+    async 'stdio comes as decoded chunks, and stdioLines splits and bounds lines'() {
+      const chunks = [];
       const lines = [];
-      const reactor = await reactorFor('stdio', { stdio: (fd, line) => lines.push(`${fd}:${line}`) });
+      const toLines = stdioLines((fd, line) => lines.push(`${fd}:${line}`));
+      const reactor = await reactorFor('stdio', {
+        stdio: (fd, text, end) => {
+          chunks.push([fd, text, end]);
+          toLines(fd, text, end);
+        },
+      });
       await exitsWith(reactor, 0);
       const expected = ['1:héllo wörld ✓', '2:to stderr', '1:tail without newline'];
       check(JSON.stringify(lines) === JSON.stringify(expected), `lines ${JSON.stringify(lines)}`);
+      // One chunk per write, not split into lines, then one end per fd.
+      check(JSON.stringify(chunks) === JSON.stringify([
+        [1, 'héllo ', false], [1, 'wörld ✓\n', false], [2, 'to stderr\n', false], [1, 'tail without newline', false],
+        [1, '', true], [2, '', true],
+      ]), `chunks ${JSON.stringify(chunks)}`);
+      // A long line comes in maxLine pieces, never splitting a surrogate pair; an exact fit is one line.
+      const got = [];
+      const split = stdioLines((fd, line) => got.push(line), { maxLine: 4 });
+      split(1, 'abcd\nabc😀de', false);
+      split(1, 'fgh', false);
+      split(1, 'ij\n', true);
+      check(JSON.stringify(got) === JSON.stringify(['abcd', 'abc', '😀de', 'fghi', 'j']), `pieces ${JSON.stringify(got)}`);
     },
 
     async 'golden frames match byte for byte in both directions'(metrics) {

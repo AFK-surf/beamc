@@ -13,7 +13,7 @@
 import type { HostDriver, PortHandle } from '../reactor.js';
 import { limitsOf } from '../internal.js';
 import {
-  dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_HOST, failPort,
+  dataFrame, FrameReader, FrameWriter, HostCredit, OP_CREDIT_TO_HOST, failPort,
   finishPort, pumpToGuest, streamFromGuest,
 } from '../protocol.js';
 import {
@@ -54,8 +54,8 @@ export interface HttpDriverOptions {
 interface Exchange {
   started: boolean;
   upload: ReturnType<typeof streamFromGuest> | undefined;
-  grant: ((bytes: number) => void) | undefined;
-  credit: number;
+  /** What the guest granted for the response body; the pump spends it. */
+  credit: HostCredit;
 }
 
 const DEFAULT_MAX_BUFFERED_BODY = 16 * 1024 * 1024;
@@ -158,7 +158,7 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
     }
   }
 
-  async function run(port: PortHandle<any>, exchange: Exchange, frame: FrameReader, flags: number, window: number) {
+  async function run(port: PortHandle<any>, exchange: Exchange, frame: FrameReader, flags: number) {
     const method = frame.str();
     const text = frame.str();
     const headers = headersFrom(frame.kv());
@@ -181,7 +181,7 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
       signal: port.signal,
     };
     if (flags & HTTP_STREAM_BODY) {
-      const upload = streamFromGuest(port, limitsOf(port).window);
+      const upload = streamFromGuest(port);
       exchange.upload = upload;
       if (options.streamingUploads ?? supportsStreamingUploads()) {
         init.body = upload.readable;
@@ -210,26 +210,23 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
       response.body,
       chunk => dataFrame(HTTP_RESPONSE_BODY, chunk),
       () => Uint8Array.of(HTTP_RESPONSE_END),
+      exchange.credit,
     );
-    exchange.grant = pump.grant;
-    pump.grant(window + exchange.credit);
-    exchange.credit = 0;
     if ((await pump.done) === 'ended') port.exit('normal');
   }
 
   return {
     names: options.names ?? ['beamc:http/1'],
+    dataOps: [HTTP_BODY],
     open(port) {
-      exchanges.set(port, { started: false, upload: undefined, grant: undefined, credit: 0 });
+      exchanges.set(port, { started: false, upload: undefined, credit: new HostCredit() });
     },
     command(port, payload) {
       const exchange = exchanges.get(port)!;
       const frame = new FrameReader(payload);
       const op = frame.u8();
       if (op === OP_CREDIT_TO_HOST) {
-        const bytes = frame.u32();
-        if (exchange.grant) exchange.grant(bytes);
-        else exchange.credit += bytes;
+        exchange.credit.add(frame.u32());
       } else if (op === HTTP_BODY && exchange.upload) {
         exchange.upload.push(frame.rest());
       } else if (op === HTTP_END && exchange.upload) {
@@ -237,13 +234,17 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
       } else if (op === HTTP_REQUEST && !exchange.started) {
         exchange.started = true;
         const flags = frame.u8();
-        const window = frame.u32();
-        run(port, exchange, frame, flags, window).catch(error => {
+        // The guest's window for the response body.
+        exchange.credit.add(frame.u32());
+        // The port keeps its place in maxOpenPorts until the exchange is over: the fetch
+        // settled and its body was read or cancelled.
+        const release = port.hold();
+        run(port, exchange, frame, flags).catch(error => {
           exchange.upload?.error(error);
           if (port.isOpen) failPort(port, reasonFor(error), messageOf(error));
-        });
+        }).finally(release);
       } else {
-        throw new Error(`unexpected http frame ${op}`);
+        failPort(port, 'badarg', `unexpected http frame ${op}`);
       }
     },
   };

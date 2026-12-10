@@ -7,7 +7,7 @@ globals, and each platform entry adds what that platform needs:
 | Entry | Contents |
 | --- | --- |
 | `@beamc/wasm` | `createReactor`, the `Reactor`, `HostDriver` and `PortHandle` interfaces, `RuntimeAdapter`, `defaultAdapter`, `standardAdapter`, `HOST_REASONS` |
-| `@beamc/wasm/protocol` | Frame protocol v1: `FrameWriter`, `FrameReader`, `creditFrame`, `errorFrame`, `finishPort`, `failPort`, `pumpToGuest`, `streamFromGuest`, `GuestCredit`, `frameCost` |
+| `@beamc/wasm/protocol` | Frame protocol v1: `FrameWriter`, `FrameReader`, `creditFrame`, `errorFrame`, `finishPort`, `failPort`, `pumpToGuest`, `streamFromGuest`, `HostCredit`, `frameCost` |
 | `@beamc/wasm/rpc` | `rpcDriver`: one host call per port, with streamed replies |
 | `@beamc/wasm/net` | `httpDriver` (outbound HTTP, `beamc:http/1`), `ingressDriver` (inbound requests, `beamc:ingress/1`), `NetPolicy` |
 | `@beamc/wasm/web` | `webAdapter` (browsers, main thread or Worker) |
@@ -40,14 +40,14 @@ other module.
 ## Running a reactor
 
 ```js
-import { createReactor } from '@beamc/wasm';
+import { createReactor, stdioLines } from '@beamc/wasm';
 import { platformAdapter, loadWasm } from '@beamc/wasm/platform'; // Node or Bun here
 
 const reactor = await createReactor(await loadWasm('app.wasm'), {
   adapter: platformAdapter(),
   drivers: [myDriver],
   env: { GREETING: 'hi' },          // string properties become os:getenv/1 variables before init
-  stdio: (fd, line) => console.log(fd, line),
+  stdio: stdioLines((fd, line) => console.log(fd, line)), // the default logs lines too
   onFatal: error => console.error('the instance failed', error),
 });
 console.log('exit status', await reactor.exited);
@@ -81,8 +81,18 @@ would reject them as reentrant. A trap, an import that threw or a rejected step 
 in `failed`: every port is aborted, `exited` rejects and `onFatal` runs. In a Durable Object,
 call `ctx.abort()` there to get a fresh instance.
 
-Imports never throw into Wasm. Guest output on fds 1 and 2 is decoded as UTF-8 per fd and
-split into lines after each step. A partial last line is flushed when the instance ends.
+Imports never throw into Wasm. Guest output on fds 1 and 2 is decoded as UTF-8 per fd,
+incrementally, and passed to `stdio(fd, text, end)` as it was written, after each step: chunks,
+not lines, and each byte is decoded once. When the instance ends, each fd that wrote gets a
+last call with `end` true and what the decoder still held (perhaps `''`).
+`stdioLines(onLine, { maxLine })` makes lines of it: a line longer than `maxLine` (UTF-16 code
+units, default 8,192) comes in pieces of at most `maxLine`, each a line of its own and never
+splitting a surrogate pair, so it holds at most `maxLine` per fd; what is left at the end is a
+last line. Without `stdio`, the reactor logs `stdioLines` lines with `console.log` (fd 1) and
+`console.error` (fd 2).
+
+**Changed:** `stdio` used to receive whole lines, `stdio(fd, line)`, with no bound on a line
+the guest never ended. A callback written for lines should be wrapped in `stdioLines`.
 
 ## Host drivers
 
@@ -95,8 +105,9 @@ The core knows no driver: `rpcDriver`, `httpDriver`, `wsDriver`, `tcpDriver` and
 ```ts
 interface HostDriver<Env> {
   readonly names: readonly string[];
+  readonly dataOps: readonly number[]; // guest-to-host ops the reactor charges; [] for none
   admit?(name: string, env: Env): true | Exclude<PortReason, 'normal'>;
-  open(port: PortHandle<Env>): void | Promise<void>;
+  open(port: PortHandle<Env>): void;
   command(port: PortHandle<Env>, payload: Uint8Array): void | Promise<void>;
   closed?(port: PortHandle<Env>, cause: 'guest' | 'vm'): void;
 }
@@ -104,10 +115,25 @@ interface HostDriver<Env> {
 
 - `admit` runs synchronously inside the step, before the port exists. Return a reason to
   refuse: `open_port/2` raises `error:Reason` in the guest and leaves no port behind. A name
-  with no driver raises `enotsup`, and more than `limits.maxOpenPorts` open ports `emfile`.
-- `open` and `command` run after the step, in guest event order. If `open` returns a promise,
-  that port's commands wait until it settles. The reactor does not await `command`. A throw or
-  rejection in either fails the port.
+  with no driver raises `enotsup`, and `limits.maxOpenPorts` reached raises `emfile`.
+- `dataOps` (required) lists the guest-to-host ops (`0x00`-`0x7F`, byte 0 of a frame of
+  protocol v1) whose frames carry data the host may hold. The reactor charges each such frame
+  `frameCost(length - 1)` of the port's credit inside `port_command`, before it copies the
+  frame; a frame past the credit is not copied, ends the port with an ERROR `badarg` and never
+  reaches the driver. The invariant: a port holds at most the credit granted plus one head
+  frame (at most `maxFrameBytes`), and an instance at most the sum of credit plus
+  `maxOpenPorts` x `maxFrameBytes`. A head frame (CONNECT, REQUEST, CALL, ingress's RESPONSE)
+  arrives before any credit for its data, so it is not a data op; every other frame whose data
+  the driver keeps beyond `command` (buffers, queues, writes out later) must be one. The driver only grants credit
+  back (`port.credit.grant`) as it consumes what it holds. Frames of other ops are the
+  driver's, unchecked.
+- `open` and `command` run after the step, in guest event order. `open` is synchronous: the
+  host holds no guest data for a port on its behalf. A driver whose resource is set up
+  asynchronously starts it in `open` and says when it is ready in its own protocol (an OPEN
+  frame, or the first CREDIT before which the guest sends no data); an `open` that returns a
+  promise is a driver error and fails the port. The reactor does not await `command`. A
+  throw in either, or a rejection of `command`, fails the port. **Changed:** `open` could
+  return a promise, and the reactor held the port's commands until it settled.
 - `closed` reports a close by the guest (`port_close/1`, the owner's exit, a link) or the end
   of the VM. A close by the host itself (`exit`) is not reported back.
 
@@ -121,8 +147,27 @@ interface PortHandle<Env> {
   deliver(bytes: Uint8Array): boolean; // copies; never throws
   exit(reason?: PortReason): void;     // beamrt_wasm_port_exit; idempotent
   fail(error: unknown): void;          // exit('eio') and onError
+  readonly credit: { grant(bytes: number): boolean; readonly left: number }; // see dataOps
+  hold(): () => void;                  // keeps the place in maxOpenPorts until released
 }
 ```
+
+`credit.grant(bytes)` delivers a CREDIT frame (`8F`) and counts it; the reactor spends it on
+`dataOps` frames. `hold()` is for a driver that holds a platform resource for the port (a
+socket, a fetch): call it when acquiring the resource, and call the function it returns once
+the resource is really released. A port whose holds are not all released keeps its place in
+`limits.maxOpenPorts` after it closes. The ws, tcp and http drivers hold from the connection
+or fetch until it has closed or settled, so a transport that cannot be cancelled (a workerd
+socket in the middle of its TLS handshake) keeps counting. Transports that cancel release at
+once.
+
+**What the framework knows, and what the drivers do.** The reactor keeps both accounts of
+data a host may hold: the guest's credit (`port.credit`, spent on `dataOps` frames inside
+`port_command`, before the host copies them) and the places in `maxOpenPorts` (`hold`). Of frame protocol v1 it knows
+exactly two ops, CREDIT to the guest (`8F`) and ERROR (`FF`), plus which ops a driver declares
+as data. A guest that breaks the protocol (a data frame past its credit, a frame its state
+does not allow) ends that port with ERROR `badarg`. Everything else,
+CREDIT to the host (`0F`, which drivers count in `HostCredit`) included, is the driver's.
 
 `exit('normal')` ends the port like an ERTS `driver_exit`: the owner gets no exit signal and
 monitors get `DOWN`. Any other reason is a `driver_failure`: an owner that does not trap exits
@@ -150,11 +195,24 @@ never let one go missing:
 ### Limits
 
 `limits.maxFrameBytes` (64 KiB) bounds every packet in both directions, and a guest
-`port_command` of a larger one raises `eio`. One step accepts guest packets totalling at most
-64 x `maxFrameBytes` (4 MiB) across all ports; past that `port_command` raises `eio`. Protocols
-that follow credit stay far below it. Whether a guest that ignores credit should instead see
-backpressure is left to the J4 drivers. `limits.maxOpenPorts` (unlimited) makes `open_port`
-raise `emfile`.
+`port_command` of a larger one raises `eio`. The host pays for a guest packet before it
+copies it, inside `port_command`: a frame of the driver's `dataOps` from the port's credit,
+so the data the host holds is bounded by the credit it granted; any other packet from one
+step's budget of 64 x `maxFrameBytes` (4 MiB) across all ports, at `frameCost` each. A data
+frame past the credit breaks the protocol: it is not copied, its port ends with ERROR `badarg`
+after the packets queued before, and the port's later packets are dropped. The step's budget is
+a safeguard per step, as the runtime charges `port_command` one reduction whatever its size: a
+packet past it is not copied either, and `port_command` raises a retryable `eio`, as before;
+the port lives on, since no protocol was broken.
+
+`limits.maxOpenPorts` (default 1024) makes `open_port` raise `emfile` once that many ports are
+open or closed with a platform resource not yet released (`hold`). Reaching it means resources
+are not being released, not only that many ports are open: sockets a platform cannot close
+yet still count. 1024 is the usual soft `RLIMIT_NOFILE` on Linux, and each socket is a file
+descriptor on Node and Bun, so a guest is refused before the process runs out of
+descriptors. The count is per reactor: a Durable Object that replaces its VM starts a new
+count while the old reactor's sockets close. **Changed:** the default was unlimited, and a
+port stopped counting as soon as it closed.
 
 A complete third-party driver, a key-value store written only against these interfaces and
 `@beamc/wasm/protocol`, is `test/thirdparty-kv.mjs`. The suite registers it with
@@ -177,7 +235,10 @@ and `0xFF` ERROR `<<255, Reason:str, Message:str>>`, a terminal host frame.
 
 Flow control pulls: a sender sends data frames only within the credit the receiver granted.
 The initial window is declared in the opening frame (256 KiB by default, `limits.window`).
-Credit counts data bytes, not frame headers. `limits.maxFrameBytes` (64 KiB by default) bounds
+Each data frame costs `frameCost(bytes)`: its data bytes, and at least 1, so an empty frame
+costs 1 (frame headers are free). Both directions count the same way, and each side has one
+account per port: `PortHandle.credit` (kept by the reactor) for what the guest may send,
+`HostCredit` (kept by the driver) for what the host may deliver (`beamc_wasm_port:frame_cost/1` in the guest modules). `limits.maxFrameBytes` (64 KiB by default) bounds
 a whole frame including its op byte, in both directions: the guest's `port_command` of a larger
 packet raises `eio`.
 
@@ -185,15 +246,17 @@ packet raises `eio`.
 Erlang (`beamc_wasm_frame`) encode and decode them byte for byte, checked natively and across
 the reactor in both directions.
 
-- `pumpToGuest(port, source, frame, end)` reads `source` only while the guest has credit and
-  returns `{ grant(bytes), done }`. Pass the CREDIT frames' values to `grant`. `done` resolves
+- `pumpToGuest(port, source, frame, end, credit)` reads `source` only while the guest has
+  credit in `credit`, a `HostCredit` the driver creates when the port opens, and returns
+  `{ done }`. Add each CREDIT frame's value with `credit.add(bytes)`, which wakes the pump
+  (`HostCredit.wait()`). `done` resolves
   with `'ended'` once `end()` is delivered, or with `'closed'` if the port is gone, by a guest
   or host close or by a frame that could not be delivered (the pump then cancels the source,
   and the caller sends nothing more). It rejects with the source's error: the caller then
   calls `failPort`.
-- `streamFromGuest(port, highWaterMark?, opts?)` returns
+- `streamFromGuest(port, opts?)` returns
   `{ readable, push, end, error }`. Each pull of `readable` grants the guest what its queue
-  wants, in a CREDIT frame (`8F`). Feed guest data to `push`, which queues the chunk
+  wants, up to `limits.window`, in a CREDIT frame (`8F`). Feed guest data to `push`, which queues the chunk
   itself without copying it: do not reuse or change a buffer after pushing it. Each chunk costs
   `frameCost(bytes)`, its size and at least 1, so empty chunks count too. A guest that sends
   beyond its credit breaks the protocol, and the port ends with `badarg` (an ERROR frame).

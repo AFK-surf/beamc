@@ -9,6 +9,8 @@ export function exampleDriver() {
   const waiting = [];
   const driver = {
     names: ['example'],
+    // Every packet is handled at once and nothing is held: no data ops for the reactor to charge.
+    dataOps: [],
     port: undefined,
     greeting: undefined,
     closed: undefined,
