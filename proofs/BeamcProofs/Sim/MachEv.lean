@@ -229,8 +229,10 @@ structure Abi where
   /-- The exception a process exits with when its stack reservation is exhausted at a
   `GrowStack` (`system_limit`, `exports.rs:893-900`). -/
   growExit : Exception
-  /-- `STACK_GUARD`: `stack_limit` stays at least this far above the lowest mapped stack address
-  (R-STACK, R-GROW; at least the leaf elision bound 512 plus the stack-check slack). -/
+  /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8` (18560 bytes): `stack_limit` stays at least this far
+  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard =
+  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`); at least the leaf elision bound 512
+  plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
   stackGuard : Nat
 
 end MachEv
@@ -282,8 +284,10 @@ structure State (W : Type) where
   /-- Ghost: the top of the process stack (fixed; the stack never moves, R-GROW). The live stack
   is `[SP, stackTop)`. -/
   stackTop : BitVec 64
-  /-- Ghost: the lowest mapped address of the process stack (above its guard). Leaf functions
-  that elide their stack check may run below `ctx.stack_limit` (R-STACK), never below this. -/
+  /-- Ghost: the lowest address frames may use, `stack_lo + CTX_X_EXTRA_COUNT * 8`: the bottom of
+  the stack reservation holds `ctx.x_extra` (`exports.rs:1708-1710`), the ghost `proc.xExtra`
+  here, which lies below `stackLo` and so outside `[stackLo, stackTop)`. Leaf functions that elide
+  their stack check may run below `ctx.stack_limit` (R-STACK), never below this. -/
   stackLo : BitVec 64
   /-- Ghost: the current function has run its `FrameEnter` (callers always have). -/
   entered : Bool
@@ -379,10 +383,10 @@ def InStack (arch : Arch) (s : State W) (a : Nat) : Prop :=
 
 /-- **Separation** (design §1): the young generation, which `heapView` reads from machine memory,
 lies below `ctx.heap_limit` and is disjoint from the process stack `[stackLo, stackTop)` and from
-every `ctx` word; the `ctx` words do not wrap and lie outside the process stack. The bounds have no
-gap (`heap_limit ≤ stackLo`): `heapView` reads only words that end at or below the heap top, and
-beamrt may place a young block right below a stack (no guard page on Linux and macOS) or right
-below the `Arc<ProcCell>` holding `ctx` (README `R-RT-SEPARATED`). Compiled code
+every `ctx` word; the `ctx` words do not wrap and lie outside the process stack. This is the
+disjointness of beamrt's simultaneously live allocations (README `R-RT-SEPARATED`), not an address
+order, so the bounds have no gap (`heap_limit ≤ stackLo`): `heapView` reads only words that end at
+or below the heap top. Compiled code
 stores only into its frame and the `ctx` x registers, so a store keeps `heapView`; the runtime
 rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). -/
 def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
