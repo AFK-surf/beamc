@@ -25,12 +25,13 @@ inductive Primitive where
   | tupleArity (count : Nat)
   | checkTimeout
   | raise (kind : ExcClass)
+  | test (op : Spec.Prim) (boxed : Bool)
 
 /-! The production helpers shared with `CoreToFullSsa.programExt` have one
 definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
 export BeamcProofs.Opt.Extracted.CoreToFullSsa (exceptionClass createBinSegment utfBinSegment
   createBinWithUtf flagEndian switchKey afterReductionHeader handlerAt exceptionTarget callEdge
-  rawFailure rawFailure_eq)
+  rawFailure rawFailure_eq matchStringBits testPrim boolRep)
 export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 
 /-- An integer read with its byte order and signedness taken from the flags
@@ -179,6 +180,13 @@ def Primitive.eval (runtime : Runtime World) (caller : Nat) (process : Process W
     if (timeoutValue runtime value).isSome then .values [] process
     else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
+  | .test op boxed, args =>
+    match op.eval runtime caller process args with
+    | .values _ next events =>
+      .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events
+    | .failed _ _ _ =>
+      .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] process
+    | .malformed => .malformed
   | _, _ => .malformed
 
 /-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
@@ -284,10 +292,20 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
         match op, args.val, fail with
         | .GetException, [], none => some (.landing .tryHandler writes)
         | .CatchValue, [], none => some (.landing .catchHandler writes)
-        -- The legacy NIF marker in a handler region is a no-op, like `Line`.
+        -- The legacy NIF marker is a no-op, like `Line`. The lifter emits it inside a
+        -- handler region or when the arity reaches `CTX_X_MAX_ARGS` (`lift.rs:2614`).
+        -- Same branch as `CoreToFullSsa.instrExt` until L1 merges the two row types.
         | .NifStart, [], none =>
           if dsts.val.isEmpty then some (.reference (.prim ⟨.discard, [.constant .nil], [], none⟩))
           else none
+        -- A Boolean test, in the representation of its destination
+        -- (same branch as `CoreToFullSsa.instrExt`).
+        | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _ => do
+          let test ← testPrim op
+          let boxed ← boolRep f dsts.val
+          let failure ← (coreLowering% continuation) f base fail
+          return primitiveBlock f base (.test test boxed) (args.val.map (CoreToFullSsa.operand entry))
+            writes fail failure
         | _, _, _ => do
           let (translated, operands) ← primitiveWithOperands names op
             (args.val.map (CoreToFullSsa.operand entry))

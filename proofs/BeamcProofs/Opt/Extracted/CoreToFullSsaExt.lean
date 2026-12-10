@@ -99,8 +99,9 @@ def extCmp : ssa.CmpOp → ExtCmp
 
 /-- Byte order of a production bit-syntax flag word. As in `mach/match_read.rs`
 and the runtime (`beamrt::binary`), the native flag means little-endian on
-every supported target. Flags other than little, native and signed (aligned)
-are ignored. -/
+every supported target. The byte order reads only the little (bit 1) and native
+(bit 4) flags; the signed flag (bit 2) is read separately by integer reads, and
+the aligned flag (bit 0) and any other bit are ignored. -/
 def flagEndian (flags : U32) : Endian :=
   -- The usual flag words first, so that they reduce by evaluation.
   match flags.val with
@@ -153,6 +154,11 @@ def createBinWithUtf {α : Type} : List ssa.BsSegment → List α → Option (Li
 def getInteger (unit flags : U32) : Option ExtPrim :=
   some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2)))
 
+/-- The first `bits` bits of a string literal, as the source `bs_match_string`
+decodes them (`Frontend/DecodeInstructions.lean`). -/
+def matchStringBits (bits : U64) (bytes : alloc.vec.Vec U8) : BitSlice :=
+  ⟨(BitSlice.ofBytes (bytes.val.map fun byte => UInt8.ofNat byte.val)).bits.take bits.val⟩
+
 /-- The production primitives with a `FullSsa` meaning (`LiftSsaExt.prim`). -/
 def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
   match prim op with
@@ -178,6 +184,24 @@ def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
     | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
+
+/-- The reference primitive of a production Boolean test: it fails exactly
+when the test is false (OTP jumps to the fail label). -/
+def testPrim : ssa.PrimOp → Option Prim
+  | .HasMapFields => some .hasMapFields
+  | .BsMatchString bits bytes => some (.bsMatchBits (matchStringBits bits bytes))
+  | .BsEqual bits value => some (.bsMatchBits (BitSlice.encodeInteger .big bits.val value.val))
+  | _ => none
+
+/-- The result representation of a Boolean primitive, from the type of its one
+destination (as `intComparison` does): boxed for a term, raw for a Boolean. -/
+def boolRep (f : ssa.SsaFunction) : List ssa.ValId → Option Bool
+  | [dst] =>
+    match f.val_types.val[dst.val]? with
+    | some .Term => some true
+    | some .Bool => some false
+    | _ => none
+  | _ => none
 
 /-- A primitive with the operands `FullSsa` expects. A UTF construction drops
 the sizes of its UTF segments (`LiftSsaExt.primitiveWithOperands`). -/
@@ -237,9 +261,18 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
         match op, args.val, fail with
         | .GetException, [], none => some (.ext (.landing .tryHandler writes))
         | .CatchValue, [], none => some (.ext (.landing .catchHandler writes))
-        -- The legacy NIF marker in a handler region is a no-op, like `Line`.
+        -- The legacy NIF marker is a no-op, like `Line`. The lifter emits it inside a
+        -- handler region or when the arity reaches `CTX_X_MAX_ARGS` (`lift.rs:2614`).
+        -- Same branch as `LiftSsaExt.instr` until L1 merges the two row types.
         | .NifStart, [], none =>
           if dsts.val.isEmpty then some (.prim ⟨.discard, [.constant .nil], [], none⟩) else none
+        -- A Boolean test, in the representation of its destination.
+        | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _ => do
+          let test ← testPrim op
+          let boxed ← boolRep f dsts.val
+          let failure ← continuation f base fail
+          return primitiveBlock f base (.test test boxed) (args.val.map (operand entry)) writes fail
+            failure
         | _, _, _ => do
           let (translated, operands) ← primitiveWithOperands names op (args.val.map (operand entry))
           let failure ← continuation f base fail

@@ -142,7 +142,10 @@ theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa
     | some row =>
       cases row <;> simp only [primitive_block_projection rows]
     | none =>
-      cases i <;> simp only [types, same_edges rows, same_continuation rows, primitive_block_projection rows]
+      cases i <;> simp only [types, same_edges rows, same_continuation rows, primitive_block_projection rows,
+        CoreToFullSsa.boolRep]
+      all_goals (rename_i duration timedOut; cases duration <;> cases timedOut <;>
+        simp only [same_edges rows])
 
 theorem terminator_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     (rows : FunctionRows SameOperands f g) (links : SameLink a b)

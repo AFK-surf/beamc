@@ -46,6 +46,7 @@ def toExt : LiftSsaExt.Primitive → ExtPrim
   | .tupleArity count => .tupleArity count
   | .checkTimeout => .checkTimeout
   | .raise kind => .raise kind
+  | .test op boxed => .test op boxed
 
 def ofExt : ExtPrim → LiftSsaExt.Primitive
   | .reference op => .reference op
@@ -61,6 +62,7 @@ def ofExt : ExtPrim → LiftSsaExt.Primitive
   | .tupleArity count => .tupleArity count
   | .checkTimeout => .checkTimeout
   | .raise kind => .raise kind
+  | .test op boxed => .test op boxed
 
 theorem ofExt_toExt (p : LiftSsaExt.Primitive) : ofExt (toExt p) = p := by
   cases p <;> simp [toExt, ofExt, cmpOfExt_extCmp]

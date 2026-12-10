@@ -267,6 +267,14 @@ theorem beam_step_terminal (runtime : Runtime World) (p : FullBeam.Program) (s :
 
 end
 
+/-- A test row records the events of its primitive, or none when it fails. -/
+private theorem test_terminal (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : Prim) (boxed : Bool) (args : List FullVal) :
+    primitiveHasNoTerminal ((ExtPrim.test op boxed).eval runtime caller process args) := by
+  have h := eval_terminal runtime caller process op args
+  simp only [ExtPrim.eval]
+  split <;> simp_all [primitiveHasNoTerminal] <;> rfl
+
 private theorem extEval_terminal (runtime : Runtime World) (caller : Nat)
     (process : Process World) (op : ExtPrim) (args : List FullVal) :
     primitiveHasNoTerminal (op.eval runtime caller process args) := by
@@ -278,6 +286,7 @@ private theorem extEval_terminal (runtime : Runtime World) (caller : Nat)
     | rfl
     | trivial
     | (split <;> (first | rfl | trivial))
+    | exact test_terminal runtime caller process _ _ args
 
 private theorem extPrimitive_terminal (runtime : Runtime World) (s : State World) (op : ExtPrim)
     (args : List Operand) (writes : List Nat)

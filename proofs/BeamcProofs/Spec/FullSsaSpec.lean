@@ -82,6 +82,13 @@ inductive ExtPrim where
   | tupleArity (count : Nat)
   | checkTimeout
   | raise (kind : ExcClass)
+  /-- A test primitive used as a Boolean. OTP test instructions jump to their
+  fail label whenever the test does not hold, so the reference primitive
+  failing is exactly the test being false. A failed test leaves the process
+  unchanged and records no events. `boxed` selects the result
+  representation, as for `Prim.bsEnsureAtLeast`: the atom `true`/`false`
+  for a term destination, the raw Boolean otherwise. -/
+  | test (op : Prim) (boxed : Bool)
   deriving Repr
 
 def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process World) :
@@ -107,7 +114,34 @@ def ExtPrim.eval (runtime : Runtime World) (caller : Nat) (process : Process Wor
     if (timeoutValue runtime value).isSome then .values [] process
     else .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩ process
   | .raise kind, [reason] => .failed ⟨kind, reason, .nil⟩ process []
+  | .test op boxed, args =>
+    match op.eval runtime caller process args with
+    | .values _ next events =>
+      .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events
+    | .failed _ _ _ =>
+      .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] process
+    | .malformed => .malformed
   | _, _ => .malformed
+
+/-- A test is true exactly when its primitive succeeds, with the same process
+and events. -/
+theorem ExtPrim.test_eval_true_iff (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : Prim) (boxed : Bool) (args : List FullVal) (next : Process World) (events : Trace) :
+    (ExtPrim.test op boxed).eval runtime caller process args =
+        .values [if boxed then .atom (if true then atomTrue else atomFalse) else .bool true] next events ↔
+      ∃ defs, op.eval runtime caller process args = .values defs next events := by
+  simp only [ExtPrim.eval]
+  split <;> cases boxed <;> simp_all [atomTrue, atomFalse]
+
+/-- A test is false exactly when its primitive fails. The process is unchanged. -/
+theorem ExtPrim.test_eval_false_iff (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : Prim) (boxed : Bool) (args : List FullVal) (next : Process World) (events : Trace) :
+    (ExtPrim.test op boxed).eval runtime caller process args =
+        .values [if boxed then .atom (if false then atomTrue else atomFalse) else .bool false] next events ↔
+      (∃ exc failed trace, op.eval runtime caller process args = .failed exc failed trace) ∧
+        next = process ∧ events = [] := by
+  simp only [ExtPrim.eval]
+  split <;> cases boxed <;> simp_all [eq_comm, atomTrue, atomFalse]
 
 /-- SELECT_TUPLE_ARITY compares the field count; SELECT_VAL compares the term. -/
 inductive SelectKind where

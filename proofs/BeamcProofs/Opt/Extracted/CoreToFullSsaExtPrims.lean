@@ -24,6 +24,7 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
     {dsts args : alloc.vec.Vec ssa.ValId} {translated : ExtPrim} {operands : List Operand}
     (notOld : prim op = none) (notBif : ∀ k m n, op ≠ .Bif k m n)
     (notLanding : op ≠ .GetException ∧ op ≠ .CatchValue)
+    (notTest : testPrim op = none)
     (lowered : primitiveWithOperands names op (args.val.map (operand entry)) = some (translated, operands)) :
     instrExt names f base entry (.Prim dsts op args none) link resume =
       some (lowerPrimitive translated operands (dsts.val.map (slot entry)) none) := by
@@ -32,6 +33,9 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
   case GetException => exact absurd rfl notLanding.1
   case CatchValue => exact absurd rfl notLanding.2
   case NifStart => simp [primitiveWithOperands, primExt, prim] at lowered
+  case HasMapFields => simp [testPrim] at notTest
+  case BsMatchString => simp [testPrim] at notTest
+  case BsEqual => simp [testPrim] at notTest
   all_goals simp_all [instrExt, callEdge, instr, CoreToFullSsa.Internal.continuation, primitiveBlock]
 
 /-- A production primitive outside the domain of `instr`, with an ordinary
@@ -43,6 +47,7 @@ theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base 
     {translated : ExtPrim} {operands : List Operand}
     (notOld : prim op = none) (notBif : ∀ k m n, op ≠ .Bif k m n)
     (notLanding : op ≠ .GetException ∧ op ≠ .CatchValue ∧ op ≠ .NifStart)
+    (notTest : testPrim op = none)
     (lowered : primitiveWithOperands names op (args.val.map (operand entry)) = some (translated, operands))
     (exit : CoreToFullSsa.Internal.continuation f base fail = some failure)
     (ordinary : fail.bind (exceptionTarget f base) = none) :
@@ -66,6 +71,9 @@ theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base 
   case GetException => exact absurd rfl notLanding.1
   case CatchValue => exact absurd rfl notLanding.2.1
   case NifStart => exact absurd rfl notLanding.2.2
+  case HasMapFields => simp [testPrim] at notTest
+  case BsMatchString => simp [testPrim] at notTest
+  case BsEqual => simp [testPrim] at notTest
   all_goals simp [lowered, exit, plain]
 
 /-- An arity test with an ordinary failure edge. -/
@@ -220,5 +228,39 @@ theorem eval_isTuple (runtime : Runtime World) (caller : Nat) (process : Process
 theorem eval_isMap (runtime : Runtime World) (caller : Nat) (process : Process World) (value : FullVal) :
     ExtPrim.isMap.eval runtime caller process [value] =
       .values [.bool (match value with | .map _ => true | _ => false)] process := rfl
+
+
+/-! ## Boolean tests -/
+
+/-- A production Boolean test becomes a `test` row of its reference primitive,
+in the representation of its destination, with an ordinary failure edge. -/
+theorem instrExt_test {names : List String} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {op : ssa.PrimOp}
+    {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId} {failure : Option Nat}
+    {test : Prim} {boxed : Bool}
+    (tested : testPrim op = some test) (rep : boolRep f dsts.val = some boxed)
+    (exit : CoreToFullSsa.Internal.continuation f base fail = some failure)
+    (ordinary : fail.bind (exceptionTarget f base) = none) :
+    instrExt names f base entry (.Prim dsts op args fail) link resume =
+      some (.ext (.primitive (.test test boxed) (args.val.map (operand entry))
+        (dsts.val.map (slot entry)) failure)) := by
+  have plain : primitiveBlock f base (.test test boxed) (args.val.map (operand entry))
+      (dsts.val.map (slot entry)) fail failure =
+      .ext (.primitive (.test test boxed) (args.val.map (operand entry)) (dsts.val.map (slot entry))
+        failure) := by
+    simp only [primitiveBlock, ordinary, lowerPrimitive]
+  cases op <;> simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested
+  all_goals
+    subst tested
+    cases fail <;> simp_all [instrExt, callEdge, instr, prim, testPrim]
+
+/-- The result representation follows the destination type. -/
+theorem boolRep_term {f : ssa.SsaFunction} {dst : ssa.ValId}
+    (typed : f.val_types.val[dst.val]? = some .Term) : boolRep f [dst] = some true := by
+  simp [boolRep, typed]
+
+theorem boolRep_bool {f : ssa.SsaFunction} {dst : ssa.ValId}
+    (typed : f.val_types.val[dst.val]? = some .Bool) : boolRep f [dst] = some false := by
+  simp [boolRep, typed]
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa
