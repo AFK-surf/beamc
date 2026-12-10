@@ -440,3 +440,4 @@ import BeamcProofs.RouteB.BlockRuns
 import BeamcProofs.RouteB.BlockFloat
 import BeamcProofs.RouteB.BlockSeg
 import BeamcProofs.RouteB.BlockPair
+import BeamcProofs.RouteB.BlockExit
