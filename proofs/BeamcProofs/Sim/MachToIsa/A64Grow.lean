@@ -20,10 +20,10 @@ theorem codeAt_head1 {code : List Std.U8} {p : Nat} {w : BitVec 32} {ws : List (
 /-- `MachEv` (G1) ops whose production bytes have their ISA-level facts here: `a64_emit_frameEnter`, `a64_emit_frameExit`, `a64_emit_ret`, `a64_emit_trap` + `brk0_no_step` (`Trap.lean`).
 Read by `top-obligations.sh`; the call ops' lemmas are in `A64Call.lean` / `A64CallEv.lean` (V1.5).
 `CallRt` reaches the ISA as a `CallFunc` to its native thunk (`aarch64.rs:1397-1401`,
-`native::runtime_call`), so its facts are the `CallFunc` ones; `GrowStack` is not listed (see the
-file header). -/
+`native::runtime_call`), so its facts are the `CallFunc` ones; `GrowStack`'s are on its production
+path (`A64GrowMachEv`, V1.6b; see the file header). -/
 def EncodedEvA64 : beamc_core.mach.MachOp → Prop
-  | .FrameEnter _ | .FrameExit _ | .Ret | .Trap => True
+  | .FrameEnter _ | .FrameExit _ | .Ret | .Trap | .GrowStack _ => True
   | .CallFunc _ _ | .CallInd _ _ | .TailJmpFunc _ | .TailJmpInd _ | .CallRt _ _ => True
   | _ => False
 

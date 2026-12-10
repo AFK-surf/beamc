@@ -1,0 +1,331 @@
+/-
+AArch64 `GrowStack` on the production path refines `MachEv`'s runtime-call edge with the `.grow`
+row (Front B V1.6b).
+
+Production `encode_function` (`aarch64.rs:1306-1318`) emits a `GrowStack` as
+`a64_setup::emit_grow_stack`: `mov x10, x30` (`A64_GROW_LINK`) and `bl` to a shared stub whose
+body is `mov x9, frame` (`A64_GROW_FRAME`, a `mov_imm` sequence) and `b` to
+`beamrt_grow_stack_thunk`. The site words and the stub are premises (`ENC-STUB-BYTES`, B2's
+`expected_stub`); the stub's *effect* (`mov_imm x9, frame; b thunk`) is assumed as `A64GrowStub`,
+not derived from its bytes (on x86-64 the stub run is proved from `X86GrowBytes`).
+
+The thunk (`asm_ctx.rs:3762-3786`, `naked_asm`) saves `x0..x7`, `x30` and `x10` on the OS stack,
+calls `beamrt_grow_stack`, reloads them (the return address into `x17`, the original link into
+`x30`), restores SP from `ctx.saved_sp` and returns with `br x17`. `A64GrowThunk` states that
+(**trusted**, R-GROW); `a64GrowThunk_consistent` shows it is not contradictory (R10: the real thunk
+cannot be instantiated in Lean).
+-/
+import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
+import BeamcProofs.Sim.MachToIsa.A64Call
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
+
+variable {W : Type}
+
+/-- Registers the AArch64 grow thunk keeps: `x0..x7` (saved and reloaded), and the AAPCS64
+callee-saved `x19..x29` (CSRs, heap top `x26`, reds `x27`, `ctx` `x28`, `x29`). `x30` comes back
+as the original link (`A64GrowThunk.lr`); `x9 x10 x11 x16 x17` and the FP registers are
+clobbered. -/
+def a64GrowKept : List Nat := [0, 1, 2, 3, 4, 5, 6, 7, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+
+/-- **R-GROW at the ISA level, AArch64 (trusted).** `t`: the thunk entry (`x30` = the return
+address of the site's `bl`, `x10` = the original link, `x9` = frame); `t'`: its return. -/
+structure A64GrowThunk (ctx : BitVec 64) (offLimit offSaved frame lo : Nat)
+    (owned : BitVec 64 → Prop) (t t' : A64St) : Prop where
+  ret : t'.pc = (t.x 30).toNat
+  sp : t'.sp = t.sp
+  lr : t'.x 30 = t.x 10
+  keep : ∀ r ∈ a64GrowKept, t'.x r = t.x r
+  mem : ∀ a, t'.mem a ≠ t.mem a →
+    InWord (ctx + BitVec.ofNat 64 offLimit) a ∨ InWord (ctx + BitVec.ofNat 64 offSaved) a ∨ owned a
+  lower : (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat + (frame + 15) / 16 * 16 ≤
+    (t.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat
+  guard : lo ≤ (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat
+
+/-- The shared stub (`ENC-STUB-BYTES`): from its entry, `mov x9, frame` then `b thunk`; only
+`x9` and the pc change. -/
+def A64GrowStub (code : List Std.U8) (stub frame thunk : Nat) : Prop :=
+  ∀ u : A64St, u.pc = stub → ∃ u', Star (a64LTS code) u [] u' ∧ u'.pc = thunk ∧
+    u'.x = Function.update u.x 9 (BitVec.ofNat 64 frame) ∧ u'.sp = u.sp ∧ u'.mem = u.mem
+
+/-- The site words (`ENC-STUB-BYTES`): `mov x10, x30` (`orr x10, xzr, x30`) and `bl stub`. -/
+structure A64GrowSite (code : List Std.U8) (site stub : Nat) where
+  w1 : BitVec 32
+  w2 : BitVec 32
+  imm : BitVec 26
+  hc : CodeAt code site [w1, w2]
+  hd1 : decodeA64 w1 = some (.logicReg 1 0 10 31 30 0)
+  hd2 : decodeA64 w2 = some (.branch true imm)
+  ht : brTarget (site + 4) imm.toInt = some stub
+
+theorem a64_mov_x10_x30 {code : List Std.U8} {s : A64St} {w : BitVec 32}
+    (hc : CodeAt code s.pc [w]) (hd : decodeA64 w = some (.logicReg 1 0 10 31 30 0)) :
+    Star (a64LTS code) s [] { s with pc := s.pc + 4, x := Function.update s.x 10 (s.x 30) } :=
+  star_eq (star_one (a64_step (codeAt_head hc) hd ExecA64.logicReg)) (by
+    simp [A64St.wz, A64St.adv, A64St.rz, logicOp, shiftReg] <;> rfl)
+
+/-- Site → stub → thunk entry → resume (AArch64). -/
+theorem a64_grow_resume {code : List Std.U8} {s : A64St} {frame stub thunk : Nat}
+    {ctx : BitVec 64} {offLimit offSaved lo : Nat} {owned : BitVec 64 → Prop}
+    (b : A64GrowSite code s.pc stub) (hstub : A64GrowStub code stub frame thunk)
+    (hpc : s.pc + 8 < 2 ^ 64) :
+    ∃ t, Star (a64LTS code) s [] t ∧ t.pc = thunk ∧ t.mem = s.mem ∧
+      ∀ t', A64GrowThunk ctx offLimit offSaved frame lo owned t t' →
+        t'.pc = s.pc + 8 ∧ t'.sp = s.sp ∧ t'.x 30 = s.x 30 ∧
+        (∀ r ∈ a64GrowKept, t'.x r = s.x r) ∧
+        (∀ a, t'.mem a ≠ s.mem a →
+          InWord (ctx + BitVec.ofNat 64 offLimit) a ∨ InWord (ctx + BitVec.ofNat 64 offSaved) a ∨
+            owned a) ∧
+        (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat + (frame + 15) / 16 * 16 ≤
+          (s.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat ∧
+        lo ≤ (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat := by
+  have h1 := a64_mov_x10_x30 (codeAt_head1 b.hc) b.hd1
+  set u1 : A64St := { s with pc := s.pc + 4, x := Function.update s.x 10 (s.x 30) } with hu1
+  have hc2 : CodeAt code u1.pc [b.w2] := by
+    have := (codeAt_append (ws1 := [b.w1]) (ws2 := [b.w2]) b.hc).2
+    simpa [hu1] using this
+  have h2 := a64_bl_run hc2 b.hd2 (t := stub) (by simpa [hu1] using b.ht)
+  obtain ⟨u3, h3, u3pc, u3x, u3sp, u3mem⟩ :=
+    hstub { u1 with pc := stub, x := Function.update u1.x 30 (BitVec.ofNat 64 (u1.pc + 4)) } rfl
+  refine ⟨u3, star_trans0 h1 (star_trans0 h2 h3), u3pc, by rw [u3mem], fun t' c => ?_⟩
+  have x30 : u3.x 30 = BitVec.ofNat 64 (s.pc + 8) := by
+    rw [u3x]; simp [hu1, Function.update]
+  have x10 : u3.x 10 = s.x 30 := by rw [u3x]; simp [hu1, Function.update]
+  have xr : ∀ r ∈ a64GrowKept, u3.x r = s.x r := by
+    intro r hr
+    have h9 : r ≠ 9 := by simp [a64GrowKept] at hr; omega
+    have h10 : r ≠ 10 := by simp [a64GrowKept] at hr; omega
+    have h30 : r ≠ 30 := by simp [a64GrowKept] at hr; omega
+    rw [u3x]; simp [hu1, Function.update, h9, h10, h30]
+  refine ⟨?_, ?_, ?_, fun r hr => ?_, fun a ha => ?_, ?_, c.guard⟩
+  · rw [c.ret, x30, BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hpc
+  · rw [c.sp, u3sp]
+  · rw [c.lr, x10]
+  · rw [c.keep r hr, xr r hr]
+  · have : u3.mem = s.mem := by rw [u3mem]
+    rw [← this] at ha
+    exact c.mem a ha
+  · have : u3.mem = s.mem := by rw [u3mem]
+    have := c.lower; rwa [‹u3.mem = s.mem›] at this
+
+/-- **R10 consistency witness** for `A64GrowThunk` (frame 16, `stack_limit` 4096 → 2048 at
+`ctx + 0`, nothing runtime-owned). -/
+theorem a64GrowThunk_consistent (fl : NZCV) :
+    ∃ t t', A64GrowThunk 0x100000 0 8 16 0 (fun _ => False) t t' := by
+  let m0 : Memory := Memory.write64 (fun _ => 0) 0x100000 4096
+  let t : A64St := { pc := 0x3000, x := (fun i => if i = 30 then 0x2000 else 0), sp := 0x8000, nzcv := fl, mem := m0 }
+  let t' : A64St := { pc := 0x2000, x := (fun _ => 0), sp := 0x8000, nzcv := fl, mem := m0.write64 0x100000 2048 }
+  refine ⟨t, t', ⟨rfl, rfl, rfl, fun r hr => ?_, fun a ha => ?_, ?_, Nat.zero_le _⟩⟩
+  · have : r ≠ 30 := by simp [a64GrowKept] at hr; omega
+    show (0 : BitVec 64) = if r = 30 then 0x2000 else 0
+    simp [this]
+  · left
+    by_contra hk
+    apply ha
+    apply write64_byte_outside
+    intro i hi he
+    apply hk
+    subst he
+    unfold InWord
+    have h0 : ((0x100000 : BitVec 64) + BitVec.ofNat 64 0).toNat = 0x100000 := by decide
+    have hi' : ((0x100000 : BitVec 64) + BitVec.ofNat 64 i).toNat = 0x100000 + i := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat, show (0x100000 : BitVec 64).toNat = 0x100000 from rfl,
+        Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt (by omega)]
+    rw [h0, hi']
+    omega
+  · show (Memory.read64 (m0.write64 0x100000 2048) (0x100000 + BitVec.ofNat 64 0)).toNat +
+      (16 + 15) / 16 * 16 ≤ (m0.read64 (0x100000 + BitVec.ofNat 64 0)).toNat
+    simp only [m0, show (0x100000 : BitVec 64) + BitVec.ofNat 64 0 = 0x100000 by decide,
+      Memory.read64_write64_same]
+    decide
+
+/-- The Mach state after the `.grow` edge on AArch64: next op, registers (SP as index 31) and
+memory as the ISA left them, flags forgotten. -/
+def a64GrowM (m : MState) (t' : A64St) : MState :=
+  { m with pc := m.pc + 1, regs := fun r => if r = 31 then t'.sp else t'.x r, mem := t'.mem,
+           flags := none, mulOverflow := none, xflags := none }
+
+theorem a64GrowM_rel {m : MState} {s : A64St} (hr : RegsRel m s) (t' : A64St) :
+    RegsRel (a64GrowM m t') t' := by
+  refine ⟨fun r hr' => ?_, fun a b h => by simp [a64GrowM] at h, by simp [a64GrowM], rfl,
+    fun ov h => by simp [a64GrowM] at h, fun src h => by simp [a64GrowM] at h,
+    by simp [a64GrowM], hr.flagless⟩
+  have : r ≠ 31 := by rcases hr' with ⟨h, _⟩ | ⟨h, _⟩ <;> omega
+  simp [a64GrowM, this]
+
+/-- **`RowSat` for the `.grow` row** (AArch64), from the resume facts of `a64_grow_resume`. -/
+theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (ms : State W) (s t' : A64St) (frame : Std.U32) (owned : BitVec 64 → Prop)
+    (hrun : ms.outcome = .running) (hop : prog.opAt ms.func ms.m.pc = some (.GrowStack frame))
+    (hr : RegsRel ms.m s) (henv : ms.m.env = prog.consts ms.func)
+    (hsep : Separated Arch.a64 abi ms)
+    (hapart : ∀ f, CtxReal abi f → f ≠ .stackLimit → f ≠ .savedSp →
+      ∀ g, (g = .stackLimit ∨ g = .savedSp) →
+        (ctxAt abi ms f).toNat + 8 ≤ (ctxAt abi ms g).toNat ∨
+          (ctxAt abi ms g).toNat + 8 ≤ (ctxAt abi ms f).toNat)
+    (hown : ∀ a, owned a → ¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
+      ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 26).toNat) ∧
+      ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
+    (hlo : ms.stackLo.toNat ≤ (ms.m.regs 31).toNat)
+    (sp : t'.sp = s.sp) (lr : t'.x 30 = s.x 30) (keep : ∀ r ∈ a64GrowKept, t'.x r = s.x r)
+    (mem : ∀ a, t'.mem a ≠ s.mem a →
+      InWord (ctxAt abi ms .stackLimit) a ∨ InWord (ctxAt abi ms .savedSp) a ∨ owned a)
+    (lower : (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat + (frame.val + 15) / 16 * 16 ≤
+      (s.mem.read64 (ctxAt abi ms .stackLimit)).toNat)
+    (guard : ms.stackLo.toNat + abi.stackGuard ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
+    RowSat Arch.a64 abi prog runtime (abiTable (W := W) Arch.a64 thunkOf unpack exportOf).signals
+      ((abiTable (W := W) Arch.a64 thunkOf unpack exportOf).row .grow) ms []
+      { ms with m := a64GrowM ms.m t' } := by
+  have hm : s.mem = ms.m.mem := hr.mem
+  have keepReg : ∀ r, r ∈ a64GrowKept → (a64GrowM ms.m t').regs r = ms.m.regs r := by
+    intro r hr'
+    have h31 : r ≠ 31 := by simp [a64GrowKept] at hr'; omega
+    show (if r = 31 then t'.sp else t'.x r) = ms.m.regs r
+    rw [if_neg h31, keep r hr', hr.regs r (by simp [a64GrowKept] at hr'; unfold A64Reg; omega)]
+  have keep30 : (a64GrowM ms.m t').regs 30 = ms.m.regs 30 := by
+    show (if (30 : Nat) = 31 then t'.sp else t'.x 30) = ms.m.regs 30
+    rw [if_neg (by decide), lr, hr.regs 30 (by unfold A64Reg; omega)]
+  have h26 : (a64GrowM ms.m t').regs 26 = ms.m.regs 26 := keepReg 26 (by decide)
+  obtain ⟨hheap, hyoung, hctxs⟩ := hsep
+  simp only [Arch.a64] at hheap
+  have ctxKeep : ∀ f, CtxReal abi f → f ≠ .stackLimit → f ≠ .savedSp →
+      ∀ a : BitVec 64, (ctxAt abi ms f).toNat ≤ a.toNat → a.toNat < (ctxAt abi ms f).toNat + 8 →
+        t'.mem a = ms.m.mem a := by
+    intro f hf hl hs a h1 h2
+    rw [← hm]
+    by_contra hne
+    rcases mem a hne with hw | hw | ho
+    · have := hapart f hf hl hs .stackLimit (.inl rfl); simp only [ctxAt, InWord] at *; omega
+    · have := hapart f hf hl hs .savedSp (.inr rfl); simp only [ctxAt, InWord] at *; omega
+    · exact (hown a ho).2.2 f hf ⟨h1, h2⟩
+  have ctxWordKeep : ∀ f, CtxReal abi f → f ≠ .stackLimit → f ≠ .savedSp →
+      ctxWord abi { ms with m := a64GrowM ms.m t' } f = ctxWord abi ms f := by
+    intro f hf hl hs
+    exact read64_keep (hctxs f hf).1 (ctxKeep f hf hl hs)
+  have heapLim : ctxWord abi { ms with m := a64GrowM ms.m t' } .heapLimit =
+      ctxWord abi ms .heapLimit :=
+    ctxWordKeep .heapLimit trivial (by decide) (by decide)
+  have youngKeep : ∀ a : BitVec 64, ms.proc.youngLo.toNat ≤ a.toNat →
+      a.toNat < (ms.m.regs 26).toNat → t'.mem a = ms.m.mem a := by
+    intro a h1 h2
+    rw [← hm]
+    by_contra hne
+    rcases mem a hne with hw | hw | ho
+    · obtain ⟨_, hy, _⟩ := hctxs .stackLimit trivial; simp only [ctxAt, InWord] at *; omega
+    · obtain ⟨_, hy, _⟩ := hctxs .savedSp trivial; simp only [ctxAt, InWord] at *; omega
+    · exact (hown a ho).2.1 ⟨h1, h2⟩
+  have hwords : ∀ a, ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs 26).toNat →
+      t'.mem.words a = ms.m.mem.words a := by
+    intro a hin
+    have hlt26 := (ms.m.regs 26).isLt
+    unfold Memory.words
+    by_cases ha : a % 8 = 0 ∧ a < 2 ^ 64
+    · rw [if_pos ha, if_pos ha]
+      have hto : (BitVec.ofNat 64 a).toNat = a := by
+        rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt ha.2
+      rw [read64_keep (m := ms.m.mem) (m' := t'.mem) (by rw [hto]; omega)
+        (fun b hb1 hb2 => youngKeep b (by rw [hto] at hb1; omega) (by rw [hto] at hb2; omega))]
+    · rw [if_neg ha, if_neg ha]
+  have hview : heapView Arch.a64 prog { ms with m := a64GrowM ms.m t' } =
+      heapView Arch.a64 prog ms := by
+    have h26' : (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg := h26
+    simp only [heapView, h26']
+    congr 1
+    funext a
+    by_cases hin : ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs Arch.a64.heapReg).toNat
+    · rw [if_pos hin, if_pos hin]; exact hwords a hin
+    · rw [if_neg hin, if_neg hin]
+  have lower' : (ctxWord abi { ms with m := a64GrowM ms.m t' } .stackLimit).toNat +
+      (frame.val + 15) / 16 * 16 ≤ (ctxWord abi ms .stackLimit).toNat := by
+    rw [hm] at lower; exact lower
+  have hsubK : ∀ r ∈ Arch.a64.growKeeps, r ∈ a64GrowKept ∨ r = 30 := by decide
+  have hsubC : ∀ r ∈ Arch.a64.csrs, r ∈ a64GrowKept := by decide
+  have hspm : (a64GrowM ms.m t').regs 31 = ms.m.regs 31 := by
+    show (if (31 : Nat) = 31 then t'.sp else t'.x 31) = ms.m.regs 31
+    rw [if_pos rfl, sp, hr.sp]
+  simp only [RowSat, abiTable]
+  refine ⟨⟨rfl, trivial, trivial, trivial, hspm⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
+    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, trivial, ?_⟩
+  · rcases hsubK r hr' with h | h
+    · exact keepReg r h
+    · subst h; exact keep30
+  · intro f hf hw
+    left
+    simp only [decide_eq_false_iff_not, not_or] at hw
+    exact ctxWordKeep f hf hw.1 hw.2
+  · intro a hin _
+    right; left
+    unfold InStack at hin
+    simp only [Arch.a64] at hin
+    have hlt : a < 2 ^ 64 := by have := ms.stackTop.isLt; omega
+    have hto : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hlt
+    refine read64_keep (by rw [hto]; omega) (fun b hb1 hb2 => ?_)
+    rw [hto] at hb1 hb2
+    rw [← hm]
+    by_contra hne
+    rcases mem b hne with hw | hw | ho
+    · obtain ⟨_, _, hs⟩ := hctxs .stackLimit trivial; simp only [ctxAt, InWord] at *; omega
+    · obtain ⟨_, _, hs⟩ := hctxs .savedSp trivial; simp only [ctxAt, InWord] at *; omega
+    · exact (hown b ho).1 ⟨by omega, by omega⟩
+  · rw [if_neg Bool.false_ne_true]
+    exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
+      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, trivial, List.take_length⟩
+  · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
+  · rw [if_pos trivial]
+    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
+    cases ms.proc.pendingExit <;> rfl
+  · intro ⟨h1, h2, h3⟩
+    refine ⟨?_, ?_, fun f hf => ?_⟩
+    · show ((a64GrowM ms.m t').regs Arch.a64.heapReg).toNat ≤ _
+      rw [show (a64GrowM ms.m t').regs Arch.a64.heapReg = ms.m.regs Arch.a64.heapReg from h26,
+        heapLim]; exact h1
+    · rw [heapLim]; exact h2
+    · obtain ⟨a1, a2, a3⟩ := h3 f hf
+      exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
+
+/-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (AArch64). -/
+theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    {code : List Std.U8} (ms : State W) (s : A64St) (frame : Std.U32) {stub thunk : Nat}
+    (owned : BitVec 64 → Prop) (b : A64GrowSite code s.pc stub)
+    (hstub : A64GrowStub code stub frame.val thunk) (hpc : s.pc + 8 < 2 ^ 64)
+    (hrun : ms.outcome = .running) (hop : prog.opAt ms.func ms.m.pc = some (.GrowStack frame))
+    (hr : RegsRel ms.m s) (henv : ms.m.env = prog.consts ms.func)
+    (hsep : Separated Arch.a64 abi ms)
+    (hlo : ms.stackLo.toNat ≤ (ms.m.regs 31).toNat)
+    (htop : (ms.m.regs 31).toNat ≤ ms.stackTop.toNat)
+    (halign : (ms.m.regs 31).toNat % 16 = 0) (hctx : ms.m.regs 28 = ms.proc.ctxAddr)
+    (hapart : ∀ f, CtxReal abi f → f ≠ .stackLimit → f ≠ .savedSp →
+      ∀ g, (g = .stackLimit ∨ g = .savedSp) →
+        (ctxAt abi ms f).toNat + 8 ≤ (ctxAt abi ms g).toNat ∨
+          (ctxAt abi ms g).toNat + 8 ≤ (ctxAt abi ms f).toNat)
+    (hown : ∀ a, owned a → ¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
+      ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 26).toNat) ∧
+      ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a) :
+    ∃ t, Star (a64LTS code) s [] t ∧ t.pc = thunk ∧
+      ∀ t', A64GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
+          (ms.stackLo.toNat + abi.stackGuard) owned t t' →
+        t'.pc = s.pc + 8 ∧
+        MachEvStep Arch.a64 abi prog (abiTable (W := W) Arch.a64 thunkOf unpack exportOf) runtime ms []
+          { ms with m := a64GrowM ms.m t' } ∧
+        RegsRel (a64GrowM ms.m t') t' := by
+  obtain ⟨t, ht, tpc, -, hres⟩ := a64_grow_resume (ctx := ms.proc.ctxAddr)
+    (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
+    (lo := ms.stackLo.toNat + abi.stackGuard) (owned := owned) b hstub hpc
+  refine ⟨t, ht, tpc, fun t' c => ?_⟩
+  obtain ⟨rpc, rsp, rlr, rkeep, rmem, rlower, rguard⟩ := hres t' c
+  refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
+    (a64_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hapart hown hlo rsp rlr rkeep
+      rmem rlower rguard), a64GrowM_rel hr t'⟩
+  simp only [CallSiteOk, abiTable, Arch.a64]
+  exact ⟨hlo, htop, halign, hctx, trivial, fun h => by simp at h⟩
+
+end BeamcProofs.Sim
