@@ -184,6 +184,23 @@ def FloatOp.bin : FloatOp → beamc_core.mach.FloatBin
   | .mul => .Mul
   | .div => .Div
 
+-- F-B: bitstring group.
+/-- `system_limit`, preassigned by the compiler ABI (`beamc_core::abi::ATOM_SYSTEM_LIMIT`). -/
+def atomSystemLimit : Nat := 17
+
+/-- The exception of a failed `bs_create_bin`: `system_limit` when the first
+failing segment size is too large, `badarg` otherwise. -/
+def bsCreateBinFailure (segments : List BinSegment) (vals : List FullVal) : Exception :=
+  if BinSegment.systemLimit segments vals then ⟨.error, .atom atomSystemLimit, .nil⟩
+  else ⟨.error, .atom atomBadarg, .nil⟩
+
+/-- Encodings read by `bs_get_utf8`/`bs_get_utf16`/`bs_get_utf32` and their skips. -/
+inductive UtfEncoding where
+  | utf8
+  | utf16 (endian : Endian)
+  | utf32 (endian : Endian)
+  deriving Repr
+
 /-- Primitive arguments are resolved before evaluation. The enclosing machine determines
 guard and exception control and binds the results. -/
 inductive Prim where
@@ -258,6 +275,14 @@ inductive Prim where
   | floatArith (op : FloatOp)
   /-- `fnegate`: flip the sign bit of a float register. -/
   | floatNegate
+  -- F-B: bitstring group.
+  /-- Read one code point from a match context; `skip` discards it. -/
+  | bsGetUtf (encoding : UtfEncoding) (skip : Bool)
+  /-- `bs_get_float2`: read a 16-, 32- or 64-bit IEEE float as a float term. -/
+  | bsGetFloat (unit : Nat) (endian : Endian)
+  /-- `bs_get_binary2` with the literal size `all`: the rest of the bits,
+  whose length must be a multiple of the unit (`i_bs_get_binary_all2`). -/
+  | bsGetBinaryAll (unit : Nat)
   deriving Repr
 
 inductive PrimOutcome (World : Type) where
@@ -324,12 +349,13 @@ private def consume (process : Process World) (ref : FullVal) (width : MatchCtx 
     | none => .failed badarg process
   | none => .failed badarg process
 
-private def binaryWidth (runtime : Runtime World) (size : FullVal) (unit : Nat) (ctx : MatchCtx) :
+/-- A size operand read at run time must be an integer (OTP 29.1.2
+`BS_GET_FIELD_SIZE`, `emu/bs_instrs.tab`); an atom `all` in a register
+fails. Only a literal `all` selects the rest of the bits, which the
+loader turns into `i_bs_get_binary_all2` (see `Prim.bsGetBinaryAll`). -/
+private def binaryWidth (_runtime : Runtime World) (size : FullVal) (unit : Nat) (_ctx : MatchCtx) :
     Option Nat :=
-  match size with
-  | .atom a =>
-    if a = runtime.allAtom ∧ ctx.remaining % max 1 unit = 0 then some ctx.remaining else none
-  | _ => segmentWidth size unit
+  segmentWidth size unit
 
 private def mapGet (entries : List (FullVal × FullVal)) (key : FullVal) : Option FullVal :=
   entries.findSome? fun (k, v) => if k.exactEq key then some v else none
@@ -429,6 +455,153 @@ private def floatArith (op : FloatOp) (process : Process World) (a b : UInt64) :
       if Sim.F64.exponent r < 2047 then .values [.f64 (UInt64.ofNat r.toNat)] process
       else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   else .malformed
+
+/-- The octet at index `i` of `bits`, if all of its bits are present. -/
+private def octet (bits : List Bool) (i : Nat) : Option Nat :=
+  if 8 * (i + 1) ≤ bits.length then some (BitSlice.mk ((bits.drop (8 * i)).take 8)).unsigned
+  else none
+
+private def continuation (byte : Nat) : Bool := byte / 64 == 2
+
+/-- OTP 29.1.2 `erts_bs_get_utf8` (`erts/emulator/beam/erl_bits.c:2129`):
+the lead byte selects the length (`C2`–`DF`: 2, `E0`–`EF`: 3, `F0`–`F7`: 4,
+`80`–`C1` and `F8`–`FF` invalid), every following byte must be a
+continuation byte, overlong 3- and 4-byte forms (`E0` followed by less than
+`A0`, `F0` followed by less than `90`), surrogates and values above
+`10FFFF` are rejected. Returns the code point and the bits consumed. -/
+def utf8Decode (bits : List Bool) : Option (Nat × Nat) := do
+  let b0 ← octet bits 0
+  if b0 < 0x80 then return (b0, 8)
+  else if b0 < 0xC2 then none
+  else if b0 < 0xE0 then
+    let a ← octet bits 1
+    if !continuation a then none else
+    return ((b0 - 0xC0) * 64 + (a - 0x80), 16)
+  else if b0 < 0xF0 then
+    let a ← octet bits 1
+    let b ← octet bits 2
+    if !continuation a || !continuation b || (b0 == 0xE0 && a < 0xA0) then none else
+    let r := ((b0 - 0xE0) * 64 + (a - 0x80)) * 64 + (b - 0x80)
+    if 0xD800 ≤ r ∧ r ≤ 0xDFFF then none else return (r, 24)
+  else if b0 < 0xF8 then
+    let a ← octet bits 1
+    let b ← octet bits 2
+    let c ← octet bits 3
+    if !continuation a || !continuation b || !continuation c || (b0 == 0xF0 && a < 0x90)
+    then none else
+    let r := (((b0 - 0xF0) * 64 + (a - 0x80)) * 64 + (b - 0x80)) * 64 + (c - 0x80)
+    if r > 0x10FFFF then none else return (r, 32)
+  else none
+
+/-- A 16-bit code unit in the given byte order. -/
+private def codeUnit16 (bits : List Bool) (i : Nat) (endian : Endian) : Option Nat :=
+  if 16 * (i + 1) ≤ bits.length then
+    some ((BitSlice.mk ((bits.drop (16 * i)).take 16)).integer endian false).toNat
+  else none
+
+/-- OTP 29.1.2 `erts_bs_get_utf16` (`erl_bits.c:2224`): a unit outside
+`D800`–`DFFF` is a code point; a high surrogate `D800`–`DBFF` must be
+followed by a low surrogate `DC00`–`DFFF`; a lone low surrogate fails. -/
+def utf16Decode (endian : Endian) (bits : List Bool) : Option (Nat × Nat) := do
+  let w1 ← codeUnit16 bits 0 endian
+  if w1 < 0xD800 ∨ 0xDFFF < w1 then return (w1, 16)
+  else if 0xDBFF < w1 then none
+  else
+    let w2 ← codeUnit16 bits 1 endian
+    if 0xDC00 ≤ w2 ∧ w2 ≤ 0xDFFF then
+      return (((w1 % 1024) * 1024 + w2 % 1024) + 0x10000, 32)
+    else none
+
+/-- OTP 29.1.2 `ops.tab`: `bs_get_utf32` reads a 32-bit integer and
+`i_bs_validate_unicode_retract` (`emu/bs_instrs.tab`) rejects values that
+are not Unicode scalar values, restoring the position. -/
+def utf32Decode (endian : Endian) (bits : List Bool) : Option (Nat × Nat) :=
+  if 32 ≤ bits.length then
+    let v := ((BitSlice.mk (bits.take 32)).integer endian false).toNat
+    if v ≤ 0x10FFFF ∧ (v < 0xD800 ∨ 0xDFFF < v) then some (v, 32) else none
+  else none
+
+def UtfEncoding.decode : UtfEncoding → List Bool → Option (Nat × Nat)
+  | .utf8 => utf8Decode
+  | .utf16 endian => utf16Decode endian
+  | .utf32 endian => utf32Decode endian
+
+#guard utf8Decode (BitSlice.ofBytes [0xC3, 0xA9]).bits == some (0xE9, 16)
+#guard utf8Decode (BitSlice.ofBytes [0xF0, 0x9F, 0x98, 0x80]).bits == some (0x1F600, 32)
+#guard utf8Decode (BitSlice.ofBytes [0xE0, 0x80, 0x80]).bits == none
+#guard utf8Decode (BitSlice.ofBytes [0xED, 0xA0, 0x80]).bits == none
+#guard utf8Decode (BitSlice.ofBytes [0xF4, 0x90, 0x80, 0x80]).bits == none
+#guard utf8Decode (BitSlice.ofBytes [0xC3]).bits == none
+#guard utf16Decode .big (BitSlice.ofBytes [0xD8, 0x3D, 0xDE, 0x00]).bits == some (0x1F600, 32)
+#guard utf16Decode .little (BitSlice.ofBytes [0x3D, 0xD8, 0x00, 0xDE]).bits == some (0x1F600, 32)
+#guard utf16Decode .big (BitSlice.ofBytes [0xDC, 0x00]).bits == none
+#guard utf32Decode .big (BitSlice.ofBytes [0, 0, 0xD8, 0]).bits == none
+
+/-- Exact widening of a binary16 or binary32 encoding to binary64, or
+`none` for an infinity or NaN. -/
+private def widenFloat (fractionBits exponentBits raw : Nat) : Option UInt64 :=
+  let fraction := raw % 2 ^ fractionBits
+  let exponent := (raw / 2 ^ fractionBits) % 2 ^ exponentBits
+  let negative := (raw / 2 ^ (fractionBits + exponentBits)) % 2 = 1
+  let bias := 2 ^ (exponentBits - 1) - 1
+  if exponent = 2 ^ exponentBits - 1 then none
+  else
+    let significand := if exponent = 0 then fraction else 2 ^ fractionBits + fraction
+    let shift : Int := (max exponent 1 : Nat) - (bias : Int) - fractionBits
+    let magnitude : Rat :=
+      if 0 ≤ shift then Rat.ofInt (Int.ofNat (significand * 2 ^ shift.toNat))
+      else mkRat (Int.ofNat significand) (2 ^ shift.natAbs)
+    let value := if negative then -magnitude else magnitude
+    some (UInt64.ofNat (Sim.F64.rounded value negative).toNat)
+
+/-- OTP 29.1.2 `i_bs_get_float2` (`emu/bs_instrs.tab`) and
+`erts_bs_get_float_2` (`erl_bits.c:550`): the size must be a small integer
+from 0 to 64 before scaling by the unit; zero bits yield `0.0` without
+moving; otherwise the width must be 16, 32 or 64, the bits must be present,
+and an infinity or NaN fails. -/
+def floatDecode (endian : Endian) (width : Nat) (bits : List Bool) : Option (UInt64 × Nat) :=
+  if width = 0 then some (0, 0)
+  else if width ≤ bits.length then
+    let raw := ((BitSlice.mk (bits.take width)).integer endian false).toNat
+    match width with
+    | 64 => if (raw / 2 ^ 52) % 2048 = 2047 then none else some (UInt64.ofNat raw, 64)
+    | 32 => (widenFloat 23 8 raw).map (·, 32)
+    | 16 => (widenFloat 10 5 raw).map (·, 16)
+    | _ => none
+  else none
+
+#guard floatDecode .big 32 (BitSlice.ofBytes [0x3F, 0x80, 0, 0]).bits ==
+  some (0x3FF0000000000000, 32)
+#guard floatDecode .big 16 (BitSlice.ofBytes [0x80, 0x01]).bits ==
+  some (0xBE70000000000000, 16)
+#guard floatDecode .big 32 (BitSlice.ofBytes [0x7F, 0x80, 0, 0]).bits == none
+#guard floatDecode .big 0 [] == some (0, 0)
+
+/-- Read a value of content-dependent width at the cursor and advance past
+it. A failed read leaves the cursor in place. -/
+private def consumeDecoded (process : Process World) (ref : FullVal)
+    (decode : List Bool → Option (List FullVal × Nat)) : PrimOutcome World :=
+  match getCtx process ref with
+  | some (address, ctx) =>
+    match decode (ctx.slice.bits.drop ctx.position) with
+    | some (values, width) =>
+      match ctx.seek (ctx.position + width) with
+      | some next => .values values { process with heap := process.heap.set! address next }
+      | none => .failed badarg process
+    | none => .failed badarg process
+  | none => .failed badarg process
+
+/-- `bs_get_float2` with its size operand. -/
+private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : Nat)
+    (endian : Endian) : PrimOutcome World :=
+  match size with
+  | .int n =>
+    if 0 ≤ n ∧ n ≤ 64 then
+      consumeDecoded process ref fun bits =>
+        (floatDecode endian (n.toNat * unit) bits).map fun (value, width) =>
+          ([.floatBits value], width)
+    else .failed badarg process
+  | _ => .failed badarg process
 
 @[simp] private def evalIndependent (runtime : Runtime World) (process : Process World) :
     Prim → List FullVal → PrimOutcome World
@@ -546,7 +719,7 @@ private def floatArith (op : FloatOp) (process : Process World) (a b : UInt64) :
   | .bsCreateBin segments, vals =>
     match BinSegment.build runtime.allAtom segments vals with
     | some bits => .values [.bitstring ⟨bits⟩] process
-    | none => .failed badarg process
+    | none => .failed (bsCreateBinFailure segments vals) process
   | .putMapAssoc, .map entries :: args => mapPutMany false process entries args
   | .putMapExact, .map entries :: args => mapPutMany true process entries args
   | .putMapAssoc, value :: _ | .putMapExact, value :: _ =>
@@ -603,6 +776,14 @@ private def floatArith (op : FloatOp) (process : Process World) (a b : UInt64) :
   | .floatArith op, [.f64 a, .f64 b] => floatArith op process a b
   -- `i_fnegate` cannot fail: negating a finite double is finite.
   | .floatNegate, [.f64 a] => .values [.f64 (a ^^^ 0x8000000000000000)] process
+  -- F-B: bitstring group.
+  | .bsGetUtf encoding skip, [ref] =>
+    consumeDecoded process ref fun bits =>
+      (encoding.decode bits).map fun (cp, width) => (if skip then [] else [.int cp], width)
+  | .bsGetFloat unit endian, [ref, size] => bsGetFloatAt process ref size unit endian
+  | .bsGetBinaryAll unit, [ref] =>
+    consume process ref (fun ctx => if ctx.remaining % max 1 unit = 0 then some ctx.remaining else none)
+      fun bits => [.bitstring bits]
   | _, _ => .malformed
 
 /-- Module identity is observable only to caller-sensitive BIF dispatch and
@@ -842,6 +1023,26 @@ private theorem floatArith_heap_mono (op : FloatOp) (proc : Process World) (a b 
     · split <;> simp [outcomeHeapMono]
   · trivial
 
+private theorem consumeDecoded_heap_mono (proc : Process World) (ref : FullVal)
+    (decode : List Bool → Option (List FullVal × Nat)) :
+    outcomeHeapMono proc.heap.size (consumeDecoded proc ref decode) := by
+  unfold consumeDecoded
+  split
+  · split
+    · split <;> simp [outcomeHeapMono]
+    · simp [outcomeHeapMono]
+  · simp [outcomeHeapMono]
+
+private theorem bsGetFloatAt_heap_mono (proc : Process World) (ref size : FullVal) (unit : Nat)
+    (endian : Endian) :
+    outcomeHeapMono proc.heap.size (bsGetFloatAt proc ref size unit endian) := by
+  unfold bsGetFloatAt
+  split
+  · split
+    · exact consumeDecoded_heap_mono proc _ _
+    · simp [outcomeHeapMono]
+  · simp [outcomeHeapMono]
+
 private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (proc : Process World)
     (op : Prim) (args : List FullVal) :
     outcomeHeapMono proc.heap.size (evalIndependent runtime proc op args) := by
@@ -856,6 +1057,8 @@ private theorem evalIndependent_heap_mono_outcome (runtime : Runtime World) (pro
     | exact mapGetMany_heap_mono _ proc _
     | exact mapPutMany_heap_mono _ proc _ _
     | exact floatArith_heap_mono _ proc _ _
+    | exact consumeDecoded_heap_mono proc _ _
+    | exact bsGetFloatAt_heap_mono proc _ _ _ _
     | ((try dsimp only); (try split) <;> (try split) <;> (try split) <;> simp [outcomeHeapMono])
 
 /-- Every `Prim.eval` outcome preserves or grows `process.heap.size`. -/

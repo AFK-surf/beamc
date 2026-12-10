@@ -78,7 +78,6 @@ private def finite (fractionBits exponentBits sign significand : Nat) (scale : I
     else signWord + exponent.toNat * leading + ((if carry then rounded / 2 else rounded) - leading)
 
 private def exponent64 (bits : Nat) : Nat := (bits / 2 ^ 52) % 2048
-private def exponent32 (bits : Nat) : Nat := (bits / 2 ^ 23) % 256
 
 private def narrow32 (bits : Nat) : Nat :=
   let sign := bits / 2 ^ 63
@@ -91,51 +90,93 @@ private def narrow32 (bits : Nat) : Nat :=
     let significand := if exponent = 0 then fraction else 2 ^ 52 + fraction
     finite 23 8 sign significand ((max 1 exponent : Nat) - (1075 : Int))
 
-/-- The half-precision encoding follows OTP's truncation of the single-precision
-significand, including its canonical quiet NaN. -/
+/-- Round a binary64 value to binary16 once, to nearest with ties to even.
+Overflow yields infinity without failing. OTP 29.1.2 `FP16_FROM_FP64`
+(`erts/emulator/beam/erl_bits.c:45`, a `_Float16` cast or the fallback
+`f64_to_f16` at `erl_bits.c:431`) performs this single rounding. -/
 private def narrow16 (bits : Nat) : Nat :=
-  let sign := (bits / 2 ^ 31) * 2 ^ 15
-  let exponent := exponent32 bits
-  let fraction := bits % 2 ^ 23
-  let e : Int := (exponent : Int) - 112
-  if exponent = 255 then sign + 0x7C00 + (if fraction = 0 then 0 else 0x200)
-  else if e ≥ 31 then sign + 0x7C00
-  else if e < -10 then sign
-  else if e ≤ 0 then sign + (2 ^ 23 + fraction) / 2 ^ (14 - e).toNat
-  else sign + e.toNat * 1024 + fraction / 2 ^ 13
+  let sign := bits / 2 ^ 63
+  let exponent := exponent64 bits
+  let fraction := bits % 2 ^ 52
+  let significand := if exponent = 0 then fraction else 2 ^ 52 + fraction
+  finite 10 5 sign significand ((max 1 exponent : Nat) - (1075 : Int))
 
-private def roundedInteger (value : Nat) : Nat :=
-  let shift := Nat.log2 value + 1 - 53
-  roundScale value (-(shift : Int)) * 2 ^ shift
+/-- Store a double in a float segment of the given width. -/
+private def ofDouble (width bits : Nat) : Option Nat :=
+  match width with
+  | 64 => some bits
+  | 32 => some (narrow32 bits)
+  | 16 => some (narrow16 bits)
+  | _ => none
 
-private def limbs (value : Nat) : Nat → List Nat
-  | 0 => []
-  | fuel + 1 => value % 2 ^ 64 :: limbs (value / 2 ^ 64) fuel
-
-/-- Integer-to-float conversion rounds each machine limb and each addition in
-the high-to-low loop, as the runtime does for bignums. -/
-private def fromInt (value : Int) : Option Nat :=
-  let magnitude := value.natAbs
-  if magnitude ≥ 2 ^ 1024 then none
-  else
-    let words := limbs magnitude (Nat.log2 magnitude / 64 + 1)
-    let rounded := words.foldr (fun limb acc => roundedInteger (acc * 2 ^ 64 + roundedInteger limb)) 0
-    let bits := finite 52 11 (if value < 0 then 1 else 0) rounded 0
-    if exponent64 bits = 2047 then none else some bits
+/-- OTP 29.1.2 `erts_bs_put_float` (`erts/emulator/beam/erl_bits.c:1341`).
+A float term supplies its double. A small integer converts with one C cast
+to the segment's format: `(double)` for 64 bits, `(float)` for 32 bits and
+an exact `(double)` before the binary16 conversion. A bignum converts with
+`big_to_double` (`erl_bits.c` via `big.c:2412`), one rounding of the exact
+integer that fails when the magnitude reaches 2^1024; the 32- and 16-bit
+segments then narrow that double. Narrowing to binary32 or binary16 rounds
+to nearest and overflows to infinity without failing: the `ERTS_FP_ERROR`
+checks after the 32-bit narrowing have an empty action, and the 16-bit path
+checks only the double. Only a failed `big_to_double` or a non-number fails. -/
+private def encodeBits (width : Nat) (value : FullVal) : Option Nat :=
+  match value with
+  | .floatBits bits => ofDouble width bits.toNat
+  | .int n =>
+    let sign := if n < 0 then 1 else 0
+    if fixMin ≤ n ∧ n ≤ fixMax then
+      match width with
+      | 32 => some (finite 23 8 sign n.natAbs 0)
+      | _ => ofDouble width (finite 52 11 sign n.natAbs 0)
+    else
+      let bits := finite 52 11 sign n.natAbs 0
+      if exponent64 bits = 2047 then none else ofDouble width bits
+  | _ => none
 
 def encode (width : Nat) (endian : Endian) (value : FullVal) : Option BitSlice := do
-  let bits ← match value with
-    | .floatBits bits => some bits.toNat
-    | .int n => fromInt n
-    | _ => none
-  let encoded ← match width with
-    | 64 => some bits
-    | 32 =>
-      let narrow := narrow32 bits
-      if exponent64 bits ≠ 2047 ∧ exponent32 narrow = 255 then none else some narrow
-    | 16 => some (narrow16 (narrow32 bits))
-    | _ => none
+  let encoded ← encodeBits width value
   return BitSlice.encodeInteger endian width encoded
+
+private theorem ofDouble_rejects {width : Nat} (not16 : width ≠ 16) (not32 : width ≠ 32)
+    (not64 : width ≠ 64) (bits : Nat) : ofDouble width bits = none := by
+  unfold ofDouble
+  split
+  · contradiction
+  · contradiction
+  · contradiction
+  · rfl
+
+/-- Float segments exist only at 16, 32 and 64 bits. -/
+theorem encode_rejects_width {width : Nat} (endian : Endian) (value : FullVal)
+    (not16 : width ≠ 16) (not32 : width ≠ 32) (not64 : width ≠ 64) :
+    encode width endian value = none := by
+  have rejected : encodeBits width value = none := by
+    unfold encodeBits
+    cases value with
+    | floatBits bits => exact ofDouble_rejects not16 not32 not64 _
+    | int n =>
+      dsimp only
+      repeat (first | rfl | contradiction | exact ofDouble_rejects not16 not32 not64 _ | split)
+    | _ => rfl
+  simp [encode, rejected]
+
+-- OTP 29.1.2 values of `<<X:W/float>>`, measured with compiled code.
+#guard encode 64 .big (.int ((2 ^ 53 + 1) * 2 ^ 64 + 1)) ==
+  some (BitSlice.encodeInteger .big 64 0x4740000000000001)
+#guard encode 32 .big (.int (2 ^ 54 + 2 ^ 30 + 1)) ==
+  some (BitSlice.encodeInteger .big 32 0x5A800001)
+#guard encode 32 .big (.floatBits 0x7E37E43C8800759C) ==
+  some (BitSlice.encodeInteger .big 32 0x7F800000)
+#guard encode 32 .big (.int (2 ^ 200)) == some (BitSlice.encodeInteger .big 32 0x7F800000)
+#guard encode 16 .big (.floatBits 0x3FF0030000000000) ==
+  some (BitSlice.encodeInteger .big 16 0x3C01)
+#guard encode 16 .big (.floatBits 0x40EFFE0000000000) ==
+  some (BitSlice.encodeInteger .big 16 0x7C00)
+#guard encode 16 .big (.int 70000) == some (BitSlice.encodeInteger .big 16 0x7C00)
+#guard encode 64 .big (.int (2 ^ 1024)) == none
+#guard encode 64 .big (.atom 0) == none
+-- A bignum reaches a 32-bit segment through `big_to_double`, so it rounds twice.
+#guard encode 32 .big (.int (2 ^ 64 + 2 ^ 40 + 1)) == some (BitSlice.encodeInteger .big 32 0x5F800000)
 
 end BinaryFloat
 
@@ -146,15 +187,32 @@ inductive SegmentSize where
   | wholeFromOperand (unit : Nat)
   deriving Repr
 
-private def SegmentSize.resolve (allAtom : Nat) (size : SegmentSize) (rest : List FullVal) :
+/-- OTP 29.1.2 `bs_create_bin` size phase (`erts/emulator/beam/emu/bs_instrs.tab:417`):
+a size operand must be a nonnegative small integer whose product with the
+unit stays below 2^63. A literal `all` is resolved by the loader
+(`BSC_BINARY_ALL`) and lowered to `wholeFromOperand`; an `all` or any other
+atom held in a register at run time is a `badarg`. -/
+def createWidth (size : FullVal) (unit : Nat) : Option Nat :=
+  match size with
+  | .int n =>
+    let width := n.toNat * max 1 unit
+    if 0 ≤ n ∧ n ≤ fixMax ∧ width < 2 ^ 63 then some width else none
+  | _ => none
+
+/-- The exception class of a failed size: `system_limit` for a positive
+bignum or a product of at least 2^63 bits, `badarg` otherwise
+(`bs_instrs.tab:417–440`). -/
+def createWidthLimited (size : FullVal) (unit : Nat) : Bool :=
+  match size with
+  | .int n => 0 ≤ n ∧ (fixMax < n ∨ 2 ^ 63 ≤ n.toNat * max 1 unit)
+  | _ => false
+
+private def SegmentSize.resolve (_allAtom : Nat) (size : SegmentSize) (rest : List FullVal) :
     Option (Option Nat × List FullVal) :=
   match size, rest with
   | .fixedBits width, _ => some (some width, rest)
   | .defaultSize _, _ => some (none, rest)
-  | .fromOperand unit, value :: tail =>
-    match value with
-    | .atom atom => if atom = allAtom || atom = atomUndefined then some (none, tail) else none
-    | _ => (segmentWidth value unit).map fun width => (some width, tail)
+  | .fromOperand unit, value :: tail => (createWidth value unit).map fun width => (some width, tail)
   | .wholeFromOperand _, _ :: tail => some (none, tail)
   | .fromOperand _, [] | .wholeFromOperand _, [] => none
 
@@ -185,9 +243,7 @@ def BinSegment.emit (allAtom : Nat) :
   | .string bytes, args => some (BitSlice.ofBytes bytes, args)
   | .integer size endian, .int n :: args => do
     let (width, rest) ← size.resolve allAtom args
-    let width := width.getD 8
-    if (width + 7) / 8 > 2 ^ 30 then none
-    else some (BitSlice.encodeInteger endian width n, rest)
+    return (BitSlice.encodeInteger endian (width.getD 8) n, rest)
   | .float size endian, value :: args => do
     let (width, rest) ← size.resolve allAtom args
     let bits ← BinaryFloat.encode (width.getD 64) endian value
@@ -212,6 +268,28 @@ def BinSegment.emit (allAtom : Nat) :
     let cp ← codepoint value
     return (BitSlice.encodeInteger endian 32 cp, rest)
   | _, _ => none
+
+/-- Operands a segment consumes, and the unit of a size read from an operand. -/
+private def BinSegment.shape : BinSegment → Nat × Option Nat
+  | .string _ => (0, none)
+  | .integer (.fromOperand unit) _ | .bits (.fromOperand unit) | .float (.fromOperand unit) _ =>
+    (2, some unit)
+  | .integer (.wholeFromOperand _) _ | .bits (.wholeFromOperand _) | .float (.wholeFromOperand _) _ =>
+    (2, none)
+  | _ => (1, none)
+
+/-- Whether a failed construction raises `system_limit`: OTP computes every
+segment size before it writes any value, and the first failing size decides
+the exception (`bs_instrs.tab:375–470`). Every other failure is `badarg`. -/
+def BinSegment.systemLimit : List BinSegment → List FullVal → Bool
+  | [], _ => false
+  | segment :: segments, args =>
+    let (arity, unit) := segment.shape
+    match unit, args.drop (arity - 1) with
+    | some unit, size :: _ =>
+      if (createWidth size unit).isSome then BinSegment.systemLimit segments (args.drop arity)
+      else createWidthLimited size unit
+    | _, _ => BinSegment.systemLimit segments (args.drop arity)
 
 def BinSegment.build (allAtom : Nat) : List BinSegment → List FullVal → Option (List Bool)
   | [], [] => some []
