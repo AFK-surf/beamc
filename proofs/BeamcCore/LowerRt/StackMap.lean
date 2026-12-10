@@ -344,8 +344,46 @@ def lower_rt.stackmap_check.ascending_in_range
   := do
   lower_rt.stackmap_check.ascending_in_range_loop vals lo hi nv true lo
 
+/-- [beamc_core::lower_rt::stackmap_check::instrs_small]: loop body 0:
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 155:4-160:5 -/
+@[rust_loop_body]
+def lower_rt.stackmap_check.instrs_small_loop.body
+  (f : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let i1 := alloc.vec.Vec.len sb.instrs
+    let i2 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    let ok2 ← if i1 >= i2
+                then ok false
+                else ok ok1
+    let b1 ← b + 1#usize
+    ok (cont (ok2, b1))
+  else ok (done ok1)
+
+/-- [beamc_core::lower_rt::stackmap_check::instrs_small]: loop 0:
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 155:4-160:5 -/
+@[rust_loop]
+def lower_rt.stackmap_check.instrs_small_loop
+  (f : ssa.SsaFunction) (ok1 : Bool) (b : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, b1) => lower_rt.stackmap_check.instrs_small_loop.body f ok2 b1)
+    (ok1, b)
+
+/-- [beamc_core::lower_rt::stackmap_check::instrs_small]:
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 152:0-162:1 -/
+@[reducible]
+def lower_rt.stackmap_check.instrs_small
+  (f : ssa.SsaFunction) : Result Bool := do
+  lower_rt.stackmap_check.instrs_small_loop f true 0#usize
+
 /-- [beamc_core::lower_rt::stackmap_check::cert_shape_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 158:4-165:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 172:4-179:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.cert_shape_ok_loop.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec ssa.ValId) (nb : Std.Usize)
@@ -379,7 +417,7 @@ def lower_rt.stackmap_check.cert_shape_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::stackmap_check::cert_shape_ok]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 158:4-165:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 172:4-179:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.cert_shape_ok_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec ssa.ValId) (nb : Std.Usize)
@@ -392,7 +430,7 @@ def lower_rt.stackmap_check.cert_shape_ok_loop
     (ok1, b)
 
 /-- [beamc_core::lower_rt::stackmap_check::cert_shape_ok]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 152:0-167:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 166:0-181:1 -/
 def lower_rt.stackmap_check.cert_shape_ok
   (lv : lower_rt.Liveness) (nb : Std.Usize) (nv : Std.Usize) :
   Result Bool
@@ -420,7 +458,7 @@ def lower_rt.stackmap_check.cert_shape_ok
           0#usize
 
 /-- [beamc_core::lower_rt::stackmap_check::entry_ok]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 171:0-180:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 185:0-194:1 -/
 def lower_rt.stackmap_check.entry_ok
   (sps : Slice lower_rt.Safepoint) (i : Std.Usize) (block : Std.U32)
   (instr : Std.U32) (line : Std.U32) (term : Bool) :
@@ -440,7 +478,7 @@ def lower_rt.stackmap_check.entry_ok
            else ok true
 
 /-- [beamc_core::lower_rt::stackmap_check::entries_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 198:4-201:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 212:4-215:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.entries_ok_loop.body
   (sps : Slice lower_rt.Safepoint) («at» : Std.Usize) (count : Std.U32)
@@ -458,7 +496,7 @@ def lower_rt.stackmap_check.entries_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::stackmap_check::entries_ok]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 198:4-201:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 212:4-215:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.entries_ok_loop
   (sps : Slice lower_rt.Safepoint) («at» : Std.Usize) (count : Std.U32)
@@ -472,7 +510,7 @@ def lower_rt.stackmap_check.entries_ok_loop
     (ok1, c)
 
 /-- [beamc_core::lower_rt::stackmap_check::entries_ok]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 184:0-203:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 198:0-217:1 -/
 def lower_rt.stackmap_check.entries_ok
   (sps : Slice lower_rt.Safepoint) («at» : Std.Usize) (count : Std.U32)
   (block : Std.U32) (instr : Std.U32) (line : Std.U32) (term : Bool) :
@@ -493,7 +531,7 @@ def lower_rt.stackmap_check.entries_ok
         term true 0#usize
 
 /-- [beamc_core::lower_rt::stackmap_check::cover_instr]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 207:0-230:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 221:0-244:1 -/
 def lower_rt.stackmap_check.cover_instr
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
   (webs : lower_rt.BsWebs) (sps : Slice lower_rt.Safepoint) (b : Std.Usize)
@@ -570,7 +608,7 @@ def lower_rt.term_safepoint_count (t : ssa.SsaTerm) : Result Std.U32 := do
   | ssa.SsaTerm.TailCallBif _ _ _ => ok 1#u32
 
 /-- [beamc_core::lower_rt::stackmap_check::cover_block]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 250:4-259:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 264:4-273:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.cover_block_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -612,7 +650,7 @@ def lower_rt.stackmap_check.cover_block_loop.body
   else ok (done (first, cursor, line, ok1))
 
 /-- [beamc_core::lower_rt::stackmap_check::cover_block]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 250:4-259:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 264:4-273:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.cover_block_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -631,7 +669,7 @@ def lower_rt.stackmap_check.cover_block_loop
     (first, cursor, line, ok1, k)
 
 /-- [beamc_core::lower_rt::stackmap_check::cover_block]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 234:0-270:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 248:0-284:1 -/
 def lower_rt.stackmap_check.cover_block
   (f : ssa.SsaFunction) (consts : Slice (Option Std.U64))
   (webs : lower_rt.BsWebs) (sps : Slice lower_rt.Safepoint) (b : Std.Usize)
@@ -667,7 +705,7 @@ def lower_rt.stackmap_check.cover_block
   else ok (none, first2)
 
 /-- [beamc_core::lower_rt::stackmap_check::roots_exact]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 280:4-290:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 294:4-304:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.roots_exact_loop.body
   (v : alloc.vec.Vec ssa.ValType) (v1 : alloc.vec.Vec Std.U32) (i : Std.U32)
@@ -715,7 +753,7 @@ def lower_rt.stackmap_check.roots_exact_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::stackmap_check::roots_exact]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 280:4-290:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 294:4-304:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.roots_exact_loop
   (v : alloc.vec.Vec ssa.ValType) (v1 : alloc.vec.Vec Std.U32) (i : Std.U32)
@@ -729,7 +767,7 @@ def lower_rt.stackmap_check.roots_exact_loop
     (ok1, i1)
 
 /-- [beamc_core::lower_rt::stackmap_check::roots_exact]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 273:0-292:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 287:0-306:1 -/
 def lower_rt.stackmap_check.roots_exact
   (f : ssa.SsaFunction) (st : lower_rt.stackmap_check.LiveCheck)
   (roots : Slice (ssa.ValId × beamc_core.abi.GcRootKind)) :
@@ -744,7 +782,7 @@ def lower_rt.stackmap_check.roots_exact
       nv true 0#usize
 
 /-- [beamc_core::lower_rt::stackmap_check::entry_roots_ok]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 311:0-313:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 325:0-327:1 -/
 def lower_rt.stackmap_check.entry_roots_ok
   (f : ssa.SsaFunction) (st : lower_rt.stackmap_check.LiveCheck)
   (sps : Slice lower_rt.Safepoint) (i : Std.Usize) :
@@ -755,7 +793,7 @@ def lower_rt.stackmap_check.entry_roots_ok
   lower_rt.stackmap_check.roots_exact f st s1
 
 /-- [beamc_core::lower_rt::stackmap_check::instr_roots_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 304:4-307:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 318:4-321:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.instr_roots_ok_loop.body
   (f : ssa.SsaFunction) (st : lower_rt.stackmap_check.LiveCheck)
@@ -771,7 +809,7 @@ def lower_rt.stackmap_check.instr_roots_ok_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::lower_rt::stackmap_check::instr_roots_ok]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 304:4-307:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 318:4-321:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.instr_roots_ok_loop
   (f : ssa.SsaFunction) (st : lower_rt.stackmap_check.LiveCheck)
@@ -785,7 +823,7 @@ def lower_rt.stackmap_check.instr_roots_ok_loop
     (ok1, i)
 
 /-- [beamc_core::lower_rt::stackmap_check::instr_roots_ok]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 295:0-309:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 309:0-323:1 -/
 @[reducible]
 def lower_rt.stackmap_check.instr_roots_ok
   (f : ssa.SsaFunction) (st : lower_rt.stackmap_check.LiveCheck)
@@ -795,7 +833,7 @@ def lower_rt.stackmap_check.instr_roots_ok
   lower_rt.stackmap_check.instr_roots_ok_loop f st sps hi true lo
 
 /-- [beamc_core::lower_rt::stackmap_check::count_members]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 319:4-324:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 333:4-338:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.count_members_loop.body
   (st : lower_rt.stackmap_check.LiveCheck) (vs : Slice ssa.ValId)
@@ -818,7 +856,7 @@ def lower_rt.stackmap_check.count_members_loop.body
   else ok (done c)
 
 /-- [beamc_core::lower_rt::stackmap_check::count_members]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 319:4-324:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 333:4-338:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.count_members_loop
   (st : lower_rt.stackmap_check.LiveCheck) (vs : Slice ssa.ValId)
@@ -831,7 +869,7 @@ def lower_rt.stackmap_check.count_members_loop
     (c, i)
 
 /-- [beamc_core::lower_rt::stackmap_check::count_members]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 316:0-326:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 330:0-340:1 -/
 @[reducible]
 def lower_rt.stackmap_check.count_members
   (st : lower_rt.stackmap_check.LiveCheck) (vs : Slice ssa.ValId) :
@@ -840,7 +878,7 @@ def lower_rt.stackmap_check.count_members
   lower_rt.stackmap_check.count_members_loop st vs 0#usize 0#usize
 
 /-- [beamc_core::lower_rt::stackmap_check::insert_succ_live]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 331:4-334:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 345:4-348:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.insert_succ_live_loop.body
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (succs : Slice ssa.BlockId)
@@ -860,7 +898,7 @@ def lower_rt.stackmap_check.insert_succ_live_loop.body
   else ok (done st)
 
 /-- [beamc_core::lower_rt::stackmap_check::insert_succ_live]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 331:4-334:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 345:4-348:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.insert_succ_live_loop
   (st : lower_rt.stackmap_check.LiveCheck) (f : ssa.SsaFunction)
@@ -873,7 +911,7 @@ def lower_rt.stackmap_check.insert_succ_live_loop
     (st, s)
 
 /-- [beamc_core::lower_rt::stackmap_check::insert_succ_live]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 329:0-335:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 343:0-349:1 -/
 @[reducible]
 def lower_rt.stackmap_check.insert_succ_live
   (st : lower_rt.stackmap_check.LiveCheck) (f : ssa.SsaFunction)
@@ -883,7 +921,7 @@ def lower_rt.stackmap_check.insert_succ_live
   lower_rt.stackmap_check.insert_succ_live_loop st f lv succs 0#usize
 
 /-- [beamc_core::lower_rt::stackmap_check::check_instr]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 340:0-374:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 354:0-388:1 -/
 def lower_rt.stackmap_check.check_instr
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness)
   (sps : Slice lower_rt.Safepoint) (b : Std.Usize) (k : Std.Usize)
@@ -960,7 +998,7 @@ def lower_rt.stackmap_check.check_instr
   else ok (false, st, { sc with vals := v1 })
 
 /-- [beamc_core::lower_rt::stackmap_check::check_block_live]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 406:4-409:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 420:4-423:5 -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.check_block_live_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -998,7 +1036,7 @@ def lower_rt.stackmap_check.check_block_live_loop.body
   else ok (done (st, sc, ok1))
 
 /-- [beamc_core::lower_rt::stackmap_check::check_block_live]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 406:4-409:5 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 420:4-423:5 -/
 @[rust_loop]
 def lower_rt.stackmap_check.check_block_live_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -1018,7 +1056,7 @@ def lower_rt.stackmap_check.check_block_live_loop
     (st, sc, ok1, k)
 
 /-- [beamc_core::lower_rt::stackmap_check::check_block_live]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 378:0-415:1 -/
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 392:0-429:1 -/
 def lower_rt.stackmap_check.check_block_live
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness)
   (sps : Slice lower_rt.Safepoint) (b : Std.Usize) (first : Slice Std.Usize)
@@ -1079,7 +1117,7 @@ def lower_rt.stackmap_check.check_block_live
       { sc with succs := v1 })
 
 /-- [beamc_core::lower_rt::stackmap_check::verify_lower_rt]: loop body 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 454:4-463:5
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 471:4-480:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.verify_lower_rt_loop0.body
@@ -1141,7 +1179,7 @@ def lower_rt.stackmap_check.verify_lower_rt_loop0.body
   else ok (done (cursor, ok1))
 
 /-- [beamc_core::lower_rt::stackmap_check::verify_lower_rt]: loop 0:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 454:4-463:5
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 471:4-480:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.stackmap_check.verify_lower_rt_loop0
@@ -1164,7 +1202,7 @@ def lower_rt.stackmap_check.verify_lower_rt_loop0
     (st, sc, first, cursor, ok1, b)
 
 /-- [beamc_core::lower_rt::stackmap_check::verify_lower_rt]: loop body 1:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 454:4-463:5
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 471:4-480:5
     Visibility: public -/
 @[rust_loop_body]
 def lower_rt.stackmap_check.verify_lower_rt_loop1.body
@@ -1225,7 +1263,7 @@ def lower_rt.stackmap_check.verify_lower_rt_loop1.body
   else ok (done (cursor, ok1))
 
 /-- [beamc_core::lower_rt::stackmap_check::verify_lower_rt]: loop 1:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 454:4-463:5
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 471:4-480:5
     Visibility: public -/
 @[rust_loop]
 def lower_rt.stackmap_check.verify_lower_rt_loop1
@@ -1247,7 +1285,7 @@ def lower_rt.stackmap_check.verify_lower_rt_loop1
     (st, sc, first, cursor, ok1, b)
 
 /-- [beamc_core::lower_rt::stackmap_check::verify_lower_rt]:
-    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 420:0-473:1
+    Source: 'crates/beamc-core/src/lower_rt/stackmap_check.rs', lines 434:0-490:1
     Visibility: public -/
 def lower_rt.stackmap_check.verify_lower_rt
   (f : ssa.SsaFunction) (lv : lower_rt.Liveness) (webs : lower_rt.BsWebs)
@@ -1262,28 +1300,60 @@ def lower_rt.stackmap_check.verify_lower_rt
     let ce ← lower_rt.err (toStr "too many blocks")
     ok (core.result.Result.Err ce)
   else
-    let b ← lower_rt.stackmap_check.cert_shape_ok lv nb nv
+    let b ← lower_rt.stackmap_check.instrs_small f
     if b
     then
-      if nb > 0#usize
+      let b1 ← lower_rt.stackmap_check.cert_shape_ok lv nb nv
+      if b1
       then
-        let i1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            lv.start 1#usize
-        if i1 != 0#u32
+        if nb > 0#usize
         then
-          let ce ←
-            lower_rt.err (toStr "value used before definition on some path")
-          ok (core.result.Result.Err ce)
+          let i1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              lv.start 1#usize
+          if i1 != 0#u32
+          then
+            let ce ←
+              lower_rt.err (toStr "value used before definition on some path")
+            ok (core.result.Result.Err ce)
+          else
+            let consts ← lower_rt.const_table f
+            let mark ←
+              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                Std.U32) nv 0#u32
+            let (cursor, ok1) ←
+              lower_rt.stackmap_check.verify_lower_rt_loop0 f.id f.mod_atom
+                f.fun_atom f.arity f.conv f.param_types f.ret_types f.blocks
+                f.val_types lv.start lv.vals webs safepoints nb consts
+                { mark, tag := 0#u32, n_live := 0#usize, n_gc := 0#usize }
+                {
+                  vals := (alloc.vec.Vec.new ssa.ValId),
+                  succs := (alloc.vec.Vec.new ssa.BlockId)
+                } (alloc.vec.Vec.new Std.Usize) 0#usize true 0#usize
+            if ok1
+            then
+              let i2 := Slice.len safepoints
+              if cursor != i2
+              then
+                let ce ←
+                  lower_rt.err (toStr
+                    "stack map has entries beyond the safepoints")
+                ok (core.result.Result.Err ce)
+              else ok (core.result.Result.Ok ())
+            else
+              let ce ←
+                lower_rt.err (toStr
+                  "stack map does not match the safepoints and their live roots")
+              ok (core.result.Result.Err ce)
         else
           let consts ← lower_rt.const_table f
           let mark ←
             alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
               Std.U32) nv 0#u32
           let (cursor, ok1) ←
-            lower_rt.stackmap_check.verify_lower_rt_loop0 f.id f.mod_atom
+            lower_rt.stackmap_check.verify_lower_rt_loop1 f.id f.mod_atom
               f.fun_atom f.arity f.conv f.param_types f.ret_types f.blocks
-              f.val_types lv.start lv.vals webs safepoints nb consts
+              f.val_types lv webs safepoints nb consts
               { mark, tag := 0#u32, n_live := 0#usize, n_gc := 0#usize }
               {
                 vals := (alloc.vec.Vec.new ssa.ValId),
@@ -1291,8 +1361,8 @@ def lower_rt.stackmap_check.verify_lower_rt
               } (alloc.vec.Vec.new Std.Usize) 0#usize true 0#usize
           if ok1
           then
-            let i2 := Slice.len safepoints
-            if cursor != i2
+            let i1 := Slice.len safepoints
+            if cursor != i1
             then
               let ce ←
                 lower_rt.err (toStr
@@ -1305,36 +1375,10 @@ def lower_rt.stackmap_check.verify_lower_rt
                 "stack map does not match the safepoints and their live roots")
             ok (core.result.Result.Err ce)
       else
-        let consts ← lower_rt.const_table f
-        let mark ←
-          alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
-            nv 0#u32
-        let (cursor, ok1) ←
-          lower_rt.stackmap_check.verify_lower_rt_loop1 f.id f.mod_atom
-            f.fun_atom f.arity f.conv f.param_types f.ret_types f.blocks
-            f.val_types lv webs safepoints nb consts
-            { mark, tag := 0#u32, n_live := 0#usize, n_gc := 0#usize }
-            {
-              vals := (alloc.vec.Vec.new ssa.ValId),
-              succs := (alloc.vec.Vec.new ssa.BlockId)
-            } (alloc.vec.Vec.new Std.Usize) 0#usize true 0#usize
-        if ok1
-        then
-          let i1 := Slice.len safepoints
-          if cursor != i1
-          then
-            let ce ←
-              lower_rt.err (toStr
-                "stack map has entries beyond the safepoints")
-            ok (core.result.Result.Err ce)
-          else ok (core.result.Result.Ok ())
-        else
-          let ce ←
-            lower_rt.err (toStr
-              "stack map does not match the safepoints and their live roots")
-          ok (core.result.Result.Err ce)
+        let ce ← lower_rt.err (toStr "liveness certificate is malformed")
+        ok (core.result.Result.Err ce)
     else
-      let ce ← lower_rt.err (toStr "liveness certificate is malformed")
+      let ce ← lower_rt.err (toStr "too many instructions in a block")
       ok (core.result.Result.Err ce)
 
 /-- [beamc_core::lower_rt::gc_root_kind]:

@@ -25,6 +25,7 @@ open BeamcProofs.Opt.Escape (loop_success)
 /-- The conclusion of the checker's soundness theorem. -/
 def StackMapSound (f : ssa.SsaFunction) (webs : lower_rt.BsWebs) (sps : Slice lower_rt.Safepoint) : Prop :=
   f.blocks.val.length < 2 ^ 32 - 1 ∧
+  (∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk → blk.instrs.val.length < 2 ^ 32 - 1) ∧
   ∃ consts : alloc.vec.Vec (Option U64), lower_rt.const_table f = ok consts ∧
   ∃ pos : Nat → Nat, pos 0 = 0 ∧ pos f.blocks.val.length = sps.val.length ∧
   ∀ b (hb : b < f.blocks.val.length), ∃ first : Slice Usize,
@@ -98,6 +99,73 @@ private theorem sound_of_tiled {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     exact (Option.some.inj h).symm
   exact roots_defined rs entryEmpty hb (by rw [blkEq]; exact kLt)
 
+theorem instrs_small_spec {f : ssa.SsaFunction}
+    (run : lower_rt.stackmap_check.instrs_small f = ok true) :
+    ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk → blk.instrs.val.length < 2 ^ 32 - 1 := by
+  unfold lower_rt.stackmap_check.instrs_small lower_rt.stackmap_check.instrs_small_loop at run
+  have c : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
+    rw [BeamcProofs.Ssa.cast_usize]; rfl
+  refine loop_success _
+    (fun (p : Bool × Usize) => p.2.val ≤ f.blocks.val.length ∧
+      (p.1 = true → ∀ (j : Nat) (blk : ssa.SsaBlock), j < p.2.val → f.blocks.val[j]? = some blk →
+        blk.instrs.val.length < 2 ^ 32 - 1))
+    (fun (r : Bool) => r = true → ∀ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk →
+      blk.instrs.val.length < 2 ^ 32 - 1)
+    ?_ ?_ _ _ ⟨Nat.zero_le _, fun _ j blk h => by simp at h⟩ run rfl
+  · rintro ⟨ok1, b⟩ ⟨ok2, b2⟩ ⟨bound, inv⟩ step
+    dsimp only at bound inv ⊢
+    simp only [lower_rt.stackmap_check.instrs_small_loop.body, lift, bind_ok] at step
+    split at step
+    · rename_i inside
+      have bLt : b.val < f.blocks.val.length := by scalar_tac
+      obtain ⟨sb, readB, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hlt, sbEq⟩ := vidx_ok _ _ _ readB
+      split at step
+      · simp only [bind_ok] at step
+        obtain ⟨b1, addB, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have := add1_ok _ _ addB
+        exact ⟨by omega, fun h => by simp at h⟩
+      · rename_i notBig
+        simp only [bind_ok] at step
+        obtain ⟨b1, addB, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have b1Val := add1_ok _ _ addB
+        refine ⟨by omega, fun okT j blk hj atJ => ?_⟩
+        by_cases old : j < b.val
+        · exact inv okT j blk old atJ
+        · have jEq : j = b.val := by omega
+          subst jEq
+          have blkEq : blk = sb := by
+            rw [List.getElem?_eq_getElem hlt] at atJ
+            rw [sbEq]; exact (Option.some.inj atJ).symm
+          subst blkEq
+          have : ¬ (alloc.vec.Vec.len blk.instrs ≥ UScalar.cast .Usize core.num.U32.MAX) := notBig
+          scalar_tac
+    · simp at step
+  · rintro ⟨ok1, b⟩ r ⟨bound, inv⟩ step
+    dsimp only at bound inv ⊢
+    simp only [lower_rt.stackmap_check.instrs_small_loop.body, lift, bind_ok] at step
+    split at step
+    · exfalso
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step <;>
+        (simp only [bind_ok] at step
+         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+         simp at step)
+    · rename_i outside
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro hr b' blk atB
+      have : b'< f.blocks.val.length := (List.getElem?_eq_some_iff.1 atB).1
+      have : ¬ b.val < f.blocks.val.length := by scalar_tac
+      exact inv hr b' blk (by omega) atB
+
 theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     {webs : lower_rt.BsWebs} {sps : Slice lower_rt.Safepoint}
     (run : lower_rt.stackmap_check.verify_lower_rt f lv webs sps = ok (.Ok ())) :
@@ -113,6 +181,14 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     have c : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
       rw [BeamcProofs.Ssa.cast_usize]; rfl
     scalar_tac
+  obtain ⟨smallOk, smallRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  swap
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  rename_i smallT
+  subst smallT
+  have instrsSmall := instrs_small_spec smallRun
   obtain ⟨shapeOk, shape, run⟩ := (bind_eq_ok _ _ _).mp run
   split at run
   swap
@@ -157,7 +233,7 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
     have cursorLen : cursor.val = sps.val.length := by simpa using sameLen
     have nbEq : (alloc.vec.Vec.len f.blocks).val = f.blocks.val.length := by simp
     obtain ⟨pos, tiled, posN⟩ := blocks_loop_spec nbEq (by omega) (fresh_zero markRun) loopRun
-    refine ⟨small, consts, constsRun, pos, tiled.1, by rw [← nbEq, posN, cursorLen], ?_⟩
+    refine ⟨small, instrsSmall, consts, constsRun, pos, tiled.1, by rw [← nbEq, posN, cursorLen], ?_⟩
     exact sound_of_tiled nbEq shape tiled entry0
   · -- No blocks: the table must be empty.
     rename_i noBlocks
@@ -191,7 +267,7 @@ theorem verify_lower_rt_sound {f : ssa.SsaFunction} {lv : lower_rt.Liveness}
       cases Result.ok_injective run
     rename_i sameLen
     have cursorLen : cursor.val = sps.val.length := by simpa using sameLen
-    refine ⟨by omega, consts, constsRun, fun _ => 0, rfl, by rw [← cursorLen, cursor0], fun b hb => ?_⟩
+    refine ⟨by omega, instrsSmall, consts, constsRun, fun _ => 0, rfl, by rw [← cursorLen, cursor0], fun b hb => ?_⟩
     omega
 
 end BeamcProofs.Sim.SsaToMach.StackMapCheck
