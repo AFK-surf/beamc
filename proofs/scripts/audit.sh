@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Mechanical audit of the Lean proofs (`proofs/BeamcProofs.lean`, `proofs/BeamcProofs/**`).
+# Mechanical audit of the Lean proofs (`proofs/BeamcProofs.lean`, `proofs/BeamcProofsExtra.lean`,
+# `proofs/BeamcProofs/**`).
 #
 #   bash proofs/scripts/audit.sh            # static scan + build + `#print axioms` audit
 #   bash proofs/scripts/audit.sh --static [Module...] # no build; cap heartbeat settings in the proof tree or listed modules
@@ -10,7 +11,9 @@
 #    `admit`, `axiom`, `native_decide`, `bv_decide`, `unsafe`, `implemented_by`, `extern`,
 #    `#eval`, `ofReduceBool`, `sorryAx`, `trustCompiler`, or `decide +native`. Generated
 #    models in `proofs/BeamcCore/**` also forbid those constructs except `#eval`.
-# 2. Every proof module must be reachable from the root module. Static and full audits
+# 2. Every proof module must be reachable from one of the two roots (`BeamcProofs`, the default
+#    target = import closure of `BeamcProofs.Top`, and the generated `BeamcProofsExtra`, which
+#    `scripts/split-roots.py --check` keeps up to date). Static and full audits
 #    cap explicit heartbeat settings at 3,000,000 for the proof tree or selected modules.
 # 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
@@ -78,7 +81,7 @@ proof_bad = re.compile(banned + r'|#eval')
 model_bad = re.compile(banned)
 mach_model = root / 'BeamcCore/Mach/FunsExternal.lean'
 mach_model_bad = re.compile(banned + r'|(?<![\w.])opaque(?![\w])')
-files = [root / 'BeamcProofs.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
+files = [root / 'BeamcProofs.lean', root / 'BeamcProofsExtra.lean'] + sorted((root / 'BeamcProofs').rglob('*.lean'))
 proof_files = set(files)
 models = sorted((root / 'BeamcCore').rglob('*.lean'))
 runners = sorted((root / 'DiffFuzzMain').rglob('*.lean')) + sorted((root / 'SpecFuzz').rglob('*.lean'))
@@ -124,7 +127,7 @@ for module in sorted(heartbeat_modules):
     bad += 1
 print(f'audit: static scan of {len(files)} proof files + {len(models)} model files + {len(runners)} runner files: '
       f'{"OK" if bad == 0 else f"{bad} violation(s)"}')
-reachable, pending = set(), ['BeamcProofs']
+reachable, pending = set(), ['BeamcProofs', 'BeamcProofsExtra']
 while pending:
     module = pending.pop()
     if module in imports and module not in reachable:
@@ -138,10 +141,11 @@ if graph := os.environ.get('AUDIT_IMPORT_GRAPH'):
     pathlib.Path(graph).write_text(json.dumps({mod: sorted(deps) for mod, deps in imports.items()}))
 sys.exit(1 if bad or orphans else 0)
 PY
+python3 "$HERE/scripts/split-roots.py" --check
 
 [ "$MODE" = static ] && exit 0
 
-if [ "${#modules[@]}" -eq 0 ]; then modules=(BeamcProofs); fi
+if [ "${#modules[@]}" -eq 0 ]; then modules=(BeamcProofs BeamcProofsExtra); fi
 if [ "$MODE" = full ]; then lake build "${modules[@]}" >/dev/null; fi
 mkdir -p .lake/audit
 audit_file=$(mktemp .lake/audit/Audit.XXXXXX.lean)

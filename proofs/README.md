@@ -7,6 +7,9 @@ bash proofs/scripts/setup-aeneas.sh   # once: Aeneas/Charon + Aeneas .olean + Ma
 bash proofs/scripts/extract.sh        # regenerate proofs/BeamcCore/** (charon + aeneas, per slice)
 bash proofs/scripts/extract.sh --check
 cd proofs && lake build BeamcProofs.Abi   # one module (incremental, seconds when unchanged)
+cd proofs && lake build BeamcProofs     # default target: import closure of BeamcProofs.Top
+cd proofs && lake build BeamcProofsExtra   # every other module (station health check)
+python3 proofs/scripts/split-roots.py # regenerate BeamcProofsExtra.lean after adding or moving modules
 bash proofs/scripts/audit.sh          # static scan + full build + `#print axioms` of every constant
 bash proofs/scripts/audit.sh --static # static scan with a 3M heartbeat ceiling across BeamcProofs
 ```
