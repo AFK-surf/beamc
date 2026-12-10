@@ -8,6 +8,7 @@
 #   bash proofs/scripts/extract.sh --slice lower-rt   # lowering kernels sharing Opt SSA types
 #   bash proofs/scripts/extract.sh --slice mach       # production register validation and Mach kernels
 #   bash proofs/scripts/extract.sh --slice verify     # post-encoding validator encode::verify (V1.7c)
+#   bash proofs/scripts/extract.sh --slice cachebind  # driver cache entries' digest binding (bytes only)
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -43,7 +44,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify cachebind)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -65,6 +66,7 @@ slice_dir() {
     encode) echo "Encode" ;;
     opt) echo "Opt" ;;
     beam) echo "Beam" ;;
+    cachebind) echo "CacheBind" ;;
     *) echo "extract.sh: unknown slice '$1' (known: ${ALL_SLICES[*]})" >&2; exit 2 ;;
   esac
 }
@@ -80,6 +82,12 @@ slice_ns() {
 
 slice_starts() {
   case "$1" in
+    cachebind)
+      # The digest binding of the driver's cache entries (`META-V3-BIND`): bytes only, the
+      # digest is the trait parameter `EntryDigest`.
+      echo "crate::cachebind::check_bound"
+      echo "crate::cachebind::bind"
+      ;;
     abi)
       # The frozen ABI contract + the per-target register roles (`mach::RegInfo`).
       echo "crate::abi"

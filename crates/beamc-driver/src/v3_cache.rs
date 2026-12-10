@@ -2338,12 +2338,19 @@ pub fn add_stats(dst: &mut OptStats, src: &OptStats) {
     dst.fell_back |= fell_back;
 }
 
-fn entry_digest(key: &CacheKey, body: &[u8]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    put_part(&mut h, ENTRY_DIGEST_TAG);
-    put_part(&mut h, &key.0);
-    put_part(&mut h, body);
-    h.finish()
+/// The entry digest `H(tag, key, body)`: SHA-256 over the length-prefixed parts. The framing
+/// around it (`bind` / `check_bound`) is `beamc_core::cachebind`, extracted and proved
+/// (`proofs/BeamcProofs/Cache/Bind.lean`) for every digest function.
+struct EntrySha256;
+
+impl beamc_core::cachebind::EntryDigest for EntrySha256 {
+    fn digest(&self, tag: &[u8], key: &[u8; 32], bytes: &[u8], len: usize) -> [u8; 32] {
+        let mut h = Sha256::new();
+        put_part(&mut h, tag);
+        put_part(&mut h, key);
+        put_part(&mut h, &bytes[..len]);
+        h.finish()
+    }
 }
 
 /// The stored bytes of `R(ctx)` under `key`: the outcome (an entry, or the global marker),
@@ -2365,8 +2372,7 @@ pub fn encode_outcome(key: &CacheKey, o: &Outcome) -> Option<Vec<u8>> {
     if x.overflow {
         return None;
     }
-    let d = entry_digest(key, &x.out);
-    x.out.extend_from_slice(&d);
+    beamc_core::cachebind::bind(&EntrySha256, ENTRY_DIGEST_TAG, &key.0, &mut x.out);
     Some(x.out)
 }
 
@@ -2382,11 +2388,10 @@ pub enum EntryError {
 /// Decode the bytes stored under `key` for function slot `i`; anything but an intact outcome
 /// of slot `i` is an error (the caller treats it as a miss).
 pub fn decode_outcome(bytes: &[u8], key: &CacheKey, i: usize) -> Result<Outcome, EntryError> {
-    let body_len = bytes.len().checked_sub(32).ok_or(EntryError::Digest)?;
-    let (body, digest) = bytes.split_at(body_len);
-    if entry_digest(key, body) != digest {
-        return Err(EntryError::Digest);
-    }
+    // The body is used only through `check_bound` (`META-V3-BIND`, proved for the framing).
+    let n = beamc_core::cachebind::check_bound(&EntrySha256, ENTRY_DIGEST_TAG, &key.0, bytes)
+        .ok_or(EntryError::Digest)?;
+    let body = &bytes[..n];
     if body == GLOBAL_MAGIC {
         return Ok(Outcome::Global);
     }
