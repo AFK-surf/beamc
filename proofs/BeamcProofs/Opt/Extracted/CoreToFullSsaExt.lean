@@ -1,0 +1,215 @@
+import BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+/-!
+# Full-form translation of production SSA into `FullSsa`
+
+`programExt` is the translation of the extracted production SSA program
+(`ssa.SsaProgram`) that also produces the extended rows of `FullSsa`. It
+follows `LiftSsaExt.instr` / `termBlock` branch by branch. Each Lift row is
+lowered the way `LiftVertical.lowerBlock` lowers it: a row that has a reference
+form uses that form, and only the remaining rows become `.ext` rows. The
+target is `programExt = project ∘ LiftSsaExt.program`.
+
+Where `CoreToFullSsa.program` succeeds, `programExt` gives the same program
+(`programExt_of_program`), so the existing `program` can later be replaced by
+`programExt`. The two agree only at the program level. At an exception edge
+into a `try`/`catch` handler block, `instrExt` uses a caught row, while
+`CoreToFullSsa.instr` would use an ordinary failure jump. Such handler blocks
+start with `GetException` or `CatchValue`, and `CoreToFullSsa.instr` rejects
+both, so `CoreToFullSsa.program` is never defined when one exists.
+-/
+
+namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec FullMachine FullSsa
+open CoreToFullSsa.Internal (continuation placeFunctions moduleLayout findEntry)
+
+/-! ## Exception edges -/
+
+/-- The production ABI uses tags 1, 2 and 3 for throw, error and exit. -/
+def exceptionClass (tag : U64) : Option ExcClass :=
+  match tag.val with
+  | 1 => some .throw
+  | 2 => some .error
+  | 3 => some .exit
+  | _ => none
+
+/-- The compactor may put a reduction check in front of a landing row. -/
+def afterReductionHeader : List ssa.SsaInstr → List ssa.SsaInstr
+  | .RedsCheck _ :: body => body
+  | body => body
+
+/-- A catch edge reads the exception in its own trampoline. A try edge may
+instead go through a trampoline that only jumps to a row starting with
+`GetException`. Any other failure continuation is an ordinary control-flow
+edge. -/
+def handlerAt (f : ssa.SsaFunction) (edge : ssa.BlockId) : Option HandlerKind := do
+  let row ← f.blocks.val[edge.val]?
+  match afterReductionHeader row.instrs.val with
+  | .Prim _ .CatchValue _ none :: _ => some .catchHandler
+  | .Prim _ .GetException _ none :: _ => some .tryHandler
+  | [] => do
+    let .Jump dst _ := row.term | none
+    let landing ← f.blocks.val[dst.val]?
+    match afterReductionHeader landing.instrs.val with
+    | .Prim _ .GetException _ none :: _ => some .tryHandler
+    | _ => none
+  | _ => none
+
+def exceptionTarget (f : ssa.SsaFunction) (base : Nat) (edge : ssa.BlockId) :
+    Option ExceptionTarget := do
+  let kind ← handlerAt f edge
+  return ⟨blockPc f base edge.val, kind⟩
+
+/-- A call with an exception edge is translated on its success path with the
+existing calling convention and link checks. The separate edge says where the
+exception is caught. -/
+def callEdge : ssa.SsaInstr → Option (ssa.SsaInstr × ssa.BlockId)
+  | .CallDirect dst id args (some edge) => some (.CallDirect dst id args none, edge)
+  | .CallBif dst m n args (some edge) => some (.CallBif dst m n args none, edge)
+  | .CallApply dst m n args (some edge) => some (.CallApply dst m n args none, edge)
+  | .CallFun dst fn args (some edge) => some (.CallFun dst fn args none, edge)
+  | .Prim dst (.Bif kind m n) args (some edge) =>
+    some (.Prim dst (.Bif kind m n) args none, edge)
+  | _ => none
+
+/-- The failure edge named by the production instruction (`verify::instr_edge`). -/
+def rawFailure : ssa.SsaInstr → Option ssa.BlockId
+  | .Prim _ _ _ edge | .Add _ _ _ edge | .Sub _ _ _ edge | .Mul _ _ _ edge
+  | .CallDirect _ _ _ edge | .CallBif _ _ _ _ edge | .CallApply _ _ _ _ edge
+  | .CallFun _ _ _ edge | .RecvWait _ edge => edge
+  | .UnboxI64 _ _ edge | .IntDiv _ _ _ edge | .IntRem _ _ _ edge => some edge
+  | _ => none
+
+theorem rawFailure_eq (i : ssa.SsaInstr) :
+    ssa.verify.instr_edge i = Result.ok (rawFailure i) := by
+  cases i <;> rfl
+
+/-! ## Primitives -/
+
+/-- The production primitives with a `FullSsa` meaning (`LiftSsaExt.prim`). -/
+def primExt (_names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
+  match prim op with
+  | some old => some (.reference old)
+  | none =>
+    match op with
+    | .Raise tag => (exceptionClass tag).map .raise
+    | _ => none
+
+/-- Lower an uncaught primitive row the way `LiftVertical.lowerBlock` does. A
+row with a reference form uses it, and any other row becomes `.ext`. -/
+def lowerPrimitive (op : ExtPrim) (args : List Operand) (writes : List Nat)
+    (failure : Option Nat) : Block :=
+  match op, args, failure with
+  | .reference old, args, failure => .prim ⟨old, args, writes, failure⟩
+  | .bsTestTail width, args, failure => .prim ⟨.bsTestTail width, args, writes, failure⟩
+  | .raise kind, [arg], none => .control (.throwException kind arg (.constant .nil))
+  | op, args, failure => .ext (.primitive op args writes failure)
+
+/-- An exception edge into a handler block makes the primitive a caught row.
+Any other failure edge stays an ordinary failure continuation. -/
+def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : ExtPrim) (args : List Operand)
+    (writes : List Nat) (raw : Option ssa.BlockId) (lowered : Option Nat) : Block :=
+  match raw.bind (exceptionTarget f base) with
+  | some handler => .ext (.caughtPrimitive op args writes handler)
+  | none => lowerPrimitive op args writes lowered
+
+/-! ## Instructions, terminators, blocks -/
+
+/-- One production instruction (`LiftSsaExt.instr`). `resume` is the edge of
+the `Jump` that ends the block, passed only for the block's last instruction.
+A wait row needs it. -/
+def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (i : ssa.SsaInstr) (link : Link) (_resume : Option Edge) : Option Block :=
+  match callEdge i with
+  | some (ordinary, edge) => do
+    let .control call ← instr f base entry ordinary link | none
+    let handler ← exceptionTarget f base edge
+    return .ext (.caughtCall call handler)
+  | none =>
+    match instr f base entry i link with
+    | some (.prim body) =>
+      some (primitiveBlock f base (.reference body.op) body.args body.replacements
+        (rawFailure i) body.failBlock)
+    | some other => some other
+    | none =>
+      match i with
+      | .Prim dsts op args fail => do
+        let writes := dsts.val.map (slot entry)
+        match op, args.val, fail with
+        | .GetException, [], none => some (.ext (.landing .tryHandler writes))
+        | .CatchValue, [], none => some (.ext (.landing .catchHandler writes))
+        | _, _, _ => do
+          let translated ← primExt names op
+          let failure ← continuation f base fail
+          return primitiveBlock f base translated (args.val.map (operand entry)) writes fail failure
+      | _ => none
+
+/-- A terminator (`LiftSsaExt.term`). -/
+def termExt (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (control : ssa.SsaTerm) (link : Link) : Option Term :=
+  match control with
+  | .Raise tag reason => do
+    let cls ← exceptionClass tag
+    return .throwException cls (operand entry reason) (.constant .nil)
+  | _ => term f base entry (fun _ => none) control link
+
+/-- The row of a terminator at program point `_pc` (`LiftSsaExt.termBlock`). -/
+def termBlockExt (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (control : ssa.SsaTerm) (link : Link) (_pc : Nat) : Option Block :=
+  (termExt f base entry control link).map .control
+
+/-- The edge a wait at the end of a block resumes along: the block's `Jump`. -/
+def resumeEdge (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
+    ssa.SsaTerm → Option Edge
+  | .Jump dst args => edge f base entry dst args.val
+  | _ => none
+
+/-- The rows of a block body. Only the last instruction sees the resume edge. -/
+def bodyExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (link : Link) (resume : Option Edge) : List ssa.SsaInstr → Option (List Block)
+  | [] => some []
+  | i :: rest => do
+    let row ← instrExt names f base entry i link (if rest.isEmpty then resume else none)
+    let rows ← bodyExt names f base entry link resume rest
+    return row :: rows
+
+/-- The rows of block number `index` of `f`. -/
+def blockExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (link : Link) (b : ssa.SsaBlock) (index : Nat) : Option (List Block) := do
+  let body ← bodyExt names f base entry link (resumeEdge f base entry b.term) b.instrs.val
+  let tail ← termBlockExt f base entry b.term link (blockPc f base index + b.instrs.val.length)
+  return body ++ [tail]
+
+def functionExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (link : Link) :
+    Option (Array Block) := do
+  let entry ← f.blocks.val.head?
+  let blocks ← f.blocks.val.zipIdx.mapM fun (b, index) =>
+    blockExt names f base entry.params.val link b index
+  return blocks.flatten.toArray
+
+def moduleCodeExt (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
+    Option (Nat × Array Block) := do
+  let layout := moduleLayout p modAtom
+  let members ← layout.mapM fun (f, base) => functionExt p.atom_table.val f base link
+  return (modAtom, members.foldl (· ++ ·) #[])
+
+/-- The full-form translation of a production program. Its tables are those
+of `program`. -/
+def programExt (p : ssa.SsaProgram) (external : Exports) : Option Program := do
+  let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
+  let link := programLink p
+  let code ← modules.mapM (moduleCodeExt p link)
+  return {
+    blocks := fun m => (code.lookup m).getD #[]
+    atomTable := p.atom_table.val
+    funs := link.funs
+    exports := fun m n a =>
+      match link.exportId m n a with
+      | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
+      | none => external m n a
+  }
+
+end BeamcProofs.Opt.Extracted.CoreToFullSsa
