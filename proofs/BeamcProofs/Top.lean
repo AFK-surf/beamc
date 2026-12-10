@@ -113,9 +113,11 @@ Aeneas extraction and the Lean kernel.
 
 **Degenerate trusted models.** The theorem's content is relative to `NativeModel`, which is not
 checked against `beamrt`. These choices would make it say less than it seems to:
-* `boot` is empty: the statement is vacuous. Excluded by the premise `BootsAtExports`
-  (`Top/Boot.lean`): `boot` starts at the image's export entries only, and every entry can be
-  started, which the conclusion's first clause states;
+* `boot` is empty: the statement is vacuous. The premise `BootsAtExports` (`Top/Boot.lean`)
+  ties `boot` to the image's export table: a process starts only at an entry of it, with the
+  target's pc there, and every entry can be started (the conclusion's first clause). An empty
+  table still boots nothing; that every export of the source has an entry is the open obligation
+  `BOOT-ENTRY`;
 * `boot` misses real start states (a `beamrt` spawn path it does not model): those processes are
   not covered (`META-LOAD`; closure starts are `BOOT-CLOSURE`);
 * `abi` declares arbitrary states final (`EventFinal`): `progress` holds trivially there, and
@@ -261,10 +263,11 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (interned : model.InternedAtomsAgree)
-    (booting : model.BootsAtExports)
+    (booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
     (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
-    (∀ call process entry, obj.entries call.modAtom call.funAtom call.args.length = some entry →
+    (∀ call process entry, call.args.length ≤ maxEntryArgs →
+      obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       ∀ call process native, model.boot obj call process native →
@@ -273,10 +276,10 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
-  ⟨fun _ process _ found => by
+  ⟨fun _ process _ accepted found => by
       obtain ⟨b, booted⟩ := booting
       rw [booted]
-      exact b.boot_nonempty process found,
+      exact b.boot_nonempty process accepted found,
     compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
       coherent linked fragment interned obligations⟩
 
@@ -290,10 +293,11 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (interned : model.InternedAtomsAgree)
-    (booting : model.BootsAtExports)
+    (booting : model.BootsAtExports (a64RedsBackend obj.text).pc)
     (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
-    (∀ call process entry, obj.entries call.modAtom call.funAtom call.args.length = some entry →
+    (∀ call process entry, call.args.length ≤ maxEntryArgs →
+      obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       ∀ call process native, model.boot obj call process native →
@@ -302,10 +306,10 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
-  ⟨fun _ process _ found => by
+  ⟨fun _ process _ accepted found => by
       obtain ⟨b, booted⟩ := booting
       rw [booted]
-      exact b.boot_nonempty process found,
+      exact b.boot_nonempty process accepted found,
     compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
       coherent linked fragment interned obligations⟩
 

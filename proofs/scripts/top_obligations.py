@@ -91,6 +91,7 @@ LIFT_COVER_NEW = "LIFT-COVER-NEW: source instructions newly modelled by the refe
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
     "DRIVER-PIPELINE (B2 with P3 / Front K): the driver does not call compile_program; it runs its own pipeline (pipeline.rs parallel stages, optimize_program_prepared_cached, prune_unreachable_functions / prune_unreachable_literals after the optimizer, tree-shaking, regalloc witnesses), so DriverAgrees against compile_program's image fails whenever pruning removes code, and verify_object_tables alone cannot close DRIVER. Close by the certified build calling the extracted compile_program_with directly, or by moving the pruning into beamc-core so that the extracted pipeline is the one the driver runs",
+    "DRIVER-ENTRY-GLUE (B2): for an executable the driver changes the core image after compile_program and before writing the object: append_entry_glue_with_bundle adds the entry stub, descriptor rewrites and the BundleDesc (.text, rodata, symbols) and prune_executable_symbols drops symbols; a plain object skips both (byte-equality test). Today's checks compare against the program after the glue, so they show the writer is faithful, not that the glue left the validated image alone. B2's V1.7d-b makes verify_object_tables take the validated image and check that the glue only appends (the image's .text a prefix of the object's, symbol offsets, stack-map / pcln rows and relocations unchanged; pruning a needed symbol fails closed); this row then becomes META-ENTRY-GLUE, the glue's own content (entry stub and its call into entry_xentry, descriptor flag rewrites, BundleDesc, the added blocks and symbols), a runtime convention with no specification in core",
 ]
 # Mach -> ISA (the ENCODE scope). MachOp constructors split five ways (EffectOp and EnvEffectOp
 # are read from Top/Obligations.lean); the script checks the split is a partition of the
@@ -237,7 +238,7 @@ KNOWN_TSV = "SpecFuzz/corpus/known.tsv"
 # Classes found by a differential whose known file has not landed yet (one row each, by hand; a
 # row moves to its file's mechanical count when the file lands).
 SPEC_OTP_PENDING = [
-    "module level (SF, LiftGuard.projectSource / sourceStep): selective receive - a message the process sent itself is not seen by receive ... after 0, since FullMachine.waitTimeout does not call runtime.wait for a zero timeout (84 cases once F-A's timeout opcode runs them; spec error, Front C)",
+    ("selective receive: after 0 never polls the world (spec, Front C)", "module level (SF, LiftGuard.projectSource / sourceStep): selective receive - a message the process sent itself is not seen by receive ... after 0, since FullMachine.waitTimeout does not call runtime.wait for a zero timeout (84 cases once F-A's timeout opcode runs them; spec error, Front C)"),
 ]
 # Outside the theorem: compiler output not in Image (owner open).
 IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites and the export entries (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
@@ -331,7 +332,7 @@ THEOREM_BINDERS = {
     "obligations": ("open", "EndToEndObligations: OPEN TOTAL"),
     "coherent": ("premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"),
     "linked": ("premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"),
-    "booting": ("premise", "NativeModel.BootsAtExports: the model's boot is an ExportBoot (Top/Boot.lean): processes start only at the image's export entries, and every entry can be started; what stays trusted is ExportBoot.entered (META-LOAD)"),
+    "booting": ("premise", "NativeModel.BootsAtExports at the ISA's pc: the model's boot is an ExportBoot (Top/Boot.lean): processes start only at the image's export entries with the pc there, and every entry can be started; what stays trusted is ExportBoot.entered (META-LOAD)"),
     "fragment": ("premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"),
     "interned": ("premise", "NativeModel.InternedAtomsAgree: beamrt interns the caller-sensitive atoms erlang / load_nif after the loader's table: at their index in model.link.names when the program has them, past the table otherwise (META-RT class: guaranteed by the runtime loader, not proved)"),
 }
@@ -339,14 +340,15 @@ THEOREM_BINDERS = {
 # over its subject; "premise" rows are guaranteed outside the proof and counted in PREMISES.
 CONCLUSION_ANTECEDENTS = {
     "model.boot": ("domain", "every process the loader starts"),
-    "obj.entries": ("domain", "every exported entry of the image (non-vacuity: each one can be booted)"),
+    "call.args.length": ("domain", "every argument list the runtime accepts (at most CTX_X_MAX_ARGS)"),
+    "obj.entries": ("domain", "every exported entry of the image (each one can be booted; that the table is complete is BOOT-ENTRY)"),
     "SourceBoot": ("domain", "every source entry of that process"),
     "SafeFrom": ("premise", "the source has defined behavior from the entry across every block and wake-up (guaranteed by the user: the BEAM program)"),
 }
 CONCLUSION_PREMISES = [(k, v[1]) for k, v in CONCLUSION_ANTECEDENTS.items() if v[0] == "premise"]
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
-    ("META-LOAD", "ExportBoot.entered is the state beamrt's spawn path (start_compiled, make_process, copy_args) builds before jumping to an export entry, and every beamrt start at an exported function goes through it (that boot has the ExportBoot shape and is non-empty is the premise booting); closure starts are the open item BOOT-CLOSURE"),
+    ("META-LOAD", "ExportBoot.entered is the state of the compiled code's entry after beamrt's spawn trampoline (start_compiled, make_process, copy_args, the boxed entry of spawn_compiled) for at most CTX_X_MAX_ARGS arguments, and every beamrt start at an exported function goes through it; a spawn whose argument copy collects and leaves a pending exit never reaches the entry (the process exits before running); that boot has the ExportBoot shape at the ISA's pc is the premise booting, that the export table is complete is BOOT-ENTRY; closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress (since Front B V1.2 the x86 CF is an Option Bool and reading it undefined, after idiv, is stuck: that this stuck state counts relies on this clause); abi.failStopAt marks exactly the states at which beamrt ends the instance and nothing else: the FatalBlock exits (fatal::out_of_memory: native _exit(75), Wasm FatalBlock kind 1, from the allocator, heap-block, stack-slab, mailbox-node, GC-space and NIF-binary failures; fatal::collection_short and the explicit runtime aborts: native abort(), Wasm kind 2) and the runtime panics on every target (a panic hook ends the instance before any unwinding: native abort(), Wasm FatalBlock kind 2, #1025; the linked runtime archive is panic = abort on every target, #1035); the list is the runtime line's audit of the fail-stop exits at the #972 merge. A fail-stop can cut a runtime primitive in the middle: the trace keeps the events emitted before it, and effects of that primitive outside the instance (data a host port already accepted, a prim_file offset already advanced, a message already queued to one of several receivers) are not events and are not covered; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4); R-GROW is also stated at the ISA level as X86GrowThunk / A64GrowThunk (Sim/MachToIsa/X86GrowSite.lean, A64GrowMachEv.lean; Front B V1.6b), from which RowSat (.grow) is proved: not instantiated (beamrt's naked_asm thunk, asm_ctx.rs:3721-3790, is outside the extracted code), consistency witnesses x86GrowThunk_consistent / a64GrowThunk_consistent"),
     ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits; V1.4 adds one AArch64 rule, ExecA64.pair (STP/LDP, Arm ARM C6.2; writeback only with an SP base, LDP rt1 = rt2 and STNP/LDNP excluded), covered by the DiffFuzz executable step (execA64Step sound and complete); V1.5 adds ExecA64.blr (BLR, Arm ARM C6.2) and ExecX86.callReg (CALL r/m64 register form, Intel SDM vol. 2A), both covered by the DiffFuzz executable steps; SP alignment checks (AArch64 SP-based accesses with a misaligned SP fault on hardware) are not modelled"),
@@ -592,6 +594,10 @@ def known_classes(root):
             counts[key] = counts.get(key, 0) + 1
     if not counts:
         fail("%s has no case: SPEC-OTP would read as closed" % KNOWN_TSV)
+    landed = {key.split(": ", 1)[-1] for key in counts}
+    for cls, _ in SPEC_OTP_PENDING:
+        if cls in landed:
+            fail("SPEC_OTP_PENDING class %r is now in a known*.tsv: drop the hand row" % cls)
     return sorted(counts.items(), key=lambda kv: -kv[1])
 
 
@@ -676,8 +682,9 @@ def main(obligations_file):
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
-        ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known*.tsv, %d cases; %d pending)" % (sum(n for _, n in known), len(SPEC_OTP_PENDING)),
-         len(known) + len(SPEC_OTP_PENDING), "mechanical (classes of %s)" % KNOWN_TSV),
+        ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known*.tsv, %d cases)" % sum(n for _, n in known),
+         len(known) + len(SPEC_OTP_PENDING),
+         "mechanical (classes of known*.tsv) + %d pending (by hand)" % len(SPEC_OTP_PENDING)),
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
          % sum(n for _, n in malformed), 1, "mechanical count, one row"),
         ("IMAGE-DATA: compiler data sections outside Image", 1, "non-mechanical"),
@@ -772,7 +779,7 @@ def main(obligations_file):
     print("  SPEC-OTP classes (owner F-B; a class closes when known.tsv has no case of it):")
     for cls, n in known:
         print("    %4d  %s" % (n, cls))
-    for p in SPEC_OTP_PENDING:
+    for _, p in SPEC_OTP_PENDING:
         print("     pending  " + p)
     print("  SPEC-UNMODELED (textual .malformed occurrences per file, not producing sites; see SPEC_MALFORMED_DIR):")
     for rel, n in malformed:
