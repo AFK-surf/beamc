@@ -1677,6 +1677,38 @@ crate::os_thunk!(
 mod tests {
     use super::*;
 
+    /// `may_create_offheap_binary` (the primitives `prim_impl` collects before) and the
+    /// compiler's `lower_rt::instr_may_collect` name the same primitives: every primitive code
+    /// the runtime lists is the code of a primitive the compiler lists, and back.
+    #[test]
+    fn collecting_prims_match_the_compiler() {
+        use beamc_core::ssa::{PrimOp, SsaInstr, ValId};
+        let compiler: [PrimOp; 2] = [
+            PrimOp::BsCreateBin {
+                unit: 8,
+                segments: Vec::new(),
+            },
+            PrimOp::GetException,
+        ];
+        let mut codes = Vec::new();
+        for op in compiler.iter() {
+            let ins = SsaInstr::Prim {
+                dsts: vec![ValId(0)],
+                op: op.clone(),
+                args: Vec::new(),
+                fail: None,
+            };
+            assert!(beamc_core::lower_rt::instr_may_collect(&ins), "{op:?}");
+            let mut out = Vec::new();
+            let code = beamc_core::encode::serialize_prim(op, &mut out);
+            assert!(may_create_offheap_binary(code), "{op:?} (code {code})");
+            codes.push(code);
+        }
+        for code in 0..1024u32 {
+            assert_eq!(may_create_offheap_binary(code), codes.contains(&code), "code {code}");
+        }
+    }
+
     #[test]
     fn float_box_keeps_only_tagged_terms_visible_to_gc() {
         let stack = crate::asm_ctx::alloc_stack(64 * 1024);

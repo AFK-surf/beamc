@@ -223,6 +223,7 @@ python3 "$here/project-shape.py" "$work/shape-out/BeamcCore/LowerRt" "$work/Shap
     --start-from crate::lower_rt::lower_program \
     --start-from crate::lower_rt::low_program_from \
     --start-from crate::lower_rt::stackmap_check::verify_lower_rt \
+    --start-from crate::lower_rt::instr_may_collect \
     --dest-file "$work/stackmap.llbc")
 aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$work/stackmap-out" \
   -subdir BeamcCore/LowerRt -namespace BeamcCore.LowerRt "$work/stackmap.llbc"
