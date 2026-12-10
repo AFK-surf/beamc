@@ -22,12 +22,12 @@ ALL = GROUPS + ["BackendSim"]
 
 # Layer 1: BACKEND-COMPOSE = the BackendSim deliverables (Lean) + these premises (non-mechanical).
 # P-REPR (G2) and MachEv (G1) are sub-tasks 1-2 of V2's decomposition of `simulates` (WEIGHTS) and
-# are counted there; the ISA meaning of control and call ops is the Mach->ISA layer.
+# are counted there; the byte facts of call / runtime / frame ops are the MachEv layer.
 COMPOSE_PREMISES = [
     "P-SPREL: root locations hold the current values (SafepointRelFull; value part of P-RA-LIVE)",
     "P-OPND: operands of a safepoint call are not roots",
     "binding the GC witnesses (spAt, place, frameRA, frames) to native states",
-    "binding the ENCODE witness opAddr to the image layout the selection's groups run over",
+    "binding the ENCODE witness opAddr to the image layout the selection's groups run over (B2, V1.9: verify_encoded soundness supplies the real opAddr and non-empty byte spans; until then opAddr is a free witness and an empty span meets block)",
     "using gc_preserves_full with the coverage GcCovered hands over",
 ]
 # Layer 3: optimizer stages expanded. The input premises of proved passes are read from
@@ -84,6 +84,28 @@ LIFT_BRIDGE = "LIFT-CAUGHTCALL-BRIDGE: relate LiftSsaExt's caughtCall encoding (
 DRIVER_ITEMS = [
     "verify_object_tables (B2 V1.7d): decode the final sections and compare with the image",
     "cache-key argument for backend_cache (note: backend_cache::build_id is still path + size + mtime, so a replaced compiler binary can share entries; B2 V1.7b makes it a content hash)",
+]
+# Mach -> ISA (the ENCODE scope). MachOp constructors split four ways; the
+# script checks the split is a partition of the extracted MachOp and that EffectOp matches
+# Top/Obligations.lean. ENCODE quantifies over EffectOp only; per-op block lemmas are read from
+# FragX86 / FragA64 (the per-op lemmas on the extracted emit_op, which production calls op by op).
+MACH_CONTROL = ["Label", "Jmp", "Jcc"]
+# Their meaning is part of MachEv (G1); one row per (op, ISA) for the byte facts MachEv needs.
+# Fixups: func_fixups / branch islands (CallFunc, TailJmpFunc) and switch tables (TailJmpInd,
+# B3's SWITCH-TABLE) are checked by verify_encoded itself (ENCODE, V1.9); B2's opaque rows
+# rt-thunk, grow, sites and shared stubs cover the unextracted expected bytes.
+MACH_EVENT_OPS = ["CallFunc", "CallRt", "TailJmpFunc", "GrowStack", "FrameEnter", "FrameExit", "Ret",
+                  "Trap", "CallInd", "TailJmpInd"]
+# Data ops effOp does not model yet: one row per (op, ISA) for effOp semantics + block lemma.
+# LeaSym's relocation (B3's LEASYM-RELOC) and PrimDesc's patched ID (B3's PRIM-PATCH) close with
+# these rows; their unextracted parts are B2's opaque rows sym-names, prim and witness-prims.
+MACH_DATA_NO_EFFECT = ["DivRem", "LeaSym", "PrimDesc", "LoadIdx", "FloatNeg", "FloatCmp"]
+# Byte facts of the production encoder that the per-op lemmas do not give.
+ENCODE_GAPS = [
+    "ENC-X86-REL8 (Front B, V1.R1): x86 Jmp/Jcc bytes after x86_relax (rel32 shortened to rel8, code moved)",
+    "ENC-A64-BRANCH (Front B + B2): A64 Jmp/Jcc bytes after relax_with_tbz and the a64_pairs fused groups (cbz / tbz); B2's opaque row a64-pair is the validator side",
+    "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, FragX86 register ranges) shown for every op the selector emits",
+    "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits",
 ]
 # Scope: one row per translation validator the conclusion relies on that does not run in a default
 # build. The conclusion covers only builds in which it ran. A row is deleted when the
@@ -231,6 +253,14 @@ def input_premises(root):
     return rows
 
 
+def effect_ops(root):
+    src = open(root + "/BeamcProofs/Top/Obligations.lean").read()
+    d = re.search(r"^def EffectOp : .*?\n(.*?)\n  \| _ => False", src, re.S | re.M)
+    if not d:
+        fail("EffectOp not found in Top/Obligations.lean")
+    return re.findall(r"\.(\w+) \.\.", d.group(1))
+
+
 def mach_ops(root):
     types = open(root + "/BeamcCore/Encode/Types.lean").read()
     body = re.search(r"^inductive mach\.MachOp where\n(.*?)\n\n", types, re.S | re.M).group(1)
@@ -276,7 +306,11 @@ def main(obligations_file):
 
     ctors, covered = mach_ops(root)
     premises = input_premises(root)
-    machop_open = {isa: len(ctors) - len(c) for isa, c in covered.items()}
+    effect = effect_ops(root)
+    parts = [set(effect), set(MACH_CONTROL), set(MACH_EVENT_OPS), set(MACH_DATA_NO_EFFECT)]
+    if sum(len(x) for x in parts) != len(ctors) or set().union(*parts) != set(ctors):
+        fail("MachOp split (EffectOp / control / MachEv / no effOp meaning) is not a partition of %s"
+             % " ".join(ctors))
 
     expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
     plain = [f for f in obl if f[1] not in expanded]
@@ -291,9 +325,16 @@ def main(obligations_file):
         ("BACKEND-COMPOSE: [D] deliverables, weighted (%d fields)" % len(deliver),
          sum(weight(f[1]) for f in deliver), "fields mechanical, weights from WEIGHTS"),
         ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
-        ("Mach->ISA ops x ISA without a per-op lemma (%s)" % ", ".join(
-            "%s %d/%d" % (isa, len(c), len(ctors)) for isa, c in covered.items()),
-         sum(machop_open.values()), "mechanical (parsed from FragX86 / FragA64)"),
+        ("ENCODE: EffectOp ops x ISA without a block lemma (%s)" % ", ".join(
+            "%s %d/%d" % (isa, len([o for o in effect if o in c]), len(effect)) for isa, c in covered.items()),
+         sum(len([o for o in effect if o not in c]) for c in covered.values()),
+         "mechanical (EffectOp from Top/Obligations.lean, lemmas from FragX86 / FragA64)"),
+        ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
+         len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
+        ("MachEv (G1) byte facts: call / runtime / frame ops x ISA", len(MACH_EVENT_OPS) * len(covered),
+         "mechanical (constructor partition)"),
+        ("ENCODE gaps of the production encoder (branch relaxation, fusion, lemma side conditions)",
+         len(ENCODE_GAPS), "non-mechanical"),
         ("optimizer: input premises of proved passes (Top/OptimizerInputs.lean)", len(premises),
          "mechanical"),
         ("optimizer: 7 Route B validators + forward wiring", len(OPTIMIZER_ITEMS), "non-mechanical"),
@@ -328,9 +369,14 @@ def main(obligations_file):
     print("  BACKEND-COMPOSE premises:")
     for p in COMPOSE_PREMISES:
         print("    " + p)
-    print("  Mach ops without a per-op ISA lemma:")
+    print("  EffectOp ops without a block lemma:")
     for isa, c in covered.items():
-        print("    %-8s %s" % (isa, " ".join(x for x in ctors if x not in c)))
+        print("    %-8s %s" % (isa, " ".join(x for x in effect if x not in c) or "-"))
+    print("  data ops without an effOp meaning (per ISA): " + " ".join(MACH_DATA_NO_EFFECT))
+    print("  MachEv byte facts (per ISA): " + " ".join(MACH_EVENT_OPS))
+    print("  ENCODE gaps:")
+    for p in ENCODE_GAPS:
+        print("    " + p)
     print("  optimizer input premises (Top/OptimizerInputs.lean):")
     for row, name, subject in premises:
         print("    row %-3s %-70s %s" % (row, name, subject))
