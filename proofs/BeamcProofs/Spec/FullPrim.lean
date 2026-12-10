@@ -1213,4 +1213,99 @@ protected theorem Prim.eval_bsStartMatch_live (runtime : Runtime World) (caller 
         unfold getCtx at h
         simp at h
 
+/-! ## Result shapes of the primitives a `Prim` row lowers to -/
+
+/-- A value that is not a raw machine word. -/
+abbrev FullVal.NotRaw (v : FullVal) : Prop := (∀ n, v ≠ .i64 n) ∧ ∀ b, v ≠ .f64 b
+
+private theorem mapPutMany_values {exact : Bool} {process process' : Process World}
+    {results : List FullVal} {trace : Trace} :
+    ∀ {entries : List (FullVal × FullVal)} {args : List FullVal},
+      mapPutMany exact process entries args = .values results process' trace →
+      ∃ updated, results = [.map updated]
+  | entries, [], h => by
+    simp only [mapPutMany, PrimOutcome.values.injEq] at h
+    exact ⟨entries, h.1.symm⟩
+  | _, [_], h => by simp [mapPutMany] at h
+  | _, _ :: _ :: _, h => by
+    simp only [mapPutMany] at h
+    split at h
+    · cases h
+    · exact mapPutMany_values h
+
+private theorem getCtx_notRaw {process : Process World} {v : FullVal}
+    (present : (getCtx process v).isSome = true) : v.NotRaw := by
+  cases v <;> simp_all [getCtx, FullVal.NotRaw]
+
+/-- Primitives whose results are never raw machine words. -/
+def Prim.termResults : Prim → Bool
+  | .floatBox | .putMapAssoc | .putMapExact | .updateRecord .. | .rawRaise | .reRaise
+  | .bsStartMatch | .bsGetPosition | .bsSetPosition | .bsGetTail | .recvNext
+  | .recvMarkerReserve | .recvMarkerBind | .recvMarkerUse | .recvMarkerClear => true
+  | _ => false
+
+theorem Prim.eval_termResults {runtime : Runtime World} {caller : Nat} {process process' : Process World}
+    {p : Prim} {args results : List FullVal} {trace : Trace} (term : p.termResults = true)
+    (run : Prim.eval runtime caller process p args = .values results process' trace) :
+    ∀ v ∈ results, v.NotRaw := by
+  cases p <;> simp only [Prim.termResults, Bool.false_eq_true] at term
+  all_goals change evalIndependent runtime process _ args = _ at run
+  case putMapAssoc | putMapExact =>
+    rcases args with _ | ⟨m, rest⟩
+    · simp at run
+    · cases m <;> simp only [evalIndependent] at run <;> try cases run
+      obtain ⟨updated, rfl⟩ := mapPutMany_values run
+      simp [FullVal.NotRaw]
+  all_goals
+    simp only [evalIndependent] at run
+    repeat' (split at run)
+    all_goals first
+      | contradiction
+      | (cases run; done)
+      | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; simp [FullVal.NotRaw]; done)
+      | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run
+         intro v member
+         simp only [List.mem_singleton] at member
+         subst member
+         exact getCtx_notRaw (by assumption))
+
+/-- The float conversions return one unboxed float. -/
+theorem Prim.eval_floatResult {runtime : Runtime World} {caller : Nat} {process process' : Process World}
+    {p : Prim} {args results : List FullVal} {trace : Trace} (float : p = .floatUnbox ∨ p = .floatFromTerm)
+    (run : Prim.eval runtime caller process p args = .values results process' trace) :
+    ∃ bits, results = [.f64 bits] := by
+  rcases float with rfl | rfl
+  all_goals change evalIndependent runtime process _ args = _ at run
+  all_goals
+    rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+    · simp at run
+    · cases a <;> simp only [evalIndependent] at run
+      all_goals first
+        | contradiction
+        | (cases run; done)
+        | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩)
+        | (split at run
+           · obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩
+           · cases run)
+    · simp at run
+
+/-- The unboxed tests return one truth value. -/
+theorem Prim.eval_truthResult {runtime : Runtime World} {caller : Nat} {process process' : Process World}
+    {p : Prim} {args results : List FullVal} {trace : Trace}
+    (test : p = .isFloat ∨ ∃ width unit, p = .bsEnsureAtLeast width unit false)
+    (run : Prim.eval runtime caller process p args = .values results process' trace) :
+    ∃ b, results = [.bool b] := by
+  rcases test with rfl | ⟨width, unit, rfl⟩
+  all_goals change evalIndependent runtime process _ args = _ at run
+  all_goals
+    rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+    · simp at run
+    · simp only [evalIndependent] at run
+      repeat' (split at run)
+      all_goals first
+        | contradiction
+        | (cases run; done)
+        | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩)
+    · simp at run
+
 end BeamcProofs.Spec
