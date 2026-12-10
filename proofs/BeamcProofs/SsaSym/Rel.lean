@@ -16,7 +16,14 @@ open Spec FullMachine FullSsa
 instance, equality on the values that dominate the point). -/
 structure RegRel (R : RegFile → RegFile → Prop) : Prop where
   refl : ∀ regs, R regs regs
-  write : ∀ r₁ r₂ slot v, R r₁ r₂ → R (r₁.write slot v) (r₂.write slot v)
+  /-- Setting one slot to the same contents on both sides (a write, or clearing it, as
+  `recvPeek` does on an empty mailbox) keeps the relation. -/
+  update : ∀ r₁ r₂ slot (o : Option FullVal), R r₁ r₂ →
+    R (fun k => if slot = k then o else r₁ k) (fun k => if slot = k then o else r₂ k)
+
+theorem RegRel.write {R : RegFile → RegFile → Prop} (rel : RegRel R) {r₁ r₂ : RegFile}
+    (slot : Nat) (v : FullVal) (h : R r₁ r₂) : R (r₁.write slot v) (r₂.write slot v) :=
+  rel.update r₁ r₂ slot (some v) h
 
 def FrameRel (R : RegFile → RegFile → Prop) (a b : Frame) : Prop :=
   R a.regs b.regs ∧ { a with regs := fun _ => none } = { b with regs := fun _ => none }
@@ -45,8 +52,8 @@ def AgreeOff (S : List Nat) (r₁ r₂ : RegFile) : Prop := ∀ k, k ∉ S → r
 
 theorem agreeOff_regRel (S : List Nat) : RegRel (AgreeOff S) where
   refl _ _ _ := rfl
-  write r₁ r₂ slot v h k hk := by
-    simp only [RegFile.write]
+  update r₁ r₂ slot o h k hk := by
+    dsimp only
     split
     · rfl
     · exact h k hk
