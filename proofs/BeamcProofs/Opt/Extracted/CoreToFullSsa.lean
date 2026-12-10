@@ -423,6 +423,8 @@ def term (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
   | .TailCallFun id args, _ => some (.callClosure (operand entry id) (args.val.map (operand entry)) .tail)
   | .TailCallApply modId funId args, _ =>
     some (.callApply (operand entry modId) (operand entry funId) (args.val.map (operand entry)) .tail)
+  -- Value id 0 is reserved and reads as no value (`Operand.read`), so this row is stuck: the
+  -- terminator has no successor, and the source semantics is undefined there.
   | .Unreachable, _ => some (.ret (.param 0))
   | _, _ => none
 

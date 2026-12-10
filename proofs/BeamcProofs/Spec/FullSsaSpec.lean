@@ -13,6 +13,8 @@ inductive Operand where
   deriving Repr
 
 def Operand.read (params : RegFile) : Operand → Option FullVal
+  -- Id 0 is reserved and has no value: a row reading it is stuck (`CoreToFullSsa` lowers
+  -- the `Unreachable` terminator to `.ret (.param 0)`).
   | .param 0 => none
   | .param (slot + 1) => params slot
   | .constant value => some value
