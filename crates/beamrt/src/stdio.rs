@@ -20,16 +20,15 @@
 //! Like OTP's, it writes `put_chars` to fd 2, keeps `getopts`/`setopts`, and answers any other
 //! request, input included, with `{error, {request, Request}}`.
 //!
-//! Unlike `user`, which starts on the first lookup of a group leader, `standard_error` is
-//! started and registered when the program is initialized, before any of its code runs: it is
-//! found by name, and a name lookup that started a server would race with every other first
-//! lookup. It is a system process (it never keeps an executable alive).
-//!
-//! The name belongs to the program once the program registers it (kernel's `standard_error`
-//! server does, from `register/2`): the program's process takes the name over in one step
-//! (`scheduler::register_name_over`). The runtime's server keeps running without a name and
-//! answers whatever is still sent to its pid, so no write in flight is lost. As in OTP,
-//! nothing answers under the name after the program's own server ends.
+//! Who owns the name is decided when the program is linked. A program that contains a module
+//! named `standard_error` (kernel's, once linked and kept by the tree shaker) gets no runtime
+//! server: as in OTP, the name is there once kernel starts that module's server, and
+//! `io:format(standard_error, ...)` is `badarg` before. Any other program gets the runtime's
+//! server, started and registered when the program is initialized, before any of its code
+//! runs (it is found by name, and a name lookup that started a server would race with every
+//! other first lookup). `register/2` has no special case for the name: while it is taken,
+//! registering it is `badarg`, as for any name. It is a system process (it never keeps an
+//! executable alive).
 
 use crate::bif::{self, BifResult, Exc};
 use crate::heap;
@@ -40,11 +39,11 @@ use crate::scheduler;
 use crate::term::Eterm;
 use beamc_core::abi;
 use std::sync::atomic::Ordering;
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 static USER: OnceLock<Eterm> = OnceLock::new();
-/// The runtime's `standard_error` server, set before the program's code runs.
-static STANDARD_ERROR: OnceLock<Eterm> = OnceLock::new();
+/// Whether the runtime's `standard_error` server was started.
+static STANDARD_ERROR: Once = Once::new();
 
 /// The `user` I/O server (started on first use).
 pub fn user_pid() -> Eterm {
@@ -55,26 +54,18 @@ pub fn user_pid() -> Eterm {
     })
 }
 
-/// Starts and registers the runtime's `standard_error` server. Called once, while the program
-/// is initialized and before any of its code runs.
+/// Starts and registers the runtime's `standard_error` server, unless the program contains a
+/// module named `standard_error` (kernel's), whose server owns the name. Called once, while the program is
+/// initialized and before any of its code runs.
 pub(crate) fn start_standard_error() {
-    STANDARD_ERROR.get_or_init(|| {
+    let name = crate::atom!("standard_error");
+    if crate::program::has_module(name.atom_id()) {
+        return;
+    }
+    STANDARD_ERROR.call_once(|| {
         let pid = scheduler::spawn_user_io(UserIo::standard_error());
-        scheduler::register_name(crate::atom!("standard_error"), pid);
-        pid
+        scheduler::register_name(name, pid);
     });
-}
-
-/// `register(Name, Who)` from the program. For `standard_error`, `Who` takes the name over
-/// from the runtime's server in one step under the registry lock: the name is never
-/// unregistered in between, and a `Who` that cannot take a name leaves it as it was. The
-/// runtime's server keeps running without the name.
-pub(crate) fn register(name: Eterm, who: Eterm) -> bool {
-    let runtime = STANDARD_ERROR
-        .get()
-        .copied()
-        .filter(|&pid| name == crate::atom!("standard_error") && pid != who);
-    scheduler::register_name_over(name, who, runtime)
 }
 
 /// The group leader of `p` (`user` unless set).
@@ -766,50 +757,6 @@ fn take_chars(buf: &[u8], n: usize, unicode: bool) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::scheduler::{spawn_and_wait, SpawnOpts};
-
-    /// Lookups racing with the program's `register(standard_error, Who)` always find a
-    /// holder: the runtime's server until the hand-over, the program's process after it.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn standard_error_is_never_unregistered_while_the_program_takes_it() {
-        use std::sync::atomic::AtomicBool;
-        scheduler::runtime();
-        start_standard_error();
-        let name = crate::atom!("standard_error");
-        let runtime = scheduler::whereis(name).expect("registered at start");
-        let own = scheduler::spawn_rust(
-            |p| {
-                let _ = p.receive_any(None);
-            },
-            SpawnOpts::default(),
-            None,
-        );
-        let done = AtomicBool::new(false);
-        let missed = std::thread::scope(|s| {
-            let readers: Vec<_> = (0..4)
-                .map(|_| {
-                    s.spawn(|| {
-                        let mut missed = 0;
-                        while !done.load(Ordering::Acquire) {
-                            missed += usize::from(scheduler::whereis(name).is_none());
-                        }
-                        missed
-                    })
-                })
-                .collect();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            assert!(register(name, own));
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            done.store(true, Ordering::Release);
-            readers.into_iter().map(|r| r.join().unwrap()).sum::<usize>()
-        });
-        assert_eq!(missed, 0);
-        assert_eq!(scheduler::whereis(name), Some(own));
-        assert_ne!(own, runtime);
-        // Not the program's process: refused, and the name stays where it is.
-        assert!(!register(name, runtime));
-        assert_eq!(scheduler::whereis(name), Some(own));
-    }
 
     #[test]
     fn nested_io_requests_use_rooted_cursors() {

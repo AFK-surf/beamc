@@ -154,12 +154,12 @@ A program built without kernel still gets two I/O servers from `beamrt` (`crates
 | Name | Started | Writes | Without kernel on a real BEAM |
 | --- | --- | --- | --- |
 | `user` (`standard_io`) | On the first lookup of a process's group leader. OTP-boot programs set their own group leaders, so it does not start there. | fd 1; reads fd 0 | No `user` process |
-| `standard_error` | When the program is initialized, before any of its code runs. It is found by name, and starting it on a name lookup would race with concurrent first lookups. | fd 2; input requests answer `{error, {request, Request}}` | No `standard_error` process |
+| `standard_error` | When the program is initialized, before any of its code runs, unless the program contains a module named `standard_error` (kernel's), whose server owns the name once kernel starts it. It is found by name, and starting it on a name lookup would race with concurrent first lookups. | fd 2; input requests answer `{error, {request, Request}}` | No `standard_error` process |
 
-`registered/0` therefore lists `standard_error` from the start. The name belongs to the program once the program registers it, as kernel's `standard_error:server/0` does with `register(standard_error, self())`:
-- The program's process takes the name over in one step.
-- The runtime's server keeps running without a name, an idle system process, and answers whatever is still sent to its pid, so no write in flight is lost. In a program that boots kernel, `processes/0` therefore lists it next to kernel's server.
-- As in OTP, nothing answers under the name after the program's own server ends.
+Who owns the name `standard_error` is decided when the program is linked, so `register/2` has no special case for it. The test is whether the linked program contains a module named `standard_error`. With tree shaking, an input module is kept when its name appears as an atom in any kept module (`crates/beamc-driver/src/treeshake.rs`). So `io:format(standard_error, ...)` anywhere in the program keeps kernel's `standard_error.beam` whenever that file is among the inputs.
+- A program without such a module gets the runtime's server, and `registered/0` lists `standard_error` from the start. While the name is taken, `register(standard_error, Pid)` is `badarg`, as for any name; otherwise the usual rules apply.
+- A program with the module gets no runtime server. As in OTP, the name is there once kernel's `standard_error` server runs. Before that, `whereis(standard_error)` is `undefined` and `io:format(standard_error, ...)` is `badarg`.
+- A program that does not start kernel should therefore not have kernel's `standard_error.beam` among its inputs.
 
 ## OTP BIF dispatch coverage
 
