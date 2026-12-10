@@ -1,0 +1,9 @@
+# Owners of the optimizer input premise rows: K2's per-pass preservation line
+# shrinks; rows on Route B's path move to Front K; rows with no work in flight are orphans.
+#kind dict
+["1", "Front K (Route B validator + verify_code(g) in the wrapper)"]
+["8", "Front K (Route B validator + verify_code(g))"]
+["12", "Front K (Route B validator + verify_code(g))"]
+["16", "Front K (Route B validator + verify_code(g))"]
+["6", "orphan (bsm hoist); closing it by tco_preserves needs SizeOK of the tco output, which has no runtime source since #912 was reverted"]
+["9", "orphan (sroa_phis output)"]

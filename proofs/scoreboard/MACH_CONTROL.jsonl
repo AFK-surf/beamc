@@ -1,0 +1,10 @@
+# Mach -> ISA (the ENCODE scope). MachOp constructors split five ways (EffectOp and EnvEffectOp
+# are read from Top/Obligations.lean); the script checks the split is a partition of the
+# extracted MachOp. EnvEffectOp ops (DivRem, LeaSym, PrimDesc, FloatNeg) have an effOp meaning and block
+# lemmas whose premise is the Mach env agreeing with the target and the image's patched fields
+# (EncodedPatched*); one row per (op, ISA) until Top's block takes that premise (V5). ENCODE quantifies over EffectOp only; per-op block lemmas are read from
+# FragX86 / FragA64 (the per-op lemmas on the extracted emit_op, which production calls op by op).
+#kind list
+"Label"
+"Jmp"
+"Jcc"

@@ -1,0 +1,6 @@
+# Further known-disagreement files of the same corpus directory (known*.tsv besides known.tsv, for
+# example the module-level differential): tab-separated, the discrepancy class in the last column;
+# each class is one SPEC-OTP row, labelled with its file.
+# Classes found by a differential whose known file has not landed yet (one row each, by hand; a
+# row moves to its file's mechanical count when the file lands).
+#kind list

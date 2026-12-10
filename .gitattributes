@@ -1,0 +1,4 @@
+# Scoreboard data and the F0 tables: one entry per line, so additions from two branches are both
+# kept (proofs/scripts/top_obligations.py fails closed on a repeated entry).
+proofs/scoreboard/*.jsonl merge=union
+proofs/F0/*.md merge=union

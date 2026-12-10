@@ -1,0 +1,4 @@
+# Each EncodedEv* arm must name an op listed here, and every listed theorem must exist.
+#kind dict
+["x86_64", ["X86Frame.lean", "X86FrameEmit.lean", "X86FrameMachEv.lean", "Trap.lean", "X86CallEmit.lean", "X86Call.lean", "X86CallMachEv.lean", "X86BlockSym.lean", "RetTrapMachEv.lean", "X86GrowSite.lean", "X86GrowMachEv.lean"]]
+["aarch64", ["A64FrameCore.lean", "A64Frame.lean", "A64Grow.lean", "Trap.lean", "A64FrameEv.lean", "A64Call.lean", "A64CallEv.lean", "A64BlockSym.lean", "RetTrapMachEv.lean", "A64GrowMachEv.lean"]]

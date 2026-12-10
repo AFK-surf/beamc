@@ -1,0 +1,4 @@
+# Split out of liftHop (L2-L4); Front C does not count it again when decomposing liftHop.
+# L4b: the lift-side counterpart of the F groups of SCOPE-FRAGMENT that have landed in the reference.
+#kind scalar
+"LIFT-L4B (owner: Front C; split from liftHop L4): for each landed F group (F3 floats, F4 set_tuple_element / get_record_field / put_record incl. {M,N} creation of another module's record, F5 bits), the lift output of that source instruction refines the reference step (LiftReverse.Coverage sites under LIFT-COVER-NEW, then the per-row simulation); for 189 / 191 it is proved against the lifter after #1001 (RC), whose RecordRef::Local / External matches the reference's RecordRef; the lifter on main before #1001 maps both to one RecordRef and skips the exported check"

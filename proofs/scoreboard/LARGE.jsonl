@@ -1,0 +1,3 @@
+#kind dict
+["lowHop", "C2, sub-tasks LOWHOP_OPEN (L2, L3, L5 discharged on the old CoreToFullSsa.program only; see L-EXT); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)"]
+["liftHop", "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (pending)"]

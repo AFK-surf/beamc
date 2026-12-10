@@ -1,0 +1,9 @@
+# R10 for the premises: a Lean witness on a real compiled object (theorem name), or a registration
+# "not instantiated: <why>". Every premise must have an entry; a witness must be a theorem in proofs/.
+#kind dict tuple
+["coherent", [null, "not instantiated: needs a NativeModel built from the runtime oracle (V2 / RC)"]]
+["linked", [null, "not instantiated: needs the atom table of a real compiled object against a loader model (C3 / RC)"]]
+["booting", [null, "not instantiated: needs an ExportBoot for the target's register representation FullRepr (V2)"]]
+["interned", ["BeamcProofs.Top.RuntimeLinkedWitness.echo_agrees", "the runtime ids of erlang / load_nif (25 / 33) on the echo fixture's real lifted atom table; no_load_nif_agrees for the table without load_nif (#1086); the runtime side (beamrt registers the program's atoms first) is RC's test, row 24'' of F0.md"]]
+["fragment", [null, "not instantiated: E1 adds an InFragment witness on the decoded f0.beam outside the Top closure"]]
+["SafeFrom", ["BeamcProofs.Top.F0Safe.f0Module_safeFrom", "on the reference projection of f0.beam (#1121): no run from an export gets stuck under every runtime; the module is hand-transcribed, pending its identification with RunTrace's st.beam (F0.md rows 0 / 4, P4); the general part f0_safeFrom holds for every source with F0Shape"]]

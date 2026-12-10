@@ -1,0 +1,11 @@
+# Layer 1: BACKEND-COMPOSE = the BackendSim deliverables (Lean) + these premises (non-mechanical).
+# P-REPR (G2) and MachEv (G1) are sub-tasks 1-2 of V2's decomposition of `simulates` (WEIGHTS) and
+# are counted there; the byte facts of call / runtime / frame ops are the MachEv layer.
+#kind list
+"P-SPREL: root locations hold the current values (SafepointRelFull; value part of P-RA-LIVE)"
+"P-OPND: operands of a safepoint call are not roots"
+"binding the GC witnesses (spAt, place, frameRA, frames) to native states"
+"binding the ENCODE witness opAddr to the image layout the selection's groups run over (B2, V1.9: verify_encoded soundness supplies the real opAddr and non-empty byte spans; until then opAddr is a free witness and an empty span meets block)"
+"using gc_preserves_full with the coverage GcCovered hands over"
+"binding the Mach env (prims, syms, div configuration) to the image's tables and patched fields (B2, V1.9 field checks; V2 for the call/ret env switch in MachEv)"
+"using ISA determinism to match every native run: x86/A64 LTS are deterministic within the EffPre fragment (x86_step_det / a64_step_det; the only nondeterministic rules, the NaN self-subtractions, are excluded by binEnabled: x86_floatSD_not_nanSelf / a64_fpBin_not_nanSelf), and star_nil_comparable turns a block's run into every run"

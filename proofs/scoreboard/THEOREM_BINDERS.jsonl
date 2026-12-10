@@ -1,0 +1,13 @@
+# Explicit binders of the top theorems (read from Top.lean): every one must be classified here.
+# "premise" rows are what a user of the theorem must guarantee separately; they are counted in
+# PREMISES so that rewriting an [O] field as a premise never makes a number disappear.
+#kind dict tuple
+["model", ["parameter", "the native runtime model (TCB: META-LOAD, META-RT, TCB-ORACLE)"]]
+["prod", ["parameter", "the production functions (META / ASSUMED-DRIVER rows)"]]
+["ran", ["hypothesis", "the driver produced obj: what the theorem is about"]]
+["obligations", ["open", "EndToEndObligations: OPEN TOTAL"]]
+["coherent", ["premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"]]
+["linked", ["premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"]]
+["booting", ["premise", "NativeModel.BootsAtExports at the ISA's pc: the model's boot is an ExportBoot (Top/Boot.lean): processes start only at the image's export entries with the pc there, and every entry can be started; what stays trusted is ExportBoot.entered (META-LOAD)"]]
+["fragment", ["premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"]]
+["interned", ["premise", "NativeModel.InternedAtomsAgree: beamrt interns the caller-sensitive atoms erlang / load_nif after the loader's table: at their index in model.link.names when the program has them, past the table otherwise (META-RT class: guaranteed by the runtime loader, not proved)"]]
