@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferencePaths
 import BeamcProofs.Opt.FullPassSound.Gvn.Scan
 import BeamcProofs.ScalarEval
+import BeamcProofs.Opt.Extracted.CoreToFullSsaLink
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -27,70 +28,12 @@ private def referenceMemberCode (core : ssa.SsaProgram) :
 private abbrev referenceModuleCode (core : ssa.SsaProgram) (m : Nat) :=
   moduleCodeImpl core (CoreToFullSsa.programLink core) m
 
-private theorem reference_module_key {core : ssa.SsaProgram} {m key : Nat}
-    {blocks : Array Block} (run : referenceModuleCode core m = some (key, blocks)) : key = m := by
-  change (do
-    let compiled ← (moduleLayout core m).mapM (referenceMemberCode core)
-    some (m, compiled.foldl (· ++ ·) #[])) = some (key, blocks) at run
-  cases rows : (moduleLayout core m).mapM (referenceMemberCode core) with
-  | none => rw [rows] at run; cases run
-  | some code =>
-    rw [rows] at run
-    change some (m, code.foldl (· ++ ·) #[]) = some (key, blocks) at run
-    exact (congrArg Prod.fst (Option.some.inj run)).symm
-
-private theorem reference_module_lookup {core : ssa.SsaProgram} {m : Nat}
-    {modules : List Nat} {rows : List (Nat × Array Block)}
-    (related : List.Forall₂ (fun moduleId row => referenceModuleCode core moduleId = some row) modules rows)
-    (member : m ∈ modules) :
-    ∃ blocks, rows.lookup m = some blocks ∧ referenceModuleCode core m = some (m, blocks) := by
-  induction related with
-  | nil => simp at member
-  | @cons moduleId row remaining data lowered related ih =>
-    obtain ⟨key, array⟩ := row
-    have rowAt := reference_module_key lowered
-    subst key
-    by_cases same : m = moduleId
-    · subst moduleId
-      exact ⟨array, by simp, lowered⟩
-    · have tail : m ∈ remaining := by
-        simpa only [List.mem_cons, same, false_or] using member
-      obtain ⟨blocks, lookup, recorded⟩ := ih tail
-      have different : (m == moduleId) = false := beq_eq_false_iff_ne.mpr same
-      exact ⟨blocks, by simpa [List.lookup, different] using lookup, recorded⟩
-
 private theorem reference_program_module {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m : Nat}
     (run : CoreToFullSsa.program core externals = some program)
     (known : m ∈ core.functions.val.map (·.mod_atom.val)) :
-    referenceModuleCode core m = some (m, program.blocks m) := by
-  let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
-  let resolve := fun (modAtom : Nat) (id : ssa.FuncId) =>
-    findEntry (moduleLayout core modAtom) id
-  unfold CoreToFullSsa.program at run
-  change (do
-    let rows ← modules.mapM (referenceModuleCode core)
-    some {
-      blocks := fun modAtom => (rows.lookup modAtom).getD #[]
-      atomTable := core.atom_table.val
-      funs := (CoreToFullSsa.programLink core).funs
-      exports := fun modAtom fnAtom arity =>
-        match (CoreToFullSsa.programLink core).exportId modAtom fnAtom arity with
-        | some id => ((resolve modAtom id).map Export.function).getD .undefined
-        | none => externals modAtom fnAtom arity
-    }) = some program at run
-  cases found : modules.mapM (referenceModuleCode core) with
-  | none => rw [found] at run; cases run
-  | some rows =>
-    rw [found] at run
-    have shape := congrArg Program.blocks (Option.some.inj run)
-    have preserved : m ∈ modules := by simpa [modules] using known
-    obtain ⟨blocks, read, compiled⟩ :=
-      reference_module_lookup (List.mapM_eq_some_iff_forall₂.mp found) preserved
-    have same : (rows.lookup m).getD #[] = program.blocks m := congrFun shape m
-    rw [read] at same
-    rw [← same]
-    exact compiled
+    referenceModuleCode core m = some (m, program.blocks m) :=
+  CoreToFullSsa.programWith_module (member := CoreToFullSsa.referenceMember) run known
 
 private theorem reference_blocks_fold_pc (blocks : List ssa.SsaBlock) (start : Nat) :
     blocks.foldl (fun pc b => pc + b.instrs.val.length + 1) start =
@@ -114,118 +57,6 @@ private theorem reference_member_width {f : ssa.SsaFunction} {base : Nat} {core 
     unfold blockPc
     rw [List.take_length, reference_blocks_fold_pc, size]
 
-private theorem reference_append_keeps_prefix {α : Type} (rest : List (Array α))
-    (initial : Array α) (index : Nat) (inside : index < initial.size) :
-    (rest.foldl (· ++ ·) initial)[index]? = initial[index]? := by
-  induction rest generalizing initial with
-  | nil => rfl
-  | cons next rest ih =>
-    have included : index < (initial ++ next).size := by
-      rw [Array.size_append]
-      omega
-    rw [List.foldl_cons, ih (initial ++ next) included]
-    exact Array.getElem?_append_left inside
-
-private theorem placed_reference_function {core : ssa.SsaProgram} {f : ssa.SsaFunction}
-    {functions : List ssa.SsaFunction} {start : Nat} {members : List (Array Block)}
-    (located : f ∈ functions)
-    (compiled : List.Forall₂ (fun location code => referenceMemberCode core location = some code)
-      (placeFunctions functions start) members)
-    (initial : Array Block) (prefixAt : initial.size = start) :
-    ∃ base blocks, referenceMemberCode core (f, base) = some blocks ∧
-      ∀ index < blocks.size,
-        (members.foldl (· ++ ·) initial)[base + index]? = blocks[index]? := by
-  induction functions generalizing start members initial with
-  | nil => simp at located
-  | cons current remaining ih =>
-    change List.Forall₂ (fun location code => referenceMemberCode core location = some code)
-      ((current, start) :: placeFunctions remaining (blockPc current start current.blocks.val.length))
-      members at compiled
-    cases compiled with
-    | cons one rest =>
-      rename_i body bodies
-      rcases List.mem_cons.mp located with rfl | tail
-      · refine ⟨start, body, one, ?_⟩
-        intro index inside
-        rw [List.foldl_cons, reference_append_keeps_prefix _ _ _
-          (by simp only [Array.size_append, prefixAt, Nat.add_lt_add_iff_left]; exact inside)]
-        rw [Array.getElem?_append_right (by omega), prefixAt, Nat.add_sub_cancel_left]
-      · have nextAt : (initial ++ body).size = blockPc current start current.blocks.val.length := by
-          rw [Array.size_append, prefixAt, reference_member_width one]
-        exact ih tail rest (initial ++ body) nextAt
-
-/-- Successful whole-program reference lowering places every source function
-at a concrete location in the same module code read by the runtime. -/
-theorem linked_reference_function {core : ssa.SsaProgram} {externals : Exports}
-    {program : Program} {f : ssa.SsaFunction}
-    (run : CoreToFullSsa.program core externals = some program)
-    (member : f ∈ core.functions.val) :
-    ∃ (base : Nat) (code : ReferenceFunctionCode program f base),
-      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core := by
-  have known : f.mod_atom.val ∈ core.functions.val.map (·.mod_atom.val) :=
-    List.mem_map.mpr ⟨f, member, rfl⟩
-  have moduleCode := reference_program_module run known
-  change (do
-    let members ← (moduleLayout core f.mod_atom.val).mapM (referenceMemberCode core)
-    some (f.mod_atom.val, members.foldl (· ++ ·) #[])) =
-      some (f.mod_atom.val, program.blocks f.mod_atom.val) at moduleCode
-  cases encoded : (moduleLayout core f.mod_atom.val).mapM (referenceMemberCode core) with
-  | none => rw [encoded] at moduleCode; cases moduleCode
-  | some rows =>
-    rw [encoded] at moduleCode
-    change some (f.mod_atom.val, rows.foldl (· ++ ·) #[]) =
-      some (f.mod_atom.val, program.blocks f.mod_atom.val) at moduleCode
-    have codeAt : rows.foldl (· ++ ·) #[] = program.blocks f.mod_atom.val :=
-      congrArg Prod.snd (Option.some.inj moduleCode)
-    have present : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
-      simp [member]
-    have compiled := List.mapM_eq_some_iff_forall₂.mp encoded
-    obtain ⟨base, body, lowered, lookup⟩ :=
-      placed_reference_function present compiled #[] rfl
-    cases head : f.blocks.val.head? with
-    | none => simp [referenceMemberCode, CoreToFullSsa.function, head] at lowered
-    | some entry =>
-      refine ⟨base, ⟨body, entry, fun _ => none, CoreToFullSsa.programLink core, head,
-        lowered, ?_⟩, rfl, rfl⟩
-      intro offset inside
-      rw [← codeAt]
-      exact lookup offset inside
-
-
-
-private theorem placed_reference_function_at {core : ssa.SsaProgram} {f : ssa.SsaFunction}
-    {functions : List ssa.SsaFunction} {start base : Nat} {members : List (Array Block)}
-    (located : (f, base) ∈ placeFunctions functions start)
-    (compiled : List.Forall₂ (fun location code => referenceMemberCode core location = some code)
-      (placeFunctions functions start) members)
-    (initial : Array Block) (prefixAt : initial.size = start) :
-    ∃ blocks, referenceMemberCode core (f, base) = some blocks ∧
-      ∀ index < blocks.size,
-        (members.foldl (· ++ ·) initial)[base + index]? = blocks[index]? := by
-  induction functions generalizing start members initial with
-  | nil =>
-    change (f, base) ∈ ([] : List (ssa.SsaFunction × Nat)) at located
-    cases located
-  | cons current remaining ih =>
-    change (f, base) ∈ ((current, start) ::
-      placeFunctions remaining (blockPc current start current.blocks.val.length)) at located
-    change List.Forall₂ (fun location code => referenceMemberCode core location = some code)
-      ((current, start) :: placeFunctions remaining (blockPc current start current.blocks.val.length))
-      members at compiled
-    cases compiled with
-    | cons one rest =>
-      rename_i body bodies
-      rcases List.mem_cons.mp located with same | tail
-      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
-        refine ⟨body, one, ?_⟩
-        intro index within
-        rw [List.foldl_cons, reference_append_keeps_prefix _ _ _
-          (by simpa only [Array.size_append, prefixAt, Nat.add_lt_add_iff_left] using within)]
-        rw [Array.getElem?_append_right (by omega), prefixAt, Nat.add_sub_cancel_left]
-      · have nextAt : (initial ++ body).size = blockPc current start current.blocks.val.length := by
-          rw [Array.size_append, prefixAt, reference_member_width one]
-        exact ih tail rest (initial ++ body) nextAt
-
 /-- Read the reference code for a specific function placement through
 the actual array returned by the module linker. -/
 theorem linked_reference_function_at {core : ssa.SsaProgram} {externals : Exports}
@@ -235,30 +66,24 @@ theorem linked_reference_function_at {core : ssa.SsaProgram} {externals : Export
     (located : (f, base) ∈ moduleLayout core f.mod_atom.val) :
     ∃ code : ReferenceFunctionCode program f base,
       code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core := by
-  have known : f.mod_atom.val ∈ core.functions.val.map (·.mod_atom.val) :=
-    List.mem_map.mpr ⟨f, member, rfl⟩
-  have compiled := reference_program_module run known
-  change (do
-    let rows ← (moduleLayout core f.mod_atom.val).mapM (referenceMemberCode core)
-    some (f.mod_atom.val, rows.foldl (· ++ ·) #[])) =
-    some (f.mod_atom.val, program.blocks f.mod_atom.val) at compiled
-  cases encoded : (moduleLayout core f.mod_atom.val).mapM (referenceMemberCode core) with
-  | none => rw [encoded] at compiled; cases compiled
-  | some rows =>
-    rw [encoded] at compiled
-    change some (f.mod_atom.val, rows.foldl (· ++ ·) #[]) =
-      some (f.mod_atom.val, program.blocks f.mod_atom.val) at compiled
-    have codeAt : rows.foldl (· ++ ·) #[] = program.blocks f.mod_atom.val :=
-      congrArg Prod.snd (Option.some.inj compiled)
-    obtain ⟨body, lowered, lookup⟩ := placed_reference_function_at located
-      (List.mapM_eq_some_iff_forall₂.mp encoded) #[] rfl
-    cases found : f.blocks.val.head? with
-    | none => simp [referenceMemberCode, CoreToFullSsa.function, found] at lowered
-    | some entry =>
-      refine ⟨⟨body, entry, fun _ => none, CoreToFullSsa.programLink core, found, lowered, ?_⟩, rfl, rfl⟩
-      intro offset within
-      rw [← codeAt]
-      exact lookup offset within
+  obtain ⟨body, lowered, codeRead⟩ := CoreToFullSsa.programWith_function_at
+    CoreToFullSsa.referenceMember_sized (member := CoreToFullSsa.referenceMember) run member located
+  cases found : f.blocks.val.head? with
+  | none => simp [CoreToFullSsa.referenceMember, CoreToFullSsa.function, found] at lowered
+  | some entry =>
+    exact ⟨⟨body, entry, fun _ => none, CoreToFullSsa.programLink core, found, lowered, codeRead⟩, rfl, rfl⟩
+
+/-- Successful whole-program reference lowering places every source function
+at a concrete location in the same module code read by the runtime. -/
+theorem linked_reference_function {core : ssa.SsaProgram} {externals : Exports}
+    {program : Program} {f : ssa.SsaFunction}
+    (run : CoreToFullSsa.program core externals = some program)
+    (member : f ∈ core.functions.val) :
+    ∃ (base : Nat) (code : ReferenceFunctionCode program f base),
+      code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core := by
+  obtain ⟨base, placed⟩ := CoreToFullSsa.exists_module_function_at member
+  obtain ⟨code, resolve, link⟩ := linked_reference_function_at run member placed
+  exact ⟨base, code, resolve, link⟩
 
 private abbrev operationImpl := coreLowering% operation
 private abbrev continuationImpl := coreLowering% continuation
@@ -1231,84 +1056,12 @@ theorem lowered_keyed_operand_substitution {f : ssa.SsaFunction} {base : Nat} {e
         lowered (reads replacedLeft) (reads replacedRight)
     · cases lowered
 
-private theorem reference_module_lookup_missing {core : ssa.SsaProgram}
-    {m : Nat} {modules : List Nat} {rows : List (Nat × Array Block)}
-    (compiled : List.Forall₂ (fun id row => referenceModuleCode core id = some row) modules rows)
-    (missing : m ∉ modules) : rows.lookup m = none := by
-  induction compiled with
-  | nil => rfl
-  | @cons id row _ _ lowered _ ih =>
-    obtain ⟨key, body⟩ := row
-    cases reference_module_key lowered
-    have different : (m == id) = false := beq_eq_false_iff_ne.mpr
-      (fun equal => missing (equal ▸ List.mem_cons_self))
-    simp only [List.lookup, different]
-    exact ih (fun tail => missing (List.mem_cons_of_mem _ tail))
-
 private theorem reference_program_unlisted_module {core : ssa.SsaProgram} {externals : Exports}
     {program : Program} {m : Nat}
     (run : CoreToFullSsa.program core externals = some program)
     (missing : m ∉ core.functions.val.map (·.mod_atom.val)) :
-    program.blocks m = #[] := by
-  let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
-  let resolve := fun (modAtom : Nat) (id : ssa.FuncId) => findEntry (moduleLayout core modAtom) id
-  change (do
-    let rows ← modules.mapM (referenceModuleCode core)
-    some {
-      blocks := fun modAtom => (rows.lookup modAtom).getD #[]
-      atomTable := core.atom_table.val
-      funs := (CoreToFullSsa.programLink core).funs
-      exports := fun modAtom fnAtom arity =>
-        match (CoreToFullSsa.programLink core).exportId modAtom fnAtom arity with
-        | some id => ((resolve modAtom id).map Export.function).getD .undefined
-        | none => externals modAtom fnAtom arity
-    }) = some program at run
-  cases found : modules.mapM (referenceModuleCode core) with
-  | none => rw [found] at run; cases run
-  | some rows =>
-    rw [found] at run
-    have shape := congrArg Program.blocks (Option.some.inj run)
-    have absent : m ∉ modules := by simpa [modules] using missing
-    have noneAt := reference_module_lookup_missing (List.mapM_eq_some_iff_forall₂.mp found) absent
-    have same := congrFun shape m
-    change (rows.lookup m).getD #[] = program.blocks m at same
-    rw [noneAt] at same
-    exact same.symm
-
-private theorem placed_reference_contains {core : ssa.SsaProgram} {start pc : Nat}
-    {functions : List ssa.SsaFunction} {members : List (Array Block)} {actual : Block}
-    (compiled : List.Forall₂ (fun location code => referenceMemberCode core location = some code)
-      (placeFunctions functions start) members)
-    (initial : Array Block) (prefixAt : initial.size = start) (notPrefix : start ≤ pc)
-    (read : (members.foldl (· ++ ·) initial)[pc]? = some actual) :
-    ∃ f base body, f ∈ functions ∧ (f, base) ∈ placeFunctions functions start ∧
-      referenceMemberCode core (f, base) = some body ∧
-      base ≤ pc ∧ body[pc - base]? = some actual := by
-  induction functions generalizing start members initial with
-  | nil =>
-    change List.Forall₂ _ [] members at compiled
-    cases compiled
-    simp only [List.foldl_nil] at read
-    have within := (Array.getElem?_eq_some_iff.mp read).1
-    omega
-  | cons f rest ih =>
-    change List.Forall₂ _ ((f, start) :: placeFunctions rest (blockPc f start f.blocks.val.length))
-      members at compiled
-    cases compiled with
-    | cons lowered tail =>
-      rename_i body bodies
-      rw [List.foldl_cons] at read
-      have nextAt : (initial ++ body).size = blockPc f start f.blocks.val.length := by
-        rw [Array.size_append, prefixAt, reference_member_width lowered]
-      by_cases here : pc < (initial ++ body).size
-      · rw [reference_append_keeps_prefix _ _ _ here, Array.getElem?_append_right (prefixAt.symm ▸ notPrefix),
-          prefixAt] at read
-        exact ⟨f, start, body, List.mem_cons_self, List.mem_cons_self, lowered, notPrefix, read⟩
-      · have later : blockPc f start f.blocks.val.length ≤ pc := nextAt ▸ Nat.le_of_not_gt here
-        obtain ⟨next, base, code, member, located, lowered, inside, found⟩ :=
-          ih tail (initial ++ body) nextAt later read
-        exact ⟨next, base, code, List.mem_cons_of_mem _ member, List.mem_cons_of_mem _ located,
-          lowered, inside, found⟩
+    program.blocks m = #[] :=
+  CoreToFullSsa.programWith_unlisted (member := CoreToFullSsa.referenceMember) run missing
 
 /-- Every occupied program counter of the actual reference linker belongs
 to a concrete CoreSSA function at its actual module placement. -/
@@ -1320,37 +1073,16 @@ theorem linked_reference_pc_origin {core : ssa.SsaProgram} {externals : Exports}
       f ∈ core.functions.val ∧ f.mod_atom.val = m ∧ (f, base) ∈ moduleLayout core m ∧
       code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧
       base ≤ pc ∧ code.compiled[pc - base]? = some actual := by
-  have known : m ∈ core.functions.val.map (·.mod_atom.val) := by
-    by_contra missing
-    rw [reference_program_unlisted_module run missing] at read
-    simp at read
-  have lowers := reference_program_module run known
-  change (do
-    let rows ← (moduleLayout core m).mapM (referenceMemberCode core)
-    some (m, rows.foldl (· ++ ·) #[])) = some (m, program.blocks m) at lowers
-  cases compiled : (moduleLayout core m).mapM (referenceMemberCode core) with
-  | none => rw [compiled] at lowers; cases lowers
-  | some rows =>
-    rw [compiled] at lowers
-    change some (m, rows.foldl (· ++ ·) #[]) = some (m, program.blocks m) at lowers
-    have content : rows.foldl (· ++ ·) #[] = program.blocks m :=
-      congrArg Prod.snd (Option.some.inj lowers)
-    rw [← content] at read
-    let functions := core.functions.val.filter (fun g => g.mod_atom.val == m)
-    have located : List.Forall₂ (fun location code => referenceMemberCode core location = some code)
-        (placeFunctions functions 0) rows := List.mapM_eq_some_iff_forall₂.mp compiled
-    obtain ⟨f, base, body, member, placed, lowered, within, atOffset⟩ :=
-      placed_reference_contains (pc := pc) located #[] rfl (Nat.zero_le _) read
-    have ⟨source, moduleEq⟩ := List.mem_filter.mp member
-    have moduleAt : f.mod_atom.val = m := beq_iff_eq.mp moduleEq
-    have pairAt : (f, base) ∈ moduleLayout core m := placed
-    have sameModule : (f, base) ∈ moduleLayout core f.mod_atom.val := moduleAt.symm ▸ pairAt
-    obtain ⟨code, resolver, link⟩ := linked_reference_function_at run source sameModule
-    have bodyLowered : CoreToFullSsa.function f base code.resolve code.link = some body := by
-      rw [resolver, link]
-      exact lowered
-    have bodies := Option.some.inj (code.lowered.symm.trans bodyLowered)
-    exact ⟨f, base, code, source, moduleAt, pairAt, resolver, link, within, bodies.symm ▸ atOffset⟩
+  obtain ⟨f, base, body, source, moduleAt, pairAt, lowered, within, atOffset⟩ :=
+    CoreToFullSsa.programWith_pc_origin CoreToFullSsa.referenceMember_sized
+      (member := CoreToFullSsa.referenceMember) run read
+  have sameModule : (f, base) ∈ moduleLayout core f.mod_atom.val := moduleAt.symm ▸ pairAt
+  obtain ⟨code, resolver, link⟩ := linked_reference_function_at run source sameModule
+  have bodyLowered : CoreToFullSsa.function f base code.resolve code.link = some body := by
+    rw [resolver, link]
+    exact lowered
+  have bodies := Option.some.inj (code.lowered.symm.trans bodyLowered)
+  exact ⟨f, base, code, source, moduleAt, pairAt, resolver, link, within, bodies.symm ▸ atOffset⟩
 
 theorem find_entry_location {layout : List (ssa.SsaFunction × Nat)}
     {id : ssa.FuncId} {pc : Nat} (found : findEntry layout id = some pc) :

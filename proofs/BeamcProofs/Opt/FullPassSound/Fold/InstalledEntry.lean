@@ -93,6 +93,23 @@ private theorem found_entry_name {layout : List (ssa.SsaFunction × Nat)}
     exact ⟨f, layoutEq.symm ▸ List.mem_append_right prefixRows List.mem_cons_self, idEq⟩
   · cases exactEntry
 
+/-- A layout entry found by function id is that function's placement. -/
+theorem named_entry_placement {core : ssa.SsaProgram} {id : ssa.FuncId} {m pc : Nat}
+    (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
+    (found : findEntry (moduleLayout core m) id = some pc) :
+    ∃ f : ssa.SsaFunction, core.functions.val[id.val]? = some f ∧ f.mod_atom.val = m ∧
+      InstalledCodePlacement core f pc := by
+  obtain ⟨f, placed, named⟩ := found_entry_name found
+  have source := List.mem_filter.mp (placed_function_member placed)
+  have moduleAt := beq_iff_eq.mp source.2
+  obtain ⟨offset, atFunction⟩ := List.mem_iff_getElem?.mp source.1
+  have sameIndex : offset = id.val := (indexed atFunction).symm.trans named
+  subst offset
+  refine ⟨f, atFunction, moduleAt, ?_⟩
+  unfold InstalledCodePlacement
+  rw [moduleAt]
+  exact placed
+
 private theorem fold_named_entry_code
     {core : ssa.SsaProgram} {external : Exports} {program : Program}
     {id : ssa.FuncId} {m pc : Nat} (built : CoreToFullSsa.program core external = some program)
@@ -101,17 +118,10 @@ private theorem fold_named_entry_code
     ∃ (f : ssa.SsaFunction) (code : ReferenceFunctionCode program f pc),
       core.functions.val[id.val]? = some f ∧ f.mod_atom.val = m ∧
       code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f pc := by
-  obtain ⟨f, placed, named⟩ := found_entry_name found
-  have source := List.mem_filter.mp (placed_function_member placed)
-  have moduleAt := beq_iff_eq.mp source.2
-  obtain ⟨offset, atFunction⟩ := List.mem_iff_getElem?.mp source.1
-  have sameIndex : offset = id.val := (indexed atFunction).symm.trans named
-  subst offset
-  obtain ⟨code, resolver, link⟩ := linked_reference_function_at built source.1 (moduleAt.symm ▸ placed)
-  refine ⟨f, code, atFunction, moduleAt, resolver, link, ?_⟩
-  unfold InstalledCodePlacement
-  rw [moduleAt]
-  exact placed
+  obtain ⟨f, atFunction, moduleAt, placed⟩ := named_entry_placement indexed found
+  obtain ⟨code, resolver, link⟩ := linked_reference_function_at built
+    (List.mem_of_getElem? atFunction) placed
+  exact ⟨f, code, atFunction, moduleAt, resolver, link, placed⟩
 
 theorem fold_direct_code
     {core : ssa.SsaProgram} {external : Exports} {program : Program}
