@@ -391,6 +391,43 @@ theorem RegsTyped.commit_floatBits {site : SourcePoint f} {dst : ssa.ValId} {bit
     exact typed
   | succ i => simp [verifierDestinations] at hd
 
+/-- A literal value has the `Term` representation. -/
+theorem reprOf_term_of_notRaw {v : FullVal} (h : CoreToFullSsa.NotRaw v) : ReprOf .Term v := by
+  cases v <;> first | trivial | exact absurd rfl (h.1 _) | exact absurd rfl (h.2 _)
+
+/-- **F1: `ConstLiteral`** keeps the typing, for a link whose literals are `NotRaw` (the
+production link is, `CoreToFullSsa.programLink_literal_notRaw`). -/
+theorem RegsTyped.commit_literal {site : SourcePoint f} {dst : ssa.ValId} {lit : Std.U32}
+    {body : PrimBlock} {before after : State World}
+    (literals : ∀ i v, code.link.literal i = some v → CoreToFullSsa.NotRaw v)
+    (found : site.block.instrs.val[site.column]? = some (.ConstLiteral dst lit))
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.ConstLiteral dst lit)
+      code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations (.ConstLiteral dst lit)).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations (.ConstLiteral dst lit)).map (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  obtain ⟨ty, v, linked, shape⟩ := CoreToFullSsa.instr_literal_shape lowered
+  have typed : TypedVal f dst v := ⟨.Term, ty, reprOf_term_of_notRaw (literals _ _ linked)⟩
+  cases Block.prim.inj shape
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro args results process trace reads evaluated index id value hd hv
+  have argsEq : args = [v] := by simpa [Operand.read] using reads.symm
+  subst argsEq
+  have resultsEq : results = [v] := (PrimOutcome.values.inj evaluated).1.symm
+  subst resultsEq
+  cases index with
+  | zero =>
+    cases Option.some.inj hd
+    cases Option.some.inj hv
+    exact typed
+  | succ i => simp [verifierDestinations] at hd
+
 /-! ## The F1 numeric fragment -/
 
 /-- Rows whose register typing is proved so far: F0 rows, integer comparisons, `Add` / `Sub` /

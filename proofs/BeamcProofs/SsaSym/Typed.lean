@@ -33,7 +33,8 @@ premise: the results of pending rows have the representation of their destinatio
 * The core theorem: `WfTyped` + `verify_code` + `PrimPendingSound` ⇒ `RegsTyped` at every
   reachable reference state (`Opt/FullPassSound/TypedRegs.lean`: `typed_history`, and
   `typed_reachable_f0` for the F0 rows; `Opt/FullPassSound/TypedNumeric.lean`:
-  `typed_reachable_f1a` for the numeric rows).
+  `typed_reachable_f1a` for the numeric rows). Across calls, on every frame:
+  `Opt/FullPassSound/TypedCalls.lean`, `typed_reachable_f1` (for V2's `MachRel`).
 * P1's `settled_of_typed` (`SsaSym/Commute.lean`, `Settled`).
 * LV's `SettledSym`.
 * Route B's `TypedEnv` (`RouteB/NormFact.lean`, `typedEnv_of_regsTyped`).
