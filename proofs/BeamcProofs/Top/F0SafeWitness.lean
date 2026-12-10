@@ -38,9 +38,6 @@ import BeamcProofs.Refine.Resumable
 
 namespace BeamcProofs.Top.F0Safe
 
-set_option maxHeartbeats 3000000
-set_option maxRecDepth 8192
-
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.FullPassSound (StepFn)
 open BeamcProofs.Sim.BeamToSsa
@@ -216,9 +213,16 @@ theorem F0Shape.canonical {src : SourceProgram} {A E G : Nat} (shape : F0Shape s
 
 /-! ## `f0.beam` has the shape
 
-`f0Module` is `beam::decode_module` of `tests/fixtures/f0/f0.beam`, transcribed field by field
-(after `stripReflection`); `f0Link` its linkage when it is the whole program. The reference front
-end's projection (`projectSource`) is evaluated in the kernel. -/
+`f0Module` is `beam::decode_module` of `tests/fixtures/f0/f0.beam` (sha256 `c1948a44…f4af4ba`),
+**transcribed by hand** field by field (after `stripReflection`); `f0Link` is its linkage when it
+is the whole program, also chosen by hand (atom ids in table order, `erlang:get_module_info/1,2`
+builtins). The reference front end's projection (`projectSource`) is evaluated in the kernel.
+
+**Pending identification (F0 rows 0 / 4).** The witness is about the run of `f0.beam` only once
+`f0Module` is shown equal (`rfl`) to the module of `RunTrace`'s `st.beam` (`Top/F0/RunData.lean`,
+F0-RUN-TRACE, P3) and `f0Source` to the `source` of `SourceOfModules` for those bytes. That step must
+also give the atoms `A E G` under the top theorem's `model.link` (constrained by `LinkAgrees`, not
+necessarily `0 3 4`) and show that `erlang` is not a module of the program (`F0Shape.builtin`). -/
 
 private def vec (xs : List α) (fits : xs.length ≤ Usize.max := by scalar_tac) : alloc.vec.Vec α :=
   alloc.vec.Vec.from xs fits
@@ -286,8 +290,12 @@ def f0Source : SourceProgram :=
   | some src => src
   | none => .extended {code := fun _ => #[], exports := fun _ _ _ => .undefined} (fun _ => #[])
 
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 8192 in
 theorem f0_projectSource : projectSource f0Link f0Module [] = some f0Source := rfl
 
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 8192 in
 theorem f0Source_exports (m n a : Nat) :
     f0Source.tables.exports m n a =
       if m = 0 then
@@ -297,6 +305,8 @@ theorem f0Source_exports (m n a : Nat) :
         | none => if f0Link.builtin m n a then .builtin else .undefined
       else if f0Link.builtin m n a then .builtin else .undefined := rfl
 
+set_option maxHeartbeats 3000000 in
+set_option maxRecDepth 8192 in
 theorem f0Source_shape : F0Shape f0Source 0 3 4 where
   entry := by
     intro m n a pc h
