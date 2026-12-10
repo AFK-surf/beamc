@@ -95,6 +95,7 @@ def primExt (_names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
   | some old => some (.reference old)
   | none =>
     match op with
+    | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
     | _ => none
 
@@ -122,7 +123,7 @@ def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : ExtPrim) (args : Lis
 the `Jump` that ends the block, passed only for the block's last instruction.
 A wait row needs it. -/
 def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (i : ssa.SsaInstr) (link : Link) (_resume : Option Edge) : Option Block :=
+    (i : ssa.SsaInstr) (link : Link) (resume : Option Edge) : Option Block :=
   match callEdge i with
   | some (ordinary, edge) => do
     let .control call ← instr f base entry ordinary link | none
@@ -145,6 +146,15 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
           let translated ← primExt names op
           let failure ← continuation f base fail
           return primitiveBlock f base translated (args.val.map (operand entry)) writes fail failure
+      | .RecvPeek msg flag =>
+        match f.val_types.val[msg.val]?, f.val_types.val[flag.val]? with
+        | some .Term, some .Bool => some (.ext (.recvPeek (slot entry msg) (slot entry flag)))
+        | _, _ => none
+      | .RecvWait (some duration) (some timedOut) => do
+        let expired ← edge f base entry timedOut []
+        let next ← resume
+        return .ext (.recvWait (operand entry duration) expired.target next)
+      | .RecvWait none none => resume.map fun next => .ext (.recvWaitForever next)
       | _ => none
 
 /-- A terminator (`LiftSsaExt.term`). -/

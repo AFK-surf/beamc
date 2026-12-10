@@ -50,6 +50,30 @@ theorem continuation_in_func {f : ssa.SsaFunction} {base : Nat} {o : Option ssa.
         exact ⟨bid.val, blk, hb, (Option.some.inj (h.trans hot)).symm⟩
       · cases h
 
+/-- A block edge enters the first row of an existing block. -/
+theorem edge_in_func {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {target : ssa.BlockId} {args : List ssa.ValId} {e : Edge}
+    (h : edge f base entry target args = some e) :
+    ∃ blk, f.blocks.val[target.val]? = some blk ∧ e.target = blockPc f base target.val := by
+  unfold edge at h
+  cases hb : f.blocks.val[target.val]? with
+  | none => simp [hb] at h
+  | some blk =>
+    simp only [hb, Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · simp only [Option.pure_def, Option.some.injEq] at h
+      subst h
+      exact ⟨blk, rfl, rfl⟩
+    · cases h
+
+/-- The resume edge of a block enters an existing block. -/
+theorem resumeEdge_in_func {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {control : ssa.SsaTerm} {r : Edge} (h : resumeEdge f base entry control = some r) :
+    ∃ b blk, f.blocks.val[b]? = some blk ∧ r.target = blockPc f base b := by
+  cases control <;> simp only [resumeEdge, reduceCtorEq] at h
+  obtain ⟨blk, hblk, hpc⟩ := edge_in_func h
+  exact ⟨_, blk, hblk, hpc⟩
+
 /-- A row target inside the function: the next row or the first row of a block. -/
 def InFunc (f : ssa.SsaFunction) (base pc t : Nat) : Prop :=
   t = pc + 1 ∨ ∃ b blk, f.blocks.val[b]? = some blk ∧ t = blockPc f base b
@@ -93,7 +117,9 @@ private theorem primitiveBlock_ext_targets {f : ssa.SsaFunction} {base pc : Nat}
 /-- Every target of an extended row produced by `instrExt` lies in the function. -/
 theorem instrExt_ext_targets {names : List String} {f : ssa.SsaFunction} {base pc : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i : ssa.SsaInstr}
-    {body : ExtBlock} (h : instrExt names f base entry i link resume = some (.ext body)) :
+    {body : ExtBlock}
+    (resumeIn : ∀ r, resume = some r → ∃ b blk, f.blocks.val[b]? = some blk ∧ r.target = blockPc f base b)
+    (h : instrExt names f base entry i link resume = some (.ext body)) :
     ∀ t ∈ body.targets pc, InFunc f base pc t := by
   unfold instrExt at h
   split at h
@@ -127,6 +153,29 @@ theorem instrExt_ext_targets {names : List String} {f : ssa.SsaFunction} {base p
           obtain ⟨failure, hfail, h⟩ := Option.bind_eq_some_iff.mp h
           exact primitiveBlock_ext_targets
             (fun t ht => continuation_in_func hfail ht) (Option.some.inj h)
+      · split at h
+        · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
+        · cases h
+      · simp only [Option.bind_eq_bind] at h
+        obtain ⟨expired, hexpired, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨next, hnext, h⟩ := Option.bind_eq_some_iff.mp h
+        simp only [Option.pure_def, Option.some.injEq, Block.ext.injEq] at h
+        subst h
+        obtain ⟨blk, hblk, hpc⟩ := edge_in_func hexpired
+        intro t ht
+        simp only [ExtBlock.targets, List.mem_cons, List.not_mem_nil, or_false] at ht
+        rcases ht with rfl | rfl | rfl
+        · exact Or.inl rfl
+        · exact Or.inr ⟨_, blk, hblk, hpc⟩
+        · exact Or.inr (resumeIn _ hnext)
+      · obtain ⟨next, hnext, h⟩ := Option.map_eq_some_iff.mp h
+        simp only [Block.ext.injEq] at h
+        subst h
+        intro t ht
+        simp only [ExtBlock.targets, List.mem_cons, List.not_mem_nil, or_false] at ht
+        rcases ht with rfl | rfl
+        · exact Or.inl rfl
+        · exact Or.inr (resumeIn _ hnext)
       · cases h
 
 /-! ## Calls with an exception edge -/
