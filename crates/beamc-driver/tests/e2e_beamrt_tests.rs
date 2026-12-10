@@ -591,7 +591,7 @@ fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
         let mut witness = beamc_oracle::plan_program(&beam, &ssa);
         let opt = beamc_core::opt::optimize_program(&ssa, &witness).unwrap();
         let (regs, hits, misses) =
-            beamc_driver::allocate_all_cached(&opt, target, &cas);
+            beamc_driver::allocate_all_cached(&opt, target, &cas).unwrap();
         witness.regalloc = regs.clone();
         (regs, hits, misses)
     };
