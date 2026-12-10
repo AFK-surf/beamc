@@ -88,7 +88,7 @@ theorem reference_fold_operand_fact {input : FullVal} {id : ssa.ValId}
   unfold opt.facts.Facts.val at found
   rw [bind_eq_ok] at found
   obtain ⟨table, stored, readFact⟩ := found
-  have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstruction compiled used
+  have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstruction compiled used
   exact reference_slot_fact (initial := initial) (args := entry)
     known (vector_index.mp stored) reachable history (located.symm ▸ scope) read readFact
 

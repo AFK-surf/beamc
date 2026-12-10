@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
 import BeamcProofs.Opt.FullPassSound.Gvn.Coordinates
 import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
@@ -154,7 +155,7 @@ theorem ReferenceRun.entry_defined {cfg : FunctionCfg} {state : State World}
 that received at least the entry arguments, every value in scope at the
 current PC reads a value. -/
 theorem ReferenceFunctionCode.scope_defined (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     {state : State World} (run : ReferenceRun code.cfg runtime program process args callers state)
     (filled : code.entry.params.val.length ≤ args.length)
     {value : ssa.ValId} (scope : ReferenceValueInScope code value state.frame.point.pc) :
@@ -244,7 +245,7 @@ theorem edge_arguments_operands {d : ssa.BlockId} {args : List ssa.ValId} {entry
 verified function, in an activation that received its entry arguments,
 every argument of each lowered edge reads a value. -/
 theorem ReferenceFunctionCode.edge_argument_defined (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {row : Nat} {block : ssa.SsaBlock} (rowAt : f.blocks.val[row]? = some block) {condition : Operand}
     {yes no : Edge}

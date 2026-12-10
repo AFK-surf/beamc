@@ -155,13 +155,13 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
       have operands := reference_unchecked_raw_body typed actualCode
       have leftScope : Gvn.ReferenceValueInScope lowered.code.original lhs state.frame.point.pc := by
         rw [pc]
-        apply lowered.code.original.instruction_reads_scope facts.verified facts.codeFit facts.edgesFit
+        apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify facts.verified) facts.codeFit facts.edgesFit
           rowAt oldAt actualCode
         rw [operands]
         exact List.mem_cons_self
       have rightScope : Gvn.ReferenceValueInScope lowered.code.original rhs state.frame.point.pc := by
         rw [pc]
-        apply lowered.code.original.instruction_reads_scope facts.verified facts.codeFit facts.edgesFit
+        apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify facts.verified) facts.codeFit facts.edgesFit
           rowAt oldAt actualCode
         rw [operands]
         exact List.mem_cons_of_mem _ List.mem_cons_self

@@ -111,7 +111,7 @@ theorem InstalledExecution.direct_instruction
   have scopes : ∀ id ∈ args.val, ReferenceValueInScope active.code id before.frame.point.pc := by
     intro id member
     rw [← atPc]
-    apply active.code.instruction_reads_scope checks.verified checks.fits checks.edgesFit site.atRow atCall compiled
+    apply active.code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checks.verified) checks.fits checks.edgesFit site.atRow atCall compiled
     change CoreToFullSsa.operand active.code.entry.params.val id ∈ controlOperands term
     rw [shape.operands]
     exact List.mem_map_of_mem member
@@ -146,7 +146,7 @@ theorem InstalledExecution.direct_tail
   have scopes : ∀ id ∈ args.val, ReferenceValueInScope active.code id before.frame.point.pc := by
     intro id member
     rw [← atPc, Licm.SourcePoint.pc, atEnd]
-    apply active.code.terminator_reads_scope checks.verified checks.fits checks.edgesFit site.atRow compiled
+    apply active.code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checks.verified) checks.fits checks.edgesFit site.atRow compiled
     rw [shape.operands]
     exact List.mem_map_of_mem member
   rw [← moduleAt] at shape

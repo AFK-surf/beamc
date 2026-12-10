@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.EntryCalls
 /-
   Every reachable entry of a verified function receives its arguments.
@@ -154,7 +155,7 @@ section Fills
 variable {core : ssa.SsaProgram} {external : Exports} {program : Program} {f : ssa.SsaFunction} {base : Nat}
 
 theorem lowered_closures_fill (lowered : Extracted.CoreToFullSsa.program core external = some program)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (ids : FunctionIds core)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (ids : FunctionIds core)
     (located : (f, base) ∈ moduleLayout core f.mod_atom.val) :
     ClosuresFill ⟨f.mod_atom.val, base⟩ (entryArity f) program.funs := by
   intro m index entry found at_
@@ -166,7 +167,7 @@ theorem lowered_closures_fill (lowered : Extracted.CoreToFullSsa.program core ex
 /-- The code of the lowered program enters a verified function's base only
 with its entry arguments. -/
 theorem lowered_code_fills (lowered : Extracted.CoreToFullSsa.program core external = some program)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (ids : FunctionIds core) (located : (f, base) ∈ moduleLayout core f.mod_atom.val)
     {m pc : Nat} {block : Block} (read : (program.blocks m)[pc]? = some block) :
     CodeFills ⟨f.mod_atom.val, base⟩ (entryArity f) m pc block := by
@@ -223,7 +224,7 @@ of a program whose function table keeps each function at its own id, every
 reachable entry of a verified function receives at least its entry
 arguments, given that the exports entering it do. -/
 theorem lowered_entry_readable (lowered : Extracted.CoreToFullSsa.program core external = some program)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (ids : FunctionIds core) (exports : ExportArity core program f) :
     FunctionEntryReadable core program f := by
   intro base located World runtime process args callers reachable
@@ -241,7 +242,7 @@ function's index carry its parameter count, and the external resolver places
 no function in its module. -/
 theorem export_arity_of_table (lowered : Extracted.CoreToFullSsa.program core external = some program)
     (ids : FunctionIds core) {fi : Usize} (sourceAt : core.functions.val[fi.val]? = some f)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (tableArity : ∀ m n a id, (Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
       id.val = fi.val → ∀ g, core.functions.val[fi.val]? = some g → a = g.param_types.val.length)
     (externalNone : ∀ n a pc, external f.mod_atom.val n a = .function pc → False) :

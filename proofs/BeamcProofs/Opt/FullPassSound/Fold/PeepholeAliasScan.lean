@@ -255,7 +255,7 @@ theorem PeepholeBlocks.keep_earlier_alias {lits fi cfg start initial final curso
   have secondOriginal := intact.symm.trans secondAt
   have firstWrite := ReferenceWriteSite.instruction (base := 0) firstAt firstCode firstDefinition
   have secondWrite := ReferenceWriteSite.instruction (base := 0) secondOriginal secondCode secondDefinition
-  have samePc := firstWrite.unique (Gvn.verified_unique_destinations verified fits) secondWrite
+  have samePc := firstWrite.unique (Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) secondWrite
   let firstPoint : Licm.SourcePoint initial.fn := ⟨first, firstBlock, firstAt, firstColumn + 1,
     (List.getElem?_eq_some_iff.mp firstCode).1⟩
   let secondPoint : Licm.SourcePoint initial.fn := ⟨second, secondBlock, secondOriginal, secondColumn + 1,
@@ -427,7 +427,7 @@ theorem PeepholeRowEntry.keeps_instruction_alias {input output fi initial final}
       (by rw [cursorAt]; omega)
     have same : middle = current := through.deterministic reached cursorAt
     subst middle
-    have uniqueDestinations := Gvn.verified_unique_destinations verified fits
+    have uniqueDestinations := Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits
     have preserves := suffix.protect_alias dst (by
       intro position _ laterAt _ otherAt registered
       have originalWrite := ReferenceWriteSite.instruction (base := 0) atRow atInstruction written
@@ -494,7 +494,7 @@ private theorem parameter_not_instruction_destination {f : ssa.SsaFunction}
     (blockRead : f.blocks.val[other]? = some block) (instructionIn : instruction ∈ block.instrs.val) :
     id ∉ verifierDestinations instruction := by
   intro written
-  have unique := List.nodup_flatMap.mp (Gvn.verified_unique_destinations accepted fits)
+  have unique := List.nodup_flatMap.mp (Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits)
   have defined : id ∈ block.instrs.val.flatMap verifierDestinations :=
     List.mem_flatMap.mpr ⟨instruction, instructionIn, written⟩
   obtain ⟨rowInside, rowAt⟩ := List.getElem?_eq_some_iff.mp entryRead

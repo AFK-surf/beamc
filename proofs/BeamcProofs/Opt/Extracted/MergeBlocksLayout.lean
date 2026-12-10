@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksScoped
 import BeamcProofs.Opt.FullPassSound.Gvn.SubstitutionLayout
 /-
@@ -453,7 +454,7 @@ open BeamcProofs.Opt.FullPassSound.Gvn
 entry of that table is a GVN reference alias in the verified source. -/
 theorem merge_resolved_aliases {World : Type} {program : Program} {f output : ssa.SsaFunction}
     {count : U32} {base : Nat} (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (run : opt.rewrite.merge_blocks f = ok (count, output))

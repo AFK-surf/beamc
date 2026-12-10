@@ -296,4 +296,11 @@ theorem dce_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f)
         (fun _ hm => params_width distinct hm) runF runG rows rowsG hb walks hall sound'
         distinctG complete'⟩
 
+/-- `dce` keeps the row budget. -/
+theorem dce_rows_of_run {f g : ssa.SsaFunction} (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
+    (run : opt.rewrite.dce f = ok g) : RowsFit g.blocks.val := by
+  obtain ⟨h0, _⟩ := h.struct.1
+  obtain ⟨sel⟩ := production_selection (List.getElem?_eq_getElem h0) run
+  exact dce_rows sel (le_of_lt h.blocks) rows
+
 end BeamcProofs.Opt.Preserve

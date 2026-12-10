@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedSubstitution
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -50,7 +51,7 @@ private theorem ScannedKeySite.source_code
 
 private theorem ScannedKeySite.operand_scope
     (site : ScannedKeySite code runtime row column key destination)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     {values : List Operand} (reads : ReadsVerifierOperands site.source code.entry.params.val values)
@@ -76,7 +77,7 @@ theorem ScannedKeySite.cached_match {firstRow firstColumn : Std.U32} {representa
     {segments : opt.cfg.SegCfg}
     (duplicate : ScannedKeySite code runtime row column key destination)
     (retained : ScannedKeySite code runtime firstRow firstColumn key representative)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (built : opt.cfg.build_seg f = ok segments)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (gvnEdgesFit : SegmentEdgesFit f segments)
@@ -125,7 +126,7 @@ theorem ScannedKeySite.alias_of_match {firstRow firstColumn : Std.U32} {represen
     {segments : opt.cfg.SegCfg}
     (duplicate : ScannedKeySite code runtime row column key destination)
     (retained : ScannedKeySite code runtime firstRow firstColumn key representative)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (built : opt.cfg.build_seg f = ok segments)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (gvnEdgesFit : SegmentEdgesFit f segments)

@@ -28,15 +28,19 @@ open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefini
 
 Without it the pass is unsound for the verifier: an entry `b0(v0)` ending in
 `TailCallDirect me []` becomes `Jump 1 []`, which fails `check_args_types`.
-In production it is implied by `opt::wf`'s callee check (argument types equal the callee's
-`param_types`) together with `HeaderOK` (entry parameter types equal `param_types`).
-Removed once `rewrite_tail` checks the match (Front K). -/
+`EdgeOK` asks for more than matching types: block 0 exists, the argument count equals the
+entry block's parameter count, and every argument id and entry parameter id is below
+`val_types.length`, with equal types. `opt::wf`'s callee check (argument types equal the
+callee's `param_types`) together with `HeaderOK` (entry parameter types equal `param_types`)
+covers the counts and types only; the premise as stated also carries block 0's existence
+and the id bounds. Removed once `rewrite_tail` checks the match (Front K). -/
 def SelfTailsFit (f : ssa.SsaFunction) : Prop :=
   ∀ b (hb : b < f.blocks.val.length) (args : alloc.vec.Vec ssa.ValId),
     f.blocks.val[b].term = .TailCallDirect f.id args → EdgeOK f ⟨0#u32⟩ args.val
 
-/-- The bounds `check_size` establishes on a function, provided at stage end in production:
-the row budget, the edge-list budget, and the `usize` headroom of `build_segments`. -/
+/-- The size bounds of a function: the row budget, the edge-list budget, and the `usize`
+headroom of `build_segments`. Nothing checks them at runtime at present (the stage-boundary
+`check_size` was reverted); this is an open premise on the output of a growing pass. -/
 def SizeOK (f : ssa.SsaFunction) : Prop :=
   RowsFit f.blocks.val ∧ slistCount f.blocks.val < 2 ^ 32 ∧
     f.blocks.val.length + 1 ≤ Usize.max ∧ blockBase f f.blocks.val.length + 1 ≤ Usize.max

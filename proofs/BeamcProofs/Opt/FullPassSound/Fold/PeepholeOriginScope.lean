@@ -248,7 +248,7 @@ theorem LinkedPeephole.OriginInstruction.payload_at_use
     have actual : ReferenceWriteSite run.original base id
         (blockPc run.original base producerRow.val + (column + 1)) :=
       ReferenceWriteSite.instruction atRow atInstruction defines
-    rw [written.unique (verified_unique_destinations verified codeFit) actual] at dominates
+    rw [written.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) actual] at dominates
     exact linked.original.scope_through_continuation atRow inside contained dominates
   · have outside : run.rawSubstitution.val.length ≤ payload.val :=
       (run.raw_substitution_length verified codeFit).symm ▸ fresh
@@ -273,7 +273,7 @@ theorem reference_destination_not_in_own_scope {program : Program} {f : ssa.SsaF
   obtain ⟨writer, written, dominates⟩ := available
   have own : ReferenceWriteSite f base dst (blockPc f base row + (column + 1)) :=
     ReferenceWriteSite.instruction rowAt instructionAt defines
-  rw [written.unique (verified_unique_destinations verified fits) own] at dominates
+  rw [written.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) own] at dominates
   exact (earlier_writer_dominates_continuation code rowAt (List.getElem?_eq_some_iff.mp instructionAt).1
     reachable dominates).1 rfl
 
@@ -387,7 +387,7 @@ theorem LinkedPeephole.OriginInstruction.distinct_payload
   have original := ReferenceFunctionCode.verifier_use_in_scope linked.updated verified codeFit edgesFit rowAt atInstruction readsOperand
   obtain ⟨writer, wrote, dominates⟩ := available
   have site := ReferenceWriteSite.instruction (base := run.replacement.referenceBase) rowAt atInstruction defines
-  rw [wrote.unique (verified_unique_destinations verified codeFit) site] at dominates
+  rw [wrote.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) site] at dominates
   have executed := reference_reaches_definition linked.updated rowAt (List.getElem?_eq_some_iff.mp atInstruction).1
     (reference_history_path history) dominates
   exact reference_destination_not_in_own_scope linked.updated rowAt atInstruction defines verified codeFit executed original

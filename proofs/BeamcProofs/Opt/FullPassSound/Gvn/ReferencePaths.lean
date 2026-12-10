@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCfg
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierSuccessors
 
@@ -1488,7 +1489,7 @@ lowered SSA register can be written within this function. -/
 theorem ReferenceFunctionCode.write_only_at {program : Program} {f : ssa.SsaFunction}
     {base pc next destination : Nat} {writes : List Nat} {value : ssa.ValId}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (chosen : ReferenceWriteSite f base value destination)
     (inside : code.cfg.contains pc)
@@ -1842,7 +1843,7 @@ dominates the instruction that reads it. -/
 theorem ReferenceFunctionCode.verified_operand_writer {program : Program} {f : ssa.SsaFunction}
     {base : Nat} {value : ssa.ValId} {operands : alloc.vec.Vec ssa.ValId}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (row : Std.Usize) (rowInside : row.val < f.blocks.val.length)
@@ -1854,7 +1855,7 @@ theorem ReferenceFunctionCode.verified_operand_writer {program : Program} {f : s
       (writer = base ∨ ¬Relation.ReflTransGen (fun before next =>
         (∃ writes, code.cfg.edge before next writes) ∧ next ≠ writer)
         base (blockPc f base row.val + column.val)) := by
-  obtain ⟨graph, _, built, checkedUses⟩ := BeamcProofs.Ssa.verify_code_def_before_use f accepted
+  obtain ⟨graph, _, built, checkedUses⟩ := BeamcProofs.Opt.Preserve.def_before_use_of_facts accepted
   obtain ⟨start, segment, use, atStart, tagged, added, defBefore⟩ :=
     (checkedUses row rowInside).2 column columnInside value operands reads used
   let block := f.blocks.val[row.val]
@@ -2002,7 +2003,7 @@ that dominates their read, including the argument registers of each branch. -/
 theorem ReferenceFunctionCode.verified_terminator_writer {program : Program} {f : ssa.SsaFunction}
     {base : Nat} {value : ssa.ValId} {operands : alloc.vec.Vec ssa.ValId}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (row : Std.Usize) (rowInside : row.val < f.blocks.val.length)
@@ -2012,7 +2013,7 @@ theorem ReferenceFunctionCode.verified_terminator_writer {program : Program} {f 
       (writer = base ∨ ¬Relation.ReflTransGen (fun before next =>
         (∃ writes, code.cfg.edge before next writes) ∧ next ≠ writer)
         base (blockPc f base row.val + f.blocks.val[row.val].instrs.val.length)) := by
-  obtain ⟨graph, _, built, checkedUses⟩ := BeamcProofs.Ssa.verify_code_def_before_use f accepted
+  obtain ⟨graph, _, built, checkedUses⟩ := BeamcProofs.Opt.Preserve.def_before_use_of_facts accepted
   obtain ⟨node, labeled, defBefore⟩ := (checkedUses row rowInside).1 value operands reads used
   let block := f.blocks.val[row.val]
   have atBlock : alloc.vec.Vec.index_usize f.blocks row = ok block := by

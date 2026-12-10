@@ -253,7 +253,7 @@ theorem ScopedRegisterAgreement.instruction_reads
     exact ⟨id, same.symm⟩
   · intro id found
     rw [pc]
-    exact code.instruction_reads_scope verified fits edgesFit atRow atInstruction compiled found
+    exact code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstruction compiled found
 
 /-- The retained control operations also keep all reads, including the
 original operands of the selected edge and its parallel argument copies. -/
@@ -279,6 +279,6 @@ theorem ScopedRegisterAgreement.terminator_reads
     exact ⟨id, same.symm⟩
   · intro id found
     rw [pc]
-    exact code.terminator_reads_scope verified fits edgesFit atRow compiled found
+    exact code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow compiled found
 
 end BeamcProofs.Opt.FullPassSound.Fold

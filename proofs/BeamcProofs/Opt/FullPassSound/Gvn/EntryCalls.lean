@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.EntryMachine
 import BeamcProofs.Opt.FullPassSound.Gvn.DefinedReads
 import BeamcProofs.Opt.Extracted.CoreToFullSsaModuleLayout
@@ -123,28 +124,18 @@ private theorem checked_header {f : ssa.SsaFunction} (header : ssa.verify.check_
             simpa using found
 
 /-- A verified function has as many entry parameters as parameter types. -/
-theorem verified_entry {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8) :
-    ∃ entry, f.blocks.val.head? = some entry ∧ entry.params.val.length = f.param_types.val.length := by
-  unfold ssa.verify.verify_code at accepted
-  rw [BeamcProofs.Ssa.bind_eq_ok] at accepted
-  obtain ⟨e, header, accepted⟩ := accepted
-  split at accepted
-  · rename_i failed
-    exact (BeamcProofs.Ssa.ne_ok_false failed (by simpa using accepted)).elim
-  · rename_i passed
-    rw [BeamcProofs.Ssa.c_ok] at passed
-    have zero : e = 0#u8 := UScalar.eq_of_val_eq (by simpa using passed)
-    subst zero
-    exact checked_header header
+theorem verified_entry {f : ssa.SsaFunction} (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) :
+    ∃ entry, f.blocks.val.head? = some entry ∧ entry.params.val.length = f.param_types.val.length :=
+  BeamcProofs.Opt.Preserve.entry_of_facts accepted
 
-theorem verified_entry_arity {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8) :
+theorem verified_entry_arity {f : ssa.SsaFunction} (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) :
     entryArity f = f.param_types.val.length := by
   obtain ⟨entry, head, count⟩ := verified_entry accepted
   simp [entryArity, head, count]
 
 /-- The entry parameters of a verified function are distinct, so each has
 its own index as its register. -/
-theorem verified_entry_nodup {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8)
+theorem verified_entry_nodup {f : ssa.SsaFunction} (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32) {entry : ssa.SsaBlock}
     (head : f.blocks.val.head? = some entry) : entry.params.val.Nodup := by
   have unique := verified_unique_destinations accepted fits
@@ -156,7 +147,7 @@ theorem verified_entry_nodup {f : ssa.SsaFunction} (accepted : ssa.verify.verify
     simp only [List.flatMap_cons, verifierBlockDefinitions] at unique
     exact (List.nodup_append.mp (List.nodup_append.mp unique).1).1
 
-theorem verified_entry_slot {f : ssa.SsaFunction} (accepted : ssa.verify.verify_code f = ok 0#u8)
+theorem verified_entry_slot {f : ssa.SsaFunction} (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32) {entry : ssa.SsaBlock}
     (head : f.blocks.val.head? = some entry) {k : Nat} (below : k < entry.params.val.length) :
     slot entry.params.val (entry.params.val[k]'below) = k := by

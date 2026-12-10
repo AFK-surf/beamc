@@ -39,7 +39,7 @@ theorem LinkedPeephole.OriginInstruction.box_values
   obtain ⟨newRaw, replaced, substituted⟩ := substitute
   cases Result.ok_injective substituted
   rw [production_operand_replacement replaced] at atInstruction
-  have scope := linked.updated.instruction_reads_scope verified fits edgesFit atRow atInstruction
+  have scope := linked.updated.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstruction
     (show CoreToFullSsa.instr run.updated run.replacement.referenceBase linked.updated.entry.params.val
       (.BoxI64 dst (replacementId run.resolved raw)) linked.updated.link = some (.prim
       ⟨.boxI64, [operand linked.updated.entry.params.val (replacementId run.resolved raw)],
@@ -50,7 +50,7 @@ theorem LinkedPeephole.OriginInstruction.box_values
   obtain ⟨writer, written, dominates⟩ := available
   have site := ReferenceWriteSite.instruction (base := run.replacement.referenceBase) atRow atInstruction
     (show dst ∈ verifierDestinations (.BoxI64 dst (replacementId run.resolved raw)) from List.mem_cons_self)
-  rw [written.unique (verified_unique_destinations verified fits) site] at dominates
+  rw [written.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) site] at dominates
   exact ⟨value, by simpa only [linked.entryParams] using boxedRead,
     by simpa only [linked.entryParams] using rawRead,
     linked.updated.scope_through_continuation atRow (List.getElem?_eq_some_iff.mp atInstruction).1 scope dominates⟩
@@ -81,7 +81,7 @@ theorem LinkedPeephole.OriginInstruction.unbox_values
   rw [← linked.entryParams, ← linked.updatedLink] at lowers
   obtain ⟨exit, exitAt, decoded⟩ := Option.bind_eq_some_iff.mp lowers
   cases Option.some.inj decoded
-  have scope := linked.updated.instruction_reads_scope verified fits edgesFit atRow atInstruction lowers
+  have scope := linked.updated.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstruction lowers
     List.mem_cons_self
   have values := reference_integer_unbox_origin verified fits atRow atInstruction lowers distinct history available scope
   simpa only [linked.entryParams] using values

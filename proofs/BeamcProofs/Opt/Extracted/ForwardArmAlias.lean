@@ -265,7 +265,7 @@ theorem arm_value_alias {program : Program} {f : ssa.SsaFunction} {base : Nat}
   obtain ⟨cond, yes, no, d, rfl, dMember, landing, arguments, lengths, uniqueEdge⟩ :=
     arm_lowered arm once atB lowered
   let entry := code.entry.params.val
-  have unique := verified_unique_destinations accepted fits
+  have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
   have argMember : operand entry x ∈ controlOperands (.condBr cond yes no) := by
     have pair : (slot entry p, operand entry x) ∈ d.arguments := by
       rw [arguments]
@@ -274,7 +274,7 @@ theorem arm_value_alias {program : Program} {f : ssa.SsaFunction} {base : Nat}
       exact List.mem_iff_getElem?.mpr ⟨k, by rw [List.getElem?_zip_eq_some]; exact ⟨param, arg⟩⟩
     simp only [controlOperands, List.mem_cons]
     refine .inr (List.mem_flatMap.mpr ⟨d, dMember, List.mem_map.mpr ⟨_, pair, rfl⟩⟩)
-  obtain ⟨writer, xSite, xDom⟩ := code.terminator_reads_scope accepted fits edgesFit atA lowered argMember
+  obtain ⟨writer, xSite, xDom⟩ := code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit atA lowered argMember
   have pSite : ReferenceWriteSite f base p (blockPc f base b) :=
     ⟨b, 0, blkB, blkB.params.val, atB, rfl, List.mem_of_getElem? param, rfl⟩
   have entryAfterBase : blockPc f base b ≠ base := by
@@ -368,7 +368,7 @@ theorem arm_value_alias {program : Program} {f : ssa.SsaFunction} {base : Nat}
       exact notParam (CoreToFullSsa.slot_injective entry ySlot ▸ yMember)
     rw [write_outside _ _ outside]
     exact vRead.symm
-  exact ReferenceValueAlias.of_write accepted fits pSite xSite entryAfterBase repEarlier agrees
+  exact ReferenceValueAlias.of_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits pSite xSite entryAfterBase repEarlier agrees
 
 /-- **Arm-bound parameter alias along runs.** Wherever `b`'s entry dominates
 the PC of a reference run, parameter `p` and arm argument `x` agree. -/

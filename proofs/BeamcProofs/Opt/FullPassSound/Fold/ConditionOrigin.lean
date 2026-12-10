@@ -173,10 +173,10 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
       ReferenceValueInScope code id state.frame.point.pc := by
     obtain ⟨writer, stored, dominates⟩ := scope
     have written := ReferenceWriteSite.instruction (base := base) whereRow whereInstruction writes
-    have atWriter := stored.unique (verified_unique_destinations verified codeFit) written
+    have atWriter := stored.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) written
     rw [atWriter] at dominates
     exact code.scope_through_continuation whereRow (List.getElem?_eq_some_iff.mp whereInstruction).1
-      (code.instruction_reads_scope verified codeFit edgesFit whereRow whereInstruction translated read)
+      (code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit whereRow whereInstruction translated read)
       dominates
   cases instruction <;> simp only [ComparisonAt] at compares
   case CmpEq dst lhs rhs =>

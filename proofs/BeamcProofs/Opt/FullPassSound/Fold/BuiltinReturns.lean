@@ -135,7 +135,7 @@ private theorem instruction_result_with_prior {program : Program} {f : ssa.SsaFu
   have aboveEntry : base < continuation :=
     instruction_continuation_after_base (List.getElem?_eq_some_iff.mp rowAt).1
   obtain ⟨writer, written, dominates⟩ := inScope
-  rw [written.unique (verified_unique_destinations verified fits) site] at dominates
+  rw [written.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) site] at dominates
   have permanent : PathAvoids (CfgSuccessor code.cfg) continuation base state.frame.point.pc → False :=
     dominates.elim (fun atEntry => (Nat.ne_of_gt aboveEntry atEntry).elim) (fun impossible => impossible)
   clear dominates
@@ -150,7 +150,7 @@ private theorem instruction_result_with_prior {program : Program} {f : ssa.SsaFu
         previous exactEdge
       exact validWrite prior reachable prior.run.functionRun.inModule executed observed
     · have unchanged := transfer.registers.registers.unchanged (CoreToFullSsa.slot code.entry.params.val id) (fun write =>
-        definedNow (code.write_only_at verified fits site previous edge write))
+        definedNow (code.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits site previous edge write))
       rw [unchanged]
       exact ih (fun route => permanent (route.tail ⟨⟨writes, edge⟩, definedNow⟩))
 
@@ -223,7 +223,7 @@ theorem BuiltinReturns.destination_facts {atoms : Slice String}
           have hargMem : arg ∈ args.val := List.mem_of_getElem? harg
           have hargScope : ReferenceValueInScope code arg before.frame.point.pc := by
             rw [pc]
-            exact code.instruction_reads_scope verified fits edgesFit rowAt atInstruction lowers
+            exact code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit rowAt atInstruction lowers
               (by simp [Compaction.blockOperands, controlOperands, operands]; exact ⟨arg, hargMem, rfl⟩)
           have hargRead : (CoreToFullSsa.operand code.entry.params.val arg).read before.frame.regs = some argVal := by
             have hforall := List.mapM_eq_some_iff_forall₂.mp hmapM

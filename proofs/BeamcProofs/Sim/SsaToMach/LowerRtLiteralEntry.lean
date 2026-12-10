@@ -54,7 +54,7 @@ theorem literal_at_read {World : Type} {runtime : Runtime World} {program : Full
     simp [verifierDestinations]
   have atLiteral : ReferenceWriteSite f base dst (blockPc f base row.val + (column.val + 1)) :=
     ReferenceWriteSite.instruction originAt literalAt defines
-  have same := atWriter.unique (verified_unique_destinations accepted fits) atLiteral
+  have same := atWriter.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits) atLiteral
   subst writer
   have baseBefore : base ≤ blockPc f base row.val := by
     by_cases zero : row.val = 0
@@ -69,7 +69,7 @@ theorem literal_at_read {World : Type} {runtime : Runtime World} {program : Full
   have reads : ReadsVerifierOperands (.ConstLiteral dst lit) code.entry.params.val [.constant value] := by
     intro _ _ index used
     simp [operandSlots] at used
-  have stable := code.cached_at_dominated_use accepted fits edgesFit originAt literalAt
+  have stable := code.cached_at_dominated_use (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit originAt literalAt
     translated defines rfl rfl reads necessary reached
   obtain ⟨values, stored, atProcess, read, present, evaluated⟩ := stable.result
   have sameArgs : values = [value] := by simpa [Operand.read] using read.symm
@@ -105,10 +105,10 @@ theorem literal_at_linked_read {World : Type} {runtime : Runtime World} {program
   cases location with
   | instruction row column body source actual rowAt columnAt pcAt translated =>
     rw [pcAt]
-    exact code.instruction_reads_scope accepted fits edgesFit rowAt columnAt translated used
+    exact code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit rowAt columnAt translated used
   | terminator row body term rowAt pcAt translated =>
     rw [pcAt]
-    exact code.terminator_reads_scope accepted fits edgesFit rowAt translated used
+    exact code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit rowAt translated used
 
 /-- For a move returned by the production planner, reachability and the
 source verifier suffice to recover the literal in any actual linked read. -/

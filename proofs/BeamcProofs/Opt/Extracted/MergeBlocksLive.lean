@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksRank
 import BeamcProofs.Opt.Extracted.ResolveAvoids
 /-
@@ -56,7 +57,7 @@ private theorem rank_at (code : ReferenceFunctionCode program f base)
 scope at a reachable point of the verified source to a parameter of an
 absorbed row. -/
 theorem merge_resolved_kept (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (plan : MergeBlocks.Output f output count)
     (held : Spliced f plan.preds plan.rows chains) (bindings : TableBindings f chains plan.table)
@@ -69,7 +70,7 @@ theorem merge_resolved_kept (code : ReferenceFunctionCode program f base)
   have range : ∀ p, AbsorbedParam f chains p → p.val < plan.table.slice.val.length := by
     rintro p ⟨b, k, blkB, _, _, atB, param⟩
     rw [sliceVal, bindings.length]
-    exact (VerifyBounds.verify_code_value_bounds accepted _ (List.mem_of_getElem? atB)).1 p
+    exact (BeamcProofs.Opt.Preserve.value_bounds_of_facts accepted _ (List.mem_of_getElem? atB)).1 p
       (List.mem_of_getElem? param)
   have fix : ∀ u u', plan.table.slice.val[u.val]? = some u' → ¬ AbsorbedParam f chains u → u' = u := by
     intro u u' found kept
@@ -126,7 +127,7 @@ theorem merge_resolved_kept (code : ReferenceFunctionCode program f base)
 function has chains for its rows and table such that every operand in
 reachable scope resolves to a value that is not an absorbed parameter. -/
 theorem merge_blocks_live (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (runtime : Runtime World) :
     ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat),

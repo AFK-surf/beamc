@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.Execution
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -34,7 +35,7 @@ theorem vector_index_fits {α : Type} {values : alloc.vec.Vec α} {index : Nat}
 theorem ReferenceFunctionCode.instruction_reads_scope {program : Program} {f : ssa.SsaFunction}
     {base row column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr} {actual : Block}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (rowAt : f.blocks.val[row]? = some block) (columnAt : block.instrs.val[column]? = some instruction)
@@ -68,7 +69,7 @@ theorem ReferenceFunctionCode.instruction_reads_scope {program : Program} {f : s
 theorem ReferenceFunctionCode.terminator_reads_scope {program : Program} {f : ssa.SsaFunction}
     {base row : Nat} {block : ssa.SsaBlock} {actual : Term}
     (code : ReferenceFunctionCode program f base)
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (rowAt : f.blocks.val[row]? = some block)
@@ -82,7 +83,7 @@ theorem ReferenceFunctionCode.terminator_reads_scope {program : Program} {f : ss
   have rInside : r.val < f.blocks.val.length := rVal.symm ▸ rowInside
   have rowAtIndex : f.blocks.val[r.val]? = some block := by rwa [rVal]
   have atRow : f.blocks.val[r.val] = block := (List.getElem?_eq_some_iff.mp rowAtIndex).2
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, checked⟩ := BeamcProofs.Ssa.verify_dom_checks f accepted
+  obtain ⟨_, _, _, _, _, checked⟩ := accepted.dom
   obtain ⟨values, _, collected, _, _⟩ := (checked r rInside).1
   have read : slot code.entry.params.val id ∈ (controlOperands actual).flatMap operandSlots :=
     List.mem_flatMap.mpr ⟨_, member, by simp [operand, operandSlots]⟩
@@ -125,7 +126,7 @@ private theorem selected_read_of_scope {input optimized : ssa.SsaProgram}
     {runtime : Runtime World} {initial : Process World} {arguments : List FullVal}
     {callers : List Continuation} {state : State World}
     {snapshot : Option (Slice ssa.ValId)} {id : ssa.ValId}
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     (reached : ReferenceRun code.cfg runtime program initial arguments callers state)
     (scope : ReferenceValueInScope code id state.frame.point.pc)
@@ -163,7 +164,7 @@ theorem selected_instruction_reads {input optimized : ssa.SsaProgram}
     {runtime : Runtime World} {initial : Process World} {arguments : List FullVal}
     {callers : List Continuation} {state : State World} {snapshot : Option (Slice ssa.ValId)}
     {row column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr} {actual : Block}
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
     (rowAt : run.original.blocks.val[row]? = some block)
@@ -197,7 +198,7 @@ theorem selected_terminator_reads {input optimized : ssa.SsaProgram}
     {runtime : Runtime World} {initial : Process World} {arguments : List FullVal}
     {callers : List Continuation} {state : State World}
     {row : Nat} {block : ssa.SsaBlock} {actual : Term}
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
     (rowAt : run.original.blocks.val[row]? = some block)
@@ -274,7 +275,7 @@ theorem selected_duplicate_step {input optimized : ssa.SsaProgram}
 
 private theorem selected_operand_live {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32} (run : GvnExecution input optimized fi removed)
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     (entry : List ssa.ValId) (snapshot : Option (Slice ssa.ValId))
     {operands : List Operand} {argument : Operand}
@@ -305,7 +306,7 @@ private theorem selected_operand_live {input optimized : ssa.SsaProgram}
 
 theorem selected_instruction_operand_live {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32} (run : GvnExecution input optimized fi removed)
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     {entry : List ssa.ValId} {link : Extracted.CoreToFullSsa.Link} {instruction : ssa.SsaInstr}
     {actual : Block} (lowered : Extracted.CoreToFullSsa.instr run.original run.referenceBase entry
@@ -321,7 +322,7 @@ theorem selected_instruction_operand_live {input optimized : ssa.SsaProgram}
 
 theorem selected_terminator_operand_live {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32} (run : GvnExecution input optimized fi removed)
-    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (checked : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     {entry : List ssa.ValId} {link : Extracted.CoreToFullSsa.Link}
     {resolve : ssa.FuncId → Option Nat} {term : ssa.SsaTerm} {actual : Term}

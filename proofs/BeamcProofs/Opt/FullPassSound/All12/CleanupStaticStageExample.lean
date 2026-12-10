@@ -44,6 +44,8 @@ private noncomputable def static_input {target : Program}
   have secondSwept := Result.ok_injective (sweepSecond.symm.trans retains_return)
   subst secondSweep
   refine {
+    facts := BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified
+    rows := by unfold BeamcProofs.Opt.Preserve.RowsFit; decide
     prunedCode := referenceInput
     mergedCode := referenceInput
     prunedAgainCode := referenceInput
@@ -61,7 +63,9 @@ private noncomputable def static_input {target : Program}
     secondSweep := fun unequal => (unequal rfl).elim
     noSchedule := no_schedule }
   rw [kept]
-  exact fun _ => ⟨⟨_, rfl⟩, Dce.ProductionExample.static_input⟩
+  exact fun _ => ⟨fun run =>
+    let si := Dce.ProductionExample.static_input run
+    ⟨si.declarations, si.omitted, si.ids, si.exported⟩⟩
 
 theorem cleanup_stage (contract : ProgramPassContract) :
     ∃ target, CoreToFullSsa.program output external = some target ∧

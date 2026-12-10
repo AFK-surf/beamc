@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Dce.ReferenceCode
 import BeamcProofs.Opt.FullPassSound.Dce.OperandFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.WholeExecution
@@ -229,7 +230,7 @@ verified function, in an activation that received its entry arguments,
 every argument of the edge the condition selects reads a value. -/
 theorem normal_terminator_readable {program : Program} {original : ssa.SsaFunction} {base : Nat}
     (code : Gvn.ReferenceFunctionCode program original base) (resolve : code.resolve = fun _ => none)
-    (accepted : BeamcCore.Opt.ssa.verify.verify_code original = .ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts original)
     (fits : Gvn.instructionCount original.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, BeamcCore.Opt.ssa.verify.build_segments original = .ok graph →
       graph.slist.val.length < 2 ^ 32)

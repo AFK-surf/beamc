@@ -157,7 +157,7 @@ theorem rederived_raw_arithmetic_evaluates {p : ssa.SsaProgram} {f : ssa.SsaFunc
   have defined : dst ∈ verifierDestinations (arithmeticInstruction op dst lhs rhs) := by
     cases op <;> exact List.mem_cons_self
   have kept := rederive_keeps_unknown atFunction atRow atInstruction defined
-    (verified_unique_destinations verified fits) transfers known (initialUnknown failed) ?_ run
+    (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) transfers known (initialUnknown failed) ?_ run
   · rw [stored_fact_read finalRead] at kept
     exact kept
   · intro facts table learned destinations index fact sound stored transferred defines found output

@@ -172,7 +172,7 @@ theorem LinkedInsertion.replay_reads {p q : ssa.SsaProgram} {fi : Usize}
       have equalId := Extracted.CoreToFullSsa.slot_injective _
         (equalSlot.trans selectedOpcode.slotAt)
       obtain ⟨writtenAt, row, _, known⟩ := selectedOpcode.writePoint
-      have samePc := writer.unique (Gvn.verified_unique_destinations checked fits) (equalId.symm ▸ known)
+      have samePc := writer.unique (Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits) (equalId.symm ▸ known)
       have equality := SourcePoint.pc_injective samePc
       rw [equality, row, inside] at outside
       cases outside

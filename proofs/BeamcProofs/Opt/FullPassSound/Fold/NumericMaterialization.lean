@@ -145,11 +145,11 @@ theorem FoldReplayLocalChecks.of_numeric_reps
     obtain ⟨exit, bodyEq⟩ := reference_arithmetic_body compiled
     have leftScope : ReferenceValueInScope lowered.code.original lhs state.frame.point.pc := by
       rw [pc]
-      apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+      apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
       rw [bodyEq]; exact List.mem_cons_self
     have rightScope : ReferenceValueInScope lowered.code.original rhs state.frame.point.pc := by
       rw [pc]
-      apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+      apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
       rw [bodyEq]; exact List.mem_cons_of_mem _ List.mem_cons_self
     obtain ⟨⟨al, ah, leftFact⟩, ⟨bl, bh, rightFact⟩⟩ := cleared_overflow_operands cleared
     obtain ⟨lRow, lRowAt, lGet⟩ := stored_fact_of_val leftFact
@@ -177,11 +177,11 @@ theorem FoldReplayLocalChecks.of_numeric_reps
     obtain ⟨exit, bodyEq⟩ := reference_arithmetic_body compiled
     have leftScope : ReferenceValueInScope lowered.code.original lhs state.frame.point.pc := by
       rw [pc]
-      apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+      apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
       rw [bodyEq]; exact List.mem_cons_self
     have rightScope : ReferenceValueInScope lowered.code.original rhs state.frame.point.pc := by
       rw [pc]
-      apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+      apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
       rw [bodyEq]; exact List.mem_cons_of_mem _ List.mem_cons_self
     have dstNe : HasKnownFact final fi dst :=
       has_known_fact_of_val dstVal (constant_from_fact_ne_any constant)
@@ -215,7 +215,7 @@ theorem FoldReplayLocalChecks.of_numeric_reps
       obtain ⟨actual, _, compiled⟩ := lowered.code.original.instruction_at rowAt oldAt
       have srcScope : ReferenceValueInScope lowered.code.original bsrc state.frame.point.pc := by
         rw [pc]
-        apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+        apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
         cases Option.some.inj compiled; exact List.mem_cons_self
       obtain ⟨v, readV⟩ := readsDefined reached walk srcScope
       obtain ⟨sRow, sRowAt, sNe⟩ := operandsKnown.box (List.mem_of_getElem? rowAt) (List.mem_of_getElem? oldAt) dstNe
@@ -234,7 +234,7 @@ theorem FoldReplayLocalChecks.of_numeric_reps
       obtain ⟨actual, _, compiled⟩ := lowered.code.original.instruction_at rowAt oldAt
       have srcScope : ReferenceValueInScope lowered.code.original usrc state.frame.point.pc := by
         rw [pc]
-        apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+        apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
         obtain ⟨_, _, shape⟩ := Option.bind_eq_some_iff.mp compiled
         cases Option.some.inj shape; exact List.mem_cons_self
       obtain ⟨v, readV⟩ := readsDefined reached walk srcScope
@@ -269,12 +269,12 @@ theorem FoldReplayLocalChecks.of_numeric_reps
       obtain ⟨dstTy, lhsTy, rhsTy, bodyArgs⟩ := lowered_materialized_comparison_types eq compiled intSlot
       have leftScope : ReferenceValueInScope lowered.code.original clhs state.frame.point.pc := by
         rw [pc]
-        apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+        apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
         change operand lowered.code.original.entry.params.val clhs ∈ body.args
         rw [bodyArgs]; exact List.mem_cons_self
       have rightScope : ReferenceValueInScope lowered.code.original crhs state.frame.point.pc := by
         rw [pc]
-        apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+        apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
         change operand lowered.code.original.entry.params.val crhs ∈ body.args
         rw [bodyArgs]; exact List.mem_cons_of_mem _ List.mem_cons_self
       obtain ⟨lv, readL⟩ := readsDefined reached walk leftScope
@@ -302,11 +302,11 @@ theorem FoldReplayLocalChecks.of_numeric_reps
         obtain ⟨exit, bodyEq⟩ := reference_arithmetic_body compiled
         have leftScope : ReferenceValueInScope lowered.code.original alhs state.frame.point.pc := by
           rw [pc]
-          apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+          apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
           rw [bodyEq]; exact List.mem_cons_self
         have rightScope : ReferenceValueInScope lowered.code.original arhs state.frame.point.pc := by
           rw [pc]
-          apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+          apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
           rw [bodyEq]; exact List.mem_cons_of_mem _ List.mem_cons_self
         obtain ⟨lv, readL⟩ := readsDefined reached walk leftScope
         obtain ⟨rv, readR⟩ := readsDefined reached walk rightScope
@@ -333,11 +333,11 @@ theorem FoldReplayLocalChecks.of_numeric_reps
         obtain ⟨exit, bodyEq⟩ := reference_arithmetic_body compiled
         have leftScope : ReferenceValueInScope lowered.code.original alhs state.frame.point.pc := by
           rw [pc]
-          apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+          apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
           rw [bodyEq]; exact List.mem_cons_self
         have rightScope : ReferenceValueInScope lowered.code.original arhs state.frame.point.pc := by
           rw [pc]
-          apply lowered.code.original.instruction_reads_scope verified codeFit edgesFit rowAt oldAt compiled
+          apply lowered.code.original.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit rowAt oldAt compiled
           rw [bodyEq]; exact List.mem_cons_of_mem _ List.mem_cons_self
         obtain ⟨lv, readL⟩ := readsDefined reached walk leftScope
         obtain ⟨rv, readR⟩ := readsDefined reached walk rightScope

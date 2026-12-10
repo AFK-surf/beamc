@@ -311,7 +311,7 @@ theorem forward_code_terminator (shape : DropShape f preds drop)
         (fun s => !absorbedMask f (dropChains drop) code.original.entry.params.val s) old) := by
   let entry := code.original.entry.params.val
   let base := (fwdEdit).referenceBase
-  have unique := verified_unique_destinations accepted fits
+  have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
   obtain ⟨out, _, same, atA⟩ := forward_row (drop := drop) rewritten atRow
   obtain ⟨actual, read, compiled⟩ := code.updated.terminator_at atA
   rw [code.entryParams, code.updatedLink, code.updatedResolve] at compiled
@@ -511,14 +511,14 @@ theorem forward_kept_step (before : CoreToFullSsa.program input external = some 
       · rw [moduleAt, pc]
         exact forward_code_instruction shape typed code atRow atInstr lowered
       · intro arg member
-        exact resolved_instruction_reads code.original accepted fits edgesFit aliases live atRow atInstr lowered
+        exact resolved_instruction_reads code.original (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit aliases live atRow atInstr lowered
           run pc agree member
     | terminator row blk body atRow pc lowered =>
       have new := forward_code_terminator shape accepted fits code atRow lowered
       have termReads (arg : Operand) (member : arg ∈ controlOperands body) :
           (rewriteReferenceOperand code.original.entry.params.val resolved arg).read compared.frame.regs =
             arg.read state.frame.regs :=
-        resolved_terminator_reads code.original accepted fits edgesFit aliases live atRow lowered run pc agree member
+        resolved_terminator_reads code.original (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit aliases live atRow lowered run pc agree member
       cases hBody : body with
       | condBr cond yes no =>
         subst hBody
@@ -547,7 +547,7 @@ theorem forward_kept_step (before : CoreToFullSsa.program input external = some 
           (termReads cond (by simp [controlOperands]))
           (fun flag slot arg member _ => termReads arg (edgeMember flag member))
           (fun flag _ slot arg member _ => by
-            exact code.original.edge_argument_defined accepted fits edgesFit atRow lowered run filled pc
+            exact code.original.edge_argument_defined (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit atRow lowered run filled pc
               (by cases flag <;> simp) (cond_edges_lowered lowered (by cases flag <;> simp)) member)
           (fun flag => direction _)
         rw [flip] at matchStep

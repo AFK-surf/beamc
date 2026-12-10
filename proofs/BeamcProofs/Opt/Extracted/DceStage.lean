@@ -1,3 +1,6 @@
+import BeamcProofs.Opt.Preserve.Facts
+import BeamcProofs.Opt.Preserve.PruneSegs
+import BeamcProofs.Opt.Preserve.SegOf
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
 
@@ -19,7 +22,7 @@ theorem ConstantWrite.silent {body : PrimBlock} (shape : ConstantWrite body)
 The remaining premises concern the verifier, width, and link tables. -/
 structure StaticInput {p q : ssa.SsaProgram} {i : Usize}
     (run : DceExecution p q i) (source : Program) : Prop where
-  verified : ssa.verify.verify_code run.original = ok 0#u8
+  verified : BeamcProofs.Opt.Preserve.VerifiedFacts run.original
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
   blocksFit : run.original.blocks.val.length ≤ 2 ^ 32
   declarations : checkClosureDeclarations p q = true
@@ -28,6 +31,29 @@ structure StaticInput {p q : ssa.SsaProgram} {i : Usize}
   segmentsFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32
   ids : FunctionIds p
   exported : ExportArity p source run.original
+
+/-- The part of `StaticInput` that is not about the verifier: it travels with the run while
+the verifier facts and size bounds of the run's input are derived. -/
+structure StaticFrame {p q : ssa.SsaProgram} {i : Usize}
+    (run : DceExecution p q i) (source : Program) : Prop where
+  declarations : checkClosureDeclarations p q = true
+  omitted : ∀ m pc body, run.edit.keepPc run.edit.referenceBase m pc = false →
+    (source.blocks m)[pc]? = some (.prim body) → ConstantWrite body
+  ids : FunctionIds p
+  exported : ExportArity p source run.original
+
+theorem StaticFrame.toInput {p q : ssa.SsaProgram} {i : Usize} {run : DceExecution p q i}
+    {source : Program} (frame : StaticFrame run source)
+    (facts : BeamcProofs.Opt.Preserve.VerifiedFacts run.original)
+    (rows : BeamcProofs.Opt.Preserve.RowsFit run.original.blocks.val) : StaticInput run source where
+  verified := facts
+  instructionsFit := BeamcProofs.Opt.Preserve.so_instr_sum_lt rows
+  blocksFit := le_of_lt facts.blocks
+  declarations := frame.declarations
+  omitted := frame.omitted
+  segmentsFit := fun _ run => BeamcProofs.Opt.Preserve.build_segments_slist_lt run
+  ids := frame.ids
+  exported := frame.exported
 
 theorem StaticInput.domain {p q : ssa.SsaProgram} {i : Usize} {run : DceExecution p q i}
     {source : Program} (input : StaticInput run source) : DceInputDomain run source where

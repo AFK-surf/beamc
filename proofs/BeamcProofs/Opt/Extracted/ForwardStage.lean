@@ -131,7 +131,7 @@ theorem forward_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaP
     (blocksFit : f.blocks.val.length < 2 ^ 32)
     (ids : FunctionIds input) (exported : ExportArity input source f) :
     ProgramPipelineSound runtime source target := by
-  have entered : EntryReadable input source f := lowered_entry_readable before accepted fits ids exported
+  have entered : EntryReadable input source f := lowered_entry_readable before (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits ids exported
   rcases forwarding.finished with ⟨_, resolvedA, applied⟩ | ⟨notMoved, _⟩
   swap
   · exact (notMoved moved).elim

@@ -39,7 +39,7 @@ theorem ScopedCallReturns.entry {registers : RegFile}
     ScopedCallReturns code returns base registers := by
   intro row column block dsts args callee fail index dst value atRow atCall found scope _
   obtain ⟨writer, declared, dominates⟩ := scope
-  have exactWriter := declared.unique (verified_unique_destinations verified fits)
+  have exactWriter := declared.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits)
     (direct_result_write_site atRow atCall found)
   rcases dominates with entry | forced
   · rw [exactWriter, reference_blockPc_add_base] at entry
@@ -73,7 +73,7 @@ theorem ScopedCallReturns.move {before after : State World} {writes : List Nat}
     direct_result_write_site atRow atCall found
   have atWrite (writer : ReferenceWriteSite f base dst after.frame.point.pc) :
       gamma (directReturnFact returns.deref callee.val index) (factValue value) := by
-    have exactWriter := writer.unique (verified_unique_destinations verified fits) definition
+    have exactWriter := writer.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) definition
     exact committed atRow atCall found
       (code.instruction_predecessor atRow (List.getElem?_eq_some_iff.mp atCall).1 inside (exactWriter ▸ edge)) read
   rcases scope_before_or_written edge scope with earlier | writer

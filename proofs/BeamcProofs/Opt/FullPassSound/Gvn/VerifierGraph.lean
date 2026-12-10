@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Ssa.VerifyDom
 import BeamcProofs.Opt.FullPassSound.Gvn.Segments
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierDefinitions
@@ -346,11 +347,10 @@ theorem verifier_definition_nodes_fit {f : ssa.SsaFunction} {graph : ssa.verify.
 
 /-- Successful verification guarantees a unique definition for each SSA value. -/
 theorem verified_unique_destinations {f : ssa.SsaFunction}
-    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (fits : instructionCount f.blocks.val < 2 ^ 32) :
     (f.blocks.val.flatMap verifierBlockDefinitions).Nodup := by
-  obtain ⟨graph, definitions, _, _, _, _, built, collected, _⟩ :=
-    BeamcProofs.Ssa.verify_dom_checks f accepted
+  obtain ⟨graph, definitions, built, collected, _⟩ := accepted.dom
   exact collect_defs_unique (verifier_definition_nodes_fit built fits) collected
 
 private theorem verifierStartsSize (seed : Nat) (blocks : List ssa.SsaBlock) :

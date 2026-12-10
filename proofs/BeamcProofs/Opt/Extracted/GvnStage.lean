@@ -19,7 +19,7 @@ structure VerifiedInput (p : ssa.SsaProgram) (fi : Usize) : Prop where
 
 theorem VerifiedInput.domain {p q : ssa.SsaProgram} {fi : Usize} {n : U32}
     (verified : VerifiedInput p fi) (run : GvnExecution p q fi n) : GvnInputDomain run :=
-  ⟨verified.checked _ run.sourceAt, verified.instructionsFit _ run.sourceAt,
+  ⟨BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify (verified.checked _ run.sourceAt), verified.instructionsFit _ run.sourceAt,
     verified.gvnEdgesFit _ run.sourceAt _ run.segmentGraph, verified.verifierEdgesFit _ run.sourceAt⟩
 
 /-- Recover the linked code witness from the production edit and its two

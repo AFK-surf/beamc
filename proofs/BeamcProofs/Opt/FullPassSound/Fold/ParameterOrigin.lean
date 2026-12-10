@@ -83,7 +83,7 @@ theorem reference_parameter_origin {value : FullVal}
   obtain ⟨writer, site, dominates⟩ := scope
   have paramSite : ReferenceWriteSite f base param (blockPc f base row.val) :=
     ⟨row.val, 0, block, block.params.val, located, rfl, member, (Nat.add_zero _).symm⟩
-  have writerPc := site.unique (verified_unique_destinations verified codeFit) paramSite
+  have writerPc := site.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) paramSite
   subst writer
   have notEntry : blockPc f base row.val ≠ code.cfg.entry := by
     intro equal
@@ -113,7 +113,7 @@ theorem reference_parameter_origin {value : FullVal}
       (written : slot code.entry.params.val param ∈ writes) (result : FullVal)
       (stored : after.frame.regs (slot code.entry.params.val param) = some result) :
       originOf result := by
-    have arrival := code.write_only_at verified codeFit paramSite
+    have arrival := code.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit paramSite
       (earlier.run.functionRun.inFunction code.closed) edge written
     obtain ⟨sourcePoint, reached, pc, targets, rfl⟩ :=
       parameter_predecessor built rowsFit located member earlier edge arrival

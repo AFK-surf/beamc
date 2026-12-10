@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceValues
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -90,7 +91,7 @@ theorem ReachableReferenceRun.instruction_result {program : Program} {f : ssa.Ss
     {base row column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr} {id : ssa.ValId}
     {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
     {state : State World} (code : ReferenceFunctionCode program f base)
-    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (rowAt : f.blocks.val[row]? = some block) (atInstruction : block.instrs.val[column]? = some instruction)
     (defines : id ∈ verifierDestinations instruction)
     (history : ReachableReferenceRun code.cfg runtime program initial args callers state)

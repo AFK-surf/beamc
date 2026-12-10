@@ -104,7 +104,7 @@ theorem LinkedInsertion.retained_preserves_cache {p q : ssa.SsaProgram} {fi : Us
   apply effects.unchanged
   intro changed
   rw [physicalSlot] at changed
-  have samePc := linked.original.write_only_at checked fits site inside edge changed
+  have samePc := linked.original.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits site inside edge changed
   exact (transfer.avoids_moved_writer retained (List.mem_of_getElem? atPosition) row column)
     (SourcePoint.pc_injective samePc)
 

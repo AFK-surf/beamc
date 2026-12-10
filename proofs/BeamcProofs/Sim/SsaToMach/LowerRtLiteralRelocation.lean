@@ -364,7 +364,7 @@ theorem placed_literal_at_linked_read {runtime : Runtime World} {program : FullS
   have slotRead : CoreToFullSsa.slot code.entry.params.val m.2.2.1 ∈
       (Compaction.blockOperands actual).flatMap operandSlots := by
     exact List.mem_flatMap.mpr ⟨_, used, by simp [CoreToFullSsa.operand, operandSlots]⟩
-  have unique := verified_unique_destinations accepted fits
+  have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
   have atLiteral : target.instrs.val[prior.length]? = some (.ConstLiteral m.2.2.1 m.2.2.2) := by
     rw [stored, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
     rfl

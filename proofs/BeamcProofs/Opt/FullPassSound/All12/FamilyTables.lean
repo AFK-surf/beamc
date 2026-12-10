@@ -132,6 +132,6 @@ theorem family_headers {p₃ p₄ p₅ : ssa.SsaProgram} {ruIdx mbIdx : Usize}
     exact SameHeaders.set ruOriginal (remove_unreachable_header ruRun)
   refine ⟨first, first.trans ?_⟩
   rw [mbReplace]
-  exact SameHeaders.set mbOriginal (Extracted.MergeBlocksEntry.merge_blocks_header mbRun mbVerified mbFits)
+  exact SameHeaders.set mbOriginal (Extracted.MergeBlocksEntry.merge_blocks_header mbRun (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify mbVerified) mbFits)
 
 end BeamcProofs.Opt.FullPassSound

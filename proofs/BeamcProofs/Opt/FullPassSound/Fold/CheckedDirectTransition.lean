@@ -156,7 +156,7 @@ theorem CheckedActivation.enter_direct_instruction
       rw [call.operands]
       exact List.mem_map_of_mem used
     rw [← active.pc]
-    exact callerCode.instruction_reads_scope verified codeFit edgesFit active.point.atRow atCall compiled member
+    exact callerCode.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit active.point.atRow atCall compiled member
   have takenTerm : execTerm runtime program before actual = .next trace after := by
     have actualAt :
         (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control actual) := by
@@ -319,7 +319,7 @@ theorem CheckedFactTable.enter_direct_tail
   have scopes : ∀ arg ∈ arguments.val, ReferenceValueInScope code arg before.frame.point.pc := by
     intro arg used
     rw [beforePc]
-    apply code.terminator_reads_scope verified codeFit edgesFit active.point.atRow translated
+    apply code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit edgesFit active.point.atRow translated
     rw [call.operands]
     exact List.mem_map_of_mem used
   have followed : execTerm runtime program before actual = .next trace after := by

@@ -178,15 +178,15 @@ theorem full_family_extracted_pipeline
     .ofSinkVerified sinkRun sinkOriginal sinkReplace lower₂ lower₃ (entries p₂) sinkVerified sinkFits sinkEdgesFit
       sinkReadable
   let stage₄ : ProductionOptStage contract mid₃ mid₄ :=
-    .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ ruVerified ruIds
+    .ofRemoveUnreachableVerified ruRun ruOriginal ruReplace lower₃ lower₄ (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify ruVerified) ruIds
       (outside.at ruOriginal) ruMakeFuns
   have headers := (family_headers ruRun ruOriginal ruReplace mbRun mbOriginal mbReplace mbVerified mbFits).1
   have mbIds : Gvn.FunctionIds p₄ := headers.ids ruIds
   have mbExported : Gvn.ExportArity p₄ mid₄ mbIn :=
-    Gvn.export_arity_of_table lower₄ mbIds mbOriginal mbVerified ((headers.exportRows tables).at mbIdx)
+    Gvn.export_arity_of_table lower₄ mbIds mbOriginal (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify mbVerified) ((headers.exportRows tables).at mbIdx)
       ((headers.external outside).at mbOriginal)
   let stage₅ : ProductionOptStage contract mid₄ target :=
-    .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ (entries p₄) mbVerified mbFits mbEdgesFit
+    .ofMergeBlocksVerified mbRun mbOriginal mbReplace lower₄ lower₅ (entries p₄) (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify mbVerified) mbFits mbEdgesFit
       mbIds mbExported
   exact .cons stage₁ (.cons stage₂ (.cons stage₃ (.cons stage₄ (.cons stage₅ (.nil target)))))
 

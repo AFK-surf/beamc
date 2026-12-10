@@ -79,7 +79,7 @@ theorem reference_operand_at_write {facts : opt.facts.Facts} {table : alloc.vec.
     (read : (operand code.entry.params.val id).read before.frame.regs = some value)
     (gets : opt.facts.get table.deref id = ok fact) :
     gamma fact (factValue value) := by
-  have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstruction compiled uses
+  have scope := code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits edgesFit atRow atInstruction compiled uses
   rw [← pc] at scope
   exact reference_slot_fact (initial := initial) (args := args) known stored reached history scope read gets
 

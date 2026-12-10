@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.Dce.EdgeExecution
 import BeamcProofs.Opt.FullPassSound.Dce.OmittedExecution
 import BeamcProofs.Opt.FullPassSound.Gvn.EntryLowering
@@ -26,7 +27,7 @@ function receives its arguments (`lowered_entry_readable`); for that the
 function table keeps each function at its own id and the exports that enter
 the function take its arity. -/
 structure DceInputDomain (run : DceExecution input optimized index) (source : Program) : Prop where
-  verified : ssa.verify.verify_code run.original = .ok 0#u8
+  verified : BeamcProofs.Opt.Preserve.VerifiedFacts run.original
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
   blocksFit : run.original.blocks.val.length ≤ 2 ^ 32
   declarations : checkClosureDeclarations input optimized = true

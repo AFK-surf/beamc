@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksMotionCode
 /-
   The whole lowered program after a merge, relative to `f_A`.
@@ -413,7 +414,7 @@ theorem merge_motion_program {World : Type} {input : ssa.SsaProgram} {fi : Usize
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
     ∃ (targetA targetOut : Program) (base : Nat),
@@ -511,7 +512,7 @@ theorem merge_blocks_motion {World : Type} {input : ssa.SsaProgram} {fi : Usize}
     (sourceAt : input.functions.val[fi.val]? = some f)
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
-    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (runtime : Runtime World) :
     ∃ (plan : MergeBlocks.Output f output count) (chains : Nat → List Nat) (fs : ssa.SsaFunction)

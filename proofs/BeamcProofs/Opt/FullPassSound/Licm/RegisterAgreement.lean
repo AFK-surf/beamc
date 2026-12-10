@@ -60,7 +60,7 @@ theorem PendingWrites.read {program : Program} {f : ssa.SsaFunction} {base pc : 
   by_contra unequal
   obtain ⟨atScope, source, dominates⟩ := scope
   obtain ⟨writer, writes, later, path⟩ := pending.bypass id (reference_write_id_bound source checked fits) unequal
-  have same := writes.unique (verified_unique_destinations checked fits) source
+  have same := writes.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify checked) fits) source
   subst atScope
   exact dominates.elim later (fun excludes => excludes path)
 
@@ -100,7 +100,7 @@ theorem PendingWrites.instruction_read {program : Program} {f : ssa.SsaFunction}
     exact ⟨id, equal.symm⟩
   rcases operand_of_slot member recognize with ⟨id, rfl⟩ | rfl | ⟨_, rfl⟩
   · exact pending.read accepted fits
-      (code.instruction_reads_scope accepted fits edgesFit rowAt columnAt lowered member)
+      (code.instruction_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit rowAt columnAt lowered member)
   · rfl
   · rfl
 
@@ -121,7 +121,7 @@ theorem PendingWrites.terminator_read {program : Program} {f : ssa.SsaFunction}
     exact ⟨id, equal.symm⟩
   rcases operand_of_slot member recognize with ⟨id, rfl⟩ | rfl | ⟨_, rfl⟩
   · exact pending.read accepted fits
-      (code.terminator_reads_scope accepted fits edgesFit rowAt lowered member)
+      (code.terminator_reads_scope (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits edgesFit rowAt lowered member)
   · rfl
   · rfl
 

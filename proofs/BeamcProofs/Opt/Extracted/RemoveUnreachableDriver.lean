@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.RemoveUnreachableBodyStep
 import BeamcProofs.Opt.Extracted.RemoveUnreachableExtStep
 import BeamcProofs.Opt.Extracted.VerifyValueBounds
+import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 
 namespace BeamcProofs.Opt.Extracted.RemoveUnreachableConcrete
@@ -106,7 +107,7 @@ theorem ProductionOptStage.ofRemoveUnreachableVerified {contract : ProgramPassCo
     (replace : q = { p with functions := p.functions.set fi f' })
     (sourceLink : CoreToFullSsa.program p external = some source)
     (targetLink : CoreToFullSsa.program q external = some target)
-    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (verified : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (idMatchesIndex : ∀ (i : Nat) (g : ssa.SsaFunction), p.functions.val[i]? = some g → g.id.val = i)
     (externalNoMod : ∀ n a pc, external f.mod_atom.val n a = .function pc → False)
     (noDeadOnlyMakeFun : ∀ graph, opt.cfg.all_succs f = ok graph →
@@ -122,11 +123,11 @@ theorem ProductionOptStage.ofRemoveUnreachableVerified {contract : ProgramPassCo
     { idMatchesIndex
       blocksBound := fun _ hg => by
         rw [same hg]
-        have := BeamcProofs.Ssa.verify_code_blocks_bound verified
+        have := verified.blocks
         scalar_tac
       instrBounds := fun _ b ins hg hb hins => by
         rw [same hg] at hb ⊢
-        exact VerifyBounds.verify_code_instr_bounds verified b ins hb hins
+        exact BeamcProofs.Opt.Preserve.instr_bounds_of_facts verified b ins hb hins
       externalNoMod := fun _ hg => by rw [same hg]; exact externalNoMod
       noDeadOnlyMakeFun := fun _ graph hg => by rw [same hg]; exact noDeadOnlyMakeFun graph }
 

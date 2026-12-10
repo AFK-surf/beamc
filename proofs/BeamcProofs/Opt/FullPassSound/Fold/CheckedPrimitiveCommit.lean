@@ -16,7 +16,7 @@ theorem checked_destinations_unique {f : ssa.SsaFunction} {row column : Nat}
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (atRow : f.blocks.val[row]? = some block) (atOp : block.instrs.val[column]? = some opcode) :
     (verifierDestinations opcode).Nodup := by
-  have globalUnique := verified_unique_destinations verified fits
+  have globalUnique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits
   have blockUnique := (List.nodup_flatMap.mp globalUnique).1 block (List.mem_of_getElem? atRow)
   have instructions := (List.nodup_append.mp blockUnique).2.1
   exact (List.nodup_flatMap.mp instructions).1 opcode (List.mem_of_getElem? atOp)

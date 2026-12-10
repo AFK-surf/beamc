@@ -1,6 +1,7 @@
 /-
-The 16 input premises of the optimizer passes that already have a changed-output proof (Front K2
-table, 2026-12-10; rows 15–16 added by #925): each is a `verify_code … = ok 0` (or `VerifiedFacts`) requirement on a pass's
+The input premises of the optimizer passes that already have a changed-output proof (Front K2
+table, 2026-12-10; rows 15–16 added by #925; rows 3 and 4, merge and dce, derived since the
+cleanup migration; row 17 added by it): each is a `verify_code … = ok 0` (or `VerifiedFacts`) requirement on a pass's
 input, still assumed by the stage that consumes it. Together with the Route B validators they
 make up the optimizer layer of `top-obligations.sh`.
 
@@ -28,12 +29,8 @@ structure InputPremise where
 def optimizerInputPremises : List InputPremise := [
   ⟨1, ``BeamcProofs.Opt.Extracted.OptFold.LiteralChecks.static,
     "opt_fold: every function of the fold input (row 0 = lift output) passes verify_code"⟩,
-  ⟨2, ``BeamcProofs.Opt.Extracted.Cleanup.PruneChecks.verified,
-    "prune: the cleanup input function passes verify_code"⟩,
-  ⟨3, ``BeamcProofs.Opt.Extracted.Cleanup.MergeChecks.verified,
-    "merge: the prune output function passes verify_code"⟩,
-  ⟨4, ``BeamcProofs.Opt.FullPassSound.Dce.StaticInput.verified,
-    "dce: the input of both sweeps passes verify_code"⟩,
+  ⟨2, ``BeamcProofs.Opt.Extracted.Cleanup.StaticInput.facts,
+    "cleanup: the cleanup input function has VerifiedFacts (every later cleanup phase derives its facts)"⟩,
   ⟨5, ``BeamcProofs.Opt.Extracted.InlineTco.TailChecks.verified,
     "tco: the inline output function passes verify_code"⟩,
   ⟨6, ``BeamcProofs.Opt.Extracted.InlineTco.HoistChecks.verified,
@@ -60,13 +57,15 @@ def optimizerInputPremises : List InputPremise := [
   ⟨15, ``BeamcProofs.Opt.Extracted.Finish.BranchRowChecks.accepted,
     "forward: the finish stage's first cleanup output passes verify_code (removed by K2 via cleanup_preserves)"⟩,
   ⟨16, ``BeamcProofs.Opt.FullPassSound.Fold.PeepholeStaticInput.targetVerified,
-    "peephole: the peephole output passes verify_code, assumed by its soundness proof (removed by peephole_preserves from row 11)"⟩
+    "peephole: the peephole output passes verify_code, assumed by its soundness proof (removed by peephole_preserves from row 11)"⟩,
+  ⟨17, ``BeamcProofs.Opt.Extracted.Cleanup.StaticInput.rows,
+    "cleanup: the cleanup input function's rows fit in u32 (RowsFit; no runtime source since #912)"⟩
 ]
 
 /-! The census (`scripts/top-obligations.sh`) reads the row count from the first guard and checks
 it against the rows it parses, so a row written in a form the script does not parse fails the
 census instead of being skipped. -/
-#guard optimizerInputPremises.length = 16
+#guard optimizerInputPremises.length = 15
 #guard (optimizerInputPremises.map (·.field)).eraseDups.length = optimizerInputPremises.length
 #guard (optimizerInputPremises.map (·.row)).eraseDups.length = optimizerInputPremises.length
 

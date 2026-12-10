@@ -40,7 +40,7 @@ theorem reference_primitive_origin {program : Program} {f : ssa.SsaFunction}
     step runtime program before = .next trace after
   obtain ⟨writer, writeSite, dominates⟩ := scope
   have expected := ReferenceWriteSite.instruction (base := base) blockAt instructionAt written
-  have writerAt := writeSite.unique (Gvn.verified_unique_destinations accepted fits) expected
+  have writerAt := writeSite.unique (Gvn.verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits) expected
   subst writer
   have afterEntry := Gvn.instruction_continuation_after_base (base := base) (index := index)
     (List.getElem?_eq_some_iff.mp blockAt).1
@@ -67,7 +67,7 @@ theorem reference_primitive_origin {program : Program} {f : ssa.SsaFunction}
       produced result := by
     have within := earlier.run.functionRun.inFunction code.closed
     have ordered := ReferenceWriteSite.instruction (base := base) blockAt instructionAt written
-    have afterAt := code.write_only_at accepted fits ordered within edge writesDst
+    have afterAt := code.write_only_at (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits ordered within edge writesDst
     have beforeAt := code.instruction_predecessor blockAt (List.getElem?_eq_some_iff.mp instructionAt).1
       within (afterAt ▸ edge)
     obtain ⟨actual, atBody, lowered⟩ := code.instruction_at blockAt instructionAt

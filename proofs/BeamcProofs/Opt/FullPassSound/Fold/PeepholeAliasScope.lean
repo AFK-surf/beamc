@@ -79,7 +79,7 @@ theorem ReferenceFunctionCode.verifier_use_in_scope {program : Program} {f : ssa
     simpa only [actualBlock, indexAt, List.getElem?_eq_getElem columnInside] using columnAt
   have present : value ∈ operands.val := verifierInstructionUses_eq (actual ▸ read) ▸ used
   rw [← rowIndexAt, ← indexAt]
-  exact code.verified_operand_writer verified codeFit segmentsFit rowIndex rowIndexIn index indexIn read present
+  exact code.verified_operand_writer (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit segmentsFit rowIndex rowIndexIn index indexIn read present
 
 /-- Origins used to remove a round trip or projection carry an operand
 from the instruction that recorded the origin. -/
@@ -294,7 +294,7 @@ private theorem ReferenceFunctionCode.instruction_precedes_use
   obtain ⟨definition, defined, scanned⟩ := reference_scope_rpo_order code built rowsFit atRank scope
   let point : Licm.SourcePoint f := ⟨row, block, rowAt, column + 1, (List.getElem?_eq_some_iff.mp columnAt).1⟩
   have samePc : definition.pc base = point.pc base :=
-    defined.unique (verified_unique_destinations verified fits) (ReferenceWriteSite.instruction rowAt columnAt writes)
+    defined.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) (ReferenceWriteSite.instruction rowAt columnAt writes)
   have eqPoint : definition = point := Licm.SourcePoint.pc_injective samePc
   rw [eqPoint] at scanned
   rcases scanned with param | ⟨earlier, prior, atEarlier⟩ | ⟨sameRow, before⟩
@@ -546,7 +546,7 @@ private theorem LinkedPeephole.raw_representative_with_width {input output fi in
         ReferenceWriteSite.instruction atProducerRow atProducer produces
       have originScope := repScope
       obtain ⟨sameProducer, knownProducer, dominatesProducer⟩ := originScope
-      rw [knownProducer.unique (verified_unique_destinations verified codeFit) producerWrite] at dominatesProducer
+      rw [knownProducer.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) producerWrite] at dominatesProducer
       have producerInside := (List.getElem?_eq_some_iff.mp atProducer).1
       let producerUse : Licm.SourcePoint run.original :=
         ⟨producerRow, producerBlock, atProducerRow, producerColumn, producerInside.le⟩
@@ -619,7 +619,7 @@ private theorem LinkedPeephole.raw_representative_with_width {input output fi in
       obtain ⟨writer, written, dominates⟩ := scope
       have aliasWrite : ReferenceWriteSite run.original base id (blockPc run.original base row.val + (column.val + 1)) :=
         ReferenceWriteSite.instruction atRow atInstruction defines
-      rw [written.unique (verified_unique_destinations verified codeFit) aliasWrite] at dominates
+      rw [written.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) aliasWrite] at dominates
       exact linked.original.scope_through_continuation atRow inside live dominates
   exact all (rank, use.column) use id rfl atRank scope
 
@@ -806,9 +806,9 @@ theorem LinkedPeephole.alias_definitions_dominate {input output fi initial final
   rw [same] at different representativeWritten
   obtain ⟨_, found, sourceWrite, repInScope | fresh⟩ :=
     linked.raw_alias_at_write verified codeFit rowsFit segmentsFit typesFit rfl (Ne.symm different)
-  · have exactDestination := sourceWrite.unique (verified_unique_destinations verified codeFit) written
+  · have exactDestination := sourceWrite.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) written
     obtain ⟨repWrite, wrote, precedes⟩ := repInScope
-    have sameRepresentative := wrote.unique (verified_unique_destinations verified codeFit) representativeWritten
+    have sameRepresentative := wrote.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) codeFit) representativeWritten
     rwa [← sameRepresentative, ← exactDestination]
   · exact (Nat.not_lt_of_ge fresh (ReferenceWriteSite.slot_bounded representativeWritten verified codeFit)).elim
 

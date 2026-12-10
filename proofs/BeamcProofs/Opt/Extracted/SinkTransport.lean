@@ -342,7 +342,7 @@ theorem Sweeps.sound (sourceAt : input.functions.val[fi.val]? = some f) {externa
   obtain ⟨_, code, _, _⟩ := linked_reference_function lowered (List.mem_of_getElem? sourceAt)
   have startBound := BeamcProofs.Ssa.verify_code_blocks_bound accepted
   have startScoped := verified_scoped code accepted fits edgesFit
-  have startUnique := verified_unique_destinations accepted fits
+  have startUnique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits
   induction history with
   | initial =>
     rw [swept_self sourceAt]

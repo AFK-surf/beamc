@@ -231,7 +231,7 @@ theorem PeepholeRowEntry.lookup_is_final_of_scope {input output fi initial final
   have entryInfo := entry
   obtain ⟨index, _, _, _, _, _, atRpo, _, _, _, _, _, _⟩ := entryInfo
   obtain ⟨definition, writer, order⟩ := reference_scope_rpo_order code run.built rowsFit (use := use) atRpo scope
-  have unique := verified_unique_destinations verified fits
+  have unique := verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits
   have originOf {r : U32} {b : ssa.SsaBlock} {i : Nat} {instr : ssa.SsaInstr}
       (atRow : run.original.blocks.val[r.val]? = some b) (found : b.instrs.val[i]? = some instr)
       (writes : id ∈ verifierDestinations instr) :
@@ -291,7 +291,7 @@ theorem PeepholeRowEntry.destination_lookups {input output fi initial final}
     let other : SourcePoint run.original := ⟨r, b, atRow, i + 1, (List.getElem?_eq_some_iff.mp atIns).1⟩
     have exactWriter : ReferenceWriteSite run.original 0 id (other.pc 0) :=
       ReferenceWriteSite.instruction atRow atIns definesId
-    have same := SourcePoint.pc_injective (writer.unique (verified_unique_destinations verified fits) exactWriter)
+    have same := SourcePoint.pc_injective (writer.unique (verified_unique_destinations (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits) exactWriter)
     exact ⟨(congrArg SourcePoint.row same).symm, Nat.succ.inj (congrArg SourcePoint.column same).symm⟩
   have ranks := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
   have sameRank {a b : Nat} (first : run.cfg.rpo.val[a]? = some row)
