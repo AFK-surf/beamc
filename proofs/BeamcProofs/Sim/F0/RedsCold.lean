@@ -84,7 +84,7 @@ theorem reg_root_iff (top : s.frames = []) {k liveX : Nat} {rs : List FLoc}
   simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map,
     hrs, Option.getD_some]
   constructor
-  · rintro ((⟨fl, hfl, e⟩ | ⟨f, -, e⟩) | ⟨i, -, e⟩)
+  · rintro ((⟨fl, hfl, e⟩ | ⟨f, hf, e⟩) | ⟨i, hi, e⟩)
     · cases fl with
       | reg r' => cases e; exact hfl
       | slot off => cases e
@@ -108,7 +108,7 @@ theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.f
   simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map,
     hrs, Option.getD_some]
   constructor
-  · rintro ((⟨fl, hfl, e⟩ | ⟨f, -, e⟩) | ⟨i, -, e⟩)
+  · rintro ((⟨fl, hfl, e⟩ | ⟨f, hf, e⟩) | ⟨i, hi, e⟩)
     · cases fl with
       | reg r' => cases e
       | slot off =>
@@ -120,13 +120,16 @@ theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.f
         have hoff : off = o.toNat := by omega
         rw [← hoff]; exact hfl
     · exfalso
-      obtain ⟨_, _, outside⟩ := env.ctxw f
+      have hr : CtxReal abi f := by
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hf
+        rcases hf with rfl | rfl <;> trivial
+      obtain ⟨_, _, outside⟩ := env.ctxw f hr
       have := congrArg BitVec.toNat (Loc.slot.inj e)
       simp only [ctxA] at outside
       rw [oNat] at this
       omega
     · exfalso
-      obtain ⟨_, _, outside⟩ := env.ctxw (.xReg i)
+      obtain ⟨_, _, outside⟩ := env.ctxw (.xReg i) (show i < abi.xRegs by simp at hi; omega)
       have := congrArg BitVec.toNat (Loc.slot.inj e)
       simp only [ctxA] at outside
       rw [oNat] at this

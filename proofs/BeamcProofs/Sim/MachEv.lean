@@ -235,6 +235,17 @@ structure Abi where
   plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
   stackGuard : Nat
 
+/-- The `ctx` fields of `ProcessCtx`: every field but the x registers past `abi.xRegs`
+(`CtxField.xReg` takes any number; x registers from `xRegs` on live in `x_extra`, modelled by
+`Proc.xExtra`, not in `ctx`). Statements about every `ctx` word range over these. -/
+def CtxReal (abi : Abi) : CtxField → Prop
+  | .xReg i => i < abi.xRegs
+  | _ => True
+
+theorem ctxReal_of_notX {abi : Abi} {f : CtxField} (notX : ∀ i, f ≠ .xReg i) :
+    CtxReal abi f := by
+  cases f <;> first | trivial | exact absurd rfl (notX _)
+
 end MachEv
 
 /-- A ghost call-stack entry: the caller, the op to return to, and the SP right after the call
@@ -393,7 +404,7 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
   (s.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
   (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
     (ctxWord abi s .heapLimit).toNat ≤ s.stackLo.toNat) ∧
-  ∀ f, (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
+  ∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.proc.youngLo.toNat ∨
       (ctxWord abi s .heapLimit).toNat ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
@@ -612,7 +623,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   s'.m.regs arch.ctxReg = s.m.regs arch.ctxReg ∧
   (∀ r ∈ row.regsKept, s'.m.regs r = s.m.regs r) ∧
   -- `ctx` frame rule.
-  (∀ f, row.ctxWrites f = false → ctxWord abi s' f = ctxWord abi s f ∨
+  (∀ f, CtxReal abi f → row.ctxWrites f = false → ctxWord abi s' f = ctxWord abi s f ∨
     (row.collects = true ∧ (f = .excReason ∨ f = .excTrace ∨ ∃ i, f = .xReg i))) ∧
   -- The stack: written slots, else unchanged, else (collecting) a relocated root.
   (∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨

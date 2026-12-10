@@ -90,12 +90,12 @@ theorem not_root {lim : Nat} (env : MoveEnv arch abi prog s lim) (roots : RootsI
   intro mem
   simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map]
     at mem
-  have ctxOut : ∀ f, ¬ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f) = a) := by
-    intro f e
-    obtain ⟨_, _, outside⟩ := env.ctxw f
+  have ctxOut : ∀ f, CtxReal abi f → ¬ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f) = a) := by
+    intro f hf e
+    obtain ⟨_, _, outside⟩ := env.ctxw f hf
     simp only [ctxA, e] at outside
     omega
-  rcases mem with (⟨fl, hfl, e⟩ | ⟨f, -, e⟩) | ⟨i, -, e⟩
+  rcases mem with (⟨fl, hfl, e⟩ | ⟨f, hf, e⟩) | ⟨i, hi, e⟩
   · cases fl with
     | reg r => cases e
     | slot off =>
@@ -111,7 +111,10 @@ theorem not_root {lim : Nat} (env : MoveEnv arch abi prog s lim) (roots : RootsI
         have := toNat_add_small _ _ lt
         rw [e, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := s.stackTop.isLt; omega)] at this
         omega
-  · exact ctxOut f (Loc.slot.inj e)
-  · exact ctxOut (.xReg i) (Loc.slot.inj e)
+  · have hr : CtxReal abi f := by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hf
+      rcases hf with rfl | rfl <;> trivial
+    exact ctxOut f hr (Loc.slot.inj e)
+  · exact ctxOut (.xReg i) (show i < abi.xRegs by simp at hi; omega) (Loc.slot.inj e)
 
 end BeamcProofs.Sim.F0

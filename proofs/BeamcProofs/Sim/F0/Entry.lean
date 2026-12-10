@@ -198,7 +198,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
       ctxWord abi ({ u with m := m2, entered := ent } : MachEv.State W) f = ctxWord abi u f := by
     intro f notX
     have h2 := untouched2 _ (untouched_ctx abiOk env1 notX)
-    obtain ⟨fit, -, outside⟩ := sep3 f
+    obtain ⟨fit, -, outside⟩ := sep3 f (ctxReal_of_notX notX)
     have lo1 : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat := env1.lo
     have h1 : m'.mem.read64 (ctxA abi u f) = u.m.mem.read64 (ctxA abi u f) := by
       apply mem' _ fit
@@ -250,8 +250,8 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         · show (m2.regs arch.heapReg).toNat ≤ _
           rw [keep2 _ heapP, hlKept, regs' _ archOk.heap_sp]; exact sep1
         · rw [hlKept]; exact sep2
-        · intro f
-          obtain ⟨f1, f2, f3⟩ := sep3 f
+        · intro f hf
+          obtain ⟨f1, f2, f3⟩ := sep3 f hf
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
       plain := ⟨rfl, rfl⟩
       world := by show u.proc.world = _; rw [pre.world]; exact world0
