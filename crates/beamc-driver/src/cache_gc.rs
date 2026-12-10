@@ -336,13 +336,20 @@ pub fn gc(root: &Path, opts: &GcOptions) -> Result<GcReport, String> {
             }
         }
     }
-    // Entries of unaccounted segments written since `t`.
-    let fresh: HashSet<CacheKey> = segs
-        .iter()
-        .filter(|s| s.mtime >= t && !accounted.contains(s.name.as_str()))
-        .flat_map(|s| s.entries.iter().map(|e| e.0))
-        .collect();
+    // Entries of unaccounted segments written since `t`, with when they were written.
+    let mut fresh: HashMap<CacheKey, u64> = HashMap::new();
+    for s in segs.iter().filter(|s| s.mtime >= t && !accounted.contains(s.name.as_str())) {
+        for e in &s.entries {
+            let m = fresh.entry(e.0).or_insert(0);
+            *m = (*m).max(s.mtime);
+        }
+    }
     let used = |k: &CacheKey| last.get(k).is_some_and(|&time| time >= t);
+    // When a kept entry was last used, as far as gc knows: from the records, else (kept only
+    // because it was written since `t` by a build without a record yet) when it was written.
+    let last_use = |k: &CacheKey| {
+        last.get(k).copied().unwrap_or(0).max(fresh.get(k).copied().unwrap_or(0))
+    };
 
     let mut merged: Vec<Section> = Vec::new();
     let mut new_segments: Vec<(PathBuf, Vec<u8>)> = Vec::new();
@@ -361,7 +368,7 @@ pub fn gc(root: &Path, opts: &GcOptions) -> Result<GcReport, String> {
                 if !seen.insert(k) {
                     continue;
                 }
-                if used(&k) || fresh.contains(&k) {
+                if used(&k) || fresh.contains_key(&k) {
                     kept.push((k, &s.bytes[off as usize..off as usize + len as usize]));
                 }
             }
@@ -375,7 +382,7 @@ pub fn gc(root: &Path, opts: &GcOptions) -> Result<GcReport, String> {
             report.kept_files += 1;
             merged.push(Section::Times {
                 segment: s.name.clone(),
-                times: s.entries.iter().map(|e| last.get(&e.0).copied().unwrap_or(0)).collect(),
+                times: s.entries.iter().map(|e| last_use(&e.0)).collect(),
             });
             continue;
         }
@@ -388,7 +395,7 @@ pub fn gc(root: &Path, opts: &GcOptions) -> Result<GcReport, String> {
             report.segments_written += 1;
             merged.push(Section::Times {
                 segment: name.clone(),
-                times: kept.iter().map(|(k, _)| last.get(k).copied().unwrap_or(0)).collect(),
+                times: kept.iter().map(|(k, _)| last_use(k)).collect(),
             });
             new_segments.push((packs.join(name), bytes));
         }
@@ -428,12 +435,13 @@ pub fn gc(root: &Path, opts: &GcOptions) -> Result<GcReport, String> {
                 }
                 let Some(k) = parse_hex_key(&dir, &name) else { continue };
                 report.before_bytes += meta.len();
-                if used(&k) || mtime_nanos(&meta) >= t {
+                let mtime = mtime_nanos(&meta);
+                if used(&k) || mtime >= t {
                     report.after_bytes += meta.len();
                     report.kept_files += 1;
-                    if let Some(&time) = last.get(&k) {
-                        loose_kept.push((k, time));
-                    }
+                    // Kept only for being written since `t`: that is its last use.
+                    let time = last.get(&k).copied().unwrap_or(0).max(if mtime >= t { mtime } else { 0 });
+                    loose_kept.push((k, time));
                 } else {
                     report.removed_files += 1;
                     remove.push(f.path());
@@ -639,6 +647,11 @@ mod tests {
         gc_forced(&d.0, t0);
         assert_eq!(keys_in(&cas), [2]);
         assert!(cas.get_checked(&loose_old).is_none());
+        assert_eq!(cas.get_checked(&loose_new).unwrap(), b"new object");
+        // What was kept for being written since T0 keeps that as its last use: a second gc
+        // with the same T0 keeps it again.
+        gc_since(&d.0, t0);
+        assert_eq!(keys_in(&cas), [2]);
         assert_eq!(cas.get_checked(&loose_new).unwrap(), b"new object");
     }
 

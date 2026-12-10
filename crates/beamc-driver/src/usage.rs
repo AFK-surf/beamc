@@ -216,9 +216,125 @@ pub fn read_all(root: &Path) -> Result<Vec<(std::path::PathBuf, Record)>, String
     Ok(out)
 }
 
+/// More records than this and a build merges them (`compact`).
+pub const MAX_RECORDS: usize = 64;
+
+/// Bound the records of a directory `gc` never runs on: when there are more than
+/// `MAX_RECORDS`, merge every readable one into a single record (each entry's last use, as
+/// `gc` merges them) and remove them. Sections of segments and loose entries that no longer
+/// exist are dropped, so the merged record holds at most one time per entry of a live
+/// segment plus the live loose keys. A damaged record is left alone (`gc` reports it).
+/// Concurrent builds or a `gc` may merge the same records: the copies only duplicate
+/// information.
+pub fn compact(root: &Path) {
+    let dir = root.join(DIR);
+    let Ok(rd) = fs::read_dir(&dir) else { return };
+    let mut paths: Vec<std::path::PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == EXT)
+                && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(".tmp-"))
+        })
+        .collect();
+    if paths.len() <= MAX_RECORDS {
+        return;
+    }
+    paths.sort();
+    let live = |segment: &str| root.join("packs").join(segment).is_file();
+    let loose_live = |k: &CacheKey| {
+        let h = k.hex();
+        root.join(&h[..2]).join(format!("{}.o", &h[2..])).is_file()
+    };
+    let mut time = 0u64;
+    // Per live segment, each entry's last use; per live loose key, its last use.
+    let mut segs: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+    let mut loose: std::collections::BTreeMap<CacheKey, u64> = Default::default();
+    let mut merged = Vec::new();
+    for p in paths {
+        let Some(r) = fs::read(&p).ok().and_then(|b| decode(&b)) else { continue };
+        time = time.max(r.time);
+        for s in r.sections {
+            let (segment, times): (String, Vec<u64>) = match s {
+                Section::Bits { segment, count, bits } => {
+                    let times = (0..count as usize)
+                        .map(|i| if bits[i / 8] >> (i % 8) & 1 != 0 { r.time } else { 0 })
+                        .collect();
+                    (segment, times)
+                }
+                Section::Times { segment, times } => (segment, times),
+                Section::Loose(keys) => {
+                    for (k, t) in keys {
+                        if loose_live(&k) {
+                            let e = loose.entry(k).or_insert(0);
+                            *e = (*e).max(t);
+                        }
+                    }
+                    continue;
+                }
+            };
+            if !live(&segment) {
+                continue;
+            }
+            let e = segs.entry(segment).or_insert_with(|| vec![0; times.len()]);
+            if e.len() == times.len() {
+                for (a, b) in e.iter_mut().zip(&times) {
+                    *a = (*a).max(*b);
+                }
+            }
+        }
+        merged.push(p);
+    }
+    let mut sections: Vec<Section> =
+        segs.into_iter().map(|(segment, times)| Section::Times { segment, times }).collect();
+    if !loose.is_empty() {
+        sections.push(Section::Loose(loose.into_iter().collect()));
+    }
+    if write(root, &Record { time, sections }).is_ok() {
+        for p in merged {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_bounds_the_records_and_keeps_every_use() {
+        use crate::cas::{Cas, Pack};
+        let d = std::env::temp_dir().join(format!("beamc-usage-compact-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let cas = Cas::open(&d).unwrap();
+        let key = |i: u32| crate::cas::keyed(&[b"compact", &i.to_le_bytes()]);
+        // Many builds, each reading one entry of the first segment.
+        let p = Pack::load(&cas, "t");
+        for i in 0..4 {
+            p.put(key(i), vec![i as u8]);
+        }
+        p.flush().unwrap();
+        let mut times = Vec::new();
+        for n in 0..MAX_RECORDS as u32 + 5 {
+            let p = Pack::load(&cas, "t");
+            assert!(p.get(&key(n % 3)).is_some());
+            p.flush().unwrap();
+            times.push(crate::cas::now_nanos());
+        }
+        let count = || fs::read_dir(d.join(DIR)).unwrap().count();
+        assert!(count() > MAX_RECORDS);
+        cas.flush_usage().unwrap();
+        assert_eq!(count(), 1, "merged into one record");
+        // Entries 0..3 were used, entry 3 only when written: gc after the first build keeps
+        // exactly the ones read since.
+        let r = crate::cache_gc::gc(
+            &d,
+            &crate::cache_gc::GcOptions { used_since: times[0], dry_run: false, force: false },
+        )
+        .unwrap();
+        assert_eq!((r.kept_entries, r.removed_entries), (3, 1));
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn record_roundtrip_and_damage() {
