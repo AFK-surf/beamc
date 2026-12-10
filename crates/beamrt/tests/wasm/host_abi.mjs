@@ -262,6 +262,25 @@ function handle(request) {
   } else if (op === 'check:kill') {
     const sent = commands('hold:kill').map(([, , payload]) => Buffer.from(payload).toString());
     assert.deepEqual(sent, ['y', 'sync']);
+  } else if (op === 'timers:budget' || op === 'timers:fair') {
+    // Run to the timers' deadline on the frozen clock, then step with small budgets.
+    const stepNow = budget => {
+      inStep = true;
+      const result = wasm.beamrt_wasm_step(clock, budget);
+      inStep = false;
+      assert.notEqual(result, STEP_ERROR);
+      return result;
+    };
+    const waiting = stepNow(4000n);
+    assert.equal(tag(waiting), WAIT_TIMER);
+    clock += BigInt.asUintN(64, waiting) >> 8n;
+    if (op === 'timers:budget') {
+      // A step fires at least one due timer and no more than its budget pays for.
+      assert.deepEqual([1n, 1n, 1n].map(budget => tag(stepNow(budget))), [MORE_WORK, MORE_WORK, IDLE]);
+    } else {
+      // Two timers' worth a step (TIMER_FIRE_REDS = 40); the guest checks what was left.
+      for (let i = 0; tag(stepNow(80n)) !== IDLE; ++i) assert(i < 20, 'the timers drained');
+    }
   } else if (op === 'done') {
     assert.equal(wasm.beamrt_wasm_port_exit(ctl, HOST_REASONS.normal), HOST_OK);
     return;

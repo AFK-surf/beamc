@@ -22,6 +22,7 @@ main() ->
     busy_closes(Ctl),
     busy_order(Ctl),
     busy_fair(Ctl),
+    due_timers(Ctl),
     Ref = erlang:monitor(port, Ctl),
     ctl_send(Ctl, <<"done">>),
     receive {'DOWN', Ref, port, Ctl, normal} -> ok end,
@@ -294,6 +295,30 @@ busy_fair(Ctl) ->
     ctl(Ctl, <<"check:fair">>),
     true = erlang:port_close(FA),
     true = erlang:port_close(FB).
+
+%% Timers due together fire within the step's budget: host_abi.mjs steps the frozen clock to
+%% their deadline with small budgets.
+due_timers(Ctl) ->
+    erts_debug:set_internal_state(available_internal_state, true),
+    %% Three timers, a budget of 1: one fires a step.
+    [erlang:send_after(1000, host_abi_nobody, tick) || _ <- [1, 2, 3]],
+    ctl(Ctl, <<"timers:budget">>),
+    %% A process woken by the first of six timers due together runs before the other five
+    %% have all fired: timers leave half the budget to runnable processes.
+    Self = self(),
+    P = spawn(fun() ->
+        Due = erlang:monotonic_time(millisecond) + 1000,
+        erlang:send_after(Due, self(), wake, [{abs, true}]),
+        Self ! {due, self(), Due},
+        receive wake -> ok end,
+        Self ! {left, self(), erts_debug:get_internal_state(timer_wheel_len)}
+    end),
+    Due = receive {due, P, D} -> D end,
+    [erlang:send_after(Due, host_abi_nobody, tick, [{abs, true}]) || _ <- [1, 2, 3, 4, 5]],
+    ctl(Ctl, <<"timers:fair">>),
+    Left = receive {left, P, L} -> L end,
+    erlang:display({timers_left_when_woken_process_ran, Left}),
+    true = Left > 0.
 
 lists_seq(0) -> [];
 lists_seq(N) -> [N | lists_seq(N - 1)].
