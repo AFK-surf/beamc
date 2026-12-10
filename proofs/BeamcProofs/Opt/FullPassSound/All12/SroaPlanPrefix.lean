@@ -12,7 +12,7 @@ open BeamcProofs.Opt.Extracted
 theorem fold_function : opt.fold.fold_function input 0#usize begun.fx true = ok (input, folded.fx) := by
   replay_sroa_example
 
-theorem cleanup_source : opt.rewrite.cleanup sourceFunction = ok sourceFunction := by
+theorem cleanup_source : opt.rewrite.cleanup_then_schedule sourceFunction = ok sourceFunction := by
   replay_sroa_example
 
 theorem fold_one : opt.fold_one input begun.fx 0#usize = ok (input, folded.fx) := by

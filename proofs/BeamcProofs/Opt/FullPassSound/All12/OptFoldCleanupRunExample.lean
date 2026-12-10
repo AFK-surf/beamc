@@ -50,8 +50,12 @@ private theorem schedule_keeps_result :
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem cleanup_removes_raw : opt.rewrite.cleanup afterFn = ok cleanedFn := by
+theorem cleanup_core_removes_raw : opt.rewrite.cleanup afterFn = ok cleanedFn := by
   simp only [opt.rewrite.cleanup, prune_preserves_block, merge_preserves_block, dce_removes_raw,
+    dce_keeps_result, bind_ok, k_prod_cases]
+
+theorem cleanup_removes_raw : opt.rewrite.cleanup_then_schedule afterFn = ok cleanedFn := by
+  simp only [opt.rewrite.cleanup_then_schedule, opt.rewrite.cleanup, prune_preserves_block, merge_preserves_block, dce_removes_raw,
     dce_keeps_result, schedule_keeps_result, bind_ok, k_prod_cases]
 
 theorem cleaned_verified : ssa.verify.verify_code cleanedFn = ok 0#u8 := by

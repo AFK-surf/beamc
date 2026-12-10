@@ -87,7 +87,7 @@ private theorem output_slot {fi : Usize} {f : ssa.SsaFunction}
   · exact .inr (Option.some.inj (selected.symm.trans rfl))
 
 theorem cleanup_stable {fi : Usize} {f : ssa.SsaFunction}
-    (selected : output.functions.val[fi.val]? = some f) : opt.rewrite.cleanup f = ok f := by
+    (selected : output.functions.val[fi.val]? = some f) : opt.rewrite.cleanup_then_schedule f = ok f := by
   rcases output_slot selected with rfl | rfl
   · exact cleanup_wrapper
   · exact cleanup_worker

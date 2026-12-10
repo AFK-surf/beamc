@@ -17,7 +17,7 @@ structure Row (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.Facts)
   cleaned : ssa.SsaFunction
   foldRun : opt.fold.fold_function p fi facts true = ok (folded, next)
   selected : folded.functions.val[fi.val]? = some beforeCleanup
-  cleanup : opt.rewrite.cleanup beforeCleanup = ok cleaned
+  cleanup : opt.rewrite.cleanup_then_schedule beforeCleanup = ok cleaned
   output : q = replaceFunction folded fi cleaned
 
 theorem row_of_run {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts}

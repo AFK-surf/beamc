@@ -49,7 +49,8 @@ private theorem checked_fixture {mid target : Program} (stats : opt.OptStats)
     foldedLowered := folded
     resultLowered := lowered
     fold := fun _ => literal_checks
-    cleanup := fun _ => cleanup_checks folded lowered }⟩
+    cleanup := fun _ steps => Cleanup.ScheduledInput.ofCleanup steps cleanup_core_removes_raw
+      (cleanup_checks folded lowered) no_schedule }⟩
 
 /-- Under both word widths the real Fold driver replaces the box by the
 tagged literal and removes the now-unused raw literal in cleanup. -/

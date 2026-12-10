@@ -188,6 +188,7 @@ slice_starts() {
       echo "crate::opt::rewrite::remove_unreachable"
       echo "crate::opt::rewrite::dce"
       echo "crate::opt::rewrite::forward_single_pred_params"
+      echo "crate::opt::rewrite::cleanup_then_schedule"
       echo "crate::opt::gvn::gvn"
       echo "crate::opt::licm::licm"
       echo "crate::opt::dualabi::dual_abi"
@@ -269,7 +270,7 @@ extract_opt_stages() {
   local -a args=()
   while IFS= read -r entry; do args+=(--start-from "$entry"); done < <(slice_starts opt-stages)
   for leaf in fold::fold_function fold::canon_cmps fold::local_fixpoint fold::peephole \
-    rewrite::cleanup rewrite::forward_single_pred_params inline::inline_site tco::tco \
+    rewrite::cleanup rewrite::cleanup_then_schedule rewrite::forward_single_pred_params inline::inline_site tco::tco \
     bsm::hoist_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
     unbox::unbox spec::spec_loops gvn::gvn licm::licm sink::sink_boxes specret::spec_return \
     escape::apply escape::sanitize_flags inline::resolve; do

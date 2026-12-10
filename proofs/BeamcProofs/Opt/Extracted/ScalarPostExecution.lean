@@ -27,11 +27,11 @@ structure Execution (p q : ssa.SsaProgram) (fi : Usize) (facts next : opt.facts.
   peephole : opt.fold.peephole p fi facts = ok (peeled, peeledFacts)
   gvn : opt.gvn.gvn peeled fi = ok (removed, numbered)
   firstSelected : numbered.functions.val[fi.val]? = some beforeFirst
-  cleanupFirst : opt.rewrite.cleanup beforeFirst = ok firstClean
+  cleanupFirst : opt.rewrite.cleanup_then_schedule beforeFirst = ok firstClean
   licm : opt.licm.licm (replaceFunction numbered fi firstClean) fi peeledFacts =
     ok (moved, hoisted, next)
   secondSelected : hoisted.functions.val[fi.val]? = some beforeSecond
-  cleanupSecond : opt.rewrite.cleanup beforeSecond = ok secondClean
+  cleanupSecond : opt.rewrite.cleanup_then_schedule beforeSecond = ok secondClean
   sinkSelected : (replaceFunction hoisted fi secondClean).functions.val[fi.val]? = some secondClean
   sink : opt.sink.sink_boxes secondClean = ok (boxes, sunk)
   result : q = replaceFunction (replaceFunction hoisted fi secondClean) fi sunk

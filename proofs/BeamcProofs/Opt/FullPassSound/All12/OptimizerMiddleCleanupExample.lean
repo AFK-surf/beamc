@@ -75,8 +75,8 @@ private theorem cleanup_checks {source target : Program}
     (after : CoreToFullSsa.program stable.p external = some target)
     (phases : Cleanup.Execution withLoopHeader tcoAfterFn) :
     Nonempty (Cleanup.StaticInput prepared.p 0#usize phases external source) := by
-  rcases phases with ⟨first, merged, pruned, swept, sweptAgain, _, _, pruneFirst, merge, pruneSecond,
-    sweepFirst, sweepSecond, _⟩
+  rcases phases with ⟨first, merged, pruned, swept, _, pruneFirst, merge, pruneSecond,
+    sweepFirst, sweepSecond⟩
   have hfirst := ok_injective (pruneFirst.symm.trans keepLoopReachability)
   subst first
   have hmerge : merged = withLoopHeader :=
@@ -86,8 +86,6 @@ private theorem cleanup_checks {source target : Program}
   subst pruned
   have hsweep := ok_injective (sweepFirst.symm.trans removeDeadLoopParameter)
   subst swept
-  have hsweepAgain := ok_injective (sweepSecond.symm.trans dceStable)
-  subst sweptAgain
   have kept : replaceFunction prepared.p 0#usize withLoopHeader = prepared.p :=
     Cleanup.replace_self rfl
   have removed : replaceFunction prepared.p 0#usize tcoAfterFn = stable.p := rfl
@@ -108,8 +106,7 @@ private theorem cleanup_checks {source target : Program}
     merge := fun different => (different rfl).elim
     secondPrune := fun different => (different rfl).elim
     firstSweep := ?_
-    secondSweep := fun different => (different rfl).elim
-    noSchedule := no_schedule }⟩
+    secondSweep := fun different => (different rfl).elim }⟩
   rw [kept, removed]
   exact fun _ => ⟨fun run =>
     let si := dce_checks before run
@@ -151,7 +148,8 @@ theorem first_pre_checks {source target : Program}
     firstCleanLowered := after
     unboxedLowered := after
     fold := fun different => (different rfl).elim
-    cleanupFirst := fun _ => .phases fun phases => Classical.choice (cleanup_checks before after phases)
+    cleanupFirst := fun _ => .phases fun steps => Cleanup.ScheduledInput.ofCleanup steps cleanupCoreLoopHeader
+      (fun phases => Classical.choice (cleanup_checks before after phases)) no_schedule
     phis := .unchanged rfl
     unbox := fun different => (different rfl).elim
     cleanupSecond := fun different => (different rfl).elim }⟩

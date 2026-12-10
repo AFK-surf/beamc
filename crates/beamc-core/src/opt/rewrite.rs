@@ -849,13 +849,20 @@ fn copy_consts(
 }
 
 /// Standard cleanup: unreachable blocks + block merging + DCE (twice, DCE can expose
-/// dead params).
+/// dead params). Semantics-preserving structural phases only; the arithmetic scheduler is a
+/// separate step (`cleanup_then_schedule`) so that it can be translation-validated on its own.
 pub fn cleanup(f: &mut SsaFunction) {
     remove_unreachable(f);
     merge_blocks(f);
     remove_unreachable(f);
     dce(f);
     dce(f);
+}
+
+/// `cleanup` followed by the adjacent-arithmetic scheduler: what every optimizer stage
+/// boundary runs (output identical to the former `cleanup`, which ended with the scheduler).
+pub fn cleanup_then_schedule(f: &mut SsaFunction) {
+    cleanup(f);
     schedule_coalesce_adjacent_arith(f);
 }
 

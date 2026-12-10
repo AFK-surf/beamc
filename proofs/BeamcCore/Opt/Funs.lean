@@ -47795,6 +47795,16 @@ def opt.rewrite.forward_single_pred_params
   let i3 ← i1 + i2
   ok (i3, f3)
 
+/-- [beamc_core::opt::rewrite::cleanup]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs'
+    Visibility: public -/
+def opt.rewrite.cleanup (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
+  let f1 ← opt.rewrite.remove_unreachable f
+  let (_, f2) ← opt.rewrite.merge_blocks f1
+  let f3 ← opt.rewrite.remove_unreachable f2
+  let f4 ← opt.rewrite.dce f3
+  opt.rewrite.dce f4
+
 /-- [beamc_core::opt::rewrite::uses_val]: loop body 0:
     Source: 'crates/beamc-core/src/opt/rewrite.rs' -/
 @[rust_loop_body]
@@ -48323,17 +48333,14 @@ def opt.rewrite.schedule_coalesce_adjacent_arith
       val_types := v3
     })
 
-/-- [beamc_core::opt::rewrite::cleanup]:
+/-- [beamc_core::opt::rewrite::cleanup_then_schedule]:
     Source: 'crates/beamc-core/src/opt/rewrite.rs'
     Visibility: public -/
-def opt.rewrite.cleanup (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
-  let f1 ← opt.rewrite.remove_unreachable f
-  let (_, f2) ← opt.rewrite.merge_blocks f1
-  let f3 ← opt.rewrite.remove_unreachable f2
-  let f4 ← opt.rewrite.dce f3
-  let f5 ← opt.rewrite.dce f4
-  let (_, f6) ← opt.rewrite.schedule_coalesce_adjacent_arith f5
-  ok f6
+def opt.rewrite.cleanup_then_schedule
+  (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
+  let f1 ← opt.rewrite.cleanup f
+  let (_, f2) ← opt.rewrite.schedule_coalesce_adjacent_arith f1
+  ok f2
 
 /-- [beamc_core::opt::sink::NO_BLOCK]
     Source: 'crates/beamc-core/src/opt/sink.rs' -/
@@ -58608,7 +58615,7 @@ def opt.specret.spec_return
     let (sf6, index_mut_back6) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         ssa.SsaFunction) p1.functions si
-    let sf7 ← opt.rewrite.cleanup sf6
+    let sf7 ← opt.rewrite.cleanup_then_schedule sf6
     let v17 := index_mut_back6 sf7
     let fx4 ←
       opt.facts.Facts.reset_exec_one fx3 { p1 with functions := v17 } si

@@ -10842,14 +10842,14 @@ def opt.scalar_post
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p2.functions i
-  let sf1 ← opt.rewrite.cleanup sf
+  let sf1 ← opt.rewrite.cleanup_then_schedule sf
   let v := index_mut_back sf1
   let (i3, p3, fx2) ← opt.licm.licm { p2 with functions := v } i fx1
   let i4 ← st.licm_hoisted + i3
   let (sf2, index_mut_back1) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p3.functions i
-  let sf3 ← opt.rewrite.cleanup sf2
+  let sf3 ← opt.rewrite.cleanup_then_schedule sf2
   let v1 := index_mut_back1 sf3
   let (sf4, index_mut_back2) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
@@ -10924,7 +10924,7 @@ def opt.scalar_spec
     let (sf, index_mut_back) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         ssa.SsaFunction) sp.functions i
-    let sf1 ← opt.rewrite.cleanup sf
+    let sf1 ← opt.rewrite.cleanup_then_schedule sf
     let v1 := index_mut_back sf1
     ok
       {
@@ -10952,7 +10952,7 @@ def opt.scalar_pre
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p2.functions i
-  let sf1 ← opt.rewrite.cleanup sf
+  let sf1 ← opt.rewrite.cleanup_then_schedule sf
   let v := index_mut_back sf1
   let (i1, p3, fx5) ← opt.sroa.sroa_phis { p2 with functions := v } i fx4
   let i2 ← st.sroa_phis + i1
@@ -10961,7 +10961,7 @@ def opt.scalar_pre
   let (sf2, index_mut_back1) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p4.functions i
-  let sf3 ← opt.rewrite.cleanup sf2
+  let sf3 ← opt.rewrite.cleanup_then_schedule sf2
   let v1 := index_mut_back1 sf3
   ok ({ p4 with functions := v1 }, fx6,
     { st with unboxed := i4, sroa_phis := i2 })
@@ -11279,9 +11279,9 @@ def opt.opt_finish_flags
     Source: 'crates/beamc-core/src/opt.rs'
     Visibility: public -/
 def opt.finish_one (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
-  let f1 ← opt.rewrite.cleanup f
+  let f1 ← opt.rewrite.cleanup_then_schedule f
   let (_, f2) ← opt.rewrite.forward_single_pred_params f1
-  opt.rewrite.cleanup f2
+  opt.rewrite.cleanup_then_schedule f2
 
 /-- [beamc_core::opt::opt_finish]: loop body 0:
     Source: 'crates/beamc-core/src/opt.rs'
@@ -11670,7 +11670,7 @@ def opt.tco_one
     let (sf2, index_mut_back1) ←
       alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         ssa.SsaFunction) v i
-    let sf3 ← opt.rewrite.cleanup sf2
+    let sf3 ← opt.rewrite.cleanup_then_schedule sf2
     let v1 := index_mut_back1 sf3
     ok ({ p1 with functions := v1 }, fx2,
       { st with tco_loops := i2, bs_starts_hoisted := i3 })
@@ -11926,7 +11926,7 @@ def opt.fold_one
   let (sf, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
       ssa.SsaFunction) p1.functions i
-  let sf1 ← opt.rewrite.cleanup sf
+  let sf1 ← opt.rewrite.cleanup_then_schedule sf
   let v := index_mut_back sf1
   ok ({ p1 with functions := v }, fx1)
 

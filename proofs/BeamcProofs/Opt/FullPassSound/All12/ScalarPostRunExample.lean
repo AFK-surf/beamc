@@ -26,7 +26,7 @@ theorem peephole_keeps_constants : opt.fold.peephole input 0#usize facts = ok (i
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem cleanup_keeps_returned_constant : opt.rewrite.cleanup afterFn = ok afterFn := by
+theorem cleanup_keeps_returned_constant : opt.rewrite.cleanup_then_schedule afterFn = ok afterFn := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv

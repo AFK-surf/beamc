@@ -23,15 +23,12 @@ structure Execution (input output : ssa.SsaFunction) where
   merged : ssa.SsaFunction
   secondPrune : ssa.SsaFunction
   firstSweep : ssa.SsaFunction
-  secondSweep : ssa.SsaFunction
   merges : U32
-  swaps : U32
   pruneFirst : opt.rewrite.remove_unreachable input = ok firstPrune
   merge : opt.rewrite.merge_blocks firstPrune = ok (merges, merged)
   pruneSecond : opt.rewrite.remove_unreachable merged = ok secondPrune
   sweepFirst : opt.rewrite.dce secondPrune = ok firstSweep
-  sweepSecond : opt.rewrite.dce firstSweep = ok secondSweep
-  schedule : opt.rewrite.schedule_coalesce_adjacent_arith secondSweep = ok (swaps, output)
+  sweepSecond : opt.rewrite.dce firstSweep = ok output
 
 theorem execution {input output : ssa.SsaFunction}
     (run : opt.rewrite.cleanup input = ok output) : Nonempty (Execution input output) := by
@@ -39,14 +36,27 @@ theorem execution {input output : ssa.SsaFunction}
   obtain ⟨firstPrune, pruneFirst, rest⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨merges, merged⟩, merge, rest⟩ := (bind_eq_ok _ _ _).mp rest
   obtain ⟨secondPrune, pruneSecond, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨firstSweep, sweepFirst, rest⟩ := (bind_eq_ok _ _ _).mp rest
-  obtain ⟨secondSweep, sweepSecond, rest⟩ := (bind_eq_ok _ _ _).mp rest
+  obtain ⟨firstSweep, sweepFirst, sweepSecond⟩ := (bind_eq_ok _ _ _).mp rest
+  exact ⟨⟨firstPrune, merged, secondPrune, firstSweep, merges,
+    pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond⟩⟩
+
+/-- `cleanup_then_schedule` is the cleanup followed by the adjacent-arithmetic scheduler. -/
+structure ScheduledExecution (input output : ssa.SsaFunction) where
+  cleaned : ssa.SsaFunction
+  swaps : U32
+  cleanup : opt.rewrite.cleanup input = ok cleaned
+  schedule : opt.rewrite.schedule_coalesce_adjacent_arith cleaned = ok (swaps, output)
+
+theorem scheduled_execution {input output : ssa.SsaFunction}
+    (run : opt.rewrite.cleanup_then_schedule input = ok output) :
+    Nonempty (ScheduledExecution input output) := by
+  unfold opt.rewrite.cleanup_then_schedule at run
+  obtain ⟨cleaned, cleanup, rest⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨swaps, result⟩, schedule, saved⟩ := (bind_eq_ok _ _ _).mp rest
   cases Result.ok_injective saved
-  exact ⟨⟨firstPrune, merged, secondPrune, firstSweep, secondSweep, merges, swaps,
-    pruneFirst, merge, pruneSecond, sweepFirst, sweepSecond, schedule⟩⟩
+  exact ⟨⟨cleaned, swaps, cleanup, schedule⟩⟩
 
-/-- The final scheduler has no candidate in these instruction rows. This
+/-- The scheduler step after the cleanup has no candidate in these instruction rows. This
 tests the actual production eligibility predicate on each instruction. -/
 def NoSchedulableArithmetic (f : ssa.SsaFunction) : Prop :=
   ∀ row ∈ f.blocks.val, ∀ instruction ∈ row.instrs.val, ∀ candidate,
@@ -114,7 +124,7 @@ structure StaticFrame (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
   mergedLowered : CoreToFullSsa.program (replaceFunction p fi stages.merged) external = some mergedCode
   prunedAgainLowered : CoreToFullSsa.program (replaceFunction p fi stages.secondPrune) external = some prunedAgainCode
   firstSweepLowered : CoreToFullSsa.program (replaceFunction p fi stages.firstSweep) external = some firstSweepCode
-  lastSweepLowered : CoreToFullSsa.program (replaceFunction p fi stages.secondSweep) external = some lastSweepCode
+  lastSweepLowered : CoreToFullSsa.program (replaceFunction p fi output) external = some lastSweepCode
   firstPrune : f ≠ stages.firstPrune → PruneFrame p f
   merge : stages.firstPrune ≠ stages.merged →
     MergeFrame (replaceFunction p fi stages.firstPrune) stages.firstPrune prunedCode
@@ -123,10 +133,9 @@ structure StaticFrame (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
   firstSweep : stages.secondPrune ≠ stages.firstSweep →
     SweepFrame (replaceFunction p fi stages.secondPrune) (replaceFunction p fi stages.firstSweep) fi
       prunedAgainCode
-  secondSweep : stages.firstSweep ≠ stages.secondSweep →
-    SweepFrame (replaceFunction p fi stages.firstSweep) (replaceFunction p fi stages.secondSweep) fi
+  secondSweep : stages.firstSweep ≠ output →
+    SweepFrame (replaceFunction p fi stages.firstSweep) (replaceFunction p fi output) fi
       firstSweepCode
-  noSchedule : NoSchedulableArithmetic stages.secondSweep
 
 /-- Static data for the programs encountered by the actual cleanup run.
 The verifier facts are required of the cleanup's input only; every later phase gets them
@@ -140,6 +149,31 @@ structure StaticInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunct
   facts : BeamcProofs.Opt.Preserve.VerifiedFacts f
   /-- Not yet established at runtime: an open premise. -/
   rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val
+
+/-- The lowerings and frames of an actual `cleanup_then_schedule` run: the cleanup's static
+frame and the scheduler premise. `noSchedule` is the former in-cleanup scheduler premise, now
+stated at the explicit scheduler step (Route B M1b replaces it by the validated scheduler). -/
+structure ScheduledFrame (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunction}
+    (run : ScheduledExecution f output) (external : Exports) (source : Program) where
+  cleanup : ∀ phases : Execution f run.cleaned, StaticFrame p fi phases external source
+  noSchedule : NoSchedulableArithmetic run.cleaned
+
+/-- Static data of an actual `cleanup_then_schedule` run: the cleanup's static input and the
+scheduler premise (as in `ScheduledFrame`). -/
+structure ScheduledInput (p : ssa.SsaProgram) (fi : Usize) {f output : ssa.SsaFunction}
+    (run : ScheduledExecution f output) (external : Exports) (source : Program) where
+  cleanup : ∀ phases : Execution f run.cleaned, StaticInput p fi phases external source
+  noSchedule : NoSchedulableArithmetic run.cleaned
+
+/-- Build the scheduled data from a known cleanup result and the scheduler premise on it. -/
+noncomputable def ScheduledInput.ofCleanup {p : ssa.SsaProgram} {fi : Usize} {f g output : ssa.SsaFunction}
+    {external : Exports} {source : Program} (steps : ScheduledExecution f output)
+    (core : opt.rewrite.cleanup f = ok g)
+    (data : ∀ phases : Execution f g, StaticInput p fi phases external source)
+    (noSchedule : NoSchedulableArithmetic g) : ScheduledInput p fi steps external source := by
+  rcases steps with ⟨cleaned, swaps, cleanup, schedule⟩
+  cases Result.ok_injective (cleanup.symm.trans core)
+  exact ⟨data, noSchedule⟩
 
 private theorem prune_stage {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f g : ssa.SsaFunction} {external : Exports}
@@ -222,7 +256,7 @@ open BeamcProofs.Spec FullMachine FullSsa Extracted Gvn
 open Pipeline (replaceFunction)
 
 /-- Compose the whole-program certificates for the phases of a single
-extracted cleanup execution. The last scheduler is inert on the checked instruction domain. -/
+extracted cleanup execution. -/
 theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
@@ -260,8 +294,7 @@ theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
     Cleanup.sweep_stage (Cleanup.replace_selected selected _) phases.sweepSecond data.firstSweepLowered
       (by rw [Cleanup.replace_twice]; exact data.lastSweepLowered) entries outside h4 rows4
       (by rw [Cleanup.replace_twice]; exact data.secondSweep)
-  have same := Cleanup.schedule_unchanged data.noSchedule phases.schedule
-  rw [same, data.lastSweepLowered] at after
+  rw [data.lastSweepLowered] at after
   cases Option.some.inj after
   exact ⟨fun runtime valid => (first.sound runtime valid).trans ((second.sound runtime valid).trans
     ((third.sound runtime valid).trans ((fourth.sound runtime valid).trans (fifth.sound runtime valid))))⟩
@@ -279,5 +312,36 @@ theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
     ProductionOptStage contract source target := by
   obtain ⟨phases⟩ := Cleanup.execution run
   exact .ofCleanupExecution phases selected before after outside (checked phases)
+
+/-- A cleanup followed by the explicit scheduler step, which is inert on the checked
+instruction domain. -/
+theorem ProductionOptStage.ofScheduledCleanupExecution {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (steps : Cleanup.ScheduledExecution f output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (data : Cleanup.ScheduledInput p fi steps external source) :
+    ProductionOptStage contract source target := by
+  have same := Cleanup.schedule_unchanged data.noSchedule steps.schedule
+  rw [same] at after
+  exact .ofCleanupStatic steps.cleanup selected before after outside data.cleanup
+
+/-- Extract the cleanup and scheduler steps from the supplied successful production run. -/
+theorem ProductionOptStage.ofScheduledCleanupStatic {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (run : opt.rewrite.cleanup_then_schedule f = ok output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : ∀ run : Cleanup.ScheduledExecution f output,
+      Cleanup.ScheduledInput p fi run external source) :
+    ProductionOptStage contract source target := by
+  obtain ⟨steps⟩ := Cleanup.scheduled_execution run
+  exact .ofScheduledCleanupExecution steps selected before after outside (checked steps)
 
 end BeamcProofs.Opt.FullPassSound

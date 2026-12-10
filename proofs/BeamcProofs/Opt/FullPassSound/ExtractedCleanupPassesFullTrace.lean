@@ -7,7 +7,8 @@ import BeamcProofs.Opt.FullPassSound.RealOptimizeProgramFullTrace
 
 /-! # Real Extracted `opt.rewrite.cleanup` (All 4 Sub-Passes) & `RematConsts` → `FullTraceRefines` (Zero `cbv`, Zero `*Cbv`)
 
-Lifts all four real Aeneas-extracted sub-passes of `opt.rewrite.cleanup` plus
+Lifts all four real Aeneas-extracted sub-passes of `opt.rewrite.cleanup_then_schedule`
+(the cleanup and the scheduler step after it) plus
 `opt.rewrite.remat_consts` from `BeamcProofs.Opt.Extracted` directly to
 **`FullTraceRefines`** (simultaneous finite `ObservableTraceRefines` and
 infinite `InfiniteTraceRefinesAt`, including silent divergence), with **zero
@@ -27,10 +28,10 @@ quantification over arbitrary malformed programs**:
    `extracted_schedule_arith_fullTraceRefines`):
    - lifts `ScheduleArithmetic.History` (finite chain of accepted adjacent
      arithmetic `Swap`s) directly to `FullTraceRefines` with **zero rank**.
-4. **Full `opt.rewrite.cleanup` decomposition**
+4. **Full `opt.rewrite.cleanup_then_schedule` decomposition**
    (`extracted_cleanup_fullTraceRefines`, `cleanup_fullTraceLink_of_subpasses`):
-   - composes all 6 production steps (`remove_unreachable` → `merge_blocks` →
-     `remove_unreachable` → `dce` → `dce` → `schedule_coalesce_adjacent_arith`)
+   - composes all 6 production steps (`opt.rewrite.cleanup`: `remove_unreachable` →
+     `merge_blocks` → `remove_unreachable` → `dce` → `dce`; then `schedule_coalesce_adjacent_arith`)
      in exact order to discharge `RealOptimizeProgramFullTrace.CleanupFullTraceLink`.
 5. **`opt.rewrite.remat_consts`** (`RematConstsRankedSite`,
    `RematConstsRankedSite.toSite`, `rematConstsRankedSite_progress`,
@@ -167,11 +168,11 @@ theorem extracted_schedule_arith_fullTraceRefines {World : Type} (runtime : Runt
   extracted_schedule_arith_history_fullTraceRefines runtime code initial swap
     (ScheduleArithmetic.schedule_history ran)
 
-/-! ## Section 4: Full 4-Subpass Decomposition of `opt.rewrite.cleanup` & `CleanupFullTraceLink` -/
+/-! ## Section 4: Full Decomposition of `opt.rewrite.cleanup_then_schedule` & `CleanupFullTraceLink` -/
 
-/-- Full 4-subpass **`FullTraceRefines`** decomposition of real
-`opt.rewrite.cleanup` (`remove_unreachable` → `merge_blocks` →
-`remove_unreachable` → `dce` → `dce` → `schedule_coalesce_adjacent_arith`). -/
+/-- Full **`FullTraceRefines`** decomposition of real `opt.rewrite.cleanup_then_schedule`:
+the cleanup (`remove_unreachable` → `merge_blocks` → `remove_unreachable` → `dce` → `dce`)
+followed by `schedule_coalesce_adjacent_arith`. -/
 theorem extracted_cleanup_fullTraceRefines {World : Type} (runtime : Runtime World)
     (code : ssa.SsaFunction → Program) (initial : ssa.SsaFunction → State World)
     (removeUnreachable : ∀ {f g}, opt.rewrite.remove_unreachable f = ok g →
@@ -182,16 +183,17 @@ theorem extracted_cleanup_fullTraceRefines {World : Type} (runtime : Runtime Wor
       FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
     (swap : ∀ {f g}, ScheduleArithmetic.Swap f g →
       FullTraceRefines runtime (code f) (code g) (initial f) (initial g))
-    {f g : ssa.SsaFunction} (ran : opt.rewrite.cleanup f = ok g) :
+    {f g : ssa.SsaFunction} (ran : opt.rewrite.cleanup_then_schedule f = ok g) :
     FullTraceRefines runtime (code f) (code g) (initial f) (initial g) := by
-  unfold opt.rewrite.cleanup at ran
-  obtain ⟨f1, h1, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨⟨_, f2⟩, h2, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨f3, h3, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨f4, h4, ran⟩ := (bind_eq_ok _ _ _).mp ran
-  obtain ⟨f5, h5, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  unfold opt.rewrite.cleanup_then_schedule at ran
+  obtain ⟨f5, cleaned, ran⟩ := (bind_eq_ok _ _ _).mp ran
   obtain ⟨⟨_, f6⟩, h6, done⟩ := (bind_eq_ok _ _ _).mp ran
   cases ok_injective done
+  unfold opt.rewrite.cleanup at cleaned
+  obtain ⟨f1, h1, ran⟩ := (bind_eq_ok _ _ _).mp cleaned
+  obtain ⟨⟨_, f2⟩, h2, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨f3, h3, ran⟩ := (bind_eq_ok _ _ _).mp ran
+  obtain ⟨f4, h4, h5⟩ := (bind_eq_ok _ _ _).mp ran
   exact (removeUnreachable h1).trans
     ((mergeBlocks h2).trans
       ((removeUnreachable h3).trans

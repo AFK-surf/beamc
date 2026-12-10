@@ -95,7 +95,7 @@ structure Production (p q : ssa.SsaProgram) (wi si : Usize) where
   beforeCleanup : ssa.SsaFunction
   cleaned : ssa.SsaFunction
   rewrittenAt : rewritten.functions.val[si.val]? = some beforeCleanup
-  cleanup : opt.rewrite.cleanup beforeCleanup = ok cleaned
+  cleanup : opt.rewrite.cleanup_then_schedule beforeCleanup = ok cleaned
   originalEntry : ssa.SsaBlock
   originalEntryAt : original.blocks.val[0]? = some originalEntry
   parameterStart : Functions

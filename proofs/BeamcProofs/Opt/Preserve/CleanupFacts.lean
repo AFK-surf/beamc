@@ -6,10 +6,10 @@ import BeamcProofs.Opt.Extracted.CleanupStaticStage
 /-
   The production cleanup preserves `VerifiedFacts`.
 
-  `opt.rewrite.cleanup` runs `remove_unreachable`, `merge_blocks`, `remove_unreachable`, `dce`
-  twice and `schedule_coalesce_adjacent_arith` (`Cleanup.Execution`). Each phase preserves the
-  facts; `merge_blocks` additionally needs every block reachable, which the `remove_unreachable`
-  right before it establishes.
+  `opt.rewrite.cleanup` runs `remove_unreachable`, `merge_blocks`, `remove_unreachable` and `dce`
+  twice (`Cleanup.Execution`). Each phase preserves the facts; `merge_blocks` additionally needs
+  every block reachable, which the `remove_unreachable` right before it establishes.
+  `opt.rewrite.cleanup_then_schedule` adds the scheduler (`schedule_preserves`).
 -/
 
 namespace BeamcProofs.Opt.Preserve
@@ -27,14 +27,20 @@ theorem Cleanup.Execution.verified {f g : ssa.SsaFunction}
   obtain ⟨h3, rows3⟩ := prune_preserves h2 rows2 phases.pruneSecond
   have h4 := dce_preserves h3 rows3 phases.sweepFirst
   have rows4 := dce_rows_of_run h3 rows3 phases.sweepFirst
-  have h5 := dce_preserves h4 rows4 phases.sweepSecond
-  have rows5 := dce_rows_of_run h4 rows4 phases.sweepSecond
-  exact schedule_preserves h5 rows5 phases.schedule
+  exact ⟨dce_preserves h4 rows4 phases.sweepSecond, dce_rows_of_run h4 rows4 phases.sweepSecond⟩
 
 /-- **`opt.rewrite.cleanup` preserves `VerifiedFacts`** (and the row budget). -/
 theorem cleanup_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
     (run : opt.rewrite.cleanup f = ok g) : VerifiedFacts g ∧ RowsFit g.blocks.val := by
   obtain ⟨phases⟩ := Extracted.Cleanup.execution run
   exact Cleanup.Execution.verified phases h rows
+
+/-- **`opt.rewrite.cleanup_then_schedule` preserves `VerifiedFacts`** (and the row budget). -/
+theorem cleanup_then_schedule_preserves {f g : ssa.SsaFunction} (h : VerifiedFacts f)
+    (rows : RowsFit f.blocks.val) (run : opt.rewrite.cleanup_then_schedule f = ok g) :
+    VerifiedFacts g ∧ RowsFit g.blocks.val := by
+  obtain ⟨steps⟩ := Extracted.Cleanup.scheduled_execution run
+  obtain ⟨h', rows'⟩ := cleanup_preserves h rows steps.cleanup
+  exact schedule_preserves h' rows' steps.schedule
 
 end BeamcProofs.Opt.Preserve

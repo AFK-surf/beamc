@@ -40,7 +40,13 @@ theorem removeDeadLoopParameter : opt.rewrite.dce withLoopHeader = ok tcoAfterFn
     conv_lhs => cbv
     with_unfolding_all rfl
 
-theorem cleanupLoopHeader : opt.rewrite.cleanup withLoopHeader = ok tcoAfterFn := by
+theorem cleanupCoreLoopHeader : opt.rewrite.cleanup withLoopHeader = ok tcoAfterFn := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals
+    conv_lhs => cbv
+    with_unfolding_all rfl
+
+theorem cleanupLoopHeader : opt.rewrite.cleanup_then_schedule withLoopHeader = ok tcoAfterFn := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv

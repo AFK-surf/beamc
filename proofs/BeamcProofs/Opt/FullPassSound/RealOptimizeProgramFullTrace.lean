@@ -61,7 +61,7 @@ abbrev EscapeFullTraceLink {World : Type} (runtime : Runtime World)
 abbrev CleanupFullTraceLink {World : Type} (runtime : Runtime World)
     (program : ssa.SsaProgram → Program) (initial : ssa.SsaProgram → State World) : Prop :=
   ∀ {p i f g}, p.functions.val[i.val]? = some f →
-    opt.rewrite.cleanup f = ok g →
+    opt.rewrite.cleanup_then_schedule f = ok g →
     BetweenFullTrace runtime program initial p (replaceFunction p i g)
 
 /-- Constructor-dispatched ranked site for `InlineRefinement.Site`, symmetric with

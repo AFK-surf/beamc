@@ -155,7 +155,7 @@ private theorem swap_history_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa
       fun _ _ _ done => NativeTco.matched_final_run sites.atSite ⟨[], [], .refl _, .refl _, rfl⟩ sites.entry done⟩
 
 theorem cleanup_function_refines {p : ssa.SsaProgram} {i : Usize} {f g : ssa.SsaFunction}
-    (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.cleanup f = ok g)
+    (selected : p.functions.val[i.val]? = some f) (ran : opt.rewrite.cleanup_then_schedule f = ok g)
     (sites : CleanupSites ctx runtime p i) :
     Between runtime ctx.program ctx.initial p (replaceFunction p i g) := by
   let program (fn : ssa.SsaFunction) := ctx.program (replaceFunction p i fn)

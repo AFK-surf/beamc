@@ -14,7 +14,7 @@ set_option maxRecDepth 4096
 
 attribute [local cbv_opaque] tcoAtomTable
 
-theorem cleanupStable : opt.rewrite.cleanup tcoAfterFn = ok tcoAfterFn := by
+theorem cleanupStable : opt.rewrite.cleanup_then_schedule tcoAfterFn = ok tcoAfterFn := by
   rcases System.Platform.numBits_eq with h | h <;> cbv
 
 theorem licmStable : opt.licm.licm stable.p 0#usize stable.fx =
