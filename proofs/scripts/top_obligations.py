@@ -256,6 +256,9 @@ RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is
 # Keys: "ENCODE <isa> <op>", "ENCODE-ENV <isa> <op>", "MACHEV <isa> <op>", "FIELD <name>" (proved
 # top-level field), "SPINE <name>" (open spine item). A missing key counts as (None, None).
 EVIDENCE = {
+    # GrowStack (Front B V1.6b): the production setup site (x86) / shared stub (AArch64), not emit_op's arm.
+    "MACHEV x86_64 GrowStack": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1045 -> crates/beamc-core/src/encode/native/cold_copies.rs:146 -> crates/beamc-core/src/encode/native/cold_copies.rs:216 -> crates/beamc-core/src/encode/native/x64_setup.rs:147 -> crates/beamc-core/src/encode/native/setup.rs:347 -> crates/beamc-core/src/encode/native/x64_setup.rs:64"),
+    "MACHEV aarch64 GrowStack": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:164 -> crates/beamc-core/src/encode/aarch64.rs:1861 -> crates/beamc-core/src/encode/aarch64.rs:1317 -> crates/beamc-core/src/encode/native/a64_setup.rs:204"),
     # ENCODE-ENV ops (B3's R11 audit; FloatNeg by V5 from the source). PrimDesc is encoded through
     # emit_primitive_id, not emit_op's arm. Witnesses (MState.divDefined etc. on a real compiled op) pending.
     "ENCODE-ENV x86_64 DivRem": (None, "crates/beamc-core/src/lib.rs:157 -> crates/beamc-core/src/lib.rs:129 -> crates/beamc-core/src/encode/mod.rs:147 -> crates/beamc-core/src/encode/mod.rs:163 -> crates/beamc-core/src/encode/x86_64.rs:1579 -> crates/beamc-core/src/encode/x86_64.rs:1097 -> crates/beamc-core/src/encode/x86_64.rs:599"),
