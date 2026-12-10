@@ -631,6 +631,11 @@ fn compile_beams_deferred(
         let mut w = beamc_oracle::plan_with_pre(&ssa, &inf, value_facts, &fx, pre, &mut |s| {
             t.mark(s)
         });
+        if std::env::var_os("BEAMC_PROOF_MODE").is_some_and(|v| v == "1") {
+            beamc_core::opt::PROOF_MODE.store(true, core::sync::atomic::Ordering::Relaxed);
+            w.inline_sites.clear();
+            w.type_hints.clear();
+        }
         // `inf` is not read after `plan_with_pre`; release it before V3 allocates shells.
         drop_in_background(inf);
         let (mut v3_pack, irc_pack) = match packs {

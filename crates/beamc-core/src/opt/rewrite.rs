@@ -606,6 +606,7 @@ pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
     }
     // Same final stage: unroll counted speculative loops (needs the forwarded shape), then
     // rematerialize constants at their uses (see `remat_consts`).
+    if super::PROOF_MODE.load(core::sync::atomic::Ordering::Relaxed) { return n; }
     let u = super::spec::unroll_counted(f);
     n + u + remat_consts(f)
 }
@@ -856,7 +857,7 @@ pub fn cleanup(f: &mut SsaFunction) {
     remove_unreachable(f);
     dce(f);
     dce(f);
-    schedule_coalesce_adjacent_arith(f);
+    if !super::PROOF_MODE.load(core::sync::atomic::Ordering::Relaxed) { schedule_coalesce_adjacent_arith(f); }
 }
 
 /// Pure-arith adjacency: swap `(A, B)` when `B` is a pure arithmetic instruction (`Add`,

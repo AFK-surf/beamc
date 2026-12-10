@@ -1,0 +1,15 @@
+binarytrees 19 wall med {'normal': 0.856, 'proof': 0.804} min/max {'normal': (0.843, 0.974), 'proof': (0.795, 0.956)} ratio 0.939 identical True out_bytes 411
+ 04:50:21 up 4 min,  0 user,  load average: 2.65, 1.31, 0.53
+fannkuchredux 11 wall med {'normal': 1.985, 'proof': 2.001} min/max {'normal': (1.967, 2.089), 'proof': (1.943, 2.093)} ratio 1.008 identical True out_bytes 28
+ 04:50:54 up 5 min,  0 user,  load average: 5.98, 2.25, 0.87
+fasta 5000000 wall med {'normal': 2.245, 'proof': 2.207} min/max {'normal': (2.24, 2.249), 'proof': (2.201, 2.221)} ratio 0.983 identical True out_bytes 50833411
+ 04:51:30 up 6 min,  0 user,  load average: 3.67, 2.13, 0.89
+mandelbrot 8000 wall med {'normal': 1.54, 'proof': 3.291} min/max {'normal': (1.535, 1.65), 'proof': (3.195, 3.367)} ratio 2.137 identical True out_bytes 8000013
+ 04:52:08 up 6 min,  0 user,  load average: 7.56, 3.27, 1.32
+nbody 5000000 wall med {'normal': 2.288, 'proof': 2.299} min/max {'normal': (2.285, 2.315), 'proof': (2.297, 2.31)} ratio 1.005 identical True out_bytes 26
+ 04:52:45 up 7 min,  0 user,  load average: 4.50, 3.01, 1.32
+pidigits 7500 wall med {'normal': 3.875, 'proof': 3.861} min/max {'normal': (3.839, 3.939), 'proof': (3.84, 3.903)} ratio 0.996 identical True out_bytes 12642
+ 04:53:47 up 8 min,  0 user,  load average: 2.45, 2.69, 1.31
+spectralnorm 3000 wall med {'normal': 1.099, 'proof': 1.064} min/max {'normal': (1.089, 1.37), 'proof': (1.043, 1.302)} ratio 0.969 identical True out_bytes 12
+ 04:54:05 up 8 min,  0 user,  load average: 4.71, 3.20, 1.51
+DONE

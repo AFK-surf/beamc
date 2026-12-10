@@ -60,6 +60,7 @@ use crate::ssa::SsaProgram;
 use crate::witness::ProgramWitness;
 use crate::CompileError;
 use util::BitSet;
+pub static PROOF_MODE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Counters reported by `optimize_program_with_stats` (for tests and benchmarks).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -451,6 +452,7 @@ pub fn scalar_pre(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut 
 /// forwarded inlined tuple fields (SROA / folding) to plain arithmetic, so every
 /// loop-carried integer is speculated, not only the counters visible before cleanup.
 pub fn scalar_spec(run: &mut OptRun, i: usize) {
+    if PROOF_MODE.load(core::sync::atomic::Ordering::Relaxed) { return; }
     let created = spec::spec_loops(&mut run.p, i, &mut run.fx, &run.no_spec);
     let mut c = 0;
     while c < created.len() {
