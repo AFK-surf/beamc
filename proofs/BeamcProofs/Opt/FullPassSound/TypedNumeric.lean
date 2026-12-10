@@ -1,0 +1,487 @@
+import BeamcProofs.Opt.FullPassSound.TypedRegs
+import BeamcProofs.Opt.FullPassSound.Fold.BranchComparisonValues
+/-!
+# Register typing: numeric rows (F1)
+
+Integer comparisons, arithmetic, boxing and unboxing keep `RegsTyped`. The lowering picks the
+primitive by the destination's type (`CoreToFullSsa.intComparison`, `arith`, `divide`), and each
+primitive's result has that type's representation.
+-/
+
+namespace BeamcProofs.SsaSym
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec FullMachine FullSsa
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Opt.FullPassSound
+open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations ReferenceFunctionCode ReferenceTransfer
+  instructionCount ReachableReferenceRun)
+open BeamcProofs.Opt.FullPassSound.Fold (comparisonOp)
+open CoreToFullSsa (operand slot)
+open Licm (SourcePoint)
+
+variable {program : Program} {f : ssa.SsaFunction} {base : Nat}
+  {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
+
+/-- An integer comparison lowers to the boxed form exactly for a `Term` destination. -/
+theorem cmp_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {actual : Block}
+    {dst lhs rhs : ssa.ValId} {equality : Bool}
+    (compiled : CoreToFullSsa.instr f base entry
+      (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) link = some actual) :
+    ∃ boxed, actual = .prim ⟨comparisonOp equality boxed, [operand entry lhs, operand entry rhs],
+      [slot entry dst], none⟩ ∧ TyIs f dst (if boxed then .Term else .Bool) := by
+  obtain ⟨op, hop, rfl⟩ := CoreToFullSsa.instr_cmp_shape compiled
+  cases ty : f.val_types.val[dst.val]? with
+  | none => simp [ty, CoreToFullSsa.intComparison] at hop
+  | some result =>
+    have tyIs : TyIs f dst result := ty
+    rw [ty] at hop
+    cases result <;> cases equality <;>
+      simp only [CoreToFullSsa.intComparison, Bool.false_eq_true, ↓reduceIte,
+        Option.some.injEq, reduceCtorEq] at hop <;> subst hop
+    all_goals first
+      | exact ⟨true, rfl, tyIs⟩
+      | exact ⟨false, rfl, tyIs⟩
+
+/-- A successful integer comparison's result has the representation of its destination. -/
+theorem cmp_result {equality boxed : Bool} {runtime : Runtime World} {caller : Nat}
+    {process next : Process World} {trace : Trace} {args results : List FullVal}
+    (evaluated : Prim.eval runtime caller process (comparisonOp equality boxed) args =
+      .values results next trace) :
+    ∃ v, results = [v] ∧ ReprOf (if boxed then .Term else .Bool) v := by
+  cases boxed <;> cases equality <;>
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> (try (cases evaluated))
+  all_goals (cases a <;> try solve | cases evaluated)
+  all_goals (cases b <;> try solve | cases evaluated)
+  all_goals exact ⟨_, ((PrimOutcome.values.inj evaluated).1).symm, by simp [ReprOf]⟩
+
+/-- **F1: integer comparisons** keep the typing. -/
+theorem RegsTyped.commit_cmp {site : SourcePoint f} {equality : Bool} {dst lhs rhs : ssa.ValId}
+    {body : PrimBlock} {before after : State World}
+    (found : site.block.instrs.val[site.column]? =
+      some (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs))
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val
+      (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)).map
+        (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)).map
+        (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  obtain ⟨boxed, shape, ty⟩ := cmp_lowering lowered
+  cases Block.prim.inj shape
+  have dests : verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) =
+      [dst] := by cases equality <;> rfl
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro args results process trace _ evaluated index id value hd hv
+  obtain ⟨v, rfl, rep⟩ := cmp_result evaluated
+  rw [dests] at hd
+  cases index with
+  | zero =>
+    cases Option.some.inj hd
+    cases Option.some.inj hv
+    exact ⟨_, ty, rep⟩
+  | succ i => simp at hd
+
+/-- Results of the arithmetic primitives the lowering emits: `Term` arithmetic gives a boxed
+integer, `I64` arithmetic a raw one. -/
+theorem arith_result {op : Prim} {runtime : Runtime World} {caller : Nat}
+    {process next : Process World} {trace : Trace} {args results : List FullVal}
+    (evaluated : Prim.eval runtime caller process op args = .values results next trace) :
+    (op = .add ∨ op = .sub ∨ op = .mul → ∃ n, results = [.int n]) ∧
+    (∀ o, op = .wrapI64 o ∨ op = .checkedI64 o → ∃ n, results = [.i64 n]) := by
+  constructor
+  · rintro (rfl | rfl | rfl) <;>
+      rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> (try (cases evaluated)) <;>
+      (cases a <;> try solve | cases evaluated) <;>
+      (cases b <;> try solve | cases evaluated) <;>
+      exact ⟨_, ((PrimOutcome.values.inj evaluated).1).symm⟩
+  · rintro o (rfl | rfl) <;>
+      rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> (try (cases evaluated)) <;>
+      (cases a <;> try solve | cases evaluated) <;>
+      (cases b <;> try solve | cases evaluated)
+    · exact ⟨_, ((PrimOutcome.values.inj evaluated).1).symm⟩
+    · simp only [Prim.eval] at evaluated
+      simp at evaluated
+      split at evaluated
+      · exact ⟨_, ((PrimOutcome.values.inj evaluated).1).symm⟩
+      · cases evaluated
+
+/-- `Add` / `Sub` / `Mul` lower to the boxed primitive for a non-`I64` destination and to a
+raw one for an `I64` destination. -/
+theorem arith_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {pb : PrimBlock}
+    {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {opcode : ssa.SsaInstr}
+    (shape : opcode = .Add dst lhs rhs fail ∨ opcode = .Sub dst lhs rhs fail ∨
+      opcode = .Mul dst lhs rhs fail)
+    (compiled : CoreToFullSsa.instr f base entry opcode link = some (.prim pb)) :
+    pb.replacements = [slot entry dst] ∧
+      ((TyIs f dst .I64 ∧ ∃ o, pb.op = .wrapI64 o ∨ pb.op = .checkedI64 o) ∨
+        (¬ TyIs f dst .I64 ∧ (pb.op = .add ∨ pb.op = .sub ∨ pb.op = .mul))) := by
+  have reps : pb.replacements = [slot entry dst] := by
+    rw [(CoreToFullSsa.instr_prim_info compiled).1]
+    rcases shape with rfl | rfl | rfl <;> rfl
+  refine ⟨reps, ?_⟩
+  rcases shape with rfl | rfl | rfl <;> simp only [CoreToFullSsa.instr] at compiled <;>
+    by_cases i64 : TyIs f dst .I64
+  all_goals first
+    | (have op := CoreToFullSsa.arith_i64_op i64 compiled
+       cases fail <;> simp only [Option.isNone_none, Option.isNone_some, ↓reduceIte,
+         Bool.false_eq_true] at op <;>
+         first | exact .inl ⟨i64, _, .inl op⟩ | exact .inl ⟨i64, _, .inr op⟩)
+    | exact .inr ⟨i64, CoreToFullSsa.arith_boxed_op i64 compiled⟩
+
+/-- **F1: `Add` / `Sub` / `Mul`** keep the typing. -/
+theorem RegsTyped.commit_arith {sigs : Sigs} {site : SourcePoint f} {opcode : ssa.SsaInstr}
+    {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {body : PrimBlock}
+    {before after : State World}
+    (row : RowTyped sigs f opcode)
+    (shape : opcode = .Add dst lhs rhs fail ∨ opcode = .Sub dst lhs rhs fail ∨
+      opcode = .Mul dst lhs rhs fail)
+    (found : site.block.instrs.val[site.column]? = some opcode)
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  obtain ⟨t, intLike, tyDst⟩ : ∃ t, IntLike t ∧ TyIs f dst t := by
+    rcases shape with rfl | rfl | rfl <;> exact (let ⟨t, l, d, _⟩ := row; ⟨t, l, d⟩)
+  have dests : verifierDestinations opcode = [dst] := by
+    rcases shape with rfl | rfl | rfl <;> rfl
+  obtain ⟨_, kind⟩ := arith_lowering shape lowered
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro args results process trace _ evaluated index id value hd hv
+  rw [dests] at hd
+  cases index with
+  | succ i => simp at hd
+  | zero =>
+    cases Option.some.inj hd
+    obtain ⟨boxedR, rawR⟩ := arith_result evaluated
+    rcases kind with ⟨i64, o, op⟩ | ⟨notI64, op⟩
+    · obtain ⟨n, rfl⟩ := rawR o op
+      cases Option.some.inj hv
+      exact ⟨_, i64, trivial⟩
+    · obtain ⟨n, rfl⟩ := boxedR op
+      cases Option.some.inj hv
+      rcases intLike with rfl | rfl
+      · exact ⟨_, tyDst, trivial⟩
+      · exact absurd tyDst notI64
+
+/-- **F1: `BoxI64` / `UnboxI64`** keep the typing. -/
+theorem RegsTyped.commit_box {sigs : Sigs} {site : SourcePoint f} {opcode : ssa.SsaInstr}
+    {dst src : ssa.ValId} {body : PrimBlock} {before after : State World}
+    (row : RowTyped sigs f opcode)
+    (shape : opcode = .BoxI64 dst src ∨ ∃ fb, opcode = .UnboxI64 dst src fb)
+    (found : site.block.instrs.val[site.column]? = some opcode)
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  have dests : verifierDestinations opcode = [dst] := by
+    rcases shape with rfl | ⟨_, rfl⟩ <;> rfl
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro args results process trace reads evaluated index id value hd hv
+  rw [dests] at hd
+  cases index with
+  | succ i => simp at hd
+  | zero =>
+    cases Option.some.inj hd
+    rcases shape with rfl | ⟨fb, rfl⟩
+    · cases Option.some.inj lowered
+      have argsLen := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
+      rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at argsLen
+      cases a <;> try solve | cases evaluated
+      cases (PrimOutcome.values.inj evaluated).1
+      cases Option.some.inj hv
+      exact ⟨_, row.1, trivial⟩
+    · obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered
+      cases Block.prim.inj (Option.some.inj built)
+      have argsLen := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
+      rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp at argsLen
+      cases a <;> try solve | cases evaluated
+      simp only [Prim.eval] at evaluated
+      simp at evaluated
+      split at evaluated
+      · cases (PrimOutcome.values.inj evaluated).1
+        cases Option.some.inj hv
+        exact ⟨_, row.1, trivial⟩
+      · cases evaluated
+
+/-- A `Prim` row lowered to a primitive row: its reference primitive, operands and
+destinations. -/
+theorem prim_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {body : PrimBlock}
+    {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId}
+    (compiled : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link = some (.prim body)) :
+    ∃ p, CoreToFullSsa.prim op = some p ∧ body.op = p := by
+  simp only [CoreToFullSsa.instr] at compiled
+  split at compiled
+  · split at compiled <;> cases compiled
+  · obtain ⟨p, hp, rest⟩ := Option.bind_eq_some_iff.mp compiled
+    obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp rest
+    cases Block.prim.inj (Option.some.inj built)
+    exact ⟨p, hp, rfl⟩
+
+/-- A row the `Prim` rule fixes and that lowers to a primitive is a float type test or
+`FloatBox` with one destination. -/
+theorem prim_fixed {op : ssa.PrimOp} {dsts : List ssa.ValId} {p : Prim}
+    (lowers : CoreToFullSsa.prim op = some p) (fixed : ¬ PrimPending op dsts) :
+    ∃ d, dsts = [d] ∧ ((op = .TypeTest .Float ∧ p = .isFloat) ∨ (op = .FloatBox ∧ p = .floatBox)) := by
+  cases op <;>
+    simp [PrimPending, primResultTypes] at fixed <;>
+    (try (rename_i t; cases t <;> simp [CoreToFullSsa.prim] at lowers)) <;>
+    (rcases dsts with _ | ⟨d, _ | ⟨e, rest⟩⟩ <;> simp_all)
+  exact (Option.some.inj lowers).symm
+
+/-- **F1: `Prim` rows.** The float type test (`Bool`/`Term` result) and `FloatBox` (`Term`) keep
+the typing; every other lowered `Prim` row is pending and covered by `PrimPendingSound`. -/
+theorem RegsTyped.commit_prim_row {sigs : Sigs} {site : SourcePoint f}
+    {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId}
+    {body : PrimBlock} {before after : State World}
+    (row : RowTyped sigs f (.Prim dsts op args fail))
+    (pending : PrimPendingSound f)
+    (found : site.block.instrs.val[site.column]? = some (.Prim dsts op args fail))
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts op args fail) code.link =
+      some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations (.Prim dsts op args fail)).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations (.Prim dsts op args fail)).map (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  obtain ⟨p, hp, hop⟩ := prim_lowering lowered
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro vals results process trace _ evaluated index id value hd hv
+  change dsts.val[index]? = some id at hd
+  rw [hop] at evaluated
+  by_cases pend : PrimPending op dsts.val
+  · exact forall₂_getElem? (pending site.block (List.mem_of_getElem? site.atRow) dsts op args fail
+      (List.mem_of_getElem? found) pend p runtime _ _ _ _ _ _ hp evaluated) hd hv
+  · obtain ⟨d, hd1, kind⟩ := prim_fixed hp pend
+    rw [hd1] at hd
+    cases index with
+    | succ i => simp at hd
+    | zero =>
+      cases Option.some.inj hd
+      have rowTy := row.2
+      rw [hd1] at rowTy
+      rcases kind with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · have ty : TyIs f id .Bool ∨ TyIs f id .Term := by simpa [PrimTyped, primResultTypes] using rowTy
+        rcases vals with _ | ⟨a, _ | ⟨b, rest⟩⟩
+        · cases evaluated
+        · cases a <;>
+            (cases (PrimOutcome.values.inj evaluated).1
+             cases Option.some.inj hv
+             rcases ty with t | t
+             · exact ⟨_, t, trivial⟩
+             · exact ⟨_, t, trivial⟩)
+        · cases a <;> cases evaluated
+      · have ty : TyIs f id .Term := by simpa [PrimTyped, primResultTypes] using rowTy
+        rcases vals with _ | ⟨a, _ | ⟨b, rest⟩⟩
+        · cases evaluated
+        · cases a <;> try solve | cases evaluated
+          cases (PrimOutcome.values.inj evaluated).1
+          cases Option.some.inj hv
+          exact ⟨_, ty, trivial⟩
+        · cases a <;> cases evaluated
+
+
+/-- A successful division's result: boxed for the boxed primitive, raw for the raw one. -/
+theorem divide_result {rem raw : Bool} {runtime : Runtime World} {caller : Nat}
+    {process next : Process World} {trace : Trace} {args results : List FullVal}
+    (evaluated : Prim.eval runtime caller process
+      (if rem then Prim.intRem raw else Prim.intDiv raw) args = .values results next trace) :
+    ∃ v, results = [v] ∧ ReprOf (if raw then .I64 else .Term) v := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · cases rem <;> cases evaluated
+  · cases rem <;> cases a <;> cases evaluated
+  · cases rem <;> cases raw <;> cases a <;> (try solve | cases evaluated) <;>
+      cases b <;> (try solve | cases evaluated)
+    all_goals
+      change ite _ _ _ = _ at evaluated
+      simp only [Bool.false_eq_true, ↓reduceIte] at evaluated
+      split at evaluated
+      · cases evaluated
+      · exact ⟨_, ((PrimOutcome.values.inj evaluated).1).symm, trivial⟩
+  · cases rem <;> cases a <;> cases b <;> cases evaluated
+
+/-- **F1: `IntDiv` / `IntRem`** keep the typing. -/
+theorem RegsTyped.commit_divide {site : SourcePoint f} {rem : Bool} {dst lhs rhs : ssa.ValId}
+    {fb : ssa.BlockId} {body : PrimBlock} {before after : State World}
+    (found : site.block.instrs.val[site.column]? =
+      some (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb))
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val
+      (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb) code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb)).map
+        (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb)).map
+        (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  obtain ⟨raw, exit, shape, ty⟩ := CoreToFullSsa.instr_divide_shape lowered
+  cases Block.prim.inj shape
+  have dests : verifierDestinations (if rem then .IntRem dst lhs rhs fb else .IntDiv dst lhs rhs fb) =
+      [dst] := by cases rem <;> rfl
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro args results process trace _ evaluated index id value hd hv
+  obtain ⟨v, rfl, rep⟩ := divide_result evaluated
+  rw [dests] at hd
+  cases index with
+  | zero =>
+    cases Option.some.inj hd
+    cases Option.some.inj hv
+    exact ⟨_, ty, rep⟩
+  | succ i => simp at hd
+
+/-- **F1: `ConstFloatBits`** keeps the typing: a boxed float for a `Term` destination, a raw
+one for an `F64` destination. -/
+theorem RegsTyped.commit_floatBits {site : SourcePoint f} {dst : ssa.ValId} {bits : Std.U64}
+    {body : PrimBlock} {before after : State World}
+    (found : site.block.instrs.val[site.column]? = some (.ConstFloatBits dst bits))
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.ConstFloatBits dst bits)
+      code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations (.ConstFloatBits dst bits)).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations (.ConstFloatBits dst bits)).map (slot code.entry.params.val)))
+    (known : RegsTyped f code.entry.params.val before.frame.regs) :
+    RegsTyped f code.entry.params.val after.frame.regs := by
+  obtain ⟨v, shape, typed⟩ : ∃ v, Block.prim body =
+      .prim ⟨.move, [.constant v], [slot code.entry.params.val dst], none⟩ ∧ TypedVal f dst v := by
+    rcases CoreToFullSsa.instr_floatBits_shape lowered with ⟨ty, shape⟩ | ⟨ty, shape⟩
+    · exact ⟨_, shape, .Term, ty, trivial⟩
+    · exact ⟨_, shape, .F64, ty, trivial⟩
+  cases Block.prim.inj shape
+  refine RegsTyped.commit_primitive found lowered current adjacent inModule edge transfer known ?_
+  intro args results process trace reads evaluated index id value hd hv
+  have argsEq : args = [v] := by simpa [Operand.read] using reads.symm
+  subst argsEq
+  have resultsEq : results = [v] := (PrimOutcome.values.inj evaluated).1.symm
+  subst resultsEq
+  cases index with
+  | zero =>
+    cases Option.some.inj hd
+    cases Option.some.inj hv
+    exact typed
+  | succ i => simp [verifierDestinations] at hd
+
+/-! ## The F1 numeric fragment -/
+
+/-- Rows whose register typing is proved so far: F0 rows, integer comparisons, `Add` / `Sub` /
+`Mul`, `IntDiv` / `IntRem`, boxing and unboxing, `ConstFloatBits`, and `Prim` rows other than
+inline BIFs. Tuple/cons, literal constants and calls follow. -/
+def F1aRow (ins : ssa.SsaInstr) : Prop :=
+  F0Row ins ∨ (∃ d l r, ins = .CmpEq d l r) ∨ (∃ d l r, ins = .CmpLt d l r) ∨
+    (∃ d l r fl, ins = .Add d l r fl ∨ ins = .Sub d l r fl ∨ ins = .Mul d l r fl) ∨
+    (∃ d s, ins = .BoxI64 d s) ∨ (∃ d s fb, ins = .UnboxI64 d s fb) ∨
+    (∃ ds op xs fl, ins = .Prim ds op xs fl ∧ ∀ b m n, op ≠ .Bif b m n) ∨
+    (∃ d l r fb, ins = .IntDiv d l r fb ∨ ins = .IntRem d l r fb) ∨
+    (∃ d bits, ins = .ConstFloatBits d bits)
+
+/-- **F1 (numeric part): register typing at every reachable state.** -/
+theorem typed_reachable_f1a {sigs : Sigs}
+    (verified : ssa.verify.verify_code f = ok 0#u8) (wf : WfTyped sigs f)
+    (pending : PrimPendingSound f)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (rowsF1 : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, F1aRow ins)
+    {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
+    (count : args.length = code.entry.params.val.length)
+    (argsTyped : List.Forall₂ ReprOf f.param_types.val args)
+    (history : ReachableReferenceRun code.cfg runtime program process args callers state) :
+    RegsTyped f code.entry.params.val state.frame.regs := by
+  refine Nonempty.elim (typed_history (sigs := sigs) verified wf fits edgesFit
+    (regsTyped_initial wf count argsTyped) ?_ history) (fun active => active.known)
+  intro before after writes active prior _ transfer edge opcode found adjacent
+  have current : before.frame.point.pc = active.point.pc base := active.pc.symm
+  have rowOk : F1aRow opcode :=
+    rowsF1 _ (List.mem_of_getElem? active.point.atRow) _ (List.mem_of_getElem? found)
+  have typedRow : RowTyped sigs f opcode :=
+    (wf.2 _ _ active.point.atRow).1 _ (List.mem_of_getElem? found)
+  have cont := Fold.reference_sequential_writes code found current adjacent edge
+  subst cont
+  have inModule := prior.run.functionRun.inModule
+  obtain ⟨actual, _, lowered⟩ := code.instruction_at active.point.atRow found
+  rcases rowOk with f0 | ⟨d, l, r, rfl⟩ | ⟨d, l, r, rfl⟩ | ⟨d, l, r, fl, shape⟩ | ⟨d, s, rfl⟩ |
+      ⟨d, s, fb, rfl⟩ | ⟨ds, op, xs, fl, rfl, notBif⟩ | ⟨d, l, r, fb, shape⟩ | ⟨d, bits, rfl⟩
+  · -- F0 rows
+    rcases f0 with ⟨dst, n, rfl⟩ | ⟨dst, a, rfl⟩ | ⟨dst, rfl⟩ | empty
+    · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inl ⟨n, rfl⟩) lowered
+      exact RegsTyped.commit_const typedRow (.inl ⟨n, rfl⟩) found lowered current adjacent inModule
+        edge transfer active.known
+    · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inr (.inl ⟨a, rfl⟩)) lowered
+      exact RegsTyped.commit_const typedRow (.inr (.inl ⟨a, rfl⟩)) found lowered current adjacent
+        inModule edge transfer active.known
+    · obtain ⟨v, rfl, _⟩ := const_lowering typedRow (.inr (.inr rfl)) lowered
+      exact RegsTyped.commit_const typedRow (.inr (.inr rfl)) found lowered current adjacent
+        inModule edge transfer active.known
+    · exact RegsTyped.commit_silent found empty current adjacent edge transfer active.known
+  · obtain ⟨_, rfl, _⟩ := cmp_lowering (equality := true) lowered
+    exact RegsTyped.commit_cmp (equality := true) found lowered current adjacent inModule edge
+      transfer active.known
+  · obtain ⟨_, rfl, _⟩ := cmp_lowering (equality := false) lowered
+    exact RegsTyped.commit_cmp (equality := false) found lowered current adjacent inModule edge
+      transfer active.known
+  · have isPrim : ∃ body, actual = .prim body := by
+      rcases shape with rfl | rfl | rfl <;> simp only [CoreToFullSsa.instr] at lowered <;>
+        (obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered) <;>
+        exact ⟨_, (Option.some.inj built).symm⟩
+    obtain ⟨body, rfl⟩ := isPrim
+    exact RegsTyped.commit_arith typedRow shape found lowered current adjacent inModule edge
+      transfer active.known
+  · cases Option.some.inj lowered
+    exact RegsTyped.commit_box typedRow (.inl rfl) found lowered current adjacent inModule edge
+      transfer active.known
+  · obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp lowered
+    cases Option.some.inj built
+    exact RegsTyped.commit_box typedRow (.inr ⟨fb, rfl⟩) found lowered current adjacent inModule
+      edge transfer active.known
+  · have isPrim : ∃ body, actual = .prim body := by
+      simp only [CoreToFullSsa.instr] at lowered
+      split at lowered
+      · exfalso
+        exact notBif _ _ _ rfl
+      · obtain ⟨p, _, rest⟩ := Option.bind_eq_some_iff.mp lowered
+        obtain ⟨exit, _, built⟩ := Option.bind_eq_some_iff.mp rest
+        exact ⟨_, (Option.some.inj built).symm⟩
+    obtain ⟨body, rfl⟩ := isPrim
+    exact RegsTyped.commit_prim_row typedRow pending found lowered current adjacent inModule edge
+      transfer active.known
+  · rcases shape with rfl | rfl
+    · obtain ⟨raw, exit, rfl, _⟩ := CoreToFullSsa.instr_divide_shape (rem := false) lowered
+      exact RegsTyped.commit_divide (rem := false) found lowered current adjacent inModule edge
+        transfer active.known
+    · obtain ⟨raw, exit, rfl, _⟩ := CoreToFullSsa.instr_divide_shape (rem := true) lowered
+      exact RegsTyped.commit_divide (rem := true) found lowered current adjacent inModule edge
+        transfer active.known
+  · rcases CoreToFullSsa.instr_floatBits_shape lowered with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
+      exact RegsTyped.commit_floatBits found lowered current adjacent inModule edge transfer
+        active.known
+
+end BeamcProofs.SsaSym

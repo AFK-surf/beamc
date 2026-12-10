@@ -274,10 +274,6 @@ theorem RegsTyped.commit_primitive {site : SourcePoint f} {opcode : ssa.SsaInstr
     cases CoreToFullSsa.slot_injective code.entry.params.val hslot
     exact outcomes reads evaluated hd hv
 
-local elab "coreLowering%" helper:ident : term => do
-  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
-
 /-- A constant row's lowering: one `move` of the constant its destination's type selects. -/
 theorem const_lowering {sigs : Sigs} {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     {opcode : ssa.SsaInstr} {actual : Block} {dst : ssa.ValId}
@@ -291,16 +287,7 @@ theorem const_lowering {sigs : Sigs} {entry : List ssa.ValId} {link : CoreToFull
     rcases intLike with rfl | rfl
     · rw [CoreToFullSsa.instr_term_small ty] at lowered
       exact ⟨_, (Option.some.inj lowered).symm, .Term, ty, trivial⟩
-    · have small : (coreLowering% smallValue) f dst n.val = some (.i64 (Int64.ofInt n.val)) := by
-        change (match f.val_types.val[dst.val]? with
-          | some .Term => some (FullVal.int n.val)
-          | some .I64 => some (FullVal.i64 (Int64.ofInt n.val))
-          | some .Bool => if n.val = 0 then some (.bool false) else if n.val = 1 then some (.bool true) else none
-          | _ => none) = _
-        rw [show f.val_types.val[dst.val]? = some .I64 from ty]
-      change ((coreLowering% smallValue) f dst n.val).bind
-        (fun value => some ((coreLowering% operation) entry .move dst [.constant value] none)) = _ at lowered
-      rw [small] at lowered
+    · rw [CoreToFullSsa.instr_i64_small ty] at lowered
       exact ⟨_, (Option.some.inj lowered).symm, .I64, ty, trivial⟩
   · cases Option.some.inj lowered
     exact ⟨_, rfl, .Term, row, trivial⟩
