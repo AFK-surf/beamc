@@ -214,7 +214,21 @@ static POOLS: Mutex<Vec<Pool>> = Mutex::new(Vec::new());
 /// Number of slab page releases (`madvise`) performed (observability / tests).
 pub static SLAB_RELEASES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The lowest address a process stack may start at. Compiled code checks its stack with
+/// `sp - (frame + slack)` against `stack_limit`, with a frame below `2^31` bytes and a slack of
+/// at most 64 bytes; a stack starting at or above this address keeps that subtraction from
+/// wrapping. The proofs rely on it (`proofs/README.md` `R-STACK`).
+pub const MIN_STACK_LO: usize = (1 << 31) + 64;
+
+/// Whether a stack whose lowest usable address is `lo` is one compiled code can run on.
+pub fn stack_lo_supported(lo: usize) -> bool {
+    lo >= MIN_STACK_LO
+}
+
 /// Allocates a process stack with at least `reserve` bytes of virtual space.
+///
+/// Ends the instance ([`crate::fatal::stack_too_low`]) if the system maps a stack slab below
+/// [`MIN_STACK_LO`]; every stack of a slab starts at or above the slab's first usable address.
 pub fn alloc_stack(reserve: usize) -> Stack {
     let reserve = reserve.max(64 * 1024).next_power_of_two();
     let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
@@ -235,6 +249,9 @@ pub fn alloc_stack(reserve: usize) -> Stack {
         None => {
             let capacity = stacks_per_slab(reserve);
             let (base, guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity);
+            if !stack_lo_supported(base + guard) {
+                crate::fatal::stack_too_low(base + guard);
+            }
             let slab = pool.slabs.len();
             pool.slabs.push(Slab {
                 base,
@@ -3955,6 +3972,20 @@ pub fn current_sp() -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stacks_start_above_the_lowest_supported_address() {
+        assert!(!stack_lo_supported(0));
+        assert!(!stack_lo_supported((1 << 31) + 63));
+        assert!(stack_lo_supported((1 << 31) + 64));
+        let stacks: Vec<Stack> = (0..40).map(|_| alloc_stack(64 * 1024)).collect();
+        for s in &stacks {
+            assert!(stack_lo_supported(s.lo), "stack at {:#x}", s.lo);
+        }
+        for s in stacks {
+            free_stack(s);
+        }
+    }
+
     use super::*;
     use std::sync::atomic::Ordering;
 

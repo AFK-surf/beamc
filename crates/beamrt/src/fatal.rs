@@ -90,6 +90,27 @@ pub fn out_of_memory(bytes: usize) -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// Ends the runtime instance: the system mapped a process stack whose first usable address,
+/// `lo`, is below `asm_ctx::MIN_STACK_LO`, where compiled code's stack check could wrap. Like
+/// [`out_of_memory`], it is a resource the runtime could not get, not a runtime bug: the same
+/// exit (`_exit(EXIT_OUT_OF_MEMORY)`), with its own line.
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+pub fn stack_too_low(lo: usize) -> ! {
+    if enter() {
+        let mut line = Line::new();
+        line.push(b"beamrt: fatal: a process stack was mapped at ");
+        line.push_decimal(lo as u64);
+        line.push(b", below the lowest address compiled code supports (");
+        line.push_decimal(crate::asm_ctx::MIN_STACK_LO as u64);
+        line.push(b")\n");
+        report(line.as_bytes());
+    }
+    // SAFETY: `_exit` ends the process at once; nothing runs after it.
+    unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
+}
+
 /// Ends the runtime instance: a collection left `free` words where the heap check that asked
 /// for it needs `need`. The collector sizes its spaces so that this cannot happen (without
 /// memory for them it ends the instance with [`out_of_memory`]), so this is a runtime bug.
