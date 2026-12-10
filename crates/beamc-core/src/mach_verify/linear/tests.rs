@@ -702,3 +702,46 @@ fn unsaved_callee_saved_registers_are_not_spilled_across_calls() {
         assert!(!accepted(&prog, 0, t, &h), "CSR write accepted on {t:?}");
     }
 }
+
+/// A block may be entered by an edge without code (fall-through into an unlabelled block) at
+/// most once: a cycle of such edges would leave the op at its boundary matched by no template
+/// (the Lean side's `RowCert.rank`, `proofs/BeamcProofs/Sim/F0/HopRows.lean`, relies on it).
+/// Here block 1 jumps back to the entry block 0 with neither label nor `Jmp`.
+#[test]
+fn empty_instance_cycles_are_rejected() {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let f = func(
+        0,
+        vec![ValId(0)],
+        1,
+        vec![
+            block(0, vec![ValId(0)], vec![reds], SsaTerm::Jump { target: BlockId(1), args: vec![] }),
+            block(1, vec![], vec![], SsaTerm::Jump { target: BlockId(0), args: vec![ValId(0)] }),
+        ],
+    );
+    let prog = LowProgram {
+        atom_table: atoms(),
+        functions: vec![lower_function(&f).expect("lower the loop")],
+        exports: vec![],
+        literals: vec![],
+        on_load: vec![],
+        records: vec![],
+    };
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        assert!(accepted(&prog, 0, t, &mf), "{t:?}: {:#?}", mf.ops);
+        let mut g = mf.clone();
+        g.ops.retain(|op| *op != MachOp::Label(0));
+        for op in g.ops.iter_mut() {
+            if *op == (MachOp::Jmp { label: 0 }) {
+                *op = MachOp::Trap;
+            }
+        }
+        let v = linear_check(&prog, 0, t, &g, 0);
+        assert!(
+            matches!(v, LinearVerdict::Mismatch { why: "jump target code not found", .. }),
+            "{t:?}: {v:?}\n{:#?}",
+            g.ops
+        );
+    }
+}
