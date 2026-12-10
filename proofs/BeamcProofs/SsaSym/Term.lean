@@ -92,7 +92,9 @@ theorem take_all {ops : List Nat} {n : Nat} (h : ops.length = n) : take ops 0 n 
   rw [take_eq_drop_take (by omega), List.drop_zero, List.take_of_length_le (by omega)]
 
 /-- **Group 1 (terminators).** Soundness of `term_sym` against the `CoreToFullSsa`
-terminator, at any state whose operand registers the operand symbols denote. -/
+terminator, at any state whose operand registers the operand symbols denote.
+`bound` as in `instrSym_sound` (Rust `MAX_NODES`, rule R3); `.unsupported` gives `True`
+and relies on the validators rejecting it. -/
 theorem termSym_sound (runtime : Runtime World) (p : Program) (s : State World)
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {localEntry : ssa.FuncId → Option Nat} {link : Link} {t : ssa.SsaTerm} {lt : Term}

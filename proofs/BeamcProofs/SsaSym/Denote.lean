@@ -105,6 +105,19 @@ def opRow (o : Nat) (a : FullVal) (b : Option FullVal) : Option (Prim × List Fu
   | 13, some b => some (.mul, [a, b])
   | _, _ => none
 
+/-! The literal codes in `opRow` are the `OP_*` constants of `Mirror.lean`. -/
+example : OP_ADD_TERM = 1 := rfl
+example : OP_SUB_TERM = 2 := rfl
+example : OP_ADD_I64 = 3 := rfl
+example : OP_SUB_I64 = 4 := rfl
+example : OP_EQ_I64 = 5 := rfl
+example : OP_LT_I64 = 6 := rfl
+example : OP_TUPLE_GET = 7 := rfl
+example : OP_CONS_HEAD = 8 := rfl
+example : OP_CONS_TAIL = 9 := rfl
+example : OP_MUL_I64 = 12 := rfl
+example : OP_MUL_TERM = 13 := rfl
+
 /-- Value of a successful `Op` (`none` when the operation fails or is ill-typed). -/
 def evalOp (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
   match opRow o a b with
