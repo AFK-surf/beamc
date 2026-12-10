@@ -41,8 +41,9 @@ theorem ru_ext_step {World : Type} (runtime : Runtime World)
     (hproc : s.process = t.process) :
     RuStepResult runtime env s t := by
   rcases env.info.extBlockAt s.frame.point.modAtom s.frame.point.pc t.frame.point.pc hok hpc with
-    ⟨_, hnoneT⟩ | ⟨g, baseS, baseT, off, arrS, arrT, hoffT, hsize, hgMod, hpcS, hpcT, hlo, hhi, hbaseT, hfS, hfT, hcodeS, hcodeT⟩
+    ⟨hnoneS, hnoneT⟩ | ⟨g, baseS, baseT, off, arrS, arrT, hoffT, hsize, hgMod, hpcS, hpcT, hlo, hhi, hbaseT, hfS, hfT, hcodeS, hcodeT⟩
   · exact .of_stuck (by unfold FullSsa.step; simp [State.currentModule, ← hmod, hnoneT])
+      (by unfold FullSsa.step; simp [State.currentModule, hnoneS])
   · have hoffS : off < arrS.size := hsize.symm ▸ hoffT
     have hstepAtS : (source.blocks s.currentModule)[s.frame.point.pc]? = some (arrS[off]'hoffS) := hcodeS
     have hstepAtT : (target.blocks t.currentModule)[t.frame.point.pc]? = some (arrT[off]'hoffT) := by

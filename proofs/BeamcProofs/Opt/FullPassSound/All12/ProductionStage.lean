@@ -132,9 +132,19 @@ hands over, from every valid exported call, the stage's own state relation as a 
 a stuck target is matched by a stuck source. `ProductionOptStageR` is the migration form; once every
 production constructor provides it, it replaces `ProductionOptStage`.
 
-Note: `CoreToFullSsa` lowers no receive wait today (`Licm.reference_step_unblocked`), so on
-lowered programs the `suspended` case of these simulations is not yet exercised. No instance may
-assume that: each one is proved for a target that does block. -/
+Inherited scope limits (scoreboard rows, not new premises):
+* `OPT-EXT`: the instances for DCE, GVN and Fold go through `LinkedReference`, whose reference
+  lowering covers only the programs `CoreToFullSsa` translates without extended rows.
+* `OPT-BLOCK`: `CoreToFullSsa` lowers no receive wait today (`Licm.reference_step_unblocked`).
+  Some pass proofs that the instances reuse discharge the `.blocked` case of a reachability
+  induction with that lemma (`Gvn/ReferenceReachable.lean`, `Fold/FoldTargetReads.lean`,
+  `Fold/InstalledMachine.lean`, `Fold/PeepholeCanonical.lean`, `Licm/RoundSimulation.lean`,
+  `Fold/PeepholeProgramPass.lean`); for those instances the `suspended` case is vacuous under the
+  current translation and has to be proved when the translation produces receive rows.
+  The interface itself assumes nothing about blocking.
+* `StageResumable` lowers both sides with the same `external`; stages that relocate exports
+  (`pcLayout.exports external`) are bridged under `ExternalWithoutCode`, where relocation is the
+  identity. -/
 
 /-- The resumable obligation of a stage: from every valid exported call, a `SafeHop` between the
 entry states, for every runtime satisfying the stage's contract. -/

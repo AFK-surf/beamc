@@ -43,12 +43,12 @@ structure Moved (s t : State World) : Prop where
   saved : ∀ caller ∈ s.stack, caller.frame.handlers = [] ∧ caller.callHandler = none
 
 /-- One step of each run: the same observable trace and moved states, the
-same end, or a stuck second run. -/
+same end, or both runs stuck. -/
 def LockStep : TracedStep (State World) → TracedStep (State World) → Prop
   | .next a s', .next b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Moved move s' t'
   | .done a f, .done b g => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ f = g
   | .blocked a s', .blocked b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Moved move s' t'
-  | _, .stuck => True
+  | .stuck, .stuck => True
   | _, _ => False
 
 variable {move}
@@ -61,8 +61,11 @@ theorem LockStep.prepend {x y : TracedStep (State World)} (lock : LockStep move 
     | exact lock.elim
     | exact ⟨by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, same, lock.1], lock.2⟩
 
-theorem LockStep.stuck (x : TracedStep (State World)) : LockStep move x .stuck := by
-  cases x <;> simp [LockStep]
+theorem LockStep.stuck : LockStep move (.stuck : TracedStep (State World)) .stuck := trivial
+
+/-- A stuck second run is matched by a stuck first run. -/
+theorem LockStep.stuck_left {x : TracedStep (State World)} (lock : LockStep move x .stuck) : x = .stuck := by
+  cases x <;> first | rfl | exact (lock : False).elim
 
 theorem charge_erased {World : Type} (runtime : Runtime World) (s : State World) (cost : Nat) :
     eraseRuntimeEvents (s.charge runtime cost).1 = [] := by
@@ -211,7 +214,7 @@ theorem Moved.returnValues {s t : State World} (moved : Moved move s t) (values 
       have handled : caller.frame.handlers = [] := (moved.saved caller (by rw [stack]; exact List.mem_cons_self)).1
       exact ⟨rfl, rfl, moved.process, handled,
         fun c member => moved.saved c (by rw [stack]; exact List.mem_cons_of_mem _ member)⟩
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
 
 theorem callBif_same (runtime : Runtime World) {p q : Process World} (worlds : p.world = q.world)
     {cm cm' : Nat} (callers : cm = cm') (m n : Nat) (args : List FullVal) :
@@ -272,8 +275,8 @@ theorem Moved.invokeExport (runtime : Runtime World) (exports : Exports) {s t : 
           exact ⟨by
           simpa [State.advance, State.atPc, State.withRegs, AdvanceMoved, moveFrame, moved.regs] using resumed,
             moved.stack, next.process, moved.handlers, moved.saved⟩
-        | [] => exact LockStep.stuck _
-        | _ :: _ :: _ => exact LockStep.stuck _
+        | [] => exact LockStep.stuck
+        | _ :: _ :: _ => exact LockStep.stuck
     | raised exc => exact next.raise exc
   · exact moved.raise _
 
@@ -330,12 +333,12 @@ theorem Moved.callFun (runtime : Runtime World) (exports : Exports) (funs : FunE
         · rename_i entry found
           split
           · exact charged.enterCall (fixedFuns _ _ entry found) _ mode advanced
-          · exact LockStep.stuck _
-        · exact LockStep.stuck _
+          · exact LockStep.stuck
+        · exact LockStep.stuck
     · split
       · exact charged.invokeExport runtime exports (fixedExports _ _) advanced
       · exact charged.raise _
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
   · exact charged.raise _
 
 /-- The tables of two programs whose code moved: the same tables, whose
@@ -373,39 +376,39 @@ theorem Moved.plainTerm (runtime : Runtime World) {source target : Program} (tab
     simp only [FullSsa.execTerm, regs]
     split
     · exact moved.returnValues _
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
   case retMany values =>
     simp only [FullSsa.execTerm, regs]
     split
     · exact moved.returnValues _
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
   case callDirect pc args mode =>
     simp only [FullSsa.execTerm, regs]
     split
     · exact moved.callLocal runtime calls _ mode advanced
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
   case callWorker pc params args mode =>
     simp only [FullSsa.execTerm, regs]
     split
     · split
       · exact moved.callLocal runtime calls _ mode advanced
-      · exact LockStep.stuck _
-    · exact LockStep.stuck _
+      · exact LockStep.stuck
+    · exact LockStep.stuck
   case callImport m n args mode =>
     simp only [FullSsa.execTerm, regs, tables.exports]
     split
     · exact moved.callExt runtime _ (tables.exportsFixed _ _ _) advanced
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
   case callClosure funOperand args mode =>
     simp only [FullSsa.execTerm, regs, tables.exports, tables.funs]
     split
     · exact moved.callFun runtime _ _ _ (fun m n pc => tables.exportsFixed m n _ pc) tables.funsFixed advanced
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
   case callApply modOperand funOperand args mode =>
     simp only [FullSsa.execTerm, regs, tables.exports]
     split
     · exact moved.apply runtime _ _ _ (fun m n pc => tables.exportsFixed m n _ pc) advanced
-    · exact LockStep.stuck _
+    · exact LockStep.stuck
 
 /-- A conditional whose edges carry the same arguments to moved targets. -/
 theorem Moved.conditional (runtime : Runtime World) {source target : Program} {s t : State World}
@@ -421,12 +424,12 @@ theorem Moved.conditional (runtime : Runtime World) {source target : Program} {s
         LockStep move (execEdge runtime s e) (execEdge runtime t e') := by
       simp only [execEdge, relocated.1, moved.regs]
       split <;> first
-        | exact LockStep.stuck _
+        | exact LockStep.stuck
         | exact (moved.withRegs _).jump runtime relocated.2
     cases value
     · exact edge no no' noMoved
     · exact edge yes yes' yesMoved
-  · exact LockStep.stuck _
+  · exact LockStep.stuck
 
 theorem same_process_reds {p q : Process World} (same : SameProcess p q) : p = { q with reds := p.reds } := by
   cases p; cases q
@@ -446,11 +449,11 @@ theorem Moved.primitive (runtime : Runtime World) {s t : State World} (moved : M
   rw [← same_process_reds moved.process] at budget
   simp only [execPrim, sameOp, sameArgs, sameReplacements, failure, moved.regs, moved.module]
   cases reads : body.args.mapM (Operand.read s.frame.regs) with
-  | none => exact LockStep.stuck _
+  | none => exact LockStep.stuck
   | some args =>
     simp only [budget args]
     cases evaluated : body.op.eval runtime s.currentModule t.process args with
-    | malformed => exact LockStep.stuck _
+    | malformed => exact LockStep.stuck
     | values defs process trace =>
       simp only [BeamcProofs.Opt.FullPassSound.Licm.outcomeBudget]
       split
@@ -463,7 +466,7 @@ theorem Moved.primitive (runtime : Runtime World) {s t : State World} (moved : M
         simp only [AdvanceMoved, State.advance, State.atPc, moveFrame] at resumed
         exact ⟨by simp [State.advance, State.atPc, State.withRegs, moveFrame, resumed], moved.stack, process',
           moved.handlers, moved.saved⟩
-      · exact LockStep.stuck _
+      · exact LockStep.stuck
     | failed exc process trace =>
       simp only [BeamcProofs.Opt.FullPassSound.Licm.outcomeBudget]
       have next : Moved move { s with process := { process with reds := s.process.reds } } { t with process } :=

@@ -111,9 +111,10 @@ theorem ru_term_step {World : Type} (runtime : Runtime World)
     exact env.ru_call_step runtime placedS placedT (.applyCall _ _ _ .tail)
       (fun _ eq ne => (ne eq.symm).elim) hmod hregs hhS hhT hstack hproc
   | unreachable =>
-    simp only [CoreToFullSsa.term, Option.some.injEq] at translateT
-    subst tmT
-    unfold CoreToFullSsa.codeAt at placedT
+    simp only [CoreToFullSsa.term, Option.some.injEq] at translateS translateT
+    subst tmS; subst tmT
+    unfold CoreToFullSsa.codeAt at placedS placedT
     exact .of_stuck (by unfold FullSsa.step; rw [placedT]; rfl)
+      (by unfold FullSsa.step; rw [placedS]; rfl)
 
 end BeamcProofs.Opt.Extracted.RemoveUnreachableConcrete.RuEnv
