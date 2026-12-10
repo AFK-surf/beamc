@@ -485,7 +485,7 @@ depends on the server:
 | Server | A streamed response's handler ends | Shown by |
 | --- | --- | --- |
 | Node (`toNodeListener`), Bun (`Bun.serve`) | within a slice of the client closing the connection | e2e: under 500 ms |
-| workerd, client closes (FIN) | at the next write, which fails | e2e: an event every 2 s ends 1–3 s after |
+| workerd, client closes (FIN) | at the latest at the next write (measured: at that write, which fails) | e2e: an event every 2 s ends within 3 s |
 | workerd, client resets (RST) | at once | probe only |
 | `wrangler dev` | observed: after a reset at the next write, after a close at the write after it | probe only |
 
