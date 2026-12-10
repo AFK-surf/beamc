@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -571,6 +572,88 @@ def check_reductions(args, scratch, abi, target_dir, module="wasm_direct_tier",
 
 
 
+def check_input_order(args, scratch, abi, target_dir):
+    """The compiler numbers modules by name, so neither the order of the inputs nor their
+    directory changes an executable. The command line still orders the on_load
+    functions and names the default entry."""
+    host_build = target_dir / args.profile
+    beamc = host_build / "beamc"
+    env = {**os.environ, "BEAMRT_SCHEDULERS": "1"}
+
+    def build(target, out, beams, entry, cwd=ROOT):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        runtime = (host_build if target == "native" else target_dir / target / args.profile)
+        flags = [] if target == "native" else ["--target", target]
+        flags += ["--entry", entry] if entry else []
+        result = subprocess.run([beamc, *flags, "--emit", "exe", "--runtime",
+                                 runtime / "libbeamrt.a", "-o", out, *beams], cwd=cwd,
+                                timeout=args.timeout, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        check_status(result, 0, b"")
+
+    def execute(target, exe):
+        command = ([exe] if target == "native"
+                   else ["node", "--no-warnings", HOST, abi, target, "normal", exe])
+        child = run(command, args.timeout, env=env)
+        check_status(child, 0, b"")
+        return child.stdout
+
+    # The same program from its own directory in command-line order, from a copy in
+    # reverse order, and from a copy among unrelated files in another order with the
+    # copy as the working directory. The executables have the same name: a native
+    # executable's UUID depends on it.
+    modules = ["pidigits", "lists", "io_lib", "io_lib_format", "io_real"]
+    sources = [CLBG / "pidigits.beam", *(CLBG / f"otp29/{m}.beam" for m in modules[1:])]
+    plain, mixed = scratch / "order-plain", scratch / "order-mixed"
+    for directory in (plain, mixed):
+        directory.mkdir()
+        for source in sources:
+            shutil.copy(source, directory)
+    shutil.copy(CLBG / "nbody.beam", mixed)
+    (mixed / "unrelated.app").write_text("{application,unrelated,[{modules,[nbody]}]}.\n")
+    layouts = [(ROOT, sources),
+               (ROOT, [plain / f"{m}.beam" for m in reversed(modules)]),
+               (mixed, [f"{m}.beam" for m in ("io_lib", "pidigits", "io_real", "lists",
+                                               "io_lib_format")])]
+    for target in ("native", *WASM_TARGETS):
+        name = "prog" if target == "native" else "prog.wasm"
+        products = []
+        for index, (cwd, beams) in enumerate(layouts):
+            out = scratch / f"order-{target}-{index}" / name
+            build(target, out, beams, "pidigits:main/1", cwd)
+            products.append(out.read_bytes())
+        if any(product != products[0] for product in products[1:]):
+            raise ValueError(f"{target}: the executable depends on the order or directory "
+                             "of the inputs")
+        print(f"PASS wasm_input_order {target}: {len(layouts)} layouts, "
+              f"{len(products[0])} identical bytes", flush=True)
+
+    fixtures = scratch / "order-fixtures"
+    fixtures.mkdir()
+    for module in ("main", "a", "b", "x", "y"):
+        checked([args.erlc, "+deterministic", "-o", fixtures,
+                 TESTS / f"wasm_fixtures/wasm_order_{module}.erl"])
+
+    def beam(module):
+        return fixtures / f"wasm_order_{module}.beam"
+
+    expectations = [
+        ("on_load a, b", "wasm_order_main:main/0", ["main", "a", "b"],
+         b"on_load_a\non_load_b\nmain\n"),
+        ("on_load b, a", "wasm_order_main:main/0", ["main", "b", "a"],
+         b"on_load_b\non_load_a\nmain\n"),
+        ("default entry x", None, ["x", "y"], b"main_x\n"),
+        ("default entry y", None, ["y", "x"], b"main_y\n"),
+    ]
+    for target in ("native", *WASM_TARGETS):
+        for index, (label, entry, modules, expected) in enumerate(expectations):
+            out = scratch / f"order-semantics-{target}-{index}" / (
+                "prog" if target == "native" else "prog.wasm")
+            build(target, out, [beam(m) for m in modules], entry)
+            compare(execute(target, out), expected)
+            print(f"PASS wasm_input_order {target} {label}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("release", "debug"), default="release")
@@ -616,6 +699,8 @@ def main():
             print("  COMPARE wasm/wasm_chunk_entry")
         if selected("wasm_base_clause"):
             print("  COMPARE wasm/wasm_base_clause")
+        if selected("wasm_input_order"):
+            print("  COMPARE wasm/wasm_input_order")
         return 0
     cases = [case for case in cases if selected(case.label, case.test, *case.equivalent_tests)]
     deep = selected("wasm_deep_recursion")
@@ -623,6 +708,7 @@ def main():
     direct_tier = selected("wasm_direct_tier")
     chunk_entry = selected("wasm_chunk_entry")
     base_clause = selected("wasm_base_clause")
+    input_order = selected("wasm_input_order")
     static_nifs = [case for case in STATIC_NIF_CASES if selected(case.label, case.test)]
     emitter_cases = [case for case in EMITTER_CASES if selected(case.label)]
     static_nif_leaf = selected(STATIC_NIF_LEAF_CASE.label)
@@ -630,7 +716,7 @@ def main():
             case.label for case in cases):
         parser.error("--size-baseline requires selecting all seven CLBG workloads")
     if not any((cases, deep, static_nifs, static_nif_leaf, fast_ops, direct_tier, chunk_entry,
-                base_clause, emitter_cases)):
+                base_clause, emitter_cases, input_order)):
         parser.error("no fixtures matched --case")
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     if not args.no_build:
@@ -673,6 +759,12 @@ def main():
             except (OSError, subprocess.TimeoutExpired, ValueError) as error:
                 totals["wasm", "reductions", "FAIL"] += 1
                 print(f"FAIL wasm_base_clause reductions parity: {error}", flush=True)
+        if input_order:
+            try:
+                check_input_order(args, scratch, abi, target_dir)
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                totals["wasm", "input-order", "FAIL"] += 1
+                print(f"FAIL wasm_input_order: {error}", flush=True)
         if static_nifs:
             cases.extend(static_nif_fixtures(scratch, args.erlc, static_nifs))
         if static_nif_leaf:

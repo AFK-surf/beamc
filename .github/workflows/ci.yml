@@ -224,7 +224,7 @@ jobs:
           corpus=0
           python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
             --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier --case '*inline_bif*' --case '*bs_web*' \
-            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*' || corpus=$?
+            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*' --case wasm_input_order || corpus=$?
           abi=0
           wait "$host_abi" || abi=$?
           echo "Host ABI v2 and adaptive initial memory (exit $abi):"

@@ -146,10 +146,12 @@ pub fn compile_beams(
         }
     }
 
+    let canonical = crate::CanonicalInputs::new(raw, func_masks, predecoded)?;
+    let raw = canonical.raw.as_slice();
     let (beam, reflection, _) = decode_with_reflection(
         raw,
-        func_masks,
-        predecoded,
+        canonical.func_masks.as_deref(),
+        Some(canonical.modules),
         beamc_wasm::ModuleReflection::from_module,
     )?;
     let on_load_sources = options

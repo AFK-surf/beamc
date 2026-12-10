@@ -108,6 +108,7 @@ Useful CLI flags:
 - `--target linux-x86_64|linux-aarch64|macos-aarch64` — cross-target object emission
 - `--emit obj|exe` — emit a relocatable object (default) or link a standalone executable
 - `--entry mod:fun[/1]` — entry MFA for standalone executables (`BEAMRT_LIB` env var can supply `libbeamrt.a`)
+- Input order — the compiler numbers modules by name, so the order and directory of the `.beam` inputs do not change the output. The command line orders only two things: without `--entry`, the first input module's exported `main/1` or `main/0` is the entry, and the `-on_load` functions of the inputs run in command-line order (with `--entry init:boot/1`, OTP's boot script orders them instead)
 - `--cache-dir DIR` — enable content-addressed caching for per-function V3/IRC/backend stages and whole-program objects
 - `--timings` — print per-stage wall-time breakdown on `stderr` (or set `BEAMC_TIMINGS=1`; `BEAMC_THREADS=N` caps worker threads)
 - `--no-opt` — skip `beamc-oracle` witnesses (A/B baseline and debugging)

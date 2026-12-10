@@ -149,9 +149,10 @@ def sha256(path):
 
 # Workspace files that change every build: the release profile, the locked
 # dependencies and the compiler flags. The toolchain is not a file here (no
-# rust-toolchain file); `rustc --version` goes into the report instead. The only
-# environment variable a build script reads, BEAMC_VERSION, changes the version
-# string, and goes into the report too.
+# rust-toolchain file); `rustc --version` goes into the report instead, as the
+# toolchain on PATH when the benchmark runs, which need not be the one that built
+# the compiler. The only environment variable a build script reads, BEAMC_VERSION,
+# changes the version string; the report records `beamc --version`.
 WORKSPACE_INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo/config.toml", ".cargo/config",
                     "rust-toolchain", "rust-toolchain.toml")
 
@@ -166,10 +167,16 @@ def crate_closure(crate):
             continue
         seen.add(name)
         section = ""
-        for line in (ROOT / "crates" / name / "Cargo.toml").read_text().splitlines():
+        manifest = ROOT / "crates" / name / "Cargo.toml"
+        for line in manifest.read_text().splitlines():
             if line.startswith("["):
                 section = line.strip()
             elif "dev-dependencies" not in section:
+                # A dependency inherited from the workspace names its path in the
+                # workspace manifest, which this scan does not follow.
+                if "dependencies" in section and re.search(r"workspace\s*=\s*true", line):
+                    sys.exit(f"{manifest}: workspace-inherited dependency `{line.strip()}`: "
+                             "teach crate_closure to resolve [workspace.dependencies]")
                 todo += re.findall(r'path\s*=\s*"\.\./([^"/]+)"', line)
     return sorted(seen)
 
@@ -212,7 +219,8 @@ def provenance(beamc, tasks, rounds):
         "runtimes": {name: sha256(path) for name, path in runtimes().items()},
         "inputs": {str(path.relative_to(ROOT)): sha256(path) for path in inputs},
         "rustc": rustc,
-        "BEAMC_VERSION": os.environ.get("BEAMC_VERSION"),
+        "beamc_version": subprocess.run([beamc, "--version"], check=True, capture_output=True,
+                                        text=True).stdout.strip(),
         "BEAMRT_SCHEDULERS": SCHEDULERS,
         "rounds": rounds,
         "machine": {"platform": platform.platform(), "processor": cpu_name(),
@@ -260,6 +268,9 @@ def main():
     if not workerd:
         parser.error("set WORKERD to a workerd binary")
     beamc = shutil.which(args.beamc) or args.beamc
+    if not Path(beamc).resolve().is_relative_to((ROOT / "target").resolve()):
+        print(f"warning: {beamc} is not built from this tree: the staleness check and the "
+              "recorded commit describe this tree, not that compiler", file=sys.stderr)
     tasks = [t for t in TASKS if not args.task or t[0] in args.task]
     check_build(beamc)
     origin = provenance(beamc, tasks, args.rounds)
