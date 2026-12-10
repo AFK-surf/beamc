@@ -7,7 +7,7 @@ globals, and each platform entry adds what that platform needs:
 | Entry | Contents |
 | --- | --- |
 | `@beamc/wasm` | `createReactor`, the `Reactor`, `HostDriver` and `PortHandle` interfaces, `RuntimeAdapter`, `defaultAdapter`, `standardAdapter`, `HOST_REASONS` |
-| `@beamc/wasm/protocol` | Frame protocol v1: `FrameWriter`, `FrameReader`, `creditFrame`, `errorFrame`, `finishPort`, `failPort`, `pumpToGuest`, `streamFromGuest` |
+| `@beamc/wasm/protocol` | Frame protocol v1: `FrameWriter`, `FrameReader`, `creditFrame`, `errorFrame`, `finishPort`, `failPort`, `pumpToGuest`, `streamFromGuest`, `GuestCredit`, `frameCost` |
 | `@beamc/wasm/rpc` | `rpcDriver`: one host call per port, with streamed replies |
 | `@beamc/wasm/net` | `httpDriver` (outbound HTTP, `beamc:http/1`), `ingressDriver` (inbound requests, `beamc:ingress/1`), `NetPolicy` |
 | `@beamc/wasm/web` | `webAdapter` (browsers, main thread or Worker) |
@@ -89,8 +89,8 @@ split into lines after each step. A partial last line is flushed when the instan
 A driver adds a port type. The guest opens `erlang:open_port({host, Name}, [binary])`, and the
 reactor routes it to the driver whose `names` match: an exact name wins over a prefix (a name
 ending in `*`), and the longest prefix wins among prefixes. Registering a name twice throws.
-The core knows no driver: `rpcDriver` and the future `http`, `ws`, `tcp` and `ingress` drivers
-are written against the same interface as a third-party driver.
+The core knows no driver: `rpcDriver`, `httpDriver`, `wsDriver`, `tcpDriver` and
+`ingressDriver` are written against the same interface as a third-party driver.
 
 ```ts
 interface HostDriver<Env> {
@@ -191,11 +191,13 @@ the reactor in both directions.
   or host close or by a frame that could not be delivered (the pump then cancels the source,
   and the caller sends nothing more). It rejects with the source's error: the caller then
   calls `failPort`.
-- `streamFromGuest(port, grant, highWaterMark?, opts?)` returns
+- `streamFromGuest(port, highWaterMark?, opts?)` returns
   `{ readable, push, end, error }`. Each pull of `readable` grants the guest what its queue
-  wants, as the frame `grant(bytes)` builds. Feed guest data to `push`, which queues the chunk
-  itself without copying it: do not reuse or change a buffer after pushing it. A guest that sends
-  beyond its credit fails the port. `opts.onCancel(reason)` runs when the consumer cancels; the
+  wants, in a CREDIT frame (`8F`). Feed guest data to `push`, which queues the chunk
+  itself without copying it: do not reuse or change a buffer after pushing it. Each chunk costs
+  `frameCost(bytes)`, its size and at least 1, so empty chunks count too. A guest that sends
+  beyond its credit breaks the protocol, and the port ends with `badarg` (an ERROR frame).
+  `opts.onCancel(reason)` runs when the consumer cancels; the
   caller decides what that means for the port.
 
 ## RPC
@@ -234,7 +236,8 @@ no message, monitor or exit signal behind, also in a process that traps exits.
 `httpDriver(options)` serves `beamc:http/1`: one port per exchange, through `fetch` (or
 `options.fetch`). The driver is the capability: a reactor without it has no outbound HTTP.
 `options.policy(req)` sees the request URL and every redirect target, and may refuse any of
-them with a reason, so it is the place to stop SSRF. With a policy, outside browsers the
+them with a reason, so it is the place to stop SSRF. It sees them in canonical form (see TCP),
+and fetch requests that same URL; a URL that is not `http:` or `https:` is `badarg`. With a policy, outside browsers the
 driver follows redirects itself (up to 20): each Location passes the policy before it is
 requested, 303 (and 301 or 302 after a POST) turn into a GET without the body, a streamed
 upload that cannot be sent again hands the 307 or 308 to the guest, and `authorization`,
@@ -271,6 +274,127 @@ when the response comes first. Options: `port_name`, `window`, `redirect => manu
 
 The guest modules send data frames of up to 64 KiB, so they need `limits.maxFrameBytes` of at
 least 64 KiB, the default; with a smaller limit their uploads and streamed responses fail.
+
+## WebSocket
+
+`wsDriver(transport, options)` serves `beamc:ws/1`: one port per connection, through the
+platform's transport, as `tcpDriver` takes its own: `platformWs` from `@beamc/wasm/platform`,
+which is `standardWs()` (the global `WebSocket`) on the Web, Node and Bun, and `workersWs()` on
+Workers, which connects with `fetch` and an `Upgrade` header and calls `accept()` on the answer.
+A new platform needs only a `WsTransport`. Without a transport (or where `platformWs` is
+`undefined`, with no global `WebSocket`) every open is refused with `enotsup`; on Workers, a
+driver made without `workersWs()` refuses every connection rather than use workerd's global
+`WebSocket`. `wsDriver(platformWs, { policy })` is the usual form.
+`options.policy(req)` sees `{kind: 'ws', url}` before
+anything is sent, and only the URL: a name is not checked against the addresses it resolves to
+(the TCP driver does that where it can), and a redirect of the handshake is not followed. The
+URL must be `ws:` or `wss:` with a host and no userinfo or fragment, and comes in canonical form
+(below); subprotocols must be tokens, and handshake headers token names with plain values,
+not `host`, `connection`, `upgrade` or `sec-websocket-*`, which the client sets (`isToken`,
+`checkWsHeaders`, `wsUrl` in `@beamc/wasm/net`); otherwise the port ends with `badarg`.
+Browsers cannot send handshake headers: `enotsup`.
+
+| Direction | Frames |
+| --- | --- |
+| guest to host | `01` CONNECT `<<1, Flags:8, RecvWin:32, Url:str, Protocols:strs, Headers:kv>>`, `02` TEXT and `03` BINARY (the last or only piece of a message), `04` FRAGMENT (an earlier piece), `05` CLOSE `<<5, Code:16, Reason/binary>>`, `0F` CREDIT |
+| host to guest | `81` OPEN `<<16#81, Protocol:str, Extensions:str>>`, `82`, `83`, `84` as above, `85` CLOSED `<<16#85, Code:16, Clean:8, Reason/binary>>` (terminal), `8F` CREDIT, `FF` ERROR (terminal) |
+
+A message of any size travels as FRAGMENT pieces and one TEXT or BINARY, each within a frame;
+the host joins the guest's pieces before sending (up to `maxMessageBytes`, 16 MiB, or it closes
+with 1009 and ends the port with `enomem`). WebSocket reading has no backpressure on any
+platform, so received data is delivered within the guest's credit and the rest is buffered up
+to `maxBuffered` (4 MiB): beyond that the host closes with 1009 (4009 where a client may only
+send 1000 and 3000-4999) and ends the port with `enomem`. The platform's WebSocket assembles
+each whole message before the driver sees it, so an oversized single message is held in full
+by the platform before the driver can close. The guest sends within the host's
+credit, granted back piece by piece as the socket's `bufferedAmount` drains, so a message larger
+than the window goes through. Workers have `bufferedAmount` since workerd 2026-11-15; on an
+older runtime it is missing, and credit comes back as each send returns, without backpressure.
+After the guest's CLOSE it sends nothing more; messages the peer sent before its own close still
+arrive, then CLOSED.
+
+```erlang
+{ok, Ws} = beamc_wasm_ws:connect("wss://example.com/chat", #{protocols => ["v1"], timeout => 5000}),
+ok = beamc_wasm_ws:send(Ws, {text, <<"hello">>}),
+{text, Reply} = beamc_wasm_ws:recv(Ws, 5000),          % grants credit back as it reads
+ok = beamc_wasm_ws:close(Ws, 1000, <<"bye">>),
+{closed, 1000, _, true} = beamc_wasm_ws:recv(Ws, 5000).
+```
+
+## TCP
+
+`tcpDriver(transport, options)` serves `beamc:tcp/1`: one port per connection, TCP or TLS.
+The transport is the platform's: `nodeTcp()` (Node, Bun; `@beamc/wasm/node` and `/bun`) or
+`workersTcp()` (`cloudflare:sockets`; `@beamc/wasm/workers`). Without one (browsers) every open
+is refused with `enotsup`. `options.policy(req)` sees `{kind: 'tcp', host, port}`, then the
+STARTTLS or TLS server name, and every address a name resolves to where the platform tells it
+(below). Hosts must be names or IP addresses (`isHost`), ports 1 to 65535, ALPN IDs 1 to 255
+bytes: otherwise `badarg`.
+
+Policies see hosts in one canonical form, and the connection is made to that same form
+(`canonicalHost`, `canonicalizeUrl` and `httpUrl`, also for the HTTP and WebSocket drivers):
+lower case without a trailing dot, IPv6 compressed, and an IPv4-mapped IPv6 address as the IPv4
+address. `DENIED.example.` is `denied.example`, and `::ffff:7f00:1` is `127.0.0.1`. This only
+unifies spellings: it does not classify addresses. A policy with rules on addresses still has to
+cover every form that reaches the same place, such as `0.0.0.0`, the IPv4-compatible
+`::7f00:1`, or NAT64 addresses in `64:ff9b::/96`.
+
+| Direction | Frames |
+| --- | --- |
+| guest to host | `01` CONNECT `<<1, Tls:8, RecvWin:32, Port:16, Host:str, ServerName:str, Alpn:strs>>` (Tls 0 plain, 1 TLS, 2 plain until STARTTLS), `02` DATA, `03` SHUTDOWN, `04` STARTTLS, `05` READ (before STARTTLS only), `0F` CREDIT |
+| host to guest | `81` CONNECTED `<<16#81, Remote:str, Alpn:str>>`, `82` DATA, `83` EOF, `84` TLS_READY, `85` CLOSED (terminal), `86` READ_DONE, `8F` CREDIT, `FF` ERROR (terminal) |
+
+Both directions count bytes: the socket is read only within the guest's credit, and the guest
+writes within the host's, granted back as writes complete. SHUTDOWN half-closes: the guest
+sends no more DATA and keeps reading; EOF says the peer sent everything (not terminal), and
+CLOSED follows once both directions ended. STARTTLS: before the upgrade the host reads the
+socket only for a READ, once each, and sends READ_DONE once that read is delivered (in as
+many DATA frames as it takes); `recv` sends a READ when it has nothing to hand over and none is
+outstanding. So no read is outstanding at the upgrade, which Workers' `startTls()` requires, and
+no plaintext read ahead can pass for data from inside TLS: `starttls/2` fails and closes with
+`{error, read_outstanding}` if a read is outstanding (a `recv` timed out waiting for it), and
+with `{error, plaintext_after_starttls}` if plaintext is not taken or arrives during the
+upgrade; the host refuses STARTTLS (`badarg`) over undelivered plaintext. On Node the socket
+reads ahead of the guest's READs, and what guarantees that nothing read ahead is lost at the
+upgrade is `detach()` in `nodeTcp`: it counts the bytes still in its stream queue and the
+socket's buffer, and `startTls` fails (the port ends with `eio`) unless that count is 0. After
+TLS_READY the host reads ahead within credit, and credit carries over. A frame
+the connection's state does not allow ends the port with `badarg`.
+
+| Platform | TLS server name | ALPN | Policy on resolved addresses |
+| --- | --- | --- | --- |
+| Node, Bun (`nodeTcp`) | any (`server_name`) | yes | yes: every address of the name, checked in the lookup before connecting, so a name cannot resolve to one address for the check and another for the connection |
+| Workers (`workersTcp`) | the host only: another name is `enotsup` (`TlsOptions.expectedServerHostname` exists, but `startTls()` refuses or ignores it) | no: `enotsup` (`SocketOptions` has no ALPN) | no: workerd reports the name it connected to, not an address; an IP address it does report is checked after connecting. Rules on names apply; a name pointing at a private address cannot be stopped here and is left to the platform's own outbound limits |
+| Web | no TCP | | |
+
+```erlang
+{ok, S} = beamc_wasm_tcp:connect("db.example.com", 5432, #{tls => starttls, timeout => 5000}),
+ok = beamc_wasm_tcp:send(S, SslRequest),
+{ok, <<"S">>} = beamc_wasm_tcp:recv(S, 5000),
+ok = beamc_wasm_tcp:starttls(S, 5000),
+ok = beamc_wasm_tcp:send(S, Startup),
+{ok, Data} = beamc_wasm_tcp:recv(S, 5000),
+ok = beamc_wasm_tcp:shutdown(S),                     % half-close; read on until eof
+eof = beamc_wasm_tcp:recv(S, 5000).
+```
+
+A driver instance serves one reactor: create one `wsDriver` and one `tcpDriver` per reactor
+and do not share them.
+
+Both drivers end their connections with the VM: on `dispose()`, the guest's exit or a trap,
+every WebSocket and socket is closed (WebSocket with 1000), and no timer or handle is left.
+When a port closes during a WebSocket handshake, the driver cancels it (`close()`, or an
+aborted `fetch` on Workers), and the platform closes the TCP connection: measured on Node 22
+and 24, Bun 1.4.4 and workerd 2026-11-29 against a peer that had received the handshake
+request and never answered, each closed it within 1.5 s. A STARTTLS upgrade is cancelled the
+same way, with one measured exception: on workerd, `close()` on a socket in the middle of its
+TLS handshake neither settles nor closes it, and the socket stays open until the request ends.
+The drivers set no cap and no timer for either. On Cloudflare's platform, each invocation has
+at most six outbound connections (`fetch()`, `connect()` and WebSockets) waiting at once to be
+established, and further ones queue
+([Workers limits](https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections));
+the page does not say whether a socket inside `startTls()` counts. Self-hosted workerd documents
+no such limit.
 
 ## Inbound requests
 
@@ -386,6 +510,8 @@ type-checks against it needs `@cloudflare/workers-types` (Wrangler projects have
 | Outbound HTTP | yes (CORS; uploads buffered outside Chromium) | yes | yes | yes, within the request | yes |
 | Inbound requests | no | `toNodeListener` | `Bun.serve` | `handleRequest`, one VM per request | `BeamDurableObject`, one VM |
 | Background timers | yes | yes | yes | no (they end with the request) | yes |
+| WebSocket | yes (no handshake headers) | yes | yes | `workersWs()` (`fetch` Upgrade) | `workersWs()` |
+| TCP / TLS | no | `nodeTcp` | `nodeTcp` | `workersTcp` (no ALPN, server name is the host) | `workersTcp` |
 
 ## Slice defaults
 

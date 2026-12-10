@@ -90,7 +90,7 @@ open(Name, Method, Args, Options) ->
 recv(Port, Timeout) ->
     receive
         {Port, {data, <<?CHUNK, Data/binary>>}} ->
-            grant(Port, byte_size(Data)),
+            grant(Port, beamc_wasm_port:frame_cost(byte_size(Data))),
             {chunk, Data};
         {Port, {data, <<?CREDIT_TO_GUEST, _:32>>}} ->
             recv(Port, Timeout);

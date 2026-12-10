@@ -2,7 +2,7 @@
 // Worker (one reactor per case, inside the request) and GET /do in a Durable Object.
 import module from './suite.wasm';
 import { createReactor } from '@beamc/wasm';
-import { platformAdapter } from '@beamc/wasm/platform';
+import { platformAdapter, platformWs, workersTcp } from '@beamc/wasm/platform';
 import vectors from './vectors.json';
 import { benchSlices, runSuite } from './suite.mjs';
 
@@ -13,7 +13,7 @@ const globalScope = createReactor(module, { adapter: platformAdapter() })
     return 'created';
   }, error => error.message);
 
-async function run(where, request) {
+async function run(where, request, env) {
   const params = new URL(request.url).searchParams;
   if (params.has('bench')) {
     const rows = await benchSlices({
@@ -25,13 +25,19 @@ async function run(where, request) {
   const only = params.getAll('only');
   return runSuite({
     module, adapter: platformAdapter(), vectors: vectors.vectors, only: only.length ? only : undefined,
-    platform: { name: `workerd (${where})`, compilesAtRuntime: false },
+    platform: {
+      name: `workerd (${where})`, compilesAtRuntime: false, servers: JSON.parse(env.NET), tcp: workersTcp(), ws: platformWs, alpn: false, addressPolicy: false, closesDuringTls: false,
+    },
   });
 }
 
 export class SuiteObject {
+  constructor(ctx, env) {
+    this.env = env;
+  }
+
   async fetch(request) {
-    return Response.json(await run('durable object', request));
+    return Response.json(await run('durable object', request, this.env));
   }
 }
 
@@ -39,7 +45,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/do') return env.SUITE.get(env.SUITE.idFromName('suite')).fetch(request);
-    const report = await run('worker', request);
+    const report = await run('worker', request, env);
     report.globalScope = await globalScope;
     return Response.json(report);
   },

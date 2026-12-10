@@ -13,12 +13,13 @@
 import type { HostDriver, PortHandle } from '../reactor.js';
 import { limitsOf } from '../internal.js';
 import {
-  dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_GUEST, OP_CREDIT_TO_HOST, creditFrame, failPort,
+  dataFrame, FrameReader, FrameWriter, OP_CREDIT_TO_HOST, failPort,
   finishPort, pumpToGuest, streamFromGuest,
 } from '../protocol.js';
 import {
   headerPairs, headersFrom, messageOf, reasonFor, serverRuntime, supportsStreamingUploads, type NetPolicy,
 } from './common.js';
+import { httpUrl } from './validate.js';
 
 export const HTTP_REQUEST = 0x01;
 export const HTTP_BODY = 0x02;
@@ -106,7 +107,8 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
       // follows them; the final URL is checked before anything reaches the guest. The
       // redirected request has been sent by then: its side effects cannot be prevented.
       const response = await doFetch(url, { ...init, redirect: 'follow' });
-      const verdict = response.redirected ? policy({ kind: 'http', url: response.url }) : true;
+      const verdict = response.redirected
+        ? policy({ kind: 'http', url: httpUrl(response.url)?.href ?? response.url }) : true;
       if (verdict === true) return response;
       await response.body?.cancel().catch(() => undefined);
       failPort(port, verdict, `the host policy refused the redirect to ${response.url}`);
@@ -128,7 +130,13 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
         failPort(port, 'eio', `more than ${MAX_REDIRECTS} redirects from ${url}`);
         return undefined;
       }
-      const next = new URL(location, current).href;
+      const resolved = URL.canParse(location, current) ? httpUrl(new URL(location, current).href) : undefined;
+      if (!resolved) {
+        await response.body?.cancel().catch(() => undefined);
+        failPort(port, 'eio', `a redirect from ${current} to a location that is not http(s): ${location}`);
+        return undefined;
+      }
+      const next = resolved.href;
       const verdict = policy({ kind: 'http', url: next });
       await response.body?.cancel().catch(() => undefined);
       if (verdict !== true) {
@@ -152,9 +160,16 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
 
   async function run(port: PortHandle<any>, exchange: Exchange, frame: FrameReader, flags: number, window: number) {
     const method = frame.str();
-    const url = frame.str();
+    const text = frame.str();
     const headers = headersFrom(frame.kv());
     const inline = frame.rest();
+    // The policy sees, and fetch requests, the same canonical URL.
+    const parsed = httpUrl(text);
+    if (!parsed) {
+      failPort(port, 'badarg', 'not an http:// or https:// URL');
+      return;
+    }
+    const url = parsed.href;
     const verdict = options.policy?.({ kind: 'http', url }) ?? true;
     if (verdict !== true) {
       failPort(port, verdict, `the host policy refused ${url}`);
@@ -166,7 +181,7 @@ export function httpDriver(options: HttpDriverOptions = {}): HostDriver<any> {
       signal: port.signal,
     };
     if (flags & HTTP_STREAM_BODY) {
-      const upload = streamFromGuest(port, bytes => creditFrame(OP_CREDIT_TO_GUEST, bytes), limitsOf(port).window);
+      const upload = streamFromGuest(port, limitsOf(port).window);
       exchange.upload = upload;
       if (options.streamingUploads ?? supportsStreamingUploads()) {
         init.body = upload.readable;

@@ -1,6 +1,6 @@
 // Browser entry of the suite, bundled by run-browser.mjs. On a page it runs the suite on
 // the main thread and again in a module Worker, so both default slices are exercised.
-import { platformAdapter } from '@beamc/wasm/platform';
+import { platformAdapter, platformWs } from '@beamc/wasm/platform';
 import vectors from './vectors.json';
 import { benchSlices, runSuite } from './suite.mjs';
 
@@ -22,11 +22,13 @@ async function run(where) {
     return { ok: true, results: [], bench: rows.map(row => ({ where, ...row })) };
   }
   const only = params.getAll('only');
+  // The harness's ws peers (no TCP in browsers).
+  const servers = await (await fetch('/net.json')).json();
   return runSuite({
     module, adapter, vectors: vectors.vectors, only: only.length ? only : undefined,
     onStart: name => progress(`${where}: start ${name}`),
     log: result => progress(`${where}: ${result.ok ? 'ok' : 'FAIL'} ${result.name} (${result.ms} ms)`),
-    platform: { name: `${navigator.userAgent} (${where})`, compilesAtRuntime: true, browser: true },
+    platform: { name: `${navigator.userAgent} (${where})`, compilesAtRuntime: true, browser: true, servers, ws: platformWs },
   });
 }
 

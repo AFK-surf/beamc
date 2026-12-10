@@ -17,8 +17,9 @@
 
 A runtime that is not available is skipped with a message, unless --require names it
 (node22, node24, bun, workerd, chromium, webkit, firefox). This script never installs
-browsers. Requires OTP 29 erlc, both Rust Wasm targets, clang with the wasm32 target
-($WASM_CLANG), npm and npx (esbuild).
+browsers. The ws and tcp cases talk to peers the harnesses start (test/servers.mjs, with a
+test CA made by openssl). Requires OTP 29 erlc, openssl, both Rust Wasm targets, clang with
+the wasm32 target ($WASM_CLANG), npm and npx (esbuild).
 """
 
 import argparse
@@ -46,7 +47,10 @@ PLATFORM_FILES = {
     "platform/node.ts": ("node",),
     "platform/bun.ts": ("node",),
     "platform/workers.ts": ("cloudflare",),
+    "platform/node-tcp.ts": ("node",),
 }
+# Platform modules shared by entries, and the entries that may import them.
+PLATFORM_SHARED = {"platform/node-tcp": ("platform/node", "platform/bun")}
 BROWSER_ENTRIES = ["index", "protocol", "rpc", "net/index", "platform/web", "platform/workers"]
 
 
@@ -77,7 +81,10 @@ def import_hygiene(scratch):
             # The core never reaches into a platform entry, and entries stay independent.
             for target in re.findall(r"""from\s+['"](\.[^'"]+)['"]""", path.read_text()):
                 resolved = (path.parent / target).resolve().relative_to(root.resolve()).as_posix()
-                if resolved.startswith("platform/") and resolved[:-3] != relative[: -len(suffix)]:
+                importer = relative[: -len(suffix)]
+                if importer in PLATFORM_SHARED.get(resolved[:-3], ()):
+                    continue
+                if resolved.startswith("platform/") and resolved[:-3] != importer:
                     raise SystemExit(f"{path.relative_to(ROOT)} imports the platform entry {target}")
             checked += 1
     for entry in BROWSER_ENTRIES:
@@ -216,6 +223,7 @@ def main():
         for node in nodes:
             major = node_major(node)
             print(run([node, PACKAGE / "test/request-url.mjs"]).stdout.decode().strip() + f" (Node {major})")
+            print(run([node, PACKAGE / "test/net-validate.mjs"]).stdout.decode().strip() + f" (Node {major})")
             run([node, PACKAGE / "test/run-node.mjs", wasm, *only], stream=True)
             print(f"ok Node {major}: suite passed")
             passed.add(f"node{major}")

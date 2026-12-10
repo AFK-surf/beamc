@@ -1,7 +1,8 @@
-// Shared by the network drivers: header lists, policies and error reasons.
+// Shared by the network drivers: header lists, policies, error reasons and connection ends.
 
 import { isPortReason, type PortReason } from '../abi.js';
 import { host, isWorkerd } from '../adapter.js';
+import type { PortHandle } from '../reactor.js';
 
 /** Decides whether a guest may reach a destination. Return a reason to refuse it. */
 export type NetPolicy = (req: { kind: 'http' | 'ws' | 'tcp'; url?: string; host?: string; port?: number })
@@ -76,4 +77,36 @@ export function supportsStreamingUploads(): boolean {
     }
   }
   return streamingUploads;
+}
+
+/**
+ * The PortReason for a transport error: its own `reason` if it carries one, else Node's
+ * error code, else eio.
+ */
+export function reasonOf(error: unknown): Exclude<PortReason, 'normal'> {
+  const own = (error as { reason?: unknown } | null)?.reason;
+  if (isPortReason(own) && own !== 'normal') return own;
+  switch ((error as { code?: unknown } | null)?.code) {
+    case 'ECONNREFUSED': return 'econnrefused';
+    case 'ECONNRESET': return 'econnreset';
+    case 'ETIMEDOUT': return 'etimedout';
+    case 'EPIPE': return 'epipe';
+    case 'ENOTFOUND': case 'EAI_AGAIN': return 'enoent';
+    case 'EACCES': return 'eacces';
+    default: return 'eio';
+  }
+}
+
+/**
+ * Ties a connection made for a port to that port: if the port closed while connecting, closes
+ * it now and returns false; else closes it when the port closes (guest close, VM exit,
+ * failure or disposal) and returns true.
+ */
+export function bindToPort(port: PortHandle<any>, close: () => void): boolean {
+  if (!port.isOpen) {
+    close();
+    return false;
+  }
+  port.signal.addEventListener('abort', close, { once: true });
+  return true;
 }

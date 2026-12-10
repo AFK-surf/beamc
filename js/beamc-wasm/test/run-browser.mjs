@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { startServers } from './servers.mjs';
 import { bundle, printReport } from './tools.mjs';
 
 const args = process.argv.slice(2);
@@ -22,6 +23,7 @@ const bench = args.includes('--bench');
 const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-browser-'));
 let server;
 let browser;
+let peers;
 try {
   bundle(new URL('./browser-entry.mjs', import.meta.url).pathname, join(scratch, 'bundle.js'),
     { platform: 'browser', conditions: ['browser'] });
@@ -32,8 +34,16 @@ try {
     '/bundle.js': ['bundle.js', 'text/javascript'],
   };
   const wasm = readFileSync(wasmPath);
+  // The ws peers, started here so that the page reaches them where the browser runs.
+  peers = await startServers({ tls: false });
+  const net = JSON.stringify({ host: '127.0.0.1', http: peers.http });
   server = createServer((request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname;
+    if (path === '/net.json') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(net);
+      return;
+    }
     if (path === '/suite.wasm') {
       response.writeHead(200, { 'content-type': 'application/wasm' });
       response.end(wasm);
@@ -82,5 +92,6 @@ try {
 } finally {
   await browser?.close();
   server?.close();
+  await peers?.stop();
   rmSync(scratch, { recursive: true, force: true });
 }
