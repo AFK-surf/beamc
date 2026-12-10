@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod abi;
 pub mod beam;
 pub mod beam_md5;
+pub mod cachebind;
 pub mod encode;
 pub mod lower_rt;
 pub mod mach;
