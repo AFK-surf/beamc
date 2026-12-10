@@ -97,7 +97,7 @@ if [ "$RUN_BEAM" -eq 1 ]; then
     exit 1
   fi
   if [ ! -x "$REPO/target/debug/beamc" ] || [ ! -f "$REPO/target/debug/libbeamrt.a" ]; then
-    (cd "$REPO" && "${CARGO_CMD[@]}" build -p beamc-driver -p beamrt >/dev/null)
+    (cd "$REPO" && "${CARGO_CMD[@]}" build -p beamc-driver -p beamrt-static >/dev/null)
   fi
 fi
 
