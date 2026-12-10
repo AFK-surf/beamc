@@ -2455,6 +2455,8 @@ pub struct Boot {
     program: crate::program::Program,
     network: usize,
     on_load: usize,
+    /// The module whose on-load function is running.
+    on_load_module: Option<Eterm>,
     main_called: bool,
 }
 
@@ -2469,12 +2471,19 @@ impl Boot {
             program,
             network: 0,
             on_load: 0,
+            on_load_module: None,
             main_called: false,
         }
     }
 
 
-    pub(crate) fn advance(&mut self, p: &mut Process, result: u64) -> BootAction {
+    pub(crate) fn advance(&mut self, p: &mut Process, mut result: u64) -> BootAction {
+        if let Some(module) = self.on_load_module.take() {
+            if !on_load_succeeded(p, result) {
+                return on_load_failed(p, module, result);
+            }
+            result = Eterm::OK.0;
+        }
         if result == NON_VALUE || self.main_called {
             return BootAction::Return(result);
         }
@@ -2493,6 +2502,8 @@ impl Boot {
         if !crate::on_load::enabled() {
             if let Some(hook) = prog.on_load.get(self.on_load) {
                 self.on_load += 1;
+                self.on_load_module =
+                    Some(hook.module.map_or(crate::atom!("undefined"), Eterm::from_atom));
                 return BootAction::Call(hook.entry);
             }
         }
@@ -2500,6 +2511,52 @@ impl Boot {
         self.main_called = true;
         BootAction::Call(prog.desc.entry())
     }
+}
+
+/// An on-load function that did not return `ok` ends the program before its entry runs, as
+/// a module loaded at boot does in OTP: `init:run_on_load_handler/2` (OTP 29.1.2
+/// `lib/erts-17.1.1/src/init.erl`) runs it in a process, takes that process's exit reason
+/// as the result, and anything but `ok` exits with `{on_load_function_failed, Module,
+/// Result}`, which is fatal during start-up. No later on-load function runs. The result of
+/// a raised exception is what that process's exit reason would be: `Reason` for `exit`,
+/// `{Reason, Stack}` for `error`, `{{nocatch, Value}, Stack}` for `throw`.
+fn on_load_failed(p: &mut Process, module: Eterm, result: u64) -> BootAction {
+    let reason = if result == NON_VALUE {
+        let reason = uncaught_exit_reason(p);
+        // As for any process ended by an uncaught `error` or `throw` (`after_switch_out`).
+        if p.ctx.exc_class != abi::EXC_EXIT {
+            crate::system_logger::process_error(p, reason.term);
+        }
+        clear_exception(p);
+        reason
+    } else {
+        OwnedTerm::copy_of(Eterm(result))
+    };
+    p.exit_reason = Some(OwnedTerm::build(|f| {
+        let result = heap::copy_term(reason.term, f);
+        heap::make_tuple(f, &[crate::atom!("on_load_function_failed"), module, result])
+    }));
+    BootAction::Return(Eterm::OK.0)
+}
+
+/// OTP compares the exit reason of the process that ran the on-load function with `ok`
+/// (`Keep = OnLoadRes =:= ok`): returning `ok` and `exit(ok)` both keep the module.
+fn on_load_succeeded(p: &mut Process, result: u64) -> bool {
+    if result != NON_VALUE {
+        return result == Eterm::OK.0;
+    }
+    if p.ctx.exc_class == abi::EXC_EXIT && p.ctx.exc_reason == Eterm::OK.0 {
+        clear_exception(p);
+        return true;
+    }
+    false
+}
+
+fn clear_exception(p: &mut Process) {
+    p.ctx.exc_class = abi::EXC_NONE;
+    p.ctx.exc_reason = Eterm::NIL.0;
+    p.ctx.exc_trace = Eterm::NIL.0;
+    p.raw_trace.clear();
 }
 
 fn prepare_main_entry(p: &mut Process, prog: &crate::program::Program) {

@@ -135,6 +135,18 @@ The stock rerun left cases unrun after watchdog deadlines in `socket_SUITE` (33 
 
 Other failures span process semantics, exception and stacktrace formatting, regular expressions, Unicode and collection operations. A shared root cause has not been established for those cases. The timeout column includes testcase timetraps and watchdog deadlines. Its counts alone cannot distinguish runtime stalls from cases whose workloads exceed the configured limits.
 
+## On-load functions of a standalone program
+
+A program linked without `--keep-boot` runs the `-on_load` functions of its modules in its init process, before its entry, in the order of the on-load table, which is the order of the command line. OTP itself guarantees no order: `init`'s handler collects the modules by prepending (`on_load_loop/2`), and loading can run in parallel. Every module is loaded before any code runs, which corresponds to modules loaded at boot in OTP, not to modules loaded later by the code server. The rule therefore follows `init:run_on_load_handler/2` in OTP 29.1.2 (`lib/erts-17.1.1/src/init.erl` in an installation, `erts/preloaded/src/init.erl` in the source tree):
+- OTP compares the exit reason of the process that ran the function with `ok`, so both returning `ok` and `exit(ok)` keep the module.
+- If the result is anything but `ok`, the program ends before its entry with `{on_load_function_failed, Module, Result}`. That covers a returned value such as `{error, _}`, any other raised exception, and a NIF library that cannot be loaded. In OTP the same term ends kernel's start, inside `{application_start_failure,kernel,{{shutdown,{failed_to_start_child,on_load,{on_load_function_failed,…}}},{kernel,start,[normal,[]]}}}`. A standalone program has no kernel, so it reports the inner term.
+- No later on-load function runs.
+- `Result` is what the exit reason of a process running the function would be: `Reason` for `exit`, `{Reason, Stack}` for `error`, and `{{nocatch, Value}, Stack}` for `throw`.
+
+For an `error` or a `throw`, the runtime also sends the `Error in process ~p with exit value:~n~p~n` report that any process ended by one sends, as OTP's emulator does for the process that ran the function. Without a logger nothing prints it, as for any other process. On-load tables in the two older formats carry no module names, so `Module` is `undefined` there.
+
+Programs linked with `--keep-boot` run OTP's own `init`, which applies the same rule. A module whose on-load function needs a dynamic NIF library therefore stops a Wasm program from starting, and a native one when the library is not found. stdlib's `zstd` is such a module: its `on_load() -> ok = erlang:load_nif("zstd", zstd).` raises `badmatch`, so the program ends with `{on_load_function_failed,zstd,{{badmatch,{error,{load_failed,…}}},[…]}}`. It is kept when `raw_file_io_inflate` or `raw_file_io_deflate` from kernel is linked. Leave `zstd.beam` out of the input (the suites above do), or leave out those two kernel modules.
+
 ## OTP BIF dispatch coverage
 
 The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime BIF registry, up from 331/556 (59.5%) on `c19ba2e5` and 528/556 (95.0%) on `e4f61d9b`. The compiler lowers `erlang:apply/2` and `erlang:apply/3` through the apply primitives. Including those two entries gives **556/556 (100.0%)** dispatch coverage for the inventory in `beamc_core::ssa::bifs::BIFS`. The suite results above measure semantic behavior separately.

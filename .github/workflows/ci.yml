@@ -204,6 +204,9 @@ jobs:
             --browser webkit="$tools/node_modules/playwright-core" \
             --browser firefox="$tools/node_modules/playwright-core" \
             --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
+      - name: On-load functions on the host, the reactor and WASI
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/test-beamc-on-load.py --no-build
       - name: Wasm crypto subset gate
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam
