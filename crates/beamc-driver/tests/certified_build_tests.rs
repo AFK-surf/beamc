@@ -129,7 +129,6 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     // The CLI refuses --cache-dir before any work.
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
         .env_remove("BEAMC_LINEAR_CHECK")
-        .env_remove("BEAMC_VERIFY_SELECTION")
         .args(["--certified", "--cache-dir"])
         .arg(&dir)
         .arg("-o")
@@ -147,7 +146,6 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     let obj = out_dir.join("arith.o");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
         .env_remove("BEAMC_LINEAR_CHECK")
-        .env_remove("BEAMC_VERIFY_SELECTION")
         .arg("--certified")
         .arg("-o")
         .arg(&obj)

@@ -1436,53 +1436,11 @@ pub fn select_program_par(
     select_program_par_with_external(low, target, regalloc, &[])
 }
 
-/// V2 `verify_selection` gate (`BEAMC_VERIFY_SELECTION`): `off` (the default); `report` (verify,
-/// count and report, never fail);
-/// `on` (a mismatch in a covered function is a `CompileError`; functions with forms the
-/// validator has no rules for yet are counted as uncovered and accepted); `strict` (`on`, and an
-/// uncovered function is a `CompileError` too).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum VerifySelectionMode {
-    Off,
-    Report,
-    On,
-    /// `On`, and a function the validator does not cover is rejected too (the target mode
-    /// once coverage is 100%).
-    Strict,
-}
-
-pub fn verify_selection_mode() -> VerifySelectionMode {
-    static MODE: std::sync::OnceLock<VerifySelectionMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("BEAMC_VERIFY_SELECTION").as_deref() {
-        Ok("on") | Ok("1") => VerifySelectionMode::On,
-        Ok("strict") => VerifySelectionMode::Strict,
-        Ok("off") | Ok("0") => VerifySelectionMode::Off,
-        Ok("report") => VerifySelectionMode::Report,
-        // Default `off`: the validator still has known false rejects; it runs in our own gates
-        // (`report`/`on`). Changing the default is a separate, announced change.
-        Ok("") | Err(_) => VerifySelectionMode::Off,
-        // A value we do not know (a typo of `strict`, `ON`, `true`…) never weakens checking.
-        Ok(other) => {
-            eprintln!("beamc: unknown BEAMC_VERIFY_SELECTION={other:?}; using `strict`");
-            VerifySelectionMode::Strict
-        }
-    })
-}
-
-/// A `verify_selection` failure is a `CompileError` (`on` / `strict`).
-fn verify_selection_fail_closed() -> bool {
-    matches!(
-        verify_selection_mode(),
-        VerifySelectionMode::On | VerifySelectionMode::Strict
-    )
-}
-
 /// Some fail-closed validator is on, so no cached artifact may be reused: everything is
 /// produced (and validated) in this build. The single predicate every cache read consults
 /// (to be replaced by B2's structural cache-key / credential scheme).
 pub fn fresh_build_required() -> bool {
     verify_encoded_enabled()
-        || verify_selection_fail_closed()
         || linear_check_fail_closed()
         || certified_build()
 }
@@ -1613,103 +1571,21 @@ fn linear_check_labelled(
     (Ok(f), Some(label))
 }
 
-/// Counters of the selection validator (report mode).
-pub static VERIFY_SELECTION_STATS: [std::sync::atomic::AtomicU64; 3] = [
-    std::sync::atomic::AtomicU64::new(0),
-    std::sync::atomic::AtomicU64::new(0),
-    std::sync::atomic::AtomicU64::new(0),
-];
-
-/// Run the selection validator on one selected function (no-op when the gate is off).
-pub fn verify_selected_function(
-    low: &beamc_core::lower_rt::LowProgram,
-    i: usize,
-    target: beamc_core::Target,
-    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    nothrow: &[bool],
-    match_ctx: u64,
-) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
-    verify_selected_labelled(low, i, target, selected, nothrow, match_ctx).0
-}
-
-/// [`verify_selected_function`], also returning the gate report verdict (`None`: not run).
-fn verify_selected_labelled(
-    low: &beamc_core::lower_rt::LowProgram,
-    i: usize,
-    target: beamc_core::Target,
-    selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    nothrow: &[bool],
-    match_ctx: u64,
-) -> (
-    Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    Option<String>,
-) {
-    let mode = verify_selection_mode();
-    let f = match selected {
-        Ok(f) => f,
-        Err(e) => return (Err(e), None),
-    };
-    if mode == VerifySelectionMode::Off {
-        return (Ok(f), None);
-    }
-    use std::sync::atomic::Ordering::Relaxed;
-    // The validator runs by default: a bug in it must not abort a `report` build.
-    let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        beamc_core::mach_verify::verify_selection_fn(low, i, target, &f, nothrow, match_ctx)
-    }))
-    .unwrap_or_else(|_| {
-        Err(CompileError::new(
-            "verify_selection",
-            "verify_selection: validator panicked".to_string(),
-        ))
-    });
-    match verdict {
-        Ok(v) if v.covered => {
-            VERIFY_SELECTION_STATS[0].fetch_add(1, Relaxed);
-            (Ok(f), Some("accepted".to_string()))
-        }
-        Ok(v) => {
-            VERIFY_SELECTION_STATS[1].fetch_add(1, Relaxed);
-            let form = beamc_core::mach_verify::form_name(v.form);
-            let label = format!("uncovered:{form}");
-            if mode == VerifySelectionMode::Strict {
-                let mut m = String::from("function not covered by the selection validator (form ");
-                m.push_str(form);
-                m.push(')');
-                return (Err(CompileError::new("verify_selection", m)), Some(label));
-            }
-            (Ok(f), Some(label))
-        }
-        Err(e) => {
-            VERIFY_SELECTION_STATS[2].fetch_add(1, Relaxed);
-            let why = e.message.strip_prefix("verify_selection: ").unwrap_or(&e.message);
-            let label = format!("mismatch:{why}");
-            if mode == VerifySelectionMode::On || mode == VerifySelectionMode::Strict {
-                return (Err(e), Some(label));
-            }
-            eprintln!("beamc: {}", e.message);
-            (Ok(f), Some(label))
-        }
-    }
-}
-
-/// The selection gates of one function, in order: `verify_selection`, then the linear checker
-/// (each a no-op when its gate is off), recording the function in the gate report when one is
-/// requested (`BEAMC_GATE_REPORT`). Every selected function passes here.
+/// The selection gate of one function: the linear checker (a no-op when its gate is off),
+/// recording the function in the gate report when one is requested (`BEAMC_GATE_REPORT`).
+/// Every selected function passes here.
 pub fn gate_selected_function(
     low: &beamc_core::lower_rt::LowProgram,
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    nothrow: &[bool],
     match_ctx: u64,
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
     let report = gate_report_enabled();
     let selected_ok = selected.is_ok();
-    let (f, sel) = verify_selected_labelled(low, i, target, selected, nothrow, match_ctx);
-    let (f, lin) = linear_check_labelled(low, i, target, f, match_ctx, report);
+    let (f, lin) = linear_check_labelled(low, i, target, selected, match_ctx, report);
     if report && selected_ok {
-        gate_report_function(low, i, target, lin.as_deref(), sel.as_deref());
+        gate_report_function(low, i, target, lin.as_deref());
     }
     f
 }
@@ -1725,16 +1601,15 @@ pub fn gate_selected_function(
 /// * `linear`: `accepted`, `uncovered:<reason>` or `mismatch:<reason>` (the linear checker runs
 ///   for the report even when `BEAMC_LINEAR_CHECK` is off; it is cheap and never fails the build
 ///   then); `-` when it did not run (the selection or an earlier fail-closed gate failed);
-/// * `verify_selection`: likewise, `-` when `BEAMC_VERIFY_SELECTION` is off;
 /// * `module_info`: `1` for `module_info/0` and `module_info/1`, else `0`;
 /// * `index`: the function's index in the compiled program. Names are not unique: the optimizer's
 ///   clones (dual-ABI entries, specializations) keep their origin's `mod:fun/arity`, so rows of
 ///   one build are told apart by `(function, index)`.
 ///
 /// A function whose code came from the backend cache is not selected nor checked in this build:
-/// its row says `cached` in both verdict columns. A whole object served from the cache (program,
+/// its row says `cached` in the verdict column. A whole object served from the cache (program,
 /// pre-tree-shake or executable object hit) selects nothing: one row with module and function `*`
-/// and `cached:<program|pre-treeshake|exe-object>` verdicts stands for all of it (`module_info`
+/// and a `cached:<program|pre-treeshake|exe-object>` verdict stands for all of it (`module_info`
 /// and `index` `-`; `target` `-` for Wasm). Rows are appended as functions finish (in no
 /// particular order).
 ///
@@ -1744,7 +1619,7 @@ pub fn gate_selected_function(
 /// non-zero after reporting it once). `--certified` builds do not select through this pipeline
 /// and refuse `BEAMC_GATE_REPORT`.
 pub const GATE_REPORT_HEADER: &str =
-    "module\tfunction\ttarget\tlinear\tverify_selection\tmodule_info\tindex";
+    "module\tfunction\ttarget\tlinear\tmodule_info\tindex";
 
 /// The report file: `None` when no report is requested; `Some(None)` when it was requested but
 /// could not be created (the failure is recorded, see [`gate_report_failed`]). Opened once per
@@ -1855,13 +1730,12 @@ fn gate_report_write(line: &str) {
     }
 }
 
-/// Record one selected function (`linear` / `verify_selection` verdicts, `None`: not run).
+/// Record one selected function (`linear` verdict, `None`: not run).
 fn gate_report_function(
     low: &beamc_core::lower_rt::LowProgram,
     i: usize,
     target: beamc_core::Target,
     linear: Option<&str>,
-    verify_selection: Option<&str>,
 ) {
     let f = &low.functions[i].ssa;
     let atom = |a: u32| low.atom_table.get(a as usize).map_or("?", |s| s.as_str());
@@ -1874,7 +1748,6 @@ fn gate_report_function(
         &name,
         gate_report_target(target),
         linear.unwrap_or("-"),
-        verify_selection.unwrap_or("-"),
         module_info,
         &i.to_string(),
     ]));
@@ -1887,7 +1760,7 @@ pub fn gate_report_cached_function(
     target: beamc_core::Target,
 ) {
     if gate_report_enabled() {
-        gate_report_function(low, i, target, Some("cached"), Some("cached"));
+        gate_report_function(low, i, target, Some("cached"));
     }
 }
 
@@ -1896,7 +1769,7 @@ pub fn gate_report_cached_object(target: Option<beamc_core::Target>, what: &str)
     if gate_report_enabled() {
         let t = target.map_or("-", gate_report_target);
         let v = format!("cached:{what}");
-        gate_report_write(&gate_report_line(&["*", "*", t, &v, &v, "-", "-"]));
+        gate_report_write(&gate_report_line(&["*", "*", t, &v, "-", "-"]));
     }
 }
 
@@ -1920,7 +1793,7 @@ pub fn select_program_par_with_external(
             compact_cold[i],
             match_ctx_params[i],
         );
-        gate_selected_function(low, i, target, f, &nothrow, match_ctx_params[i])
+        gate_selected_function(low, i, target, f, match_ctx_params[i])
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {

@@ -203,10 +203,9 @@ this.
 - It has no dead-function or literal pruning, and no function masks, so objects are larger.
 
 **Rejected with an error**
-- **`BEAMC_LINEAR_CHECK` / `BEAMC_VERIFY_SELECTION`.** Both checkers belong to the driver's
-  parallel pipeline, which a certified build does not run. Until they are hooked into the
-  certified path, they are refused rather than silently skipped. `verify_encoded` always runs
-  inside core.
+- **`BEAMC_LINEAR_CHECK`.** The linear checker belongs to the driver's parallel pipeline,
+  which a certified build does not run. Until it is hooked into the certified path, it is
+  refused rather than silently skipped. `verify_encoded` always runs inside core.
 - **`--cache-dir`.** A certified build uses no build cache. All caches live in the one CAS
   that `--cache-dir` opens; there is no implicit cache directory.
 - **Wasm targets.** Core has no Wasm target. OpenBSD targets are accepted: they use core's

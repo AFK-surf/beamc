@@ -103,10 +103,10 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                error with --cache-dir); no function masks or dead-function /
                                literal pruning (larger objects). Native targets only (Linux,
                                OpenBSD, macOS). Errors on: Wasm, the init:boot/1 entry,
-                               BEAMC_LINEAR_CHECK / BEAMC_VERIFY_SELECTION (not run on this path
-                               yet). Not yet covered: the optimizer still runs inside core until
-                               its certified bypass lands; the object writer and the linker are
-                               trusted (B2 object-table check pending)
+                               BEAMC_LINEAR_CHECK (not run on this path yet). Not yet covered:
+                               the optimizer still runs inside core until its certified bypass
+                               lands; the object writer and the linker are trusted (B2
+                               object-table check pending)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -443,21 +443,24 @@ fn main() {
         if defer_on_load {
             fail("--certified does not support the init:boot/1 entry yet (deferred on_load lift)");
         }
-        // These checkers run in the driver's parallel pipeline, which a certified build does
-        // not use: refuse them rather than skip them silently (until they hook into it).
+        // The linear checker and the gate report run in the driver's parallel pipeline, which a
+        // certified build does not use: refuse them rather than skip them silently (until they
+        // hook into it).
         if beamc_driver::pipeline::linear_check_mode() != beamc_driver::pipeline::LinearCheckMode::Off {
             fail("--certified does not run the linear checker yet; unset BEAMC_LINEAR_CHECK");
-        }
-        if beamc_driver::pipeline::verify_selection_mode()
-            != beamc_driver::pipeline::VerifySelectionMode::Off
-        {
-            fail("--certified does not run verify_selection's driver gate yet; unset BEAMC_VERIFY_SELECTION");
         }
         if beamc_driver::pipeline::gate_report_requested() {
             fail("--certified does not write the per-function gate report yet; unset BEAMC_GATE_REPORT");
         }
         // Function-level tree-shake masks are not used: core compiles whole modules.
         prune_functions = false;
+    }
+    // The old `verify_selection` validator is retired: a build that still asks for it must not
+    // silently run without it (it used to fail closed, and `--certified` refused it).
+    if let Ok(v) = std::env::var("BEAMC_VERIFY_SELECTION") {
+        if !v.is_empty() && v != "off" && v != "0" {
+            fail("BEAMC_VERIFY_SELECTION is retired; use BEAMC_LINEAR_CHECK=on|strict");
+        }
     }
     // Created (with its header) before any work, so no stale report survives a failed build.
     if let Err(m) = beamc_driver::pipeline::gate_report_init() {
@@ -987,31 +990,6 @@ fn main() {
     timings.mark(if emit_exe { "write_link" } else { "write_file" });
     if timings.enabled {
         eprint!("{}", timings.report());
-    }
-    if beamc_driver::pipeline::verify_selection_mode() != beamc_driver::pipeline::VerifySelectionMode::Off {
-        use std::sync::atomic::Ordering::Relaxed;
-        let st = &beamc_driver::pipeline::VERIFY_SELECTION_STATS;
-        eprintln!(
-            "beamc: verify_selection: {} functions verified, {} uncovered, {} mismatches",
-            st[0].load(Relaxed),
-            st[1].load(Relaxed),
-            st[2].load(Relaxed)
-        );
-        if st[2].load(Relaxed) > 0 {
-            eprintln!(
-                "beamc: WARNING: verify_selection: {} functions FAILED validation (validator \
-                 false rejects or miscompiles); BEAMC_VERIFY_SELECTION=on makes them errors.",
-                st[2].load(Relaxed)
-            );
-        }
-        if st[1].load(Relaxed) > 0 {
-            eprintln!(
-                "beamc: WARNING: verify_selection: {} functions were NOT checked (uncovered forms); \
-                 they are outside the selection-correctness theorem. Use \
-                 BEAMC_VERIFY_SELECTION=strict to reject them.",
-                st[1].load(Relaxed)
-            );
-        }
     }
     if beamc_driver::pipeline::linear_check_mode() != beamc_driver::pipeline::LinearCheckMode::Off {
         use std::sync::atomic::Ordering::Relaxed;
