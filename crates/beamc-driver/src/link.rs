@@ -489,16 +489,19 @@ fn make_command<T>(
 pub fn linker_command<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
 ) -> Result<Command, String> {
-    configured_command(opts, &LinkConfig::default()).map(|(cmd, _)| cmd)
+    configured_command(opts, &LinkConfig::default()).map(|(cmd, _, _)| cmd)
 }
 
+/// The link command, the implicit inputs it reads (WASI startup and libraries), and whether
+/// its program is a C driver that picks the linker it runs itself (`Linker::Cc`, `CcLld`,
+/// `Clang` without an `--ld-path=`).
 fn configured_command<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
     config: &LinkConfig,
-) -> Result<(Command, Vec<PathBuf>), String> {
+) -> Result<(Command, Vec<PathBuf>, bool), String> {
     let target = opts.target.into();
     if target.is_wasm() {
-        return wasm_command(opts, config, target);
+        return wasm_command(opts, config, target).map(|(cmd, libs)| (cmd, libs, false));
     }
     let host = target::host_target();
     let native = Some(target) == host;
@@ -520,7 +523,8 @@ fn configured_command<T: Into<BuildTarget> + Copy>(
     if relr && target.is_linux() {
         cmd.arg("-Wl,-z,pack-relative-relocs");
     }
-    Ok((cmd, Vec::new()))
+    let picks_linker = matches!(linker, Linker::Cc(_) | Linker::CcLld(_) | Linker::Clang(_, None));
+    Ok((cmd, Vec::new(), picks_linker))
 }
 
 fn rust_target_libdir(target: Option<&str>) -> Result<PathBuf, String> {
@@ -858,7 +862,15 @@ fn content_digest(
 /// (the resolved linker, sysroot and flags) with the paths of the files it reads replaced by
 /// placeholders, the object's bytes, the content digest (`content_digest`) of every other
 /// input and runtime archive, the content digest and the installed and invoked paths of the
-/// linker program and of the LLD it selects, and the host C library version. `memo`
+/// linker program and of the linker a C driver runs (`driver_linker`), the environment
+/// variables in `LINK_ENV`, and the host C library version.
+///
+/// Known limits: what the linker finds by searching rather than by name, the system libraries
+/// `-l` resolves to and the other files of a sysroot, is named only by the sysroot path and
+/// the host C library version, not by contents: a sysroot or system libraries updated in
+/// place (other than the C library) can still hit an executable linked against the old ones.
+/// A wrapper that runs another program (such as rustc's `gcc-ld/wasm-ld`, which runs the
+/// `rust-lld` beside it) is named by its own contents and paths only. `memo`
 /// remembers the digests of large files (`content_digest`).
 pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
@@ -866,7 +878,128 @@ pub fn link_cache_key<T: Into<BuildTarget> + Copy>(
     first_input: &[u8],
     memo: Option<&crate::cas::Cas>,
 ) -> Result<crate::cas::CacheKey, String> {
-    link_cache_key_at(opts, config, first_input, memo, std::time::SystemTime::now())
+    link_cache_key_at(
+        opts,
+        config,
+        first_input,
+        memo,
+        std::time::SystemTime::now(),
+        |k| std::env::var_os(k),
+    )
+}
+
+/// Environment variables a C driver or linker reads that change what it links or how:
+/// where it finds its helpers and libraries, the default run path, the macOS deployment
+/// target and SDK, and timestamps it records.
+const LINK_ENV: &[&str] = &[
+    "COMPILER_PATH",
+    "LIBRARY_PATH",
+    "GCC_EXEC_PREFIX",
+    "LD_RUN_PATH",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "ZERO_AR_DATE",
+    "CCC_OVERRIDE_OPTIONS",
+    "LD_LIBRARY_PATH",
+];
+
+/// How long a C driver may take to say which linker it runs.
+const DRIVER_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run `cmd` with stdin closed and stdout and stderr captured, for at most
+/// `DRIVER_QUERY_TIMEOUT` (then killed). `None`: it could not run, failed or timed out.
+fn query(mut cmd: Command) -> Option<(Vec<u8>, Vec<u8>)> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let mut err = child.stderr.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut o = Vec::new();
+        let mut e = Vec::new();
+        let r = std::thread::scope(|s| {
+            let h = s.spawn(|| out.read_to_end(&mut o));
+            let a = err.read_to_end(&mut e);
+            h.join().ok().and_then(|r| r.ok()).and(a.ok())
+        });
+        r.map(|_| (o, e))
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < DRIVER_QUERY_TIMEOUT => {
+                std::thread::sleep(std::time::Duration::from_millis(5))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let (o, e) = reader.join().ok()??;
+    status.success().then_some((o, e))
+}
+
+/// The program on the last command line a driver prints for `-###` (GCC and Clang: one line
+/// per command it would run, starting with a space, arguments quoted when needed).
+fn last_command_program(listing: &str) -> Option<PathBuf> {
+    let line = listing.lines().rev().find(|l| l.starts_with(' ') && l.len() > 1)?;
+    let line = &line[1..];
+    let program = match line.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => line.split_whitespace().next()?,
+    };
+    Some(PathBuf::from(program))
+}
+
+/// The linker the C driver of `cmd` runs, asked of the driver itself with the very
+/// arguments of the link (so `--target=`, `-B`, `--sysroot=`, `-fuse-ld=` and the like
+/// count): the program of the last command `-###` prints. GCC prints `collect2`, which
+/// runs the linker in turn: then also the one `-print-prog-name=` names for the selected
+/// linker (`ld.lld` with `-fuse-ld=lld`, else `ld`), which is the lookup `collect2` makes.
+/// `object` is not written yet: `/dev/null` stands for it. `Err`: the driver cannot say, and
+/// the link is not cached.
+fn driver_linkers(cmd: &Command, object: &OsStr) -> Result<Vec<PathBuf>, String> {
+    let fail = || format!("{}: cannot tell which linker it runs", Path::new(cmd.get_program()).display());
+    let args: Vec<&OsStr> = cmd
+        .get_args()
+        .map(|a| if a == object { OsStr::new("/dev/null") } else { a })
+        .collect();
+    let mut q = Command::new(cmd.get_program());
+    q.arg("-###").args(&args);
+    let (_, err) = query(q).ok_or_else(fail)?;
+    let listing = String::from_utf8(err).map_err(|_| fail())?;
+    let program = last_command_program(&listing).ok_or_else(fail)?;
+    let resolve = |p: &Path| -> Option<PathBuf> {
+        if p.components().count() > 1 {
+            p.is_file().then(|| p.to_path_buf())
+        } else {
+            target::find_program(p)
+        }
+    };
+    let first = resolve(&program).ok_or_else(fail)?;
+    if !tool_named(&first, "collect2") {
+        return Ok(vec![first]);
+    }
+    let name = if args.iter().any(|a| *a == "-fuse-ld=lld") { "ld.lld" } else { "ld" };
+    let mut q = Command::new(cmd.get_program());
+    q.args(&args).arg(format!("-print-prog-name={name}"));
+    let (out, _) = query(q).ok_or_else(fail)?;
+    let printed = String::from_utf8(out).map_err(|_| fail())?;
+    let printed = printed.trim();
+    if printed.is_empty() || printed.contains('\n') {
+        return Err(fail());
+    }
+    let ld = resolve(Path::new(printed)).ok_or_else(fail)?;
+    Ok(vec![first, ld])
 }
 
 fn link_cache_key_at<T: Into<BuildTarget> + Copy>(
@@ -875,8 +1008,9 @@ fn link_cache_key_at<T: Into<BuildTarget> + Copy>(
     first_input: &[u8],
     memo: Option<&crate::cas::Cas>,
     now: std::time::SystemTime,
+    getenv: impl Fn(&str) -> Option<OsString>,
 ) -> Result<crate::cas::CacheKey, String> {
-    let (cmd, implicit_inputs) = configured_command(opts, config)?;
+    let (cmd, implicit_inputs, picks_linker) = configured_command(opts, config)?;
     let program = Path::new(cmd.get_program());
     let program = if program.components().count() > 1 {
         program.to_path_buf()
@@ -917,8 +1051,22 @@ fn link_cache_key_at<T: Into<BuildTarget> + Copy>(
         .map(|p| p.as_os_str())
         .collect();
     let (object_path, output) = (object_path.as_os_str(), opts.output.as_os_str());
+    for name in LINK_ENV {
+        parts.push(name.as_bytes().to_vec());
+        parts.push(match getenv(name) {
+            Some(v) => [b"=".as_slice(), v.as_encoded_bytes()].concat(),
+            None => b"<unset>".to_vec(),
+        });
+    }
+    // The linker a C driver hands off to is a program read like any other input: the one
+    // `--ld-path=` names (below), else the one the driver says it runs (`driver_linkers`).
+    // A linker run directly, and Zig (its linker is built in), need none.
+    if picks_linker {
+        for ld in driver_linkers(&cmd, object_path)? {
+            parts.push(program_id(&ld)?);
+        }
+    }
     for arg in cmd.get_args() {
-        // The linker the C driver hands off to is a program read like any other input.
         let bytes = arg.as_encoded_bytes();
         if let Some(lld) = bytes.strip_prefix(b"--ld-path=") {
             // SAFETY: a suffix after an ASCII prefix of OS-string bytes is itself valid.
@@ -926,9 +1074,6 @@ fn link_cache_key_at<T: Into<BuildTarget> + Copy>(
             parts.push(program_id(Path::new(lld))?);
             parts.push(b"--ld-path=<lld>".to_vec());
             continue;
-        } else if bytes == b"-fuse-ld=lld" {
-            let lld = target::find_program(Path::new("ld.lld")).ok_or("ld.lld not found")?;
-            parts.push(program_id(&lld)?);
         }
         parts.push(if arg == object_path {
             b"<object>".to_vec()
@@ -944,7 +1089,7 @@ fn link_cache_key_at<T: Into<BuildTarget> + Copy>(
         parts.push(digest(Path::new(path))?);
     }
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
-    Ok(crate::cas::build_key(b"link-v2", &parts))
+    Ok(crate::cas::build_key(b"link-v3", &parts))
 }
 
 pub fn link<T: Into<BuildTarget> + Copy>(opts: &LinkOptions<T>) -> Result<(), String> {
@@ -955,7 +1100,7 @@ pub fn link_with_config<T: Into<BuildTarget> + Copy>(
     opts: &LinkOptions<T>,
     config: &LinkConfig,
 ) -> Result<(), String> {
-    let (mut cmd, _) = configured_command(opts, config)?;
+    let (mut cmd, _, _) = configured_command(opts, config)?;
     let out = cmd
         .output()
         .map_err(|e| format!("failed to spawn linker {cmd:?}: {e}"))?;
@@ -1075,6 +1220,7 @@ mod tests {
         };
         let dir = Scratch::new();
         let linker = dir.file("tools/cc");
+        sh_driver(&linker, "/bin/sh");
         let runtime = dir.file("libbeamrt.a");
         std::fs::write(&runtime, b"runtime v1").unwrap();
         let config = LinkConfig {
@@ -1103,7 +1249,7 @@ mod tests {
         std::fs::write(&runtime, b"runtime v2 (rebuilt)").unwrap();
         let rebuilt = key("a", b"object");
         assert_ne!(base, rebuilt, "runtime archive");
-        std::fs::write(&linker, b"#!/bin/sh\n").unwrap();
+        sh_driver(&linker, "/bin/cat");
         assert_ne!(rebuilt, key("a", b"object"), "linker program");
         std::fs::remove_file(&runtime).unwrap();
         assert!(link_cache_key(&opts("a"), &config, b"object", None).is_err());
@@ -1134,7 +1280,11 @@ mod tests {
         let nif = dir.file("nif/libnif.a");
         std::fs::write(&nif, ar(&[("a.o", b"code a"), ("b.o", b"code bb")], 1, "644")).unwrap();
         let config = LinkConfig {
-            linker: Some(dir.file("tools/cc")),
+            linker: Some({
+                let cc = dir.file("tools/cc");
+                sh_driver(&cc, "/bin/sh");
+                cc
+            }),
             pack_relative_relocs: Some(false),
             ..LinkConfig::default()
         };
@@ -1181,10 +1331,9 @@ mod tests {
             return;
         };
         let dir = Scratch::new();
-        let script = b"#!/bin/sh\nexec \"$(dirname \"$0\")/clang\" \"$@\"\n";
         let (a, b) = (dir.file("tc1/bin/cc"), dir.file("tc2/bin/cc"));
-        std::fs::write(&a, script).unwrap();
-        std::fs::write(&b, script).unwrap();
+        sh_driver(&a, "/bin/sh");
+        sh_driver(&b, "/bin/sh");
         let key = |linker: &Path| {
             let config = LinkConfig {
                 linker: Some(linker.to_path_buf()),
@@ -1204,6 +1353,90 @@ mod tests {
         assert_eq!(key(&a), key(&a));
     }
 
+    /// Make `path` a fake C driver whose link (`-###`) runs `linker`.
+    fn sh_driver(path: &Path, linker: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(
+            path,
+            format!("#!/bin/sh\necho ' \"{linker}\" \"-o\" \"out\"' >&2\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A fake C driver: for `-###` it lists a link run by `ld_a` when its arguments include
+    /// `-Bmarker`, else by `ld_b`; with `fail` it fails.
+    #[cfg(unix)]
+    fn fake_driver(dir: &Scratch, ld_a: &Path, ld_b: &Path, fail: bool) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let cc = dir.file("tc/bin/cc");
+        let script = format!(
+            "#!/bin/sh\n{}case \"$*\" in *-Bmarker*) ld={};; *) ld={};; esac\n\
+             echo 'Target: x' >&2\necho \" \\\"$ld\\\" \\\"-o\\\" \\\"out\\\"\" >&2\n",
+            if fail { "exit 1\n" } else { "" },
+            ld_a.display(),
+            ld_b.display()
+        );
+        std::fs::write(&cc, script).unwrap();
+        std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cc
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_cache_key_follows_the_drivers_linker_and_link_environment() {
+        let Some(host) = target::host_target() else {
+            return;
+        };
+        let dir = Scratch::new();
+        let (ld_a, ld_b) = (dir.file("tc/a/ld"), dir.file("tc/b/ld"));
+        std::fs::write(&ld_a, b"linker a").unwrap();
+        std::fs::write(&ld_b, b"linker b").unwrap();
+        let cc = fake_driver(&dir, &ld_a, &ld_b, false);
+        dir.file("libbeamrt.a");
+        let config = LinkConfig {
+            linker: Some(cc.clone()),
+            pack_relative_relocs: Some(false),
+            ..LinkConfig::default()
+        };
+        let opts = |extra: &[&str]| LinkOptions {
+            target: host,
+            inputs: vec![dir.0.join("prog.beamc.o")],
+            runtime_libs: vec![dir.0.join("libbeamrt.a")],
+            output: dir.0.join("prog"),
+            extra_args: extra.iter().map(|s| s.to_string()).collect(),
+        };
+        let now = std::time::SystemTime::now();
+        let key = |extra: &[&str], env: &[(&str, &str)]| {
+            let env: Vec<(String, OsString)> =
+                env.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
+            link_cache_key_at(&opts(extra), &config, b"object", None, now, |k| {
+                env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+            })
+            .unwrap()
+        };
+        let (plain, marked) = (key(&[], &[]), key(&["-Bmarker"], &[]));
+        assert_eq!(plain, key(&[], &[("UNRELATED", "1")]));
+        assert_ne!(plain, key(&[], &[("MACOSX_DEPLOYMENT_TARGET", "13.0")]), "deployment target");
+        assert_ne!(plain, key(&[], &[("LIBRARY_PATH", "/opt/lib")]), "library search path");
+        // The driver is asked with the link's own arguments: only the linker it then picks
+        // is in the key.
+        std::fs::write(&ld_a, b"linker a, rebuilt").unwrap();
+        assert_ne!(marked, key(&["-Bmarker"], &[]), "the linker the arguments select");
+        assert_eq!(plain, key(&[], &[]), "another linker");
+        std::fs::write(&ld_b, b"linker b, rebuilt").unwrap();
+        assert_ne!(plain, key(&[], &[]), "the linker the arguments select");
+
+        // A driver that cannot say which linker it runs: not cached.
+        let failing = fake_driver(&dir, &ld_a, &ld_b, true);
+        let config = LinkConfig {
+            linker: Some(failing),
+            pack_relative_relocs: Some(false),
+            ..LinkConfig::default()
+        };
+        assert!(link_cache_key(&opts(&[]), &config, b"object", None).is_err());
+    }
+
     #[test]
     fn memoized_digest_follows_a_same_size_rewrite_with_restored_mtime() {
         let Some(host) = target::host_target() else {
@@ -1215,7 +1448,11 @@ mod tests {
         let v1 = vec![1u8; DIGEST_MEMO_MIN as usize];
         std::fs::write(&big, &v1).unwrap();
         let config = LinkConfig {
-            linker: Some(dir.file("tools/cc")),
+            linker: Some({
+                let cc = dir.file("tools/cc");
+                sh_driver(&cc, "/bin/sh");
+                cc
+            }),
             pack_relative_relocs: Some(false),
             ..LinkConfig::default()
         };
@@ -1228,7 +1465,9 @@ mod tests {
         };
         // As if the file had settled: its digest is remembered.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        let key = || link_cache_key_at(&opts, &config, b"object", Some(&cas), later).unwrap();
+        let key = || {
+            link_cache_key_at(&opts, &config, b"object", Some(&cas), later, |_| None).unwrap()
+        };
         let before = key();
         let memos = || std::fs::read_dir(cas.root()).unwrap().flatten().filter(|e| e.path().is_dir()).count();
         assert!(memos() > 0, "the digest was remembered");
@@ -1286,7 +1525,7 @@ mod tests {
             output: dir.0.join("program.wasm"),
             extra_args: vec![],
         };
-        let (cmd, libs) = configured_command(&opts, &config).unwrap();
+        let (cmd, libs, _) = configured_command(&opts, &config).unwrap();
         assert_eq!(libs, [crt.clone(), libc.clone(), unwind.clone()]);
         let args: Vec<_> = cmd.get_args().collect();
         assert!(args.contains(&OsStr::new("--fatal-warnings")));
@@ -1306,7 +1545,7 @@ mod tests {
         assert_ne!(before, after);
 
         opts.target = BuildTarget::Wasm32Unknown;
-        let (cmd, libs) = configured_command(&opts, &config).unwrap();
+        let (cmd, libs, _) = configured_command(&opts, &config).unwrap();
         assert!(libs.is_empty());
         let args: Vec<_> = cmd.get_args().collect();
         for required in [
