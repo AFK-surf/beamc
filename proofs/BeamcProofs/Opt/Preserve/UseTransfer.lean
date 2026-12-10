@@ -81,11 +81,18 @@ def PathDom (g : ssa.verify.SegGraph) (a b : Nat) : Prop :=
 /-- `b` is reachable from the entry. -/
 def Reachable (g : ssa.verify.SegGraph) (b : Nat) : Prop := ∃ path, SegmentWalk g b path
 
-/-- Every block of `f` starts at a segment reachable from the entry of its segment graph.
-`remove_unreachable` establishes this (`prune_reachable`); `merge_blocks` needs it. -/
+/-- The segment graph of `f` exists, and every block of `f` starts at a segment reachable from
+its entry. `remove_unreachable` establishes this (`prune_reachable`); `merge_blocks` needs it. -/
 def AllReachable (f : ssa.SsaFunction) : Prop :=
-  ∀ G, ssa.verify.build_segments f = ok G →
+  ∃ G, ssa.verify.build_segments f = ok G ∧
     ∀ b (hb : b < f.blocks.val.length), Reachable G (blockBase f b)
+
+theorem AllReachable.reach {f : ssa.SsaFunction} (h : AllReachable f) {G : ssa.verify.SegGraph}
+    (run : ssa.verify.build_segments f = ok G) :
+    ∀ b (hb : b < f.blocks.val.length), Reachable G (blockBase f b) := by
+  obtain ⟨G0, run0, hall⟩ := h
+  cases Result.ok_injective (run0.symm.trans run)
+  exact hall
 
 theorem walk_head {g : ssa.verify.SegGraph} {n : Nat} {path : List Nat}
     (h : SegmentWalk g n path) : path.head? = some n := by

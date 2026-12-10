@@ -142,7 +142,8 @@ theorem params_owner {f : ssa.SsaFunction} (unique : (f.blocks.val.flatMap verif
   · exact (disjoint y x yInside xInside larger memY memX).elim
 
 theorem TableBindings.join {f output : ssa.SsaFunction} {count : U32}
-    (plan : MergeBlocks.Output f output count) (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (plan : MergeBlocks.Output f output count) (struct : BeamcProofs.Ssa.StructOK f)
+    (paramBounds : ∀ blk ∈ f.blocks.val, ∀ v ∈ blk.params.val, v.val < f.val_types.val.length)
     (unique : (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
     {before after : alloc.vec.Vec ssa.SsaBlock} {a : Usize} {oldTable newTable : alloc.vec.Vec ssa.ValId}
     {chains : Nat → List Nat} (held : Spliced f plan.preds before chains)
@@ -159,7 +160,7 @@ theorem TableBindings.join {f output : ssa.SsaFunction} {count : U32}
   have jumpO : blkO.term = .Jump (UScalar.cast .U32 edit.b) edit.args := termA ▸ edit.jump
   have bInside : edit.b.val < f.blocks.val.length := (List.getElem?_eq_some_iff.mp atB).1
   have arity : edit.successor.params.val.length = edit.args.val.length := by
-    obtain ⟨_, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f accepted
+    obtain ⟨_, blocksOk⟩ := struct
     have oInside := (List.getElem?_eq_some_iff.mp atO).1
     have termOk := (blocksOk o oInside).1
     rw [(List.getElem?_eq_some_iff.mp atO).2, jumpO] at termOk
@@ -223,8 +224,7 @@ theorem TableBindings.join {f output : ssa.SsaFunction} {count : U32}
       cases Option.some.inj (atC.symm.trans atB)
       have pInside : p.val < oldTable.val.length := by
         rw [table.length]
-        exact ((VerifyBounds.verify_code_value_bounds accepted _ (List.mem_of_getElem? atB)).1 p
-          (List.mem_of_getElem? param))
+        exact paramBounds _ (List.mem_of_getElem? atB) p (List.mem_of_getElem? param)
       have kArgs : k < edit.args.val.length := by
         rw [← arity, paramsB]; exact (List.getElem?_eq_some_iff.mp param).1
       have pairIn : (p, edit.args.val[k]) ∈ pairs := by
@@ -257,11 +257,11 @@ theorem TableBindings.join {f output : ssa.SsaFunction} {count : U32}
 /-- **Merge table bindings.** The final production table moves exactly the
 parameters of absorbed rows, each to an argument of the single `Jump` into
 its row. The chains are those of `Spliced`. -/
-theorem MergeBlocks.Output.spliced_bindings {f output : ssa.SsaFunction} {count : U32}
-    (plan : MergeBlocks.Output f output count) (accepted : ssa.verify.verify_code f = ok 0#u8)
-    (fits : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32) :
+theorem MergeBlocks.Output.spliced_bindings_of {f output : ssa.SsaFunction} {count : U32}
+    (plan : MergeBlocks.Output f output count) (struct : BeamcProofs.Ssa.StructOK f)
+    (paramBounds : ∀ blk ∈ f.blocks.val, ∀ v ∈ blk.params.val, v.val < f.val_types.val.length)
+    (unique : (f.blocks.val.flatMap verifierBlockDefinitions).Nodup) :
     ∃ chains, Spliced f plan.preds plan.rows chains ∧ TableBindings f chains plan.table := by
-  have unique := FullPassSound.Gvn.verified_unique_destinations accepted fits
   suffices held : ∀ {rows : alloc.vec.Vec ssa.SsaBlock} {merged : U32} {table : alloc.vec.Vec ssa.ValId},
       MergeBlocks.History plan.preds (f.blocks, 0#u32, plan.initial) (rows, merged, table) →
       ∃ chains, Spliced f plan.preds rows chains ∧ TableBindings f chains table from held plan.history
@@ -279,6 +279,16 @@ theorem MergeBlocks.Output.spliced_bindings {f output : ssa.SsaFunction} {count 
     cases hFinish
     obtain ⟨chains, spliced, bindings⟩ := ih rfl
     exact ⟨_, spliced.join plan edit nonEntry oneIncoming,
-      bindings.join plan accepted unique spliced edit oneIncoming⟩
+      bindings.join plan struct paramBounds unique spliced edit oneIncoming⟩
+
+
+/-- `spliced_bindings_of` for a function accepted by the verifier. -/
+theorem MergeBlocks.Output.spliced_bindings {f output : ssa.SsaFunction} {count : U32}
+    (plan : MergeBlocks.Output f output count) (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (fits : FullPassSound.Gvn.instructionCount f.blocks.val < 2 ^ 32) :
+    ∃ chains, Spliced f plan.preds plan.rows chains ∧ TableBindings f chains plan.table :=
+  MergeBlocks.Output.spliced_bindings_of plan (BeamcProofs.Ssa.verify_struct f accepted)
+    (fun blk hblk => (VerifyBounds.verify_code_value_bounds accepted blk hblk).1)
+    (FullPassSound.Gvn.verified_unique_destinations accepted fits)
 
 end BeamcProofs.Opt.Extracted.MergeBlocksEntry

@@ -281,6 +281,66 @@ theorem pred_counts_hits {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
       have finished : f.blocks.val.length ≤ x.val := by simpa using past
       simpa [List.take_of_length_le finished] using hinv
 
+/-- A successful `opt.rewrite.pred_counts` enumerated the arms of every block's terminator. -/
+theorem pred_counts_arms {f : ssa.SsaFunction} {preds : alloc.vec.Vec U32}
+    (run : opt.rewrite.pred_counts f = ok preds) :
+    ∀ blk ∈ f.blocks.val, ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms := by
+  unfold opt.rewrite.pred_counts at run
+  rw [bind_eq_ok] at run; obtain ⟨zeros, made, run⟩ := run
+  have hzeros : zeros.val = List.replicate f.blocks.val.length 0#u32 := by
+    have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
+      (alloc.vec.Vec.len f.blocks) 0#u32 rfl
+    rw [made] at spec
+    simpa [List.resize] using ((WP.spec_ok zeros).mp spec)
+  have start : Counts (alloc.vec.Vec.len f.blocks).val zeros (fun _ => 0) [] := by
+    refine ⟨by simp [hzeros], fun s hs _ => ?_⟩
+    simp [hzeros]
+  unfold opt.rewrite.pred_counts_loop0 at run
+  have final := loop_success _
+    (fun (s : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × ssa.BlockId) × Usize) =>
+      Counts (alloc.vec.Vec.len f.blocks).val s.1 (fun _ => 0)
+        ((f.blocks.val.take s.2.2.val).flatMap blockTargets) ∧
+      ∀ blk ∈ f.blocks.val.take s.2.2.val,
+        ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms)
+    (fun (_ : alloc.vec.Vec U32) =>
+      ∀ blk ∈ f.blocks.val, ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms)
+    ?_ ?_ _ _ (by simpa using start) run
+  · exact final
+  · rintro ⟨current, arms, x⟩ next ⟨hinv, hok⟩ hstep
+    dsimp only at hinv hok
+    simp only [opt.rewrite.pred_counts_loop0.body] at hstep
+    split at hstep
+    · rw [bind_eq_ok] at hstep; obtain ⟨blk, read, hstep⟩ := hstep
+      obtain ⟨hx, rfl⟩ := vidx_ok _ _ _ read
+      rw [bind_eq_ok] at hstep; obtain ⟨⟨afterExits, term⟩, exits, hstep⟩ := hstep
+      obtain ⟨scratch, cleared, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
+      rw [bind_eq_ok] at hstep; obtain ⟨listed, enumerated, hstep⟩ := hstep
+      rw [bind_eq_ok] at hstep; obtain ⟨afterArms, counted, hstep⟩ := hstep
+      rw [bind_eq_ok] at hstep; obtain ⟨x', advance, hstep⟩ := hstep
+      cases Result.ok_injective hstep
+      obtain ⟨rfl, exitCounts⟩ := instructions_loop hinv exits
+      have armCounts := arms_loop exitCounts counted
+      rw [empty_scratch cleared] at enumerated
+      have hx1 := add1_ok _ _ advance
+      dsimp only
+      rw [hx1, List.take_succ_eq_append_getElem hx, List.flatMap_append, List.flatMap_singleton]
+      refine ⟨by simpa [blockTargets, armTargets_eq enumerated, List.append_assoc] using armCounts,
+        fun b hb => ?_⟩
+      rcases List.mem_append.mp hb with old | new
+      · exact hok b old
+      · rw [List.mem_singleton] at new
+        subst new
+        exact ⟨listed, enumerated⟩
+    · simp at hstep
+  · rintro ⟨current, arms, x⟩ out ⟨_, hok⟩ hdone
+    dsimp only at hok
+    simp only [opt.rewrite.pred_counts_loop0.body] at hdone
+    split at hdone
+    · simp [bind_eq_ok] at hdone
+    · rename_i past
+      have finished : f.blocks.val.length ≤ x.val := by simpa using past
+      simpa [List.take_of_length_le finished] using hok
+
 /-! ### 3. A count of one is a unique incoming edge -/
 
 private theorem count_split {blocks : List ssa.SsaBlock} {a b : Nat} {blkA : ssa.SsaBlock}
