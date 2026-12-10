@@ -241,6 +241,7 @@ def prim (names : Array String) (tokens : List String) : M Prim := do
   | ["boxI64"] => return .boxI64
   | ["unboxI64"] => return .unboxI64
   | ["checkedI64", op] => return .checkedI64 (← i64op op)
+  | ["wrapI64", op] => return .wrapI64 (← i64op op)
   | ["cmpI64Lt"] => return .cmpI64Lt
   | ["cmpI64Eq"] => return .cmpI64Eq
   | ["cmpI64LtTerm"] => return .cmpI64LtTerm

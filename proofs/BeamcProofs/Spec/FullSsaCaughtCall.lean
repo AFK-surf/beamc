@@ -65,6 +65,32 @@ theorem caughtCall_raise_lands (runtime : Runtime World) (p : Program) (s : Stat
   rw [unwind]
   exact ⟨_, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- Example 4: a protected call of a builtin that raises synchronously lands
+on the call's exception edge in the caller's own frame, with the caller's
+stack unchanged and no handler left on the frame. -/
+theorem caughtCall_builtin_raise_lands (runtime : Runtime World) (p : Program) (s : State World)
+    (modAtom funAtom : Nat) (args : List Operand) (values : List FullVal) (dst : Nat)
+    (edge : ExceptionTarget)
+    (clear : s.frame.handlers = []) (reads : args.mapM (Operand.read s.frame.regs) = some values)
+    (builtin : p.exports modAtom funAtom values.length = .builtin)
+    (exc : Exception) (process : Process World) (ev : Event)
+    (raised : runtime.callBif { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }
+      s.frame.point.modAtom modAtom funAtom values = (.raised exc, process, ev)) :
+    ∃ trace landed,
+      execExt runtime p s (.caughtCall (.callImport modAtom funAtom args (.keep dst)) edge) =
+        .next trace landed ∧
+      landed.frame.point = ⟨s.frame.point.modAtom, edge.pc⟩ ∧
+      landed.frame.caught = some (edge.handler, exc) ∧ landed.frame.handlers = [] ∧
+      landed.stack = s.stack := by
+  simp only [execExt, clear, List.isEmpty_nil, Bool.not_true, Term.protectable, Bool.not_false,
+    Bool.or_self, Bool.false_eq_true, ite_false, execTerm, reads, callExt]
+  cases charged : Spec.charge runtime.sliceReds s.process.reds 1 with
+  | mk tr reds =>
+    rw [charged] at raised
+    simp only [State.charge, charged, invokeExport, State.currentModule, builtin, raised,
+      State.raise, unwind, TracedStep.prepend, finishCaughtCall, List.map_nil, List.nil_append]
+    exact ⟨_, _, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- Example 3: a callee makes its own protected call, which returns
 normally; a later raise in the callee lands on the outer edge. -/
 theorem caughtCall_nested (runtime : Runtime World) (p : Program) (s : State World)

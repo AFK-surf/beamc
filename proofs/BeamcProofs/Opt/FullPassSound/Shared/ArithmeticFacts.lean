@@ -43,4 +43,27 @@ theorem checked_i64_eval_of_facts (op : I64Op) (left right : Int64)
   rw [ite_eq_left fits]
 
 
+/-- Exit-free FullSSA arithmetic is the machine's wrapping operation: it
+always returns the two's-complement result, without events or process change. -/
+theorem wrap_i64_eval (op : I64Op) (left right : Int64)
+    (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    Prim.eval runtime caller process (.wrapI64 op) [.i64 left, .i64 right] =
+      .values [.i64 (Int64.ofInt (op.eval left.toInt right.toInt))] process [] := rfl
+
+/-- Where an accepted production range proof holds, the checked and the
+wrapping operation agree: this is the obligation of every pass that drops an
+overflow exit (fold, unbox, the unroll counter step). -/
+theorem checked_eq_wrap_of_facts (op : I64Op) (left right : Int64)
+    {leftFact rightFact resultFact : witness.ValFact}
+    (certified : opt.facts.arith_proven_small (i64ArithmeticCode op) leftFact rightFact =
+      ok (some resultFact))
+    (leftValid : FactsProofs.gamma leftFact (.int left.toInt))
+    (rightValid : FactsProofs.gamma rightFact (.int right.toInt))
+    (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    Prim.eval runtime caller process (.checkedI64 op) [.i64 left, .i64 right] =
+      Prim.eval runtime caller process (.wrapI64 op) [.i64 left, .i64 right] :=
+  (checked_i64_eval_of_facts op left right certified leftValid rightValid runtime caller process).trans
+    (wrap_i64_eval op left right runtime caller process).symm
+
+
 end BeamcProofs.Opt.FullPassSound

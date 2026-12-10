@@ -6,7 +6,7 @@ set_option maxHeartbeats 3000000
 namespace BeamcProofs.Opt.Extracted.ClosedCodeRegion
 
 open Spec FullMachine
-open private returnCall from BeamcProofs.Spec.FullMachine
+
 
 /-- One observable export lookup agrees and can only enter the region. -/
 structure ExportLookup (inside : Point → Prop) (source target : Exports)

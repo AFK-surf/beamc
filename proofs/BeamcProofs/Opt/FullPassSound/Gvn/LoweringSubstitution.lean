@@ -681,7 +681,7 @@ theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source
     simp only [Option.map_some, rewriteInstructionExits_operation, Option.map_none]
   all_goals repeat' (split <;> simp_all (config := {failIfUnchanged := false}) only [
     map_option_bind, Option.map_some, Option.map_none, rewriteInstructionExits_operation,
-    rewriteInstructionExits_prim, rewriteInstructionExits_control])
+    rewriteInstructionExits_prim, rewriteInstructionExits_control, Option.isNone_map])
   all_goals
     simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
   all_goals simp_all (config := {failIfUnchanged := false}) only [List.map_id]

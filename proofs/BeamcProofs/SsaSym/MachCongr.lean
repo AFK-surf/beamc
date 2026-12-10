@@ -132,7 +132,7 @@ theorem tryEnd_congr {R : RegFile → RegFile → Prop} {s₁ s₂ : State World
     StepRel (StateRel R) (tryEnd s₁ slot) (tryEnd s₂ slot) := by
   obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRel_cases h
   unfold tryEnd
-  unfold_machine popHandler
+  unfold BeamcProofs.Spec.FullMachine.popHandler
   dsimp only
   split
   · split
@@ -162,7 +162,7 @@ theorem catchEnd_congr {R : RegFile → RegFile → Prop} (rel : RegRel R) (runt
   · split
     · exact ⟨rfl, stateRel_mk (rel.write _ _ hr) hst⟩
     · trivial
-  · unfold_machine popHandler
+  · unfold BeamcProofs.Spec.FullMachine.popHandler
     dsimp only
     split
     · split
@@ -227,7 +227,7 @@ theorem invokeExport_congr {R : RegFile → RegFile → Prop} (rel : RegRel R)
   · exact enterCall_congr rel _ args mode (stateRel_mk hr hst)
   · apply prepend_congr
     split
-    · unfold_machine returnCall
+    · unfold BeamcProofs.Spec.FullMachine.returnCall
       dsimp only
       split
       · exact returnValues_congr rel _ (stateRel_mk hr hst)

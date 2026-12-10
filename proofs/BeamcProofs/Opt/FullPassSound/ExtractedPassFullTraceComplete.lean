@@ -352,8 +352,7 @@ theorem unboxScalarIntegerSite_progress {World : Type} {runtime : Runtime World}
       (dst := dst) (lhs := lhs) (rhs := rhs) typed
     rw [← UnboxScalar.arithmeticRow_eq] at projection
     have code := placed.projection.trans projection
-    exact replayStep_progress (SpecLoop.checked_step code left right (checked.bounds lo hi lo' hi'))
-      joined hrank targetStep
+    exact replayStep_progress (SpecLoop.wrap_step code left right) joined hrank targetStep
   | boxParam placed read joined hrank =>
     exact replayStep_progress (SpecLoop.box_step placed.projection read) joined hrank targetStep
   | @boxResult op l r dst _ a b checked old placed typed lo hi lo' hi' left right value joined =>

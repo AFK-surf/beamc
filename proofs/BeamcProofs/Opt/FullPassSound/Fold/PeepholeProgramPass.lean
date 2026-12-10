@@ -710,7 +710,7 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
         [CoreToFullSsa.operand entry (replacementId run.resolved code.lhs),
           CoreToFullSsa.operand entry (replacementId run.resolved code.rhs)].mapM
           (Operand.read atRaw.frame.regs) = some [.i64 left, .i64 right] := by simp [entry, leftRead, rightRead]
-    exact prim_step_with_result loaded arguments value rfl
+    exact prim_step_with_result loaded arguments (Prim.eval_wrapI64_of_checked value) rfl
   have ran : Segment (step runtime target) t count [] next := by
     rw [code.countAt]
     simpa only [List.append_nil] using ranConstants.append (.cons rawStep (.nil _))

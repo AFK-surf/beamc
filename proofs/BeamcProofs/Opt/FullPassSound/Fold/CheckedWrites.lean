@@ -108,7 +108,8 @@ theorem checked_arithmetic_result {f : ssa.SsaFunction} {literals : Slice ssa.Li
     (shape : ArithmeticValues op primitive [a, b] output)
     (evaluated : primitive.eval runtime caller process [a, b] = .values [output] process [])
     (bounded : failure.isSome = true →
-      opt.facts.is_term f dst = ok true → ∃ z, factValue output = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax) :
+      opt.facts.is_term f dst = ok true → ∃ z, factValue output = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax)
+    (exitFree : primitive = .wrapI64 op → failure.isNone = true) :
     gamma (FactsCheckProofs.getP table.val dst) (factValue output) := by
   have inspected := checked
   obtain ⟨outputs, destinations, transfers, defines, _⟩ := inspected
@@ -136,7 +137,12 @@ theorem checked_arithmetic_result {f : ssa.SsaFunction} {literals : Slice ssa.Li
     · exact bounded has (by simpa only [checkedTerm, has, ite_true] using typed)
     · have impossible : (ok false : Result Bool) = ok true := by
         simpa only [checkedTerm, ite_eq_right has] using typed
-      cases Result.ok_injective impossible) learned
+      cases Result.ok_injective impossible) learned (fun hw => by
+    have hn := exitFree hw
+    have hs : failure.isSome = false := by cases failure <;> simp_all
+    have unchecked : (ok false : Result Bool) = ok term := by
+      simpa only [checkedTerm, hs, Bool.false_eq_true, ite_false] using typed
+    exact (Result.ok_injective unchecked).symm)
   have valid : TransferFacts (fun _ _ value => value = output) 0#usize destinations outputs := by
     refine singleton_transfer_facts (realized := fun _ _ value => value = output) (fi := 0#usize) pushDef pushed ?_
     intro value equal

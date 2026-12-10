@@ -101,7 +101,7 @@ local elab "machineHelper%" helper:ident : term => do
   let moduleName := `BeamcProofs.Spec.FullMachine
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
-private abbrev returnCallImpl := machineHelper% returnCall
+private abbrev returnCallImpl {World : Type} := @BeamcProofs.Spec.FullMachine.returnCall World
 
 private theorem fills_returnCall {state : State World} (saved : ∀ c ∈ state.stack, c.frame.point ≠ point)
     {mode : CallMode} (resumes : mode ≠ .tail → state.advance.frame.point ≠ point) (value : FullVal) :

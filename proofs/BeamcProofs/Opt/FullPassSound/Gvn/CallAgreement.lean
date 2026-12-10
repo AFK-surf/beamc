@@ -120,7 +120,6 @@ local elab "callHelper%" helper:ident : term => do
   let moduleName := `BeamcProofs.Spec.FullMachine
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
-private abbrev returnCall := callHelper% returnCall
 
 private theorem StateAgreement.returnInlineWith {layout : PcLayout} {mask : Nat → Bool}
     {masks : List (Nat → Bool)}

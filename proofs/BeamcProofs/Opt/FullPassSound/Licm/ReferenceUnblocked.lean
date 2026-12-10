@@ -34,7 +34,7 @@ private theorem enter_unblocked (state : State World) (point : Point) (args : Li
 open Lean Elab Tactic in
 local elab "unfoldReturnCall" : tactic => do
   let moduleName := `BeamcProofs.Spec.FullMachine
-  let decl := mkIdent (Lean.mkPrivateNameCore moduleName (moduleName.append `returnCall))
+  let decl := mkIdent `BeamcProofs.Spec.FullMachine.returnCall
   evalTactic (← `(tactic| unfold $decl:ident))
 
 private theorem export_unblocked (runtime : Runtime World) (exports : Exports) (state : State World)

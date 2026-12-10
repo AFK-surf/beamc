@@ -131,7 +131,7 @@ private def smallValue (f : ssa.SsaFunction) (dst : ssa.ValId) (n : Int) : Optio
 private def arith (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (op : I64Op) (dst lhs rhs : ssa.ValId) (fail : Option ssa.BlockId) : Option Block := do
   let exit ← continuation f base fail
-  let prim := if isI64 f dst then .checkedI64 op else
+  let prim := if isI64 f dst then (if fail.isNone then .wrapI64 op else .checkedI64 op) else
     match op with
     | .add => .add
     | .sub => .sub
@@ -743,7 +743,11 @@ private theorem arith_failure_edge_inactive (runtime : Runtime World) (state : S
     subst target
     obtain ⟨args, values, process, trace, read, eval⟩ := success
     simp only at read eval
-    simp only [execPrim, read, eval]
+    by_cases raw : isI64 f dst = true
+    · simp only [raw, if_true, Option.isNone] at eval ⊢
+      simp only [execPrim, read, eval, Prim.eval_wrapI64_of_checked eval]
+    · simp only [raw, Bool.false_eq_true, if_false] at eval ⊢
+      simp only [execPrim, read, eval]
 
 private theorem overflow_only {f fi fx ins out}
     (run : opt.fold.fold_instr f fi fx ins = ok (some out))
@@ -1038,6 +1042,34 @@ private theorem prim_eq_bsStartMatch {op : ssa.PrimOp} (h : prim op = some .bsSt
   | TypeTest t => cases t <;> simp [prim] at h
   | _ => simp [prim] at h
 
+/-- A raw I64 arithmetic row lowers to `wrapI64` without an exit and to `checkedI64` with one. -/
+theorem arith_i64_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {op : I64Op}
+    {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {pb : PrimBlock}
+    (i64 : f.val_types.val[dst.val]? = some .I64)
+    (lowered : arith f base entry op dst lhs rhs fail = some (.prim pb)) :
+    pb.op = if fail.isNone then .wrapI64 op else .checkedI64 op := by
+  have isRaw : isI64 f dst = true := by simp [isI64, valueType, i64]
+  unfold arith at lowered
+  cases exit : continuation f base fail with
+  | none => simp [exit] at lowered
+  | some exitPc =>
+    simp only [exit, isRaw, if_true, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+      Option.some.injEq, operation] at lowered
+    cases lowered
+    rfl
+
+/-- `instr` on a raw I64 `Add` / `Sub` / `Mul` row: the counter-row form used by unroll. -/
+theorem instr_i64_arith_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {link : Link} {pb : PrimBlock}
+    (i64 : f.val_types.val[dst.val]? = some .I64) :
+    (instr f base entry (.Add dst lhs rhs fail) link = some (.prim pb) →
+      pb.op = if fail.isNone then .wrapI64 .add else .checkedI64 .add) ∧
+    (instr f base entry (.Sub dst lhs rhs fail) link = some (.prim pb) →
+      pb.op = if fail.isNone then .wrapI64 .sub else .checkedI64 .sub) ∧
+    (instr f base entry (.Mul dst lhs rhs fail) link = some (.prim pb) →
+      pb.op = if fail.isNone then .wrapI64 .mul else .checkedI64 .mul) :=
+  ⟨fun h => arith_i64_op i64 h, fun h => arith_i64_op i64 h, fun h => arith_i64_op i64 h⟩
+
 /-- Structural characterization of every `.prim` block emitted by `CoreToFullSsa.instr`. -/
 protected theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {ins : ssa.SsaInstr} {link : Link} {pb : PrimBlock}
@@ -1108,7 +1140,7 @@ protected theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : Li
     · rw [hc] at h; dsimp only at h
       unfold operation at h; cases h
       refine ⟨rfl, fun hcc => ?_, fun p hp => ?_⟩
-      · dsimp only at hcc; split at hcc <;> cases hcc
+      · dsimp only at hcc; (repeat' split at hcc) <;> cases hcc
       · dsimp only at hp
         obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := continuation_some_info (hp ▸ hc)
         subst hfb
@@ -1122,7 +1154,7 @@ protected theorem instr_prim_info {f : ssa.SsaFunction} {base : Nat} {entry : Li
       · rw [hc] at h; dsimp only at h
         unfold operation at h; cases h
         refine ⟨rfl, fun hcc => ?_, fun p hp => ?_⟩
-        · dsimp only at hcc; split at hcc <;> cases hcc
+        · dsimp only at hcc; (repeat' split at hcc) <;> cases hcc
         · dsimp only at hp
           obtain ⟨fb, blk, hfb, hblk, hpEq⟩ := continuation_some_info (hp ▸ hc)
           cases Option.some.inj hfb

@@ -105,7 +105,7 @@ def pushHandler (s : State World) (slot target : Nat) (kind : HandlerKind) :
   .next [] { s.advance with frame :=
     { s.advance.frame with handlers := ⟨slot, target, kind⟩ :: s.frame.handlers } }
 
-private def popHandler (s : State World) (slot : Nat) (kind : HandlerKind) :
+def popHandler (s : State World) (slot : Nat) (kind : HandlerKind) :
     TracedStep (State World) :=
   match s.frame.handlers with
   | handler :: rest =>
@@ -228,7 +228,7 @@ def callLocal (runtime : Runtime World) (s : State World) (pc : Nat)
   let (tr, next) := s.charge runtime 1
   (enterCall next ⟨next.currentModule, pc⟩ args mode).prepend tr
 
-private def returnCall (s : State World) (mode : CallMode) (val : FullVal) :
+def returnCall (s : State World) (mode : CallMode) (val : FullVal) :
     TracedStep (State World) :=
   match mode with
   | .tail => returnValue s val

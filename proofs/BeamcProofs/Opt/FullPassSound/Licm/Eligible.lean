@@ -69,12 +69,12 @@ private theorem replayable_arith (f : ssa.SsaFunction) (base : Nat) (entry : Lis
     unfold isI64
     show (match valueType f dst with | some .I64 => true | _ => false) = true
     rw [ty]
-  have output : block = .prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs],
+  have output : block = .prim ⟨.wrapI64 op, [operand entry lhs, operand entry rhs],
       [slot entry dst], none⟩ := by
     apply Option.some.inj
     refine lowered.symm.trans ?_
     change ((continuation f base none).map fun exit => operation entry
-      (if isI64 f dst then .checkedI64 op else
+      (if isI64 f dst then (if (none : Option ssa.BlockId).isNone then .wrapI64 op else .checkedI64 op) else
         match op with | .add => .add | .sub => .sub | .mul => .mul)
       dst [operand entry lhs, operand entry rhs] exit) = _
     rw [isRaw]

@@ -124,7 +124,7 @@ theorem IntegerSite.matches {runtime : Runtime World} {source target : Program}
       placed.entry (CoreToFullSsa.programLink q) (SpecLoop.arithmeticOp op) (dst := dst) (lhs := lhs) (rhs := rhs) typed
     rw [← arithmeticRow_eq] at projection
     have code := placed.projection.trans projection
-    exact (SpecLoop.checked_step code left right (checked.bounds lo hi lo' hi')).matches joined
+    exact (SpecLoop.wrap_step code left right).matches joined
   | boxParam placed read joined =>
     exact (SpecLoop.box_step placed.projection read).matches joined
   | @boxResult op l r dst _ _ _ checked old placed typed lo hi lo' hi' left right value joined =>

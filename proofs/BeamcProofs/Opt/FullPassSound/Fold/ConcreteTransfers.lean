@@ -183,6 +183,10 @@ theorem reference_arithmetic_transfer {op : I64Op} {failure : Option ssa.BlockId
         · exact bounded value has (by simpa only [checked, has, ite_true] using typed) seen
         · have invalid : (ok false : Result Bool) = ok true := by
             simpa only [checked, ite_eq_right has] using typed
-          cases Result.ok_injective invalid) seen
+          cases Result.ok_injective invalid) (fun hn => by
+        have hs : failure.isSome = false := by cases failure <;> simp_all
+        have unchecked : (ok false : Result Bool) = ok term := by
+          simpa only [checked, hs, Bool.false_eq_true, ite_false] using typed
+        exact (Result.ok_injective unchecked).symm) seen
 
 end BeamcProofs.Opt.FullPassSound.Fold

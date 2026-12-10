@@ -66,7 +66,7 @@ local elab "machinePrivate%" helper:ident : term => do
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
 /-- `FullMachine.returnCall` (private there). -/
-private abbrev returnCallM := machinePrivate% returnCall
+private abbrev returnCallM {World : Type} := @BeamcProofs.Spec.FullMachine.returnCall World
 
 /-- Erasing every frame's dead registers keeps the relation, for a reachable state. -/
 theorem StateRel.eraseAll_reachable {core : ssa.SsaProgram} {external : Exports}

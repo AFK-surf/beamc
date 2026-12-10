@@ -223,7 +223,7 @@ local elab "machineHelper%" helper:ident : term => do
   let moduleName := `BeamcProofs.Spec.FullMachine
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
-private abbrev returnCallImpl := machineHelper% returnCall
+private abbrev returnCallImpl {World : Type} := @BeamcProofs.Spec.FullMachine.returnCall World
 
 private theorem returnValues_budget (s : State World) (budget : Nat) (values : List FullVal) :
     observedResult (returnValues (withBudget s budget) values) = observedResult (returnValues s values) := by
