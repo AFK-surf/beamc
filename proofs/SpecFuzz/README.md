@@ -10,7 +10,7 @@ compiles to the instruction the frontend lowers to that primitive.
 | `corpus/cases.txt` | Seeded corpus: `Id\tPrim\tArgs` (term syntax in `scripts/specfuzz/sfterm.py`). |
 | `corpus/otp.txt` | OTP 29.1.2 results (the golden file). |
 | `corpus/known_module.tsv` | Module-level spec mismatches accepted by `tools/diff-fuzz/diff_beam.py --known` (seed 20261201, 1080 modules): the executed/skipped counts and, per mismatch, id, OTP, Lean and beamc results, label. |
-| `corpus/known_module_v1.tsv` | The same for `--count 1080 --v1-count 240`. It also records OTP/beamc mismatches of programs the runner skips (Lean column `null`), and beamc-only ones (Lean agrees with OTP), labelled with the runtime owner. |
+| `corpus/known_module_v1.tsv` | The v1 section (ids from 100000) for `--count 1080 --v1-count 240`, used together with `known_module.tsv` (`--known` twice): its `#SF v1=240` line holds the executed/skipped counts and the skipped ids. It also records OTP/beamc mismatches of programs the runner skips (Lean column `null`), and beamc-only ones (Lean agrees with OTP), labelled with the runtime owner. |
 | `corpus/known.tsv` | Open spec discrepancies: id, prim, OTP / spec / beamc results, label. |
 
 Prim keys `bif …` and `guard …` are BIFs the spec leaves to `Runtime.invokeBif`; they are
@@ -81,7 +81,23 @@ linkage makes builtins, are answered by OTP itself: the runner answers a call it
 answer for speculatively and prints a `REQ` line, `tools/diff-fuzz/bif_oracle.py` asks OTP
 29.1.2 and appends the answers up to the first wrong speculation, and the runner is rerun
 until no `PEND` line is left. A speculative exception halts the run, so a wrong guess never
-steers control flow. beamc links the real stdlib (`--tree-shake`).
+steers control flow. beamc links the real stdlib (`--tree-shake`). Each answer line carries
+the request it answers (`id k mod fun n args… | outcome`); an answer given for another request
+(an answers file from another corpus, spec or runner) is reported as `ORACLE_DESYNC`.
+
+What this checks and what it does not:
+
+- The Lean column's BIF results are OTP's answers, for every pure BIF of `supportedBif` and the
+  33 `lists`/`maps` functions of `stdlibPure`, in v0 and v1 alike. The spec is checked around
+  them: control flow, exception propagation, the order of sends, term construction. Where the
+  spec agrees with OTP, it agrees given OTP's BIF answers; the `v1_stdlib_*` programs agree on
+  the Lean side by construction and test beamc against OTP.
+- The linkage is a test linkage. The top-level theorem's `Linkage.builtin` is the runtime's
+  builtin registry (`Top/F0/External.lean`), where `lists`/`maps` are not builtins: beamc
+  compiles them from the stdlib. Running the stdlib modules as part of the source program
+  is open (most stdlib modules do not project yet).
+- `bif_oracle.py` cannot send operands without term syntax (pids, funs, references) to OTP;
+  such a request keeps the runner's own answer and is counted as `unverified`.
 
 ```sh
 python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --dump-decoded decoded.txt
@@ -92,7 +108,7 @@ while (cd proofs && SF_BIF_ANSWERS=../answers.txt \
   python3 tools/diff-fuzz/bif_oracle.py --lean-out lean.txt --answers answers.txt --otp-bin …
 done
 python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --lean-out lean.txt \
-  --known proofs/SpecFuzz/corpus/known_module_v1.tsv
+  --known proofs/SpecFuzz/corpus/known_module.tsv --known proofs/SpecFuzz/corpus/known_module_v1.tsv
 ```
 
 The OTP dispatcher loads a program's modules before calling it (OTP loads modules on first

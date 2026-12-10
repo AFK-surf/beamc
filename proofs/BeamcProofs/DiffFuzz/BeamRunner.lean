@@ -362,7 +362,9 @@ private def supportedBif (modName funName : String) (arity : Nat) : Bool :=
 structure FuzzWorld where
   pending : List (Bool × FullVal) := []
   nextRef : Nat := 1
-  /-- OTP's answers to this module's pure BIF calls, in call order (`SF_BIF_ANSWERS`). -/
+  /-- OTP's answers to this module's pure BIF calls, in call order (`SF_BIF_ANSWERS`). The
+  run takes the k-th answer for the k-th call; `runLine` then checks that each answer was
+  given for that very request (`requestKey`). -/
   answers : Array BifOutcome := #[]
   /-- Every pure BIF request in call order, with the outcome the run used. -/
   log : Array (BifRequest × BifOutcome) := #[]
@@ -836,6 +838,13 @@ private def decodeRaw (bytesHex : String) : Except String BeamModule :=
     | .ok (.Err _) => .error "decode_module_rejected"
     | _ => .error "decode_module_failed"
 
+/-- A request as text: module and function (hex), arity, arguments (`sfterm`; `?` where a
+value has no term syntax). `REQ` lines and the answers file use it to tie an answer to the
+request it answers. -/
+private def requestKey (names : List String) (m f : Nat) (args : List FullVal) : String :=
+  s!"{hexEncodeString (names[m]?.getD "")} {hexEncodeString (names[f]?.getD "")} {args.length}" ++
+    String.join (args.map fun a => " " ++ (sfEncode names a).getD "?")
+
 /-- The pid the module-level corpus passes as `Sink`: its sends are the observed trace. -/
 private def sinkPid : EntityId := ⟨0, 0, 2, 0⟩
 
@@ -861,7 +870,7 @@ its pure BIF calls (`V …` / `X …` lines, in call order); past them `evalBif`
 speculatively and each such request is printed as a `REQ` line for
 `tools/diff-fuzz/bif_oracle.py`. With a sink argument the result is `{Result, Sends}`,
 `Sends` being the messages sent to the sink in order (what the OTP dispatcher reports). -/
-private def runLine (answers : List String) (line : String) : String :=
+private def runLine (answers : List (String × String)) (line : String) : String :=
   let toks := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
   match toks with
   | "RAW" :: id :: entryHex :: modsHex :: argToks =>
@@ -909,7 +918,7 @@ private def runLine (answers : List String) (line : String) : String :=
     let decoded : Option ((List FullVal × Array BifOutcome) × Array String) :=
       (do
         let args ← argToks.mapM sfEntryArg
-        let outs ← answers.mapM sfOutcome
+        let outs ← answers.mapM fun (p : String × String) => sfOutcome p.2
         return (args, outs.toArray)).run names.toArray
     match prepared?, decoded with
     | .error reason, _ => s!"SKIP {id} {reason} {opsCsv}"
@@ -964,8 +973,16 @@ private def runLine (answers : List String) (line : String) : String :=
           | some (.inl (.exited exc)) =>
             s!"EXC {id} {fmtExcClass exc.cls} {fmtValFuel names 64 (observed exc.reason)} {trSum} {opsCsv}"
         let reqs := pureRequests names tr
+        -- The k-th answer must have been given for the k-th request of this very run: an
+        -- answers file from another runner, spec or corpus is not used silently.
+        let stale := (reqs.zip answers).zipIdx.find?
+          fun (x : ((Nat × Nat × List FullVal × BifOutcome) × (String × String)) × Nat) =>
+            let ((mA, fA, args, _), (key, _)) := x.1
+            requestKey names mA fA args != key
         if last.process.world.log.size > reqs.length then
           s!"ORACLE_DESYNC {id} {last.process.world.log.size} {reqs.length}"
+        else if let some (_, k) := stale then
+          s!"ORACLE_DESYNC {id} answer {k} was given for another request"
         else if reqs.length ≤ answered.size then result
         else
           let enc := fun (v : FullVal) => (sfEncode names v).getD "?"
@@ -973,24 +990,26 @@ private def runLine (answers : List String) (line : String) : String :=
             let outText := match out with
               | .returned v => s!"V {enc v}"
               | .raised e => s!"X {fmtExcClass e.cls} {enc e.reason}"
-            s!"REQ {id} {answered.size + i} {hexEncodeString (names[mA]?.getD "")} " ++
-              s!"{hexEncodeString (names[fA]?.getD "")} {args.length}" ++
-              String.join (args.map fun a => " " ++ enc a) ++ s!" | {outText}"
+            s!"REQ {id} {answered.size + i} {requestKey names mA fA args} | {outText}"
           "\n".intercalate (s!"PEND {id} {result}" :: lines)
       | _ => s!"NO_ENTRY {id} {opsCsv}"
   | _ => "PARSE_ERR"
 
 end BeamcProofs.DiffFuzz.BeamRunner
 
-/-- `SF_BIF_ANSWERS` names a file of `id k V term` / `id k X class reason` lines: OTP's
-outcomes for each module's pure BIF calls (`tools/diff-fuzz/bif_oracle.py`). -/
+/-- `SF_BIF_ANSWERS` names a file of `id k <request> | V term` / `id k <request> | X class
+reason` lines: OTP's outcomes for each module's pure BIF calls, each with the request it
+answers (`tools/diff-fuzz/bif_oracle.py`). -/
 def BeamcProofs.DiffFuzz.BeamRunner.runMain : IO Unit := do
-  let answerLines : Array (String × Nat × String) ← match (← IO.getEnv "SF_BIF_ANSWERS") with
+  let answerLines : Array (String × Nat × String × String) ←
+    match (← IO.getEnv "SF_BIF_ANSWERS") with
     | none => pure #[]
     | some path => do
       let ls ← IO.FS.lines path
-      pure (ls.filterMap fun l => match l.splitOn " " with
-        | id :: k :: rest => some (id, k.toNat!, " ".intercalate rest)
+      pure (ls.filterMap fun l => match l.splitOn " | " with
+        | [head, out] => match head.splitOn " " with
+          | id :: k :: req => some (id, k.toNat!, " ".intercalate req, out)
+          | _ => none
         | _ => none)
   let answersOf := fun (id : String) =>
     ((answerLines.filter (·.1 == id)).qsort (fun a b => a.2.1 < b.2.1)).toList.map (·.2.2)

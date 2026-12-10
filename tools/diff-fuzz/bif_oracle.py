@@ -7,7 +7,10 @@ call order) and, past the recorded ones, speculatively with its own `evalBif`, p
 the reported requests and extends the answers file: for each module the answers up to and
 including the first request where OTP disagrees with the speculation (later requests may
 not happen once that answer is used). Repeat runner and script until no `PEND` remains:
-the module results are then computed with OTP's BIF answers only.
+the module results are then computed with OTP's BIF answers only. Each answer line carries
+its request (`id k mod fun n args… | outcome`); the runner reports `ORACLE_DESYNC` when an
+answer was given for another request, so an answers file never outlives its corpus, spec or
+runner unnoticed.
 
   python3 tools/diff-fuzz/bif_oracle.py --lean-out lean.txt --answers answers.txt --otp-bin …
 """
@@ -102,7 +105,9 @@ def main():
                 if ans is None:
                     ans = spec
                     unverified += 1
-                fh.write(f"{mid} {k} {ans}\n")
+                # The request travels with its answer: the runner uses it only for the very
+                # same request (another corpus, spec or runner gets ORACLE_DESYNC).
+                fh.write(f"{mid} {k} {' '.join([mod, fun, str(len(args)), *args])} | {ans}\n")
                 added += 1
                 if not same(ans, spec):
                     diverged += 1
