@@ -185,7 +185,8 @@ theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
 the final section bytes and compares them with the `compile_program` image. The caches are
 outside the certified build (`SCOPE-NOCACHE`), so no cache-key argument is needed. -/
 def DriverAgrees (obj img : Image) : Prop :=
-  obj.text = img.text ∧ obj.stackMap = img.stackMap ∧ obj.redsSites = img.redsSites
+  obj.text = img.text ∧ obj.stackMap = img.stackMap ∧ obj.redsSites = img.redsSites ∧
+    obj.entries = img.entries
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
