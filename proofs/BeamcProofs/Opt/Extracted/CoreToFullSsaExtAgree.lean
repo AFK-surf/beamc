@@ -43,6 +43,19 @@ theorem mapM_some_of_mem {α β : Type} {g : α → Option β} :
     · exact ⟨y, hy⟩
     · exact mapM_some_of_mem hrest x later
 
+theorem mem_of_mapM_some {α β : Type} {g : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM g = some ys → ∀ y ∈ ys, ∃ x ∈ xs, g x = some y
+  | [], _, e, y, member => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at e
+    subst e
+    simp at member
+  | first :: rest, _, h, y, member => by
+    obtain ⟨z, zs, hz, hrest, rfl⟩ := mapM_cons_some h
+    rcases List.mem_cons.mp member with rfl | later
+    · exact ⟨first, List.mem_cons_self .., hz⟩
+    · obtain ⟨x, hx, hg⟩ := mem_of_mapM_some hrest y later
+      exact ⟨x, List.mem_cons_of_mem _ hx, hg⟩
+
 theorem mapM_mono {α β : Type} {g h : α → Option β}
     (agree : ∀ x y, g x = some y → h x = some y) :
     ∀ {xs : List α} {ys : List β}, xs.mapM g = some ys → xs.mapM h = some ys
@@ -212,6 +225,15 @@ theorem termExt_of_term {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
     termExt f base entry control link = some t := by
   cases control <;> first | exact h | cases h
 
+theorem termBlockExt_of_term {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {control : ssa.SsaTerm} {t : Term} {pc : Nat}
+    (h : term f base entry (fun _ => none) control link = some t) :
+    termBlockExt f base entry control link pc = some (.control t) := by
+  have ext := termExt_of_term h
+  cases control <;> first
+    | (simp only [termBlockExt, ext, Option.map_some]; done)
+    | cases h
+
 theorem blockExt_of_block {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {b : ssa.SsaBlock} {index : Nat} {rows : List Block}
     (noHandler : ∀ e, handlerAt f e = none)
@@ -227,7 +249,7 @@ theorem blockExt_of_block {names : List String} {f : ssa.SsaFunction} {base : Na
       simp only [hbody, hlast, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
         Option.some.injEq] at h
       subst h
-      simp [blockExt, termBlockExt, bodyExt_of_mapM noHandler hbody, termExt_of_term hlast]
+      simp [blockExt, bodyExt_of_mapM noHandler hbody, termBlockExt_of_term hlast]
 
 /-- `functionExt` matches `function` wherever `function` is defined. -/
 theorem functionExt_of_function {names : List String} {f : ssa.SsaFunction} {base : Nat}
