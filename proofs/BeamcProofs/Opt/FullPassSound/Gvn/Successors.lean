@@ -210,7 +210,7 @@ theorem production_dedup_next {input output : opt.cfg.Dedup} {row : List Std.U32
         · omega
       · simp
 
-def targetSegment (starts : Slice Std.U32) (blocks : Std.U32)
+def succTargetSegment (starts : Slice Std.U32) (blocks : Std.U32)
     (target : ssa.BlockId) (segment : Std.U32) : Prop :=
   target < blocks ∧ starts.val[target.val]? = some segment
 
@@ -224,7 +224,7 @@ private theorem push_block_target {input output : opt.cfg.Dedup}
       input.push edges segment
       else ok (input, edges)) = ok (output, targets)) :
     ∃ newRow, targets.val = earlier ++ newRow ∧ DedupRow output newRow ∧
-      ∀ segment, segment ∈ newRow ↔ segment ∈ row ∨ targetSegment starts blocks target segment := by
+      ∀ segment, segment ∈ newRow ↔ segment ∈ row ∨ succTargetSegment starts blocks target segment := by
   by_cases inside : target < blocks
   · simp only [inside, ite_true, lift, bind_ok, bind_eq_ok] at run
     obtain ⟨segment, read, pushed⟩ := run
@@ -234,11 +234,11 @@ private theorem push_block_target {input output : opt.cfg.Dedup}
     obtain ⟨new, buffer, preserved, exactMembers⟩ := production_dedup_push valid before pushed
     refine ⟨new, buffer, preserved, ?_⟩
     intro member
-    rw [exactMembers, targetSegment, lookup]
+    rw [exactMembers, succTargetSegment, lookup]
     simp [inside, or_comm, eq_comm]
   · rw [ite_eq_right inside] at run
     cases Result.ok_injective run
-    exact ⟨row, before, valid, by simp [targetSegment, inside]⟩
+    exact ⟨row, before, valid, by simp [succTargetSegment, inside]⟩
 
 private theorem push_switch_targets {cases : alloc.vec.Vec ssa.SwitchCase}
     {blocks : Std.U32} {starts : Slice Std.U32}
@@ -249,15 +249,15 @@ private theorem push_switch_targets {cases : alloc.vec.Vec ssa.SwitchCase}
       ok (output, targets)) :
     ∃ newRow, targets.val = earlier ++ newRow ∧ DedupRow output newRow ∧
       ∀ segment, segment ∈ newRow ↔ segment ∈ row ∨
-        ∃ arm ∈ cases.val.drop start.val, targetSegment starts blocks arm.target segment := by
+        ∃ arm ∈ cases.val.drop start.val, succTargetSegment starts blocks arm.target segment := by
   let original (segment : Std.U32) := segment ∈ row ∨
-    ∃ arm ∈ cases.val.drop start.val, targetSegment starts blocks arm.target segment
+    ∃ arm ∈ cases.val.drop start.val, succTargetSegment starts blocks arm.target segment
   unfold opt.cfg.push_term_segs_loop at run
   refine Extracted.loop_partial _
     (fun (state, buffer, cursor) => ∃ active, buffer.val = earlier ++ active ∧
       DedupRow state active ∧ ∀ segment,
       (segment ∈ active ∨ ∃ arm ∈ cases.val.drop cursor.val,
-        targetSegment starts blocks arm.target segment) ↔ original segment)
+        succTargetSegment starts blocks arm.target segment) ↔ original segment)
     (fun (state, buffer) => ∃ active, buffer.val = earlier ++ active ∧
       DedupRow state active ∧ ∀ segment, segment ∈ active ↔ original segment)
     ?_ _ ⟨row, before, valid, fun _ => Iff.rfl⟩ _ run
@@ -302,7 +302,7 @@ theorem production_terminator_successors {term : ssa.SsaTerm}
     (run : opt.cfg.push_term_segs term blocks starts input edges = ok (output, targets)) :
     ∃ newRow, targets.val = earlier ++ newRow ∧ DedupRow output newRow ∧
       ∀ segment, segment ∈ newRow ↔ segment ∈ row ∨
-        ∃ target ∈ termTargets term, targetSegment starts blocks target segment := by
+        ∃ target ∈ termTargets term, succTargetSegment starts blocks target segment := by
   cases term <;> simp only [opt.cfg.push_term_segs] at run
   all_goals
     try
@@ -346,7 +346,7 @@ private theorem push_failure_target {input output : opt.cfg.Dedup}
       ok (out, next)
       else ok (edges, input)) = ok (targets, output)) :
     ∃ newRow, targets.val = earlier ++ newRow ∧ DedupRow output newRow ∧
-      ∀ segment, segment ∈ newRow ↔ segment ∈ row ∨ targetSegment starts.slice blocks target segment := by
+      ∀ segment, segment ∈ newRow ↔ segment ∈ row ∨ succTargetSegment starts.slice blocks target segment := by
   by_cases inside : target < blocks
   · simp only [inside, ite_true, bind_eq_ok] at run
     obtain ⟨segment, read, ⟨_, _⟩, pushed, run⟩ := run
@@ -358,11 +358,11 @@ private theorem push_failure_target {input output : opt.cfg.Dedup}
     obtain ⟨new, buffer, preserved, exactMembers⟩ := production_dedup_push valid before pushed
     refine ⟨new, buffer, preserved, ?_⟩
     intro member
-    rw [exactMembers, targetSegment, lookup]
+    rw [exactMembers, succTargetSegment, lookup]
     simp [inside, or_comm, eq_comm]
   · rw [ite_eq_right inside] at run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-    exact ⟨row, before, valid, by simp [targetSegment, inside]⟩
+    exact ⟨row, before, valid, by simp [succTargetSegment, inside]⟩
 
 /-- One failure-edge split appends exactly the failure destination, when it
 is in range, and the instruction's success continuation. It then starts
@@ -386,7 +386,7 @@ theorem production_split_successors
         rows.val.map UScalar.val ++ [outputEdges.val.length % 2 ^ 32] ∧
       DedupRow output [] ∧ nextPc.val = pc.val + 1 ∧ destinations.Nodup ∧
       ∀ segment, segment ∈ destinations ↔
-        segment = continuation ∨ targetSegment starts.slice blocks failure segment := by
+        segment = continuation ∨ succTargetSegment starts.slice blocks failure segment := by
   simp only [opt.cfg.build_seg_loop2_loop0.body] at run
   split at run
   · rw [bind_eq_ok] at run
@@ -464,42 +464,42 @@ private theorem production_without_split
     exact ⟨rfl, rfl, rfl, add1_ok _ _ advanced⟩
   · simp at run
 
-def splitDestination (starts offsets tags : alloc.vec.Vec Std.U32)
+def succSplitDestination (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row pc : Nat) (failure : ssa.BlockId) (segment : Std.U32) : Prop :=
   (∃ base source, offsets.val[row]? = some base ∧
     tags.val[base.val + pc]? = some source ∧ segment.val = source.val + 1) ∨
-  targetSegment starts.slice blocks failure segment
+  succTargetSegment starts.slice blocks failure segment
 
-def failureRows (starts offsets tags : alloc.vec.Vec Std.U32)
+def succFailureRows (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) (pc : Nat) : List ssa.SsaInstr → List (Std.U32 → Prop)
   | [] => []
   | instruction :: rest =>
-    let remaining := failureRows starts offsets tags blocks row (pc + 1) rest
+    let remaining := succFailureRows starts offsets tags blocks row (pc + 1) rest
     match edgeOf instruction with
     | none => remaining
-    | some target => splitDestination starts offsets tags blocks row pc target :: remaining
+    | some target => succSplitDestination starts offsets tags blocks row pc target :: remaining
 
 private def csrRowEnds (offset : Nat) : List (List Std.U32) → List Nat
   | [] => []
   | row :: rest =>
     (offset + row.length) % 2 ^ 32 :: csrRowEnds (offset + row.length) rest
 
-def rowRecords (actual : List Std.U32) (expected : Std.U32 → Prop) : Prop :=
+def succRowRecords (actual : List Std.U32) (expected : Std.U32 → Prop) : Prop :=
   actual.Nodup ∧ ∀ segment, segment ∈ actual ↔ expected segment
 
-private theorem rowRecords_snoc {previous : List (List Std.U32)} {expected : List (Std.U32 → Prop)}
+private theorem succRowRecords_snoc {previous : List (List Std.U32)} {expected : List (Std.U32 → Prop)}
     {current : List Std.U32} {spec : Std.U32 → Prop}
-    (rows : List.Forall₂ rowRecords previous expected) (last : rowRecords current spec) :
-    List.Forall₂ rowRecords (previous ++ [current]) (expected ++ [spec]) := by
+    (rows : List.Forall₂ succRowRecords previous expected) (last : succRowRecords current spec) :
+    List.Forall₂ succRowRecords (previous ++ [current]) (expected ++ [spec]) := by
   induction rows with
   | nil => exact .cons last .nil
   | cons first _ ih => exact .cons first ih
 
-private theorem rowRecords_append
+private theorem succRowRecords_append
     {left right : List (List Std.U32)} {leftSpec rightSpec : List (Std.U32 → Prop)}
-    (first : List.Forall₂ rowRecords left leftSpec)
-    (second : List.Forall₂ rowRecords right rightSpec) :
-    List.Forall₂ rowRecords (left ++ right) (leftSpec ++ rightSpec) := by
+    (first : List.Forall₂ succRowRecords left leftSpec)
+    (second : List.Forall₂ succRowRecords right rightSpec) :
+    List.Forall₂ succRowRecords (left ++ right) (leftSpec ++ rightSpec) := by
   induction first with
   | nil => exact second
   | cons row _ ih => exact .cons row ih
@@ -526,22 +526,22 @@ theorem production_block_split_rows
       ok (outputRows, outputEdges, output, term)) :
     ∃ completed, outputEdges.val = edges.val ++ completed.flatten ∧
       outputRows.val.map UScalar.val = rows.val.map UScalar.val ++ csrRowEnds edges.val.length completed ∧
-      List.Forall₂ rowRecords completed
-        (failureRows starts offsets tags blocks row.val pc.val (block.instrs.val.drop pc.val)) ∧
+      List.Forall₂ succRowRecords completed
+        (succFailureRows starts offsets tags blocks row.val pc.val (block.instrs.val.drop pc.val)) ∧
       DedupRow output [] ∧ term = block.term := by
   let pending (cursor : Nat) :=
-    failureRows starts offsets tags blocks row.val cursor (block.instrs.val.drop cursor)
+    succFailureRows starts offsets tags blocks row.val cursor (block.instrs.val.drop cursor)
   unfold opt.cfg.build_seg_loop2_loop0 at run
   refine Extracted.loop_partial _
     (fun (ends, buffer, marks, cursor) => ∃ completed expected,
       buffer.val = edges.val ++ completed.flatten ∧
       ends.val.map UScalar.val = rows.val.map UScalar.val ++ csrRowEnds edges.val.length completed ∧
-      List.Forall₂ rowRecords completed expected ∧ expected ++ pending cursor.val = pending pc.val ∧
+      List.Forall₂ succRowRecords completed expected ∧ expected ++ pending cursor.val = pending pc.val ∧
       DedupRow marks [])
     (fun (ends, buffer, marks, term) => ∃ completed,
       buffer.val = edges.val ++ completed.flatten ∧
       ends.val.map UScalar.val = rows.val.map UScalar.val ++ csrRowEnds edges.val.length completed ∧
-      List.Forall₂ rowRecords completed (pending pc.val) ∧ DedupRow marks [] ∧ term = block.term)
+      List.Forall₂ succRowRecords completed (pending pc.val) ∧ DedupRow marks [] ∧ term = block.term)
     ?_ _ ⟨[], [], by simp, by simp [csrRowEnds], .nil, rfl, empty⟩ _ run
   rintro ⟨ends, buffer, marks, cursor⟩ ⟨completed, expected, contents, cuts, recorded, remaining, empty⟩
   constructor
@@ -553,7 +553,7 @@ theorem production_block_split_rows
       cases Result.ok_injective done
       have exhausted : block.instrs.val.length ≤ cursor.val := Nat.le_of_not_gt (by simpa using outside)
       have allRows : expected = pending pc.val := by
-        simpa [pending, List.drop_eq_nil_of_le exhausted, failureRows] using remaining
+        simpa [pending, List.drop_eq_nil_of_le exhausted, succFailureRows] using remaining
       exact ⟨completed, contents, cuts, allRows ▸ recorded, empty, rfl⟩
   · rintro ⟨outputEnds, outputBuffer, outputMarks, next⟩ step
     by_cases inBlock : cursor < block.instrs.len
@@ -564,9 +564,9 @@ theorem production_block_split_rows
       have unroll : pending cursor.val =
           match edgeOf instruction with
           | none => pending (cursor.val + 1)
-          | some target => splitDestination starts offsets tags blocks row.val cursor.val target ::
+          | some target => succSplitDestination starts offsets tags blocks row.val cursor.val target ::
               pending (cursor.val + 1) := by
-        simp only [pending, List.drop_eq_getElem_cons inside, failureRows, instruction]
+        simp only [pending, List.drop_eq_getElem_cons inside, succFailureRows, instruction]
       cases successor : edgeOf instruction with
       | none =>
         have checked : opt.ir.instr_side_exit instruction = ok none :=
@@ -582,10 +582,10 @@ theorem production_block_split_rows
         obtain ⟨source, continuation, successors, ⟨base, flat, baseAt, flatAt, sourceAt⟩,
           continuationAt, outputContents, boundaries, nextEmpty, nextAt, nodupS, members⟩ :=
           production_split_successors read checked empty step
-        have rowExact : rowRecords successors
-            (splitDestination starts offsets tags blocks row.val cursor.val failure) := by
+        have rowExact : succRowRecords successors
+            (succSplitDestination starts offsets tags blocks row.val cursor.val failure) := by
           refine ⟨nodupS, fun segment => ?_⟩
-          rw [members, splitDestination]
+          rw [members, succSplitDestination]
           refine or_congr ?_ Iff.rfl
           constructor
           · rintro rfl
@@ -598,7 +598,7 @@ theorem production_block_split_rows
             subst otherSource
             exact UScalar.eq_of_val_eq (continued.trans continuationAt.symm)
         refine ⟨completed ++ [successors], expected ++ [_], ?_, ?_,
-          rowRecords_snoc recorded rowExact, ?_, nextEmpty⟩
+          succRowRecords_snoc recorded rowExact, ?_, nextEmpty⟩
         · simp [outputContents, contents, List.append_assoc]
         · rw [boundaries, cuts, csrRowEnds_snoc, List.append_assoc, outputContents, contents]
           simp [Nat.add_assoc]
@@ -606,16 +606,16 @@ theorem production_block_split_rows
           simpa only [successor, unroll] using remaining
     · simp [opt.cfg.build_seg_loop2_loop0.body, inBlock] at step
 
-def terminatorRow (starts : Slice Std.U32) (blocks : Std.U32)
+def succTerminatorRow (starts : Slice Std.U32) (blocks : Std.U32)
     (term : ssa.SsaTerm) (segment : Std.U32) : Prop :=
-  ∃ target ∈ termTargets term, targetSegment starts blocks target segment
+  ∃ target ∈ termTargets term, succTargetSegment starts blocks target segment
 
-def functionRows (starts offsets tags : alloc.vec.Vec Std.U32)
+def succFunctionRows (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) : List ssa.SsaBlock → List (Std.U32 → Prop)
   | [] => []
   | block :: rest =>
-    failureRows starts offsets tags blocks row 0 block.instrs.val ++
-      terminatorRow starts.slice blocks block.term :: functionRows starts offsets tags blocks (row + 1) rest
+    succFailureRows starts offsets tags blocks row 0 block.instrs.val ++
+      succTerminatorRow starts.slice blocks block.term :: succFunctionRows starts offsets tags blocks (row + 1) rest
 
 private def csrRowStarts (offset : Nat) : List (List Std.U32) → List Nat
   | [] => []
@@ -646,20 +646,20 @@ theorem production_function_successors
       rows edges blocks input = ok (outputRows, outputEdges)) :
     ∃ completed, outputEdges.val = edges.val ++ completed.flatten ∧
       outputRows.val.map UScalar.val = rows.val.map UScalar.val ++ csrRowStarts edges.val.length completed ∧
-      List.Forall₂ rowRecords completed
-        (functionRows starts offsets tags blocks start.val (source.val.drop start.val)) := by
-  let pending (cursor : Nat) := functionRows starts offsets tags blocks cursor (source.val.drop cursor)
+      List.Forall₂ succRowRecords completed
+        (succFunctionRows starts offsets tags blocks start.val (source.val.drop start.val)) := by
+  let pending (cursor : Nat) := succFunctionRows starts offsets tags blocks cursor (source.val.drop cursor)
   unfold opt.cfg.build_seg_loop2 at run
   refine Extracted.loop_partial _
     (fun (cursor, cuts, buffer, marks) => ∃ completed expected activeRow,
       buffer.val = edges.val ++ completed.flatten ∧
       cuts.val.map UScalar.val = rows.val.map UScalar.val ++ csrRowStarts edges.val.length completed ∧
-      List.Forall₂ rowRecords completed expected ∧ expected ++ pending cursor.val = pending start.val ∧
+      List.Forall₂ succRowRecords completed expected ∧ expected ++ pending cursor.val = pending start.val ∧
       DedupRow marks activeRow)
     (fun (cuts, buffer) => ∃ completed,
       buffer.val = edges.val ++ completed.flatten ∧
       cuts.val.map UScalar.val = rows.val.map UScalar.val ++ csrRowStarts edges.val.length completed ∧
-      List.Forall₂ rowRecords completed (pending start.val))
+      List.Forall₂ succRowRecords completed (pending start.val))
     ?_ _ ⟨[], [], active, by simp, by simp [csrRowStarts], .nil, rfl, valid⟩ _ run
   rintro ⟨cursor, cuts, buffer, marks⟩
     ⟨completed, expected, activeRow, contents, boundaries, recorded, remaining, valid⟩
@@ -672,7 +672,7 @@ theorem production_function_successors
       cases Result.ok_injective done
       have finished : source.val.length ≤ cursor.val := Nat.le_of_not_gt (by simpa using outside)
       have allRows : expected = pending start.val := by
-        simpa [pending, List.drop_eq_nil_of_le finished, functionRows] using remaining
+        simpa [pending, List.drop_eq_nil_of_le finished, succFunctionRows] using remaining
       exact ⟨completed, contents, boundaries, allRows ▸ recorded⟩
   · rintro ⟨next, outputCuts, outputBuffer, outputMarks⟩ step
     simp only [opt.cfg.build_seg_loop2.body] at step
@@ -692,16 +692,16 @@ theorem production_function_successors
         production_block_split_rows (production_dedup_next valid reset) splits
       obtain ⟨last, finalContents, finalMarks, lastMembers⟩ :=
         production_terminator_successors atTerm (by simpa using splitContents) terminated
-      have termRecord : rowRecords last (terminatorRow starts.slice blocks block.term) := by
+      have termRecord : succRowRecords last (succTerminatorRow starts.slice blocks block.term) := by
         refine ⟨finalMarks.nodup, fun segment => ?_⟩
-        simpa [terminatorRow, targetSegment, alloc.vec.Vec.val] using lastMembers segment
-      let specs := failureRows starts offsets tags blocks cursor.val 0 block.instrs.val ++
-        [terminatorRow starts.slice blocks block.term]
-      have seen : List.Forall₂ rowRecords (splitRows ++ [last]) specs := by
-        apply rowRecords_snoc _ termRecord
+        simpa [succTerminatorRow, succTargetSegment, alloc.vec.Vec.val] using lastMembers segment
+      let specs := succFailureRows starts offsets tags blocks cursor.val 0 block.instrs.val ++
+        [succTerminatorRow starts.slice blocks block.term]
+      have seen : List.Forall₂ succRowRecords (splitRows ++ [last]) specs := by
+        apply succRowRecords_snoc _ termRecord
         simpa only [UScalar.ofNatCore_val_eq, List.drop_zero] using splitRecords
       refine ⟨completed ++ (splitRows ++ [last]), expected ++ specs, last, ?_, ?_,
-        rowRecords_append recorded seen, ?_, finalMarks⟩
+        succRowRecords_append recorded seen, ?_, finalMarks⟩
       · simp [finalContents, contents, List.append_assoc]
       · have size : buffer.val.length = edges.val.length + completed.flatten.length := by
           simpa only [List.length_append] using congrArg List.length contents
@@ -711,7 +711,7 @@ theorem production_function_successors
       · have nextAt := add1_ok _ _ advanced
         rw [nextAt, List.append_assoc]
         have atBlock : pending cursor.val = specs ++ pending (cursor.val + 1) := by
-          simp [pending, List.drop_eq_getElem_cons inside, ← stored, functionRows, specs]
+          simp [pending, List.drop_eq_getElem_cons inside, ← stored, succFunctionRows, specs]
         simpa only [← atBlock] using remaining
     · simp at step
 
@@ -734,8 +734,8 @@ private theorem production_dominator_input_with_bound {f : ssa.SsaFunction} {gra
       (SegmentEdgesFit f graph → edges.val.length < 2 ^ 32) ∧
       edges.val = rows.flatten ∧
       starts.val.map UScalar.val = csrRowStarts 0 rows ++ [edges.val.length % 2 ^ 32] ∧
-      List.Forall₂ rowRecords rows
-        (functionRows graph.seg_start graph.ibase graph.iseg
+      List.Forall₂ succRowRecords rows
+        (succFunctionRows graph.seg_start graph.ibase graph.iseg
           (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val) := by
   simp only [opt.cfg.build_seg, bind_eq_ok, lift, bind_ok] at run
   obtain ⟨_, _, _, _, ⟨starts, offsets, tags, total⟩, _, run⟩ := run
@@ -765,28 +765,28 @@ theorem production_dominator_input {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg
         ok (graph.dom_pre, graph.dom_last) ∧
       edges.val = rows.flatten ∧
       starts.val.map UScalar.val = csrRowStarts 0 rows ++ [edges.val.length % 2 ^ 32] ∧
-      List.Forall₂ rowRecords rows
-        (functionRows graph.seg_start graph.ibase graph.iseg
+      List.Forall₂ succRowRecords rows
+        (succFunctionRows graph.seg_start graph.ibase graph.iseg
           (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val) := by
   obtain ⟨starts, edges, rows, solved, _, contents, positions, recorded⟩ :=
     production_dominator_input_with_bound run
   exact ⟨starts, edges, rows, solved, contents, positions, recorded⟩
 
-private theorem failureRows_size (starts offsets tags : alloc.vec.Vec Std.U32)
+private theorem succFailureRows_size (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row pc : Nat) (instructions : List ssa.SsaInstr) :
-    (failureRows starts offsets tags blocks row pc instructions).length = sideExitCount instructions := by
+    (succFailureRows starts offsets tags blocks row pc instructions).length = sideExitCount instructions := by
   induction instructions generalizing pc with
   | nil => rfl
   | cons instruction rest ih =>
-    cases exit : edgeOf instruction <;> simp [failureRows, sideExitCount, exit, ih]
+    cases exit : edgeOf instruction <;> simp [succFailureRows, sideExitCount, exit, ih]
 
-private theorem functionRows_size (starts offsets tags : alloc.vec.Vec Std.U32)
+private theorem succFunctionRows_size (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) (source : List ssa.SsaBlock) :
-    (functionRows starts offsets tags blocks row source).length = segmentCount source := by
+    (succFunctionRows starts offsets tags blocks row source).length = segmentCount source := by
   induction source generalizing row with
   | nil => rfl
   | cons block rest ih =>
-    simp only [functionRows, List.length_append, List.length_cons, failureRows_size, ih,
+    simp only [succFunctionRows, List.length_append, List.length_cons, succFailureRows_size, ih,
       segmentCount, List.map_cons, List.sum_cons]
     omega
 
@@ -807,7 +807,7 @@ theorem production_dominator_input_sized {f : ssa.SsaFunction} {graph : opt.cfg.
   have total := (production_segments run).2.2.1
   rw [numberBlocks_total, Nat.zero_add] at total
   have size := records.length_eq
-  rw [functionRows_size] at size
+  rw [succFunctionRows_size] at size
   have boundaryLength := congrArg List.length positions
   simp only [List.length_map, List.length_append, List.length_singleton, csrRowStarts_size] at boundaryLength
   exact ⟨starts, edges, solved, by omega⟩
@@ -878,7 +878,7 @@ outcomes of side-exiting instructions. -/
 def SegmentSuccessor (f : ssa.SsaFunction) (graph : opt.cfg.SegCfg)
     (source target : Std.U32) : Prop :=
   ∃ row : Std.U32 → Prop,
-    (functionRows graph.seg_start graph.ibase graph.iseg
+    (succFunctionRows graph.seg_start graph.ibase graph.iseg
       (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val)[source.val]? = some row ∧ row target
 
 private theorem scalar_at_mapped {values : List Std.U32} {index expected : Nat}
@@ -960,9 +960,9 @@ private theorem csr_row_members {starts edges : alloc.vec.Vec Std.U32}
         (readSlot (show first.val ≤ first.val + index by omega) upper).trans (by simpa using found)
 
 private theorem rowRecord_at {rows : List (List Std.U32)} {specs : List (Std.U32 → Prop)}
-    (records : List.Forall₂ rowRecords rows specs) (index : Nat) {row : List Std.U32}
+    (records : List.Forall₂ succRowRecords rows specs) (index : Nat) {row : List Std.U32}
     (read : rows[index]? = some row) :
-    ∃ spec, specs[index]? = some spec ∧ rowRecords row spec := by
+    ∃ spec, specs[index]? = some spec ∧ succRowRecords row spec := by
   induction records generalizing index with
   | nil => simp at read
   | cons records rest ih =>
@@ -978,14 +978,14 @@ private theorem csr_layout {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     (built : opt.cfg.build_seg f = ok graph)
     (contents : edges.val = rows.flatten)
     (positions : starts.val.map UScalar.val = csrRowStarts 0 rows ++ [edges.val.length % 2 ^ 32])
-    (records : List.Forall₂ rowRecords rows
-      (functionRows graph.seg_start graph.ibase graph.iseg (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val)) :
+    (records : List.Forall₂ succRowRecords rows
+      (succFunctionRows graph.seg_start graph.ibase graph.iseg (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val)) :
     starts.val.length = graph.total.val + 1 ∧
     (edges.val.length < 2 ^ 32 → ∀ source target,
       CsrSuccessor starts.deref edges.deref source target ↔ SegmentSuccessor f graph source target) := by
   have total := (production_segments built).2.2.1
   rw [numberBlocks_total, Nat.zero_add] at total
-  have specsLength := functionRows_size graph.seg_start graph.ibase graph.iseg
+  have specsLength := succFunctionRows_size graph.seg_start graph.ibase graph.iseg
     (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val
   rw [← total] at specsLength
   have rowLength := records.length_eq.trans specsLength
@@ -1007,7 +1007,7 @@ private theorem csr_layout {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     have notRead : starts.deref.val[source.val + 1]? = none := by
       have upper : starts.val.length ≤ source.val + 1 := by omega
       simpa [alloc.vec.Vec.val] using List.getElem?_eq_none (l := starts.val) upper
-    have noRow : (functionRows graph.seg_start graph.ibase graph.iseg
+    have noRow : (succFunctionRows graph.seg_start graph.ibase graph.iseg
         (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val)[source.val]? = none :=
       List.getElem?_eq_none (specsLength ▸ outside)
     constructor
@@ -1097,53 +1097,53 @@ theorem production_checked_source_dominates {f : ssa.SsaFunction} {graph : opt.c
   exact ⟨starts, edges, numbered, fun fits =>
     segmentDominates_of_csr (layout fits) (checked_solver_dominates numbered sized checked)⟩
 
-private theorem functionRows_append (starts offsets tags : alloc.vec.Vec Std.U32)
+private theorem succFunctionRows_append (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row : Nat) (earlier later : List ssa.SsaBlock) :
-    functionRows starts offsets tags blocks row (earlier ++ later) =
-      functionRows starts offsets tags blocks row earlier ++
-        functionRows starts offsets tags blocks (row + earlier.length) later := by
+    succFunctionRows starts offsets tags blocks row (earlier ++ later) =
+      succFunctionRows starts offsets tags blocks row earlier ++
+        succFunctionRows starts offsets tags blocks (row + earlier.length) later := by
   induction earlier generalizing row with
-  | nil => simp [functionRows]
+  | nil => simp [succFunctionRows]
   | cons block rest ih =>
     have next : row + 1 + rest.length = row + (block :: rest).length := by
       simp only [List.length_cons]
       omega
-    simp only [List.cons_append, functionRows, ih, next, List.append_assoc]
+    simp only [List.cons_append, succFunctionRows, ih, next, List.append_assoc]
 
-private theorem failureRows_append (starts offsets tags : alloc.vec.Vec Std.U32)
+private theorem succFailureRows_append (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row pc : Nat) (earlier later : List ssa.SsaInstr) :
-    failureRows starts offsets tags blocks row pc (earlier ++ later) =
-      failureRows starts offsets tags blocks row pc earlier ++
-        failureRows starts offsets tags blocks row (pc + earlier.length) later := by
+    succFailureRows starts offsets tags blocks row pc (earlier ++ later) =
+      succFailureRows starts offsets tags blocks row pc earlier ++
+        succFailureRows starts offsets tags blocks row (pc + earlier.length) later := by
   induction earlier generalizing pc with
-  | nil => simp [failureRows]
+  | nil => simp [succFailureRows]
   | cons instruction rest ih =>
     have next : pc + 1 + rest.length = pc + (instruction :: rest).length := by
       simp only [List.length_cons]
       omega
     cases side : edgeOf instruction <;>
-      simp only [List.cons_append, failureRows, side, ih, next]
+      simp only [List.cons_append, succFailureRows, side, ih, next]
 
-private theorem functionRows_at_block (starts offsets tags : alloc.vec.Vec Std.U32)
+private theorem succFunctionRows_at_block (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (earlier later : List ssa.SsaBlock) (block : ssa.SsaBlock)
     (withinBlock : Nat) :
-    (functionRows starts offsets tags blocks 0 (earlier ++ block :: later))[
+    (succFunctionRows starts offsets tags blocks 0 (earlier ++ block :: later))[
         segmentCount earlier + withinBlock]? =
-      (failureRows starts offsets tags blocks earlier.length 0 block.instrs.val ++
-        terminatorRow starts.slice blocks block.term ::
-          functionRows starts offsets tags blocks (earlier.length + 1) later)[withinBlock]? := by
-  rw [functionRows_append, List.getElem?_append_right (by rw [functionRows_size]; omega),
-    functionRows_size]
-  simp [functionRows]
+      (succFailureRows starts offsets tags blocks earlier.length 0 block.instrs.val ++
+        succTerminatorRow starts.slice blocks block.term ::
+          succFunctionRows starts offsets tags blocks (earlier.length + 1) later)[withinBlock]? := by
+  rw [succFunctionRows_append, List.getElem?_append_right (by rw [succFunctionRows_size]; omega),
+    succFunctionRows_size]
+  simp [succFunctionRows]
 
 private theorem failureRow_at_instruction (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (block pc : Nat) (earlier later : List ssa.SsaInstr)
     {instruction : ssa.SsaInstr} {target : ssa.BlockId} (side : edgeOf instruction = some target) :
-    (failureRows starts offsets tags blocks block pc (earlier ++ instruction :: later))[
+    (succFailureRows starts offsets tags blocks block pc (earlier ++ instruction :: later))[
         sideExitCount earlier]? =
-      some (splitDestination starts offsets tags blocks block (pc + earlier.length) target) := by
-  rw [failureRows_append, List.getElem?_append_right (by rw [failureRows_size]), failureRows_size]
-  simp [failureRows, side]
+      some (succSplitDestination starts offsets tags blocks block (pc + earlier.length) target) := by
+  rw [succFailureRows_append, List.getElem?_append_right (by rw [succFailureRows_size]), succFailureRows_size]
+  simp [succFailureRows, side]
 
 private theorem side_exit_successor_row {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     {block : ssa.SsaBlock} {priorBlocks followingBlocks : List ssa.SsaBlock}
@@ -1153,11 +1153,11 @@ private theorem side_exit_successor_row {f : ssa.SsaFunction} {graph : opt.cfg.S
     (side : edgeOf instruction = some failure)
     {source target : Std.U32}
     (atSource : source.val = segmentCount priorBlocks + sideExitCount before)
-    (spec : splitDestination graph.seg_start graph.ibase graph.iseg
+    (spec : succSplitDestination graph.seg_start graph.ibase graph.iseg
       (UScalar.cast .U32 f.blocks.len) priorBlocks.length before.length failure target) :
     SegmentSuccessor f graph source target := by
   refine ⟨_, ?_, spec⟩
-  rw [blocks, atSource, functionRows_at_block, atInstruction]
+  rw [blocks, atSource, succFunctionRows_at_block, atInstruction]
   have known := failureRow_at_instruction graph.seg_start graph.ibase graph.iseg
     (UScalar.cast .U32 f.blocks.len) priorBlocks.length 0 before after side
   have valid := (List.getElem?_eq_some_iff.mp known).1
@@ -1202,9 +1202,9 @@ theorem source_terminator_segment_edge {f : ssa.SsaFunction} {graph : opt.cfg.Se
     (valid : destination < UScalar.cast .U32 f.blocks.len)
     (atTarget : graph.seg_start.val[destination.val]? = some target) :
     SegmentSuccessor f graph source target := by
-  refine ⟨terminatorRow graph.seg_start.slice (UScalar.cast .U32 f.blocks.len) block.term, ?_, ?_⟩
-  · rw [blocks, atSource, functionRows_at_block,
-      List.getElem?_append_right (by rw [failureRows_size]), failureRows_size, Nat.sub_self]
+  refine ⟨succTerminatorRow graph.seg_start.slice (UScalar.cast .U32 f.blocks.len) block.term, ?_, ?_⟩
+  · rw [blocks, atSource, succFunctionRows_at_block,
+      List.getElem?_append_right (by rw [succFailureRows_size]), succFailureRows_size, Nat.sub_self]
     rfl
   · exact ⟨destination, listed, valid, by simpa [alloc.vec.Vec.val] using atTarget⟩
 

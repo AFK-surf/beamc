@@ -375,54 +375,58 @@ mod tests {
     use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaTerm};
     use alloc::vec;
 
-    /// An exit-free `Add` does not replace a later `Add` with an overflow exit (that row's
-    /// overflow branch would be lost), and neither the other way round.
+    /// An exit-free `Add` and an `Add` with an overflow exit of the same operands never replace
+    /// each other, in either order: an exit-free row first would drop the checked row's overflow
+    /// branch, and a checked row first is given up to keep one key shape.
     #[test]
     fn exit_free_arithmetic_does_not_replace_checked_arithmetic() {
         let (a, b) = (ValId(0), ValId(1));
-        let instrs = vec![
-            SsaInstr::Add {
-                dst: ValId(2),
-                lhs: a,
-                rhs: b,
-                overflow: None,
-            },
-            SsaInstr::Add {
-                dst: ValId(3),
-                lhs: a,
-                rhs: b,
-                overflow: Some(BlockId(1)),
-            },
-        ];
-        let mut p = SsaProgram {
-            functions: vec![SsaFunction {
-                id: FuncId(0),
-                mod_atom: 0,
-                fun_atom: 0,
-                arity: 2,
-                conv: CallConv::UnboxedWorker,
-                param_types: vec![ValType::I64, ValType::I64],
-                ret_types: vec![ValType::I64, ValType::I64],
-                val_types: vec![ValType::I64; 4],
-                blocks: vec![
-                    SsaBlock {
-                        id: BlockId(0),
-                        params: vec![a, b],
-                        instrs: instrs.clone(),
-                        term: SsaTerm::Return(vec![ValId(2), ValId(3)]),
-                    },
-                    SsaBlock {
-                        id: BlockId(1),
-                        params: Vec::new(),
-                        instrs: Vec::new(),
-                        term: SsaTerm::Unreachable,
-                    },
-                ],
-            }],
-            ..SsaProgram::default()
+        let exit_free = SsaInstr::Add {
+            dst: ValId(2),
+            lhs: a,
+            rhs: b,
+            overflow: None,
         };
-        assert_eq!(gvn(&mut p, 0), 0);
-        assert_eq!(p.functions[0].blocks[0].instrs, instrs);
+        let checked = SsaInstr::Add {
+            dst: ValId(3),
+            lhs: a,
+            rhs: b,
+            overflow: Some(BlockId(1)),
+        };
+        for instrs in [
+            vec![exit_free.clone(), checked.clone()],
+            vec![checked.clone(), exit_free.clone()],
+        ] {
+            let mut p = SsaProgram {
+                functions: vec![SsaFunction {
+                    id: FuncId(0),
+                    mod_atom: 0,
+                    fun_atom: 0,
+                    arity: 2,
+                    conv: CallConv::UnboxedWorker,
+                    param_types: vec![ValType::I64, ValType::I64],
+                    ret_types: vec![ValType::I64, ValType::I64],
+                    val_types: vec![ValType::I64; 4],
+                    blocks: vec![
+                        SsaBlock {
+                            id: BlockId(0),
+                            params: vec![a, b],
+                            instrs: instrs.clone(),
+                            term: SsaTerm::Return(vec![ValId(2), ValId(3)]),
+                        },
+                        SsaBlock {
+                            id: BlockId(1),
+                            params: Vec::new(),
+                            instrs: Vec::new(),
+                            term: SsaTerm::Unreachable,
+                        },
+                    ],
+                }],
+                ..SsaProgram::default()
+            };
+            assert_eq!(gvn(&mut p, 0), 0, "instructions {instrs:?}");
+            assert_eq!(p.functions[0].blocks[0].instrs, instrs);
+        }
     }
 
     #[test]

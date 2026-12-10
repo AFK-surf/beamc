@@ -66,7 +66,9 @@ def DefPoint (f : ssa.SsaFunction) (G : ssa.verify.SegGraph) (v : ssa.ValId) (l 
   DefinedAt f v.val l ∧ ∃ n p, SiteAt f G l n p ∧ n.val = node ∧ p.val = pos
 
 /-- `v` is live-in at block `E`: read at a point reachable from `E`'s entry by a walk that
-never passes a definition point of `v`. -/
+never passes a definition point of `v`. This is a semantic (path) definition, not the
+validator's computed live set; a consumer holding the validator's masks needs that its live
+values satisfy `LiveIn`. -/
 def LiveIn (f : ssa.SsaFunction) (G : ssa.verify.SegGraph) (E : Nat) (v : ssa.ValId) : Prop :=
   ∃ b' r' path, ReadAt f b' r' v ∧ WalkFrom G (blockBase f E) (rowNode f b' r') path ∧
     ∀ l n p, DefPoint f G v l n p → n ∉ path
@@ -256,16 +258,9 @@ section Exit
 
 variable {f : ssa.SsaFunction} {G : ssa.verify.SegGraph}
 
-theorem mem_le_sum_nat : ∀ {l : List Nat} {a : Nat}, a ∈ l → a ≤ l.sum
-  | x :: xs, a, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · simp
-    · have := mem_le_sum_nat h
-      simp only [List.sum_cons]; omega
-
 theorem row_le_sum {b : Nat} (hb : b < f.blocks.val.length) :
     f.blocks.val[b].instrs.val.length ≤ (f.blocks.val.map fun blk => blk.instrs.val.length).sum :=
-  mem_le_sum_nat (List.mem_map.mpr ⟨_, List.getElem_mem hb, rfl⟩)
+  List.le_sum_of_mem (List.mem_map.mpr ⟨_, List.getElem_mem hb, rfl⟩)
 
 /-- Every read the verifier checks is preceded by its definition, at the read's verifier
 segment. -/
@@ -343,7 +338,11 @@ theorem defPoint_row (rows : RowsFit f.blocks.val) (run : ssa.verify.build_segme
 `VerifiedFacts`, if `(b, r)` exits to `E` (a side exit of row `r`, or a terminator arm with
 `r = rows.length`), every value live-in at `E` is available before row `r` of `b` (verifier
 segments). Row `r`'s own results are not: a row with an edge defines them at the start of the
-next verifier segment. -/
+next verifier segment.
+
+At an unreachable exit point the conclusion holds vacuously (`PathDom` over no entry walks). A
+consumer that needs the value in a runtime state brings its own entry walk to `blockBase f b`
+and extends it with `walk_row` (or obtains reachability from the simulated state). -/
 theorem exit_reads_available (h : VerifiedFacts f) (run : ssa.verify.build_segments f = ok G)
     (rows : RowsFit f.blocks.val) {b r E : Nat} {v : ssa.ValId}
     (ex : ExitAt f b r E) (live : LiveIn f G E v) : AvailableAt f G b r v := by
