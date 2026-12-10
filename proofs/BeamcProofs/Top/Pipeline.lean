@@ -1,0 +1,192 @@
+/-
+The compiler, the source program and the native execution, as the top-level theorem
+(`BeamcProofs/Top.lean`) talks about them.
+
+* `CompileSpec` is `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs:41`) written as
+  the composition of the extracted stages it calls, up to instruction selection. The Rust
+  orchestration itself, `ModuleReflection`, `encode_program` and `module_reflection::attach` are
+  not extracted; the obligations name what is missing (`Top/Obligations.lean`).
+* `SourceProgramOf` is the BEAM program the theorem is about: every decoded module projected
+  by the reference front end (`LiftSourceNames.projectModules`, `FullBeam` semantics).
+* `NativeModel` is the trusted part: the event ABI of the runtime, the loader and the scheduler.
+* `NativeRefines` is the conclusion: every execution of the final bytes is a prefix of a source
+  execution, and every native exit or return is one the source reaches.
+-/
+import BeamcProofs.Sim.EndToEnd.CompilerStatic
+import BeamcProofs.Sim.SsaToMach.StackMapCheck.Lowering
+import BeamcProofs.Sim.SsaToMach.MachLowerStackMap
+import BeamcProofs.Sim.MachToIsa.X86EmitOp
+import BeamcProofs.Sim.MachToIsa.A64EmitOp
+import BeamcProofs.Frontend.DecodeValues
+
+namespace BeamcProofs.Top
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall)
+
+/-! ## The compiler -/
+
+/-- `ModuleReflection::from_module` (`crates/beamc-core/src/module_reflection.rs:37`, not
+extracted) moves the `Attr` and `CInf` chunks out of the decoded module before lifting
+(`core::mem::take`). The rest of the module is unchanged. -/
+def stripReflection (m : beamc_core.beam.BeamModule) : beamc_core.beam.BeamModule :=
+  { m with attr_chunk := alloc.vec.Vec.new Std.U8, cinf_chunk := alloc.vec.Vec.new Std.U8 }
+
+/-- The intermediate programs of one `compile_program` run. -/
+structure Stages where
+  modules : List beamc_core.beam.BeamModule
+  beam : BeamcCore.Lift.beam.BeamProgram
+  core : ssa.SsaProgram
+  optimized : ssa.SsaProgram
+  low : lower_rt.LowProgram
+  mach : mach.PhysMachProgram
+
+/-- `compile_program raw target witness` reached `encode_program` with these stages: every
+stage is the extracted function the Rust orchestration calls, applied to the previous stage's
+`Ok` result (`crates/beamc-core/src/lib.rs:46-71`).
+
+`extra` is the `extra_external` list computed by `reflected_fun_ids_for_low` (not extracted).
+The top-level theorem holds for every `extra`, so that function needs no model. -/
+structure CompileSpec (raw : List (Slice Std.U8)) (target : Target)
+    (witness : witness.ProgramWitness) (extra : Slice ssa.FuncId) (st : Stages) : Prop where
+  decoded : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+    m = stripReflection decoded) raw st.modules
+  program : st.beam.modules.val = st.modules
+  lifted : BeamcCore.Lift.ssa.program.lift_program st.beam = ok (.Ok st.core)
+  optimized : opt.optimize_program st.core witness = ok (.Ok st.optimized)
+  lowered : lower_rt.lower_program st.optimized target = ok (.Ok st.low)
+  selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
+    ok (.Ok st.mach)
+
+/-- The SSA program `lower_rt` hands to instruction selection: the lowered function bodies
+with the optimizer output's tables. -/
+def loweredProgram (q : ssa.SsaProgram) (low : lower_rt.LowProgram) : ssa.SsaProgram :=
+  { q with functions := alloc.vec.Vec.from (low.functions.val.map (·.ssa)) (by simp) }
+
+/-- A compiled program as it is loaded: `text` is the code with relocations applied at its load
+address (for `compile_program`'s output and for the driver's alike), `stackMap` the stack-map
+row the collector reads at a return address, `redsSites` the reduction-check sites with their
+cost. Reading a Rust `CompiledProgram` (or the driver's object file) as an `Image` — applying
+`relocs` the way the system linker and the loader do — is the `META-IMAGE` obligation. -/
+structure Image where
+  text : List Std.U8
+  stackMap : Nat → Option beamc_core.abi.StackMapEntry
+  redsSites : Nat → Option Nat
+
+/-- The production functions that are not extracted yet, as explicit parameters of the
+top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
+obligation (no Lean object to state it against), counted by `top-obligations.sh`. What they must
+satisfy is stated as Lean obligations (`EndToEndObligations.orchestration`, `.driver`). -/
+structure Production where
+  /-- `beamc_core::compile_program` (`crates/beamc-core/src/lib.rs:41`), `Ok` image or `none`. -/
+  compileProgram : List (Slice Std.U8) → Target → witness.ProgramWitness → Option Image
+  /-- `encode::encode_program` followed by `module_reflection::attach`
+  (`crates/beamc-core/src/encode/mod.rs:139`, `crates/beamc-core/src/module_reflection.rs:188`). -/
+  encodeProgram : List (Slice Std.U8) → mach.PhysMachProgram → Target → Option Image
+  /-- `module_reflection::reflected_fun_ids_for_low` on the reflections of the raw modules
+  (`crates/beamc-core/src/module_reflection.rs:90`). -/
+  reflectedIds : lower_rt.LowProgram → List (Slice Std.U8) → Slice ssa.FuncId
+  /-- The production `beamc-driver` (`pipeline.rs`, `v3_cache`, `backend_cache`, `obj_*`): the
+  sections it writes, after the system linker and the runtime loader. -/
+  driver : List (Slice Std.U8) → Target → witness.ProgramWitness → Option Image
+
+/-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
+def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
+  ∃ pre post, code = pre ++ bs ++ post ∧ pre.length = pc
+
+/-! ## The source program -/
+
+open Classical in
+/-- The literal values of module `i`, decoded from its `LitT` table by the extracted ETF decoder
+(`Frontend.literalValues`). A table the decoder rejects gives `[]`; obligation `DECODE-LIT`
+excludes that case. -/
+noncomputable def moduleLiterals (link : Frontend.Linkage) (modules : List beamc_core.beam.BeamModule)
+    (i : Nat) : List (Option FullVal) :=
+  match modules[i]? with
+  | some m =>
+    if decoded : ∃ values, Frontend.literalValues link m.literals.val = ok values then
+      Classical.choose decoded
+    else []
+  | none => []
+
+/-- The linked BEAM program: every decoded module projected by the reference front end, with
+its decoded literals, and its local closures named as the lifter names them
+(`LiftSourceNames.canonicalModules`). -/
+def SourceProgramOf (link : Frontend.Linkage) (beam : BeamcCore.Lift.beam.BeamProgram)
+    (source : LiftGuard.SourceProgram) : Prop :=
+  ∃ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan) ∧
+    LiftSourceNames.projectModules link plan (moduleLiterals link beam.modules.val) =
+      some (raw, names) ∧
+    source = LiftSourceNames.canonicalModules names raw
+
+/-- The source program of raw module bytes: decode every module (and take its reflection
+chunks, as `compile_program` does), then `SourceProgramOf`. Determined by `raw` and `link`. -/
+def SourceOfModules (link : Frontend.Linkage) (raw : List (Slice Std.U8))
+    (source : LiftGuard.SourceProgram) : Prop :=
+  ∃ beam : BeamcCore.Lift.beam.BeamProgram,
+    List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+      m = stripReflection decoded) raw beam.modules.val ∧
+    SourceProgramOf link beam source
+
+/-- The source process starts the exported function `call` with its arguments. -/
+def SourceBoot {World : Type} (source : LiftGuard.SourceProgram) (call : ExportedCall)
+    (process : Process World) (start : State World) : Prop :=
+  ∃ pc, source.tables.exports call.modAtom call.funAtom call.args.length = .function pc ∧
+    start = State.initial ⟨call.modAtom, pc⟩ process call.args
+
+/-- **The source has defined behavior** (CompCert's "safe source"): no run from `start` reaches a
+state the BEAM semantics gives no transition (`TracedStep.stuck`). In `FullBeam`, a primitive
+applied to operands of the wrong shape is stuck (`FullPrim.lean:287-292`: `tupleGet` of a
+non-tuple or an index out of range, `consHead` / `consTail` of a non-list, all other
+mismatches `:435`; `FullBeamSpec.lean:47-48` turns `.malformed` into `.stuck`), as is reading
+an undefined register. The theorem therefore says nothing about a `.beam` file that would
+make the BEAM loader or interpreter fail on such an operation, for example one built by hand
+to read a tuple element of a list: the compiler may lift `get_tuple_element` / `get_list` /
+`get_hd` to unchecked reads. -/
+def SourceSafe {World : Type} (runtime : Runtime World) (source : LiftGuard.SourceProgram)
+    (start : State World) : Prop :=
+  ∀ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel start).2 ≠ none
+
+/-! ## The native machine -/
+
+/-- The trusted model of everything that is not compiled code: the runtime's event ABI
+(BIF calls, GC, sends and receives, exits), the BIF oracle and scheduler (`runtime`), the atom
+namespace (`link`) and the loader that starts a process at an exported function (`boot`).
+Its contract with the compiled code is `R-GC-1` and the `R-RT-*` entries of
+`proofs/README.md` ("Runtime assumptions"). -/
+structure NativeModel (St World : Type) where
+  abi : EventABI St World
+  runtime : Runtime World
+  link : Frontend.Linkage
+  boot : Image → ExportedCall → Process World → EventState St World → Prop
+
+/-- One native step: an instruction, a reduction check at a site of the image, or a runtime
+event. -/
+abbrev NativeEdge {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image) :=
+  EventEdge isa model.abi model.runtime reds obj.redsSites
+
+/-- **The conclusion.** Every native execution from `native` emits, up to scheduler yields and
+GC safepoint events, a prefix of what some source execution from `start` emits; a native exit
+or return is reached by a source run with the same result and the same events; and the native
+machine never gets stuck (every reachable state steps or ends). Not covered: liveness — a native
+run that diverges silently, or blocks forever, while the source would go on to emit more events
+or terminate (`ProgramPipelineSound.infinite` exists for the optimizer but no backend
+counterpart does). -/
+structure NativeRefines {S World : Type} (edge : EventState S World → Trace → EventState S World → Prop)
+    (abi : EventABI S World) (native : EventState S World)
+    (step : State World → TracedStep (State World)) (start : State World) : Prop where
+  prefixes : ∀ trace reached, EventPath edge native trace reached →
+    ∃ fuel, eraseRuntimeEvents trace <+: eraseRuntimeEvents (TracedStep.run step fuel start).1
+  terminal : ∀ trace reached last final, EventPath edge native trace reached →
+    EventFinal abi reached last final →
+    ∃ fuel events, TracedStep.run step fuel start = (events, some (.inl final)) ∧
+      eraseRuntimeEvents events = eraseRuntimeEvents (trace ++ last)
+  progress : ∀ trace reached, EventPath edge native trace reached →
+    (∃ events next, edge reached events next) ∨ ∃ last final, EventFinal abi reached last final
+
+end BeamcProofs.Top

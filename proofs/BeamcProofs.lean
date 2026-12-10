@@ -182,6 +182,8 @@ import BeamcProofs.Sim.EndToEnd.FullTrace
 import BeamcProofs.Sim.EndToEnd.Optimizer
 import BeamcProofs.Sim.EndToEnd.OptimizerStatic
 import BeamcProofs.Sim.EndToEnd.CompilerStatic
+import BeamcProofs.Top
+import BeamcProofs.Top.OptimizerRoute
 import BeamcProofs.Sim.EndToEnd.LiftOptimizer
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerExtended
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerEscape
