@@ -757,8 +757,6 @@ enum TimerKind {
 struct Timer {
     deadline: u64,
     kind: TimerKind,
-    /// Insertion order across different deadlines in the same slot.
-    order: u64,
 }
 
 struct TimerNode {
@@ -821,13 +819,6 @@ impl TimerSlot {
         self.first.as_ref().map(|(deadline, _)| *deadline)
     }
 
-    fn pop_due(&mut self, now: u64) -> Option<TimerQueue> {
-        if self.deadline().is_some_and(|deadline| deadline <= now) {
-            return std::mem::replace(&mut self.first, self.later.pop_first())
-                .map(|(_, queue)| queue);
-        }
-        None
-    }
 }
 
 /// Hashed timing wheel with 1 ms slots. Timer references name stable nodes;
@@ -843,7 +834,6 @@ pub struct TimerWheel {
     /// Timers held: nodes in use (for tests).
     #[cfg(test)]
     held: usize,
-    next_order: u64,
     cursor: u64,
 }
 
@@ -858,15 +848,12 @@ impl TimerWheel {
             free_node: NO_TIMER,
             #[cfg(test)]
             held: 0,
-            next_order: 0,
             cursor: 0,
         }
     }
 
     fn insert(&mut self, mut timer: Timer) -> usize {
         timer.deadline = timer.deadline.max(self.cursor.saturating_add(1));
-        timer.order = self.next_order;
-        self.next_order += 1;
         let deadline = timer.deadline;
         let slot = deadline as usize % WHEEL_SLOTS;
         let queue = self.slots[slot].insert_queue(deadline);
@@ -977,56 +964,40 @@ impl TimerWheel {
         }
     }
 
-    fn advance(&mut self, now: u64, fired: &mut Vec<Timer>) {
-        if now <= self.cursor || self.next_deadline().is_none_or(|deadline| deadline > now) {
-            self.cursor = self.cursor.max(now);
-            return;
+    /// Takes at most `limit` timers due by `now` into `fired`, earliest first; `false` when
+    /// due timers remain (the caller fires them later, as OTP's `erts_bump_timers` yields after
+    /// a bounded amount of work and resumes where it stopped).
+    ///
+    /// Timers leave in deadline order, and in insertion order within a deadline: each round
+    /// takes the head of the queue of the earliest deadline, which the minima tree names
+    /// (`minima[1]`), so the order does not depend on which slots a scan visits, and nothing
+    /// needs sorting afterwards (a slot-by-slot scan over more than a revolution did).
+    ///
+    /// The cursor keeps one invariant: every timer with `deadline <= cursor` has fired. When
+    /// the limit stops the round, the timers still due all have deadlines in
+    /// `(cursor, now]`: the cursor stays just below the earliest of them, `next_deadline`
+    /// returns that deadline (`<= now`, so the scheduler does not wait), and a timer inserted
+    /// meanwhile is clamped to `cursor + 1`, due as well, behind the timers of that deadline
+    /// already queued. Only when nothing due is left does the cursor move to `now`.
+    fn advance(&mut self, now: u64, limit: usize, fired: &mut Vec<Timer>) -> bool {
+        let mut taken = 0;
+        while let Some(deadline) = self.next_deadline().filter(|&deadline| deadline <= now) {
+            if taken == limit {
+                // Inserts clamp to `cursor + 1`, so `deadline > cursor` here.
+                self.cursor = deadline - 1;
+                return false;
+            }
+            let slot = deadline as usize % WHEEL_SLOTS;
+            let head = self.slots[slot]
+                .queue_mut(deadline)
+                .expect("the minimum deadline has a queue")
+                .head;
+            fired.extend(self.remove_if(head, |_| true));
+            taken += 1;
         }
-        let fired_start = fired.len();
-        let full_scan = now.saturating_sub(self.cursor) > WHEEL_SLOTS as u64;
-        let start = (self.cursor + 1) as usize % WHEEL_SLOTS;
-        let steps = (now - self.cursor).min(WHEEL_SLOTS as u64) as usize;
-        let end = start + steps;
-        self.advance_range(start, end.min(WHEEL_SLOTS), now, fired);
-        if end > WHEEL_SLOTS {
-            self.advance_range(0, end - WHEEL_SLOTS, now, fired);
-        }
-        // When `now - cursor > WHEEL_SLOTS`, slot scan order no longer matches deadline order
-        // (e.g., `cursor + 1025` is visited before `cursor + 1024`). Restore chronological order.
-        if full_scan && fired.len() - fired_start > 1 {
-            fired[fired_start..].sort_unstable_by_key(|timer| (timer.deadline, timer.order));
-        }
-        self.cursor = now;
+        self.cursor = self.cursor.max(now);
         self.release_empty_nodes();
-    }
-
-    fn advance_range(&mut self, start: usize, end: usize, now: u64, fired: &mut Vec<Timer>) {
-        for word in start / 64..=(end - 1) / 64 {
-            let base = word * 64;
-            let lower = start.saturating_sub(base);
-            let upper = (end - base).min(64);
-            let mut bits = self.occupied[word] & (u64::MAX << lower) & (u64::MAX >> (64 - upper));
-            while bits != 0 {
-                let bit = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                let slot = base + bit;
-                if self.minima[WHEEL_SLOTS + slot] <= now {
-                    self.fire_slot(slot, now, fired);
-                }
-            }
-        }
-    }
-
-    fn fire_slot(&mut self, slot: usize, now: u64, fired: &mut Vec<Timer>) {
-        while let Some(queue) = self.slots[slot].pop_due(now) {
-            let mut index = queue.head;
-            while index != NO_TIMER {
-                let next = self.nodes[index].next;
-                fired.extend(self.take_node(index));
-                index = next;
-            }
-        }
-        self.update_slot(slot);
+        true
     }
 
     fn update_slot(&mut self, slot: usize) {
@@ -1123,6 +1094,40 @@ struct RunQueues {
 
 /// Sentinel for [`Scheduler::next_timer_deadline`] when no timer is armed.
 const NO_TIMER_DEADLINE: u64 = u64::MAX;
+
+/// Due timers one [`Scheduler::run_timers`] call fires at most, as OTP's `erts_bump_timers`
+/// fires at most `ERTS_TWHEEL_BUMP_YIELD_LIMIT / ERTS_TW_COST_TIMEOUT` = 10000 / 100 timeouts
+/// before it yields (`erts/emulator/beam/time.c`).
+pub(crate) const TIMERS_PER_RUN: usize = 100;
+
+/// Reductions a fired timer costs a Wasm step: OTP bumps its timers once per scheduled
+/// process, whose slice is `CONTEXT_REDS`, firing at most [`TIMERS_PER_RUN`].
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const TIMER_FIRE_REDS: u64 = abi::CONTEXT_REDS as u64 / TIMERS_PER_RUN as u64;
+
+/// How many due timers a Wasm step may fire now: what its budget pays for at [`TIMER_FIRE_REDS`]
+/// each, at most [`TIMERS_PER_RUN`] a call, and at least one in a step that fired none yet.
+/// The part of a Wasm step's remaining `budget` its due timers may use: all of it, or half
+/// with processes runnable, which keep the rest. A fired timer is charged at most this share,
+/// so the one timer every step fires leaves a budget of 1 to a runnable process.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn timer_share(budget: u64, runnable: bool) -> u64 {
+    if runnable {
+        budget / 2
+    } else {
+        budget
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn timer_limit(budget: u64, fired_this_step: bool) -> usize {
+    let paid = (budget / TIMER_FIRE_REDS).min(TIMERS_PER_RUN as u64) as usize;
+    if paid == 0 && !fired_this_step {
+        1
+    } else {
+        paid
+    }
+}
 
 pub struct Scheduler {
     pub id: usize,
@@ -1644,7 +1649,6 @@ impl Scheduler {
         let node = wheel.insert(Timer {
             deadline,
             kind: TimerKind::Recv { pid, gen },
-            order: 0,
         });
         drop(wheel);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1669,7 +1673,6 @@ impl Scheduler {
         wheel.insert(Timer {
             deadline,
             kind: TimerKind::IdleHeap { pid },
-            order: 0,
         });
         drop(wheel);
         if SCHED_ID.with(|s| s.get()) != self.id {
@@ -1682,7 +1685,6 @@ impl Scheduler {
         let node = wheel.insert(Timer {
             deadline,
             kind: TimerKind::Send { tref, dest, msg },
-            order: 0,
         });
         // Publish the ref before releasing the wheel to the expiry path.
         rt.timer_refs
@@ -1708,22 +1710,25 @@ impl Scheduler {
         drop(removed);
     }
 
-    fn run_timers(&self, rt: &Runtime) {
+    /// Fires at most `limit` due timers, earliest first; the number fired. The rest stay due
+    /// and `next_timer_deadline` (republished as the wheel lock drops, `TimersGuard`) stays
+    /// at or before now, so the next call fires them: on native the scheduler loop calls this
+    /// every iteration and does not park while a deadline has passed; on Wasm the step charges
+    /// what fired to its budget (`TIMER_FIRE_REDS`).
+    fn run_timers(&self, rt: &Runtime, limit: usize) -> usize {
         let next = self.next_timer_deadline.load(Ordering::Relaxed);
         if next == NO_TIMER_DEADLINE {
-            return;
+            return 0;
         }
         let now = rt.now_ms();
         if now < next {
-            return;
+            return 0;
         }
         let mut fired = Vec::new();
         let mut wheel = self.lock_timers();
-        wheel.advance(now, &mut fired);
+        wheel.advance(now, limit, &mut fired);
         drop(wheel);
-        if fired.is_empty() {
-            return;
-        }
+        let count = fired.len();
         for t in fired {
             match t.kind {
                 TimerKind::Recv { pid, gen } => match lookup(pid) {
@@ -1755,6 +1760,14 @@ impl Scheduler {
                 }
             }
         }
+        count
+    }
+
+    /// Whether a timer is due: some fired call of [`Self::run_timers`] stopped at its limit.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn timers_due(&self, rt: &Runtime) -> bool {
+        let next = self.next_timer_deadline.load(Ordering::Relaxed);
+        next != NO_TIMER_DEADLINE && next <= rt.now_ms()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1840,7 +1853,7 @@ impl Scheduler {
             }
             pterm::reap();
             self.run_controls();
-            self.run_timers(rt);
+            self.run_timers(rt, TIMERS_PER_RUN);
             // When all schedulers are busy (no idle netpoller blocked in `epoll_wait`/
             // `kevent`), periodically poll ready I/O non-blockingly so CPU-saturated
             // workloads (e.g. `4b HoL`) never starve network readiness.
@@ -4914,7 +4927,6 @@ mod tests {
         Timer {
             deadline,
             kind: TimerKind::Recv { pid, gen: 1 },
-            order: 0,
         }
     }
 
@@ -4926,7 +4938,6 @@ mod tests {
                 dest: Eterm::NIL,
                 msg: OwnedTerm::immediate(Eterm::NIL),
             },
-            order: 0,
         }
     }
 
@@ -5016,23 +5027,23 @@ mod tests {
         let mut wheel = TimerWheel::new();
         let mut fired = Vec::new();
         assert_eq!(wheel.next_deadline(), None);
-        wheel.advance(1021, &mut fired);
+        wheel.advance(1021, usize::MAX, &mut fired);
         assert!(fired.is_empty());
         for (deadline, pid) in [(1024, 1), (1023, 2), (2047, 3), (4096, 4), (1020, 5)] {
             wheel.insert(receive_timer(deadline, pid));
         }
         assert_eq!(wheel.next_deadline(), Some(1022));
-        wheel.advance(1021, &mut fired);
+        wheel.advance(1021, usize::MAX, &mut fired);
         assert!(fired.is_empty());
-        wheel.advance(1024, &mut fired);
+        wheel.advance(1024, usize::MAX, &mut fired);
         assert_eq!(
             fired.iter().map(|t| t.deadline).collect::<Vec<_>>(),
             [1022, 1023, 1024]
         );
         assert_eq!(wheel.next_deadline(), Some(2047));
-        wheel.advance(2046, &mut fired);
+        wheel.advance(2046, usize::MAX, &mut fired);
         assert_eq!(fired.len(), 3);
-        wheel.advance(4096, &mut fired);
+        wheel.advance(4096, usize::MAX, &mut fired);
         assert_eq!(
             fired.iter().map(|t| t.deadline).collect::<Vec<_>>(),
             [1022, 1023, 1024, 2047, 4096]
@@ -5082,7 +5093,7 @@ mod tests {
                 .extract_if(.., |entry| entry.0 <= now)
                 .collect();
             expected.sort_by_key(|&(deadline, pid)| (deadline, pid));
-            wheel.advance(now, &mut fired);
+            wheel.advance(now, usize::MAX, &mut fired);
             let observed: Vec<_> = fired
                 .drain(..)
                 .filter_map(|timer| match timer.kind {
@@ -5111,7 +5122,7 @@ mod tests {
             assert_eq!(wheel.next_deadline(), Some(deadline));
         }
         let mut fired = Vec::new();
-        wheel.advance(deadline, &mut fired);
+        wheel.advance(deadline, usize::MAX, &mut fired);
         let observed: Vec<_> = fired
             .drain(..)
             .filter_map(|timer| match timer.kind {
@@ -5142,13 +5153,11 @@ mod tests {
         let armed = wheel.insert(Timer {
             deadline: 5_000,
             kind: TimerKind::Recv { pid: 1, gen: 1 },
-            order: 0,
         });
         for gen in 1..=100_000u64 {
             let node = wheel.insert(Timer {
                 deadline: 5_000 + gen % 7,
                 kind: TimerKind::Recv { pid: 2, gen },
-                order: 0,
             });
             assert!(wheel.cancel_recv(node, 2, gen).is_some());
             assert_eq!(wheel.held, 1);
@@ -5169,7 +5178,6 @@ mod tests {
                 wheel.insert(Timer {
                     deadline: 9_000 + gen,
                     kind: TimerKind::Recv { pid: 3, gen },
-                    order: 0,
                 })
             })
             .collect();
@@ -5180,7 +5188,7 @@ mod tests {
         assert!(wheel.nodes.capacity() >= 100_000);
         wheel.insert(receive_timer(200_000, 4));
         let mut fired = Vec::new();
-        wheel.advance(200_000, &mut fired);
+        wheel.advance(200_000, usize::MAX, &mut fired);
         assert_eq!(fired.len(), 1);
         assert!(wheel.nodes.capacity() <= 1, "{}", wheel.nodes.capacity());
     }
@@ -5191,11 +5199,10 @@ mod tests {
         let mut wheel = TimerWheel::new();
         let old = wheel.insert(receive_timer(1, 7));
         let mut fired = Vec::new();
-        wheel.advance(1, &mut fired);
+        wheel.advance(1, usize::MAX, &mut fired);
         let new = wheel.insert(Timer {
             deadline: 50,
             kind: TimerKind::Recv { pid: 7, gen: 2 },
-            order: 0,
         });
         assert_eq!(old, new);
         assert!(wheel.cancel_recv(old, 7, 1).is_none());
@@ -5252,12 +5259,93 @@ mod tests {
         }
     }
 
+    /// A batch of timers due at once leaves the wheel at most `limit` at a time, in insertion
+    /// order, and the rest stay due: what lets a step bound its timer work (OTP's
+    /// `erts_bump_timers` yields the same way). A timer inserted while the batch is left is
+    /// clamped behind it.
+    #[test]
+    fn timer_wheel_advance_fires_a_bounded_batch_in_order_and_resumes() {
+        let mut wheel = TimerWheel::new();
+        for pid in 0..1_000 {
+            wheel.insert(receive_timer(50, pid));
+        }
+        wheel.insert(receive_timer(60, 5_000));
+        let pid = |timer: &Timer| match timer.kind {
+            TimerKind::Recv { pid, .. } => pid,
+            _ => unreachable!(),
+        };
+        let mut order = Vec::new();
+        for round in 0..10 {
+            let mut fired = Vec::new();
+            assert!(!wheel.advance(100, 100, &mut fired), "round {round}");
+            assert_eq!(fired.len(), 100);
+            assert!(fired.iter().all(|timer| timer.deadline == 50));
+            order.extend(fired.iter().map(pid));
+            // Every timer up to the cursor has fired; the earliest left is still due.
+            assert_eq!(wheel.cursor, 49);
+            assert_eq!(wheel.next_deadline(), Some(50));
+            if round == 4 {
+                let node = wheel.insert(receive_timer(10, 6_000));
+                assert_eq!(wheel.nodes[node].timer.as_ref().map(|timer| timer.deadline), Some(50));
+            }
+        }
+        assert_eq!(order, (0..1_000).collect::<Vec<_>>());
+        let mut fired = Vec::new();
+        assert!(wheel.advance(100, 100, &mut fired));
+        assert_eq!(fired.iter().map(pid).collect::<Vec<_>>(), [6_000, 5_000]);
+        assert_eq!(wheel.cursor, 100);
+        assert_eq!(wheel.next_deadline(), None);
+    }
+
+    /// `run_timers` fires at most its limit and leaves the rest due, so the scheduler fires
+    /// them on its next turn; a Wasm step's limit is what its budget pays for, and at least
+    /// one timer per step.
+    #[test]
+    fn run_timers_fires_at_most_its_limit_and_the_step_pays_for_them() {
+        let rt = runtime();
+        let sched = Scheduler::new(95);
+        // A fresh wheel clamps deadlines to at least 1 ms: be past it so they are due.
+        while rt.now_ms() < 1 {
+            std::thread::yield_now();
+        }
+        let now = rt.now_ms();
+        {
+            let mut wheel = sched.lock_timers();
+            for tref in 0..1_000 {
+                wheel.insert(send_timer(now, 8_000_000 + tref));
+            }
+        }
+        let mut runs = Vec::new();
+        loop {
+            match sched.run_timers(rt, TIMERS_PER_RUN) {
+                0 => break,
+                fired => runs.push(fired),
+            }
+            if runs.len() < 10 {
+                assert!(sched.next_timer().is_some_and(|deadline| deadline <= rt.now_ms()));
+            }
+        }
+        assert_eq!(runs, [TIMERS_PER_RUN; 10]);
+        assert_eq!(sched.next_timer(), None);
+
+        let reds = abi::CONTEXT_REDS as u64;
+        assert_eq!(timer_limit(reds, false), TIMERS_PER_RUN);
+        assert_eq!(timer_limit(10 * TIMER_FIRE_REDS, true), 10);
+        assert_eq!(timer_limit(TIMER_FIRE_REDS - 1, true), 0);
+        assert_eq!(timer_limit(0, false), 1, "a step fires at least one timer");
+        // Runnable processes keep half: a full slice pays for 50 timers, and a budget of 1
+        // still fires the step's one timer and leaves the process its reduction.
+        assert_eq!(timer_limit(timer_share(reds, true), false), TIMERS_PER_RUN / 2);
+        assert_eq!(timer_share(1, true), 0);
+        assert_eq!(timer_limit(timer_share(1, true), false), 1);
+    }
+
     #[test]
     fn timer_wheel_reused_node_rejects_a_reference_from_expiry() {
         let mut wheel = TimerWheel::new();
         let old_node = wheel.insert(send_timer(1, 9));
         let mut fired = Vec::new();
-        wheel.advance(1, &mut fired);
+        wheel.advance(1, usize::MAX, &mut fired);
         assert_eq!(fired.len(), 1);
         let new_node = wheel.insert(send_timer(99, 10));
         assert_eq!(old_node, new_node);
@@ -6268,7 +6356,11 @@ mod tests {
         let sched = Scheduler::new(98);
         assert_eq!(sched.next_timer(), None);
 
-        let now = rt.now_ms().max(1);
+        // The timer armed at `now` below must be due: a fresh wheel clamps deadlines to 1 ms.
+        while rt.now_ms() < 1 {
+            std::thread::yield_now();
+        }
+        let now = rt.now_ms();
         let d_far = now + 60_000;
         let d_mid = now + 30_000;
         let d_near = now + 10_000;
@@ -6287,7 +6379,6 @@ mod tests {
                     dest: Eterm::NIL,
                     msg: OwnedTerm::immediate(Eterm::NIL),
                 },
-                order: 0,
             })
         };
         assert_eq!(sched.next_timer(), Some(d_near));
@@ -6299,7 +6390,7 @@ mod tests {
         // An already-due timer fires via `run_timers` and restores `next_timer` to `d_mid`.
         sched.add_recv_timer(now, 0, 2);
         assert_eq!(sched.next_timer(), Some(now));
-        sched.run_timers(rt);
+        sched.run_timers(rt, TIMERS_PER_RUN);
         assert_eq!(sched.next_timer(), Some(d_mid));
 
         // Clamping `u64::MAX` never collides with `NO_TIMER_DEADLINE`.
@@ -6319,7 +6410,7 @@ mod tests {
         let mut wheel = TimerWheel::new();
         let mut fired = Vec::new();
         let c = 100u64;
-        wheel.advance(c, &mut fired);
+        wheel.advance(c, usize::MAX, &mut fired);
         assert!(fired.is_empty());
 
         let d1 = c + WHEEL_SLOTS as u64;
@@ -6328,14 +6419,12 @@ mod tests {
         wheel.insert(Timer {
             deadline: d2,
             kind: TimerKind::Recv { pid: 2, gen: 2 },
-            order: 0,
         });
         wheel.insert(Timer {
             deadline: d1,
             kind: TimerKind::Recv { pid: 1, gen: 1 },
-            order: 0,
         });
-        wheel.advance(d2, &mut fired);
+        wheel.advance(d2, usize::MAX, &mut fired);
         let deadlines: Vec<u64> = fired.iter().map(|t| t.deadline).collect();
         assert_eq!(deadlines, vec![d1, d2]);
     }

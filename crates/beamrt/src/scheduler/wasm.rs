@@ -31,6 +31,8 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
     } else {
         abi::CONTEXT_REDS
     };
+    // The first timer of a step fires whatever the budget, so a step always makes progress.
+    let mut timers_fired = false;
     loop {
         if let Some(code) = crate::wasm::exit_status() {
             return StepResult::exited(code);
@@ -46,11 +48,24 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             return StepResult::exited(0);
         }
         sched.run_controls();
-        sched.run_timers(runtime);
-        if budget == 0 && sched.len.load(Ordering::Relaxed) != 0 {
+        // Fired timers are work of this step, charged at `TIMER_FIRE_REDS` each. With
+        // processes runnable they get at most half of what is left, so both go forward in
+        // every step: OTP bumps one batch of timers per scheduled process slice.
+        let share = timer_share(budget, sched.len.load(Ordering::Relaxed) != 0);
+        let fired = sched.run_timers(runtime, timer_limit(share, timers_fired));
+        timers_fired |= fired != 0;
+        budget -= (fired as u64 * TIMER_FIRE_REDS).min(share);
+        if budget == 0 && (sched.len.load(Ordering::Relaxed) != 0 || sched.timers_due(runtime)) {
             return StepResult::more_work();
         }
         let Some(pr) = sched.pop() else {
+            // Due timers left: fire more if the budget still pays for them, else next step.
+            if sched.timers_due(runtime) {
+                if fired == 0 {
+                    return StepResult::more_work();
+                }
+                continue;
+            }
             // Ops queued at a busy host port are sent at the start of the next step.
             #[cfg(not(target_os = "wasi"))]
             if crate::port::host_ports_pending() {
