@@ -52,7 +52,8 @@ namespace BeamcProofs.Sim.F0
 
 open beamc_core BeamcProofs.Spec FullMachine FullSsa BeamcProofs.Top
 open BeamcCore.Opt
-open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot instrExt)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot instrExt termBlockExt termExt term edge
+  exceptionClass blockPc callEdge instr)
 open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
 open MachEv MachRel
 
@@ -69,25 +70,23 @@ lands; `simulates` is not closed while it is present. -/
 def ExitStacktraceErased (abi : Abi) : Prop :=
   ∀ h w ws st, abi.traceRepr h w ws st → st = .nil
 
-/-- **The certificate of one F0 row** at `pc` of function `g`: its form, its `*RowOk` (the
-hand-written mirror of the linear checker's table entry) and its lowered `FullSsa` row; `rank`
-orders the rows whose instance is empty (see the file header). -/
+/-- **The certificate of one F0 row** at `pc` of function `g`: its SSA form (an instruction or
+terminator of the function there), its `*RowOk` (the hand-written mirror of the linear checker's
+table entry) and what the lowering does not fix (the edge's parameters distinct and typed like
+its arguments, the builtin's export); `rank` orders the rows whose instance is empty (see the file
+header). The lowered `FullSsa` row follows from `Cert.WellFormed` (`lowered_*`). -/
 def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat)) (code : FullSsa.Program) (g : Nat)
     (fc : FuncCert) (rank : Nat → Nat) (pc : Nat) : Prop :=
   -- `line`
-  (∃ n blk names link resume, (code.blocks fc.modAtom)[pc]? = some blk ∧
-    instrExt names fc.fn fc.base fc.entry (.Line n) link resume = some blk ∧
-    SilentRowOk fc pc (.Line n) ∧ rank (pc + 1) < rank pc) ∨
+  (∃ n, fc.InstrAt pc (.Line n) ∧ SilentRowOk fc pc (.Line n) ∧ rank (pc + 1) < rank pc) ∨
   -- `const`
-  (∃ d ins sigs blk names link resume,
+  (∃ d ins sigs,
     ((∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d) ∧
-    SsaSym.RowTyped sigs fc.fn ins ∧ (code.blocks fc.modAtom)[pc]? = some blk ∧
-    instrExt names fc.fn fc.base fc.entry ins link resume = some blk ∧
-    SilentRowOk fc pc ins ∧ rank (pc + 1) < rank pc) ∨
+    SsaSym.RowTyped sigs fc.fn ins ∧ fc.InstrAt pc ins ∧ SilentRowOk fc pc ins ∧
+    rank (pc + 1) < rank pc) ∨
   -- `reds_check`
-  (∃ cost ops moves k,
-    (code.blocks fc.modAtom)[pc]? = some (.control (.checkReductions cost)) ∧
+  (∃ cost ops moves k, fc.InstrAt pc (.RedsCheck cost) ∧
     RedsRowOk arch abi prog g fc pc ops moves k ∧
     (∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
       ops[k + moves.length]? = some (.AluRI .Sub reds imm) →
@@ -95,27 +94,23 @@ def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
       RedsColdOk arch abi prog tbl g fc pc moves reds.val kc (k + moves.length + 2)) ∧
     (fc.opAt (pc + 1) = fc.opAt pc → rank (pc + 1) < rank pc)) ∨
   -- `jump`
-  (∃ params args tpc,
-    (code.blocks fc.modAtom)[pc]? = some (.control (.condBr (.constant (.bool true))
-        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩
-        ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)) ∧
-    JumpRowOk arch abi prog g fc pc params args tpc ∧ params.Nodup ∧
-    params.length = args.length ∧
-    List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty) args params ∧
-    (fc.opAt tpc = fc.opAt pc → rank tpc < rank pc)) ∨
+  (∃ target args b, fc.TermAt pc (.Jump target args) ∧ fc.fn.blocks.val[target.val]? = some b ∧
+    JumpRowOk arch abi prog g fc pc b.params.val args.val (blockPc fc.fn fc.base target.val) ∧
+    b.params.val.Nodup ∧
+    List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty) args.val
+      b.params.val ∧
+    (fc.opAt (blockPc fc.fn fc.base target.val) = fc.opAt pc →
+      rank (blockPc fc.fn fc.base target.val) < rank pc)) ∨
   -- `return`
-  (∃ v, (code.blocks fc.modAtom)[pc]? = some (.control (.retMany [operand fc.entry v])) ∧
-    ReturnRowOk arch abi prog g fc pc v) ∨
+  (∃ vs v, fc.TermAt pc (.Return vs) ∧ vs.val = [v] ∧ ReturnRowOk arch abi prog g fc pc v) ∨
   -- `raise`
-  (∃ cls reason, (code.blocks fc.modAtom)[pc]? =
-      some (.control (.throwException cls (operand fc.entry reason) (.constant .nil))) ∧
-    RaiseRowOk arch abi prog tbl g fc pc cls reason) ∨
+  (∃ tag reason, fc.TermAt pc (.Raise tag reason) ∧
+    ∀ cls, exceptionClass tag = some cls → RaiseRowOk arch abi prog tbl g fc pc cls reason) ∨
   -- `tail_mfa`
-  (∃ m f args, (code.blocks fc.modAtom)[pc]? =
-      some (.control (.callImport m f (args.map (operand fc.entry)) .tail)) ∧
-    TailMfaRowOk arch abi prog tbl g fc pc m f args unpack ∧
-    F0Builtin (prog.atomName m) (prog.atomName f) args.length ∧
-    code.exports m f args.length = .builtin)
+  (∃ m f args, fc.TermAt pc (.TailCallBif m f args) ∧
+    TailMfaRowOk arch abi prog tbl g fc pc m.val f.val args.val unpack ∧
+    F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length ∧
+    code.exports m.val f.val args.val.length = .builtin)
 
 /-- **Every certified boundary is an F0 row** (`RowCert`), with a rank per function. -/
 def F0Rows (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
@@ -166,6 +161,71 @@ abbrev HopFlight (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp :
     Nat × Nat → MachEv.State W → FullMachine.State W → Trace → Prop :=
   MFlight arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime
     (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code) stop
+
+/-! ## The lowered rows -/
+
+section Lowered
+
+variable {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+  {link : Opt.Extracted.CoreToFullSsa.Link} {pc : Nat} {blk : FullSsa.Block}
+
+theorem lowered_reds {names : List String} {cost : Std.U32} {resume : Option FullSsa.Edge}
+    (h : instrExt names f base entry (.RedsCheck cost) link resume = some blk) :
+    blk = .control (.checkReductions cost.val) := by
+  have e : instrExt names f base entry (.RedsCheck cost) link resume =
+      some (.control (.checkReductions cost.val)) := by
+    first | rfl | simp [instrExt, callEdge, instr]
+  rw [e] at h
+  exact (Option.some.inj h).symm
+
+theorem lowered_return {vs : alloc.vec.Vec ssa.ValId}
+    (h : termBlockExt f base entry (.Return vs) link pc = some blk) :
+    blk = .control (.retMany (vs.val.map (operand entry))) := by
+  have e : termBlockExt f base entry (.Return vs) link pc =
+      some (.control (.retMany (vs.val.map (operand entry)))) := by
+    first | rfl | simp [termBlockExt, termExt, term]
+  rw [e] at h
+  exact (Option.some.inj h).symm
+
+theorem lowered_tail {m fn : Std.U32} {args : alloc.vec.Vec ssa.ValId}
+    (h : termBlockExt f base entry (.TailCallBif m fn args) link pc = some blk) :
+    blk = .control (.callImport m.val fn.val (args.val.map (operand entry)) .tail) := by
+  have e : termBlockExt f base entry (.TailCallBif m fn args) link pc =
+      some (.control (.callImport m.val fn.val (args.val.map (operand entry)) .tail)) := by
+    first | rfl | simp [termBlockExt, termExt, term]
+  rw [e] at h
+  exact (Option.some.inj h).symm
+
+theorem lowered_raise {tag : Std.U64} {reason : ssa.ValId}
+    (h : termBlockExt f base entry (.Raise tag reason) link pc = some blk) :
+    ∃ cls, exceptionClass tag = some cls ∧
+      blk = .control (.throwException cls (operand entry reason) (.constant .nil)) := by
+  cases hc : exceptionClass tag with
+  | none => simp [termBlockExt, termExt, hc] at h
+  | some cls =>
+    simp [termBlockExt, termExt, hc] at h
+    subst h
+    exact ⟨cls, rfl, rfl⟩
+
+theorem lowered_jump {target : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId} {b : ssa.SsaBlock}
+    (hb : f.blocks.val[target.val]? = some b)
+    (h : termBlockExt f base entry (.Jump target args) link pc = some blk) :
+    b.params.val.length = args.val.length ∧
+      blk = .control (.condBr (.constant (.bool true))
+        ⟨blockPc f base target.val,
+          (b.params.val.zip args.val).map (fun q => (slot entry q.1, operand entry q.2))⟩
+        ⟨blockPc f base target.val,
+          (b.params.val.zip args.val).map (fun q => (slot entry q.1, operand entry q.2))⟩) := by
+  cases he : edge f base entry target args.val with
+  | none => simp [termBlockExt, termExt, term, he] at h
+  | some d =>
+    simp [termBlockExt, termExt, term, he] at h
+    subst h
+    simp [edge, hb] at he
+    obtain ⟨hl, rfl⟩ := he
+    exact ⟨hl, rfl⟩
+
+end Lowered
 
 /-! ## The source side -/
 
