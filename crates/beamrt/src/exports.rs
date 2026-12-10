@@ -1894,12 +1894,21 @@ crate::os_thunk!(
 
 extern "C" fn record_get_impl(ctx: *mut ProcessCtx, r: u64, field: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let res = bif::call(
-        p,
-        bif::lookup(crate::atom!("records"), crate::atom!("get"), 2).unwrap_or(0),
-        &[Eterm(field), Eterm(r)],
-    );
-    ret(p, res)
+    let rec = Eterm(r);
+    match record::get(rec, Eterm(field)) {
+        Ok(v) => v.0,
+        Err(record::RecordError::BadRecord) => {
+            let e = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADRECORD), rec]);
+            fail(p, Exc::error(e))
+        }
+        Err(record::RecordError::BadField(f)) => {
+            let d = record::desc_of(rec);
+            let mn = heap::make_tuple(p, &[d.module, d.name]);
+            let inner = heap::make_tuple(p, &[mn, f]);
+            let e = heap::make_tuple(p, &[crate::atom!("badfield"), inner]);
+            fail(p, Exc::error(e))
+        }
+    }
 }
 crate::os_thunk!(
     /// `Rec#Name.Field` for native records.
