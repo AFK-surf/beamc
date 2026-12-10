@@ -149,38 +149,52 @@ theorem stepAgreementAfter_of_after {layout : PcLayout} {ω : Nat → Bool}
 /-! ## Relocation -/
 
 /-- The relocated row (operands not rewritten) runs from the relocated state to the relocated
-result: the `PcLayout` lemmas of `Opt/FullPassSound/Layout.lean`, one per row kind. -/
+result: the `PcLayout` lemmas of `Opt/FullPassSound/Layout.lean`, one per row kind, under the
+row's own layout conditions (`RowLayout`: adjacency only if the row falls through, direction
+only for the jumps it inspects). -/
 theorem exec_relocate (runtime : Runtime World) (source target : Program) (layout : PcLayout)
     (exports : target.exports = layout.exports source.exports)
     (funs : target.funs = layout.closures source.funs) (s : State World) (b : Block)
-    (adjacent : layout s.currentModule (s.frame.point.pc + 1) =
-      layout s.currentModule s.frame.point.pc + 1)
-    (direction : ∀ pc, layout s.currentModule pc ≤ layout s.currentModule s.frame.point.pc ↔
-      pc ≤ s.frame.point.pc)
-    (directionNext : (∃ e, b = .ext e ∧ e.waits) → ∀ pc,
-      layout s.currentModule pc ≤ layout s.currentModule (s.frame.point.pc + 1) ↔
-        pc ≤ s.frame.point.pc + 1) :
+    (checked : RowLayout layout s.frame.point b) :
     exec runtime target (layout.state s) (rewriteBlock (layout s.currentModule) id b) =
       layout.result (exec runtime source s b) := by
+  obtain ⟨adjacent, direction, next⟩ := checked
   cases b with
   | prim body =>
-    exact layout.execPrim runtime s body id (by simp only [List.map_id]; rfl) adjacent
-      fun target _ => direction target
+    exact layout.execPrim runtime s body id (by simp only [List.map_id]; rfl) (adjacent trivial)
+      direction
   | control term =>
     exact layout.execControl runtime source target s term id exports funs (fun _ _ => rfl)
       adjacent direction
   | ext body =>
     exact layout.execExt runtime source target s body id exports funs (fun _ _ => rfl)
-      adjacent direction fun waits => directionNext ⟨body, rfl, waits⟩
+      adjacent direction (next body rfl)
 
-/-! ## The theorem -/
+/-! ## The theorems -/
 
-/-- **Relocated congruence (Route B).** A source state and a target state in
-`Gvn.StateAgreement layout omitted masks` run a source row and its relocated, rewritten copy
-(`rewriteBlock (layout m) read`). If every rewritten operand reads in the target the value the
-original reads in the source, and the layout keeps the row's successor adjacent and the
-direction of every jump from it (from the row after it for a wait), the results agree with
-the masks moved as `StepAgreementAfter` says. Covers ordinary rows, every control row and every
+/-- **Relocated congruence, any frame relations.** A source state `s` and a target state `t`
+related by `StateRelS R Rs` after relocating `s` run a source row and its relocated, rewritten
+copy. If every rewritten operand reads in the target the value the original reads in the source,
+and the layout meets the row's `RowLayout`, the results are related as `After R Rs` says (with
+the source result relocated). -/
+theorem exec_congr_reloc_rel {R : Regs} {Rs : List Regs} (rel : RegRel R)
+    (runtime : Runtime World) (source target : Program) (layout : PcLayout)
+    (exports : target.exports = layout.exports source.exports)
+    (funs : target.funs = layout.closures source.funs)
+    {s t : State World} (same : StateRelS R Rs (layout.state s) t)
+    (b : Block) (read : Operand → Operand)
+    (reads : ∀ o ∈ blockReads b, (read o).read t.frame.regs = o.read s.frame.regs)
+    (checked : RowLayout layout s.frame.point b) :
+    After R Rs (layout.result (exec runtime source s b))
+      (exec runtime target t (rewriteBlock (layout s.currentModule) read b)) := by
+  have congr := exec_congr_rw rel runtime target (layout s.currentModule) id read b same
+    fun o m => (reads o m).symm
+  rwa [exec_relocate runtime source target layout exports funs s b checked] at congr
+
+/-- **Relocated congruence (Route B).** `exec_congr_reloc_rel` with Gvn's per-frame masks:
+a source state and a target state in `Gvn.StateAgreement layout omitted masks` run a source row
+and its relocated, rewritten copy (`rewriteBlock (layout m) read`); the results agree with the
+masks moved as `StepAgreementAfter` says. Covers ordinary rows, every control row and every
 `ext` row; handler landings in the same frame and in saved callers included. -/
 theorem exec_congr_reloc (runtime : Runtime World) (source target : Program) (layout : PcLayout)
     (exports : target.exports = layout.exports source.exports)
@@ -189,31 +203,13 @@ theorem exec_congr_reloc (runtime : Runtime World) (source target : Program) (la
     (same : StateAgreement layout omitted masks s t)
     (b : Block) (read : Operand → Operand)
     (reads : ∀ o ∈ blockReads b, (read o).read t.frame.regs = o.read s.frame.regs)
-    (adjacent : layout s.currentModule (s.frame.point.pc + 1) =
-      layout s.currentModule s.frame.point.pc + 1)
-    (direction : ∀ pc, layout s.currentModule pc ≤ layout s.currentModule s.frame.point.pc ↔
-      pc ≤ s.frame.point.pc)
-    (directionNext : (∃ e, b = .ext e ∧ e.waits) → ∀ pc,
-      layout s.currentModule pc ≤ layout s.currentModule (s.frame.point.pc + 1) ↔
-        pc ≤ s.frame.point.pc + 1) :
+    (checked : RowLayout layout s.frame.point b) :
     StepAgreementAfter layout omitted masks
-      (exec runtime source s b) (exec runtime target t (rewriteBlock (layout s.currentModule) read b)) := by
-  have congr := exec_congr_rw (registersAgree_regRel omitted) runtime target
-    (layout s.currentModule) id read b (stateAgreement_iff.mp same)
-    fun o m => (reads o m).symm
-  rw [exec_relocate runtime source target layout exports funs s b adjacent direction
-    directionNext] at congr
-  exact stepAgreementAfter_of_after congr
+      (exec runtime source s b) (exec runtime target t (rewriteBlock (layout s.currentModule) read b)) :=
+  stepAgreementAfter_of_after (exec_congr_reloc_rel (registersAgree_regRel omitted) runtime source
+    target layout exports funs (stateAgreement_iff.mp same) b read reads checked)
 
 /-! ## One machine step -/
-
-/-- The target state of `StateAgreement` sits at the relocated point of the source state. -/
-theorem stateAgreement_point {layout : PcLayout} {omitted : Nat → Bool}
-    {masks : List (Nat → Bool)} {s t : State World}
-    (same : StateAgreement layout omitted masks s t) :
-    t.frame.point = layout.point s.frame.point := by
-  obtain ⟨_, frame, _⟩ := stateAgreement_iff.mp same
-  exact ((frameRel_iff.mp frame).2.1).symm
 
 /-- **Relocated congruence of a machine step.** If the target program holds, at the relocated
 point, the source row relocated and rewritten, then one `FullSsa.step` of each side agrees as in
@@ -229,34 +225,42 @@ theorem step_congr_reloc (runtime : Runtime World) (source target : Program) (la
     (placed : (target.blocks s.currentModule)[layout s.currentModule s.frame.point.pc]? =
       some (rewriteBlock (layout s.currentModule) read b))
     (reads : ∀ o ∈ blockReads b, (read o).read t.frame.regs = o.read s.frame.regs)
-    (adjacent : layout s.currentModule (s.frame.point.pc + 1) =
-      layout s.currentModule s.frame.point.pc + 1)
-    (direction : ∀ pc, layout s.currentModule pc ≤ layout s.currentModule s.frame.point.pc ↔
-      pc ≤ s.frame.point.pc)
-    (directionNext : (∃ e, b = .ext e ∧ e.waits) → ∀ pc,
-      layout s.currentModule pc ≤ layout s.currentModule (s.frame.point.pc + 1) ↔
-        pc ≤ s.frame.point.pc + 1) :
+    (checked : RowLayout layout s.frame.point b) :
     StepAgreementAfter layout omitted masks (step runtime source s) (step runtime target t) := by
-  have point := stateAgreement_point same
-  have module : t.currentModule = s.currentModule := by
-    simp only [State.currentModule, point, PcLayout.point]
+  have module : t.currentModule = s.currentModule := same.moduleAtom
   have pc : t.frame.point.pc = layout s.currentModule s.frame.point.pc := by
-    simp only [State.currentModule, point, PcLayout.point]
+    simp only [same.point, PcLayout.point, State.currentModule]
   unfold step
   rw [fetched, module, pc, placed]
-  exact exec_congr_reloc runtime source target layout exports funs same b read reads adjacent
-    direction directionNext
+  exact exec_congr_reloc runtime source target layout exports funs same b read reads checked
 
-/-! ## The layout premises are satisfiable (R10)
+/-! ## The layout conditions are satisfiable (R10)
 
-The premises on `layout` (`adjacent`, `direction`, `directionNext`) hold for the identity layout
-at every state and row, so `exec_congr_reloc` / `step_congr_reloc` are not vacuous. -/
+`shiftLayout k d` moves every row at or after `k` by `d` (rows inserted at `k`, e.g. a
+preheader or code placed between two functions). It meets `RowLayout` at every row except one
+that falls through into `k` (the row at `k - 1` when it falls through): a row before the
+insertion that ends its function with a jump, a return or a tail call imposes nothing. -/
 
-theorem identity_layout_premises (m pc : Nat) :
-    (fun (_ : Nat) (p : Nat) => p) m (pc + 1) = (fun (_ : Nat) (p : Nat) => p) m pc + 1 ∧
-      (∀ q, (fun (_ : Nat) (p : Nat) => p) m q ≤ (fun (_ : Nat) (p : Nat) => p) m pc ↔ q ≤ pc) ∧
-      (∀ q, (fun (_ : Nat) (p : Nat) => p) m q ≤ (fun (_ : Nat) (p : Nat) => p) m (pc + 1) ↔
-        q ≤ pc + 1) :=
-  ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl⟩
+/-- Rows at or after `k` move by `d`. -/
+def shiftLayout (k d : Nat) : PcLayout := fun _ pc => if k ≤ pc then pc + d else pc
+
+theorem shiftLayout_mono (k d m : Nat) (p q : Nat) :
+    shiftLayout k d m p ≤ shiftLayout k d m q ↔ p ≤ q := by
+  simp only [shiftLayout]
+  split <;> split <;> omega
+
+theorem shiftLayout_rowLayout (k d : Nat) (point : Point) (row : Block)
+    (fallthrough : HasFallthrough row → point.pc + 1 ≠ k) :
+    RowLayout (shiftLayout k d) point row := by
+  refine ⟨fun falls => ?_, fun dest _ => shiftLayout_mono k d _ dest point.pc,
+    fun _ _ _ dest => shiftLayout_mono k d _ dest (point.pc + 1)⟩
+  have gap := fallthrough falls
+  simp only [shiftLayout]
+  split <;> split <;> omega
+
+/-- A row ending its function before the insertion point imposes nothing on adjacency. -/
+example (k d : Nat) (point : Point) (value : Operand) :
+    RowLayout (shiftLayout k d) point (.control (.ret value)) :=
+  shiftLayout_rowLayout k d point _ fun falls => (falls : False).elim
 
 end BeamcProofs.SsaSym
