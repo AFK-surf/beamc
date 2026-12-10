@@ -424,6 +424,7 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
     let webLoc ← mach.web_locations webs finalLocs low.ssa.val_types.len
     let ri ← mach.reg_info target
     let nb ← lift (UScalar.cast .U32 low.ssa.blocks.len)
+    let owners ← mach.safepoint_owner_table low.safepoints.len
     let det ← lower_rt.BlockLive.empty
     let offsets ← mach.safepoint_block_offsets low.ssa.blocks.len low.safepoints.deref
     let s : mach.Sel :=
@@ -431,7 +432,7 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
         use_counts := alloc.vec.Vec.new _, ops := alloc.vec.Vec.new _, cold := alloc.vec.Vec.new _
         in_cold := false, next_label := nb, frame, stack_base := stackBase, stack_cursor := 0#u32
         propagate := 0#u32, propagate_used := false, sp_next := 0#u32
-        skipped_safepoints := alloc.vec.Vec.new _, save_off := saveOff, det
+        skipped_safepoints := alloc.vec.Vec.new _, sp_owner := owners, save_off := saveOff, det
         cur_b := 0#usize, cur_k := 0#usize, next_block := core.num.U32.MAX
         prims := alloc.vec.Vec.new _, jump_tables := alloc.vec.Vec.new _
         webs, web_base := webBase, web_loc := webLoc, bs_bound := none, heap_context := none
@@ -508,6 +509,7 @@ theorem select_function_stages
         simp only [bind_ok] at run
         obtain ⟨webLoc, webLocAt, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨ri, regsAt, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨owners, ownersAt, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨det, detAt, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨⟨grown, prologue⟩, into, run⟩ := (bind_eq_ok _ _ _).mp run
         cases grown with
@@ -534,6 +536,16 @@ theorem select_function_stages
           | Ok selected =>
             change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue selected)) _ = _ at run
             rw [bind_ok] at run
+            obtain ⟨matched, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            have matchedTrue : matched = true := by
+              cases matched with
+              | true => rfl
+              | false =>
+                simp only [Bool.false_eq_true, ite_false] at run
+                obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp run
+                cases Result.ok_injective impossible
+            subst matchedTrue
+            simp only [ite_true] at run
             obtain ⟨merged, merge, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨ret, retAt, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨propagated, propagateRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -548,7 +560,7 @@ theorem select_function_stages
               ?_, regsAt, rfl, rfl, rfl, rfl, rfl, frameBound, into, blocks, merge, rfl, ?_⟩
             · simp only [selectFunctionInit, initValue, lowAt, liveAt, websAt, allocationAt, bind_ok,
                 planAt, phantomAt, recolorAt, savedMaskAt, elideRedsAt, saveAt, stackAt, allocAt, lift, webBytesAt, frameAt,
-                ite_eq_left frameBound, safepointsAt, webLocAt, regsAt, detAt, offsetsAt]
+                ite_eq_left frameBound, safepointsAt, webLocAt, regsAt, ownersAt, detAt, offsetsAt]
             · rw [← physical]
               refine ⟨savedMaskAt, ret, propagated, renumbered, framed, pruned, forwarded, cleaned,
                 tables, labels, retAt, propagateRun, renumberRun, ?_, pruneRun, forwardRun,

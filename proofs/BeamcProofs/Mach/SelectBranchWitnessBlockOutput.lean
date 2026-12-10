@@ -15,10 +15,11 @@ structure BlockOutput where
   tables : alloc.vec.Vec mach.JumpTable
   labels : U32
   primitives : alloc.vec.Vec ssa.PrimOp
+  owners : alloc.vec.Vec U64
 
 def readOutput (s : mach.Sel) : BlockOutput :=
   ⟨s.ops, s.cold, s.propagate_used, s.propagate, s.skipped_safepoints,
-    s.rejoin, s.jump_tables, s.next_label, s.prims⟩
+    s.rejoin, s.jump_tables, s.next_label, s.prims, s.sp_owner⟩
 
 def rawWithStackCheck : List mach.MachOp :=
   stackCheckRows ++ mergedRows
@@ -26,7 +27,7 @@ def rawWithStackCheck : List mach.MachOp :=
 def blockOutput : BlockOutput :=
   ⟨vec rawWithStackCheck (by unfold rawWithStackCheck stackCheckRows mergedRows; scalar_tac),
     vec prologueColdRows (by unfold prologueColdRows; scalar_tac),
-    false, 3#u32, vec [], vec [], vec [], 6#u32, vec []⟩
+    false, 3#u32, vec [], vec [], vec [], 6#u32, vec [], vec []⟩
 
 def selectBlockOutput (start : mach.Sel) : Result BlockOutput := do
   let result ← mach.select_function_blocks start subtractLive offsets 0#usize

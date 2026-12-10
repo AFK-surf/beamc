@@ -265,7 +265,8 @@ def answerBlockSel : mach.Sel :=
     cold := alloc.vec.Vec.new _, in_cold := false, next_label := 1#u32
     frame := 8#u32, stack_base := 0#u32, stack_cursor := 0#u32
     propagate := 0#u32, propagate_used := false, sp_next := 0#u32
-    skipped_safepoints := alloc.vec.Vec.new _, save_off := alloc.vec.Vec.new _
+    skipped_safepoints := alloc.vec.Vec.new _, sp_owner := alloc.vec.Vec.new _
+    save_off := alloc.vec.Vec.new _
     det := ⟨0#usize, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _,
       alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩
     cur_b := 0#usize, cur_k := 0#usize, next_block := core.num.U32.MAX

@@ -4,6 +4,7 @@ import BeamcProofs.Mach.SelectBranchWitnessRegisters
 import BeamcProofs.Mach.SelectBranchWitnessSelected
 import BeamcProofs.Mach.SelectBranchWitnessPipeline
 import BeamcProofs.Mach.SelectBranchWitnessPassRuns
+import BeamcProofs.Mach.SafepointOwners
 
 namespace BeamcProofs.Mach.SelectRefinement.BranchWitness
 
@@ -80,6 +81,7 @@ theorem selected_function :
     plan.raw_pos.deref phantoms.deref webs 0#u32 subtractLocs initial.save_off.deref 8#u32 0#u8 false) _ = _
   simp only [mapPointsRun, bind_ok, webLocRun,
     mach.reg_info, blockCount, blockLiveRun]
+  rw [BeamcProofs.Mach.safepoint_owner_table_empty, bind_ok]
   change Std.bind (mach.emit_function_prologue initial) _ = _
   rw [prologueRun, bind_ok]
   change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue 0#usize)) _ = _
@@ -90,7 +92,11 @@ theorem selected_function :
   change Std.bind (mach.select_function_blocks prologue subtractLive offsets 0#usize) _ = _
   simp only [selectBlocksRun, bind_ok, selectedMerge, firstRet, selectedPropagation,
     selectedPropagationLabel, propagateRun, selectedSkipped, selectedRejoin, selectedTables,
-    selectedLabels, selectedPrimitives]
+    selectedLabels, selectedPrimitives, selectedOwners]
+  change Std.bind (mach.safepoint_owners_match (alloc.vec.Vec.new U64).deref
+    (alloc.vec.Vec.new lower_rt.Safepoint).deref) _ = _
+  rw [BeamcProofs.Mach.safepoint_owners_match_empty, bind_ok]
+  simp only [ite_true]
   change Std.bind (mach.omit_safepoints mergedOps.deref_mut.1 (vec [])
     (vec ([] : List U32)).deref) _ = _
   rw [omitRun, bind_ok]

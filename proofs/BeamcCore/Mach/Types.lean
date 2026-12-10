@@ -212,7 +212,7 @@ structure mach.JumpTable where
   targets : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach::Sel]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2247:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2250:1 -/
 structure mach.Sel where
   prog : lower_rt.LowProgram
   f : ssa.SsaFunction
@@ -233,6 +233,7 @@ structure mach.Sel where
   propagate_used : Bool
   sp_next : Std.U32
   skipped_safepoints : alloc.vec.Vec Std.U32
+  sp_owner : alloc.vec.Vec Std.U64
   save_off : alloc.vec.Vec Std.I32
   det : lower_rt.BlockLive
   cur_b : Std.Usize
@@ -736,7 +737,7 @@ structure mach.SelectionInputs where
   nothrow : Slice Bool
 
 /-- [beamc_core::mach::SelectionState]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2247:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2195:0-2250:1 -/
 structure mach.SelectionState where
   target : Target
   locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)
@@ -753,6 +754,7 @@ structure mach.SelectionState where
   propagate_used : Bool
   sp_next : Std.U32
   skipped_safepoints : alloc.vec.Vec Std.U32
+  sp_owner : alloc.vec.Vec Std.U64
   save_off : alloc.vec.Vec Std.I32
   det : lower_rt.BlockLive
   cur_b : Std.Usize
