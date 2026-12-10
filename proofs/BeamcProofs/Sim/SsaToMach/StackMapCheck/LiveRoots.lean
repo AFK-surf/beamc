@@ -16,6 +16,19 @@ roots `gc_preserves_full` is about):
   instruction (`AcrossSlot`), and whose active frame keeps its instruction's operands, is related
   to the original by `StateRel` — so `LiveStep.liveHop` runs it like the original.
 
+* `stateRel_of_rootsKept_term`: the same at a terminator safepoint (`Raise`, `TailCallApply` /
+  `TailCallFun` / `TailCallBif`, `lower_rt::term_safepoint_count`), where the frame's row has no
+  roots and the terminator's operands are in `x_regs` (`term_live_cover`: there the frame is
+  compared only on them, premise `P-OPND`).
+
+Where collections happen (production, checked 2026-12-10): a reduction yield is the `RedsCheck`
+*instruction* `hoist_reds` puts first in a block (one safepoint, `instr_safepoint_count_w`), and
+`beamrt::gc::collect_at_suspend` walks the stack from its return address with `StackMap[pc]`
+(`PhysReg` roots of the top frame in `Process::cs_regs`, `R-GC-CSR`); idle-heap collection runs
+only at a suspended receive (`RecvWait`, an instruction); every other suspension defers the
+collection to the next safepoint. So instruction points (`InstrPoint`) and the terminator
+safepoints above are all the points a collection observes.
+
 Registers only: the heap is `gc_preserves_full`'s (both states here have the same process). The
 proofs use the reachability invariants of the current `CoreToFullSsa` image (`reachable_quiet`);
 see `L-LIVE-D1`.
@@ -482,6 +495,13 @@ def OperandSlot (core : ssa.SsaProgram) (pt : FullMachine.Point) (r : Nat) : Pro
     blk.instrs.val[k]? = some ins ∧ lower_rt.instr_uses ins newVals = ok uses ∧ x ∈ uses.val ∧
     r = slot (entryOf f) x
 
+/-- Register `r` holds an operand of the terminator the active frame is stopped at (premise
+`P-OPND`; a terminator safepoint passes its operands to the runtime in `x_regs`). -/
+def TermOperandSlot (core : ssa.SsaProgram) (pt : FullMachine.Point) (r : Nat) : Prop :=
+  ∃ f base b blk tuses x, ModuleFunctionAt core f base ∧ pt.modAtom = f.mod_atom.val ∧
+    f.blocks.val[b]? = some blk ∧ pt.pc = blockPc f base b + blk.instrs.val.length ∧
+    lower_rt.term_uses blk.term newVals = ok tuses ∧ x ∈ tuses.val ∧ r = slot (entryOf f) x
+
 /-- `s'` is `s` after a collection that kept, in every frame, the registers live across the
 frame's instruction (a suspended caller's instruction is its call, one before its return point,
 as `GC.callPoint` has it), and the active instruction's own operands; everything else equal. -/
@@ -490,8 +510,8 @@ structure RootsKept (core : ssa.SsaProgram) (s s' : State World) : Prop where
   handlers : s.frame.handlers = s'.frame.handlers
   caught : s.frame.caught = s'.frame.caught
   process : s.process = s'.process
-  regs : Agree (fun r => AcrossSlot core s.frame.point r ∨ OperandSlot core s.frame.point r)
-    s.frame.regs s'.frame.regs
+  regs : Agree (fun r => AcrossSlot core s.frame.point r ∨ OperandSlot core s.frame.point r ∨
+    TermOperandSlot core s.frame.point r) s.frame.regs s'.frame.regs
   stack : List.Forall₂ (fun c c' => c.dst = c'.dst ∧ c.workerDsts = c'.workerDsts ∧
     c.callHandler = c'.callHandler ∧ c.frame.point = c'.frame.point ∧
     c.frame.handlers = c'.frame.handlers ∧ c.frame.caught = c'.frame.caught ∧
@@ -534,6 +554,53 @@ theorem stack_rel_of_kept {core : ssa.SsaProgram} {external : Exports} {code : F
       rw [qc.2] at e
       cases e
 
+/-- At a terminator without in-function successors (return, tail call, raise: every terminator
+with a safepoint), the active frame is compared only on the terminator's own operands. -/
+theorem term_live_cover {core : ssa.SsaProgram} {external : Exports} {code : FullSsa.Program}
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    {f : ssa.SsaFunction} {base b : Nat} {blk e : ssa.SsaBlock}
+    {tuses : alloc.vec.Vec ssa.ValId} {succs : alloc.vec.Vec ssa.BlockId}
+    (fAt : ModuleFunctionAt core f base) (head : f.blocks.val.head? = some e)
+    (hb : f.blocks.val[b]? = some blk)
+    (tusesRun : lower_rt.term_uses blk.term newVals = ok tuses)
+    (succsRun : lower_rt.term_succs blk.term newBlocks = ok succs) (noSucc : succs.val = [])
+    {r : Nat} (h : ProgLive core ⟨f.mod_atom.val, blockPc f base b + blk.instrs.val.length⟩ r) :
+    ∃ x : ssa.ValId, r = slot e.params.val x ∧ x ∈ tuses.val := by
+  obtain ⟨x, lx, rfl⟩ := prog_live_site run fAt head hb (Nat.le_refl _) h
+  refine ⟨x, rfl, ?_⟩
+  generalize hv : x.val = v at lx
+  generalize hn : blk.instrs.val.length = n at lx
+  cases lx with
+  | use hb' hk' _ _ =>
+    rw [hb] at hb'
+    cases Option.some.inj hb'
+    rw [← hn, List.getElem?_eq_none (Nat.le_refl _)] at hk'
+    cases hk'
+  | term hb' tr hm =>
+    rw [hb] at hb'
+    cases Option.some.inj hb'
+    rw [tusesRun] at tr
+    cases Result.ok_injective tr
+    subst hv
+    exact mem_of_ids hm
+  | fall hb' hk' _ _ _ =>
+    rw [hb] at hb'
+    cases Option.some.inj hb'
+    rw [← hn, List.getElem?_eq_none (Nat.le_refl _)] at hk'
+    cases hk'
+  | side hb' hk' _ _ _ _ =>
+    rw [hb] at hb'
+    cases Option.some.inj hb'
+    rw [← hn, List.getElem?_eq_none (Nat.le_refl _)] at hk'
+    cases hk'
+  | succ hb' sr hs _ _ _ =>
+    rw [hb] at hb'
+    cases Option.some.inj hb'
+    rw [succsRun] at sr
+    cases Result.ok_injective sr
+    rw [noSucc] at hs
+    cases hs
+
 /-- **A collection that keeps every frame's live-across registers keeps `StateRel`**, for a
 reachable state stopped at an instruction. With `LiveStep.liveHop` the collected state then runs
 like the original. -/
@@ -568,8 +635,46 @@ theorem stateRel_of_rootsKept {core : ssa.SsaProgram} {external : Exports} {code
     rw [here] at hr
     obtain ⟨x, rfl, across | operand⟩ := active_live_cover run fAt head hb hk usesRun hr
     · exact kept.regs _ (Or.inl ⟨f, base, b, k, x, instrAt, across, by rw [entryOf_eq head]⟩)
-    · exact kept.regs _ (Or.inr ⟨f, base, b, k, blk, _, uses, x, instrAt, hb, hk, usesRun, operand,
+    · exact kept.regs _ (Or.inr <| Or.inl ⟨f, base, b, k, blk, _, uses, x, instrAt, hb, hk, usesRun, operand,
         by rw [entryOf_eq head]⟩)
+  · intro h m
+    rw [q.1] at m
+    cases m
+
+/-- **The same at a terminator safepoint** (return, tail call or raise: no in-function successor).
+The active frame need only keep the terminator's operands, which the runtime holds in `x_regs`
+while it resolves the call or raise; the frame's own stack-map row has no roots there. -/
+theorem stateRel_of_rootsKept_term {core : ssa.SsaProgram} {external : Exports}
+    {code : FullSsa.Program} {runtime : Runtime World}
+    (run : BeamcProofs.Opt.Extracted.CoreToFullSsa.program core external = some code)
+    (total : ∀ f ∈ core.functions.val, TransferTotal f) {s s' : State World}
+    (reached : ProgramReachable runtime code s)
+    {f : ssa.SsaFunction} {base b : Nat} {blk : ssa.SsaBlock} {succs : alloc.vec.Vec ssa.BlockId}
+    (fAt : ModuleFunctionAt core f base) (hm : s.frame.point.modAtom = f.mod_atom.val)
+    (hb : f.blocks.val[b]? = some blk) (hpc : s.frame.point.pc = blockPc f base b + blk.instrs.val.length)
+    (succsRun : lower_rt.term_succs blk.term newBlocks = ok succs) (noSucc : succs.val = [])
+    (kept : RootsKept core s s') : StateRel core s s' := by
+  have q := reachable_quiet run reached
+  have sites := reachable_caller_sites run total reached
+  have fMem := (BeamcProofs.Opt.FullPassSound.Gvn.layout_member (show (f, base) ∈
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core f.mod_atom.val from fAt)).1
+  obtain ⟨e, head⟩ : ∃ e, f.blocks.val.head? = some e := by
+    cases h : f.blocks.val.head? with
+    | none =>
+      have : f.blocks.val = [] := List.head?_eq_none_iff.mp h
+      rw [this] at hb
+      cases hb
+    | some e => exact ⟨e, rfl⟩
+  obtain ⟨_, ⟨tuses, tusesRun⟩, _⟩ := total f fMem b blk hb
+  have here : s.frame.point = ⟨f.mod_atom.val, blockPc f base b + blk.instrs.val.length⟩ :=
+    point_eq hm hpc
+  refine ⟨⟨kept.point, kept.handlers, kept.caught, kept.process, ?_, ?_⟩, ?_⟩
+  · exact stack_rel_of_kept run kept.stack q.2 sites
+  · intro r hr
+    rw [here] at hr
+    obtain ⟨x, rfl, operand⟩ := term_live_cover run fAt head hb tusesRun succsRun noSucc hr
+    exact kept.regs _ (Or.inr <| Or.inr ⟨f, base, b, blk, tuses, x, fAt, hm, hb, hpc, tusesRun, operand,
+      by rw [entryOf_eq head]⟩)
   · intro h m
     rw [q.1] at m
     cases m
