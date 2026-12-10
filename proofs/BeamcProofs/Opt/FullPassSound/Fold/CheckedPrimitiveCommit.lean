@@ -23,7 +23,7 @@ theorem checked_destinations_unique {f : ssa.SsaFunction} {row column : Nat}
 
 /-- A successful primitive continuation binds exactly the vector returned
 by its evaluator. Explicit failure edges cannot reach this continuation. -/
-private theorem sequential_primitive_bind
+theorem sequential_primitive_bind
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : SourcePoint f}
     {opcode : ssa.SsaInstr} {body : PrimBlock}
