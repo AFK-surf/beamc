@@ -266,10 +266,19 @@ def mach_ops(root):
     body = re.search(r"^inductive mach\.MachOp where\n(.*?)\n\n", types, re.S | re.M).group(1)
     ctors = re.findall(r"^\| (\w+)", body, re.M)
     covered = {}
-    for isa, path, name in [("x86_64", "/BeamcProofs/Sim/MachToIsa/X86EmitOp.lean", "FragX86"),
-                            ("aarch64", "/BeamcProofs/Sim/MachToIsa/A64EmitOp.lean", "FragA64")]:
+    # Encoded* (Front B V1.2a) are the ops with a block lemma on the extracted emit_op; Frag* is
+    # the frozen set of the legacy emit_ops path, used until Encoded* lands.
+    for isa, path, names in [("x86_64", "/BeamcProofs/Sim/MachToIsa/X86EmitOp.lean", ("EncodedX86", "FragX86")),
+                             ("aarch64", "/BeamcProofs/Sim/MachToIsa/A64EmitOp.lean", ("EncodedA64", "FragA64"))]:
         src = open(root + path).read()
-        d = re.search(r"^def %s : .*?\n(.*?)\n\n" % name, src, re.S | re.M).group(1)
+        d = None
+        for name in names:
+            d = re.search(r"^def %s : .*?\n(.*?)\n\n" % name, src, re.S | re.M)
+            if d:
+                break
+        if not d:
+            fail("neither %s found in %s" % (" nor ".join(names), path))
+        d = d.group(1)
         names = set()
         for arm in re.findall(r"^  \|(.*?)=>\s*(.*)$", d, re.M):
             if arm[1].strip() == "False":
