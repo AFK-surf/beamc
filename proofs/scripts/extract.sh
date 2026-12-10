@@ -662,7 +662,7 @@ extract_bsm_ext() {
 
 # --- Toolchain. ---------------------------------------------------------------------------
 if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ]; then
-  bash "$HERE/scripts/setup-aeneas.sh"
+  bash "$HERE/scripts/setup-aeneas.sh" --tools-only
 fi
 CHANNEL="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$DEPS/rust-toolchain")"
 export RUSTUP_TOOLCHAIN="$CHANNEL"
@@ -816,7 +816,7 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = lower-rt ]; then
     lower_args=()
     if [ "$CHECK" -eq 1 ]; then lower_args+=(--check); fi
-    if bash "$HERE/BeamcCore/LowerRt/extract.sh" "${lower_args[@]}"; then
+    if bash "$HERE/BeamcCore/LowerRt/extract.sh" ${lower_args[@]+"${lower_args[@]}"}; then
       report lower-rt proofs/BeamcCore/LowerRt
     else
       STATUS=1
