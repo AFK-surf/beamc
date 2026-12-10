@@ -28,7 +28,9 @@
 //!
 //! # Entries
 //! The entry (final body, facts, executable set, the counters its rounds added) followed by
-//! `SHA-256(key ‖ entry)`; a mismatch or a malformed entry is a miss (counted), never used.
+//! `SHA-256(tag ‖ key ‖ entry)`; a mismatch or a malformed entry is a miss (counted), never
+//! used. The digest has no secret: it catches torn, truncated or misplaced bytes, and relies on
+//! the cache directory being written only by beamc processes (`TCB-CACHE-DIR`).
 //!
 //! # Trust
 //! `META-V3-SER` (the serializer is injective), `META-V3-RUNNER` (the runner reads only its
@@ -68,6 +70,9 @@ pub struct Enc {
     pub atoms: Vec<u32>,
     pub funcs: Vec<u32>,
     pub lits: Vec<u32>,
+    /// A length did not fit the `u32` length prefix: `out` is not a faithful encoding (it
+    /// holds `u32::MAX` there) and must not be used as a key or a stored entry.
+    pub overflow: bool,
 }
 
 impl Enc {
@@ -90,7 +95,13 @@ impl Enc {
         self.u8(v as u8);
     }
     pub(crate) fn len(&mut self, n: usize) {
-        self.u32(n as u32);
+        match u32::try_from(n) {
+            Ok(v) => self.u32(v),
+            Err(_) => {
+                self.overflow = true;
+                self.u32(u32::MAX);
+            }
+        }
     }
     pub(crate) fn atom(&mut self, a: u32) {
         self.atoms.push(a);
@@ -158,26 +169,29 @@ impl Enc {
     }
 
     pub fn function(&mut self, f: &SsaFunction) {
-        self.u32(f.id.0);
-        self.atom(f.mod_atom);
-        self.atom(f.fun_atom);
-        self.u16(f.arity);
-        self.u8(match f.conv {
+        // Exhaustive destructuring (no `..`): a new field does not compile until encoded.
+        let SsaFunction { id, mod_atom, fun_atom, arity, conv, param_types, ret_types, blocks, val_types } = f;
+        self.u32(id.0);
+        self.atom(*mod_atom);
+        self.atom(*fun_atom);
+        self.u16(*arity);
+        self.u8(match conv {
             CallConv::Boxed => 0,
             CallConv::UnboxedWorker => 1,
         });
-        self.tys(&f.param_types);
-        self.tys(&f.ret_types);
-        self.tys(&f.val_types);
-        self.len(f.blocks.len());
-        for b in &f.blocks {
-            self.block(b.id);
-            self.vals(&b.params);
-            self.len(b.instrs.len());
-            for ins in &b.instrs {
+        self.tys(param_types);
+        self.tys(ret_types);
+        self.tys(val_types);
+        self.len(blocks.len());
+        for b in blocks {
+            let SsaBlock { id, params, instrs, term } = b;
+            self.block(*id);
+            self.vals(params);
+            self.len(instrs.len());
+            for ins in instrs {
                 self.instr(ins);
             }
-            self.term(&b.term);
+            self.term(term);
         }
     }
 
@@ -415,7 +429,8 @@ impl Enc {
                 });
                 self.len(cases.len());
                 for c in cases {
-                    match c.key {
+                    let SwitchCase { key, target, args } = c;
+                    match *key {
                         SwitchKey::Small(v) => {
                             self.u8(0);
                             self.i64(v);
@@ -425,8 +440,8 @@ impl Enc {
                             self.atom(a);
                         }
                     }
-                    self.block(c.target);
-                    self.vals(&c.args);
+                    self.block(*target);
+                    self.vals(args);
                 }
                 self.block(*default);
                 self.vals(default_args);
@@ -474,8 +489,9 @@ impl Enc {
     }
 
     fn record(&mut self, r: RecordRef) {
-        self.atom(r.mod_atom);
-        self.atom(r.name_atom);
+        let RecordRef { mod_atom, name_atom } = r;
+        self.atom(mod_atom);
+        self.atom(name_atom);
     }
 
     fn opt_record(&mut self, r: Option<RecordRef>) {
@@ -683,10 +699,11 @@ impl Enc {
                 self.u32(*unit);
                 self.len(segments.len());
                 for s in segments {
-                    self.bs_kind(s.kind);
-                    self.u32(s.unit);
-                    self.u32(s.flags);
-                    self.bytes(&s.bytes);
+                    let BsSegment { kind, unit, flags, bytes } = s;
+                    self.bs_kind(*kind);
+                    self.u32(*unit);
+                    self.u32(*flags);
+                    self.bytes(bytes);
                 }
             }
             P::NifStart => self.u8(50),
@@ -1519,14 +1536,19 @@ impl KeyedContext<'_> {
         e.out
     }
 
-    /// The V3 key: `SHA-256(schema ‖ serialize(self))` (length-prefixed parts).
-    pub fn key(&self) -> CacheKey {
+    /// The V3 key: `SHA-256(schema ‖ serialize(self))` (length-prefixed parts); `None` when a
+    /// length does not fit its `u32` prefix (the encoding would not be injective: the function
+    /// is then not cached).
+    pub fn key(&self) -> Option<CacheKey> {
         let mut e = Enc::default();
         self.serialize(&mut e);
+        if e.overflow {
+            return None;
+        }
         let mut h = Sha256::new();
         put_part(&mut h, V3_CAS_SCHEMA.as_bytes());
         put_part(&mut h, &e.out);
-        CacheKey(h.finish())
+        Some(CacheKey(h.finish()))
     }
 
     /// Left inverse of `serialize` (`None` on malformed or trailing bytes).
@@ -1628,7 +1650,7 @@ impl KeyedContext<'_> {
                 .callees
                 .iter()
                 .all(|c| c.in_range && c.rets.is_some() && roles_ok(&c.roles))
-            // Bounded shells: an id the context names is below the program's function count.
+            // Function ids are `u32`: a plan naming a larger index has no slot to stand for.
             && self.table_len() <= u32::MAX as usize
     }
 }
@@ -2053,7 +2075,12 @@ impl NeutralShell {
         debug_assert!(self.is_neutral(), "a V3 step wrote outside its function in the shell");
     }
 
-    fn is_neutral(&self) -> bool {
+    /// Whether every slot holds its placeholder again (a full scan: function table, facts,
+    /// plans, atom table, literal pool). The driver runs it once per worker after its batch:
+    /// a step that wrote outside its own function would have left something behind, and then
+    /// none of that worker's results is used (`META-V3-RUNNER` in release builds, not only
+    /// under `debug_assert!`).
+    pub fn is_neutral(&self) -> bool {
         let e = empty_function();
         self.p.functions.iter().all(|f| *f == e)
             && self.fx.vals.iter().all(|v| v.is_empty())
@@ -2219,32 +2246,49 @@ fn stats_bytes(e: &mut Enc, s: &OptStats) {
 
 impl Dec<'_> {
     fn stats(&mut self) -> Option<OptStats> {
-        let mut s = OptStats::default();
-        for x in [
-            &mut s.facts_accepted,
-            &mut s.facts_rejected,
-            &mut s.inlined,
-            &mut s.tco_loops,
-            &mut s.sroa_sites,
-            &mut s.dual_abi,
-            &mut s.gvn_removed,
-            &mut s.licm_hoisted,
-            &mut s.unboxed,
-            &mut s.sroa_phis,
-            &mut s.spec_loops,
-            &mut s.flags_cleared,
-            &mut s.bs_starts_hoisted,
-            &mut s.spec_returns,
-            &mut s.boxes_sunk,
-            &mut s.escape.stack_alloc,
-            &mut s.escape.move_on_send,
-            &mut s.escape.inplace_reuse_verified,
-            &mut s.escape.rejected,
-        ] {
-            *x = self.u32()?;
-        }
-        s.fell_back = self.bool()?;
-        Some(s)
+        // Field order of `stats_bytes`; a struct literal, so a new counter does not compile
+        // until it is decoded too.
+        let facts_accepted = self.u32()?;
+        let facts_rejected = self.u32()?;
+        let inlined = self.u32()?;
+        let tco_loops = self.u32()?;
+        let sroa_sites = self.u32()?;
+        let dual_abi = self.u32()?;
+        let gvn_removed = self.u32()?;
+        let licm_hoisted = self.u32()?;
+        let unboxed = self.u32()?;
+        let sroa_phis = self.u32()?;
+        let spec_loops = self.u32()?;
+        let flags_cleared = self.u32()?;
+        let bs_starts_hoisted = self.u32()?;
+        let spec_returns = self.u32()?;
+        let boxes_sunk = self.u32()?;
+        let escape = beamc_core::opt::escape::EscapeStats {
+            stack_alloc: self.u32()?,
+            move_on_send: self.u32()?,
+            inplace_reuse_verified: self.u32()?,
+            rejected: self.u32()?,
+        };
+        let fell_back = self.bool()?;
+        Some(OptStats {
+            facts_accepted,
+            facts_rejected,
+            inlined,
+            tco_loops,
+            sroa_sites,
+            dual_abi,
+            gvn_removed,
+            licm_hoisted,
+            unboxed,
+            sroa_phis,
+            spec_loops,
+            escape,
+            flags_cleared,
+            bs_starts_hoisted,
+            spec_returns,
+            boxes_sunk,
+            fell_back,
+        })
     }
 }
 
@@ -2303,8 +2347,9 @@ fn entry_digest(key: &CacheKey, body: &[u8]) -> [u8; 32] {
 }
 
 /// The stored bytes of `R(ctx)` under `key`: the outcome (an entry, or the global marker),
-/// then `SHA-256(key ‖ outcome)` (`META-V3-BIND`).
-pub fn encode_outcome(key: &CacheKey, o: &Outcome) -> Vec<u8> {
+/// then `SHA-256(key ‖ outcome)` (`META-V3-BIND`); `None` when a length does not fit its
+/// `u32` prefix (not stored).
+pub fn encode_outcome(key: &CacheKey, o: &Outcome) -> Option<Vec<u8>> {
     let mut x = Enc::default();
     match o {
         Outcome::Local(e) => {
@@ -2317,9 +2362,12 @@ pub fn encode_outcome(key: &CacheKey, o: &Outcome) -> Vec<u8> {
         }
         Outcome::Global => x.out.extend_from_slice(GLOBAL_MAGIC),
     }
+    if x.overflow {
+        return None;
+    }
     let d = entry_digest(key, &x.out);
     x.out.extend_from_slice(&d);
-    x.out
+    Some(x.out)
 }
 
 /// Why stored bytes were not used.
@@ -2385,8 +2433,17 @@ pub fn audit_keyed_context(run: &beamc_core::opt::OptRun, i: usize) -> Result<()
     let a = run_local(&mut sh, &ctx, &mut c);
     let mut padded = NeutralShell::new(run.p.atom_table.len() + 7, run.p.literals.len() + 7);
     let b = run_local(&mut padded, &ctx, &mut c);
-    if a != b {
+    // The shortest tables production can build for this context: one past the largest
+    // in-range id it names (`pipeline::v3_local_phase` sizes a batch's shells that way).
+    let min_atoms = ctx.atoms.iter().filter(|(_, n)| n.is_some()).map(|(a, _)| *a as usize + 1).max();
+    let min_lits = ctx.literals.iter().filter(|(_, n)| n.is_some()).map(|(l, _)| *l as usize + 1).max();
+    let mut minimal = NeutralShell::new(min_atoms.unwrap_or(0), min_lits.unwrap_or(0));
+    let m = run_local(&mut minimal, &ctx, &mut c);
+    if a != b || a != m {
         return Err(format!("function {i}: outcome depends on the shell's table lengths"));
+    }
+    if !(sh.is_neutral() && padded.is_neutral() && minimal.is_neutral()) {
+        return Err(format!("function {i}: the shell is not neutral after the run"));
     }
     // The real context: every function's signature, the real tables, facts and plans.
     let mut p = SsaProgram {
@@ -2507,7 +2564,7 @@ mod tests {
         let key = CacheKey([5; 32]);
         let entry = sample_entry();
         let local = Outcome::Local(Box::new(entry));
-        let e = encode_outcome(&key, &local);
+        let e = encode_outcome(&key, &local).unwrap();
         assert_eq!(decode_outcome(&e, &key, 3), Ok(local.clone()));
         assert_eq!(decode_outcome(&e, &key, 4), Err(EntryError::Malformed), "foreign slot");
         assert_eq!(decode_outcome(&e, &CacheKey([6; 32]), 3), Err(EntryError::Digest), "other key");
@@ -2519,7 +2576,7 @@ mod tests {
             bad[at] ^= 0x10;
             assert_eq!(decode_outcome(&bad, &key, 3), Err(EntryError::Digest), "flipped byte {at}");
         }
-        let g = encode_outcome(&key, &Outcome::Global);
+        let g = encode_outcome(&key, &Outcome::Global).unwrap();
         assert_eq!(decode_outcome(&g, &key, 3), Ok(Outcome::Global));
         assert_eq!(decode_outcome(&g, &CacheKey([6; 32]), 3), Err(EntryError::Digest));
     }
@@ -2615,7 +2672,7 @@ mod tests {
     #[test]
     fn keyed_context_every_field_changes_key() {
         let base = sample_ctx();
-        let k0 = base.key();
+        let k0 = base.key().unwrap();
         let KeyedContext { compiler, own, own_rets, own_accepted, own_roles, callees, literals, atoms } =
             base.clone();
         let Own { index, f, vals, exec } = own.clone();
@@ -2669,7 +2726,7 @@ mod tests {
         assert!(variants.len() > 40, "{} variants", variants.len());
         for (name, c) in &variants {
             assert_ne!(c, &base, "{name}: not a change");
-            assert_ne!(c.key(), k0, "{name}: key unchanged");
+            assert_ne!(c.key().unwrap(), k0, "{name}: key unchanged");
             assert_eq!(KeyedContext::decode(&c.to_bytes()).as_ref(), Some(c), "{name}: round trip");
         }
     }

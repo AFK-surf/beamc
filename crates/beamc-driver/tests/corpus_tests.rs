@@ -1056,7 +1056,7 @@ fn v3_entry_bound_to_key_rejects_altered_entries() {
     let roles = SpecRoles::new(run.p.functions.len(), &run.specs);
     let compiler = *beamc_driver::compiler_id::compiler_digest().unwrap();
     let view = ProgramView { p: &run.p, fx: &run.fx, specs: &run.specs, roles: &roles, compiler };
-    let keys: Vec<_> = (0..run.p.functions.len()).map(|i| keyed_context(&view, i).key()).collect();
+    let keys: Vec<_> = (0..run.p.functions.len()).map(|i| keyed_context(&view, i).key().unwrap()).collect();
     let pack = Pack::load(&cas, beamc_driver::v3_cache::V3_PACK);
     let stored: Vec<_> = keys.iter().filter_map(|k| pack.get(k).map(|b| (*k, b.to_vec()))).collect();
     assert_eq!(stored.len(), seed.v3.stored, "every stored entry is found under its key");
