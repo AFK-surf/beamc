@@ -30,7 +30,7 @@ export const SYM_FATAL = 'beamrt_wasm_fatal';
 export const FATAL_MAGIC = 0xbea7fa7a;
 /** `FatalBlock.kind`: the runtime could not allocate `requested` bytes (memory: `memory`). */
 export const FATAL_OUT_OF_MEMORY = 1;
-/** `FatalBlock.kind`: a runtime invariant failed (a bug in the runtime). */
+/** `FatalBlock.kind`: a runtime invariant failed or the runtime panicked (a bug in the runtime). */
 export const FATAL_INTERNAL_ERROR = 2;
 export const FATAL_BLOCK_BYTES = 16;
 export const FATAL_FIELDS = Object.freeze({ magic: 0, kind: 4, requested: 8, memory: 12 } as const);

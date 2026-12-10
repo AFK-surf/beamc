@@ -106,7 +106,7 @@ export async function handleRequest<Env>(
 /**
  * The reason a failed VM gives ctx.abort(): `beamc: enomem: <requested> <memory>` when the
  * guest ran out of memory, `beamc: internal: <requested> <memory>` when the runtime failed an
- * internal check (a runtime defect: not worth retrying), `beamc: trap: <message>` for any
+ * internal check or panicked (a runtime defect: not worth retrying), `beamc: trap: <message>` for any
  * other failure, a failed start included.
  */
 export function abortReason(error: unknown): string {
