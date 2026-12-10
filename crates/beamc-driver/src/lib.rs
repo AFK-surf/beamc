@@ -825,7 +825,8 @@ fn compile_beams_deferred(
     } else {
         drop_in_background(beam);
         let w = ProgramWitness::default();
-        let (mut o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        let (mut o, st) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        v3s.opt_fell_back = st.fell_back;
         let backend_packs = cache.map(backend_cache::DeferredBackendPacks::spawn);
         if let Some(entries) = &original_entries {
             prune_unreachable_functions(&mut o, entries);
@@ -2498,7 +2499,11 @@ pub fn compile_beams_cas_timed_with_func_masks_and_decoded(
     );
     let bytes = write_object(&built.program)?;
     t.mark("write_object");
-    let _ = cache.put_checked(&program_key, &bytes);
+    // A whole-program optimizer fallback (warned about) is not cached as a program hit: the
+    // next build runs the optimizer, and warns, again.
+    if !built.v3.opt_fell_back {
+        let _ = cache.put_checked(&program_key, &bytes);
+    }
     for h in flushes {
         let _ = h.join();
     }

@@ -667,22 +667,37 @@ pub fn wf_check_par(p: &SsaProgram) -> Result<(), CompileError> {
     beamc_core::opt::wf::check_program_globals(p)
 }
 
+static WHOLE_PROGRAM_FELL_BACK: AtomicBool = AtomicBool::new(false);
+
+/// Whether a whole-program optimizer fallback was reported in this process (the CLI builds
+/// one program per process; it then skips its whole-object caches so that a rebuild runs the
+/// optimizer, and warns, again).
+pub fn whole_program_fell_back() -> bool {
+    WHOLE_PROGRAM_FELL_BACK.load(Ordering::Relaxed)
+}
+
 /// Warn that the optimizer returns its input for the whole program (`opt::opt_result` on a
 /// failed checkpoint or final validation): nothing of the program is optimized.
 pub fn warn_whole_program_fallback(why: &str) {
+    WHOLE_PROGRAM_FELL_BACK.store(true, Ordering::Relaxed);
     eprintln!("beamc: warning: optimizer falls back for the whole program ({why}); the whole program is compiled unoptimized");
 }
 
-/// `m:f/a (func i)` of the function a `wf` message names (`... (func i)`), for warnings.
-fn named_function(p: &SsaProgram, message: &str) -> String {
-    let index = message.rsplit("func ").next().and_then(|r| r.trim_end_matches(')').parse::<usize>().ok());
-    match index.and_then(|i| p.functions.get(i)) {
+/// ` = m:f/a` of function `i` of `p` (empty if out of range), for warnings.
+fn function_name(p: &SsaProgram, i: usize) -> String {
+    match p.functions.get(i) {
         Some(f) => {
             let atom = |a: u32| p.atom_table.get(a as usize).map(String::as_str).unwrap_or("?");
             format!(" = {}:{}/{}", atom(f.mod_atom), atom(f.fun_atom), f.arity)
         }
         None => String::new(),
     }
+}
+
+/// ` = m:f/a` of the function a `wf` message names (`... (func i)`), for warnings.
+fn named_function(p: &SsaProgram, message: &str) -> String {
+    let index = message.rsplit("func ").next().and_then(|r| r.trim_end_matches(')').parse::<usize>().ok());
+    index.map(|i| function_name(p, i)).unwrap_or_default()
 }
 
 /// `opt::opt_checkpoint` on all cores (`stage`: the stage just run, for the warning).
@@ -706,11 +721,10 @@ fn final_failure(run: &OptRun) -> String {
             return format!("IR contract: {}{}", e.message, named_function(p, &e.message));
         }
         if let Err(e) = beamc_core::ssa::verify_function(&p.functions[i]) {
-            return format!("CoreSSA verifier: {}", e.message);
+            return format!("CoreSSA verifier: {} (func {i}){}", e.message, function_name(p, i));
         }
         if !opt::soft_rt_ok_one(run, i) {
-            let f = &p.functions[i];
-            return format!("soft real-time (func {i}, fun atom {})", f.fun_atom);
+            return format!("soft real-time: CFG cycle without RedsCheck (func {i}){}", function_name(p, i));
         }
     }
     match beamc_core::opt::wf::check_program_globals(p) {

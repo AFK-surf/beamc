@@ -727,7 +727,10 @@ fn main() {
                         let mut entry_bytes = Vec::with_capacity(1 + bytes.len());
                         entry_bytes.push(u8::from(exports_nifs));
                         entry_bytes.extend_from_slice(&bytes);
-                        let _ = cas.put_checked(&exe_key, &entry_bytes);
+                        // A whole-program optimizer fallback (warned about) is not cached.
+                        if !built.v3.opt_fell_back {
+                            let _ = cas.put_checked(&exe_key, &entry_bytes);
+                        }
                         timings.mark("cas.store");
                         (bytes, "cas irc-per-function".to_string())
                     }
@@ -800,7 +803,9 @@ fn main() {
                 (bytes, "".to_string())
             }
         };
-        if let (Some(cas), Some(key)) = (&cas, &pre_ts_key) {
+        // A whole-program optimizer fallback (warned about) is not cached either.
+        let cacheable = !beamc_driver::pipeline::whole_program_fell_back();
+        if let (Some(cas), Some(key), true) = (&cas, &pre_ts_key, cacheable) {
             if has_entry && !target.is_wasm() {
                 let mut entry_bytes = Vec::with_capacity(1 + object.len());
                 entry_bytes.push(u8::from(exports_nifs));

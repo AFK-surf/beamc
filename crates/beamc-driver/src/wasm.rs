@@ -219,7 +219,9 @@ pub fn compile_beams(
     let object = beamc_wasm::compile_program(&low, reflection, &codegen)?;
     drop_in_background(low);
     timings.mark("Wasm.codegen");
-    if let Some((cache, key)) = key {
+    // A whole-program optimizer fallback (warned about) is never cached: the next build runs
+    // the optimizer, and warns, again.
+    if let Some((cache, key)) = key.filter(|_| !stats.fell_back) {
         let _ = cache.put_checked(&key, &object);
         timings.mark("cas.store");
     }
