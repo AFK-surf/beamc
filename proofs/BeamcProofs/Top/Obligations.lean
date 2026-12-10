@@ -404,10 +404,10 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (raw : List (Slice Std.U8)) (target : Target) (witness : witness.ProgramWitness)
     (obj : Image) : Type where
   /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables`): what the driver wrote is
-  what `compile_program` returns on the driver's module order (`DriverAgrees`, which also covers
-  `P-OBJ`). -/
+  what the orchestration returns in the certified build mode on the driver's module order
+  (`DriverAgrees`, which also covers `P-OBJ`). -/
   driver : prod.driver raw target witness = some obj →
-    ∃ img, prod.compileProgram (prod.canonicalOrder raw) target witness = some img ∧
+    ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
   /-- [S] The open obligations of the compilation the driver run denotes. -/
   compilation : ∀ st img, (∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),

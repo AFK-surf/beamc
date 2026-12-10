@@ -120,7 +120,7 @@ def compile_program_with_loop
 def compile_program_with
   {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
   (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
-  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (ends : E) :
+  (program_witness : BeamcCore.Opt.witness.ProgramWitness) (_mode : Std.U64) (ends : E) :
   Result ((core.result.Result O BeamcCore.Opt.CompileError) × E)
   := do
   let n ← RawModulesInst.count inputs
