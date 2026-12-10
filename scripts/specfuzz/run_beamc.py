@@ -26,7 +26,9 @@ def main():
     ap.add_argument("cases")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--otp", default=os.environ.get("BEAMC_OTP29", ""))
-    ap.add_argument("--build", default=str(ROOT / "target/release"), help="dir with beamc and libbeamrt.a")
+    ap.add_argument("--build", default=str(ROOT / "target/release"), help="dir with beamc")
+    ap.add_argument("--runtime", default=str(ROOT / "target/runtime/libbeamrt.a"),
+                    help="libbeamrt.a (cargo build --profile runtime -p beamrt-static)")
     ap.add_argument("--target", default=None, help="beamc --target (default: host)")
     ap.add_argument("--chunk", type=int, default=0, help="cases per executable run (0: all)")
     ap.add_argument("--keep", help="keep the work directory here")
@@ -63,7 +65,7 @@ def main():
         exe = tmp / f"sf{n}"
         flags = ["--target", a.target] if a.target else []
         subprocess.run([build / "beamc", *flags, "--emit", "exe", "--tree-shake", "--entry", "sfmain:main/0",
-                        "--runtime", build / "libbeamrt.a", "--cache-dir", tmp / "cas", "-o", exe,
+                        "--runtime", a.runtime, "--cache-dir", tmp / "cas", "-o", exe,
                         tmp / "sfmain.beam", tmp / "sfcases.beam", tmp / "sfdrv.beam", *stdlib],
                        check=True, stdout=subprocess.DEVNULL)
         run = subprocess.run([exe], capture_output=True, timeout=600, env={**os.environ, "BEAMRT_SCHEDULERS": "1"})

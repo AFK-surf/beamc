@@ -77,18 +77,19 @@ jobs:
             bench-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
             bench-${{ matrix.target }}-
 
-      - name: Build head beamc and libbeamrt.a (release)
+      - name: Build head beamc (release) and libbeamrt.a (runtime)
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked --release -p beamc-driver -p beamrt-static
+          cargo build --locked --release -p beamc-driver
+          cargo build --locked --profile runtime -p beamrt-static
           mkdir -p "${RUNNER_TEMP}/bench-bins/head"
           cp target/release/beamc "${RUNNER_TEMP}/bench-bins/head/beamc"
-          cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
+          cp target/runtime/libbeamrt.a "${RUNNER_TEMP}/bench-bins/head/libbeamrt.a"
           if [[ "${GITHUB_REF:-}" == "refs/heads/main" ]]; then
             mkdir -p "${RUNNER_TEMP}/bench-bins/base"
             cp target/release/beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
-            cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
+            cp target/runtime/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
           fi
 
       - name: Save main release binaries for PR A/B reuse
@@ -130,13 +131,18 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/bench-bins/base"
           (
             cd "${RUNNER_TEMP}/base-src"
-            # Bases from before `crates/beamrt-static` built the archive from `beamrt` itself.
+            # Bases from before `crates/beamrt-static` built the archive from `beamrt` itself,
+            # and bases from before the `runtime` profile built it with `release`.
             runtime=beamrt-static
             [ -d crates/beamrt-static ] || runtime=beamrt
-            CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target" cargo build --locked --release -p beamc-driver -p "$runtime"
+            profile=runtime
+            grep -q '^\[profile\.runtime\]' Cargo.toml || profile=release
+            export CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/target"
+            cargo build --locked --release -p beamc-driver
+            cargo build --locked --profile "$profile" -p "$runtime"
+            cp "${CARGO_TARGET_DIR}/$profile/libbeamrt.a" "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
           )
           cp target/release/beamc "${RUNNER_TEMP}/bench-bins/base/beamc"
-          cp target/release/libbeamrt.a "${RUNNER_TEMP}/bench-bins/base/libbeamrt.a"
           git worktree remove --force "${RUNNER_TEMP}/base-src"
 
       - name: Verify base binaries are executable

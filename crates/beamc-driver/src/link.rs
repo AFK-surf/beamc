@@ -56,7 +56,7 @@ pub fn find_runtime(
     let cargo_dir = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| "target".into());
-    find_runtime_in(
+    let (path, warning) = find_runtime_in(
         target,
         target::host_target(),
         explicit,
@@ -64,7 +64,11 @@ pub fn find_runtime(
         exe.as_deref().and_then(Path::parent),
         &cargo_dir,
         |key| std::env::var_os(key),
-    )
+    )?;
+    if let Some(warning) = warning {
+        eprintln!("beamc: warning: {warning}");
+    }
+    Ok(path)
 }
 
 fn find_runtime_in(
@@ -75,14 +79,14 @@ fn find_runtime_in(
     exe_dir: Option<&Path>,
     cargo_dir: &Path,
     getenv: impl Fn(&str) -> Option<OsString>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Option<String>), String> {
     const ARCHIVE: &str = "libbeamrt.a";
     if let Some(path) = explicit
         .map(Path::to_path_buf)
         .or_else(|| target_env(target, "BEAMRT_LIB", "BEAMRT_LIB", getenv))
     {
         return if path.is_file() {
-            Ok(path)
+            Ok((path, None))
         } else {
             Err(format!(
                 "runtime archive for {target} does not exist: {}",
@@ -91,44 +95,59 @@ fn find_runtime_in(
         };
     }
 
-    let mut candidates = Vec::new();
-    candidates.extend(
-        [
-            runtime_dir.map(Path::to_path_buf),
-            exe_dir.map(|dir| dir.join("../lib/beamc")),
-        ]
+    let build = if target.is_wasm() {
+        format!("cargo build --profile runtime -p beamrt-static --target {target}")
+    } else {
+        format!("scripts/build-cross-runtime.sh {target}")
+    };
+    let installed = [
+        runtime_dir.map(Path::to_path_buf),
+        exe_dir.map(|dir| dir.join("../lib/beamc")),
+    ];
+    if let Some(path) = installed
         .into_iter()
         .flatten()
-        .map(|root| root.join(target.name()).join(ARCHIVE)),
-    );
-    for profile in ["release", "debug"] {
-        candidates.push(
-            cargo_dir
-                .join(target.rust_triple())
-                .join(profile)
-                .join(ARCHIVE),
-        );
+        .map(|root| root.join(target.name()).join(ARCHIVE))
+        .find(|path| path.is_file())
+    {
+        return Ok((path, None));
     }
+    // Cargo outputs: the `runtime` profile's archive (`panic = "abort"`, the workspace
+    // `Cargo.toml`), else the unoptimized `debug` one with a warning. A `release` archive
+    // unwinds: one without a `runtime` archive beside it is an error, never a fallback.
+    let mut dirs = vec![cargo_dir.join(target.rust_triple())];
     if host == Some(target) {
-        for profile in ["release", "debug"] {
-            candidates.push(cargo_dir.join(profile).join(ARCHIVE));
+        dirs.push(cargo_dir.to_path_buf());
+    }
+    for dir in &dirs {
+        let runtime = dir.join("runtime").join(ARCHIVE);
+        if runtime.is_file() {
+            return Ok((runtime, None));
+        }
+        let release = dir.join("release").join(ARCHIVE);
+        if release.is_file() {
+            return Err(format!(
+                "{} is a release archive, which unwinds: rebuild the runtime with {build} \
+                 (Cargo profile `runtime`, `panic = \"abort\"`) or pass --runtime PATH",
+                release.display()
+            ));
         }
     }
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            let build = if target.is_wasm() {
-                format!("cargo build --release -p beamrt-static --target {target}")
-            } else {
-                format!("scripts/build-cross-runtime.sh {target}")
-            };
-            format!(
-                "missing runtime archive for {target}: run {build}, \
-                 pass --runtime PATH or set {}",
-                target.env_key("BEAMRT_LIB")
-            )
-        })
+    for dir in &dirs {
+        let debug = dir.join("debug").join(ARCHIVE);
+        if debug.is_file() {
+            let warning = format!(
+                "linking the unoptimized debug runtime {}: build the runtime archive with {build}",
+                debug.display()
+            );
+            return Ok((debug, Some(warning)));
+        }
+    }
+    Err(format!(
+        "missing runtime archive for {target}: run {build}, \
+         pass --runtime PATH or set {}",
+        target.env_key("BEAMRT_LIB")
+    ))
 }
 
 fn macos_sdk() -> Option<PathBuf> {
@@ -1212,8 +1231,8 @@ mod tests {
         let exe = root.0.join("bin");
         std::fs::create_dir(&exe).unwrap();
         let runtime_dir = root.0.join("custom");
-        let native = root.file("target/release/libbeamrt.a");
-        let search = |host, explicit, env: &dyn Fn(&str) -> Option<OsString>| {
+        let native = root.file("target/runtime/libbeamrt.a");
+        let found = |host, explicit, env: &dyn Fn(&str) -> Option<OsString>| {
             find_runtime_in(
                 target,
                 host,
@@ -1224,6 +1243,9 @@ mod tests {
                 env,
             )
         };
+        let search = |host, explicit, env: &dyn Fn(&str) -> Option<OsString>| {
+            found(host, explicit, env).map(|(path, _)| path)
+        };
         let absent = |_: &str| None;
         let foreign = Some(BuildTarget::LinuxAArch64);
         assert!(search(foreign, None, &absent)
@@ -1231,10 +1253,20 @@ mod tests {
             .contains("BEAMRT_LIB_OPENBSD_AARCH64"));
         assert_eq!(search(Some(target), None, &absent).unwrap(), native);
 
+        assert_eq!(found(Some(target), None, &absent).unwrap().1, None);
+
+        // The debug archive is a fallback, with a warning.
         let debug = root.file("target/aarch64-unknown-openbsd/debug/libbeamrt.a");
-        assert_eq!(search(foreign, None, &absent).unwrap(), debug);
-        let release = root.file("target/aarch64-unknown-openbsd/release/libbeamrt.a");
-        assert_eq!(search(foreign, None, &absent).unwrap(), release);
+        let (path, warning) = found(foreign, None, &absent).unwrap();
+        assert_eq!(path, debug);
+        assert!(warning.unwrap().contains("unoptimized debug runtime"));
+        // A `release` archive unwinds: with no `runtime` archive beside it, it is an error
+        // that says how to rebuild, not a silent fallback to `debug`.
+        root.file("target/aarch64-unknown-openbsd/release/libbeamrt.a");
+        let stale = search(foreign, None, &absent).unwrap_err();
+        assert!(stale.contains("unwinds") && stale.contains("Cargo profile `runtime`"));
+        let runtime = root.file("target/aarch64-unknown-openbsd/runtime/libbeamrt.a");
+        assert_eq!(found(foreign, None, &absent).unwrap(), (runtime, None));
         let packaged = root.file("lib/beamc/openbsd-aarch64/libbeamrt.a");
         assert_eq!(
             search(foreign, None, &absent)

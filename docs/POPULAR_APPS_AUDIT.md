@@ -542,7 +542,7 @@ cargo run -p beamc-bench --release --bin beamc-corpus -- --threads 4 --out out \
 # §2 upstream eunit: recompile with tests, run with pa_eunit on erl and natively
 erlc -DTEST '+{parse_transform, eunit_autoexport}' -I deps/cowlib/include -o tb/cowlib deps/cowlib/src/*.erl
 erl -noshell -pa tb/cowlib -pa <fixtures>/eunit -eval 'pa_eunit:run([{cow_uri, [...]}]), halt().'
-beamc --emit exe --entry pa_ci:main/1 --runtime target/release/libbeamrt.a -o pa_ci <closure .beam files>
+beamc --emit exe --entry pa_ci:main/1 --runtime target/runtime/libbeamrt.a -o pa_ci <closure .beam files>
 # §1 cubic compile time
 python3 -c 'import sys; n=int(sys.argv[1]); print("-module(sc).\n-export([f/1]).\n" + ";\n".join(f"f(<<\"ext{i}\">>) -> {{<<\"a\">>, <<\"x-{i}\">>, []}}" for i in range(n)) + ";\nf(_) -> other.")' 2000 > sc.erl
 erlc sc.erl && BEAMC_THREADS=1 beamc --no-opt --timings -o sc.o sc.beam

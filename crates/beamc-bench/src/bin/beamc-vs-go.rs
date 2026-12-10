@@ -297,14 +297,14 @@ struct Cli {
 
 fn parse() -> Cli {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let rel = workspace_root().join("target/release");
+    let target = workspace_root().join("target");
     let mut c = Cli {
         otp_lib: home.join(".cache/shelf/otp-29.1.2/erlang/lib"),
         steps: vec![40, 80, 160, 280],
         runs: 3,
         out: workspace_root().join("target/beamc-vs-go"),
-        beamc: rel.join("beamc"),
-        beamrt: rel.join("libbeamrt.a"),
+        beamc: target.join("release/beamc"),
+        beamrt: target.join("runtime/libbeamrt.a"),
         go: which("go").unwrap_or_else(|| "go".into()),
         erlc: home.join(".cache/shelf/otp-29.1.2/bin/erlc"),
     };
@@ -332,12 +332,17 @@ fn main() {
     let cli = parse();
     std::fs::create_dir_all(&cli.out).unwrap();
     let out = cli.out.canonicalize().unwrap();
-    for (what, p) in [("beamc", &cli.beamc), ("libbeamrt.a", &cli.beamrt), ("erlc", &cli.erlc)] {
+    for (what, p, build) in [
+        ("beamc", &cli.beamc, "cargo build --release -p beamc-driver"),
+        (
+            "libbeamrt.a",
+            &cli.beamrt,
+            "cargo build --profile runtime -p beamrt-static",
+        ),
+        ("erlc", &cli.erlc, "OTP 29.1.2"),
+    ] {
         if !p.is_file() {
-            eprintln!(
-                "{what} not found at {} (cargo build --release -p beamc-driver -p beamrt-static)",
-                p.display()
-            );
+            eprintln!("{what} not found at {} ({build})", p.display());
             std::process::exit(2);
         }
     }

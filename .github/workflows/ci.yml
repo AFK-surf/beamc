@@ -182,8 +182,9 @@ jobs:
           ) > "$RUNNER_TEMP/js-tools.log" 2>&1 &
           fetch=$!
           cargo check -p beamc-wasm --target wasm32-unknown-unknown
-          cargo build --release -p beamc-driver -p beamrt-static -p beamc-core -p beamc-wasm-abi
-          cargo build --release -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
+          cargo build --release -p beamc-driver -p beamc-core -p beamc-wasm-abi
+          cargo build --profile runtime -p beamrt-static
+          cargo build --profile runtime -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
           status=0
           wait "$fetch" || status=$?
           cat "$RUNNER_TEMP/js-tools.log"

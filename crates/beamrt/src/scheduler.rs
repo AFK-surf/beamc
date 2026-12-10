@@ -4363,8 +4363,8 @@ pub(crate) fn exit_helper(p: &mut Process) -> u64 {
 }
 
 /// Terminates a stackful Rust `Proc` body. In an unwinding build this unwinds it to
-/// `rust_entry`, running its destructors; in an aborting one (the program archive on OpenBSD
-/// and Wasm) the body's frames are left as they are, so a Rust body that runs in programs
+/// `rust_entry`, running its destructors; in an aborting one (the `runtime` archive programs
+/// link, on every target) the body's frames are left as they are, so a Rust body that runs in programs
 /// must not reach it: it returns when its `Proc` calls report a pending exit (as the
 /// distribution port receiver does with [`Proc::receive_any_or_exit`]).
 #[cfg(not(target_arch = "wasm32"))]

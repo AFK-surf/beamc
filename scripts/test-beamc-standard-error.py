@@ -75,7 +75,7 @@ def main():
             for target in ("host", "wasm32-unknown-unknown", "wasm32-wasip1"):
                 out = scratch / f"{function}-{target}{'' if target == 'host' else '.wasm'}"
                 flags = [] if target == "host" else ["--target", target]
-                runtime = host / "libbeamrt.a" if target == "host" else target_dir / target / "release/libbeamrt.a"
+                runtime = corpus.runtime_archive(target_dir, target, "release")
                 subprocess.run(
                     [host / "beamc", *flags, "--emit", "exe", "--tree-shake",
                      "--entry", f"stderr_io:{function}/0", "--runtime", runtime,

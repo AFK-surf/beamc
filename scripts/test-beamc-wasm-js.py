@@ -115,7 +115,7 @@ def build_guest(scratch, host, target_dir, erlc, env):
     wasm = scratch / "suite.wasm"
     run([host / "beamc", "--target", "wasm32-unknown-unknown", "--link-extra", trap_nif, "--emit", "exe",
          "--entry", "js_host_suite:main/0",
-         "--runtime", target_dir / "wasm32-unknown-unknown/release/libbeamrt.a", "--cache-dir", scratch / "cas",
+         "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", scratch / "cas",
          "-o", wasm, *sorted(guest.glob("*.beam")), stdlib / "lists.beam", stdlib / "maps.beam"],
         env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
     return wasm
@@ -282,7 +282,7 @@ def main():
         run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
         run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])
         run([host / "beamc", "--target", "wasm32-unknown-unknown", "--emit", "exe", "--entry", "guest:main/0",
-             "--runtime", target_dir / "wasm32-unknown-unknown/release/libbeamrt.a", "--cache-dir", scratch / "cas",
+             "--runtime", target_dir / "wasm32-unknown-unknown/runtime/libbeamrt.a", "--cache-dir", scratch / "cas",
              "-o", EXAMPLE / "guest.wasm", EXAMPLE / "guest.beam"], env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
         print("ok " + run(["node", EXAMPLE / "test.mjs"]).stdout.decode().strip())
         if workerd:

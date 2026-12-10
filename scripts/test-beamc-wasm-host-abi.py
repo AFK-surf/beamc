@@ -55,7 +55,7 @@ def main():
         def link(beam, entry, target, output, extra_env=None):
             return subprocess.run(
                 [host / "beamc", "--target", target, "--emit", "exe", "--entry", entry,
-                 "--runtime", target_dir / target / "release/libbeamrt.a",
+                 "--runtime", corpus.runtime_archive(target_dir, target, "release"),
                  "--cache-dir", scratch / "cas", "-o", output, beam],
                 cwd=ROOT, env={**env, **(extra_env or {})}, timeout=300,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

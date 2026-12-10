@@ -113,12 +113,14 @@ jobs:
         run: |
           set -euo pipefail
           build() {
-            # Trees from before `crates/beamrt-static` built the archive from `beamrt` itself.
-            local runtime=beamrt-static
+            # Trees from before `crates/beamrt-static` built the archive from `beamrt` itself,
+            # and trees from before the `runtime` profile built it with `release`.
+            local runtime=beamrt-static profile=runtime
             [ -d "$1/crates/beamrt-static" ] || runtime=beamrt
-            (cd "$1" && cargo build --locked --release --bin beamc && cargo build --locked --release --lib -p "$runtime")
+            grep -q '^\[profile\.runtime\]' "$1/Cargo.toml" || profile=release
+            (cd "$1" && cargo build --locked --release --bin beamc && cargo build --locked --profile "$profile" --lib -p "$runtime")
             mkdir -p "toolchain/$2"
-            cp "$1/target/release/beamc" "$1/target/release/libbeamrt.a" "toolchain/$2/"
+            cp "$1/target/release/beamc" "$1/target/$profile/libbeamrt.a" "toolchain/$2/"
             git -C "$1" rev-parse HEAD > "toolchain/$2/REV"
           }
           build target-src target

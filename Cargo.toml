@@ -21,6 +21,15 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# `libbeamrt.a`, the runtime every program links: `cargo build --profile runtime -p beamrt-static`.
+# Any panic of the runtime ends the instance (`beamrt::fatal::panicked`, the panic hook every
+# program installs), so the archive carries no unwinding: `panic = "abort"` on every target, as the
+# Wasm targets have by default. Only the archive: the compiler (`beamc`) stays on `release`, whose
+# pipeline catches a pass's panic (`catch_unwind`) to report it.
+[profile.runtime]
+inherits = "release"
+panic = "abort"
+
 # Track 8B: debug builds run the compiler and runtime test suites, which are dominated by
 # `beamc-core` / `beamc-oracle` work; optimize those (and dependencies) even in dev while the
 # crates being edited (`beamc-driver`, `beamrt`, tests) keep fast unoptimized rebuilds.
