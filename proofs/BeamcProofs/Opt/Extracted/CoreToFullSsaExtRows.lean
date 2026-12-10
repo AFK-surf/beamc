@@ -149,6 +149,7 @@ theorem instrExt_ext_targets {names : List String} {f : ssa.SsaFunction} {base p
         split at h
         · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
         · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
+        · split at h <;> cases h
         · obtain ⟨⟨translated, operands⟩, _, h⟩ := Option.bind_eq_some_iff.mp h
           dsimp only at h
           obtain ⟨failure, hfail, h⟩ := Option.bind_eq_some_iff.mp h
