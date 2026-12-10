@@ -125,7 +125,9 @@ def Fails (run : SideRun ar f rows term) (E : Env) (k : Nat) : Prop :=
 
 /-- The row is not stuck: a pure row's symbol denotes, a fallible row's failure predicate
 denotes and, when it is `false`, so does its symbol. This is the semantic premise `Settled`
-(register typing) seen through the symbols; it is carried as an explicit hypothesis. -/
+(register typing) seen through the symbols; it is carried as an explicit hypothesis, and only
+for rows reached with no earlier row of the segment failing (`seg_run`). LV2 discharges it from
+the i64 register-typing invariant of the source run through `settled_checked`. -/
 def SettledSym (run : SideRun ar f rows term) (E : Env) (k : Nat) : Prop :=
   ∀ d sy, (run.res k).defs = [(d, sy)] →
     ((run.res k).kind = .pure → (denote ar E sy).isSome) ∧
@@ -149,8 +151,10 @@ theorem state_eta (s : State World) {pc : Nat} (h : s.frame.point.pc = pc) :
 open Opt.FullPassSound (Segment) in
 /-- **Running a floating segment on one side.** From row `k` with the invariant, the rows
 `k, …, k + n - 1` (all floating) either all succeed, reaching row `k + n` with the invariant
-after `n` silent steps, or the first failing row `k*` is reached after `k* - k` silent steps
-and jumps to its exit block. -/
+after `n` silent steps, or the first failing row `k*` is reached after `k* - k` silent steps,
+with the invariant, and jumps to its exit block. A row needs `SettledSym` only when no earlier
+row from `k` fails: rows after a failure are never run, and may not denote at all (a checked
+overflow makes every later row reading its result undefined). -/
 theorem seg_run (runtime : Runtime World) (code : Program)
     {run : SideRun ar f rows term} {entry : List ssa.ValId} {E : Env} {regs₀ : RegFile}
     {base : Nat} {link : Opt.Extracted.CoreToFullSsa.Link} {m pc0 : Nat}
@@ -158,13 +162,14 @@ theorem seg_run (runtime : Runtime World) (code : Program)
     (placed : Placed code m pc0 f base entry link rows) (carried : CarriedOk run entry E regs₀) :
     ∀ n k (s : State World), k + n ≤ rows.length →
       (∀ k', k ≤ k' → k' < k + n → ∀ h : k' < rows.length, isFloating f rows[k'] = true) →
-      (∀ k', k ≤ k' → k' < k + n → SettledSym run E k') →
+      (∀ k', k ≤ k' → k' < k + n → (∀ k'', k ≤ k'' → k'' < k' → NoFail run E k'') →
+        SettledSym run E k') →
       s.currentModule = m → s.frame.point.pc = pc0 + k →
       SymInv run entry E regs₀ s.frame.regs k →
       (∃ regs', Segment (step runtime code) s n [] ((s.atPc (pc0 + (k + n))).withRegs regs') ∧
           SymInv run entry E regs₀ regs' (k + n) ∧ ∀ k', k ≤ k' → k' < k + n → NoFail run E k') ∨
         (∃ kf target regs', k ≤ kf ∧ kf < k + n ∧ (∀ k', k ≤ k' → k' < kf → NoFail run E k') ∧
-          Fails run E kf ∧ (run.res kf).exit = some target ∧
+          Fails run E kf ∧ (run.res kf).exit = some target ∧ SymInv run entry E regs₀ regs' kf ∧
           Segment (step runtime code) s (kf - k) [] ((s.atPc (pc0 + kf)).withRegs regs') ∧
           step runtime code ((s.atPc (pc0 + kf)).withRegs regs') =
             jump runtime ((s.atPc (pc0 + kf)).withRegs regs')
@@ -193,7 +198,7 @@ theorem seg_run (runtime : Runtime World) (code : Program)
     obtain ⟨_, _, d', sy', hdefs', _, henv⟩ := run.float k hk fl
     rw [hdefs] at hdefs'
     obtain ⟨rfl, rfl⟩ : d = d' ∧ sy = sy' := by simpa using hdefs'
-    have sett := settled k (le_refl k) (by omega) d sy hdefs
+    have sett := settled k (le_refl k) (by omega) (fun k'' a b => absurd b (by omega)) d sy hdefs
     -- the row succeeds with value `v`: continue from row `k + 1`
     have continue_ : ∀ v, denote ar E sy = some v → NoFail run E k →
         step runtime code s = .next [] (s.advance.withRegs (s.frame.regs.write (slot entry d) v)) →
@@ -202,7 +207,7 @@ theorem seg_run (runtime : Runtime World) (code : Program)
             SymInv run entry E regs₀ regs' (k + (n + 1)) ∧
             ∀ k', k ≤ k' → k' < k + (n + 1) → NoFail run E k') ∨
           (∃ kf target regs', k ≤ kf ∧ kf < k + (n + 1) ∧ (∀ k', k ≤ k' → k' < kf → NoFail run E k') ∧
-            Fails run E kf ∧ (run.res kf).exit = some target ∧
+            Fails run E kf ∧ (run.res kf).exit = some target ∧ SymInv run entry E regs₀ regs' kf ∧
             Segment (step runtime code) s (kf - k) [] ((s.atPc (pc0 + kf)).withRegs regs') ∧
             step runtime code ((s.atPc (pc0 + kf)).withRegs regs') =
               jump runtime ((s.atPc (pc0 + kf)).withRegs regs')
@@ -216,8 +221,11 @@ theorem seg_run (runtime : Runtime World) (code : Program)
         simpa only [s1, State.currentModule, State.withRegs, State.advance, State.atPc] using hm
       rcases ih (k + 1) s1 (by omega)
           (fun k' a b => floating k' (by omega) (by omega))
-          (fun k' a b => settled k' (by omega) (by omega)) hm1 hpc1 inv1 with
-        ⟨regs', seg, inv', nf⟩ | ⟨kf, target, regs', lo, hi, nf, fails, hexit, seg, hjump⟩
+          (fun k' a b prior => settled k' (by omega) (by omega) (fun k'' a' b' => by
+            rcases Nat.eq_or_lt_of_le a' with rfl | a'
+            · exact noFail
+            · exact prior k'' (by omega) b')) hm1 hpc1 inv1 with
+        ⟨regs', seg, inv', nf⟩ | ⟨kf, target, regs', lo, hi, nf, fails, hexit, invf, seg, hjump⟩
       · left
         refine ⟨regs', ?_, by simpa [Nat.add_assoc, Nat.add_comm 1 n] using inv', ?_⟩
         · have eq : (s1.atPc (pc0 + (k + 1 + n))).withRegs regs' =
@@ -231,7 +239,7 @@ theorem seg_run (runtime : Runtime World) (code : Program)
           · exact noFail
           · exact nf k' (by omega) (by omega)
       · right
-        refine ⟨kf, target, regs', by omega, by omega, ?_, fails, hexit, ?_, ?_⟩
+        refine ⟨kf, target, regs', by omega, by omega, ?_, fails, hexit, invf, ?_, ?_⟩
         · intro k' a b
           rcases Nat.eq_or_lt_of_le a with rfl | a
           · exact noFail
@@ -258,7 +266,7 @@ theorem seg_run (runtime : Runtime World) (code : Program)
       | true =>
         right
         refine ⟨k, target, s.frame.regs, le_refl k, by omega, fun k' a b => absurd b (by omega),
-          ⟨hfall, hb⟩, hexit, ?_, ?_⟩
+          ⟨hfall, hb⟩, hexit, inv, ?_, ?_⟩
         · rw [Nat.sub_self, ← hpc, state_eta s rfl]
           exact .nil s
         · rw [← hpc, state_eta s rfl, hstep, hb]

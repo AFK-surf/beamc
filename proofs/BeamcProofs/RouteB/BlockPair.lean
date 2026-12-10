@@ -122,15 +122,17 @@ theorem range'_split (a m n : Nat) :
       List.cons_append, show a + 1 + m = a + (m + 1) by omega]
 
 /-- **Running a whole floating segment on one side**, from its first row: either no side exit
-is taken and the barrier (or the block's end) is reached with the invariant, or the first side
-exit taken (`firstExit`) is jumped to. -/
+is taken and the barrier (or the block's end) is reached with the invariant, or the first failing
+row is reached with the invariant and jumps to the first side exit taken (`firstExit`). A row
+needs `SettledSym` only when no earlier row of the segment fails. -/
 theorem seg_run_exit (runtime : Runtime World) (code : Program)
     {run : SideRun ar f rows term} {entry : List ssa.ValId} {E : Env} {regs₀ : RegFile}
     {base : Nat} {link : Opt.Extracted.CoreToFullSsa.Link} {m pc0 : Nat}
     (wf : ar.WF) (bound : ar.length < NONE) (literals : E.literal = link.literal)
     (placed : Placed code m pc0 f base entry link rows) (carried : CarriedOk run entry E regs₀)
     {j : Nat} (hj : j ≤ run.bars.length) (s : State World)
-    (settled : ∀ k, segStart run.bars j ≤ k → k < run.segEnd j → SettledSym run E k)
+    (settled : ∀ k, segStart run.bars j ≤ k → k < run.segEnd j →
+      (∀ k', segStart run.bars j ≤ k' → k' < k → NoFail run E k') → SettledSym run E k)
     (hm : s.currentModule = m) (hpc : s.frame.point.pc = pc0 + segStart run.bars j)
     (inv : SymInv run entry E regs₀ s.frame.regs (segStart run.bars j)) :
     (∃ regs', Segment (step runtime code) s (run.segEnd j - segStart run.bars j) []
@@ -138,6 +140,7 @@ theorem seg_run_exit (runtime : Runtime World) (code : Program)
         SymInv run entry E regs₀ regs' (run.segEnd j) ∧
         firstExit (failsTrue ar E) (run.segExits j) = none) ∨
       (∃ (kf : Nat) (target : ssa.BlockId) (regs' : RegFile), segStart run.bars j ≤ kf ∧ kf < run.segEnd j ∧
+        SymInv run entry E regs₀ regs' kf ∧
         Segment (step runtime code) s (kf - segStart run.bars j) [] ((s.atPc (pc0 + kf)).withRegs regs') ∧
         step runtime code ((s.atPc (pc0 + kf)).withRegs regs') =
           jump runtime ((s.atPc (pc0 + kf)).withRegs regs') (blockPc f base target.val) ∧
@@ -147,8 +150,8 @@ theorem seg_run_exit (runtime : Runtime World) (code : Program)
   have segEq : run.seg j = List.range' (segStart run.bars j) (run.segEnd j - segStart run.bars j) := rfl
   rcases seg_run runtime code wf bound literals placed carried (run.segEnd j - segStart run.bars j)
       (segStart run.bars j) s (by omega) (fun k lo hi h => seg_floating run hj lo (by omega) h)
-      (fun k lo hi => settled k lo (by omega)) hm hpc inv with
-    ⟨regs', seg, inv', nf⟩ | ⟨kf, target, regs', lo, hi, nf, fails, hexit, seg, hjump⟩
+      (fun k lo hi prior => settled k lo (by omega) prior) hm hpc inv with
+    ⟨regs', seg, inv', nf⟩ | ⟨kf, target, regs', lo, hi, nf, fails, hexit, invf, seg, hjump⟩
   · left
     have e : segStart run.bars j + (run.segEnd j - segStart run.bars j) = run.segEnd j := by omega
     rw [e] at seg inv'
@@ -159,7 +162,7 @@ theorem seg_run_exit (runtime : Runtime World) (code : Program)
     rw [List.mem_range'_1] at hk
     exact nf k hk.1 (by omega)
   · right
-    refine ⟨kf, target, regs', lo, by omega, seg, hjump, ?_⟩
+    refine ⟨kf, target, regs', lo, by omega, invf, seg, hjump, ?_⟩
     obtain ⟨r, hr⟩ : ∃ r, run.segEnd j - kf = r + 1 := ⟨run.segEnd j - kf - 1, by omega⟩
     have split : run.seg j =
         List.range' (segStart run.bars j) (kf - segStart run.bars j) ++ kf :: List.range' (kf + 1) r := by
