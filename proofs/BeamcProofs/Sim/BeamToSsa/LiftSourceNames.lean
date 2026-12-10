@@ -60,7 +60,9 @@ private def code (p : SourceProgram) (module : Nat) : Array SourceInstruction :=
   | .extended _ rows => rows module
 
 /-- The declared native records of every module of the plan, by module atom and record name
-(each module's `Recs` chunk, as `Frontend.Context.layoutNamed` reads it). -/
+(each module's `Recs` chunk, as `Frontend.Context.layoutNamed` reads it).
+Closed world: OTP resolves a `{M, N}` creation against the modules loaded at run time; the
+reference resolves it against every module of the program, as if all of them were loaded. -/
 def programRecords (link : Frontend.Linkage) (plan : Plan) (literals : Nat → List (Option FullVal))
     (modAtom nameAtom : Nat) : Option RecordLayout :=
   (List.range plan.prog.modules.val.length).findSome? fun i => do

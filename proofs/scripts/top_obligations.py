@@ -82,7 +82,9 @@ OPT_EXT_ITEMS = [
 # program-dependent `returnCaller` (Sim/BeamToSsa/LiftSsaExt.lean). The two encodings are not yet bridged.
 LIFT_BRIDGE = "LIFT-CAUGHTCALL-BRIDGE: relate LiftSsaExt's caughtCall encoding (handler in the saved frame, returnCaller) to FullSsa's (Continuation.callHandler)"
 # Split out of liftHop (L2-L4); Front C does not count it again when decomposing liftHop.
-LIFT_COVER_NEW = "LIFT-COVER-NEW: source instructions newly modelled by the reference semantics (F3 96-102, F4 67/191, F5 118/133/138-143) have no continuing or stop sites in LiftReverse.Coverage (owner: Front C; split from liftHop L2-L4)"
+# L4b: the lift-side counterpart of the F groups of SCOPE-FRAGMENT that have landed in the reference.
+LIFT_L4B = "LIFT-L4B (owner: Front C; split from liftHop L4): for each landed F group (F3 floats, F4 set_tuple_element / get_record_field / put_record incl. {M,N} creation of another module's record, F5 bits), the lift output of that source instruction refines the reference step (LiftReverse.Coverage sites under LIFT-COVER-NEW, then the per-row simulation); for 189 / 191 it is proved against the lifter after #1001 (RC), whose RecordRef::Local / External matches the reference's RecordRef; the lifter on main before #1001 maps both to one RecordRef and skips the exported check"
+LIFT_COVER_NEW = "LIFT-COVER-NEW: source instructions newly modelled by the reference semantics (F3 96-102, F4 67/191 and 189's {M,N} creation of another module's record (createRecord, resolved by projectModules), F5 118/133/138-143) have no continuing or stop sites in LiftReverse.Coverage (owner: Front C; split from liftHop L2-L4)"
 
 
 # Layer 4: DRIVER expanded (non-mechanical).
@@ -179,7 +181,7 @@ SCOPE_FRAGMENT_OWNERS = {
     "bitFlags": "S3 flags: native modelled by F-B #1050; flag bits outside {2, 4, 16} and improper flag lists are not modelled",
     "createBin": "S4 bs_create_bin integer unit / literal all / system_limit: reference semantics modelled by F-B #1050",
     "bsMatch": "S5 bs_match =:= value >= 2^width: F-B proposes a faithful refusal (the OTP loader merges adjacent =:=, erlc does not produce it); stays counted until the lead rules",
-    "putRecord": "S6 put_record: updates, local creation and {M,N} creation modelled (F-B #1050; another module's record is resolved against the whole program in projectModules, F-B record-table PR)",
+    "putRecord": "S6 put_record 189: reference semantics modelled (updates, local creation, {M,N} creation incl. another module's record resolved against the whole program in projectModules: F-B #1050, #1112); open: LoaderShape => GroupLowers 189 (owner: F-B, 12-11 06:00 UTC); lift sites under LIFT-COVER-NEW / L4b",
     "fieldLists": "S7 odd-length field lists: unowned",
     "atomsUnique": "U1 atom names distinct: E1 relaxes the reference (OTP accepts duplicates), after this PR",
     "exportsUnique": "U2 export keys distinct: beamc rejects at encode, invisible in Lean; pending the lead",
@@ -652,6 +654,7 @@ def main(obligations_file):
          "non-mechanical, rows with file:line"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
+        (LIFT_L4B.split(" (")[0] + ": lift refines the landed F groups (split from liftHop L4)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
@@ -734,6 +737,7 @@ def main(obligations_file):
         print("    %-46s [%s] %s" % (name, kind, where))
     print("  " + LIFT_BRIDGE)
     print("  " + LIFT_COVER_NEW)
+    print("  " + LIFT_L4B)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
