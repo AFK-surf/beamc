@@ -44,7 +44,6 @@ theorem canCopyPrimitive_eval (runtime : Runtime World) (program : Program)
     op.eval runtime after process args = op.eval runtime before process args := by
   cases op <;> try rfl
   case putRecord => simp [canCopyPrimitive] at allowed
-  case getRecordElements => simp [canCopyPrimitive] at allowed
   case callBif modAtom funAtom =>
     exact canCopyBif_eval runtime program linked process modAtom funAtom args before after allowed
   case callBitstringSize modAtom funAtom =>

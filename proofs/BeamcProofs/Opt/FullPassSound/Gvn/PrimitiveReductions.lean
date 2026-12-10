@@ -49,12 +49,15 @@ private theorem independent_keeps_reductions (runtime : Runtime World)
     | unfoldPrimitive divRem
     | unfoldPrimitive consume
     | unfoldPrimitive mapGetMany
+    | unfoldPrimitive floatArith
+    | unfoldPrimitive bsGetFloatAt
   all_goals
     repeat' first
       | exact True.intro
       | rfl
       | split
       | dsimp only; split
+      | unfoldPrimitive consumeDecoded
 
 /-- Primitive operations can change the heap, mailbox or oracle world.
 The charge instruction and control transfers own the reduction counter. -/
