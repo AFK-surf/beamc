@@ -100,6 +100,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {img obj : Image}
     (compiled : CompileSpec raw target witness extra st) (agrees : DriverAgrees obj img)
+    (coherent : model.Coherent)
     (obligations : OpenObligations isa reds model block st witness img obj) :
     ∃ source, SourceProgramOf model.link st.beam source ∧ EndToEndRefines isa reds model obj source := by
   obtain ⟨plan, prepared, _, _⟩ := LiftProgram.lift_program_tables compiled.lifted
@@ -108,7 +109,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     ⟨plan, rawSource, names, prepared, projected, rfl⟩
   refine ⟨_, sourceOf, fun call process native booted => ⟨obligations.bootExported _ sourceOf call process
     native booted, fun start entry safe => ?_⟩⟩
-  have sim := obligations.compose obligations.backend obligations.backend.gcCovered agrees
+  have sim := obligations.compose obligations.backend obligations.backend.gcCovered agrees coherent
   obtain ⟨point, lowEntry, lowered, loweredInfinite, loweredBlocks⟩ :=
     obligations.lowRefines compiled.optimized booted
   have verified := selected_lift_refines obligations.liftLinks obligations.liftRepresentable
@@ -149,12 +150,12 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
-    (ran : prod.driver raw target witness = some obj)
+    (ran : prod.driver raw target witness = some obj) (coherent : model.Coherent)
     (obligations : EndToEndObligations isa reds model block prod raw target witness obj) :
     ∃ source, SourceOfModules model.link raw source ∧ EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, spec, encoded⟩ := obligations.orchestration img compiledImg
-  obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees
+  obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
     (obligations.compilation st img spec encoded agrees)
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
@@ -175,7 +176,7 @@ source has defined behavior there. -/
 theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     (model : NativeModel (x86LTS obj.text).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
-    (ran : prod.driver raw .LinuxX86_64 witness = some obj)
+    (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     ∃ source, SourceOfModules model.link raw source ∧
@@ -185,7 +186,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
             native (LiftGuard.sourceStep model.runtime source) start :=
   compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
-    obligations
+    coherent obligations
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics (`a64LTS`, reduction checks by `a64RedsBackend`). -/
@@ -193,7 +194,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     (model : NativeModel (a64LTS obj.text).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}
-    (ran : prod.driver raw target.1 witness = some obj)
+    (ran : prod.driver raw target.1 witness = some obj) (coherent : model.Coherent)
     (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     ∃ source, SourceOfModules model.link raw source ∧
@@ -203,6 +204,6 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
             native (LiftGuard.sourceStep model.runtime source) start :=
   compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
-    obligations
+    coherent obligations
 
 end BeamcProofs.Top

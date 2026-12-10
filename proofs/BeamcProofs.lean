@@ -185,6 +185,7 @@ import BeamcProofs.Sim.EndToEnd.CompilerStatic
 import BeamcProofs.Top
 import BeamcProofs.Top.OptimizerRoute
 import BeamcProofs.Top.Witness
+import BeamcProofs.Top.Resumable
 import BeamcProofs.Sim.EndToEnd.LiftOptimizer
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerExtended
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerEscape
