@@ -24,7 +24,8 @@ def initialAtoms : Array String := #[
   "function_clause", "case_clause", "if_clause", "undef", "badarity", "badfun", "badmap",
   "badkey", "badrecord", "system_limit", "normal", "kill", "killed", "exit", "throw", "nil",
   "dynamic_code_loading_disabled",
-  "all", "erlang", "load_nif", "try_clause", "EXIT", "infinity", "timeout_value"]
+  "all", "erlang", "load_nif", "try_clause", "EXIT", "infinity", "timeout_value",
+  "badfield", "novalue", "sfcases", "sfrec", "pt", "hid", "x", "y", "a"]
 
 abbrev M := StateT (Array String) (Except String)
 
@@ -43,6 +44,8 @@ def runtime : Runtime Unit where
   infinityAtom := idOf "infinity"
   timeoutValueAtom := idOf "timeout_value"
   allAtom := idOf "all"
+  badfieldAtom := idOf "badfield"
+  novalueAtom := idOf "novalue"
   -- BIFs are an oracle the specification does not define; none is exercised here.
   invokeBif := fun w _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, w)
   send := fun w _ _ _ => (.raised ⟨.error, .atom atomBadarg, .nil⟩, w)
@@ -79,6 +82,11 @@ def isHex (c : Char) : Bool := (hexDigit c).isSome
 
 def bytesToBits (n : Nat) (bytes : List UInt8) : List Bool :=
   ((BitSlice.ofBytes bytes).bits).take n
+
+def recordFields : List FullVal → Except String (List (Nat × FullVal))
+  | [] => .ok []
+  | .atom k :: v :: rest => return (k, v) :: (← recordFields rest)
+  | _ => .error "record fields"
 
 def pairs : List FullVal → Except String (List (FullVal × FullVal))
   | [] => .ok []
@@ -126,6 +134,13 @@ partial def term : List Char → M (FullVal × List Char)
   | 'M' :: rest => do
     let (args, rest) ← argList rest
     return (.map (← pairs args), rest)
+  | 'R' :: rest => do
+    let (args, rest) ← argList rest
+    match args with
+    | .atom m :: .atom n :: .atom e :: fields =>
+      let fields ← recordFields fields
+      return (.record m n (if e == idOf "true" then .exportedFields else .privateFields) fields, rest)
+    | _ => throw "record syntax"
   | 'B' :: cs => do
     let (n, rest) := span Char.isDigit cs
     let ':' :: rest := rest | throw "bitstring syntax"
@@ -184,7 +199,11 @@ partial def render (names : Array String) : FullVal → String
   | .f64 b => s!"f{hex16 b}"
   | .bool b => if b then "b1" else "b0"
   | .matchCtx a => s!"?ctx{a}"
-  | .fn .. => "?fn" | .record .. => "?record" | .pid _ => "?pid" | .port _ => "?port"
+  | .record m n vis fields =>
+    let e := if vis == .exportedFields then "true" else "false"
+    "R(" ++ ",".intercalate ([render names (.atom m), render names (.atom n),
+      render names (.atom (idOf e))] ++ fields.map fun (k, v) => render names (.atom k) ++ "," ++ render names v) ++ ")"
+  | .fn .. => "?fn" | .pid _ => "?pid" | .port _ => "?port"
   | .ref _ => "?ref" | .rawStacktrace .. => "?rawstack"
 
 def showClass : ExcClass → String
@@ -207,6 +226,9 @@ def segment (tok : String) : M BinSegment := do
   match tok.splitOn ":" with
   | "integer" :: u :: e :: _ => return .integer (.fromOperand u.toNat!) (← endian e)
   | "float" :: u :: e :: _ => return .float (.fromOperand u.toNat!) (← endian e)
+  -- A literal `all` size is a separate operand kind (`lowerBinSegment`); a run-time
+  -- size, even the atom `all`, is `fromOperand`.
+  | ["binary", u, "all"] => return .bits (.wholeFromOperand u.toNat!)
   | "binary" :: u :: _ => return .bits (.fromOperand u.toNat!)
   | "append" :: u :: _ => return .bits (.defaultSize u.toNat!)
   | ["utf8"] => return .utf8
@@ -224,6 +246,17 @@ def i64op : String → Except String I64Op
   | "add" => .ok .add | "sub" => .ok .sub | "mul" => .ok .mul
   | c => .error s!"bad i64 op {c}"
 
+/-- The native records of `scripts/specfuzz/erlgen.py` (`sfcases`) and `sfrec.erl`,
+as the frontend's `Context.recordLayout` reads them from the record chunk. -/
+def layout (r : String) : M RecordLayout := do
+  match r.splitOn ":" with
+  | ["sfcases", "pt"] | ["sfrec", "pt"] =>
+    let [m, _] := r.splitOn ":" | throw "unreachable"
+    return ⟨← intern m, ← intern "pt", .exportedFields, [(← intern "x", none), (← intern "y", some (.int 0))]⟩
+  | ["sfrec", "hid"] =>
+    return ⟨← intern "sfrec", ← intern "hid", .privateFields, [(← intern "a", some (.int 1))]⟩
+  | _ => throw s!"unknown record layout {r}"
+
 /-- Comparison prims carry the final atom table, so they are built after the operands. -/
 def prim (names : Array String) (tokens : List String) : M Prim := do
   match tokens with
@@ -239,6 +272,24 @@ def prim (names : Array String) (tokens : List String) : M Prim := do
   | ["floatBox"] => return .floatBox
   | ["floatUnbox"] => return .floatUnbox
   | ["boxI64"] => return .boxI64
+  | ["floatLoad"] => return .floatLoad
+  | ["floatArith", "add"] => return .floatArith .add
+  | ["floatArith", "sub"] => return .floatArith .sub
+  | ["floatArith", "mul"] => return .floatArith .mul
+  | ["floatArith", "div"] => return .floatArith .div
+  | ["floatNegate"] => return .floatNegate
+  | ["tupleSet", i] => return .tupleSet i.toNat!
+  | ["getRecordField", r, f] =>
+    let ref ← match r.splitOn ":" with
+      | ["any"] => pure RecordRef.any
+      | ["local", n] => pure (.local (← intern n))
+      | ["remote", m, n] => pure (.external (← intern m) (← intern n))
+      | _ => throw s!"bad record ref {r}"
+    return .getRecordField ref (← intern f)
+  | "putRecordNew" :: r :: fs => return .putRecord (← layout r) true (← fs.mapM intern)
+  | "putRecordUpd" :: r :: fs => return .putRecord (← layout r) false (← fs.mapM intern)
+  | "updateNativeRecord" :: fs => return .updateNativeRecord (← fs.mapM intern)
+  | "getRecordElements" :: fs => return .getRecordElements (← fs.mapM intern)
   | ["unboxI64"] => return .unboxI64
   | ["checkedI64", op] => return .checkedI64 (← i64op op)
   | ["wrapI64", op] => return .wrapI64 (← i64op op)
@@ -285,6 +336,12 @@ def matchCommand (tok : String) : M (Prim × Bool × Bool) := do
   | ["bin", u] => return (.bsGetBinary u.toNat!, true, true)
   | ["skip", u] => return (.bsSkip u.toNat!, true, false)
   | ["tail"] => return (.bsGetTail, false, true)
+  | ["utf8"] => return (.bsGetUtf .utf8 false, false, true)
+  | ["utf16", e] => return (.bsGetUtf (.utf16 (← endian e)) false, false, true)
+  | ["utf32", e] => return (.bsGetUtf (.utf32 (← endian e)) false, false, true)
+  | ["skiputf8"] => return (.bsGetUtf .utf8 true, false, false)
+  | ["float", u, e] => return (.bsGetFloat u.toNat! (← endian e), true, true)
+  | ["binall", u] => return (.bsGetBinaryAll u.toNat!, false, true)
   | ["ensure", w] => return (.bsEnsure w.toNat! none, false, false)
   | ["atleast", w, u] => return (.bsEnsure w.toNat! (some u.toNat!), false, false)
   | _ => throw s!"bad match command {tok}"
@@ -330,7 +387,8 @@ def runCase (line : String) : Except String String := do
     | "bsMatch" :: cmds => runMatch (← get) cmds args
     | _ =>
       let op ← prim (← get) tokens
-      let out := Prim.eval runtime 0 process0 op args
+      -- The generated module is the caller (record visibility).
+      let out := Prim.eval runtime (idOf "sfcases") process0 op args
       -- `show` needs the table after any atom the result interned.
       return showOutcome (← get) out
   let (out, _) ← act.run initialAtoms

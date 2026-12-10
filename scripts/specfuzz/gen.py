@@ -153,6 +153,111 @@ def gen_typetests(rng, scale, add):
         add("typeTest functionArity", [rand_term(rng, 1), rng.choice([0, 1, -1, 2**64, Atom("a")])])
 
 
+def gen_floats_bits_tuples(rng, scale, add):
+    """Float-register arithmetic, UTF and float matching, literal-all binaries and
+    set_tuple_element."""
+    from sfterm import Raw
+    for _ in range(80 * scale):
+        a, b = rand_float(rng), rand_float(rng)
+        for op in ["add", "sub", "mul", "div"]:
+            add(f"floatArith {op}", [Raw("f", a.bits), Raw("f", (b if rng.random() < 0.9 else Float(0)).bits)])
+        add("floatNegate", [Raw("f", a.bits)])
+        add("floatLoad", [a])
+        n = rng.randint(1, 4)
+        add(f"tupleSet {rng.randrange(n)}", [Tup([rand_term(rng, 0) for _ in range(n)]), rand_term(rng, 0)])
+    def utf_bytes():
+        cp = codepoint(rng)
+        k = rng.random()
+        if k < 0.5 and 0 <= cp <= 0x10FFFF and not 0xD800 <= cp <= 0xDFFF:
+            enc = rng.choice(["utf-8", "utf-16-be", "utf-16-le", "utf-32-be", "utf-32-le"])
+            data = chr(cp).encode(enc)
+        else:
+            data = bytes(rng.getrandbits(8) for _ in range(rng.randint(0, 5)))
+        return data
+    for _ in range(300 * scale):
+        toks, sizes, data, nbits = [], [], b"", None
+        for _ in range(rng.randint(1, 2)):
+            k = rng.random()
+            e = rng.choice(["big", "little"])
+            if k < 0.45:
+                toks.append(rng.choice(["utf8", "utf16:" + e, "utf32:" + e, "skiputf8"]))
+                data += utf_bytes()
+            else:
+                u = rng.choice([1, 1, 8, 2])
+                toks.append(f"float:{u}:{e}")
+                sizes.append(rng.choice([16, 32, 64, 64, 0, 8, 128, 2, 4]) // (u if u > 1 else 1)
+                             if rng.random() < 0.9 else rng.choice([Atom("all"), -1, 2**64]))
+                w = rng.choice([16, 32, 64])
+                data += rng.getrandbits(w).to_bytes(w // 8, "big")
+        if rng.random() < 0.15:
+            nbits = len(data) * 8 - rng.randint(1, 7)
+        toks.append(rng.choice(["tail", "ensure:0", "binall:8", "binall:1"]))
+        n = len(data) * 8 if nbits is None or nbits < 0 else nbits
+        subject = Bits(n, data)
+        if n % 8:
+            b = bytearray(data[:(n + 7) // 8])
+            b[-1] &= (0xFF << (8 - n % 8)) & 0xFF
+            subject = Bits(n, bytes(b))
+        add("bsMatch " + " ".join(toks), [subject] + sizes)
+
+
+def gen_records(rng, scale, add):
+    """Native record access, creation and update against the layouts of sfcases.erl and
+    sfrec.erl. Operands that the compiler guards with a record test first
+    (`updateNativeRecord`, `getRecordElements`) are drawn from inputs passing that test."""
+    from sfterm import Rec
+    small = lambda: rand_term(rng, 0)
+    def rec():
+        k = rng.randrange(6)
+        if k == 0:
+            return Rec("sfcases", "pt", True, [("x", small()), ("y", small())])
+        if k == 1:
+            return Rec("sfrec", "pt", True, [("x", small()), ("y", small())])
+        if k == 2:
+            return Rec("sfrec", "hid", False, [("a", small())])
+        if k == 3:
+            return Rec("other", "pt", True, [("x", small()), ("y", small()), ("z", small())])
+        if k == 4:
+            return Rec("other", "q", rng.random() < 0.5, [("x", small())])
+        return rand_term(rng, 1)
+    def subset(fields):
+        return [f for f in fields if rng.random() < 0.6] or [rng.choice(fields)]
+    for _ in range(40 * scale):
+        for ref in ["any", "local:pt", "remote:sfrec:pt"]:
+            add(f"getRecordField {ref} {rng.choice(['x', 'y', 'a', 'z'])}", [rec()])
+        fs = rng.choice([["x"], ["x", "y"], ["y", "x"]])  # a local create must set x (erlc)
+        add(f"putRecordNew sfcases:pt {' '.join(fs)}", [small() for _ in fs])
+        fs = subset(["x", "y", "z"])
+        add(f"putRecordNew sfrec:pt {' '.join(fs)}", [small() for _ in fs])
+        fs = subset(["x", "y"])
+        # `R#pt{...}` is compiled behind `is_native_record R, sfcases, pt`, so only such
+        # records reach put_record (the test itself belongs to the type-test prims).
+        add(f"putRecordUpd sfcases:pt {' '.join(fs)}",
+            [Rec("sfcases", "pt", True, [("x", small()), ("y", small())])] + [small() for _ in fs])
+        fs = subset(["x", "y", "z"])
+        add(f"putRecordUpd sfrec:pt {' '.join(fs)}",
+            [Rec("sfrec", "pt", True, [("x", small()), ("y", small())])] + [small() for _ in fs])
+        exported = rng.choice([Rec("sfcases", "pt", True, [("x", small()), ("y", small())]),
+                               Rec("sfrec", "pt", True, [("x", small()), ("y", small())]),
+                               Rec("other", "q", True, [("x", small())])])
+        fs = subset(["x", "y", "z"])
+        add(f"updateNativeRecord {' '.join(fs)}", [exported] + [small() for _ in fs])
+        add(f"getRecordElements {' '.join(subset(['x', 'y']))}",
+            [Rec("sfcases", "pt", True, [("x", small()), ("y", small())])])
+
+
+def gen_private_records(add):
+    """Field access to another module's private native record (`sfrec:hid`): the local form
+    matches by name only (OTP reads the field), the remote form requires an exported
+    definition (OTP `{badrecord, R}`)."""
+    from sfterm import Rec
+    for a in [1, NIL, Atom("x")]:
+        hid = Rec("sfrec", "hid", False, [("a", a)])
+        add("getRecordField local:hid a", [hid])
+        add("getRecordField remote:sfrec:hid a", [hid])
+        add("getRecordField any a", [hid])
+
+
 def gen(seed, scale, structural=True):
     rng = random.Random(seed)
     cases = []
@@ -185,6 +290,10 @@ def gen(seed, scale, structural=True):
         gen_oracle(rng, scale, add)
         gen_internal(rng, scale, add)
         gen_typetests(random.Random(seed + 5), scale, add)
+        # Appended with its own seed so that adding prims keeps the earlier ids stable.
+        gen_floats_bits_tuples(random.Random(seed + 1), scale, add)
+        gen_records(random.Random(seed + 2), scale, add)
+        gen_private_records(add)
     return cases
 
 
