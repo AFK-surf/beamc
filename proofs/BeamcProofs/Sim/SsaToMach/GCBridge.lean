@@ -13,6 +13,7 @@ and the named premises below, each owned by the front that will discharge it (RE
 import BeamcProofs.Sim.SsaToMach.GC
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Owner
 import BeamcProofs.Sim.SsaToMach.MachLowerStackMap
+import BeamcCore.LowerRt.Funs
 
 namespace BeamcProofs.Sim.SsaToMach
 
@@ -33,6 +34,36 @@ structure FunctionMaps where
   frame : U32
   maps : alloc.vec.Vec mach.MachSafepoint
   owners : List Nat
+
+/-- The active frame is stopped at a safepoint instruction of its function: one `lower_rt` gave
+a safepoint, decided by the extracted `lower_rt.instr_is_safepoint_w` on the function's own
+constant table and match-context webs (those the selection used, `fns`): calls, closure creation,
+sends and receives, reduction checks, heap checks, Term arithmetic slow paths and primitive
+calls. `META-RT` states that beamrt collects only at such states: inside a runtime call, at a
+heap check (`beamrt_gc_alloc`, `crates/beamrt/src/exports.rs:823-850`) and while suspended in a
+receive (`gc::collect_at_suspend`, `crates/beamrt/src/gc.rs:1398`, `1468-1472`). A plain
+reduction yield does not collect; it counts as a GC point conservatively.
+
+Known gap (before F1): terminators are not covered (`InstrPoint` asks `k < instrs.length`). A
+tail call to a builtin (`TailCallBif`) enters the runtime with its frame already popped; with no
+caller below (F0) there is no root to protect, but with a saved caller below, that caller's roots
+must be covered at such a state too. -/
+def GcPoint {W : Type} (p : ssa.SsaProgram) (fns : ssa.SsaFunction → Option FunctionMaps)
+    (s : FullMachine.State W) : Prop :=
+  ∃ f base b k blk i fm, InstrPoint p s.frame.point f base b k ∧ fns f = some fm ∧
+    f.blocks.val[b]? = some blk ∧ blk.instrs.val[k]? = some i ∧
+    BeamcCore.LowerRt.lower_rt.instr_is_safepoint_w f fm.input.consts fm.input.webs i = ok true
+
+/-- A program none of whose instructions is a safepoint has no GC point; the GC-point premises
+then hold for want of a state to check. -/
+theorem not_gcPoint_of_no_safepoint {W : Type} {p : ssa.SsaProgram}
+    {fns : ssa.SsaFunction → Option FunctionMaps} {s : FullMachine.State W}
+    (quiet : ∀ f base b k blk i fm, InstrPoint p s.frame.point f base b k → fns f = some fm →
+      f.blocks.val[b]? = some blk → blk.instrs.val[k]? = some i →
+        BeamcCore.LowerRt.lower_rt.instr_is_safepoint_w f fm.input.consts fm.input.webs i ≠ ok true) :
+    ¬ GcPoint p fns s := by
+  rintro ⟨f, base, b, k, blk, i, fm, at_, maps, block, instr, safepoint⟩
+  exact quiet f base b k blk i fm at_ maps block instr safepoint
 
 /-- **P-B** (Front B, V2.0 `safepoint_owners_match_spec`; V2.1 `select_safepoint_owners`):
 safepoint index `i` was allocated while selecting the instruction its LowerRt entry names. -/
@@ -209,5 +240,23 @@ theorem covers_full_of_selection {W : Type} {p : ssa.SsaProgram} {s : FullMachin
   obtain ⟨e, lk, fsz, perm⟩ := present isRet
   refine ⟨e, l, by rw [frameAt, lk], by rw [rEq]; exact pl, ?_⟩
   exact List.mem_filterMap.2 ⟨root, perm.mem_iff.2 rin, by rw [fsz]; exact dec⟩
+
+/-- **The old, unrestricted quantifier is unsatisfiable.** At a state whose active frame is at an
+instruction of a function the selection gave no safepoint (`maps = []`), `SelectionRootsSound`
+fails: `callPoint s 0` is the active frame itself. So the selection-side premises are stated
+only at GC points (`GcPoint`); do not widen them back to every reachable state. -/
+theorem selectionRootsSound_false_of_no_safepoints {W : Type} {p : ssa.SsaProgram}
+    {s : FullMachine.State W} {fns : ssa.SsaFunction → Option FunctionMaps}
+    {spAt : Nat → Option (ssa.SsaFunction × Nat)} {place : Nat → Nat → Option Loc}
+    {f : ssa.SsaFunction} {base b k : Nat} {fm : FunctionMaps}
+    (at_ : InstrPoint p s.frame.point f base b k) (maps : fns f = some fm)
+    (empty : fm.maps.val = []) :
+    ¬ SelectionRootsSound p s fns spAt place := by
+  intro sound
+  obtain ⟨i, fm', _, found, bound, _⟩ := sound 0 s.frame.point rfl f base b k at_
+  rw [maps] at found
+  cases found
+  rw [empty] at bound
+  exact Nat.not_lt_zero _ bound
 
 end BeamcProofs.Sim.SsaToMach
