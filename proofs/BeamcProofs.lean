@@ -404,6 +404,8 @@ import BeamcProofs.Opt.Preserve.TcoFacts
 import BeamcProofs.Opt.Preserve.DeleteFacts
 import BeamcProofs.Opt.Preserve.GvnFacts
 import BeamcProofs.RouteB.Dominance
+import BeamcProofs.RouteB.NormFact
+import BeamcProofs.RouteB.NormCmp
 import BeamcProofs.Opt.FullPassSound.All12.ArithmeticDecode
 import BeamcProofs.Opt.FullPassSound.All12.ArithmeticFold
 import BeamcProofs.Opt.FullPassSound.All12.ArithmeticRunFinish
