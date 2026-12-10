@@ -66,10 +66,12 @@ def konst (f : ssa.SsaFunction) (v : Nat) : Option ssa.SsaInstr :=
 
 /-! ## Symbols against the block's final arena -/
 
-/-- One `instrSym` call made on a prefix of `ar`, returning a prefix of `ar`. -/
+/-- One `instrSym` call made on a prefix of `ar` that already holds its operand symbols (the
+validator interns them first), returning a prefix of `ar`. -/
 def SymCall (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat)
     (r : InstrSym) : Prop :=
-  ∃ pre, pre <+: ar ∧ (instrSym pre f ins args).1 <+: ar ∧ (instrSym pre f ins args).2 = r
+  ∃ pre, pre <+: ar ∧ (∀ a ∈ args, a < pre.length) ∧ (instrSym pre f ins args).1 <+: ar ∧
+    (instrSym pre f ins args).2 = r
 
 /-- Rust `sym_of`: the symbol of value `v` under the block-local environment `env`. -/
 def SymOf (ar : Arena) (f : ssa.SsaFunction) (env : Nat → Option Nat) (v : ssa.ValId)
@@ -126,6 +128,7 @@ structure SideRun (ar : Arena) (f : ssa.SsaFunction) (rows : List ssa.SsaInstr) 
   /-- Positions of the barrier rows, increasing. -/
   bars : List Nat
   barsSorted : bars.Pairwise (· < ·)
+  barsLt : ∀ k ∈ bars, k < rows.length
   barsIff : ∀ k (h : k < rows.length), k ∈ bars ↔ isFloating f rows[k] = false
   /-- `instr_uses` / `instr_defs` of every row. -/
   uses : Nat → List ssa.ValId
