@@ -228,22 +228,18 @@ LOWHOP_OPEN = [
     "L6b literal_placement::sink unfolding (review of #940/#944): split `sink input = ok output` into its extracted plan/apply_moves case (has_large_pool = true, covered by apply_moves_stage) and the small-pool identity case (has_large_pool = false => plan empty => apply_moves identity); plus the model <-> extraction equation LowerRtPlacement.rebuildHeapChecks = extracted lower_rt.rebuild_heap_checks (removable by extraction)",
     "L-LIVE-D1 LiveStepSound beyond the current CoreToFullSsa image (lead ruling 2026-12-10): LiveStep.live_step uses reachable_no_handlers / reachable_no_call_handler (no handler, no caught call, no extended row in the image); when D1 adds extended rows, exception calls and handlers, add the extended-row and handler branches (relation and statement unchanged); .blocked / receive / wait are handled only structurally today (no translated step blocks) and must be covered for real; LiveRoots.reachable_caller_sites / stateRel_of_rootsKept(_term) rely on the same image (instr_not_ext; grow_raise uses NoReferenceHandlers): after D1 Grow must also cover pushes with a callHandler, unwinding to a handler frame, and the extended-row branches",
 ]
-# OPT-IN-LINK (C3, D1): SSA forms the lifter produces that CoreToFullSsa / programExt cannot
-# translate yet (D1 a-d already covered 18). One row per group; the spec owner
+# OPT-IN-LINK (C3, D1): SSA forms the lifter produces that programExt cannot translate yet
+# (inputLinks is stated on programExt; D1 a-d, #1007 and #1019 cover the rest). One row per group; the spec owner
 # of the matching source-side group is in brackets (SCOPE-FRAGMENT counts the source side apart).
 OPT_IN_LINK_OPEN = [
     "TypeTest: the other 11 kinds (lift.rs:3079) [F-A F2]",
     "IsFunctionArity / IsTaggedTuple / IsNativeRecord / IsRecordAccessible (lift.rs:3100/3112/3124/3138) [F-A F2]",
-    "HasMapFields, Bool form (lift.rs:3148) [Front C]",
     "TupleSetElement (lift.rs:3245) [F-B F4]",
     "GetRecordField / PutRecord incl. anonymous update (lift.rs:3670/3807) [F-B F4]",
     "FloatArith Add/Sub/Mul/Div/Neg (lift.rs:3415, 3426) [F-B F3]",
     "RecvTimeout (lift.rs:2982) [F-A F6]",
-    "BsMatchString / BsEqual, Bool form (lift.rs:3564/4144) [Front C]",
     "BsGet / BsSkip Float and Utf8/16/32 (lift.rs:3579, 3607, 3627) [F-B F5]",
-    "BsInitWritable (lift.rs:3467) [C3 D1-e batch 1, translation only]",
-    "NifStart: old marker [] (C3 batch 1) / query [M,F,A] needs a runtime oracle (Front C) (lift.rs:2615/2625)",
-    "flag variants: BsGet Integer native/aligned, BsGet Binary flags != 0, BsSkip Integer flags != 0, BsCreateBin native/other flags (lift.rs:3579/3591/4115, lift_bs_create) [C3 batch 1]",
+    "NifStart query [M,F,A]: needs a runtime oracle (Front C) (lift.rs:2625); the old marker [] is in programExt (#1007)",
 ]
 # P-LOWSEM-LINK (C3, D1): forms only lower_rt produces.
 LOWLINK_OPEN = [
@@ -251,7 +247,7 @@ LOWLINK_OPEN = [
     "PutRecord split (lower_rt.rs:2852) [spec: Front C; the opcode itself is OPT-IN-LINK row 5]",
 ]
 WEIGHTS = {
-    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending; L2-L4 cover only the fragment the reference front end decodes today, and an L4b row is added when an F group of SCOPE-FRAGMENT lands"),
+    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending; L2-L4 cover only the fragment the reference front end decodes today, and an L4b row is added when an F group of SCOPE-FRAGMENT lands; the L1 equivalence project = programExt ∘ lift is the separate field LIFT-PROJECT and not in this weight"),
     "inputLinks": (len(OPT_IN_LINK_OPEN), "C3 D1 inventory: " + "; ".join(OPT_IN_LINK_OPEN)),
     "lowLinks": (len(LOWLINK_OPEN), "C3 D1 inventory: " + "; ".join(LOWLINK_OPEN)),
     "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6, open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),

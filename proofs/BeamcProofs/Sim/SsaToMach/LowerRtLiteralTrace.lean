@@ -756,7 +756,8 @@ theorem apply_moves_stage (runtime : Runtime World)
   have sigs : funSignatures target.funs = funSignatures source.funs := by
     have h := congrArg funSignatures (tgtT.2.1.symm.trans srcT.2.1)
     simpa only [closures_signatures] using h
-  refine ⟨source, target, before, after, tgtT.2.2.symm.trans srcT.2.2, sigs, ?_, ?_⟩
+  refine ⟨source, target, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program before,
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt_of_program after, tgtT.2.2.symm.trans srcT.2.2, sigs, ?_, ?_⟩
   · intro call
     have h := congrArg Option.isSome
       ((finalEdit.pcLayout.exportedCall_entry call tgtT.1).symm.trans
