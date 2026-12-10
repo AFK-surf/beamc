@@ -33,6 +33,12 @@ Clauses:
   address is where the target keeps it. Entry SPs are entry-aligned, inside
   `[stackLo, stackTop]`, and `stack_limit` lies between the guard above `stackLo` and the entry SP
   (R-STACK): this is what yields `CallSiteOk` at every runtime call of a template.
+* **Entry.** Every boundary is after the function's entry template (`entered`: `FrameEnter` has
+  run, or the frame is zero). The entry template (`table.rs` `entry`: stack check, `FrameEnter`,
+  argument moves) runs from op 0 (`MachEv.Init`, or a call) to the first row's boundary and is part
+  of no row's instance; a silent first row shares that boundary (`Sim/F0/Entry.lean`).
+* **Separation.** The young generation lies below `heap_limit` and outside the process stack and
+  the `ctx` words (`MachEv.Separated`): a frame-slot or x-register store keeps `heapView`.
 * **Process.** `s.proc.world = t.process.world`; the mailbox words represent the `FullSsa`
   messages (F0: both empty; the pending-message relation of `SIGNAL-FETCH-COMMUTE` comes with
   F2); no pending exit.
@@ -47,8 +53,8 @@ holds vacuously); the `FullSsa` row at each certified `pc` is the
 lowering of `fc.fn` at `fc.base` (`CoreToFullSsa.ModuleFunctionAt`); `prog.modAtom` agrees with
 `fc.modAtom`; `Term` values live across a collecting call are in its StackMap row; slot offsets
 are multiples of 8 below the save area; frames have the target's parity; AArch64 callers have
-nonzero frames (so their return address is in the LR slot); the entry row has no predecessor
-(so `opAt fc.base` is op 0, before `FrameEnter`).
+nonzero frames (so their return address is in the LR slot). Every boundary is after the entry
+template (`entered`); `opAt` of the first row is the op after it (`Sim/F0/CertWF.lean`).
 
 **Left to the top theorem's premises:** the entry function's arguments in the argument
 registers (`MachEv.Init` does not fix them), an empty mailbox and equal worlds at boot.
@@ -263,6 +269,12 @@ structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
     (ctxWord abi s .stackLimit).toNat ∧
     -- The prologue check `sp - (frame + slack)` cannot wrap (frames are below 2^31, R-STACK).
     2 ^ 31 + 64 ≤ s.stackLo.toNat
+  /-- Every boundary is after the function's entry template (`table.rs` `entry`): `FrameEnter`
+  has run, or the frame is zero. The entry template runs from the function's entry op (`Init`, or
+  a call) to the first row's boundary; it is not part of any row's instance. -/
+  entered : s.entered = true ∨ prog.frameSize s.func = 0
+  /-- The young generation is disjoint from the stack and `ctx` (`MachEv.Separated`). -/
+  sep : Separated arch abi s
   /-- Not covered yet: handlers and caught exceptions in the current frame. -/
   plain : t.frame.handlers = [] ∧ t.frame.caught = none
   world : s.proc.world = t.process.world
