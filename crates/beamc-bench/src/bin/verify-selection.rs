@@ -8,6 +8,14 @@
 //! `--linear` is accepted for compatibility; the linear checker is the only mode (the symbolic
 //! validator `verify_selection` is retired). `DUMP_NAME=mod:fun/arity[,..]` selects functions
 //! to dump by name.
+//!
+//! `ALL_REASONS=1` prints, instead of the statistics, one line per function and target with
+//! every uncovered reason class (not just the first one the checker stops at), deduplicated:
+//! `mod:fun/arity  index  module_info  reasons  coarse  target  verdict` (tab-separated; classes within a column separated by `;`, `-`
+//! when empty). `reasons` splits coarse classes where the template cost differs (`Prim` by op
+//! family, `ConstLiteral` by literal kind, apply vs fun, static remote calls vs dynamic
+//! `apply`, catch edges); `coarse` uses the checker's own names. Verdicts are the checker's,
+//! unchanged.
 
 #![allow(clippy::all)] // corpus tool; formatting-oriented code
 
@@ -411,6 +419,10 @@ fn main() {
             }
             dump_list = Some(idx.join(","));
         }
+        if std::env::var("ALL_REASONS").as_deref() == Ok("1") {
+            all_reasons(&low, target, &selected, &mctx);
+            continue;
+        }
         run_linear(&low, target, &selected, &mctx, sel_cpu, threads, mutate_n, dump_list.as_deref());
     }
 }
@@ -421,6 +433,233 @@ fn fn_name(low: &beamc_core::lower_rt::LowProgram, i: usize) -> String {
         "{}:{}/{}",
         low.atom_table[f.mod_atom as usize], low.atom_table[f.fun_atom as usize], f.arity
     )
+}
+
+/// `v` is defined by a `ConstAtom` (a remote call with a static module and function).
+fn is_const_atom(f: &beamc_core::ssa::SsaFunction, v: beamc_core::ssa::ValId) -> bool {
+    f.blocks.iter().any(|b| {
+        b.instrs
+            .iter()
+            .any(|i| matches!(i, beamc_core::ssa::SsaInstr::ConstAtom { dst, .. } if *dst == v))
+    })
+}
+
+/// `.static` (constant module and function atoms: a remote call to a known MFA) or
+/// `.dynamic` (`apply` of runtime values).
+fn apply_kind(f: &beamc_core::ssa::SsaFunction, m: beamc_core::ssa::ValId, fu: beamc_core::ssa::ValId) -> &'static str {
+    if is_const_atom(f, m) && is_const_atom(f, fu) {
+        ".static"
+    } else {
+        ".dynamic"
+    }
+}
+
+/// Fine reason class of an instruction outside the F0 table.
+fn instr_class(
+    low: &beamc_core::lower_rt::LowProgram,
+    f: &beamc_core::ssa::SsaFunction,
+    ins: &beamc_core::ssa::SsaInstr,
+) -> String {
+    use beamc_core::ssa::{LitNode, PrimOp, SsaInstr as I};
+    let catch = |e: &Option<beamc_core::ssa::BlockId>| if e.is_some() { ".catch" } else { "" };
+    match ins {
+        I::ConstLiteral { lit, .. } => {
+            let k = match low.literals.get(*lit as usize) {
+                Some(LitNode::Small(_)) => "Small",
+                Some(LitNode::BigInt { .. }) => "BigInt",
+                Some(LitNode::Atom(_)) => "Atom",
+                Some(LitNode::Nil) => "Nil",
+                Some(LitNode::FloatBits(_)) => "Float",
+                Some(LitNode::Tuple(_)) => "Tuple",
+                Some(LitNode::Cons { .. }) => "Cons",
+                Some(LitNode::Binary { .. }) => "Binary",
+                Some(LitNode::Map { .. }) => "Map",
+                Some(LitNode::ExternalFun { .. }) => "ExternalFun",
+                Some(_) => "Other",
+                None => "OutOfRange",
+            };
+            format!("ConstLiteral.{}", k)
+        }
+        I::Prim { op, .. } => {
+            let fam = match op {
+                PrimOp::TypeTest(t) => format!("TypeTest.{:?}", t),
+                PrimOp::Cmp(c) => format!("Cmp.{:?}", c),
+                PrimOp::Bif { bif, .. } => format!("Bif.{:?}", bif),
+                PrimOp::FloatFromTerm
+                | PrimOp::FloatUnbox
+                | PrimOp::FloatBox
+                | PrimOp::FloatArith(_)
+                | PrimOp::FloatArithUnchecked(_)
+                | PrimOp::FloatCmp(_)
+                | PrimOp::FloatTrunc { .. } => "Float".into(),
+                PrimOp::GetException
+                | PrimOp::CatchValue
+                | PrimOp::BuildStacktrace
+                | PrimOp::RawRaise
+                | PrimOp::ReRaise
+                | PrimOp::Raise { .. } => "Exception".into(),
+                PrimOp::CheckTimeout
+                | PrimOp::RecvNext
+                | PrimOp::RecvTimeout
+                | PrimOp::RecvMarkerReserve
+                | PrimOp::RecvMarkerBind
+                | PrimOp::RecvMarkerUse
+                | PrimOp::RecvMarkerClear => "Recv".into(),
+                PrimOp::BsInitWritable | PrimOp::BsCreateBin { .. } => "BsBuild".into(),
+                PrimOp::BsStartMatch
+                | PrimOp::BsGetPosition
+                | PrimOp::BsSetPosition
+                | PrimOp::BsGetTail
+                | PrimOp::BsTestTail { .. }
+                | PrimOp::BsTestUnit { .. }
+                | PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. }
+                | PrimOp::BsMatchString { .. }
+                | PrimOp::BsEqual { .. }
+                | PrimOp::BsGet { .. }
+                | PrimOp::BsSkip { .. } => "BsMatch".into(),
+                PrimOp::IsNativeRecord(_)
+                | PrimOp::IsRecordAccessible
+                | PrimOp::UpdateRecord { .. }
+                | PrimOp::PutRecord { .. }
+                | PrimOp::GetRecordElements { .. }
+                | PrimOp::GetRecordField { .. } => "NativeRecord".into(),
+                _ => format!("{:?}", op)
+                    .split(|c: char| c == '(' || c == ' ' || c == '{')
+                    .next()
+                    .unwrap()
+                    .to_string(),
+            };
+            format!("Prim.{}", fam)
+        }
+        I::CallApply { mod_val, fun_val, exc, .. } => {
+            format!("CallApply{}{}", apply_kind(f, *mod_val, *fun_val), catch(exc))
+        }
+        I::CallFun { exc, .. } => format!("CallFun{}", catch(exc)),
+        I::CallDirect { exc, .. } => format!("CallDirect{}", catch(exc)),
+        I::CallBif { exc, .. } => format!("CallBif{}", catch(exc)),
+        I::Add { .. } => "Add".into(),
+        I::Sub { .. } => "Sub".into(),
+        I::Mul { .. } => "Mul".into(),
+        I::IntDiv { .. } | I::IntRem { .. } => "IntDiv/Rem".into(),
+        I::CmpEq { .. } => "CmpEq".into(),
+        I::CmpLt { .. } => "CmpLt".into(),
+        I::BoxI64 { .. } => "BoxI64".into(),
+        I::UnboxI64 { .. } => "UnboxI64".into(),
+        I::ConsHead { .. } | I::ConsTail { .. } => "ConsHead/Tail".into(),
+        I::RecvPeek { .. } => "RecvPeek".into(),
+        I::RecvWait { .. } => "RecvWait".into(),
+        I::RecvRemove => "RecvRemove".into(),
+        _ => beamc_core::mach_verify::linear::matcher::instr_name(ins).into(),
+    }
+}
+
+/// Fine reason class of a terminator outside the F0 table.
+fn term_class(low: &beamc_core::lower_rt::LowProgram, f: &beamc_core::ssa::SsaFunction, t: &beamc_core::ssa::SsaTerm) -> String {
+    use beamc_core::mach_verify::linear::matcher::{direct_key, inline_bif, term_name};
+    use beamc_core::mach_verify::linear::table::f0_builtin;
+    use beamc_core::ssa::SsaTerm as T;
+    let atoms = &low.atom_table;
+    match t {
+        T::TailCallApply { mod_val, fun_val, .. } => {
+            format!("TailCallApply{}", apply_kind(f, *mod_val, *fun_val))
+        }
+        T::TailCallFun { .. } => "TailCallFun".into(),
+        T::Switch { kind, .. } => format!("Switch.{:?}", kind),
+        T::TailCallBif { mod_atom, fun_atom, args } => {
+            let (m, fu) = (*mod_atom as usize, *fun_atom as usize);
+            if m >= atoms.len() || fu >= atoms.len() || !f0_builtin(&atoms[m], &atoms[fu], args.len()) {
+                "TailCallBif.not-F0-builtin".into()
+            } else if args.iter().any(|v| f.val_types[v.0 as usize] != beamc_core::ssa::ValType::Term) {
+                "TailCallBif.non-Term-arg".into()
+            } else if direct_key(atoms, *mod_atom, *fun_atom, args.len()).is_some()
+                && inline_bif(atoms, *mod_atom, *fun_atom, args.len())
+            {
+                "TailCallBif.inline".into()
+            } else {
+                "TailCallBif.unpackable".into()
+            }
+        }
+        _ => term_name(t).into(),
+    }
+}
+
+/// `ALL_REASONS=1`: every uncovered reason class of every function (see the module docs).
+/// Mirrors the coverage checks of `linear_check` (match-context parameters,
+/// `uncovered_reason`, binary match webs) but does not stop at the first one.
+fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected: &[PhysMachFunction], mctx: &[u64]) {
+    use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, instr_name, term_name};
+    use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+    use beamc_core::ssa::ValType;
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+    let ri = mach::reg_info(target);
+    let mut out = String::new();
+    for i in 0..low.functions.len() {
+        let f = &low.functions[i].ssa;
+        let mut fine: BTreeSet<String> = BTreeSet::new();
+        let mut coarse: BTreeSet<String> = BTreeSet::new();
+        let mut add = |c: &str, x: String| {
+            coarse.insert(c.to_string());
+            fine.insert(x);
+        };
+        if mctx[i] != 0 {
+            add("match-context parameters", "MatchCtxParams".into());
+        }
+        if f.blocks.is_empty() {
+            add("no blocks", "NoBlocks".into());
+        }
+        if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term {
+            add("non-Term or multi-value return type", "RetType".into());
+        }
+        if !f.blocks.is_empty() && f.blocks[0].params.len() > ri.args.len() {
+            add("parameters beyond the argument registers", "ParamsBeyondArgRegs".into());
+        }
+        for b in &f.blocks {
+            for ins in &b.instrs {
+                if classify_instr(f, ins).is_none() {
+                    add(instr_name(ins), instr_class(low, f, ins));
+                }
+            }
+            if classify_term(f, &low.atom_table, &b.term).is_none() {
+                add(term_name(&b.term), term_class(low, f, &b.term));
+            }
+        }
+        for t in &f.val_types {
+            if *t != ValType::Term && *t != ValType::I64 {
+                add("value type outside Term/I64", format!("ValType.{:?}", t));
+            }
+        }
+        let lv = beamc_core::lower_rt::compute_liveness(f);
+        if beamc_core::lower_rt::bs_webs_lv(f, &lv).count != 0 {
+            add("binary match webs", "BinaryMatchWebs".into());
+        }
+        let verdict = match linear_check(low, i, target, &selected[i], mctx[i]) {
+            LinearVerdict::Accepted(_) => "accepted".to_string(),
+            LinearVerdict::Uncovered(why) => format!("uncovered:{}", why),
+            LinearVerdict::Mismatch { why, .. } => format!("mismatch:{}", why),
+        };
+        let fun = &low.atom_table[f.fun_atom as usize];
+        let join = |s: &BTreeSet<String>| {
+            if s.is_empty() {
+                "-".to_string()
+            } else {
+                s.iter().cloned().collect::<Vec<_>>().join(";")
+            }
+        };
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            fn_name(low, i),
+            i,
+            (fun == "module_info") as u8,
+            join(&fine),
+            join(&coarse),
+            tname(target),
+            verdict
+        );
+    }
+    print!("{}", out);
 }
 
 /// `--linear`: acceptance, cost and mutation detection of the single-pass F0 checker.
