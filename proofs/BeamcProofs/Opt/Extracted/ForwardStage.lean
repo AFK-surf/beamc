@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.Extracted.ForwardReplay
 import BeamcProofs.Opt.Extracted.ForwardShape
 import BeamcProofs.Opt.FullPassSound.Gvn.EntryLowering
+import BeamcProofs.Opt.FullPassSound.Gvn.ReplayHop
 /-
   The verified production stage of parameter forwarding.
 
@@ -116,10 +117,11 @@ theorem lowered_no_switch {program : Program} {f : ssa.SsaFunction} {base : Nat}
   rw [isSwitch] at lowered
   simp [CoreToFullSsa.term] at lowered
 
-/-- **Parameter forwarding refines its source.** A production forwarding run
+/-- **Parameter forwarding refines its source**, keeping the linked edit's replay (its state
+relation) for the resumable stage. A production forwarding run
 that forwards at least one block of a verified function of a lowered program
 gives a whole-program pass. -/
-theorem forward_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram} {fi : Usize}
+theorem forward_certified {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram} {fi : Usize}
     {f out : ssa.SsaFunction} {n : U32} {external : Exports} {source target : Program}
     (forwarding : ForwardRewrite.Forwarding f out n) (moved : 0#u32 < n)
     (sourceAt : input.functions.val[fi.val]? = some f)
@@ -130,7 +132,7 @@ theorem forward_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaP
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (blocksFit : f.blocks.val.length < 2 ^ 32)
     (ids : FunctionIds input) (exported : ExportArity input source f) :
-    ProgramPipelineSound runtime source target := by
+    ReplayCertified runtime source target := by
   have entered : EntryReadable input source f := lowered_entry_readable before (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify accepted) fits ids exported
   rcases forwarding.finished with ⟨_, resolvedA, applied⟩ | ⟨notMoved, _⟩
   swap
@@ -185,8 +187,23 @@ theorem forward_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaP
       ¬ AbsorbedParam f (dropChains drop) w := fun v good w rewrite moved' =>
     forward_resolved_kept code.original accepted fits edgesFit forwarding.counts single bindings runtime
       (same ▸ resolving) good rewrite (absorbed_param_iff.mp moved')
-  exact (forwardLinked (drop := drop) sourceAt sameHeader rewritten external before after' entries).soundUnder
+  exact .of (forwardLinked (drop := drop) sourceAt sameHeader rewritten external before after' entries)
     (forward_replay before after' entries shape accepted fits edgesFit
       (fun change => (aliases.rewrite_operand change).1) code aliases live entered)
+
+/-- **Parameter forwarding refines its source** from the entry states. -/
+theorem forward_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram} {fi : Usize}
+    {f out : ssa.SsaFunction} {n : U32} {external : Exports} {source target : Program}
+    (forwarding : ForwardRewrite.Forwarding f out n) (moved : 0#u32 < n)
+    (sourceAt : input.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program input external = some source)
+    (after : CoreToFullSsa.program { input with functions := input.functions.set fi out } external = some target)
+    (entries : ReferenceExternalEntries input external)
+    (accepted : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (blocksFit : f.blocks.val.length < 2 ^ 32)
+    (ids : FunctionIds input) (exported : ExportArity input source f) :
+    ProgramPipelineSound runtime source target :=
+  (forward_certified runtime forwarding moved sourceAt before after entries accepted fits edgesFit blocksFit ids exported).sound
 
 end BeamcProofs.Opt.Extracted.ForwardAlias

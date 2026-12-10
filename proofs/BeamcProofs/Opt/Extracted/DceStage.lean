@@ -3,6 +3,7 @@ import BeamcProofs.Opt.Preserve.PruneSegs
 import BeamcProofs.Opt.Preserve.SegOf
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
+import BeamcProofs.Opt.FullPassSound.Gvn.ReplayHop
 
 namespace BeamcProofs.Opt.FullPassSound.Dce
 
@@ -76,6 +77,18 @@ open Spec FullMachine FullSsa Extracted Gvn Dce
 
 /-- The actual extracted DCE invocation and its arena write-back determine
 the target lowering and a stage, using the checked shapes of omitted code. -/
+theorem ProductionOptStageR.ofDceVerified {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {i : Usize} (run : DceExecution p q i)
+    {external : Exports} {source : Program}
+    (before : CoreToFullSsa.program p external = some source)
+    (entries : ReferenceExternalEntries p external) (checked : StaticInput run source) :
+    ∃ target, CoreToFullSsa.program q (run.edit.pcLayout.exports external) = some target ∧
+      ProductionOptStageR contract source target := by
+  obtain ⟨target, after⟩ := run.reference_lowering before checked.blocksFit checked.declarations
+  obtain ⟨code⟩ := run.selected_code before after
+  exact ⟨target, after, .ofReplay fun _ _ =>
+    .of (run.reference checked.domain external before after entries) (replay code)⟩
+
 theorem ProductionOptStage.ofDceVerified {contract : ProgramPassContract}
     {p q : ssa.SsaProgram} {i : Usize} (run : DceExecution p q i)
     {external : Exports} {source : Program}
@@ -83,12 +96,7 @@ theorem ProductionOptStage.ofDceVerified {contract : ProgramPassContract}
     (entries : ReferenceExternalEntries p external) (checked : StaticInput run source) :
     ∃ target, CoreToFullSsa.program q (run.edit.pcLayout.exports external) = some target ∧
       ProductionOptStage contract source target := by
-  obtain ⟨target, after⟩ := run.reference_lowering before checked.blocksFit checked.declarations
-  obtain ⟨code⟩ := run.selected_code before after
-  let pass := Dce.programPass checked.domain before after entries code
-  have applied : pass.apply source = target := Dce.programPass_apply checked.domain before after entries code
-  refine ⟨target, after, ?_⟩
-  rw [← applied]
-  exact ProductionOptStage.ofProgramPass contract pass source
+  obtain ⟨target, after, stage⟩ := ProductionOptStageR.ofDceVerified (contract := contract) run before entries checked
+  exact ⟨target, after, stage.toProductionOptStage⟩
 
 end BeamcProofs.Opt.FullPassSound
