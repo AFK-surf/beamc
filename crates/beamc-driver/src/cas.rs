@@ -441,21 +441,27 @@ impl Cas {
 
     /// Write a usage record of the loose entries this process read or wrote so far
     /// (`usage`), for `beamc cache gc`; nothing when there are none. Reads never write.
+    ///
+    /// Then, if the directory holds more than `usage::MAX_RECORDS` records (a cache `gc`
+    /// never runs on), merges them into one (`usage::compact`), so they stay bounded.
     pub fn flush_usage(&self) -> std::io::Result<()> {
         let mut keys = std::mem::take(&mut *self.used.lock().unwrap());
         keys.sort();
         keys.dedup();
-        if keys.is_empty() {
-            return Ok(());
-        }
-        let time = now_nanos();
-        let record = crate::usage::Record {
-            time,
-            sections: vec![crate::usage::Section::Loose(
-                keys.into_iter().map(|k| (k, time)).collect(),
-            )],
+        let res = if keys.is_empty() {
+            Ok(())
+        } else {
+            let time = now_nanos();
+            let record = crate::usage::Record {
+                time,
+                sections: vec![crate::usage::Section::Loose(
+                    keys.into_iter().map(|k| (k, time)).collect(),
+                )],
+            };
+            crate::usage::write(&self.root, &record)
         };
-        crate::usage::write(&self.root, &record)
+        crate::usage::compact(&self.root);
+        res
     }
 
     pub fn path_of(&self, key: &CacheKey) -> PathBuf {
@@ -833,6 +839,7 @@ impl Pack {
             if !sections.is_empty() {
                 let _ = crate::usage::write(&self.root, &crate::usage::Record { time: now_nanos(), sections });
             }
+            self.release();
             return Ok(r);
         }
         fs::create_dir_all(&self.dir)?;
@@ -923,7 +930,17 @@ impl Pack {
         });
         // A lost record only lets `gc` drop entries this build used (later misses).
         let _ = crate::usage::write(&self.root, &crate::usage::Record { time: now_nanos(), sections });
+        self.release();
         Ok(r)
+    }
+
+    /// Free the loaded segments off this thread (hundreds of MB at OTP scale).
+    fn release(&mut self) {
+        crate::drop_in_background((
+            std::mem::take(&mut self.data),
+            std::mem::take(&mut self.index),
+            std::mem::take(&mut self.used),
+        ));
     }
 }
 
