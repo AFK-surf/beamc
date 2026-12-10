@@ -752,8 +752,13 @@ fn main() {
                         } else {
                             String::new()
                         };
+                        let fell = if summary.v3.opt_fell_back {
+                            ", OPTIMIZER FELL BACK: program compiled unoptimized"
+                        } else {
+                            ""
+                        };
                         format!(
-                            "cas v3 {}/{} hit, irc {}/{} hit{pruned} (program-miss)",
+                            "cas v3 {}/{} hit, irc {}/{} hit{pruned} (program-miss){fell}",
                             summary.v3.hits,
                             summary.v3.hits + summary.v3.misses,
                             summary.irc_hits,

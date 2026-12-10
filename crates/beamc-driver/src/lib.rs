@@ -395,6 +395,9 @@ pub struct V3CacheStats {
     pub shell_violations: usize,
     /// How many local runs reached `spec_loops`, `redirect_all` and the worker check.
     pub steps: v3_cache::LocalCounts,
+    /// The optimizer fell back to its input for the whole program (a stage boundary failed
+    /// the IR contract, or the final validation failed): the program is compiled unoptimized.
+    pub opt_fell_back: bool,
 }
 
 /// The full multi-core pipeline (`pipeline`), each stage timed into `t`.
@@ -720,7 +723,7 @@ fn compile_beams_deferred(
         };
         let mut opt = {
             let mut v3c = v3_pack.as_ref().map(pipeline::V3Cache::new);
-            let opt = match pipeline::optimize_program_prepared_cached(
+            let (opt, fell_back) = match pipeline::optimize_program_prepared_cached(
                 &ssa,
                 &w,
                 fx,
@@ -731,9 +734,12 @@ fn compile_beams_deferred(
             ) {
                 Ok((p, stats)) => {
                     fbip_verified = stats.escape.inplace_reuse_verified;
-                    p
+                    (p, stats.fell_back)
                 }
-                Err(_) => ssa.clone(),
+                Err(e) => {
+                    pipeline::warn_whole_program_fallback(&format!("optimizer error: {}", e.message));
+                    (ssa.clone(), true)
+                }
             };
             if let Some(c) = &v3c {
                 v3s = V3CacheStats {
@@ -746,8 +752,10 @@ fn compile_beams_deferred(
                     known_global: c.known_global,
                     shell_violations: c.shell_violations,
                     steps: c.steps,
+                    opt_fell_back: false,
                 };
             }
+            v3s.opt_fell_back = fell_back;
             opt
         };
         // Release `v3_pack` immediately after V3 finishes so it does not overlap with
