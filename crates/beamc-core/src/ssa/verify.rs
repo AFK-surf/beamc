@@ -1383,6 +1383,97 @@ pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
     }
 }
 
+// ---- Helpers for `verify_incr` (not used by `verify_code`; nothing above changes). ----
+
+/// What a successful `verify_code(f)` computed and `verify_incr` reuses for a same-CFG
+/// rewrite of `f`: the first segment node of each block, the definition site of every value
+/// and the dominator-tree intervals of the segment graph.
+pub(crate) struct VerifyParts {
+    base: Vec<u32>,
+    dom: DomInfo,
+}
+
+/// `verify_code(f)`, also returning its artifacts when the result is `VERIFY_OK`. The checks
+/// run in exactly `verify_code`'s order, so the code is the same.
+pub(crate) fn verify_code_parts(f: &SsaFunction) -> (u8, Option<VerifyParts>) {
+    let e = check_header(f);
+    if e != VERIFY_OK {
+        return (e, None);
+    }
+    let g = build_segments(f);
+    let defs = match collect_defs(f, &g) {
+        Some(d) => d,
+        None => return (VERIFY_DEF_TWICE, None),
+    };
+    let (idom, _rpo) = dominators(&g);
+    let (pre, post) = dom_intervals(&idom);
+    let d = DomInfo { def_node: defs.node, def_pos: defs.pos, pre, post };
+    let e = check_all_uses(f, &g, &d);
+    if e != VERIFY_OK {
+        return (e, None);
+    }
+    if !check_dom_certificate(&g, &idom, &d.pre, &d.post) {
+        return (VERIFY_DOM_CERTIFICATE, None);
+    }
+    let e = check_reductions(f);
+    if e != VERIFY_OK {
+        return (e, None);
+    }
+    (VERIFY_OK, Some(VerifyParts { base: g.base, dom: d }))
+}
+
+impl VerifyParts {
+    /// First segment node of block `b`.
+    pub(crate) fn base(&self, b: usize) -> u32 {
+        self.base[b]
+    }
+
+    /// Definition site `(node, pos)` of `v` (`node == u32::MAX`: undefined).
+    pub(crate) fn def(&self, v: usize) -> (u32, i64) {
+        (self.dom.def_node[v], self.dom.def_pos[v])
+    }
+
+    /// Resize the definition table to `nv` values (new ones undefined).
+    pub(crate) fn resize_defs(&mut self, nv: usize) {
+        self.dom.def_node.resize(nv, NONE);
+        self.dom.def_pos.resize(nv, 0);
+    }
+
+    pub(crate) fn set_def(&mut self, v: usize, node: u32, pos: i64) {
+        self.dom.def_node[v] = node;
+        self.dom.def_pos[v] = pos;
+    }
+
+    /// Same artifacts (test support for `verify_incr::VerifyBase::same_as`).
+    pub(crate) fn same_as(&self, o: &VerifyParts) -> bool {
+        self.base == o.base
+            && self.dom.def_node == o.dom.def_node
+            && self.dom.def_pos == o.dom.def_pos
+            && self.dom.pre == o.dom.pre
+            && self.dom.post == o.dom.post
+    }
+
+    /// `check_uses` against this definition table and dominator tree.
+    pub(crate) fn check_uses(&self, uses: &[ValId], node: u32, pos: i64) -> u8 {
+        check_uses(&self.dom, uses, node, pos)
+    }
+}
+
+/// `check_term_edges` (edge targets, arities, types; `Branch` condition type).
+pub(crate) fn term_edges_code(f: &SsaFunction, t: &SsaTerm) -> u8 {
+    check_term_edges(f, t)
+}
+
+/// `uncharged_succs` of one block.
+pub(crate) fn uncharged_edges(b: &SsaBlock, out: &mut Vec<u32>) {
+    uncharged_succs(b, out)
+}
+
+/// `check_reductions` of a whole function.
+pub(crate) fn reductions_code(f: &SsaFunction) -> u8 {
+    check_reductions(f)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
