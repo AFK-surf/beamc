@@ -37,13 +37,13 @@ theorem RemovesOnlyChecks.keep_outside {retained : Nat → Nat → Bool} {progra
 def ReferenceCode (program : FullSsa.Program) : Prop :=
   ∀ (m pc : Nat) (block : FullSsa.Block), (program.blocks m)[pc]? = some block → Gvn.ReferenceBlock block
 
-private def observedStep (runtime : Runtime World) (program : FullSsa.Program) : StepFn (State World) :=
+def observedStep (runtime : Runtime World) (program : FullSsa.Program) : StepFn (State World) :=
   fun state => observedResult (FullSsa.step runtime program state)
 
 private def traces (step : StepFn (State World)) (state : State World) (trace : Trace) : Prop :=
   ∃ fuel, (TracedStep.run step fuel state).1 = trace
 
-private theorem observed_budget (runtime : Runtime World) {program : FullSsa.Program}
+theorem observed_budget (runtime : Runtime World) {program : FullSsa.Program}
     (reference : ReferenceCode program) (state : State World) (budget : Nat) :
     observedStep runtime program (withBudget state budget) = observedStep runtime program state := by
   have code := reference state.currentModule state.frame.point.pc
@@ -58,13 +58,13 @@ private theorem observed_budget (runtime : Runtime World) {program : FullSsa.Pro
     | prim body => exact Licm.execPrim_budget runtime state budget body
     | control term => exact Licm.execTerm_budget runtime program state budget term (code _ found)
 
-private theorem observed_normalizes (result : TracedStep (State World)) :
+theorem observed_normalizes (result : TracedStep (State World)) :
     match observedResult result with
     | .next _ after | .blocked _ after => withBudget after 0 = after
     | _ => True := by
   cases result <;> exact (by first | rfl | trivial)
 
-private theorem normalized_after (runtime : Runtime World) (program : FullSsa.Program)
+theorem normalized_after (runtime : Runtime World) (program : FullSsa.Program)
     (state : State World) :
     match observedStep runtime program state with
     | .next _ after | .blocked _ after => withBudget after 0 = after
@@ -105,7 +105,7 @@ private theorem observed_finite (runtime : Runtime World) {p q : FullSsa.Program
     rw [observed_run runtime pRef, erase_twice]⟩
   exact ⟨_, ⟨k, rfl⟩, by simpa only [observed_run runtime qRef, erase_twice] using matchTrace⟩
 
-private theorem omitted_step (runtime : Runtime World) (program : FullSsa.Program) (state : State World)
+theorem omitted_step (runtime : Runtime World) (program : FullSsa.Program) (state : State World)
     {block : FullSsa.Block}
     (atPc : (program.blocks state.currentModule)[state.frame.point.pc]? = some block)
     (omitted : ErasableCheck block) :
@@ -123,18 +123,18 @@ private theorem omitted_step (runtime : Runtime World) (program : FullSsa.Progra
     simp only [observedStep, FullSsa.step, atPc, FullSsa.exec]
     rfl
 
-private theorem skipped_step (runtime : Runtime World) (program : FullSsa.Program)
+theorem skipped_step (runtime : Runtime World) (program : FullSsa.Program)
     {retained : Nat → Nat → Bool} (safe : RemovesOnlyChecks retained program) (state : State World)
     (skipped : retained state.currentModule state.frame.point.pc = false) :
     observedStep runtime program state = .next [] (withBudget state.advance 0) := by
   obtain ⟨_, atPc, omitted⟩ := safe _ _ skipped
   exact omitted_step runtime program state atPc omitted
 
-private theorem observed_layout (place : PcLayout) (result : TracedStep (State World)) :
+theorem observed_layout (place : PcLayout) (result : TracedStep (State World)) :
     observedResult (place.result result) = place.result (observedResult result) := by
   cases result <;> rfl
 
-private theorem retained_step (runtime : Runtime World) (program : FullSsa.Program)
+theorem retained_step (runtime : Runtime World) (program : FullSsa.Program)
     (retained : Nat → Nat → Bool) (state : State World)
     (keepState : retained state.currentModule state.frame.point.pc = true) :
     observedStep runtime (compact retained program) ((layout retained).state state) =
@@ -143,7 +143,7 @@ private theorem retained_step (runtime : Runtime World) (program : FullSsa.Progr
     keepState (fun _ _ _ _ => rfl)
   exact (congrArg observedResult matched).trans (observed_layout _ _)
 
-private def forward (runtime : Runtime World) (program : FullSsa.Program)
+def forward (runtime : Runtime World) (program : FullSsa.Program)
     (reference : ReferenceCode program) (retained : Nat → Nat → Bool)
     (safe : RemovesOnlyChecks retained program) :
     StutteringSimulation (observedStep runtime program) (observedStep runtime (compact retained program)) where
@@ -190,7 +190,7 @@ private def forward (runtime : Runtime World) (program : FullSsa.Program)
       rw [takes] at normalized
       exact ⟨0, [], out, _, _, .nil _, kept, congrArg (layout retained).state normalized.symm, rfl⟩
 
-private def backward (runtime : Runtime World) (program : FullSsa.Program)
+def backward (runtime : Runtime World) (program : FullSsa.Program)
     (reference : ReferenceCode program) (retained : Nat → Nat → Bool)
     (safe : RemovesOnlyChecks retained program) :
     StutteringSimulation (observedStep runtime (compact retained program)) (observedStep runtime program) := by
