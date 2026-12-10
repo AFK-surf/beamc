@@ -299,7 +299,8 @@ inductive Prim where
   /-- `bs_get_float2`: read a 16-, 32- or 64-bit IEEE float as a float term. -/
   | bsGetFloat (unit : Nat) (endian : Endian)
   /-- `bs_get_binary2` with the literal size `all`: the rest of the bits,
-  whose length must be a multiple of the unit (`i_bs_get_binary_all2`). -/
+  whose length must be a multiple of the unit, without moving the position
+  (`i_bs_get_binary_all2` as the JIT lowers it). -/
   | bsGetBinaryAll (unit : Nat)
   -- F-B: tuple and record group.
   /-- `set_tuple_element`: replace one element of a tuple in its register. -/
@@ -841,9 +842,16 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     consumeDecoded process ref fun bits =>
       (encoding.decode bits).map fun (cp, width) => (if skip then [] else [.int cp], width)
   | .bsGetFloat unit endian, [ref, size] => bsGetFloatAt process ref size unit endian
+  -- The OTP 29.1.2 JIT lowers `i_bs_get_binary_all2` to `ensure_at_least 0 Unit`
+  -- followed by `get_tail` (`jit/x86/instr_bs.cpp`, `emit_i_bs_get_binary_all2`):
+  -- the rest is read and the position stays where it was.
   | .bsGetBinaryAll unit, [ref] =>
-    consume process ref (fun ctx => if ctx.remaining % max 1 unit = 0 then some ctx.remaining else none)
-      fun bits => [.bitstring bits]
+    match getCtx process ref with
+    | some (_, ctx) =>
+      if ctx.remaining % max 1 unit = 0 then
+        .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] process
+      else .failed badarg process
+    | none => .failed badarg process
   -- F-B: tuple and record group. `set_tuple_element` relies on
   -- `beam_validator` for a tuple and an index in range.
   | .tupleSet index, [.tuple values, value] =>
