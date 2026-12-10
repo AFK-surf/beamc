@@ -231,6 +231,14 @@ SPEC_MALFORMED_DIR = "Spec"
 # Known spec / OTP disagreements recorded by SpecFuzz (mechanical: one row per discrepancy class of
 # proofs/SpecFuzz/corpus/known.tsv; owner F-B; a row closes when its class has no case left there).
 KNOWN_TSV = "SpecFuzz/corpus/known.tsv"
+# Further known-disagreement files of the same corpus directory (known*.tsv besides known.tsv, for
+# example the module-level differential): tab-separated, the discrepancy class in the last column;
+# each class is one SPEC-OTP row, labelled with its file.
+# Classes found by a differential whose known file has not landed yet (one row each, by hand; a
+# row moves to its file's mechanical count when the file lands).
+SPEC_OTP_PENDING = [
+    "module level (SF, LiftGuard.projectSource / sourceStep): selective receive - a message the process sent itself is not seen by receive ... after 0, since FullMachine.waitTimeout does not call runtime.wait for a zero timeout (84 cases once F-A's timeout opcode runs them; spec error, Front C)",
+]
 # Outside the theorem: compiler output not in Image (owner open).
 IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites and the export entries (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
 RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is a runtime call with no EventEdge of its own; that it agrees with runtime.wait (message arrival while waiting) is assumed, not stated. Close by fixing its ABI and adding the edge plus a NativeModel.Coherent clause"
@@ -565,19 +573,23 @@ def spec_malformed(root):
 
 
 def known_classes(root):
+    import glob
     path = root + "/" + KNOWN_TSV
-    try:
-        lines = open(path).read().splitlines()
-    except OSError:
+    if not os.path.exists(path):
         fail("cannot read " + path)
     counts = {}
-    for line in lines:
-        if not line.strip() or line.startswith("#"):
-            continue
-        cols = line.split("\t")
-        if len(cols) != 6:
-            fail("%s: expected 6 tab-separated columns: %r" % (KNOWN_TSV, line[:80]))
-        counts[cols[5]] = counts.get(cols[5], 0) + 1
+    for f in [path] + sorted(p for p in glob.glob(os.path.join(os.path.dirname(path), "known*.tsv")) if p != path):
+        label = "" if f == path else os.path.basename(f) + ": "
+        for line in open(f).read().splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if f == path and len(cols) != 6:
+                fail("%s: expected 6 tab-separated columns: %r" % (KNOWN_TSV, line[:80]))
+            if len(cols) < 2 or not cols[-1].strip():
+                fail("%s: the last column must name the discrepancy class: %r" % (f, line[:80]))
+            key = label + cols[-1]
+            counts[key] = counts.get(key, 0) + 1
     if not counts:
         fail("%s has no case: SPEC-OTP would read as closed" % KNOWN_TSV)
     return sorted(counts.items(), key=lambda kv: -kv[1])
@@ -664,8 +676,8 @@ def main(obligations_file):
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
-        ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known.tsv, %d cases)" % sum(n for _, n in known),
-         len(known), "mechanical (classes of %s)" % KNOWN_TSV),
+        ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known*.tsv, %d cases; %d pending)" % (sum(n for _, n in known), len(SPEC_OTP_PENDING)),
+         len(known) + len(SPEC_OTP_PENDING), "mechanical (classes of %s)" % KNOWN_TSV),
         ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
          % sum(n for _, n in malformed), 1, "mechanical count, one row"),
         ("IMAGE-DATA: compiler data sections outside Image", 1, "non-mechanical"),
@@ -760,6 +772,8 @@ def main(obligations_file):
     print("  SPEC-OTP classes (owner F-B; a class closes when known.tsv has no case of it):")
     for cls, n in known:
         print("    %4d  %s" % (n, cls))
+    for p in SPEC_OTP_PENDING:
+        print("     pending  " + p)
     print("  SPEC-UNMODELED (textual .malformed occurrences per file, not producing sites; see SPEC_MALFORMED_DIR):")
     for rel, n in malformed:
         print("    %4d  %s" % (n, rel))
