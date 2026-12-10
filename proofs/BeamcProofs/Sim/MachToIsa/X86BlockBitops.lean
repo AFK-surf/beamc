@@ -11,7 +11,7 @@ theorem x86_bswap_block {bs d wide} (hd : d.val < 16)
     (dec : decodeX86 (bs.map (·.bv)) = some ⟨0, wide, [0x0F, 0xC8], d.bv.setWidth 4, none, []⟩) :
     BlockX86 bs (effOp (.Bswap d wide)) := by
   intro code s m hf hm _
-  refine ⟨_, x86_run_one hf dec ExecX86.bswap, rfl, ?_, ?_, hm.mem, hm.overflow⟩
+  refine ⟨_, x86_run_one hf dec ExecX86.bswap, rfl, ?_, ?_, hm.mem, hm.overflow, hm.xflags⟩
   · intro k hk
     simpa only [X86St.adv, effOp, x86_reg4 d hd, hm.regs d.val hd] using
       x86_write_regs hm d (bswapVal wide (m.regs d.val)) hd k hk
@@ -34,11 +34,11 @@ theorem x86_ror_block {bs d amt} (hd : d.val < 16)
   simp only [effOp, rorVal, X86St.ror, hn, x86_reg4 d hd, h.regs _ hd]
   split
   · rename_i hzero
-    refine ⟨?_, by simp [MState.setFlags], h.mem, by simp [MState.setFlags]⟩
+    refine ⟨?_, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
     intro r hr
     have heq : (m.regs d.val).rotateRight (amt.val % 64) = m.regs d.val := by
       rw [hzero]; simp [BitVec.rotateRight, BitVec.rotateRightAux]
     simpa [heq, X86St.adv, MState.set, MState.setFlags, Function.update] using h.tracked r hr
-  · exact ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags]⟩
+  · exact ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
 
 end BeamcProofs.Sim

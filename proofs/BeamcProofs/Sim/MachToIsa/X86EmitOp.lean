@@ -192,4 +192,37 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
     exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_cmpRI_block hf hd (x86_immForm imm)⟩
   | _ => exact False.elim (by first | exact hs | exact hf)
 
+/-! ## Ops consumed by `ENCODE`
+
+`FragX86` is frozen: the legacy whole-function `emit_ops` layout (kept for differential fuzzing)
+takes it as its fragment and relies on its 10-byte bound. `EncodedX86` is the set of straight
+ops with a block lemma for the production per-op emitter `emit_op`, the shape `verify_encoded`
+re-emits and the top-level `ENCODE` obligation consumes; new ops are added here only. -/
+
+/-- Straight ops whose `emit_op` bytes implement them (`x86_emit_op_block`). -/
+def EncodedX86 : mach.MachOp → Prop
+  | .Label _ | .Jmp _ => True
+  | .MovRR d s => X86Tracked d.val ∧ X86Tracked s.val
+  | .AluRR _ d s | .CmpRR d s | .MulOvf d s => d.val < 16 ∧ s.val < 16
+  | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ | .Bswap d _ | .RorRI d _ => d.val < 16
+  | .Load d b _ | .Store d b _ => X86Tracked d.val ∧ b.val < 16
+  | .Lea d b _ => d.val < 16 ∧ b.val < 16
+  | .FloatBin op d a b => X86Fpr d.val ∧ X86Fpr a.val ∧ X86Fpr b.val ∧ X86FloatBinLegal op d a b
+  | .FloatSqrt d a => X86Fpr d.val ∧ X86Fpr a.val
+  | .IntToFloat d s => X86Fpr d.val ∧ s.val < 16
+  | .FloatToInt d s => d.val < 16 ∧ X86Fpr s.val
+  | .SetCC c d => d.val < 16 ∧ MachIntCond c
+  | .Jcc c _ => MachIntCond c
+  | _ => False
+
+/-- The extracted per-op emitter appends bytes that implement an encoded straight op. -/
+theorem x86_emit_op_block (e : Em) (st : encode.x86_64.OpsState)
+    (ops : Slice mach.MachOp) (i : Std.Usize) (pb : Std.U32) (op : mach.MachOp)
+    (hop : ops.val[i.val]? = some op) (hs : Straight op) (hf : EncodedX86 op)
+    (h : e.buf.val.length + 10 ≤ U32.max) :
+    ∃ e' bs, encode.x86_64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+      e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) (EffPre op) := by
+  obtain ⟨e', bs, run, bytes, _, block⟩ := x86_emit_op_straight e st ops i pb op hop hs (by cases op <;> exact hf) h
+  exact ⟨e', bs, run, bytes, block⟩
+
 end BeamcProofs.Sim

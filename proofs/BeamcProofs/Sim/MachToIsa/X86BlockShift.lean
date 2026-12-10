@@ -23,12 +23,12 @@ theorem x86_shift_block {bs op d amt} (hd : d.val < 16)
   simp only [effOp, MState.shift, X86St.shift, hn, x86_reg4 d hd, h.regs _ hd]
   split
   · rename_i hzero
-    refine ⟨?_, by simp [MState.setFlags], h.mem, by simp [MState.setFlags]⟩
+    refine ⟨?_, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
     intro r hr
     have heq : shiftVal op (m.regs d.val) (amt.val % 64) = m.regs d.val := by
       rw [hzero]
       cases op <;> simp [shiftVal]
     simpa [heq, X86St.adv, MState.set, MState.setFlags, Function.update] using h.tracked r hr
-  · exact ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags]⟩
+  · exact ⟨x86_write_regs h d _ hd, by simp [MState.setFlags], h.mem, by simp [MState.setFlags], by simp [MState.setFlags]⟩
 
 end BeamcProofs.Sim

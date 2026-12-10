@@ -22,27 +22,49 @@ def A64Fpr (r : Nat) : Prop := 32 ≤ r ∧ r < 64
 
 def A64Tracked (r : Nat) : Prop := A64Reg r ∨ A64Fpr r
 
+/-- The NZCV flags a non-compare flag source leaves on AArch64. -/
+def A64FlagSrcAgree : FlagSrc → NZCV → Prop
+  | .add a b, f => f = addFlags a b
+  | .logic r, f => f.n = r.msb ∧ f.z = decide (r = 0)
+  | .fcmp order, f => f = a64FloatFlags order
+
+structure RegsRelCore (mregs : Nat → BitVec 64) (mflags : Option (BitVec 64 × BitVec 64))
+    (mmem : Memory) (movf : Option Bool) (mx : Option FlagSrc)
+    (regs : Nat → BitVec 64) (nzcv : NZCV) (stack : BitVec 64) (memory : Memory) : Prop where
+  tracked : ∀ r, A64Tracked r → regs r = mregs r
+  cmp : ∀ a b, mflags = some (a, b) → nzcv = subFlags a b
+  sp : stack = mregs 31
+  mem : memory = mmem
+  overflow : ∀ ov, movf = some ov → (!nzcv.z) = ov
+  xflags : ∀ src, mx = some src → A64FlagSrcAgree src nzcv
+  /-- `x17` (S0) is tracked as well: only the encoder's private `x16` and the fixed roles are
+  not. Cross-function branches may pass a veneer that clobbers both (`MachEv` havocs them). -/
+  x17 : regs 17 = mregs 17
+
+/-- The relation reads only registers, flags, SP and memory (never the program counters). -/
 def RegsRel (m : MState) (s : A64St) : Prop :=
-  (∀ r, A64Tracked r → s.x r = m.regs r) ∧
-  (∀ a b, m.flags = some (a, b) → s.nzcv = subFlags a b) ∧
-  s.sp = m.regs 31 ∧ s.mem = m.mem ∧
-  (∀ ov, m.mulOverflow = some ov → (!s.nzcv.z) = ov)
+  RegsRelCore m.regs m.flags m.mem m.mulOverflow m.xflags s.x s.nzcv s.sp s.mem
 
 theorem RegsRel.tracked {m s} (h : RegsRel m s) (r : Nat) (hr : A64Tracked r) :
-    s.x r = m.regs r := h.1 r hr
+    s.x r = m.regs r := RegsRelCore.tracked h r hr
+
+theorem RegsRel.cmp {m s} (h : RegsRel m s) (a b : BitVec 64) (hab : m.flags = some (a, b)) :
+    s.nzcv = subFlags a b := RegsRelCore.cmp h a b hab
+
+theorem RegsRel.sp {m s} (h : RegsRel m s) : s.sp = m.regs 31 := RegsRelCore.sp h
+
+theorem RegsRel.mem {m s} (h : RegsRel m s) : s.mem = m.mem := RegsRelCore.mem h
+
+theorem RegsRel.overflow {m s} (h : RegsRel m s) (ov : Bool) (hov : m.mulOverflow = some ov) :
+    (!s.nzcv.z) = ov := RegsRelCore.overflow h ov hov
+
+theorem RegsRel.xflags {m s} (h : RegsRel m s) (src : FlagSrc) (hs : m.xflags = some src) :
+    A64FlagSrcAgree src s.nzcv := RegsRelCore.xflags h src hs
+
+theorem RegsRel.x17 {m s} (h : RegsRel m s) : s.x 17 = m.regs 17 := RegsRelCore.x17 h
 
 theorem RegsRel.regs {m s} (h : RegsRel m s) (r : Nat) (hr : A64Reg r) :
     s.x r = m.regs r := h.tracked r (.inl hr)
-
-theorem RegsRel.cmp {m s} (h : RegsRel m s) (a b : BitVec 64) (hab : m.flags = some (a, b)) :
-    s.nzcv = subFlags a b := h.2.1 a b hab
-
-theorem RegsRel.sp {m s} (h : RegsRel m s) : s.sp = m.regs 31 := h.2.2.1
-
-theorem RegsRel.mem {m s} (h : RegsRel m s) : s.mem = m.mem := h.2.2.2.1
-
-theorem RegsRel.overflow {m s} (h : RegsRel m s) (ov : Bool) (hov : m.mulOverflow = some ov) :
-    (!s.nzcv.z) = ov := h.2.2.2.2 ov hov
 
 /-- Running the words `ws` from any related state at their address ends right after them, in a
 state related to `eff m` (the op's effect on registers and flags). -/
@@ -72,16 +94,18 @@ theorem rel_write {m s} (h : RegsRel m s) {d : Nat} (hd : A64Reg d) (v : BitVec 
     (f : Option (BitVec 64 × BitVec 64)) (nz : NZCV)
     (hf : ∀ a b, f = some (a, b) → nz = subFlags a b) :
     RegsRel ((m.set d v).setFlags f) { s with x := Function.update s.x d v, nzcv := nz } := by
-  refine ⟨fun r hr => ?_, hf, ?_, h.mem, by simp [MState.setFlags]⟩
+  refine ⟨fun r hr => ?_, hf, ?_, h.mem, by simp [MState.setFlags], by simp [MState.setFlags], ?_⟩
   · by_cases hrd : r = d
     · subst hrd; simp [MState.set, MState.setFlags]
     · simp [MState.set, MState.setFlags, Function.update, hrd, h.tracked r hr]
   · have hne : 31 ≠ d := by have := hd.1; omega
     simp [MState.set, MState.setFlags, Function.update, hne, h.sp]
+  · have hne : 17 ≠ d := fun e => hd.2.2 e.symm
+    simp [MState.set, MState.setFlags, Function.update, hne, h.x17]
 
 theorem rel_write_keep {m s} (h : RegsRel m s) {d : Nat} (hd : A64Tracked d) (v : BitVec 64) :
     RegsRel (m.set d v) { s with x := Function.update s.x d v } := by
-  refine ⟨fun r hr => ?_, h.cmp, ?_, h.mem, h.overflow⟩
+  refine ⟨fun r hr => ?_, h.cmp, ?_, h.mem, h.overflow, h.xflags, ?_⟩
   · by_cases hrd : r = d
     · subst hrd; simp [MState.set]
     · simp [MState.set, Function.update, hrd, h.tracked r hr]
@@ -92,11 +116,19 @@ theorem rel_write_keep {m s} (h : RegsRel m s) {d : Nat} (hd : A64Tracked d) (v 
       · have := hf.1
         omega
     simp [MState.set, Function.update, hne, h.sp]
+  · have hne : 17 ≠ d := by
+      rcases hd with hg | hf
+      · exact fun e => hg.2.2 e.symm
+      · have := hf.1
+        omega
+    simp [MState.set, Function.update, hne, h.x17]
 
 /-- Writes to a non-fragment register (the scratch `x16`) keep the relation. -/
 theorem rel_scratch {m s} (h : RegsRel m s) {d : Nat} (hd : ¬ A64Reg d) (hd31 : d < 31)
-    (v : BitVec 64) : RegsRel m { s with x := Function.update s.x d v } := by
-  refine ⟨fun r hr => ?_, h.cmp, h.sp, h.mem, h.overflow⟩
+    (v : BitVec 64) (hd17 : d ≠ 17 := by decide) :
+    RegsRel m { s with x := Function.update s.x d v } := by
+  refine ⟨fun r hr => ?_, h.cmp, h.sp, h.mem, h.overflow, h.xflags,
+    by simp [Function.update, Ne.symm hd17, h.x17]⟩
   have : r ≠ d := by
     intro e
     rcases hr with hg | hf
@@ -107,10 +139,13 @@ theorem rel_scratch {m s} (h : RegsRel m s) {d : Nat} (hd : ¬ A64Reg d) (hd31 :
 
 theorem rel_congr {m s1 s2} (h : RegsRel m s1) (hx : s2.x = s1.x) (hn : s2.nzcv = s1.nzcv)
     (hsp : s2.sp = s1.sp := by rfl) (hm : s2.mem = s1.mem := by rfl) : RegsRel m s2 := by
-  refine ⟨fun r hr => ?_, fun a b hab => ?_, hsp.trans h.sp, hm.trans h.mem, fun ov hov => ?_⟩
+  refine ⟨fun r hr => ?_, fun a b hab => ?_, hsp.trans h.sp, hm.trans h.mem, fun ov hov => ?_,
+    fun src hs => ?_, ?_⟩
   · rw [hx]; exact h.tracked r hr
   · rw [hn]; exact h.cmp a b hab
   · rw [hn]; exact h.overflow ov hov
+  · rw [hn]; exact h.xflags src hs
+  · rw [hx]; exact h.x17
 
 /-! ## One-word blocks -/
 

@@ -53,11 +53,11 @@ private theorem transfer_rel {m s} (hr : RegsRel m s) (load : Bool) (t b : Std.U
   subst p
   cases load
   · exact ⟨rfl, hr.tracked, hr.cmp, hr.sp, by simp [MState.store64, A64St.transfer64, A64St.adv,
-      memEffect, hr.mem, rel_reg hr ht], hr.overflow⟩
+      memEffect, hr.mem, rel_reg hr ht], hr.overflow, hr.xflags, hr.x17⟩
   · simp only [A64St.transfer64, ↓reduceIte, A64St.adv, wz_r5 s t ht.1,
       memEffect, MState.load64, hr.mem]
-    obtain ⟨hgpr, hcmp, hsp, _, hmul⟩ := rel_write_keep hr (.inl ht) (m.mem.read64 (m.addr b.val off))
-    exact ⟨trivial, hgpr, hcmp, hsp, rfl, hmul⟩
+    obtain ⟨hgpr, hcmp, hsp, _, hmul, hx, h17⟩ := rel_write_keep hr (.inl ht) (m.mem.read64 (m.addr b.val off))
+    exact ⟨trivial, hgpr, hcmp, hsp, rfl, hmul, hx, h17⟩
 
 /-- All immediate and register-offset paths, with the same little-endian access
 and no changes to comparison flags. The base may be SP. -/
@@ -119,11 +119,11 @@ private theorem transfer_d_rel {m s} (hr : RegsRel m s) (load : Bool) (t b : Std
   subst p
   cases load
   · exact ⟨rfl, hr.tracked, hr.cmp, hr.sp, by simp [MState.store64, A64St.transferD, A64St.adv,
-      memEffect, hr.mem, d_rel hr ht], hr.overflow⟩
+      memEffect, hr.mem, d_rel hr ht], hr.overflow, hr.xflags, hr.x17⟩
   · simp only [A64St.transferD, ↓reduceIte, A64St.adv, A64St.wd, d_reg5 t ht,
       memEffect, MState.load64, hr.mem]
-    obtain ⟨hregs, hcmp, hsp, _, hmul⟩ := rel_write_keep hr (.inr ht) (m.mem.read64 (m.addr b.val off))
-    exact ⟨trivial, hregs, hcmp, hsp, rfl, hmul⟩
+    obtain ⟨hregs, hcmp, hsp, _, hmul, hx, h17⟩ := rel_write_keep hr (.inr ht) (m.mem.read64 (m.addr b.val off))
+    exact ⟨trivial, hregs, hcmp, hsp, rfl, hmul, hx, h17⟩
 
 /-- Floating spill and reload share the integer memory and address semantics. -/
 theorem a64_mem_d_block (e : A64Emitter) (load : Bool) (t b : Std.U8) (off : Std.I32)

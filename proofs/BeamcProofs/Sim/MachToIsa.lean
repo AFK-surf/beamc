@@ -15,6 +15,7 @@ import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Sim.MachToIsa.Flags
 import BeamcProofs.Sim.MachToIsa.Memory
 import BeamcProofs.Sim.MachToIsa.FloatArithmetic
+import BeamcProofs.Sim.MachToIsa.FloatCompare
 import BeamcProofs.Sim.MachToIsa.SignedMultiply
 
 open Aeneas Aeneas.Std
@@ -25,6 +26,30 @@ open beamc_core BeamcProofs.Spec.Mach
 
 /-! ## Machine-level semantics -/
 
+/-- Flags left by an operation other than a compare or subtraction (read by later
+`MachStep` rules; `none` = no such flags). -/
+inductive FlagSrc where
+  /-- `a + b` (signed overflow and carry readable). -/
+  | add (a b : BitVec 64)
+  /-- A logical or shift result `r` (zero and sign readable). -/
+  | logic (r : BitVec 64)
+  /-- A binary64 comparison. -/
+  | fcmp (order : F64.Comparison)
+
+/-- Constants of the current function's machine code: global primitive-descriptor ids, symbol
+addresses, and the scratch registers of `DivRem`. -/
+structure MachConsts where
+  /-- Global primitive-descriptor id of each of the current function's local descriptors
+  (`PrimTable` patches it into `emit_primitive_id`'s immediate). -/
+  prims : Std.U32 → BitVec 64 := fun _ => 0
+  syms : mach.SymRef → BitVec 64 := fun _ => 0
+  divS0 : Nat := 10
+  divS1 : Nat := 11
+  /-- x86-64 `DivRem` leaves the saved RAX/RDX below RSP (`push`es); AArch64 does not. -/
+  divSave : Bool := true
+
+instance : Inhabited MachConsts := ⟨{}⟩
+
 /-- Machine state: op index, physical registers (by encoder register number), and the operands
 of the last flag-setting compare/subtraction (`none`: flags unknown). -/
 structure MState where
@@ -33,6 +58,8 @@ structure MState where
   flags : Option (BitVec 64 × BitVec 64)
   mem : Memory := fun _ => 0
   mulOverflow : Option Bool := none
+  xflags : Option FlagSrc := none
+  env : MachConsts := {}
 
 def MState.set (m : MState) (r : Nat) (v : BitVec 64) : MState :=
   { m with regs := Function.update m.regs r v }
@@ -41,7 +68,7 @@ def MState.set (m : MState) (r : Nat) (v : BitVec 64) : MState :=
 def MState.adv (m : MState) : MState := { m with pc := m.pc + 1 }
 
 def MState.setFlags (m : MState) (f : Option (BitVec 64 × BitVec 64)) : MState :=
-  { m with flags := f, mulOverflow := none }
+  { m with flags := f, mulOverflow := none, xflags := none }
 
 def MState.goto (m : MState) (k : Nat) : MState := { m with pc := k }
 
@@ -97,7 +124,8 @@ def MState.mulOvf (m : MState) (d src : Nat) : MState :=
   let result := m.set d (m.regs d * m.regs src)
   { result with
     flags := none
-    mulOverflow := some (mulOverflow64 (m.regs d) (m.regs src)) }
+    mulOverflow := some (mulOverflow64 (m.regs d) (m.regs src))
+    xflags := none }
 
 def MState.condition (m : MState) : mach.Cond → Option Bool
   | .MulOvf => m.mulOverflow

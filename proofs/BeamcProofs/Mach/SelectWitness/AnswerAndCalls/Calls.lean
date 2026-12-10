@@ -324,7 +324,7 @@ theorem select_tail_call_fixture :
       [.MovRR 7#u8 6#u8, .FrameExit 8#u32, .TailJmpFunc 1#u32]
     ∃ out, mach.sel_term tailFixture (.TailCallDirect 1#u32 fixtureArg) = ok (.Ok (), out) ∧
       out.ops.val = rows ∧ out.in_cold = false := by
-  let start : MState := ⟨0, fun _ => 0, none, fun _ => 0, none⟩
+  let start : MState := ⟨0, fun _ => 0, none, fun _ => 0, none, none, {}⟩
   let moved := fixtureRows tailFixture [.MovRR 7#u8 6#u8]
   let departed := fixtureRows tailFixture [.MovRR 7#u8 6#u8, .FrameExit 8#u32]
   let out := fixtureRows tailFixture [.MovRR 7#u8 6#u8, .FrameExit 8#u32, .TailJmpFunc 1#u32]
