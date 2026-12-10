@@ -226,6 +226,7 @@ LOWHOP_OPEN = [
     "L4 elide_float_checks",
     "L6 composition (per-function stages chained by StageResumable.trans, all functions and families)",
     "L6b literal_placement::sink unfolding (review of #940/#944): split `sink input = ok output` into its extracted plan/apply_moves case (has_large_pool = true, covered by apply_moves_stage) and the small-pool identity case (has_large_pool = false => plan empty => apply_moves identity); plus the model <-> extraction equation LowerRtPlacement.rebuildHeapChecks = extracted lower_rt.rebuild_heap_checks (removable by extraction)",
+    "L-EXT L2 / L3 / L5 on programExt (review of #1073): the discharged stages (LowerRtResumable.erased_stage, inserted_stage, rebuilt_stage; LowerRtLiteralTrace.apply_moves_stage) still assume the old CoreToFullSsa.program of both sides, so on a program with extended rows (every real whole program) they give nothing; restate them on programExt with the ext rows as barriers (C3 barrier / relocation lemmas)",
     "L-LIVE-D1 LiveStepSound beyond the current CoreToFullSsa image (lead ruling 2026-12-10): LiveStep.live_step uses reachable_no_handlers / reachable_no_call_handler (no handler, no caught call, no extended row in the image); when D1 adds extended rows, exception calls and handlers, add the extended-row and handler branches (relation and statement unchanged); .blocked / receive / wait are handled only structurally today (no translated step blocks) and must be covered for real; LiveRoots.reachable_caller_sites / stateRel_of_rootsKept(_term) rely on the same image (instr_not_ext; grow_raise uses NoReferenceHandlers): after D1 Grow must also cover pushes with a callHandler, unwinding to a handler frame, and the extended-row branches",
 ]
 # OPT-IN-LINK (C3, D1): SSA forms the lifter produces that programExt cannot translate yet
@@ -248,6 +249,7 @@ LOWLINK_OPEN = [
 ]
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending; L2-L4 cover only the fragment the reference front end decodes today, and an L4b row is added when an F group of SCOPE-FRAGMENT lands; the L1 equivalence project = programExt ∘ lift is the separate field LIFT-PROJECT and not in this weight"),
+    "liftProject": (1, "the L1 equivalence programExt = project ∘ LiftSsaExt.program, including the two NifStart branches and the boxed part of boolRep; weight pending Front C's split"),
     "inputLinks": (len(OPT_IN_LINK_OPEN), "C3 D1 inventory: " + "; ".join(OPT_IN_LINK_OPEN)),
     "lowLinks": (len(LOWLINK_OPEN), "C3 D1 inventory: " + "; ".join(LOWLINK_OPEN)),
     "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6, open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
@@ -256,6 +258,7 @@ WEIGHTS = {
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
 OPTIMIZER_ABSORBED = [
     "OPT-BLOCK (pass proofs that borrow reference_step_unblocked; need .blocked branches once programExt has receive rows; P2 lists the files)",
+    "OPT-EXT-DOMAIN (review of #1073): the stage proofs marked closed (All12 / CR families, ProductionOptStageR.stageResumable) still assume the old CoreToFullSsa.program of both sides, so on a program with extended rows (every real whole program) they give nothing; restate each on programExt (ext rows as barriers, C3 barrier / relocation lemmas; per-pass plan with Front K)",
     # OPT-OUT-LINK (C3, D1): forms only the optimizer produces
     "OPT-OUT-LINK FloatArith(Sqrt) (opt/unbox.rs:300) [spec: Front C]",
     "OPT-OUT-LINK FloatCmp (opt/unbox.rs:121) [spec: Front C]",
@@ -271,7 +274,7 @@ OPTIMIZER_ABSORBED = [
 ]
 
 LARGE = {
-    "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3, L5 discharged); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
+    "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3, L5 discharged on the old CoreToFullSsa.program only; see L-EXT); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
     "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (pending)",
 }
 META_REMOVABLE = [

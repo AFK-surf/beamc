@@ -81,7 +81,8 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (st : Stages) (img obj : Image) (external : Exports) : Type where
   /-- [W] The `FullSsa` meaning of the program instruction selection reads. -/
   lowered : FullSsa.Program
-  /-- [O] `P-LOWSEM-LINK` (C2): the lowered SSA program is in the `CoreToFullSsa` domain. Removed by
+  /-- [O] `P-LOWSEM-LINK` (C2): the lowered SSA program is in the domain of the full-form
+  translation `CoreToFullSsa.programExt`. Removed by
   C2's `lower_rt` simulation PR together with `P-LOWSEM`. Consumed by `BackendSim`, which is
   indexed by `lowered`. -/
   lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low) external = some lowered
@@ -317,7 +318,8 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   -- Optimizer (Front K / K2). The stages compose by proof: `OptimizerParts.refines`.
   /-- [W] The `FullSsa` meaning of the lifter output. -/
   input : FullSsa.Program
-  /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the `CoreToFullSsa` domain. -/
+  /-- [O] `OPT-IN-LINK` (Front K / lifter line): the lifter output is in the domain of the
+  full-form translation `CoreToFullSsa.programExt`. -/
   inputLinks : CoreToFullSsa.programExt st.core external = some input
   /-- [O] `LIFT-PROJECT` (Front C, part of L1): the lifter's rows, projected to `FullSsa`, are
   the full-form translation of the lifter output (`project lifted = input`, i.e.
@@ -325,7 +327,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   `CoreToFullSsa.program` it follows from `LiftVertical.linked_project_eq` and
   `CoreToFullSsa.programExt_of_program` (`liftProject_of_program`), so programs such as F0 owe
   nothing here; a program with extended rows (any `func_info` fail block, select, handler or
-  receive) needs the L1 equivalence. -/
+  receive) needs the L1 equivalence. Weight 1 pending Front C's split of L1. -/
   liftProject : LiftVertical.project lifted = input
   /-- [O] `OPT-RTLINK` (Front C, with `M5`): the lifter output's atom table agrees with the
   runtime's (`FullSsa.Program.RuntimeLinked`). -/
