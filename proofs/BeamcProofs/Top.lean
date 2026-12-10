@@ -113,9 +113,11 @@ Aeneas extraction and the Lean kernel.
 
 **Degenerate trusted models.** The theorem's content is relative to `NativeModel`, which is not
 checked against `beamrt`. These choices would make it say less than it seems to:
-* `boot` is empty: the statement is vacuous;
+* `boot` is empty: the statement is vacuous. Excluded by the premise `BootsAtExports`
+  (`Top/Boot.lean`): `boot` starts at the image's export entries only, and every entry can be
+  started, which the conclusion's first clause states;
 * `boot` misses real start states (a `beamrt` spawn path it does not model): those processes are
-  not covered;
+  not covered (`META-LOAD`; closure starts are `BOOT-CLOSURE`);
 * `abi` declares arbitrary states final (`EventFinal`): `progress` holds trivially there, and
   `terminal` then claims those ends are source ends.
 * `abi` declares runtime events (`bifAt`, `gcAt`, `otherEvent`) at ordinary instructions: an
@@ -130,12 +132,14 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
 * the runtime's ids of `erlang` / `load_nif` name other atoms of the program: caller-sensitive
   dispatch would then see the wrong call; hence the premise `InternedAtomsAgree`.
-`META-LOAD` therefore requires `boot` to cover every spawn of `beamrt` exactly, and `META-RT`
+`META-LOAD` therefore requires `ExportBoot.entered` to be the state every spawn of `beamrt` at an
+export builds, and `META-RT`
 requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
 else.
 -/
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Top.Orch
+import BeamcProofs.Top.Boot
 
 namespace BeamcProofs.Top
 
@@ -257,8 +261,11 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (interned : model.InternedAtomsAgree)
+    (booting : model.BootsAtExports)
     (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
+    (∀ call process entry, obj.entries call.modAtom call.funAtom call.args.length = some entry →
+      ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       ∀ call process native, model.boot obj call process native →
         (∃ start, SourceBoot source call process start) ∧
@@ -266,8 +273,12 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
-  compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
-    coherent linked fragment interned obligations
+  ⟨fun _ process _ found => by
+      obtain ⟨b, booted⟩ := booting
+      rw [booted]
+      exact b.boot_nonempty process found,
+    compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
+      coherent linked fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics (`a64LTS`, reduction checks by `a64RedsBackend`). -/
@@ -279,8 +290,11 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (interned : model.InternedAtomsAgree)
+    (booting : model.BootsAtExports)
     (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
+    (∀ call process entry, obj.entries call.modAtom call.funAtom call.args.length = some entry →
+      ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       ∀ call process native, model.boot obj call process native →
         (∃ start, SourceBoot source call process start) ∧
@@ -288,7 +302,11 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
-  compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
-    coherent linked fragment interned obligations
+  ⟨fun _ process _ found => by
+      obtain ⟨b, booted⟩ := booting
+      rw [booted]
+      exact b.boot_nonempty process found,
+    compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
+      coherent linked fragment interned obligations⟩
 
 end BeamcProofs.Top

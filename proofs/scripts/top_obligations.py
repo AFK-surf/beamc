@@ -231,7 +231,7 @@ SPEC_MALFORMED_DIR = "Spec"
 # proofs/SpecFuzz/corpus/known.tsv; owner F-B; a row closes when its class has no case left there).
 KNOWN_TSV = "SpecFuzz/corpus/known.tsv"
 # Outside the theorem: compiler output not in Image (owner open).
-IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has only text, stackMap and redsSites (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, export table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
+IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites and the export entries (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
 RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is a runtime call with no EventEdge of its own; that it agrees with runtime.wait (message arrival while waiting) is assumed, not stated. Close by fixing its ABI and adding the edge plus a NativeModel.Coherent clause"
 # Spine vs leaf (reporting only): the items every end-to-end instance needs, whatever the program.
 SPINE_FIELDS = ["simulates", "progress", "liftHop", "lowHop"]
@@ -322,6 +322,7 @@ THEOREM_BINDERS = {
     "obligations": ("open", "EndToEndObligations: OPEN TOTAL"),
     "coherent": ("premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"),
     "linked": ("premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"),
+    "booting": ("premise", "NativeModel.BootsAtExports: the model's boot is an ExportBoot (Top/Boot.lean): processes start only at the image's export entries, and every entry can be started; what stays trusted is ExportBoot.entered (META-LOAD)"),
     "fragment": ("premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"),
     "interned": ("premise", "NativeModel.InternedAtomsAgree: beamrt interns the caller-sensitive atoms erlang / load_nif after the loader's table: at their index in model.link.names when the program has them, past the table otherwise (META-RT class: guaranteed by the runtime loader, not proved)"),
 }
@@ -329,13 +330,14 @@ THEOREM_BINDERS = {
 # over its subject; "premise" rows are guaranteed outside the proof and counted in PREMISES.
 CONCLUSION_ANTECEDENTS = {
     "model.boot": ("domain", "every process the loader starts"),
+    "obj.entries": ("domain", "every exported entry of the image (non-vacuity: each one can be booted)"),
     "SourceBoot": ("domain", "every source entry of that process"),
     "SafeFrom": ("premise", "the source has defined behavior from the entry across every block and wake-up (guaranteed by the user: the BEAM program)"),
 }
 CONCLUSION_PREMISES = [(k, v[1]) for k, v in CONCLUSION_ANTECEDENTS.items() if v[0] == "premise"]
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
-    ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
+    ("META-LOAD", "ExportBoot.entered is the state beamrt's spawn path (start_compiled, make_process, copy_args) builds before jumping to an export entry, and every beamrt start at an exported function goes through it (that boot has the ExportBoot shape and is non-empty is the premise booting); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
     ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress (since Front B V1.2 the x86 CF is an Option Bool and reading it undefined, after idiv, is stuck: that this stuck state counts relies on this clause); abi.failStopAt marks exactly the states at which beamrt ends the instance and nothing else: the FatalBlock exits (fatal::out_of_memory: native _exit(75), Wasm FatalBlock kind 1, from the allocator, heap-block, stack-slab, mailbox-node, GC-space and NIF-binary failures; fatal::collection_short and the explicit runtime aborts: native abort(), Wasm kind 2) and the runtime panics on every target (a panic hook ends the instance before any unwinding: native abort(), Wasm FatalBlock kind 2, #1025); the list is the runtime line's audit of the fail-stop exits at the #972 merge. A fail-stop can cut a runtime primitive in the middle: the trace keeps the events emitted before it, and effects of that primitive outside the instance (data a host port already accepted, a prim_file offset already advanced, a message already queued to one of several receivers) are not events and are not covered; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4); R-GROW is also stated at the ISA level as X86GrowThunk / A64GrowThunk (Sim/MachToIsa/X86GrowSite.lean, A64GrowMachEv.lean; Front B V1.6b), from which RowSat (.grow) is proved: not instantiated (beamrt's naked_asm thunk, asm_ctx.rs:3721-3790, is outside the extracted code), consistency witnesses x86GrowThunk_consistent / a64GrowThunk_consistent"),
     ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits; V1.4 adds one AArch64 rule, ExecA64.pair (STP/LDP, Arm ARM C6.2; writeback only with an SP base, LDP rt1 = rt2 and STNP/LDNP excluded), covered by the DiffFuzz executable step (execA64Step sound and complete); V1.5 adds ExecA64.blr (BLR, Arm ARM C6.2) and ExecX86.callReg (CALL r/m64 register form, Intel SDM vol. 2A), both covered by the DiffFuzz executable steps; SP alignment checks (AArch64 SP-based accesses with a misaligned SP fault on hardware) are not modelled"),
@@ -469,7 +471,7 @@ def theorem_binders(root):
         # every hypothesis inside the conclusion (a line ending in an implication) is classified
         for line in m.group(1).splitlines():
             if line.rstrip().endswith("→"):
-                text = line.strip()
+                text = line.strip().lstrip("(")
                 if text.startswith("∀"):  # `∀ call process native, model.boot … →`
                     text = text.split(",", 1)[1].strip()
                 head = text.split()[0]

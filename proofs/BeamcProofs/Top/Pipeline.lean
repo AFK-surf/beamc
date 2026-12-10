@@ -116,6 +116,10 @@ structure Image where
   text : List Std.U8
   stackMap : Nat → Option beamc_core.abi.StackMapEntry
   redsSites : Nat → Option Nat
+  /-- The export table as loaded: the code address of the entry of exported function
+  `module:function/arity` (atom indices of the image's atom table), the address the runtime jumps
+  to when it starts a process there. The first data section `Image` carries (`IMAGE-DATA`). -/
+  entries : Nat → Nat → Nat → Option Nat
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
