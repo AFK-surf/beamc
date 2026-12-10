@@ -32,10 +32,10 @@ theorem target_finished (atoms : alloc.vec.Vec String) :
 
 theorem target_runtime_linked (prep : Prepared) : (before prep.plan.ctx.atoms.names).RuntimeLinked runtime := by
   right
-  change prep.plan.ctx.atoms.names.val[25]? = some "erlang" ∧
-    prep.plan.ctx.atoms.names.val[34]? = some "load_nif"
+  change (prep.plan.ctx.atoms.names.val[25]? = some "erlang" ∨ _) ∧
+    (prep.plan.ctx.atoms.names.val[34]? = some "load_nif" ∨ _)
   rw [prep.atomNames]
-  exact ⟨rfl, rfl⟩
+  exact ⟨.inl rfl, .inl rfl⟩
 
 theorem exported_entry (atoms : alloc.vec.Vec String) :
     exported.entry (before atoms) = some ⟨31, 0⟩ := by with_unfolding_all rfl

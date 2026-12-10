@@ -258,9 +258,9 @@ theorem production_tail_loop_yields :
   have fits : prep.plan.literals.val.length < 2 ^ 32 := by rw [prep.noLiterals]; decide
   have linked : (code atomNames).RuntimeLinked runtime := by
     right
-    change atomNames.val[25]? = some "erlang" ∧ atomNames.val[33]? = some "load_nif"
+    change (atomNames.val[25]? = some "erlang" ∨ _) ∧ (atomNames.val[33]? = some "load_nif" ∨ _)
     rw [show atomNames.val = echoAtoms from prep.atomNames]
-    exact ⟨rfl, rfl⟩
+    exact ⟨.inl rfl, .inl rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime id :=
     LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
   have validCall : call.ValidFor (code atomNames) := by

@@ -15,9 +15,17 @@ def canCopyPrimitive (program : Program) (arity : Nat) : Prim → Bool
   | .putRecord .. | .getRecordElements .. => false
   | _ => true
 
+/-- The atom ids a builtin call names lie inside the program's atom table. The lifter interns
+every atom it emits, so lifted programs satisfy this; it rules out an id past the table that the
+runtime uses for a caller-sensitive builtin the program does not mention. -/
+def AtomsBelow (n : Nat) : Prim → Prop
+  | .callBif modAtom funAtom | .callBitstringSize modAtom funAtom => modAtom < n ∧ funAtom < n
+  | _ => True
+
 private theorem canCopyBif_eval (runtime : Runtime World) (program : Program)
     (linked : program.RuntimeLinked runtime) (process : Process World)
     (modAtom funAtom : Nat) (args : List FullVal) (before after : Nat)
+    (bounded : modAtom < program.atomTable.length ∧ funAtom < program.atomTable.length)
     (allowed : canCopyPrimitive program args.length (.callBif modAtom funAtom) = true) :
     Prim.eval runtime after process (.callBif modAtom funAtom) args =
       Prim.eval runtime before process (.callBif modAtom funAtom) args := by
@@ -32,23 +40,29 @@ private theorem canCopyBif_eval (runtime : Runtime World) (program : Program)
     intro sensitive
     simp only [isCallerModSensitive, Bool.and_eq_true, beq_iff_eq] at sensitive
     obtain ⟨⟨hm, hf⟩, arity⟩ := sensitive
-    simp [canCopyPrimitive, hm, hf, names.1, names.2, arity] at allowed
+    subst hm hf
+    have erlangAt := names.1.get bounded.1
+    have loadNifAt := names.2.get bounded.2
+    simp [canCopyPrimitive, erlangAt, loadNifAt, arity] at allowed
   simp only [Prim.eval, Runtime.callBif, request]
 
 /-- The compile-time test uses linked names. The runtime must agree on the
-loader IDs for the test to justify changing the current module. -/
+loader IDs for the test to justify changing the current module, and the call's atom ids must be
+the program's (`AtomsBelow`). -/
 theorem canCopyPrimitive_eval (runtime : Runtime World) (program : Program)
     (linked : program.RuntimeLinked runtime) (process : Process World)
     (op : Prim) (args : List FullVal) (before after : Nat)
+    (bounded : AtomsBelow program.atomTable.length op)
     (allowed : canCopyPrimitive program args.length op = true) :
     op.eval runtime after process args = op.eval runtime before process args := by
   cases op <;> try rfl
   case putRecord => simp [canCopyPrimitive] at allowed
   case callBif modAtom funAtom =>
-    exact canCopyBif_eval runtime program linked process modAtom funAtom args before after allowed
+    exact canCopyBif_eval runtime program linked process modAtom funAtom args before after bounded
+      allowed
   case callBitstringSize modAtom funAtom =>
     simp only [Prim.eval_callBitstringSize]
-    apply canCopyBif_eval runtime program linked
+    apply canCopyBif_eval runtime program linked _ _ _ _ _ _ bounded
     simpa only [bitstringSizeArgs_length, canCopyPrimitive] using allowed
 
 end BeamcProofs.Opt.FullPassSound

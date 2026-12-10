@@ -70,9 +70,9 @@ theorem production_parameterized_branch_returns :
     (.single (branchMergeStage atoms))
   have linked : (LiftVertical.project (target atoms)).RuntimeLinked runtime := by
     right
-    change atoms.val[25]? = some "erlang" ∧ atoms.val[33]? = some "load_nif"
+    change (atoms.val[25]? = some "erlang" ∨ _) ∧ (atoms.val[33]? = some "load_nif" ∨ _)
     rw [show atoms.val = echoAtoms from names]
-    exact ⟨rfl, rfl⟩
+    exact ⟨.inl rfl, .inl rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward ids) runtime id :=
     LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
   refine ⟨plan, raw, ids, prepared, seq, planned, finished, rfl, projected, targetProjected atoms,
