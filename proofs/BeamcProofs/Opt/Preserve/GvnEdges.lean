@@ -15,8 +15,8 @@ namespace BeamcProofs.Opt.Preserve
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Ssa
-open BeamcProofs.Opt.FullPassSound.Gvn (SegmentEdgesFit rowRecords splitDestination failureRows
-  terminatorRow functionRows targetSegment production_function_successors production_dedup_new)
+open BeamcProofs.Opt.FullPassSound.Gvn (SegmentEdgesFit succRowRecords succSplitDestination succFailureRows
+  succTerminatorRow succFunctionRows succTargetSegment production_function_successors production_dedup_new)
 
 /-! ### Counting duplicate-free rows -/
 
@@ -60,7 +60,7 @@ theorem forall₂_split {α β : Type} {R : α → β → Prop} :
 /-- A split row: the continuation, and the failure target's segment when it is in range. -/
 theorem split_row_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std.U32}
     {r pc : Nat} {t : ssa.BlockId} {row : List Std.U32}
-    (rec : rowRecords row (splitDestination starts offsets tags blocks r pc t)) :
+    (rec : succRowRecords row (succSplitDestination starts offsets tags blocks r pc t)) :
     row.length ≤ edgeCost blocks.val t := by
   have uP : ∀ x y : Std.U32,
       (∃ base source, offsets.val[r]? = some base ∧ tags.val[base.val + pc]? = some source ∧
@@ -73,16 +73,16 @@ theorem split_row_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std
     rw [hs1] at hs2
     cases Option.some.inj hs2
     exact UScalar.eq_of_val_eq (e1.trans e2.symm)
-  have uQ : ∀ x y : Std.U32, targetSegment starts.slice blocks t x →
-      targetSegment starts.slice blocks t y → x = y := by
+  have uQ : ∀ x y : Std.U32, succTargetSegment starts.slice blocks t x →
+      succTargetSegment starts.slice blocks t y → x = y := by
     rintro x y ⟨_, h1⟩ ⟨_, h2⟩
     exact Option.some.inj (h1.symm.trans h2)
   have sub : ∀ x ∈ row, x ∈ oneOf (fun x : Std.U32 => ∃ base source, offsets.val[r]? = some base ∧
       tags.val[base.val + pc]? = some source ∧ x.val = source.val + 1) ++
-      oneOf (targetSegment starts.slice blocks t) := by
+      oneOf (succTargetSegment starts.slice blocks t) := by
     intro x hx
     have hx' := (rec.2 x).mp hx
-    unfold splitDestination at hx'
+    unfold succSplitDestination at hx'
     rcases hx' with hp | hq
     · exact List.mem_append_left _ (mem_oneOf uP hp)
     · exact List.mem_append_right _ (mem_oneOf uQ hq)
@@ -92,10 +92,10 @@ theorem split_row_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std
       tags.val[base.val + pc]? = some source ∧ x.val = source.val + 1)
   unfold edgeCost
   split
-  · have := oneOf_len (targetSegment starts.slice blocks t)
+  · have := oneOf_len (succTargetSegment starts.slice blocks t)
     omega
   · rename_i hlt
-    rw [oneOf_empty (P := targetSegment starts.slice blocks t)
+    rw [oneOf_empty (P := succTargetSegment starts.slice blocks t)
       (fun ⟨_, hx⟩ => hlt (show t.val < blocks.val from hx.1))] at hle
     simp only [List.length_nil] at hle
     omega
@@ -114,7 +114,7 @@ theorem filterMap_term_le (starts : Slice Std.U32) (blocks : Std.U32) :
 
 /-- A terminator row: the segments of the in-range targets. -/
 theorem term_row_le {starts : Slice Std.U32} {blocks : Std.U32} {term : ssa.SsaTerm}
-    {row : List Std.U32} (rec : rowRecords row (terminatorRow starts blocks term)) :
+    {row : List Std.U32} (rec : succRowRecords row (succTerminatorRow starts blocks term)) :
     row.length ≤ ((termTargets term).map (termCost blocks.val)).sum := by
   refine Nat.le_trans (nodup_len_le rec.1 (fun x hx => ?_)) (filterMap_term_le starts blocks _)
   obtain ⟨t, ht, hlt, hs⟩ := (rec.2 x).mp hx
@@ -125,16 +125,16 @@ theorem term_row_le {starts : Slice Std.U32} {blocks : Std.U32} {term : ssa.SsaT
 
 theorem failure_rows_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std.U32} {r : Nat} :
     ∀ (instrs : List ssa.SsaInstr) (pc : Nat) (rows : List (List Std.U32)),
-      List.Forall₂ rowRecords rows (failureRows starts offsets tags blocks r pc instrs) →
+      List.Forall₂ succRowRecords rows (succFailureRows starts offsets tags blocks r pc instrs) →
       rows.flatten.length ≤ ((instrs.filterMap edgeOf).map (edgeCost blocks.val)).sum
   | [], _, rows, h => by
-    simp only [failureRows] at h
+    simp only [succFailureRows] at h
     cases h
     simp
   | i :: instrs, pc, rows, h => by
     have ih := failure_rows_le (starts := starts) (offsets := offsets) (tags := tags)
       (blocks := blocks) (r := r) instrs (pc + 1)
-    simp only [failureRows] at h
+    simp only [succFailureRows] at h
     cases he : edgeOf i with
     | none =>
       rw [he] at h
@@ -151,14 +151,14 @@ theorem failure_rows_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : 
 
 theorem function_rows_le {starts offsets tags : alloc.vec.Vec Std.U32} {blocks : Std.U32} :
     ∀ (blks : List ssa.SsaBlock) (r : Nat) (rows : List (List Std.U32)),
-      List.Forall₂ rowRecords rows (functionRows starts offsets tags blocks r blks) →
+      List.Forall₂ succRowRecords rows (succFunctionRows starts offsets tags blocks r blks) →
       rows.flatten.length ≤ (blks.map (blockCount blocks.val)).sum
   | [], _, rows, h => by
-    simp only [functionRows] at h
+    simp only [succFunctionRows] at h
     cases h
     simp
   | blk :: blks, r, rows, h => by
-    simp only [functionRows] at h
+    simp only [succFunctionRows] at h
     obtain ⟨l1, l2, rfl, h1, h2⟩ := forall₂_split _ _ h
     cases h2 with
     | cons hr ht =>

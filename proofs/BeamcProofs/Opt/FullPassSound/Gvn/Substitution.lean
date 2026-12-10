@@ -893,5 +893,4 @@ theorem resolve_subst_idempotent {table resolved : Slice ssa.ValId}
       exact hval
     · cases Result.ok_injective advance
 
-
 end BeamcProofs.Opt.FullPassSound.Gvn
