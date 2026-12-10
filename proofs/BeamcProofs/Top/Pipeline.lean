@@ -91,6 +91,14 @@ structure Production where
   /-- `module_reflection::reflected_fun_ids_for_low` on the reflections of the raw modules
   (`crates/beamc-core/src/module_reflection.rs:90`). -/
   reflectedIds : lower_rt.LowProgram → List (Slice Std.U8) → Slice ssa.FuncId
+  /-- The driver's module order: after decoding, `beamc-driver` sorts the input modules by name
+  (`canonical_module_order` / `CanonicalInputs::new`, `crates/beamc-driver/src/lib.rs`; on_load
+  modules keep their input order among themselves) and compiles them in that order. Not
+  extracted: `ASSUMED-DRIVER` row `META-DRIVER-ORDER`. -/
+  canonicalOrder : List (Slice Std.U8) → List (Slice Std.U8)
+  /-- The reordering is a permutation, so the conclusion is about the same set of modules
+  (that it is exactly `canonical_module_order` is `META-DRIVER-ORDER`). -/
+  canonicalOrder_perm : ∀ raw, (canonicalOrder raw).Perm raw
   /-- The production `beamc-driver` (`pipeline.rs`, `v3_cache`, `backend_cache`, `obj_*`): the
   sections it writes, after the system linker and the runtime loader. -/
   driver : List (Slice Std.U8) → Target → witness.ProgramWitness → Option Image

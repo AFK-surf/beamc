@@ -53,4 +53,14 @@ theorem StageResumable.trans {runtime : Runtime World} {external : Exports} {a b
   exact SafeHop.trans (hopAB call process s t linked valid hs ht)
     (hopBC call process t u linkedB validB ht hu)
 
+/-- A stage that leaves the program unchanged: every valid entry refines itself. -/
+theorem StageResumable.refl {runtime : Runtime World} {external : Exports} {a : ssa.SsaProgram}
+    {A : FullSsa.Program} (lowered : CoreToFullSsa.program a external = some A) :
+    StageResumable runtime external a a := by
+  refine ⟨A, A, lowered, lowered, rfl, rfl, fun _ => rfl, ?_⟩
+  intro call process s t _ _ hs ht
+  rw [hs] at ht
+  cases ht
+  exact fun _ => ⟨ResumableHop.refl _ _⟩
+
 end BeamcProofs.Top

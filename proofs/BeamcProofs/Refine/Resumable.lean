@@ -358,6 +358,30 @@ def ResumableHop.ofStuttering {S T : Type} {target : StepFn T} {source : StepFn 
     ResumableHop target source targetStart sourceStart :=
   ⟨.ofStuttering sim, initial, stuckMatches⟩
 
+/-- The identity hop: a semantics refines itself from any state. -/
+def ResumableHop.refl {S : Type} (step : StepFn S) (start : S) : ResumableHop step step start start where
+  sim := {
+    related := fun t s => t = s
+    Rank := Unit
+    lt := fun _ _ => False
+    wf := ⟨fun a => ⟨a, fun _ h => h.elim⟩⟩
+    trans := fun h _ => h.elim
+    total := fun _ _ => .inr (.inl rfl)
+    rank := fun _ _ => ()
+    continuing := by
+      intro t s related output t' executed
+      subst related
+      exact ⟨1, output ++ [], t', .cons executed (.nil t'), rfl, by simp, fun h => absurd h (by omega)⟩
+    finished := by
+      intro t s related output final executed
+      subst related
+      exact ⟨0, [], output, t, .nil t, executed, by simp⟩ }
+  initial := rfl
+  stuckMatches := by
+    intro t s related stuck
+    subst related
+    exact ⟨0, [], t, .nil t, stuck⟩
+
 /-- Hops compose; the composite relates `t` and `s` when some intermediate state is related to
 both. -/
 noncomputable def ResumableHop.trans {S M T : Type} {target : StepFn T} {middle : StepFn M}
