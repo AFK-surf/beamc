@@ -44,6 +44,11 @@ pub(crate) fn step(now_ms: u64, mut budget: u64) -> StepResult {
             return StepResult::more_work();
         }
         let Some(pr) = sched.pop() else {
+            // Ops queued at a busy host port are sent at the start of the next step.
+            #[cfg(not(target_os = "wasi"))]
+            if crate::port::host_ports_pending() {
+                return StepResult::more_work();
+            }
             if let Some(deadline) = sched.next_live_timer(runtime) {
                 return StepResult::wait_timer(deadline.saturating_sub(runtime.now_ms()));
             }

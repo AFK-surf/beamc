@@ -180,6 +180,9 @@ struct PortState {
     ram_file: Option<Box<ram_file::RamFile>>,
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     host: bool,
+    /// A reactor host port's queue: see [`HostQueue`].
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    host_queue: HostQueue,
     /// The port is the name resolver program of the executable's own release tree.
     #[cfg(not(target_arch = "wasm32"))]
     resolver: Option<inet_gethost::Resolver>,
@@ -211,6 +214,8 @@ impl PortState {
             ram_file: None,
             #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
             host: false,
+            #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+            host_queue: HostQueue::default(),
             #[cfg(not(target_arch = "wasm32"))]
             resolver: None,
         }
@@ -1008,17 +1013,286 @@ fn open_host(p: &mut Process, mut opts: PortOpts, name: String) -> Result<Eterm,
     Ok(tag)
 }
 
+/// Commands a busy reactor host did not take, queued as OTP queues the output of a busy port.
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-fn send_host(port: &Port, bytes: &[u8]) -> Result<bool, Exc> {
-    let tag = Eterm::from_port(port.id);
-    let status = unsafe { host_port_command(tag.0, bytes.as_ptr(), bytes.len()) };
-    if status != beamc_wasm_abi::HOST_OK {
-        return Err(Exc::error(crate::atom!("eio")));
+mod host_queue {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::atomic::AtomicU8;
+
+    /// The ops of a host port that answered `HOST_BUSY`, in order. OTP puts the output of a
+    /// busy port in the port's busy queue and suspends the sender (`io.c` `erts_port_output`,
+    /// `ERTS_PT_FLG_WAIT_BUSY`).
+    ///
+    /// - A command waits here while the queue is not empty, so none passes another. A command
+    ///   for an empty queue asks the host, and is queued if the host answers `HOST_BUSY`.
+    /// - Any other signal a process sends the port while the queue holds an op of its own
+    ///   (`close`, `connect`, `exit/2`, its exit as the owner or a linked process) is queued
+    ///   behind it, as OTP moves a signal whose caller has tasks in the busy queue behind them
+    ///   (`erl_port_task.c` `check_sig_dep_move_to_busy_queue`; every process-to-port signal
+    ///   carries `ERTS_PT_FLG_SIG_DEP`). Signals of other processes run at once: a close drops
+    ///   the queue, as OTP aborts the tasks of a port that ends.
+    /// - The queue is sent at the start of a step ([`host_ports_new_step`]). An op stays queued
+    ///   if its sender ends: a scheduled command is the port's.
+    #[derive(Default)]
+    pub(in super) struct HostQueue {
+        ops: VecDeque<HostOp>,
     }
-    port.bytes_out
-        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-    Ok(true)
+
+    struct HostOp {
+        kind: HostOpKind,
+        /// The process that sent it (`UNDEFINED` without one), woken when it is done.
+        sender: Eterm,
+        slot: HostSlot,
+    }
+
+    pub(in super) enum HostOpKind {
+        /// `connected` is the process named by `Port ! {Pid, {command, Data}}`, checked when the
+        /// command is sent, as OTP checks a `!` command when it runs (`call_driver_output`).
+        Command { bytes: Vec<u8>, connected: Option<Eterm> },
+        Close { connected: Eterm },
+        Connect { connected: Eterm, to: Eterm },
+        /// `exit(Port, Reason)` from `from`.
+        Exit { from: Eterm, reason: OwnedTerm },
+        /// `from`, linked to the port or its owner, ended.
+        LinkExit { from: Eterm, reason: OwnedTerm },
+    }
+
+    /// What became of a queued op, shared between the queue and the process waiting on it.
+    pub(crate) type HostSlot = Arc<AtomicU8>;
+    const OP_QUEUED: u8 = 0;
+    const OP_DONE: u8 = 1;
+    /// The port ended before the op ran: `port_command` raises `badarg`, as OTP replies to an
+    /// aborted output task (`io.c` `port_sig_output`).
+    const OP_DROPPED: u8 = 2;
+    /// The host refused the command for good: `port_command` raises `eio`.
+    const OP_FAILED: u8 = 3;
+
+    /// Host ports with queued ops, in the order the next step sends them.
+    static QUEUED_PORTS: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
+
+    /// Sends a command to the host port, or queues it. `Ok(false)` is a `nosuspend` command the
+    /// host did not take. A queued command suspends its sender until it is sent: `port_command`
+    /// waits at once (its `EXC_WAIT` trap), a `!` sender at its next reduction check.
+    pub(in super) fn send_host(
+        port: &Port,
+        bytes: Vec<u8>,
+        sender: Eterm,
+        caller: Option<&mut Process>,
+        connected: Option<Eterm>,
+        nosuspend: bool,
+    ) -> Result<bool, Exc> {
+        let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+        if st.host_queue.ops.is_empty() {
+            // The runtime is single-threaded on Wasm and the import cannot reenter it: nothing
+            // changes the port during the call.
+            drop(st);
+            match command(port, &bytes) {
+                beamc_wasm_abi::HOST_OK => return Ok(true),
+                beamc_wasm_abi::HOST_BUSY => {}
+                _ => return Err(Exc::error(crate::atom!("eio"))),
+            }
+            if nosuspend {
+                return Ok(false);
+            }
+            st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+        } else if nosuspend {
+            return Ok(false);
+        }
+        let slot = push(&mut st.host_queue, port.id, HostOpKind::Command { bytes, connected }, sender);
+        drop(st);
+        let Some(p) = caller else { return Ok(true) };
+        p.host_port_wait = Some(slot.clone());
+        if connected.is_some() {
+            // `!`: the send has returned. Its sender is suspended at its next reduction check
+            // (`scheduler::prepare_slice`), so it adds at most the sends of the straight-line
+            // code before that check.
+            p.ctx.reds_left = p.ctx.reds_left.min(0);
+            return Ok(true);
+        }
+        Err(wait(p, HostWait(Some(slot))))
+    }
+
+    /// One `port_command` import call; the port's byte count includes what the host took.
+    fn command(port: &Port, bytes: &[u8]) -> i32 {
+        let tag = Eterm::from_port(port.id);
+        let status = unsafe { host_port_command(tag.0, bytes.as_ptr(), bytes.len()) };
+        if status == beamc_wasm_abi::HOST_OK {
+            port.bytes_out
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        }
+        status
+    }
+
+    fn push(queue: &mut HostQueue, id: u64, kind: HostOpKind, sender: Eterm) -> HostSlot {
+        if queue.ops.is_empty() {
+            QUEUED_PORTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back(id);
+        }
+        let slot = HostSlot::default();
+        queue.ops.push_back(HostOp { kind, sender, slot: slot.clone() });
+        slot
+    }
+
+    /// Queues a signal of `sender` behind its own queued ops, if the port holds any; `Err`
+    /// gives it back to run now.
+    pub(in super) fn behind_own(pt: &Port, sender: Eterm, kind: HostOpKind) -> Result<(), HostOpKind> {
+        let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed || !st.host_queue.ops.iter().any(|op| op.sender == sender) {
+            return Err(kind);
+        }
+        push(&mut st.host_queue, pt.id, kind, sender);
+        Ok(())
+    }
+
+    /// The state of a port BIF waiting on a queued op: its own command (`port_command`), or the
+    /// last op of the caller that queued before it (`port_close/1`, `port_connect/2`).
+    struct HostWait(Option<HostSlot>);
+
+    fn wait(p: &mut Process, state: HostWait) -> Exc {
+        let mut trap = crate::bif::set_trap(p, crate::bif::BIF_HOST_PORT_WAIT, state);
+        trap.class = crate::bif::EXC_WAIT;
+        trap
+    }
+
+    /// The outcome of a `port_command` back from waiting on its queued command.
+    pub(in super) fn command_waited(p: &mut Process) -> Option<Result<bool, Exc>> {
+        let HostWait(slot) = *crate::bif::take_trap::<HostWait>(p, crate::bif::BIF_HOST_PORT_WAIT)?;
+        let slot = slot?;
+        Some(match slot.load(Ordering::Acquire) {
+            OP_DONE => Ok(true),
+            OP_DROPPED => Err(Exc::badarg()),
+            OP_FAILED => Err(Exc::error(crate::atom!("eio"))),
+            _ => Err(wait(p, HostWait(Some(slot)))),
+        })
+    }
+
+    /// `port_close/1` and `port_connect/2` run after the caller's own queued ops: `Some` trap
+    /// to wait for the last of them, retried when it is done.
+    pub(in super) fn wait_own_ops(p: &mut Process, pt: &Port) -> Option<Exc> {
+        let _ = crate::bif::take_trap::<HostWait>(p, crate::bif::BIF_HOST_PORT_WAIT);
+        let pid = p.pid();
+        let slot = {
+            let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+            st.host_queue.ops.iter().rev().find(|op| op.sender == pid)?.slot.clone()
+        };
+        p.host_port_wait = Some(slot);
+        Some(wait(p, HostWait(None)))
+    }
+
+    /// Whether a process waiting on a queued op stays suspended.
+    pub(crate) fn host_op_queued(slot: &HostSlot) -> bool {
+        slot.load(Ordering::Acquire) == OP_QUEUED
+    }
+
+    fn finish(op: HostOp, outcome: u8) {
+        op.slot.store(outcome, Ordering::Release);
+        if op.sender.is_local_pid() {
+            if let Some(proc) = scheduler::lookup(op.sender.pid_id()) {
+                scheduler::push_signal(&proc, crate::mailbox::Signal::RequestComplete, false);
+            }
+        }
+    }
+
+    /// The ops a closing port drops: a waiting `port_command` raises `badarg`, a `!` sender
+    /// goes on as after a send to a closed port.
+    pub(in super) fn drop_queue(queue: HostQueue) {
+        for op in queue.ops {
+            finish(op, OP_DROPPED);
+        }
+    }
+
+    /// Whether a host port holds queued ops: the step reports `MORE_WORK`, not `IDLE`, so that
+    /// the host runs the next step, which sends them.
+    pub(crate) fn host_ports_pending() -> bool {
+        let queued = QUEUED_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+        queued.iter().any(|&id| {
+            get(Eterm::from_port(id)).is_some_and(|pt| {
+                let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+                !st.closed && !st.host_queue.ops.is_empty()
+            })
+        })
+    }
+
+    /// Start of a step, when the host renews its budget: the queued ports send their ops in
+    /// order, port after port, until the host answers `HOST_BUSY`. The ports not reached go
+    /// first in the next step and the refused one last, so each queued port is reached within
+    /// as many steps as ports queue, and the host takes at least the first command of a step.
+    pub(crate) fn host_ports_new_step() {
+        let mut order = std::mem::take(&mut *QUEUED_PORTS.lock().unwrap_or_else(|e| e.into_inner()));
+        while let Some(id) = order.pop_front() {
+            let Some(port) = get(Eterm::from_port(id)) else { continue };
+            if !flush(&port) {
+                order.push_back(id);
+                break;
+            }
+        }
+        let mut queued = QUEUED_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+        // Ports queued during the flush (none can be: it runs no process) go after.
+        order.extend(queued.drain(..));
+        *queued = order;
+    }
+
+    /// Runs a port's ops in order. `false` when the host answered `HOST_BUSY`: the command stays
+    /// at the front.
+    fn flush(port: &Arc<Port>) -> bool {
+        let tag = Eterm::from_port(port.id);
+        let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+        while !st.closed {
+            let Some(op) = st.host_queue.ops.pop_front() else { return true };
+            let owner = st.owner;
+            match &op.kind {
+                // A `!` from a process the port is no longer connected to: ignored, as OTP's
+                // badsig.
+                HostOpKind::Command { connected: Some(c), .. }
+                | HostOpKind::Close { connected: c }
+                | HostOpKind::Connect { connected: c, .. }
+                    if *c != owner =>
+                {
+                    finish(op, OP_DONE);
+                }
+                HostOpKind::Command { bytes, .. } => {
+                    drop(st);
+                    let status = command(port, bytes);
+                    st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+                    match status {
+                        beamc_wasm_abi::HOST_BUSY => {
+                            st.host_queue.ops.push_front(op);
+                            return false;
+                        }
+                        beamc_wasm_abi::HOST_OK => finish(op, OP_DONE),
+                        _ => finish(op, OP_FAILED),
+                    }
+                }
+                &HostOpKind::Connect { to, .. } => {
+                    st.owner = to;
+                    drop(st);
+                    finish(op, OP_DONE);
+                    scheduler::send_external(owner, |f| heap::make_tuple(f, &[tag, crate::atom!("connected")]));
+                    st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+                }
+                HostOpKind::Close { .. } | HostOpKind::Exit { .. } | HostOpKind::LinkExit { .. } => {
+                    drop(st);
+                    match &op.kind {
+                        HostOpKind::Close { .. } => close_by_message(port, owner),
+                        HostOpKind::Exit { from, reason } => exit_signal_now(port, *from, reason.term()),
+                        HostOpKind::LinkExit { from, reason } => link_exited_now(port, *from, reason.term()),
+                        _ => unreachable!(),
+                    }
+                    finish(op, OP_DONE);
+                    st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+                }
+            }
+        }
+        true
+    }
 }
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+use host_queue::{HostOpKind, HostQueue};
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+pub(crate) use host_queue::{host_op_queued, host_ports_new_step, host_ports_pending, HostSlot};
 
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 pub(crate) fn host_deliver(tag: Eterm, bytes: &[u8]) -> bool {
@@ -1031,7 +1305,10 @@ pub(crate) fn host_deliver(tag: Eterm, bytes: &[u8]) -> bool {
         st.owner
     };
     if !scheduler::is_alive(owner) {
-        return false;
+        // The owner ended with ops of its own still queued, which keep the port open until
+        // they are sent (`HostQueue`): data for it is taken and dropped, as ERTS drops driver
+        // output for a process that is gone.
+        return true;
     }
     deliver_data(&port, owner, bytes);
     true
@@ -1327,19 +1604,19 @@ pub fn internal_open_port(p: &mut Process, args: &[Eterm]) -> BifResult {
 }
 
 pub fn internal_close(p: &mut Process, args: &[Eterm]) -> BifResult {
-    Ok(if port_close(p, args[0]).is_ok() {
-        Eterm::TRUE
-    } else {
-        Eterm::BADARG
-    })
+    match port_close(p, args[0]) {
+        Ok(()) => Ok(Eterm::TRUE),
+        Err(e) if e.class == crate::bif::EXC_WAIT => Err(e),
+        Err(_) => Ok(Eterm::BADARG),
+    }
 }
 
 pub fn internal_connect(p: &mut Process, args: &[Eterm]) -> BifResult {
-    Ok(if port_connect(p, args[0], args[1]).is_ok() {
-        Eterm::TRUE
-    } else {
-        Eterm::BADARG
-    })
+    match port_connect(p, args[0], args[1]) {
+        Ok(()) => Ok(Eterm::TRUE),
+        Err(e) if e.class == crate::bif::EXC_WAIT => Err(e),
+        Err(_) => Ok(Eterm::BADARG),
+    }
 }
 
 pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
@@ -1365,7 +1642,11 @@ pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
         }
         return Ok(Eterm::BADARG);
     }
-    Ok(enqueue_port_command(p, port, args[1], nosuspend).map_or(Eterm::BADARG, Eterm::from_bool))
+    match enqueue_port_command(p, port, args[1], nosuspend) {
+        Ok(sent) => Ok(Eterm::from_bool(sent)),
+        Err(e) if e.class == crate::bif::EXC_WAIT => Err(e),
+        Err(_) => Ok(Eterm::BADARG),
+    }
 }
 
 /// The runtime's native fd and spawn drivers expose byte I/O and have no call or
@@ -1485,19 +1766,23 @@ fn frame_out(opts: &PortOpts, data: &[u8]) -> Result<Vec<u8>, Exc> {
     Ok(v)
 }
 
+/// `connected` is the process a `Port ! {Pid, {command, Data}}` names, `None` for
+/// `port_command/2,3`.
 fn enqueue_command(
     port: &Port,
     sender: Eterm,
     caller: Option<&mut Process>,
     data: Eterm,
     nosuspend: bool,
+    connected: Option<Eterm>,
 ) -> Result<bool, Exc> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(driver) = &port.inet {
+        let _ = connected;
         return driver.command_with_proc(sender, caller, data, nosuspend);
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = (sender, caller, nosuspend);
+    #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+    let _ = (sender, &caller, nosuspend, connected);
     let mut bytes = Vec::new();
     crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
@@ -1536,7 +1821,7 @@ fn enqueue_command(
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     if st.host {
         drop(st);
-        return send_host(port, &bytes);
+        return host_queue::send_host(port, bytes, sender, caller, connected, nosuspend);
     }
     let framed = if port.opts.packet == 0 {
         bytes.as_slice()
@@ -1591,9 +1876,13 @@ fn enqueue_port_command(
     data: Eterm,
     nosuspend: bool,
 ) -> Result<bool, Exc> {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if let Some(outcome) = host_queue::command_waited(p) {
+        return outcome;
+    }
     let pt = get(port).ok_or_else(Exc::badarg)?;
     let pid = p.pid();
-    enqueue_command(&pt, pid, Some(p), data, nosuspend)
+    enqueue_command(&pt, pid, Some(p), data, nosuspend, None)
 }
 
 pub(crate) fn port_command_opts(
@@ -1625,6 +1914,10 @@ pub(crate) fn port_command_opts(
 pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
     let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if let Some(wait) = host_queue::wait_own_ops(p, &pt) {
+        return Err(wait);
+    }
     {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         st.links.retain(|l| *l != p.pid());
@@ -1636,9 +1929,15 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
 }
 
 /// `port_connect(Port, Pid)`.
-pub fn port_connect(_p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc> {
+pub fn port_connect(p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc> {
     let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if let Some(wait) = host_queue::wait_own_ops(p, &pt) {
+        return Err(wait);
+    }
+    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
+    let _ = p;
     if !pid.is_local_pid() {
         return Err(Exc::badarg());
     }
@@ -1664,31 +1963,51 @@ pub fn port_connect(_p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc
     Ok(())
 }
 
-/// `Port ! {Pid, {command, Data}} | {Pid, close} | {Pid, {connect, NewPid}}`.
-pub fn port_message(port: Eterm, sender: Eterm, msg: Eterm) -> Result<(), crate::binary::BadArg> {
-    let Some(pt) = get(port) else { return Ok(()) };
+/// `Port ! {Pid, {command, Data}} | {Pid, close} | {Pid, {connect, NewPid}}`, sent by `from`
+/// when a process sends it. `Ok(false)` is a `nosuspend` command a busy port did not take.
+pub fn port_message(
+    from: Option<&mut Process>,
+    port: Eterm,
+    sender: Eterm,
+    msg: Eterm,
+    nosuspend: bool,
+) -> Result<bool, crate::binary::BadArg> {
+    let Some(pt) = get(port) else { return Ok(true) };
     if !msg.is_tuple() || msg.tuple_elems().len() != 2 {
         return Err(crate::binary::BadArg);
     }
-    let (from, cmd) = (msg.tuple_elems()[0], msg.tuple_elems()[1]);
+    let (connected, cmd) = (msg.tuple_elems()[0], msg.tuple_elems()[1]);
     let owner = pt.st.lock().unwrap_or_else(|e| e.into_inner()).owner;
-    if from != owner {
-        return Ok(()); // not the connected process: ignored like OTP's badsig
+    if connected != owner {
+        return Ok(true); // not the connected process: ignored like OTP's badsig
     }
+    // Only a reactor host port suspends a `!` sender or answers `nosuspend`; the other ports
+    // keep taking `!` commands without the process.
+    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
+    let (from, nosuspend): (Option<&mut Process>, bool) = {
+        let _ = (from, nosuspend);
+        (None, false)
+    };
     let a = crate::atom::atom;
     if cmd == a("close") {
-        close(&pt, Eterm::NORMAL);
-        scheduler::send_external(owner, |f| heap::make_tuple(f, &[port, a("closed")]));
-        return Ok(());
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+        if host_queue::behind_own(&pt, sender, HostOpKind::Close { connected }).is_ok() {
+            return Ok(true);
+        }
+        close_by_message(&pt, owner);
+        return Ok(true);
     }
     if cmd.is_tuple() && cmd.tuple_elems().len() == 2 {
         let (k, v) = (cmd.tuple_elems()[0], cmd.tuple_elems()[1]);
         if k == a("command") {
-            return enqueue_command(&pt, sender, None, v, false)
-                .map(|_| ())
+            return enqueue_command(&pt, sender, from, v, nosuspend, Some(connected))
                 .map_err(|_| crate::binary::BadArg);
         }
         if k == a("connect") && v.is_local_pid() {
+            #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+            if host_queue::behind_own(&pt, sender, HostOpKind::Connect { connected, to: v }).is_ok() {
+                return Ok(true);
+            }
             let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
             st.owner = v;
             #[cfg(not(target_arch = "wasm32"))]
@@ -1697,10 +2016,17 @@ pub fn port_message(port: Eterm, sender: Eterm, msg: Eterm) -> Result<(), crate:
             }
             drop(st);
             scheduler::send_external(owner, |f| heap::make_tuple(f, &[port, a("connected")]));
-            return Ok(());
+            return Ok(true);
         }
     }
     Err(crate::binary::BadArg)
+}
+
+/// `{Pid, close}`: the port closes and its owner gets `{Port, closed}`.
+fn close_by_message(pt: &Arc<Port>, owner: Eterm) {
+    close(pt, Eterm::NORMAL);
+    let port = Eterm::from_port(pt.id);
+    scheduler::send_external(owner, |f| heap::make_tuple(f, &[port, crate::atom!("closed")]));
 }
 
 pub fn link(port: Eterm, pid: Eterm) {
@@ -1728,6 +2054,16 @@ pub fn unlink(port: Eterm, pid: Eterm) {
 /// A linked process exited.
 pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
     let Some(pt) = get(port) else { return };
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if host_queue::behind_own(&pt, pid, HostOpKind::LinkExit { from: pid, reason: OwnedTerm::copy_of(reason) })
+        .is_ok()
+    {
+        return;
+    }
+    link_exited_now(&pt, pid, reason);
+}
+
+fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
     let should_close = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         let linked = st.links.contains(&pid);
@@ -1735,7 +2071,7 @@ pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
         st.owner == pid || (linked && reason != Eterm::NORMAL)
     };
     if should_close {
-        close(&pt, reason);
+        close(pt, reason);
     }
 }
 
@@ -1775,9 +2111,19 @@ fn unlink_owner(port: Eterm, owner: Eterm) {
 /// `exit(Port, Reason)`.
 pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
     let Some(pt) = get(port) else { return };
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if host_queue::behind_own(&pt, from, HostOpKind::Exit { from, reason: OwnedTerm::copy_of(reason) })
+        .is_ok()
+    {
+        return;
+    }
+    exit_signal_now(&pt, from, reason);
+}
+
+fn exit_signal_now(pt: &Arc<Port>, from: Eterm, reason: Eterm) {
     if reason != Eterm::NORMAL {
         let _ = from;
-        close(&pt, reason);
+        close(pt, reason);
     }
 }
 
@@ -1810,6 +2156,8 @@ fn close_with(
 ) -> Option<Eterm> {
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     let mut notify_host = false;
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    let mut dropped = None;
     let (owner, links, monitors) = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed {
@@ -1831,6 +2179,10 @@ fn close_with(
         if st.host {
             HOST_PORTS.fetch_sub(1, Ordering::Relaxed);
             notify_host = closer != Closer::Host;
+            // The queued ops are dropped, as OTP aborts the tasks of a port that ends: a
+            // waiting `port_command` raises `badarg`, and a `!` sender goes on as after a
+            // send to a closed port.
+            dropped = Some(std::mem::take(&mut st.host_queue));
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1859,9 +2211,14 @@ fn close_with(
     table().remove(pt.id);
     let me = Eterm::from_port(pt.id);
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-    if notify_host {
-        // Every earlier command of this port reached the host before this call.
-        unsafe { host_port_closed(me.0) };
+    {
+        if notify_host {
+            // Every command of this port the host took reached it before this call.
+            unsafe { host_port_closed(me.0) };
+        }
+        if let Some(queue) = dropped {
+            host_queue::drop_queue(queue);
+        }
     }
     if let Some(name) = scheduler::registered_name(me) {
         scheduler::unregister_name_of(name, me);

@@ -2324,6 +2324,16 @@ impl Scheduler {
             park_process(pr, false, None);
             return None;
         }
+        // A sender whose op waits in a busy reactor host port's queue runs again once the op
+        // is done (the port sent it, or closed).
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+        if let Some(slot) = &p.host_port_wait {
+            if p.pending_exit.is_none() && crate::port::host_op_queued(slot) {
+                park_process(pr, false, None);
+                return None;
+            }
+            p.host_port_wait = None;
+        }
         if p.hibernating {
             if p.mbox.is_empty() {
                 park_process(pr, false, None);
@@ -3253,12 +3263,31 @@ pub fn send(
     msg: Eterm,
     priority: bool,
 ) -> Result<(), BadDest> {
+    send_with(from, dest, msg, priority, false).map(|_| ())
+}
+
+/// [`send`] with `erlang:send/3`'s `nosuspend`: `Ok(false)` when a busy port did not take
+/// the message (only a reactor host port can be busy).
+pub fn send_with(
+    from: Option<&mut Process>,
+    dest: Eterm,
+    msg: Eterm,
+    priority: bool,
+    nosuspend: bool,
+) -> Result<bool, BadDest> {
     if let Some(p) = from.as_deref() {
         if p.shared().trace.flags() & crate::trace::procs::SEND != 0 {
             trace_send(p, dest, msg)?;
         }
     }
-    send_untraced(from, dest, msg, priority)
+    if nosuspend {
+        let port = if dest.is_atom() { whereis(dest) } else { Some(dest) };
+        if let Some(port) = port.filter(|d| d.is_local_port()) {
+            let sender = from.as_ref().map_or(Eterm::UNDEFINED, |p| p.pid());
+            return crate::port::port_message(from, port, sender, msg, true).map_err(|_| BadDest);
+        }
+    }
+    send_untraced(from, dest, msg, priority).map(|()| true)
 }
 
 /// The `send` trace event of a send that will not fail with `badarg`.
@@ -3309,7 +3338,9 @@ fn send_untraced(
         return Ok(());
     }
     if dest.is_local_port() {
-        return crate::port::port_message(dest, sender, msg).map_err(|_| BadDest);
+        return crate::port::port_message(from, dest, sender, msg, false)
+            .map(|_| ())
+            .map_err(|_| BadDest);
     }
     if dest.is_local_ref() {
         let owner = dest.word(1);

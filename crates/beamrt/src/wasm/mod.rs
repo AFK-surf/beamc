@@ -324,6 +324,12 @@ pub extern "C" fn beamrt_wasm_step(now_ms: u64, budget_reds: u64) -> u64 {
     if !INITIALIZED.get() {
         return STEP_ERROR;
     }
+    // The host renews its per-step budget between steps: the ports that answered
+    // `HOST_BUSY` send what they queued first.
+    #[cfg(not(target_os = "wasi"))]
+    if exit_status().is_none() {
+        crate::port::host_ports_new_step();
+    }
     // Direct frames carry a signed 32-bit reductions lane.
     let result = scheduler::step(now_ms, budget_reds.min(i32::MAX as u64));
     if let Some(code) = result.exit_code() {
