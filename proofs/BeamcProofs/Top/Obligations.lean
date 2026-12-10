@@ -17,6 +17,7 @@ field for every program it accepts once its soundness theorem is proved.
 import BeamcProofs.Top.Resumable
 import BeamcProofs.Refine.Stage
 import BeamcProofs.Sim.SsaToMach.GCBridge
+import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 
 namespace BeamcProofs.Top
 
@@ -267,6 +268,13 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
       ∃ start, SourceBoot source call process start
   /-- [W] The imports seen by the linked lift. -/
   external : Exports
+  /-- [O] `EXT-OUTSIDE` (Front C, who chooses `external`): the imports resolve to no function of
+  the program. beamc compiles a closed world, so calls between the program's modules are linked
+  inside it and `external` only names BIFs and runtime entries. The `lower_rt` stages assume it
+  (`LowerRtReductionLink.ExternalOutside`, per module); stating it here, on the witness it
+  constrains, replaces C2's `LOWHOP_OPEN` row L6a. Stated as `ScalarPost.ExternalWithoutCode`, the
+  form `OptimizerStaticRoute.outside` already takes. -/
+  externalOutside : ScalarPost.ExternalWithoutCode external
   /-- [W] The linked lifted program. -/
   lifted : LiftSsaExt.Program
   /-- [O] `LIFT-LINK` (lifter line): the lifter's output links. -/
