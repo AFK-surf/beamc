@@ -1,8 +1,8 @@
 /-
 From a safepoint entry's label to its instruction: in an accepted table, entry `i` labelled
-`(b, k)` (with `k` an instruction of block `b`)
-lies in instruction `k`'s range (the checker bounds every block below `2^32 - 1` instructions),
-so it carries every GC-traced value live across `k` and only roots defined on every path to it.
+`(b, k)`, with `k` an instruction of block `b`, lies in instruction `k`'s range (the checker
+bounds every block below `2^32 - 1` instructions), so it carries every GC-traced value live
+across `k` and only roots defined on every path to it.
 -/
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Sound
 

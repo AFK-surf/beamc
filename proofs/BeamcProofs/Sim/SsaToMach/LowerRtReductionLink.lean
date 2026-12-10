@@ -26,7 +26,7 @@ def RowFilter.block (policy : RowFilter) (block : ssa.SsaBlock) :
     ssa.BlockId × alloc.vec.Vec ssa.ValId × ssa.SsaTerm × List ssa.SsaInstr :=
   (block.id, block.params, block.term, block.instrs.val.filter policy.keepInstruction)
 
-private def checkFilter (check : RuntimeCheck) : RowFilter :=
+def checkFilter (check : RuntimeCheck) : RowFilter :=
   ⟨check.keepInstruction, fun _ _ _ => by cases check <;> rfl⟩
 
 variable (policy : RowFilter)
@@ -673,7 +673,7 @@ end Linked
 
 variable (check : RuntimeCheck)
 
-private theorem keep_safe {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
+theorem keep_safe {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunction}
     (atSlot : p.functions.val[slot.val]? = some f) {source : FullSsa.Program} {external : Exports}
     (before : CoreToFullSsa.program p external = some source) :
     RemovesOnlyChecks ((stripEdit (checkFilter check) atSlot).keepPc

@@ -50,16 +50,25 @@ DRIVER_ITEMS = [
 # Weights (rule R8, lead 02:39): a field that merged several earlier items carries their number,
 # so merging never lowers OPEN TOTAL; once its owner splits it into sub-tasks the weight becomes
 # that count (raised or lowered only by the owner's PR, with the reason). Fields not listed weigh 1.
+# lowHop (C2): one entry per open sub-task; a PR that discharges one deletes its line.
+# Discharged: L2 insert_cycle_reductions, L3 rebuild_heap_checks (LowerRtResumable.inserted_stage /
+# rebuilt_stage, per replaced function).
+LOWHOP_OPEN = [
+    "L1 split_wide_ops",
+    "L4 elide_float_checks",
+    "L5 literal_placement sink",
+    "L6 composition (per-function stages chained by StageResumable.trans, all families)",
+]
 WEIGHTS = {
     "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition after 06:30"),
-    "lowHop": (6, "owner decomposition: C2 L1-L6 (02:07); absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
+    "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6 (02:07), open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
     "simulates": (9, "owner decomposition: V2 (03:05) G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps, L2 SSA symbolic semantics vs FullSsa.exec*, L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
 }
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
 OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
 
 LARGE = {
-    "lowHop": "C2, 6 sub-tasks: L1 split_wide_ops, L2 insert_cycle_reductions, L3 rebuild_heap_checks, L4 elide_float_checks, L5 literal_placement sink, L6 composition; blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
+    "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3 discharged); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
     "liftHop": "lifter / Front C: a backward ResumableHop from the checked lifter sites (LiftReverse.Coverage) with resumed states related; sub-task count: Front C (after 06:30)",
 }
 META_REMOVABLE = [
