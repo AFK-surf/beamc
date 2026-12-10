@@ -89,6 +89,18 @@ theorem MotionSite.progress {s t : State World} (site : MotionSite runtime sourc
     refine ⟨n + 1, _, s', Segment.cons taken path, moved, ?_, by omega⟩
     rw [eraseRuntimeEvents_append, silent, List.nil_append, observed]
 
+/-- A stuck target is matched by a source that gets stuck after its hidden steps. -/
+theorem MotionSite.stuck {s t : State World} (site : MotionSite runtime source target move s t)
+    (targetStuck : step runtime target t = .stuck) :
+    ∃ n trace s', Segment (step runtime source) s n trace s' ∧ step runtime source s' = .stuck := by
+  induction site with
+  | @lock s t lock =>
+    rw [targetStuck] at lock
+    exact ⟨0, [], s, .nil _, LockStep.stuck_left lock⟩
+  | hidden taken _ _ ih =>
+    obtain ⟨n, trace, s', path, stuck⟩ := ih targetStuck
+    exact ⟨n + 1, _, s', Segment.cons taken path, stuck⟩
+
 theorem step_read {program : Program} {s : State World} {blk : Block}
     (read : (program.blocks s.currentModule)[s.frame.point.pc]? = some blk) :
     step runtime program s = exec runtime program s blk := by
@@ -335,8 +347,9 @@ theorem motion_site (program : MotionProgram source target fA out chains base) {
     apply MotionSite.lock
     cases read : (source.blocks s.currentModule)[s.frame.point.pc]? with
     | none =>
-      rw [step_missing (program := target) (s := t) (by rw [sameRead, read])]
-      exact LockStep.stuck _
+      rw [step_missing (program := target) (s := t) (by rw [sameRead, read]),
+        step_missing (program := source) (s := s) read]
+      exact LockStep.stuck
     | some blk =>
       rw [step_read read, step_read (program := target) (s := t) (by rw [sameRead, read])]
       have advanced := moved.advanceMoved (by rw [stillNext, targetPc])

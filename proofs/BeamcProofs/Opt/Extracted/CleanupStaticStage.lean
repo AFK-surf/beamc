@@ -183,7 +183,7 @@ private theorem prune_stage {contract : ProgramPassContract}
     (after : CoreToFullSsa.program (replaceFunction p fi g) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
-    (checked : f ≠ g → PruneFrame p f) : ProductionOptStage contract source target := by
+    (checked : f ≠ g → PruneFrame p f) : ProductionOptStageR contract source target := by
   by_cases same : f = g
   · subst g
     rw [replace_self selected, before] at after
@@ -205,7 +205,7 @@ private theorem merge_stage {contract : ProgramPassContract}
     (entries : ReferenceExternalEntries p external)
     (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
-    (checked : f ≠ g → MergeFrame p f source) : ProductionOptStage contract source target := by
+    (checked : f ≠ g → MergeFrame p f source) : ProductionOptStageR contract source target := by
   by_cases same : f = g
   · subst g
     rw [replace_self selected, before] at after
@@ -226,7 +226,7 @@ private theorem sweep_stage {contract : ProgramPassContract}
     (facts : BeamcProofs.Opt.Preserve.VerifiedFacts f)
     (rows : BeamcProofs.Opt.Preserve.RowsFit f.blocks.val)
     (checked : f ≠ g → SweepFrame p (replaceFunction p fi g) fi source) :
-    ProductionOptStage contract source target := by
+    ProductionOptStageR contract source target := by
   by_cases same : f = g
   · subst g
     rw [replace_self selected, before] at after
@@ -235,7 +235,7 @@ private theorem sweep_stage {contract : ProgramPassContract}
     have entry := List.getElem?_eq_getElem facts.struct.1.1
     obtain ⟨actual⟩ := dce_execution selected entry run
     have original : actual.original = f := Option.some.inj (actual.sourceAt.symm.trans selected)
-    obtain ⟨loweredTarget, lowered, stage⟩ := ProductionOptStage.ofDceVerified (contract := contract)
+    obtain ⟨loweredTarget, lowered, stage⟩ := ProductionOptStageR.ofDceVerified (contract := contract)
       actual before entries ((domain.input actual).toInput (original ▸ facts) (original ▸ rows))
     have exportsFixed : actual.edit.pcLayout.exports external = external := by
       funext m n arity
@@ -257,7 +257,7 @@ open Pipeline (replaceFunction)
 
 /-- Compose the whole-program certificates for the phases of a single
 extracted cleanup execution. -/
-theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
+theorem ProductionOptStageR.ofCleanupExecution {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
     (phases : Cleanup.Execution f output)
@@ -266,7 +266,7 @@ theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
     (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.StaticInput p fi phases external source) :
-    ProductionOptStage contract source target := by
+    ProductionOptStageR contract source target := by
   have entries {core : ssa.SsaProgram} : ReferenceExternalEntries core external :=
     fun m n a pc found => (outside m n a pc found).elim
   -- the verifier facts of every phase's input, from the cleanup's input
@@ -276,30 +276,85 @@ theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
   obtain ⟨h3, rows3⟩ := BeamcProofs.Opt.Preserve.prune_preserves h2 rows2 phases.pruneSecond
   have h4 := BeamcProofs.Opt.Preserve.dce_preserves h3 rows3 phases.sweepFirst
   have rows4 := BeamcProofs.Opt.Preserve.dce_rows_of_run h3 rows3 phases.sweepFirst
-  have first : ProductionOptStage contract source data.prunedCode :=
+  have first : ProductionOptStageR contract source data.prunedCode :=
     Cleanup.prune_stage selected phases.pruneFirst before data.prunedLowered outside data.facts
       data.firstPrune
-  have second : ProductionOptStage contract data.prunedCode data.mergedCode :=
+  have second : ProductionOptStageR contract data.prunedCode data.mergedCode :=
     Cleanup.merge_stage (Cleanup.replace_selected selected _) phases.merge data.prunedLowered
       (by rw [Cleanup.replace_twice]; exact data.mergedLowered) entries h1 rows1
       data.merge
-  have third : ProductionOptStage contract data.mergedCode data.prunedAgainCode :=
+  have third : ProductionOptStageR contract data.mergedCode data.prunedAgainCode :=
     Cleanup.prune_stage (Cleanup.replace_selected selected _) phases.pruneSecond data.mergedLowered
       (by rw [Cleanup.replace_twice]; exact data.prunedAgainLowered) outside h2 data.secondPrune
-  have fourth : ProductionOptStage contract data.prunedAgainCode data.firstSweepCode :=
+  have fourth : ProductionOptStageR contract data.prunedAgainCode data.firstSweepCode :=
     Cleanup.sweep_stage (Cleanup.replace_selected selected _) phases.sweepFirst data.prunedAgainLowered
       (by rw [Cleanup.replace_twice]; exact data.firstSweepLowered) entries outside h3 rows3
       (by rw [Cleanup.replace_twice]; exact data.firstSweep)
-  have fifth : ProductionOptStage contract data.firstSweepCode data.lastSweepCode :=
+  have fifth : ProductionOptStageR contract data.firstSweepCode data.lastSweepCode :=
     Cleanup.sweep_stage (Cleanup.replace_selected selected _) phases.sweepSecond data.firstSweepLowered
       (by rw [Cleanup.replace_twice]; exact data.lastSweepLowered) entries outside h4 rows4
       (by rw [Cleanup.replace_twice]; exact data.secondSweep)
   rw [data.lastSweepLowered] at after
   cases Option.some.inj after
-  exact ⟨fun runtime valid => (first.sound runtime valid).trans ((second.sound runtime valid).trans
-    ((third.sound runtime valid).trans ((fourth.sound runtime valid).trans (fifth.sound runtime valid))))⟩
+  exact first.trans (second.trans (third.trans (fourth.trans fifth)))
 
 /-- Extract the cleanup phases from the supplied successful production run. -/
+theorem ProductionOptStageR.ofCleanupStatic {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (run : opt.rewrite.cleanup f = ok output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : ∀ phases : Cleanup.Execution f output, Cleanup.StaticInput p fi phases external source) :
+    ProductionOptStageR contract source target := by
+  obtain ⟨phases⟩ := Cleanup.execution run
+  exact .ofCleanupExecution phases selected before after outside (checked phases)
+
+/-- A cleanup followed by the explicit scheduler step, which is inert on the checked
+instruction domain. -/
+theorem ProductionOptStageR.ofScheduledCleanupExecution {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (steps : Cleanup.ScheduledExecution f output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (data : Cleanup.ScheduledInput p fi steps external source) :
+    ProductionOptStageR contract source target := by
+  have same := Cleanup.schedule_unchanged data.noSchedule steps.schedule
+  rw [same] at after
+  exact .ofCleanupStatic steps.cleanup selected before after outside data.cleanup
+
+/-- Extract the cleanup and scheduler steps from the supplied successful production run. -/
+theorem ProductionOptStageR.ofScheduledCleanupStatic {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (run : opt.rewrite.cleanup_then_schedule f = ok output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (checked : ∀ run : Cleanup.ScheduledExecution f output,
+      Cleanup.ScheduledInput p fi run external source) :
+    ProductionOptStageR contract source target := by
+  obtain ⟨steps⟩ := Cleanup.scheduled_execution run
+  exact .ofScheduledCleanupExecution steps selected before after outside (checked steps)
+
+theorem ProductionOptStage.ofCleanupExecution {contract : ProgramPassContract}
+    {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
+    {external : Exports} {source target : Program}
+    (phases : Cleanup.Execution f output)
+    (selected : p.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program p external = some source)
+    (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
+    (outside : ∀ m n a pc, external m n a ≠ .function pc)
+    (data : Cleanup.StaticInput p fi phases external source) :
+    ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofCleanupExecution phases selected before after outside data).toProductionOptStage
+
 theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
@@ -309,12 +364,9 @@ theorem ProductionOptStage.ofCleanupStatic {contract : ProgramPassContract}
     (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : ∀ phases : Cleanup.Execution f output, Cleanup.StaticInput p fi phases external source) :
-    ProductionOptStage contract source target := by
-  obtain ⟨phases⟩ := Cleanup.execution run
-  exact .ofCleanupExecution phases selected before after outside (checked phases)
+    ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofCleanupStatic run selected before after outside checked).toProductionOptStage
 
-/-- A cleanup followed by the explicit scheduler step, which is inert on the checked
-instruction domain. -/
 theorem ProductionOptStage.ofScheduledCleanupExecution {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
@@ -324,12 +376,10 @@ theorem ProductionOptStage.ofScheduledCleanupExecution {contract : ProgramPassCo
     (after : CoreToFullSsa.program (replaceFunction p fi output) external = some target)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (data : Cleanup.ScheduledInput p fi steps external source) :
-    ProductionOptStage contract source target := by
-  have same := Cleanup.schedule_unchanged data.noSchedule steps.schedule
-  rw [same] at after
-  exact .ofCleanupStatic steps.cleanup selected before after outside data.cleanup
+    ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofScheduledCleanupExecution steps selected before after outside data).toProductionOptStage
 
-/-- Extract the cleanup and scheduler steps from the supplied successful production run. -/
+
 theorem ProductionOptStage.ofScheduledCleanupStatic {contract : ProgramPassContract}
     {p : ssa.SsaProgram} {fi : Usize} {f output : ssa.SsaFunction}
     {external : Exports} {source target : Program}
@@ -340,8 +390,7 @@ theorem ProductionOptStage.ofScheduledCleanupStatic {contract : ProgramPassContr
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
     (checked : ∀ run : Cleanup.ScheduledExecution f output,
       Cleanup.ScheduledInput p fi run external source) :
-    ProductionOptStage contract source target := by
-  obtain ⟨steps⟩ := Cleanup.scheduled_execution run
-  exact .ofScheduledCleanupExecution steps selected before after outside (checked steps)
+    ProductionOptStage contract source target :=
+  (ProductionOptStageR.ofScheduledCleanupStatic run selected before after outside checked).toProductionOptStage
 
 end BeamcProofs.Opt.FullPassSound

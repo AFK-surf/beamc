@@ -124,10 +124,12 @@ theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
           cases dsts with
           | nil =>
             exact .of_stuck (by rw [hstepT]; simp only [invokeExport, expT, transform]; rfl)
+              (by rw [hstepS]; simp only [invokeExport, expS, resultS]; rfl)
           | cons dst rest =>
             cases rest with
             | cons _ _ =>
               exact .of_stuck (by rw [hstepT]; simp only [invokeExport, expT, transform]; rfl)
+                (by rw [hstepS]; simp only [invokeExport, expS, resultS]; rfl)
             | nil =>
               exact .of_lockstep_next (ev := pre ++ [ev])
                 (s' := sB.advance.withRegs (sB.frame.regs.write dst val))
@@ -266,7 +268,15 @@ theorem ru_callFun_step {World : Type} (runtime : Runtime World)
           hhS hhT hstack
       · cases hft : target.funs modA idx with
         | none =>
+          have hfs : source.funs modA idx = none := by
+            cases found : source.funs modA idx with
+            | none => rfl
+            | some se =>
+              obtain ⟨te, hte, _⟩ := env.info.funsRelS modA idx se found
+              rw [hft] at hte
+              cases hte
           exact .of_stuck (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, TracedStep.prepend])
+            (by rw [hstepS]; simp only [callFun, har, ↓reduceIte, hfs, TracedStep.prepend])
         | some te =>
           obtain ⟨se, hfs, hsig, hrel⟩ := env.info.funsRelT modA idx te hft
           by_cases hsigOk : te.signature = ⟨arity, captures.length⟩
@@ -285,7 +295,9 @@ theorem ru_callFun_step {World : Type} (runtime : Runtime World)
               (fun dst h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩)
               (fun dsts h => ⟨by simpa [State.charge, State.advance, State.atPc] using hadvFrame (by rw [h]; simp), rfl, rfl, ⟨rfl, rfl⟩⟩)
               hstack (by simp [State.charge, hproc])
-          · exact .of_stuck (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, TracedStep.prepend])
+          · have hsigBadS : ¬ se.signature = ⟨arity, captures.length⟩ := fun h => hsigOk (hsig.symm.trans h)
+            exact .of_stuck (by rw [hstepT]; simp only [callFun, har, ↓reduceIte, hft, hsigOk, TracedStep.prepend])
+              (by rw [hstepS]; simp only [callFun, har, ↓reduceIte, hfs, hsigBadS, TracedStep.prepend])
     | exported modA funA arity =>
       by_cases har : vals.length = arity
       · exact env.ru_invokeExport_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
@@ -300,6 +312,7 @@ theorem ru_callFun_step {World : Type} (runtime : Runtime World)
           hhS hhT hstack
     | legacy _ =>
       exact .of_stuck (by rw [hstepT]; simp [callFun, TracedStep.prepend])
+        (by rw [hstepS]; simp [callFun, TracedStep.prepend])
   | _ =>
     refine env.ru_raise_step runtime (s1 := (s.charge runtime 1).2) (t1 := (t.charge runtime 1).2)
       (pre := (t.charge runtime 1).1) (exc := ?_) ?_ ?_ hhS hhT hstack

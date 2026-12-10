@@ -186,6 +186,7 @@ import BeamcProofs.Top.Resumable
 import BeamcProofs.Refine.Resumable
 import BeamcProofs.Refine.Stage
 import BeamcProofs.Opt.FullPassSound.Gvn.ReplayHop
+import BeamcProofs.Opt.FullPassSound.All12.MatchStepHop
 import BeamcProofs.Top.OptimizerInputs
 import BeamcProofs.Sim.EndToEnd.LiftSelectCanonical
 import BeamcProofs.Sim.EndToEnd.LiftOptimizerSelectCompaction

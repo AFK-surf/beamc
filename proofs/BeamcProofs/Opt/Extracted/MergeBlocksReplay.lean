@@ -2,6 +2,7 @@ import BeamcProofs.Opt.Preserve.Facts
 import BeamcProofs.Opt.Extracted.MergeBlocksCode
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Gvn.DefinedReads
+import BeamcProofs.Opt.FullPassSound.Gvn.ReplayHop
 /-
   The in-place half of the merge, `f → f_A`, is a whole-program pass.
 
@@ -249,8 +250,9 @@ theorem merge_replay (before : CoreToFullSsa.program input external = some sourc
 end Replay
 
 /-- `f → f_A` for given chains, bindings and substituted source of a merge
-plan: the program with `f_A` in place lowers and refines the source. -/
-theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram}
+plan: the program with `f_A` in place lowers and refines the source, keeping the linked edit's
+replay (its state relation). -/
+theorem merge_absorbed_certified {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram}
     {fi : Usize} {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
     (run : opt.rewrite.merge_blocks f = ok (count, output)) (plan : MergeBlocks.Output f output count)
     {chains : Nat → List Nat} (held : Spliced f plan.preds plan.rows chains)
@@ -265,7 +267,7 @@ theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : s
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (entered : EntryReadable input source f) :
     ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
-      ProgramPipelineSound runtime source target := by
+      ReplayCertified runtime source target := by
   have sameHeader := (RewriteSubst.apply_subst_rows own).2.1
   let edit' := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
   obtain ⟨code0, resolve0, link0⟩ := linked_reference_function_at before
@@ -296,9 +298,29 @@ theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : s
     unfold PcLayout.exports
     cases external m n a <;> simp [still]
   refine ⟨target, sameExternal ▸ after, ?_⟩
-  exact (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries).soundUnder
+  exact .of (mergeLinked (chains := chains) sourceAt sameHeader rewritten external before after entries)
     (merge_replay before after entries held plan.predCounts accepted fits edgesFit
       (fun change => (aliases.rewrite_operand change).1) code aliases live entered)
+
+/-- `merge_absorbed_certified` from the entry states. -/
+theorem merge_absorbed_sound {World : Type} (runtime : Runtime World) {input : ssa.SsaProgram}
+    {fi : Usize} {f output : ssa.SsaFunction} {count : U32} {external : Exports} {source : Program}
+    (run : opt.rewrite.merge_blocks f = ok (count, output)) (plan : MergeBlocks.Output f output count)
+    {chains : Nat → List Nat} (held : Spliced f plan.preds plan.rows chains)
+    (bindings : TableBindings f chains plan.table) {fs : ssa.SsaFunction} {resolved : Slice ssa.ValId}
+    (applied : opt.rewrite.apply_subst { f with blocks := plan.rows } plan.table.slice = ok (output, resolved))
+    (own : opt.rewrite.apply_subst f plan.table.slice = ok (fs, resolved))
+    (rewritten : RewrittenBlocks resolved f.blocks fs.blocks)
+    (sourceAt : input.functions.val[fi.val]? = some f)
+    (before : CoreToFullSsa.program input external = some source)
+    (entries : ReferenceExternalEntries input external)
+    (accepted : BeamcProofs.Opt.Preserve.VerifiedFacts f) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (entered : EntryReadable input source f) :
+    ∃ target : Program, CoreToFullSsa.program (absorbedProgram input fi chains fs) external = some target ∧
+      ProgramPipelineSound runtime source target := by
+  obtain ⟨target, lowered, certified⟩ := merge_absorbed_certified runtime run plan held bindings applied own rewritten sourceAt before entries accepted fits edgesFit entered
+  exact ⟨target, lowered, certified.sound⟩
 
 /-- **The in-place half of a merge.** For a splicing production run of
 `merge_blocks` on a verified function of a lowered program, the program with

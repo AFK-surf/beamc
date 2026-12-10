@@ -82,17 +82,24 @@ theorem ru_prim_step {World : Type} (runtime : Runtime World)
   unfold CoreToFullSsa.codeAt at hstepAtS hstepAtT
   cases hread : pbT.args.mapM (Operand.read t.frame.regs) with
   | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execPrim, hread])
+              (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execPrim, hargs, hregs, hread])
   | some vals =>
     have hreadS : pbS.args.mapM (Operand.read s.frame.regs) = some vals := by rw [hargs, hregs, hread]
     cases hev : pbT.op.eval runtime t.currentModule t.process vals with
     | malformed =>
+      have hevS : pbS.op.eval runtime s.currentModule s.process vals = .malformed := by
+        simpa [hop, State.currentModule, hmod, hproc] using hev
       exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execPrim, hread, hev])
+        (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execPrim, hreadS, hevS])
     | values defs proc' tr =>
       have hevS : pbS.op.eval runtime s.currentModule s.process vals = .values defs proc' tr := by
         simpa [hop, State.currentModule, hmod, hproc] using hev
       cases hbind : bindResults t.frame.regs pbT.replacements defs with
       | none =>
+        have hbindS : bindResults s.frame.regs pbS.replacements defs = none := by
+          rw [hregs, hrep, hbind]
         exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execPrim, hread, hev, hbind])
+          (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execPrim, hreadS, hevS, hbindS])
       | some regs' =>
         have hbindS : bindResults s.frame.regs pbS.replacements defs = some regs' := by
           rw [hregs, hrep, hbind]
@@ -165,6 +172,7 @@ theorem ru_call_step {World : Type} (runtime : Runtime World)
     | none =>
       cases hread : args.mapM (Operand.read t.frame.regs) with
       | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hread])
+                  (by unfold FullSsa.step; rw [hstepAtS]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hregs, hread])
       | some vals =>
         exact env.ru_callLocal_step runtime (vals := vals)
           (by unfold FullSsa.step; rw [hstepAtS]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hregs, hread])
@@ -173,6 +181,7 @@ theorem ru_call_step {World : Type} (runtime : Runtime World)
     | some params =>
       cases hread : args.mapM (Operand.read t.frame.regs) with
       | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hread])
+                  (by unfold FullSsa.step; rw [hstepAtS]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hregs, hread])
       | some vals =>
         by_cases hacc : CallRep.acceptsAll params vals
         · exact env.ru_callLocal_step runtime (vals := vals)
@@ -180,9 +189,11 @@ theorem ru_call_step {World : Type} (runtime : Runtime World)
             (by unfold FullSsa.step; rw [hstepAtT]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hread, hacc])
             hmod (fun h => hAdvance _ rfl h) hstack hproc hrelPt
         · exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hread, hacc])
+            (by unfold FullSsa.step; rw [hstepAtS]; simp [ProgramSimulation.localCallTerm, exec, execTerm, hregs, hread, hacc])
   | importCall m n args mode =>
     cases hread : args.mapM (Operand.read t.frame.regs) with
     | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execTerm, hread])
+                (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hread])
     | some vals =>
       exact env.ru_callExt_step runtime (modA := m) (funA := n) (vals := vals)
         (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hread])
@@ -191,9 +202,11 @@ theorem ru_call_step {World : Type} (runtime : Runtime World)
   | closureCall fv args mode =>
     cases hfv : fv.read t.frame.regs with
     | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execTerm, hfv])
+                (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hfv])
     | some funVal =>
       cases hread : args.mapM (Operand.read t.frame.regs) with
       | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execTerm, hfv, hread])
+                  (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hfv, hread])
       | some vals =>
         exact env.ru_callFun_step runtime (funVal := funVal) (vals := vals)
           (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hfv, hread])
@@ -202,12 +215,15 @@ theorem ru_call_step {World : Type} (runtime : Runtime World)
   | applyCall mv fv args mode =>
     cases hmv : mv.read t.frame.regs with
     | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execTerm, hmv])
+                (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hmv])
     | some modVal =>
       cases hfv : fv.read t.frame.regs with
       | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execTerm, hmv, hfv])
+                  (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hmv, hfv])
       | some funVal =>
         cases hread : args.mapM (Operand.read t.frame.regs) with
         | none => exact .of_stuck (by unfold FullSsa.step; rw [hstepAtT]; simp [exec, execTerm, hmv, hfv, hread])
+                    (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hmv, hfv, hread])
         | some vals =>
           exact env.ru_apply_step runtime (modVal := modVal) (funVal := funVal) (vals := vals)
             (by unfold FullSsa.step; rw [hstepAtS]; simp [exec, execTerm, hregs, hmv, hfv, hread])
@@ -242,6 +258,7 @@ theorem ru_return_step {World : Type} (runtime : Runtime World)
   unfold CoreToFullSsa.codeAt at left right
   cases read : args.mapM (Operand.read t.frame.regs) with
   | none => exact .of_stuck (by unfold FullSsa.step; rw [right]; simp [exec, execTerm, read])
+              (by unfold FullSsa.step; rw [left]; simp [exec, execTerm, regs, read])
   | some vals =>
     have noPrefix : ∀ {α : Type} (x : TracedStep α), x.prepend [] = x := by
       intro α x; cases x <;> rfl
@@ -274,6 +291,7 @@ theorem ru_cond_step {World : Type} (runtime : Runtime World)
     intro es et edge stepS stepT
     cases read : et.arguments.mapM (fun (d, op) => (op.read t.frame.regs).map (d, ·)) with
     | none => exact .of_stuck (by simp [stepT, execEdge, read])
+                (by simp [stepS, execEdge, edge.arguments, regs, read])
     | some pairs =>
       let written := pairs.foldl (fun r (d, v) => r.write d v) t.frame.regs
       have noPrefix : ∀ {α : Type} (x : TracedStep α), x.prepend [] = x := by
@@ -284,6 +302,7 @@ theorem ru_cond_step {World : Type} (runtime : Runtime World)
         (by simp [stepT, execEdge, read, written, noPrefix]) stack process rfl
   cases chosen : test.read t.frame.regs with
   | none => exact .of_stuck (by unfold FullSsa.step; rw [right]; simp [exec, execTerm, chosen])
+              (by unfold FullSsa.step; rw [left]; simp [exec, execTerm, regs, chosen])
   | some value =>
     cases value with
     | bool selected =>
@@ -297,6 +316,7 @@ theorem ru_cond_step {World : Type} (runtime : Runtime World)
           (by unfold FullSsa.step; rw [left]; simp [exec, execTerm, regs, chosen])
           (by unfold FullSsa.step; rw [right]; simp [exec, execTerm, chosen])
     | _ => exact .of_stuck (by unfold FullSsa.step; rw [right]; simp [exec, execTerm, chosen])
+             (by unfold FullSsa.step; rw [left]; simp [exec, execTerm, regs, chosen])
 
 end RuEnv
 

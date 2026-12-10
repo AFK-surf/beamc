@@ -171,6 +171,8 @@ structure RuStepResult {World : Type} (runtime : Runtime World)
       env.RuRel s' t' ∧
       eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
       (n = 0 → (0 : Nat) < 0)
+  /-- The lockstep also covers stuck targets: the source is stuck at the same pair. -/
+  stuck : FullSsa.step runtime target t = .stuck → FullSsa.step runtime source s = .stuck
 
 theorem RuStepResult.of_lockstep_next {World : Type} {runtime : Runtime World}
     {env : RuEnv layout hwf hfi hq hsrc htgt} {s t s' t' : State World} {ev : Trace}
@@ -179,9 +181,10 @@ theorem RuStepResult.of_lockstep_next {World : Type} {runtime : Runtime World}
     (hrel : env.RuRel s' t') :
     RuStepResult runtime env s t :=
   ⟨by rw [hT]; exact ⟨ev, s', by simpa using ProgramSimulation.Steps.next hS (.refl s'), rfl, hrel⟩,
-   fun h => by
+   (fun h => by
      rw [hT] at h; cases h
-     exact ⟨1, ev ++ [], s', .cons hS (.nil s'), hrel, by simp, fun h0 => by omega⟩⟩
+     exact ⟨1, ev ++ [], s', .cons hS (.nil s'), hrel, by simp, fun h0 => by omega⟩),
+   (fun h => by rw [hT] at h; cases h)⟩
 
 theorem RuStepResult.of_lockstep_done {World : Type} {runtime : Runtime World}
     {env : RuEnv layout hwf hfi hq hsrc htgt} {s t : State World} {ev : Trace} {fin : Final}
@@ -189,7 +192,8 @@ theorem RuStepResult.of_lockstep_done {World : Type} {runtime : Runtime World}
     (hT : FullSsa.step runtime target t = .done ev fin) :
     RuStepResult runtime env s t :=
   ⟨by rw [hT]; exact ⟨[], ev, s, .refl s, hS, by simp⟩,
-   fun h => by rw [hT] at h; cases h⟩
+   (fun h => by rw [hT] at h; cases h),
+   (fun h => by rw [hT] at h; cases h)⟩
 
 theorem RuStepResult.of_lockstep_blocked {World : Type} {runtime : Runtime World}
     {env : RuEnv layout hwf hfi hq hsrc htgt} {s t s' t' : State World} {ev : Trace}
@@ -198,14 +202,17 @@ theorem RuStepResult.of_lockstep_blocked {World : Type} {runtime : Runtime World
     (hrel : env.RuRel s' t') :
     RuStepResult runtime env s t :=
   ⟨by rw [hT]; exact ⟨[], ev, s, s', .refl s, hS, by simp, hrel⟩,
-   fun h => by rw [hT] at h; cases h⟩
+   (fun h => by rw [hT] at h; cases h),
+   (fun h => by rw [hT] at h; cases h)⟩
 
 theorem RuStepResult.of_stuck {World : Type} {runtime : Runtime World}
     {env : RuEnv layout hwf hfi hq hsrc htgt} {s t : State World}
-    (hT : FullSsa.step runtime target t = .stuck) :
+    (hT : FullSsa.step runtime target t = .stuck)
+    (hS : FullSsa.step runtime source s = .stuck) :
     RuStepResult runtime env s t :=
   ⟨by rw [hT]; trivial,
-   fun h => by rw [hT] at h; cases h⟩
+   (fun h => by rw [hT] at h; cases h),
+   fun _ => hS⟩
 
 /-! ### 4. Entry frame & initial-state relation -/
 
@@ -339,6 +346,7 @@ theorem ru_returnValues_step {World : Type} (runtime : Runtime World)
     have htStk : t1.stack = [] := List.forall₂_nil_left_iff.mp hstack
     cases vals with
     | nil => exact .of_stuck (by rw [hstepT]; simp [returnValues, htStk, TracedStep.prepend])
+               (by rw [hstepS]; simp [returnValues, hsStk, TracedStep.prepend])
     | cons v rest =>
       cases rest with
       | nil =>
@@ -348,6 +356,7 @@ theorem ru_returnValues_step {World : Type} (runtime : Runtime World)
           rw [hstepT]; simp [returnValues, htStk, TracedStep.prepend]
         exact .of_lockstep_done hS hT
       | cons _ _ => exact .of_stuck (by rw [hstepT]; simp [returnValues, htStk, TracedStep.prepend])
+                      (by rw [hstepS]; simp [returnValues, hsStk, TracedStep.prepend])
   | cons cS restS =>
     rw [hsStk] at hstack
     cases htStk : t1.stack with
@@ -363,6 +372,7 @@ theorem ru_returnValues_step {World : Type} (runtime : Runtime World)
           have hwT : cT.frame.regs.writeMany (cT.workerDsts.getD [cT.dst]) vals = none := by
             rw [← hregEq, ← hwdEq]; exact hw
           exact .of_stuck (by rw [hstepT]; simp [returnValues, htStk, hwT, TracedStep.prepend])
+            (by rw [hstepS]; simp [returnValues, hsStk, hw, TracedStep.prepend])
         | some regs' =>
           have hwT : cT.frame.regs.writeMany (cT.workerDsts.getD [cT.dst]) vals = some regs' := by
             rw [← hregEq, ← hwdEq]; exact hw
