@@ -149,8 +149,8 @@ theorem prepend_entry_layout {f out : ssa.SsaFunction}
     simpa [ho] using hp
 
 private theorem TailRewrite.keeps_params {b out : ssa.SsaBlock} {me : ssa.FuncId}
-    {header : ssa.BlockId} {charges : Bool} {n : Std.U32}
-    (h : TailRewrite b me header charges n out) : out.params = b.params := by
+    {header : ssa.BlockId} {charges : Bool} {fits : alloc.vec.Vec ssa.ValId → Bool} {n : Std.U32}
+    (h : TailRewrite b me header charges fits n out) : out.params = b.params := by
   unfold TailRewrite at h
   cases ht : b.term <;> simp only [ht] at h <;>
     try exact congrArg ssa.SsaBlock.params h.2
@@ -173,7 +173,7 @@ theorem TcoOutput.header_params {p q : ssa.SsaProgram} {fi : Std.Usize}
   | some old =>
     have hp : old.params = entry.params := by simpa [hb] using heq
     obtain ⟨_, out, hout, hrewrite⟩ := run.blockRewrite _ _ hb
-    simp [hout, he, hp, hrewrite.keeps_params]
+    simp [hout, he, hp, TailRewrite.keeps_params hrewrite]
 
 /-- The rewrite loop leaves the freshly spliced entry trampoline in place. -/
 theorem TcoOutput.entry_trampoline {p q : ssa.SsaProgram} {fi : Std.Usize}

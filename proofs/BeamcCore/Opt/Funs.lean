@@ -61368,16 +61368,144 @@ def opt.sroa.sroa_phis
   := do
   opt.sroa.sroa_phis_loop0 p fi fx 0#u32 0#i32 true
 
-/-- [beamc_core::opt::tco::is_self_tail]:
+/-- [beamc_core::ssa::verify::VERIFY_EDGE_TYPE]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_TYPE : Std.U8 := 12#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_EDGE_ARITY]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_ARITY : Std.U8 := 11#u8
+
+/-- [beamc_core::ssa::verify::VERIFY_OK]
+    Source: 'crates/beamc-core/src/ssa/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.verify.VERIFY_OK : Std.U8 := 0#u8
+
+/-- [beamc_core::ssa::verify::same_type]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.same_type
+  (a : ssa.ValType) (b : ssa.ValType) : Result Bool := do
+  match a with
+  | ssa.ValType.Term =>
+    match b with
+    | ssa.ValType.Term => ok true
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.I64 =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok true
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.F64 =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok true
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.Bool =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok true
+    | ssa.ValType.RawHeapPtr => ok false
+  | ssa.ValType.RawHeapPtr =>
+    match b with
+    | ssa.ValType.Term => ok false
+    | ssa.ValType.I64 => ok false
+    | ssa.ValType.F64 => ok false
+    | ssa.ValType.Bool => ok false
+    | ssa.ValType.RawHeapPtr => ok true
+
+/-- [beamc_core::ssa::verify::check_args_types]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop_body]
+def ssa.verify.check_args_types_loop.body
+  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
+  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
+  := do
+  let i := Slice.len args
+  if k < i
+  then
+    let vi ← Slice.index_usize args k
+    let a ← lift (UScalar.cast .Usize vi)
+    let vi1 ← Slice.index_usize params k
+    let p ← lift (UScalar.cast .Usize vi1)
+    let i1 := Slice.len val_types
+    let e1 ←
+      if a >= i1
+      then ok ssa.verify.VERIFY_EDGE_TYPE
+      else
+        let i2 := Slice.len val_types
+        if p >= i2
+        then ok ssa.verify.VERIFY_EDGE_TYPE
+        else
+          do
+          let vt ← Slice.index_usize val_types a
+          let vt1 ← Slice.index_usize val_types p
+          let b ← ssa.verify.same_type vt vt1
+          if b
+          then ok e
+          else ok ssa.verify.VERIFY_EDGE_TYPE
+    let k1 ← k + 1#usize
+    ok (cont (e1, k1))
+  else ok (done e)
+
+/-- [beamc_core::ssa::verify::check_args_types]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+@[rust_loop]
+def ssa.verify.check_args_types_loop
+  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
+  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
+  Result Std.U8
+  := do
+  loop
+    (fun (e1, k1) => ssa.verify.check_args_types_loop.body val_types params
+      args e1 k1)
+    (e, k)
+
+/-- [beamc_core::ssa::verify::check_args_types]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
+def ssa.verify.check_args_types
+  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
+  (args : Slice ssa.ValId) :
+  Result Std.U8
+  := do
+  let i := Slice.len params
+  let i1 := Slice.len args
+  if i != i1
+  then ok ssa.verify.VERIFY_EDGE_ARITY
+  else
+    ssa.verify.check_args_types_loop val_types params args ssa.verify.VERIFY_OK
+      0#usize
+
+/-- [beamc_core::opt::tco::is_fitting_self_tail]:
     Source: 'crates/beamc-core/src/opt/tco.rs' -/
-def opt.tco.is_self_tail
-  (term : ssa.SsaTerm) (me : ssa.FuncId) : Result Bool := do
+def opt.tco.is_fitting_self_tail
+  (term : ssa.SsaTerm) (me : ssa.FuncId) (val_types : Slice ssa.ValType)
+  (params : Slice ssa.ValId) :
+  Result Bool
+  := do
   match term with
   | ssa.SsaTerm.Return _ => ok false
   | ssa.SsaTerm.Jump _ _ => ok false
   | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
-  | ssa.SsaTerm.TailCallDirect callee _ =>
-    ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq callee me
+  | ssa.SsaTerm.TailCallDirect callee args =>
+    let b ← ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq callee me
+    if b
+    then
+      let s := alloc.vec.Vec.deref args
+      let i ← ssa.verify.check_args_types val_types params s
+      ok (i = ssa.verify.VERIFY_OK)
+    else ok false
   | ssa.SsaTerm.Raise _ _ => ok false
   | ssa.SsaTerm.Unreachable => ok false
   | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
@@ -61663,7 +61791,7 @@ def opt.tco.entry_charges_all_edges
     Source: 'crates/beamc-core/src/opt/tco.rs' -/
 def opt.tco.rewrite_tail
   (block : ssa.SsaBlock) (me : ssa.FuncId) (header : Std.U32)
-  (entry_has_reds : Bool) :
+  (entry_has_reds : Bool) (fits : Bool) :
   Result (Std.U32 × ssa.SsaBlock)
   := do
   match block.term with
@@ -61674,15 +61802,18 @@ def opt.tco.rewrite_tail
     let b ← ssa.FuncId.Insts.CoreCmpPartialEqFuncId.eq callee me
     if b
     then
-      let args1 ←
-        alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
-      if entry_has_reds
-      then ok (1#u32, { block with term := (ssa.SsaTerm.Jump header args1) })
-      else
-        let v ←
-          alloc.vec.Vec.push block.instrs (ssa.SsaInstr.RedsCheck 1#u32)
-        ok (1#u32,
-          { block with instrs := v, term := (ssa.SsaTerm.Jump header args1) })
+      if fits
+      then
+        let args1 ←
+          alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone args
+        if entry_has_reds
+        then ok (1#u32, { block with term := (ssa.SsaTerm.Jump header args1) })
+        else
+          let v ←
+            alloc.vec.Vec.push block.instrs (ssa.SsaInstr.RedsCheck 1#u32)
+          ok (1#u32,
+            { block with instrs := v, term := (ssa.SsaTerm.Jump header args1) })
+      else ok (0#u32, block)
     else ok (0#u32, block)
   | ssa.SsaTerm.Raise _ _ => ok (0#u32, block)
   | ssa.SsaTerm.Unreachable => ok (0#u32, block)
@@ -61709,7 +61840,12 @@ def opt.tco.tco_loop0.body
     let sb ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         sf.blocks b
-    let b1 ← opt.tco.is_self_tail sb.term me
+    let s := alloc.vec.Vec.deref sf.val_types
+    let sb1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        sf.blocks 0#usize
+    let s1 := alloc.vec.Vec.deref sb1.params
+    let b1 ← opt.tco.is_fitting_self_tail sb.term me s s1
     let b2 ← b + 1#usize
     ok (cont (has || b1, b2))
   else ok (done has)
@@ -61784,43 +61920,83 @@ def opt.tco.tco_loop1
     Visibility: public -/
 @[rust_loop_body]
 def opt.tco.tco_loop2.body
-  (me : ssa.FuncId) (entry_has_reds : Bool) (header : Std.U32) (b : Std.Usize)
-  (f : ssa.SsaFunction) (n : Std.U32) :
-  Result (ControlFlow (Std.Usize × ssa.SsaFunction × Std.U32) (ssa.FuncId ×
-    Std.U32 × Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec
-    ssa.ValType) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock)
-    × (alloc.vec.Vec ssa.ValType) × Std.U32))
+  (me : ssa.FuncId) (v : alloc.vec.Vec ssa.SsaBlock)
+  (v1 : alloc.vec.Vec ssa.ValType) (header : Std.U32) (b : Std.Usize)
+  (fits : alloc.vec.Vec Bool) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Bool)) (alloc.vec.Vec Bool))
   := do
-  let i := alloc.vec.Vec.len f.blocks
+  let i := alloc.vec.Vec.len v
   if b < i
   then
-    let (sb, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        ssa.SsaBlock) f.blocks b
-    let (i1, sb1) ← opt.tco.rewrite_tail sb me header entry_has_reds
-    let n1 ← n + i1
-    let b1 ← b + 1#usize
-    let v := index_mut_back sb1
-    ok (cont (b1, { f with blocks := v }, n1))
-  else
-    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
-      f.ret_types, f.blocks, f.val_types, n))
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let s := alloc.vec.Vec.deref v1
+    let i1 ← lift (UScalar.cast .Usize header)
+    let sb1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v i1
+    let s1 := alloc.vec.Vec.deref sb1.params
+    let b1 ← opt.tco.is_fitting_self_tail sb.term me s s1
+    let fits1 ← alloc.vec.Vec.push fits b1
+    let b2 ← b + 1#usize
+    ok (cont (b2, fits1))
+  else ok (done fits)
 
 /-- [beamc_core::opt::tco::tco]: loop 2:
     Source: 'crates/beamc-core/src/opt/tco.rs'
     Visibility: public -/
 @[rust_loop]
 def opt.tco.tco_loop2
-  (me : ssa.FuncId) (b : Std.Usize) (f : ssa.SsaFunction)
-  (entry_has_reds : Bool) (header : Std.U32) (n : Std.U32) :
-  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
-    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
-    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.U32)
+  (me : ssa.FuncId) (b : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
+  (v1 : alloc.vec.Vec ssa.ValType) (header : Std.U32)
+  (fits : alloc.vec.Vec Bool) :
+  Result (alloc.vec.Vec Bool)
   := do
   loop
-    (fun (b1, f1, n1) => opt.tco.tco_loop2.body me entry_has_reds header b1 f1
-      n1)
-    (b, f, n)
+    (fun (b1, fits1) => opt.tco.tco_loop2.body me v v1 header b1 fits1)
+    (b, fits)
+
+/-- [beamc_core::opt::tco::tco]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/tco.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.tco.tco_loop3.body
+  (me : ssa.FuncId) (entry_has_reds : Bool) (header : Std.U32)
+  (fits : alloc.vec.Vec Bool) (b : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
+  (n : Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec ssa.SsaBlock) × Std.U32)
+    ((alloc.vec.Vec ssa.SsaBlock) × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len v
+  if b < i
+  then
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v b
+    let b1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) fits b
+    let (i1, sb1) ← opt.tco.rewrite_tail sb me header entry_has_reds b1
+    let n1 ← n + i1
+    let b2 ← b + 1#usize
+    let v1 := index_mut_back sb1
+    ok (cont (b2, v1, n1))
+  else ok (done (v, n))
+
+/-- [beamc_core::opt::tco::tco]: loop 3:
+    Source: 'crates/beamc-core/src/opt/tco.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.tco.tco_loop3
+  (me : ssa.FuncId) (b : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
+  (entry_has_reds : Bool) (header : Std.U32) (fits : alloc.vec.Vec Bool)
+  (n : Std.U32) :
+  Result ((alloc.vec.Vec ssa.SsaBlock) × Std.U32)
+  := do
+  loop
+    (fun (b1, v1, n1) => opt.tco.tco_loop3.body me entry_has_reds header fits
+      b1 v1 n1)
+    (b, v, n)
 
 /-- [beamc_core::opt::tco::tco]:
     Source: 'crates/beamc-core/src/opt/tco.rs'
@@ -61862,22 +62038,15 @@ def opt.tco.tco
       let v1 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone np1
       let (header, f1) ←
         opt.rewrite.prepend_entry f v1 (alloc.vec.Vec.new ssa.SsaInstr) np1
-      let (fi1, i1, i2, i3, cc, v2, v3, v4, v5, n) ←
-        opt.tco.tco_loop2 sf.id 0#usize f1 entry_has_reds header 0#u32
-      let v6 :=
-        index_mut_back
-          {
-            id := fi1,
-            mod_atom := i1,
-            fun_atom := i2,
-            arity := i3,
-            conv := cc,
-            param_types := v2,
-            ret_types := v3,
-            blocks := v4,
-            val_types := v5
-          }
-      ok (n, { p with functions := v6 }, fx1)
+      let i1 := alloc.vec.Vec.len f1.blocks
+      let fits := alloc.vec.Vec.with_capacity Bool i1
+      let fits1 ←
+        opt.tco.tco_loop2 sf.id 0#usize f1.blocks f1.val_types header fits
+      let (v2, n) ←
+        opt.tco.tco_loop3 sf.id 0#usize f1.blocks entry_has_reds header fits1
+          0#u32
+      let v3 := index_mut_back { f1 with blocks := v2 }
+      ok (n, { p with functions := v3 }, fx1)
     else ok (0#u32, p, fx)
 
 /-- [beamc_core::opt::unbox::{impl core::clone::Clone for beamc_core::opt::unbox::Kind}::clone]:
@@ -69351,52 +69520,6 @@ def ssa.verify.check_dom_certificate
     then ssa.verify.check_dom_certificate_loop g idom pre post true 0#usize
     else ok false
 
-/-- [beamc_core::ssa::verify::same_type]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.same_type
-  (a : ssa.ValType) (b : ssa.ValType) : Result Bool := do
-  match a with
-  | ssa.ValType.Term =>
-    match b with
-    | ssa.ValType.Term => ok true
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.I64 =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok true
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.F64 =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok true
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.Bool =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok true
-    | ssa.ValType.RawHeapPtr => ok false
-  | ssa.ValType.RawHeapPtr =>
-    match b with
-    | ssa.ValType.Term => ok false
-    | ssa.ValType.I64 => ok false
-    | ssa.ValType.F64 => ok false
-    | ssa.ValType.Bool => ok false
-    | ssa.ValType.RawHeapPtr => ok true
-
-/-- [beamc_core::ssa::verify::VERIFY_OK]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_OK : Std.U8 := 0#u8
-
 /-- [beamc_core::ssa::verify::VERIFY_NO_BLOCKS]
     Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
@@ -69451,16 +69574,6 @@ def ssa.verify.VERIFY_EXC_EDGE_PARAMS : Std.U8 := 9#u8
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_EDGE_TARGET : Std.U8 := 10#u8
 
-/-- [beamc_core::ssa::verify::VERIFY_EDGE_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_ARITY : Std.U8 := 11#u8
-
-/-- [beamc_core::ssa::verify::VERIFY_EDGE_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_TYPE : Std.U8 := 12#u8
-
 /-- [beamc_core::ssa::verify::VERIFY_BRANCH_COND]
     Source: 'crates/beamc-core/src/ssa/verify.rs'
     Visibility: public -/
@@ -69477,69 +69590,6 @@ def ssa.verify.VERIFY_BRANCH_COND : Std.U8 := 13#u8
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_DOM_CERTIFICATE : Std.U8 := 15#u8
-
-/-- [beamc_core::ssa::verify::check_args_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop_body]
-def ssa.verify.check_args_types_loop.body
-  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
-  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
-  Result (ControlFlow (Std.U8 × Std.Usize) Std.U8)
-  := do
-  let i := Slice.len args
-  if k < i
-  then
-    let vi ← Slice.index_usize args k
-    let a ← lift (UScalar.cast .Usize vi)
-    let vi1 ← Slice.index_usize params k
-    let p ← lift (UScalar.cast .Usize vi1)
-    let i1 := Slice.len val_types
-    let e1 ←
-      if a >= i1
-      then ok ssa.verify.VERIFY_EDGE_TYPE
-      else
-        let i2 := Slice.len val_types
-        if p >= i2
-        then ok ssa.verify.VERIFY_EDGE_TYPE
-        else
-          do
-          let vt ← Slice.index_usize val_types a
-          let vt1 ← Slice.index_usize val_types p
-          let b ← ssa.verify.same_type vt vt1
-          if b
-          then ok e
-          else ok ssa.verify.VERIFY_EDGE_TYPE
-    let k1 ← k + 1#usize
-    ok (cont (e1, k1))
-  else ok (done e)
-
-/-- [beamc_core::ssa::verify::check_args_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-@[rust_loop]
-def ssa.verify.check_args_types_loop
-  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
-  (args : Slice ssa.ValId) (e : Std.U8) (k : Std.Usize) :
-  Result Std.U8
-  := do
-  loop
-    (fun (e1, k1) => ssa.verify.check_args_types_loop.body val_types params
-      args e1 k1)
-    (e, k)
-
-/-- [beamc_core::ssa::verify::check_args_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs' -/
-def ssa.verify.check_args_types
-  (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
-  (args : Slice ssa.ValId) :
-  Result Std.U8
-  := do
-  let i := Slice.len params
-  let i1 := Slice.len args
-  if i != i1
-  then ok ssa.verify.VERIFY_EDGE_ARITY
-  else
-    ssa.verify.check_args_types_loop val_types params args ssa.verify.VERIFY_OK
-      0#usize
 
 /-- [beamc_core::ssa::verify::check_edge_args]:
     Source: 'crates/beamc-core/src/ssa/verify.rs' -/

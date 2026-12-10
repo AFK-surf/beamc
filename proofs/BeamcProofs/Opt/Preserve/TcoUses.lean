@@ -90,7 +90,7 @@ theorem tco_edge_map {G G' : ssa.verify.SegGraph} (specF : BuildSegmentsSpec edi
     have hkp : k < pre.length := by
       by_contra hge
       have hx : (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length i]'hj).instrs.val[k]'hk ∈
-          tailExtra edit.original.id edit.charges (edit.original.blocks.val[i]'hi).term := by
+          tailExtra edit.original.id edit.fits edit.charges (edit.original.blocks.val[i]'hi).term := by
         have := List.getElem_mem hk
         simp only [hins, List.getElem_append_right (Nat.le_of_not_gt hge)] at this ⊢
         exact List.getElem_mem _
@@ -129,7 +129,7 @@ theorem tco_edge_map {G G' : ssa.verify.SegGraph} (specF : BuildSegmentsSpec edi
     obtain ⟨_, _, _, _, hterm⟩ := tco_block edit hi
     have hseg := tco_segOffset edit hi hj
     have hbase := tco_base_pos edit (j := tcoIdx edit.original.blocks.val.length i) (by omega) hj
-    rcases hterm with ⟨args, _, hjump⟩ | ⟨_, hremap⟩
+    rcases hterm with ⟨args, _, _, hjump⟩ | ⟨_, hremap⟩
     · rw [hjump] at htm
       simp only [termTargets, List.mem_singleton] at htm
       exfalso; apply hb; rw [htm, hhead]
@@ -363,7 +363,7 @@ theorem tco_uses (h : VerifiedFacts edit.original) {G G' : ssa.verify.SegGraph}
     have hu' : ssa.verify.term_uses (edit.rewritten.blocks.val[bU.val]'hbg).term
         (alloc.vec.Vec.new _) = ok uses := by
       rw [hblk]
-      rcases hterm with ⟨args, hf, hg⟩ | ⟨_, hremap⟩
+      rcases hterm with ⟨args, hf, _, hg⟩ | ⟨_, hremap⟩
       · rw [hg]; rw [hf] at hu; simp only [ssa.verify.term_uses] at hu ⊢; exact hu
       · rw [(remap_term_facts hremap).1]; exact hu
     refine ⟨uses, n', hu', hn', fun v hv => ?_⟩
@@ -409,7 +409,7 @@ theorem tco_uses (h : VerifiedFacts edit.original) {G G' : ssa.verify.SegGraph}
       rw [this, hidx]
     · -- the appended `RedsCheck`: no uses
       have hmem : (edit.rewritten.blocks.val[bU.val]'hbg).instrs.val[kU.val]'hk ∈
-          tailExtra edit.original.id edit.charges (edit.original.blocks.val[iU.val]'hi).term := by
+          tailExtra edit.original.id edit.fits edit.charges (edit.original.blocks.val[iU.val]'hi).term := by
         simp only [hblk, hins, List.getElem_append_right (Nat.le_of_not_gt hkp)]
         exact List.getElem_mem _
       have hrc : (edit.rewritten.blocks.val[bU.val]'hbg).instrs.val[kU.val]'hk = .RedsCheck 1#u32 := by

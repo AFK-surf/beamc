@@ -371,6 +371,7 @@ inductive TcoFrameRel (env : TcoEnv edit hpwf hsrc htgt) : Frame → Frame → P
       edit.relocated.blocks.val[env.targetBlock b]? = some relBlk →
       edit.rewritten.blocks.val[env.targetBlock b]? = some rewBlk →
       origBlk.term = .TailCallDirect edit.original.id args →
+      edit.fits args = true →
       edit.charges = false →
       fS.point = ⟨env.modAtom, env.srcPc b origBlk.instrs.val.length⟩ →
       fT.point = ⟨env.modAtom, env.tgtPc (env.targetBlock b) (origBlk.instrs.val.length + 1)⟩ →
@@ -434,7 +435,8 @@ noncomputable def tcoRank (env : TcoEnv edit hpwf hsrc htgt) {World : Type}
   classical
   exact if t.frame.point = ⟨env.modAtom, env.base⟩ then 2
     else if ∃ b origBlk args, edit.original.blocks.val[b]? = some origBlk ∧
-      origBlk.term = .TailCallDirect edit.original.id args ∧ edit.charges = false ∧
+      origBlk.term = .TailCallDirect edit.original.id args ∧
+      edit.fits args = true ∧ edit.charges = false ∧
       t.frame.point = ⟨env.modAtom, env.tgtPc (env.targetBlock b) origBlk.instrs.val.length⟩ then 1
     else 0
 

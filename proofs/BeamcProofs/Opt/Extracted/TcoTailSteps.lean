@@ -32,6 +32,7 @@ theorem tco_charge_step {World : Type} (runtime : Runtime World)
     (hrelB : edit.relocated.blocks.val[env.targetBlock b]? = some relBlk)
     (hrewB : edit.rewritten.blocks.val[env.targetBlock b]? = some rewBlk)
     (htm : origBlk.term = .TailCallDirect edit.original.id args)
+    (hfit : edit.fits args = true)
     (hch : edit.charges = false)
     (hsPt : s.frame.point = ⟨env.modAtom, env.srcPc b origBlk.instrs.val.length⟩)
     (htPt : t.frame.point = ⟨env.modAtom, env.tgtPc (env.targetBlock b) origBlk.instrs.val.length⟩)
@@ -48,7 +49,7 @@ theorem tco_charge_step {World : Type} (runtime : Runtime World)
   have hrelTm : relBlk.term = .TailCallDirect edit.original.id args := by
     rw [htm] at hrelT; simp [opt.ir.term_remap_blocks] at hrelT; exact hrelT.symm
   unfold TailRewrite at htr
-  simp only [hrelTm, ↓reduceIte, hch, Bool.false_eq_true] at htr
+  simp only [hrelTm, hfit, and_self, ↓reduceIte, hch, Bool.false_eq_true] at htr
   have hinsAt : rewBlk.instrs.val[origBlk.instrs.val.length]? = some (.RedsCheck 1#u32) := by
     rw [htr.2.2.2.2, List.getElem?_append_right (by omega), hrelILen, Nat.sub_self]; rfl
   obtain ⟨bcT, hoffT, hbcT, harrT, hbaseLe⟩ :=
@@ -66,7 +67,7 @@ theorem tco_charge_step {World : Type} (runtime : Runtime World)
       .next (Spec.charge runtime.sliceReds t.process.reds 1).1 (t.charge runtime 1).2.advance := by
     unfold FullSsa.step; rw [hcodeT]; simp [exec, execTerm, State.charge]
   have hrelNext : env.TcoRel s (t.charge runtime 1).2.advance := by
-    refine ⟨.bodyAfterCharge b origBlk relBlk rewBlk args hb hrelB hrewB htm hch hsPt ?_ hregs hhS hhT hcS hcT,
+    refine ⟨.bodyAfterCharge b origBlk relBlk rewBlk args hb hrelB hrewB htm hfit hch hsPt ?_ hregs hhS hhT hcS hcT,
       hstack, sameProcess_charge runtime hproc 0 1⟩
     simp only [State.charge, State.advance, State.atPc, htPt, tgtPc, Nat.add_assoc]
   have hrankDrop : env.tcoRank (t.charge runtime 1).2.advance s < env.tcoRank t s := by
@@ -88,16 +89,18 @@ theorem tco_charge_step {World : Type} (runtime : Runtime World)
     have hnePtT : t.frame.point ≠ ⟨env.modAtom, env.base⟩ := by
       rw [htPt]; intro heq; exact hneBaseT (congrArg Point.pc heq)
     have hnot2 : ¬ ∃ b' origBlk' args', edit.original.blocks.val[b']? = some origBlk' ∧
-        origBlk'.term = .TailCallDirect edit.original.id args' ∧ edit.charges = false ∧
+        origBlk'.term = .TailCallDirect edit.original.id args' ∧
+        edit.fits args' = true ∧ edit.charges = false ∧
         (t.charge runtime 1).2.advance.frame.point =
           ⟨env.modAtom, env.tgtPc (env.targetBlock b') origBlk'.instrs.val.length⟩ := by
       rw [hptNext]
-      rintro ⟨b', ob', a', hb', htm', hch', hpeq⟩
-      exact env.body_after_charge_not_charge_pc hb htm hb' htm' hch' (congrArg Point.pc hpeq)
+      rintro ⟨b', ob', a', hb', htm', hfit', hch', hpeq⟩
+      exact env.body_after_charge_not_charge_pc hb htm hfit hb' htm' hfit' hch' (congrArg Point.pc hpeq)
     have hyes : ∃ b' origBlk' args', edit.original.blocks.val[b']? = some origBlk' ∧
-        origBlk'.term = .TailCallDirect edit.original.id args' ∧ edit.charges = false ∧
+        origBlk'.term = .TailCallDirect edit.original.id args' ∧
+        edit.fits args' = true ∧ edit.charges = false ∧
         t.frame.point = ⟨env.modAtom, env.tgtPc (env.targetBlock b') origBlk'.instrs.val.length⟩ :=
-      ⟨b, origBlk, args, hb, htm, hch, htPt⟩
+      ⟨b, origBlk, args, hb, htm, hfit, hch, htPt⟩
     unfold tcoRank
     simp only [hnePt1, hnePtT, hnot2, hyes, ↓reduceIte]; omega
   exact TcoStepResult.of_stutter_next hstepT (charge_erase_eq runtime t.process.reds 1) hrelNext hrankDrop
@@ -112,6 +115,7 @@ theorem tco_tail_step {World : Type} (runtime : Runtime World)
     (hrelB : edit.relocated.blocks.val[env.targetBlock b]? = some relBlk)
     (hrewB : edit.rewritten.blocks.val[env.targetBlock b]? = some rewBlk)
     (htm : origBlk.term = .TailCallDirect edit.original.id args)
+    (hfit : edit.fits args = true)
     (hsPt : s.frame.point = ⟨env.modAtom, env.srcPc b origBlk.instrs.val.length⟩)
     (htPt : t.frame.point = ⟨env.modAtom, env.tgtPc (env.targetBlock b) rewBlk.instrs.val.length⟩)
     (hregs : env.BodyRegs b origBlk.instrs.val.length s.frame.regs t.frame.regs)
@@ -127,7 +131,7 @@ theorem tco_tail_step {World : Type} (runtime : Runtime World)
   have hrelTm : relBlk.term = .TailCallDirect edit.original.id args := by
     rw [htm] at hrelT; simp [opt.ir.term_remap_blocks] at hrelT; exact hrelT.symm
   unfold TailRewrite at htr
-  simp only [hrelTm, ↓reduceIte] at htr
+  simp only [hrelTm, hfit, and_self, ↓reduceIte] at htr
   have hrewTm : rewBlk.term = .Jump edit.header args := htr.2.2.2.1
   obtain ⟨tmS, hoffS, htmS, harrS, hbaseLeS⟩ :=
     function_block_term_at env.info.funcS env.origEntry_head hb

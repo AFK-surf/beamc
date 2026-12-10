@@ -925,7 +925,7 @@ fn check_edge_args(f: &SsaFunction, target: BlockId, args: &[ValId]) -> u8 {
 }
 
 /// Edge arguments match the target block's parameters in number and type.
-fn check_args_types(val_types: &[ValType], params: &[ValId], args: &[ValId]) -> u8 {
+pub(crate) fn check_args_types(val_types: &[ValType], params: &[ValId], args: &[ValId]) -> u8 {
     if params.len() != args.len() {
         return VERIFY_EDGE_ARITY;
     }

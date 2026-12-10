@@ -114,12 +114,12 @@ theorem tcoRankedSite_progress {World : Type} {runtime : Runtime World}
       exact ⟨k + 1, _ ++ _, s', Segment.cons hstep seg, hrel, herase, fun h0 => by omega⟩
   | tail site =>
     rcases site with ⟨index, old, originalEntry, header, args, sourceArgs, values, sourcePc,
-      base, entry, localEntry, sourceCode, sourceRead, blockAt, selfTail, headerAt, arity,
+      base, entry, localEntry, sourceCode, sourceRead, blockAt, selfTail, fits, headerAt, arity,
       targetRead, targetCode, bound, entryAt, distinct, argumentArity, points, slots⟩
     obtain ⟨st, tt, sn, tn, oldStep, newStep, observations, oldStack, newStack,
       oldFrame, newFrame, oldProcess, newProcess⟩ :=
       CoreToFullSsa.tco_tail_steps runtime source target s t output localEntry sourceCode
-        sourceRead blockAt selfTail headerAt arity targetRead targetCode
+        sourceRead blockAt selfTail fits headerAt arity targetRead targetCode
     rw [newStep, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
     refine ⟨1, st, sn, by simpa only [List.append_nil] using Segment.cons oldStep (.nil sn),

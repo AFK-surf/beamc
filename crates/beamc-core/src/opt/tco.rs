@@ -4,13 +4,24 @@
 
 use super::facts::Facts;
 use super::rewrite;
-use crate::ssa::verify::instr_edge;
-use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId};
+use crate::ssa::verify::{check_args_types, instr_edge, VERIFY_OK};
+use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use alloc::vec::Vec;
 
-fn is_self_tail(term: &SsaTerm, me: FuncId) -> bool {
+/// A self tail call whose arguments fit the entry block's parameters, checked as the verifier
+/// checks a `Jump` (count, ids in range, equal types). Only these become loop jumps; any other
+/// self tail call stays a tail call (`wf::check_function` rejects it at the optimizer input
+/// anyway; the guard keeps `tco` verify-preserving on its own).
+fn is_fitting_self_tail(
+    term: &SsaTerm,
+    me: FuncId,
+    val_types: &[ValType],
+    params: &[ValId],
+) -> bool {
     match term {
-        SsaTerm::TailCallDirect { callee, .. } => *callee == me,
+        SsaTerm::TailCallDirect { callee, args } => {
+            *callee == me && check_args_types(val_types, params, args) == VERIFY_OK
+        }
         _ => false,
     }
 }
@@ -34,9 +45,15 @@ fn entry_charges_all_edges(instrs: &[SsaInstr]) -> bool {
     false
 }
 
-fn rewrite_tail(block: &mut SsaBlock, me: FuncId, header: u32, entry_has_reds: bool) -> u32 {
+fn rewrite_tail(
+    block: &mut SsaBlock,
+    me: FuncId,
+    header: u32,
+    entry_has_reds: bool,
+    fits: bool,
+) -> u32 {
     if let SsaTerm::TailCallDirect { callee, args } = &block.term {
-        if *callee == me {
+        if *callee == me && fits {
             let args = args.clone();
             if !entry_has_reds {
                 block.instrs.push(SsaInstr::RedsCheck { cost: 1 });
@@ -59,7 +76,12 @@ pub fn tco(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let mut has = false;
     let mut b = 0;
     while b < p.functions[fi].blocks.len() {
-        has |= is_self_tail(&p.functions[fi].blocks[b].term, me);
+        has |= is_fitting_self_tail(
+            &p.functions[fi].blocks[b].term,
+            me,
+            &p.functions[fi].val_types,
+            &p.functions[fi].blocks[0].params,
+        );
         b += 1;
     }
     if !has {
@@ -77,10 +99,22 @@ pub fn tco(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let f = &mut p.functions[fi];
     let entry_has_reds = entry_charges_all_edges(&f.blocks[0].instrs);
     let header = rewrite::prepend_entry(f, np.clone(), Vec::new(), np);
+    // Which tail calls fit the old entry (now `header`); its parameters are unchanged.
+    let mut fits: Vec<bool> = Vec::with_capacity(f.blocks.len());
+    b = 0;
+    while b < f.blocks.len() {
+        fits.push(is_fitting_self_tail(
+            &f.blocks[b].term,
+            me,
+            &f.val_types,
+            &f.blocks[header as usize].params,
+        ));
+        b += 1;
+    }
     let mut n: u32 = 0;
     b = 0;
     while b < f.blocks.len() {
-        n += rewrite_tail(&mut f.blocks[b], me, header, entry_has_reds);
+        n += rewrite_tail(&mut f.blocks[b], me, header, entry_has_reds, fits[b]);
         b += 1;
     }
     n
@@ -200,6 +234,63 @@ mod tests {
             vec![ValType::Term],
             0,
             false,
+        );
+    }
+
+    fn unchanged_by_tco(blocks: Vec<SsaBlock>, val_types: Vec<ValType>) {
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types,
+            blocks,
+        };
+        let mut p = SsaProgram {
+            atom_table: vec!["loop".into()],
+            functions: vec![f.clone()],
+            ..SsaProgram::default()
+        };
+        let mut facts = Facts::all_any(&p);
+        assert_eq!(tco(&mut p, 0, &mut facts), 0);
+        assert_eq!(p.functions[0], f);
+    }
+
+    #[test]
+    fn self_tail_with_too_few_arguments_stays_a_call() {
+        unchanged_by_tco(
+            vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![],
+                term: SsaTerm::TailCallDirect {
+                    callee: FuncId(0),
+                    args: vec![],
+                },
+            }],
+            vec![ValType::Term],
+        );
+    }
+
+    #[test]
+    fn self_tail_with_a_mistyped_argument_stays_a_call() {
+        unchanged_by_tco(
+            vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![SsaInstr::ConstSmall {
+                    dst: ValId(1),
+                    val: 7,
+                }],
+                term: SsaTerm::TailCallDirect {
+                    callee: FuncId(0),
+                    args: vec![ValId(1)],
+                },
+            }],
+            vec![ValType::Term, ValType::I64],
         );
     }
 }

@@ -24,20 +24,6 @@ open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierBlockDefini
 
 /-! ### Premises -/
 
-/-- Every self tail call passes arguments that fit the entry block's parameters.
-
-Without it the pass is unsound for the verifier: an entry `b0(v0)` ending in
-`TailCallDirect me []` becomes `Jump 1 []`, which fails `check_args_types`.
-`EdgeOK` asks for more than matching types: block 0 exists, the argument count equals the
-entry block's parameter count, and every argument id and entry parameter id is below
-`val_types.length`, with equal types. `opt::wf`'s callee check (argument types equal the
-callee's `param_types`) together with `HeaderOK` (entry parameter types equal `param_types`)
-covers the counts and types only; the premise as stated also carries block 0's existence
-and the id bounds. Removed once `rewrite_tail` checks the match (Front K). -/
-def SelfTailsFit (f : ssa.SsaFunction) : Prop :=
-  ∀ b (hb : b < f.blocks.val.length) (args : alloc.vec.Vec ssa.ValId),
-    f.blocks.val[b].term = .TailCallDirect f.id args → EdgeOK f ⟨0#u32⟩ args.val
-
 /-- The size bounds of a function: the row budget, the edge-list budget, and the `usize`
 headroom of `build_segments`. Nothing checks them at runtime at present (the stage-boundary
 `check_size` was reverted); this is an open premise on the output of a growing pass. -/
@@ -50,25 +36,28 @@ def SizeOK (f : ssa.SsaFunction) : Prop :=
 /-- Input block `b`'s position in the output. -/
 def tcoIdx (n b : Nat) : Nat := if b = 0 then n else b
 
-/-- A self tail call. -/
-def selfTail (me : ssa.FuncId) : ssa.SsaTerm → Bool
-  | .TailCallDirect c _ => decide (c = me)
+/-- A self tail call that `tco` rewrites: its arguments fit (`fits`, the `rewrite_tail` guard). -/
+def selfTail (me : ssa.FuncId) (fits : alloc.vec.Vec ssa.ValId → Bool) : ssa.SsaTerm → Bool
+  | .TailCallDirect c a => decide (c = me) && fits a
   | _ => false
 
 /-- The charge appended to a rewritten self tail call. -/
-def tailExtra (me : ssa.FuncId) (charges : Bool) (t : ssa.SsaTerm) : List ssa.SsaInstr :=
-  if selfTail me t && !charges then [.RedsCheck 1#u32] else []
+def tailExtra (me : ssa.FuncId) (fits : alloc.vec.Vec ssa.ValId → Bool) (charges : Bool)
+    (t : ssa.SsaTerm) : List ssa.SsaInstr :=
+  if selfTail me fits t && !charges then [.RedsCheck 1#u32] else []
 
-theorem selfTail_true {me : ssa.FuncId} {t : ssa.SsaTerm} (h : selfTail me t = true) :
-    ∃ args, t = .TailCallDirect me args := by
+theorem selfTail_true {me : ssa.FuncId} {fits : alloc.vec.Vec ssa.ValId → Bool} {t : ssa.SsaTerm}
+    (h : selfTail me fits t = true) :
+    ∃ args, t = .TailCallDirect me args ∧ fits args = true := by
   cases t with
   | TailCallDirect c a =>
-    simp only [selfTail, decide_eq_true_eq] at h
-    exact ⟨a, by rw [h]⟩
+    simp only [selfTail, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨a, by rw [h.1], h.2⟩
   | _ => simp [selfTail] at h
 
-theorem selfTail_remap {me : ssa.FuncId} {t t' : ssa.SsaTerm} {ids : Slice U32}
-    (h : ssa.verify.remap_term t ids = ok t') : selfTail me t' = selfTail me t := by
+theorem selfTail_remap {me : ssa.FuncId} {fits : alloc.vec.Vec ssa.ValId → Bool}
+    {t t' : ssa.SsaTerm} {ids : Slice U32}
+    (h : ssa.verify.remap_term t ids = ok t') : selfTail me fits t' = selfTail me fits t := by
   cases t with
   | Jump old args => obtain ⟨_, _, rfl⟩ := remap_jump h; rfl
   | Branch c a aa b ba => obtain ⟨_, _, _, _, rfl⟩ := remap_branch h; rfl
@@ -79,24 +68,31 @@ theorem selfTail_remap {me : ssa.FuncId} {t t' : ssa.SsaTerm} {ids : Slice U32}
     rfl
 
 theorem tailRewrite_plain {blk out : ssa.SsaBlock} {me : ssa.FuncId} {hd : ssa.BlockId}
-    {ch : Bool} {cnt : U32} (h : TailRewrite blk me hd ch cnt out)
-    (hs : selfTail me blk.term = false) : out = blk := by
+    {ch : Bool} {fits : alloc.vec.Vec ssa.ValId → Bool} {cnt : U32}
+    (h : TailRewrite blk me hd ch fits cnt out)
+    (hs : selfTail me fits blk.term = false) : out = blk := by
   unfold TailRewrite at h
   cases ht : blk.term with
   | TailCallDirect c a =>
     rw [ht] at hs
-    simp only [selfTail, decide_eq_false_iff_not] at hs
-    simp only [ht, hs, ↓reduceIte] at h
+    have hn : ¬ (c = me ∧ fits a = true) := by
+      simp only [selfTail, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hs
+      rintro ⟨h1, h2⟩
+      rcases hs with hs | hs
+      · exact hs h1
+      · rw [h2] at hs; cases hs
+    simp only [ht, hn, ↓reduceIte] at h
     exact h.2
   | _ => simp only [ht] at h; exact h.2
 
 theorem tailRewrite_self {blk out : ssa.SsaBlock} {me : ssa.FuncId} {hd : ssa.BlockId}
-    {ch : Bool} {cnt : U32} {args : alloc.vec.Vec ssa.ValId} (h : TailRewrite blk me hd ch cnt out)
-    (ht : blk.term = .TailCallDirect me args) :
+    {ch : Bool} {fits : alloc.vec.Vec ssa.ValId → Bool} {cnt : U32} {args : alloc.vec.Vec ssa.ValId}
+    (h : TailRewrite blk me hd ch fits cnt out)
+    (ht : blk.term = .TailCallDirect me args) (hf : fits args = true) :
     out.id = blk.id ∧ out.params = blk.params ∧ out.term = .Jump hd args ∧
       out.instrs.val = blk.instrs.val ++ (if ch then [] else [.RedsCheck 1#u32]) := by
   unfold TailRewrite at h
-  simp only [ht, ↓reduceIte] at h
+  simp only [ht, hf, and_self, ↓reduceIte] at h
   exact h.2
 
 /-! ### The layout -/
@@ -125,15 +121,16 @@ theorem tco_block (edit : TcoConcreteEdit p q fi) {b : Nat} (hb : b < edit.origi
         (if b = 0 then edit.original.blocks.val.length else (edit.original.blocks.val[b]'hb).id.val) ∧
       (∃ pre : List ssa.SsaInstr,
         (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length b]'hj).instrs.val =
-          pre ++ tailExtra edit.original.id edit.charges (edit.original.blocks.val[b]'hb).term ∧
+          pre ++ tailExtra edit.original.id edit.fits edit.charges (edit.original.blocks.val[b]'hb).term ∧
         pre.length = (edit.original.blocks.val[b]'hb).instrs.val.length ∧
         ∀ k (hk : k < (edit.original.blocks.val[b]'hb).instrs.val.length) (hk' : k < pre.length),
           ssa.verify.set_instr_edge ((edit.original.blocks.val[b]'hb).instrs.val[k]'hk)
             edit.map.deref = ok (pre[k]'hk')) ∧
       ((∃ args, (edit.original.blocks.val[b]'hb).term = .TailCallDirect edit.original.id args ∧
+          edit.fits args = true ∧
           (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length b]'hj).term =
             .Jump edit.header args) ∨
-        (selfTail edit.original.id (edit.original.blocks.val[b]'hb).term = false ∧
+        (selfTail edit.original.id edit.fits (edit.original.blocks.val[b]'hb).term = false ∧
           ssa.verify.remap_term (edit.original.blocks.val[b]'hb).term edit.map.deref =
             ok (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length b]'hj).term)) := by
   have hfb := List.getElem?_eq_getElem hb
@@ -158,16 +155,16 @@ theorem tco_block (edit : TcoConcreteEdit p q fi) {b : Nat} (hb : b < edit.origi
     rwa [optimizer_remap_instruction] at hrun
   refine ⟨hj, ?_⟩
   rw [hg]
-  cases hst : selfTail edit.original.id (edit.original.blocks.val[b]'hb).term with
+  cases hst : selfTail edit.original.id edit.fits (edit.original.blocks.val[b]'hb).term with
   | true =>
-    obtain ⟨args, hfterm⟩ := selfTail_true hst
+    obtain ⟨args, hfterm, hfit⟩ := selfTail_true hst
     have hrelterm : rel.term = .TailCallDirect edit.original.id args := by
       rw [hfterm] at hterm
       simp only [ssa.verify.remap_term] at hterm
       exact (Result.ok_injective hterm).symm
-    obtain ⟨hid', hpar', hterm', hins'⟩ := tailRewrite_self htr hrelterm
+    obtain ⟨hid', hpar', hterm', hins'⟩ := tailRewrite_self htr hrelterm hfit
     refine ⟨by rw [hpar', hpar], by rw [hid', hid], ⟨rel.instrs.val, ?_, hlen, hpre⟩,
-      .inl ⟨args, hfterm, hterm'⟩⟩
+      .inl ⟨args, hfterm, hfit, hterm'⟩⟩
     rw [hins']
     cases edit.charges <;> simp [tailExtra, hst]
   | false =>
@@ -252,13 +249,42 @@ theorem tco_termOK (edit : TcoConcreteEdit p q fi) {t t' : ssa.SsaTerm}
     cases Result.ok_injective run
     trivial
 
-/-- The single use of `SelfTailsFit`: a rewritten self tail call's `Jump n args` fits. -/
-theorem rewritten_tail_fits (edit : TcoConcreteEdit p q fi) (fits : SelfTailsFit edit.original)
-    {b : Nat} (hb : b < edit.original.blocks.val.length) {args : alloc.vec.Vec ssa.ValId}
-    (ht : (edit.original.blocks.val[b]'hb).term = .TailCallDirect edit.original.id args) :
+/-- A rewritten self tail call's `Jump n args` fits: `rewrite_tail` only rewrites a call whose
+arguments pass the verifier's own `check_args_types` against the header's parameters. -/
+theorem rewritten_tail_fits (edit : TcoConcreteEdit p q fi) {args : alloc.vec.Vec ssa.ValId}
+    (hfit : edit.fits args = true) :
     EdgeOK edit.rewritten edit.header args.val := by
-  have e := fits b hb args ht
-  exact tco_edgeOK edit (y := ⟨0#u32⟩) e.1 (by rw [edit.headerVal]; rfl) e
+  rw [edit.fitsEq] at hfit
+  unfold Extracted.headerFits at hfit
+  split at hfit
+  · rename_i hb
+    have hcheck := check_args_types_ok _ _ _ (Extracted.TailFits.check hfit)
+    simp only [deref_val] at hcheck
+    obtain ⟨hlen, htypes⟩ := hcheck
+    have hbG : edit.header.val < edit.rewritten.blocks.val.length := by
+      rw [edit.rewrittenLen]; exact hb
+    obtain ⟨cnt, rew, hrew, htr⟩ := edit.blockRewrite _ _ (List.getElem?_eq_getElem hb)
+    have hpar : rew.params = (edit.relocated.blocks.val[edit.header.val]'hb).params := by
+      unfold TailRewrite at htr
+      split at htr
+      · split at htr
+        · exact htr.2.2.1
+        · rw [htr.2]
+      · rw [htr.2]
+    have hrewEq : edit.rewritten.blocks.val[edit.header.val]'hbG = rew :=
+      (List.getElem?_eq_some_iff.mp hrew).2
+    have hvt := edit.vtEq
+    refine ⟨hbG, by rw [hrewEq, hpar]; exact hlen, fun k hk hk' => ?_⟩
+    have hk'' : k < (edit.relocated.blocks.val[edit.header.val]'hb).params.val.length := by
+      rw [← hpar, ← hrewEq]; exact hk'
+    obtain ⟨ha, hp, he⟩ := htypes k hk hk''
+    have ep : (edit.rewritten.blocks.val[edit.header.val]'hbG).params.val[k]'hk' =
+        (edit.relocated.blocks.val[edit.header.val]'hb).params.val[k]'hk'' := by
+      simp only [hrewEq, hpar]
+    refine ⟨by rw [hvt]; exact ha, by rw [ep, hvt]; exact hp, ?_⟩
+    simp only [ep, hvt]
+    exact he
+  · cases hfit
 
 theorem tco_excOK (edit : TcoConcreteEdit p q fi) {ins ins' : ssa.SsaInstr}
     (run : ssa.verify.set_instr_edge ins edit.map.deref = ok ins') (h : ExcOK edit.original ins) :
@@ -281,14 +307,15 @@ theorem tco_excOK (edit : TcoConcreteEdit p q fi) {ins ins' : ssa.SsaInstr}
     rw [this]; exact hp
 
 theorem tailExtra_excOK (edit : TcoConcreteEdit p q fi) {t : ssa.SsaTerm} {ins : ssa.SsaInstr}
-    (h : ins ∈ tailExtra edit.original.id edit.charges t) : ExcOK edit.rewritten ins := by
+    (h : ins ∈ tailExtra edit.original.id edit.fits edit.charges t) : ExcOK edit.rewritten ins := by
   unfold tailExtra at h
   split at h
   · simp at h; subst h; intro t he; cases he
   · cases h
 
-theorem tailExtra_edge {me : ssa.FuncId} {ch : Bool} {t : ssa.SsaTerm} {ins : ssa.SsaInstr}
-    (h : ins ∈ tailExtra me ch t) : edgeOf ins = none := by
+theorem tailExtra_edge {me : ssa.FuncId} {fits : alloc.vec.Vec ssa.ValId → Bool} {ch : Bool}
+    {t : ssa.SsaTerm} {ins : ssa.SsaInstr}
+    (h : ins ∈ tailExtra me fits ch t) : edgeOf ins = none := by
   unfold tailExtra at h
   split at h
   · simp at h; subst h; rfl
@@ -326,8 +353,8 @@ theorem tco_mapped_lt (edit : TcoConcreteEdit p q fi) {t : ssa.BlockId} {t' : U3
 
 /-! ### Structure -/
 
-theorem tco_struct (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original)
-    (fits : SelfTailsFit edit.original) : StructOK edit.rewritten := by
+theorem tco_struct (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original) :
+    StructOK edit.rewritten := by
   have hlenG := tco_len edit
   obtain ⟨h00, htramp⟩ := tco_trampoline edit
   obtain ⟨⟨h0, hids, hpar, hptl, hty⟩, hblocks⟩ := hs
@@ -412,11 +439,11 @@ theorem tco_struct (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original)
       subst e
       obtain ⟨hj', -, -, ⟨pre, hins, hplen, hpre⟩, hterm⟩ := tco_block edit hbn
       refine ⟨?_, fun i hi => ?_⟩
-      · rcases hterm with ⟨args, hft, hgt⟩ | ⟨_, hrun⟩
-        · rw [hgt]; exact rewritten_tail_fits edit fits hbn hft
+      · rcases hterm with ⟨args, -, hfit, hgt⟩ | ⟨_, hrun⟩
+        · rw [hgt]; exact rewritten_tail_fits edit hfit
         · exact tco_termOK edit hrun (hblocks b hbn).1
       · have hmem : (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length b]'hj).instrs.val[i] ∈
-            pre ++ tailExtra edit.original.id edit.charges (edit.original.blocks.val[b]'hbn).term := by
+            pre ++ tailExtra edit.original.id edit.fits edit.charges (edit.original.blocks.val[b]'hbn).term := by
           rw [← hins]; exact List.getElem_mem hi
         by_cases hip : i < pre.length
         · have e2 : (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length b]'hj).instrs.val[i] = pre[i]'hip := by
@@ -424,7 +451,7 @@ theorem tco_struct (edit : TcoConcreteEdit p q fi) (hs : StructOK edit.original)
           rw [e2]
           exact tco_excOK edit (hpre i (by omega) hip) ((hblocks b hbn).2 i (by omega))
         · have e2 : (edit.rewritten.blocks.val[tcoIdx edit.original.blocks.val.length b]'hj).instrs.val[i] ∈
-              tailExtra edit.original.id edit.charges (edit.original.blocks.val[b]'hbn).term := by
+              tailExtra edit.original.id edit.fits edit.charges (edit.original.blocks.val[b]'hbn).term := by
             rcases List.mem_append.mp hmem with h | h
             · simp only [hins, List.getElem_append_right (by omega : pre.length ≤ i)]
               exact List.getElem_mem _
@@ -476,8 +503,9 @@ theorem tco_entry_split (edit : TcoConcreteEdit p q fi) (h0 : 0 < edit.original.
 
 /-! ### Definitions -/
 
-theorem tailExtra_dests {me : ssa.FuncId} {ch : Bool} {t : ssa.SsaTerm} :
-    (tailExtra me ch t).flatMap verifierDestinations = [] := by
+theorem tailExtra_dests {me : ssa.FuncId} {fits : alloc.vec.Vec ssa.ValId → Bool} {ch : Bool}
+    {t : ssa.SsaTerm} :
+    (tailExtra me fits ch t).flatMap verifierDestinations = [] := by
   unfold tailExtra; split <;> rfl
 
 theorem tco_defs_block (edit : TcoConcreteEdit p q fi) {b : Nat}
@@ -524,8 +552,9 @@ theorem tco_defs_perm (edit : TcoConcreteEdit p q fi) (h0 : 0 < edit.original.bl
 
 /-! ### Segment offsets and block bases -/
 
-theorem tailExtra_segOffset {me : ssa.FuncId} {ch : Bool} {t : ssa.SsaTerm} (k : Nat) :
-    segOffset (tailExtra me ch t) k = 0 := by
+theorem tailExtra_segOffset {me : ssa.FuncId} {fits : alloc.vec.Vec ssa.ValId → Bool} {ch : Bool}
+    {t : ssa.SsaTerm} (k : Nat) :
+    segOffset (tailExtra me fits ch t) k = 0 := by
   unfold tailExtra; split
   · cases k <;> simp [segOffset, segEdgeCount, edgeOf]
   · simp [segOffset]

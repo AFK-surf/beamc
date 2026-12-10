@@ -10,13 +10,13 @@ open BeamcProofs.Ssa
 open BeamcProofs.Opt.Extracted.TcoConcrete (TcoConcreteEdit tco_concrete_output)
 
 /-- One transforming tco edit preserves `VerifiedFacts`. The size of the output is a premise
-(`SizeOK`, checked by `check_size` at stage end), and so is `SelfTailsFit`. -/
+(`SizeOK`, an open premise on the output of a growing pass). -/
 theorem tco_edit_preserves {p q : ssa.SsaProgram} {fi : Usize} (edit : TcoConcreteEdit p q fi)
     (h : VerifiedFacts edit.original) (rows : RowsFit edit.original.blocks.val)
-    (size : SizeOK edit.rewritten) (fits : SelfTailsFit edit.original) :
+    (size : SizeOK edit.rewritten) :
     VerifiedFacts edit.rewritten := by
   obtain ⟨struct, blocks, reds, rowsG, ⟨G', runG⟩, nodupG, inRangeG⟩ :=
-    tco_shape edit h rows size fits
+    tco_shape edit h rows size
   obtain ⟨G, defs, runF, hcol, _, _⟩ := h.dom
   have fitsG : FullPassSound.Gvn.instructionCount edit.rewritten.blocks.val < 2 ^ 32 :=
     so_instr_sum_lt rowsG
@@ -30,17 +30,17 @@ theorem tco_edit_preserves {p q : ssa.SsaProgram} {fi : Usize} (edit : TcoConcre
 /-- **`opt.tco.tco` preserves `VerifiedFacts`** of the function it rewrites; the other functions
 are unchanged.
 
-`SelfTailsFit f` is needed: an entry `b0(v0)` ending in `TailCallDirect me []` becomes
-`Jump 1 []`, which fails `check_args_types`. In production `opt::wf`'s callee check together
-with `HeaderOK` implies it; it is removed once `rewrite_tail` checks the match (Front K).
-The output's size bounds (`SizeOK`) are provided by `check_size` at stage end. -/
+`rewrite_tail` turns a self tail call into a jump only when its arguments pass the verifier's
+own `check_args_types` against the old entry's parameters, so every new jump is well formed;
+a self tail call that does not fit stays a tail call. The output's size bounds (`SizeOK`) are
+an open premise on the output of a growing pass. -/
 theorem tco_preserves {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Facts} {count : U32}
     (run : opt.tco.tco p fi fx = ok (count, q, fx'))
     (hblksBound : ∀ f, p.functions.val[fi.val]? = some f → f.blocks.val.length ≤ U32.max)
     (hvtBound : ∀ f eb, p.functions.val[fi.val]? = some f → f.blocks.val[0]? = some eb →
       f.val_types.val.length + eb.params.val.length ≤ U32.max)
     {f : ssa.SsaFunction} (hf : p.functions.val[fi.val]? = some f)
-    (h : VerifiedFacts f) (rows : RowsFit f.blocks.val) (fits : SelfTailsFit f)
+    (h : VerifiedFacts f) (rows : RowsFit f.blocks.val)
     (size : ∀ g, q.functions.val[fi.val]? = some g → SizeOK g) :
     ∀ g, q.functions.val[fi.val]? = some g → VerifiedFacts g := by
   intro g hg
@@ -54,6 +54,6 @@ theorem tco_preserves {p q : ssa.SsaProgram} {fi : Usize} {fx fx' : opt.facts.Fa
       simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_self hin] at hg
       exact (Option.some.inj hg).symm
     subst hgr
-    exact tco_edit_preserves edit h rows (size _ hg) fits
+    exact tco_edit_preserves edit h rows (size _ hg)
 
 end BeamcProofs.Opt.Preserve

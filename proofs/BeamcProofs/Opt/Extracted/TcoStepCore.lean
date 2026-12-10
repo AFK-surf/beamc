@@ -160,9 +160,11 @@ theorem body_after_charge_not_charge_pc (env : TcoEnv edit hpwf hsrc htgt)
     {b : Nat} {origBlk : ssa.SsaBlock} {args : alloc.vec.Vec ssa.ValId}
     (hb : edit.original.blocks.val[b]? = some origBlk)
     (htm : origBlk.term = .TailCallDirect edit.original.id args)
+    (hfit : edit.fits args = true)
     {b' : Nat} {origBlk' : ssa.SsaBlock} {args' : alloc.vec.Vec ssa.ValId}
     (hb' : edit.original.blocks.val[b']? = some origBlk')
     (htm' : origBlk'.term = .TailCallDirect edit.original.id args')
+    (hfit' : edit.fits args' = true)
     (hch : edit.charges = false) :
     env.tgtPc (env.targetBlock b) (origBlk.instrs.val.length + 1) ≠
       env.tgtPc (env.targetBlock b') origBlk'.instrs.val.length := by
@@ -170,18 +172,19 @@ theorem body_after_charge_not_charge_pc (env : TcoEnv edit hpwf hsrc htgt)
   unfold tgtPc at heq
   have hrewLen : ∀ x ob a, edit.original.blocks.val[x]? = some ob →
       ob.term = .TailCallDirect edit.original.id a →
+      edit.fits a = true →
       ∃ rb, edit.rewritten.blocks.val[env.targetBlock x]? = some rb ∧
         rb.instrs.val.length = ob.instrs.val.length + 1 := by
-    intro x ob a hxo hxt
+    intro x ob a hxo hxt hxf
     obtain ⟨relB, hrelAt, _, hrelILen, _, hrelT⟩ := edit.blockRel x ob hxo
     obtain ⟨_, rewB, hrewAt, htr⟩ := edit.blockRewrite _ relB hrelAt
     have hrelTm : relB.term = .TailCallDirect edit.original.id a := by
       rw [hxt] at hrelT; simp [opt.ir.term_remap_blocks] at hrelT; exact hrelT.symm
     unfold TailRewrite at htr
-    simp only [hrelTm, ↓reduceIte, hch, Bool.false_eq_true] at htr
+    simp only [hrelTm, hxf, and_self, ↓reduceIte, hch, Bool.false_eq_true] at htr
     exact ⟨rewB, hrewAt, by simp [htr.2.2.2.2, hrelILen]⟩
-  obtain ⟨rewB, hrewB, hrewBLen⟩ := hrewLen b origBlk args hb htm
-  obtain ⟨rewB', hrewB', hrewBLen'⟩ := hrewLen b' origBlk' args' hb' htm'
+  obtain ⟨rewB, hrewB, hrewBLen⟩ := hrewLen b origBlk args hb htm hfit
+  obtain ⟨rewB', hrewB', hrewBLen'⟩ := hrewLen b' origBlk' args' hb' htm' hfit'
   by_cases hcmp : env.targetBlock b = env.targetBlock b'
   · have hbe : b = b' := by
       unfold targetBlock at hcmp
