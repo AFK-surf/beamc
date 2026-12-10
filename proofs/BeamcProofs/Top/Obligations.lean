@@ -18,6 +18,7 @@ import BeamcProofs.Top.Resumable
 import BeamcProofs.Refine.Stage
 import BeamcProofs.Sim.SsaToMach.GCBridge
 import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
+import BeamcProofs.Top.Fragment
 
 namespace BeamcProofs.Top
 
@@ -265,9 +266,13 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   say nothing about that program. -/
   literalsDecode : ∀ m ∈ st.beam.modules.val, ∃ values,
     Frontend.literalValues model.link m.literals.val = ok values
-  /-- [O] `DECODE-PROJ` (Front C): the reference front end accepts every module, so the source
-  program exists. Its failure means the module is outside the modelled BEAM fragment. -/
+  /-- [O] `DECODE-PROJ` (E1): the reference front end accepts every module **inside the modelled
+  fragment** (`Fragment.InFragment`, one field per `SCOPE-FRAGMENT` row), so the source program
+  exists. What remains here is the totality of `projectModules` on that fragment; the fragment
+  itself is a premise of the top theorems (`inFragment`). -/
   sourceProjects : ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+    (∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
     ∃ raw names, LiftSourceNames.projectModules model.link plan
       (moduleLiterals model.link st.beam.modules.val) = some (raw, names)
   /-- [O] `BOOT-EXPORT` (Front C / loader model): every entry the loader can start is an export of

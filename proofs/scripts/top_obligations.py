@@ -112,6 +112,40 @@ ENCODE_GAPS = [
     "ENC-X86-SIDE (Front B): side conditions of the x86 straight-op lemmas (emitter buffer bound, the register ranges and side conditions of each Encoded* branch, including LoadIdx index != rsp: i.val != 4, since SIB index 100 without REX.X means no index; the selector today uses only s0 = r10 there, mach.rs LoadIdx selection) shown for every op the selector emits",
     "ENC-A64-SIDE (Front B): side conditions of the A64 straight-op lemmas (the hnf no-fusion premise, FragA64 register ranges) shown for every op the selector emits",
 ]
+# Owners of the optimizer input premise rows: K2's per-pass preservation line
+# shrinks; rows on Route B's path move to Front K; rows with no work in flight are orphans.
+INPUT_OWNERS = {
+    "1": "Front K (Route B validator + verify_code(g) in the wrapper)",
+    "8": "Front K (Route B validator + verify_code(g))",
+    "12": "Front K (Route B validator + verify_code(g))",
+    "16": "Front K (Route B validator + verify_code(g))",
+    "6": "orphan (bsm hoist); closing it by tco_preserves needs SizeOK of the tco output, which has no runtime source since #912 was reverted",
+    "9": "orphan (sroa_phis output)",
+}
+# SCOPE-FRAGMENT: one row per field of Top/Fragment.lean's InFragment (read mechanically); the
+# owner, the closing PR, as the lines reported them. A field without
+# an entry here fails the census.
+SCOPE_FRAGMENT_OWNERS = {
+    "frame": "F1 frame (13, 136, 172; 14/15 rejected by the OTP 29 loader): F-A PR-1",
+    "typeTests": "F2 type tests: F-A PR-1",
+    "floats": "F3 floats incl. FReg (96-102; 94/95 rejected by the OTP 29 loader): F-B 'float register opcodes'",
+    "tupleRecord": "F4 set_tuple_element / get_record_field: F-B 'set_tuple_element, get_record_field and OTP record model'",
+    "bits": "F5 bit syntax (118, 133, 138-143): F-B 'UTF, float and writable bitstring opcodes'",
+    "timeout": "F6 timeout: F-A PR-1",
+    "metadata": "F7 nif_start / on_load: F-A PR-3",
+    "testHeap": "S1 test_heap with an allocation list: F-A PR-1",
+    "startMatch": "S2 bs_start_match4 fail atom resume: F-B bitstring PR",
+    "bitFlags": "S3 native / unusual flags: F-B bitstring PR",
+    "createBin": "S4 bs_create_bin unit / all / system_limit: F-B bitstring PR",
+    "bsMatch": "S5 bs_match =:= value >= 2^width: F-B proposes a faithful refusal (the OTP loader merges adjacent =:=, erlc does not produce it); stays counted until the lead rules",
+    "putRecord": "S6 put_record external / {M,N} of another module (whole-program record table in projectModules): F-B record PR",
+    "fieldLists": "S7 odd-length field lists: unowned",
+    "atomsUnique": "U1 atom names distinct: E1 relaxes the reference (OTP accepts duplicates), after this PR",
+    "exportsUnique": "U2 export keys distinct: beamc rejects at encode, invisible in Lean; pending the lead",
+    "funIndexUnique": "U3 FunT index distinct: beamc and OTP differ; pending the lead",
+    "funLabelUnique": "U4 FunT label distinct: compiler fail-closed check (R1), unscheduled",
+    "recordsUnique": "U5 record and field names distinct: beamc and OTP differ; pending the lead",
+}
 # Scope: one row per translation validator the conclusion relies on that does not run in a default
 # build. The conclusion covers only builds in which it ran. A row is deleted when the
 # validator is on by default and covers the cache path; it goes on by default once its cost is
@@ -125,7 +159,29 @@ SCOPE_VERIFY = [
 # Spec / production mismatches found by the lines (non-mechanical): the Lean semantics disagrees
 # with what production does; each closes by changing the spec or by an invariant every pass keeps.
 SPEC_MISMATCH = [
+    "BOOL-REP (Front C, S-BOOLREP): the reference model has two FullVal forms of one boolean (.bool and the atoms true / false); type tests and comparisons put .bool into Term registers, where exactEq, compareWithFuel, isAtom, select / map keys, External and condBr treat it differently from OTP and from production, whose finish_bool (mach.rs finish_bool) always writes the atom word into a Term register. Close by one representation in the value model plus a canonical-form invariant",
 ]
+# The source semantics' own gaps, counted from the spec (mechanical): `.malformed` results make a
+# step stuck, and SafeFrom excludes stuck runs as undefined behavior, so a place where the spec is
+# merely unwritten makes the theorem easier. Front C / P1 split them into .undefined (OTP leaves it
+# undefined; stays) and .unmodeled (counted, closes by writing the spec); until then all count as
+# one row. The number shown is only the textual occurrences of `.malformed` in every Spec/*.lean
+# file: it also counts the constructor declaration, branches that only pass it on, predicates and
+# comments, and it misses places that return `.stuck` directly (for example LiftGuard's
+# missingClosure, FullBeamSpec's decode branches). Producing sites are counted once the split
+# gives them a constructor of their own (`.unmodeled`).
+SPEC_MALFORMED_DIR = "Spec"
+# Known spec / OTP disagreements recorded by SpecFuzz (mechanical: one row per discrepancy class of
+# proofs/SpecFuzz/corpus/known.tsv; owner F-B; a row closes when its class has no case left there).
+KNOWN_TSV = "SpecFuzz/corpus/known.tsv"
+# Outside the theorem: compiler output not in Image (owner open).
+IMAGE_DATA = "IMAGE-DATA (owner to be named): Image has only text, stackMap and redsSites (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, export table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
+RT_RECVWAIT = "RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is a runtime call with no EventEdge of its own; that it agrees with runtime.wait (message arrival while waiting) is assumed, not stated. Close by fixing its ABI and adding the edge plus a NativeModel.Coherent clause"
+# Spine vs leaf (reporting only): the items every end-to-end instance needs, whatever the program.
+SPINE_FIELDS = ["simulates", "progress", "liftHop", "lowHop"]
+SPINE_LAYERS = ["BACKEND-COMPOSE: premises", "MachEv (G1)", "Route B validators"]
+SPINE_CLOSURE = "no dated closing PR for any spine item"
+
 # Layer 5: large items; their sub-task counts are owned by the line (non-mechanical).
 # Weights (rule R8): a field that merged several earlier items carries their number,
 # so merging never lowers OPEN TOTAL; once its owner splits it into sub-tasks the weight becomes
@@ -140,13 +196,51 @@ LOWHOP_OPEN = [
     "L6b literal_placement::sink unfolding (review of #940/#944): split `sink input = ok output` into its extracted plan/apply_moves case (has_large_pool = true, covered by apply_moves_stage) and the small-pool identity case (has_large_pool = false => plan empty => apply_moves identity); plus the model <-> extraction equation LowerRtPlacement.rebuildHeapChecks = extracted lower_rt.rebuild_heap_checks (removable by extraction)",
     "L-LIVE-D1 LiveStepSound beyond the current CoreToFullSsa image (lead ruling 2026-12-10): LiveStep.live_step uses reachable_no_handlers / reachable_no_call_handler (no handler, no caught call, no extended row in the image); when D1 adds extended rows, exception calls and handlers, add the extended-row and handler branches (relation and statement unchanged); .blocked / receive / wait are handled only structurally today (no translated step blocks) and must be covered for real; LiveRoots.reachable_caller_sites / stateRel_of_rootsKept(_term) rely on the same image (instr_not_ext; grow_raise uses NoReferenceHandlers): after D1 Grow must also cover pushes with a callHandler, unwinding to a handler frame, and the extended-row branches",
 ]
+# OPT-IN-LINK (C3, D1): SSA forms the lifter produces that CoreToFullSsa / programExt cannot
+# translate yet (D1 a-d already covered 18). One row per group; the spec owner
+# of the matching source-side group is in brackets (SCOPE-FRAGMENT counts the source side apart).
+OPT_IN_LINK_OPEN = [
+    "TypeTest: the other 11 kinds (lift.rs:3079) [F-A F2]",
+    "IsFunctionArity / IsTaggedTuple / IsNativeRecord / IsRecordAccessible (lift.rs:3100/3112/3124/3138) [F-A F2]",
+    "HasMapFields, Bool form (lift.rs:3148) [Front C]",
+    "TupleSetElement (lift.rs:3245) [F-B F4]",
+    "GetRecordField / PutRecord incl. anonymous update (lift.rs:3670/3807) [F-B F4]",
+    "FloatArith Add/Sub/Mul/Div/Neg (lift.rs:3415, 3426) [F-B F3]",
+    "RecvTimeout (lift.rs:2982) [F-A F6]",
+    "BsMatchString / BsEqual, Bool form (lift.rs:3564/4144) [Front C]",
+    "BsGet / BsSkip Float and Utf8/16/32 (lift.rs:3579, 3607, 3627) [F-B F5]",
+    "BsInitWritable (lift.rs:3467) [C3 D1-e batch 1, translation only]",
+    "NifStart: old marker [] (C3 batch 1) / query [M,F,A] needs a runtime oracle (Front C) (lift.rs:2615/2625)",
+    "flag variants: BsGet Integer native/aligned, BsGet Binary flags != 0, BsSkip Integer flags != 0, BsCreateBin native/other flags (lift.rs:3579/3591/4115, lift_bs_create) [C3 batch 1]",
+]
+# P-LOWSEM-LINK (C3, D1): forms only lower_rt produces.
+LOWLINK_OPEN = [
+    "FloatArithUnchecked (lower_rt.rs:3309) [spec: Front C]",
+    "PutRecord split (lower_rt.rs:2852) [spec: Front C; the opcode itself is OPT-IN-LINK row 5]",
+]
 WEIGHTS = {
-    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending"),
+    "liftHop": (6, "absorbed: LIFT-AGREE, LIFT-COVER, LIFT-DIVERGE, LIFT-BLOCK, LIFT-REPR, RESUME-SCOPE lift (#925); Front C decomposition pending; L2-L4 cover only the fragment the reference front end decodes today, and an L4b row is added when an F group of SCOPE-FRAGMENT lands"),
+    "inputLinks": (len(OPT_IN_LINK_OPEN), "C3 D1 inventory: " + "; ".join(OPT_IN_LINK_OPEN)),
+    "lowLinks": (len(LOWLINK_OPEN), "C3 D1 inventory: " + "; ".join(LOWLINK_OPEN)),
     "lowHop": (len(LOWHOP_OPEN), "owner decomposition: C2 L1-L6, open: " + "; ".join(LOWHOP_OPEN) + "; absorbed P-LOWSEM, LOW-BLOCK, RESUME-SCOPE lower_rt = 3"),
     "simulates": (9, "owner decomposition: V2 G1 MachEv, G2 FullRepr (P-REPR), L1 37 MachOp symbolic steps (on x86 with the Mach env instantiated as logicFlags = shiftFlags = true, which the peephole CmpRI 0 elimination in mach/peephole.rs relies on: CmpZeroFlags::All / ZeroOnly must match flags := (r, 0) / xflags := zero r; the Mach-to-ISA side is proved for both values), L2 SSA symbolic semantics vs FullSsa.exec* (closes only when it holds for the extracted ssa_sym definitions, or the hand-written SsaSym/Mirror.lean is proved equal to them; theorems about the mirror alone do not lower this weight), L3 representation rewrite rules, L4 R-RT contracts into EventABI, L5 traversal + block-entry contract E(c), in-block loop lexicographic rank, L7 SelectionRootsSound; G1/G2 moved here from the compose premises"),
 }
 # Items the optimizer stage instances absorbed (#925); replaced by K2 / Route B decomposition.
-OPTIMIZER_ABSORBED = ["OPT-BLOCK", "OPT-OUT-LINK", "RESUME-SCOPE optimizer"]
+OPTIMIZER_ABSORBED = [
+    "OPT-BLOCK (pass proofs that borrow reference_step_unblocked; need .blocked branches once programExt has receive rows; P2 lists the files)",
+    # OPT-OUT-LINK (C3, D1): forms only the optimizer produces
+    "OPT-OUT-LINK FloatArith(Sqrt) (opt/unbox.rs:300) [spec: Front C]",
+    "OPT-OUT-LINK FloatCmp (opt/unbox.rs:121) [spec: Front C]",
+    "OPT-OUT-LINK FloatTrunc (opt/unbox.rs:385) [spec: Front C]",
+    "OPT-OUT-LINK IntBitOp (opt/spec.rs:620,656; opt/unbox.rs:822,837) [spec: Front C]",
+    # RESUME-SCOPE optimizer, split by pass family: proved families whose resumable hop
+    # is not handed over yet; the 7 families P2-a/b migrated (identity, GVN, DCE, Fold, Forward,
+    # RU, merge) are not listed
+    "RESUME-SCOPE TCO (P2)", "RESUME-SCOPE Licm (P2)", "RESUME-SCOPE Peephole (P2)",
+    "RESUME-SCOPE Cfg (P2)", "RESUME-SCOPE Sink (P2)", "RESUME-SCOPE UnboxFloats (P2)",
+    "RESUME-SCOPE UnboxInts (P2)", "RESUME-SCOPE Bsm (P2)", "RESUME-SCOPE Sroa (P2)",
+    "RESUME-SCOPE FullTrace bypass (P2)",
+]
 
 LARGE = {
     "lowHop": "C2, sub-tasks LOWHOP_OPEN (L2, L3, L5 discharged); blocked by D1 (Front C: CoreToFullSsa coverage of MakeCons / Recv* / exc calls / Switch / Raise)",
@@ -184,6 +278,7 @@ THEOREM_BINDERS = {
     "obligations": ("open", "EndToEndObligations: OPEN TOTAL"),
     "coherent": ("premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"),
     "linked": ("premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"),
+    "fragment": ("premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"),
 }
 # Hypotheses inside the conclusion (read from Top.lean): "domain" rows only range the statement
 # over its subject; "premise" rows are guaranteed outside the proof and counted in PREMISES.
@@ -196,10 +291,14 @@ CONCLUSION_PREMISES = [(k, v[1]) for k, v in CONCLUSION_ANTECEDENTS.items() if v
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
-    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt; and the native wait (a runtime call, ABI to be fixed by V2's R-RT-RecvWait) agrees with runtime.wait. The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
-    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress"),
+    ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt (that the native wait agrees with runtime.wait is not trusted: it is the open row RT-RECVWAIT). The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
+    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress; the atoms beamrt interns for native-record errors are Runtime.badfieldAtom / novalueAtom (F-B F4)"),
     ("TCB-COMPILER-ID", "the V3 key's compiler identity compiler_id::compiler_digest() (SHA-256 of the running image's bytes: Linux /proc/self/exe; other Unix the own path with (dev, ino, size, mtime) checked before and after hashing, else no cache; OpenBSD no cache) is the binary actually running; residual on non-Linux: a replacement between exec and the first digest request (was META-V3-ID; not provable in Lean; backend_cache::build_id: B2 V1.7b)"),
     ("TCB-CACHE-DIR", "the v3_cache / backend_cache directories are written only by beamc processes (premise of META-V3-BIND: the entry digest has no secret, so it does not stop another writer)"),
+    ("TCB-ISA", "the Lean ISA models (Spec x86 / AArch64 step relations, decoders) are faithful to the hardware for the instructions beamc emits"),
+    ("TCB-REFSEM", "the reference semantics (FullBeam / LiftGuard.sourceStep, FullPrim, Runtime) is faithful to OTP 29.1.2: the north star the conclusion is stated against; the evidence today is only SpecFuzz's Prim.eval-level differential (known disagreements are the SPEC-OTP rows), no module-level differential yet"),
+    ("TCB-AENEAS", "Charon / Aeneas extraction: the extracted Lean functions (BeamcCore/*) behave as the Rust functions of beamc-core they are extracted from"),
+    ("TCB-LEAN", "the Lean 4 kernel (4.36) and the three standard axioms propext, Classical.choice, Quot.sound"),
     ("TCB-SHA256", "SHA-256 collision resistance: content-addressed backend_cache (B2 V1.7b) and v3_cache (Front K Route B §9b) keys"),
 ]
 
@@ -301,6 +400,19 @@ def encode_opaque_rules(root):
     return rows
 
 
+def fragment_fields(root):
+    src = open(root + "/BeamcProofs/Top/Fragment.lean").read()
+    body = re.search(r"^structure InFragment .*?where\n(.*?)\n(?:end|\S)", src, re.S | re.M)
+    if not body:
+        fail("structure InFragment not found in Top/Fragment.lean")
+    fields = re.findall(r"^  (\w+) :", body.group(1), re.M)
+    missing = sorted(set(fields) - set(SCOPE_FRAGMENT_OWNERS))
+    stale = sorted(set(SCOPE_FRAGMENT_OWNERS) - set(fields))
+    if missing or stale:
+        fail("SCOPE_FRAGMENT_OWNERS out of sync with InFragment: missing %s, stale %s" % (missing, stale))
+    return fields
+
+
 def theorem_binders(root):
     src = open(root + "/BeamcProofs/Top.lean").read()
     names = set()
@@ -376,6 +488,38 @@ def mach_ops(root):
     return ctors, covered
 
 
+def spec_malformed(root):
+    import glob
+    paths = sorted(glob.glob(root + "/BeamcProofs/" + SPEC_MALFORMED_DIR + "/*.lean"))
+    if not paths:
+        fail("no Lean files under BeamcProofs/" + SPEC_MALFORMED_DIR)
+    out = []
+    for path in paths:
+        n = open(path).read().count(".malformed")
+        if n:
+            out.append((path.rsplit("/BeamcProofs/", 1)[1], n))
+    return out
+
+
+def known_classes(root):
+    path = root + "/" + KNOWN_TSV
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        fail("cannot read " + path)
+    counts = {}
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) != 6:
+            fail("%s: expected 6 tab-separated columns: %r" % (KNOWN_TSV, line[:80]))
+        counts[cols[5]] = counts.get(cols[5], 0) + 1
+    if not counts:
+        fail("%s has no case: SPEC-OTP would read as closed" % KNOWN_TSV)
+    return sorted(counts.items(), key=lambda kv: -kv[1])
+
+
 def main(obligations_file):
     src = open(obligations_file).read()
     root = obligations_file.rsplit("/BeamcProofs/", 1)[0]
@@ -404,12 +548,15 @@ def main(obligations_file):
     ctors, covered = mach_ops(root)
     premises = input_premises(root)
     effect = effect_ops(root)
+    fragment = fragment_fields(root)
     env_ops = effect_ops(root, "EnvEffectOp")
     parts = [set(effect), set(env_ops), set(MACH_CONTROL), set(MACH_EVENT_OPS), set(MACH_DATA_NO_EFFECT)]
     if sum(len(x) for x in parts) != len(ctors) or set().union(*parts) != set(ctors):
         fail("MachOp split (EffectOp / EnvEffectOp / control / MachEv / no effOp meaning) is not a partition of %s"
              % " ".join(ctors))
     opaque_rules = encode_opaque_rules(root)
+    malformed = spec_malformed(root)
+    known = known_classes(root)
 
     expanded = {"compose", "driver"} | {f[1] for f in census["OptimizerParts"]}
     plain = [f for f in obl if f[1] not in expanded]
@@ -439,14 +586,21 @@ def main(obligations_file):
         ("optimizer: input premises of proved passes (Top/OptimizerInputs.lean)", len(premises),
          "mechanical"),
         ("optimizer: 7 Route B validators + forward wiring", len(OPTIMIZER_ITEMS), "non-mechanical"),
-        ("optimizer: items absorbed by the stage instances (%s)" % ", ".join(OPTIMIZER_ABSORBED),
-         len(OPTIMIZER_ABSORBED), "non-mechanical, until K2 / Route B decomposition"),
+        ("optimizer: items absorbed by the stage instances (OPT-BLOCK, OPT-OUT-LINK x4, RESUME-SCOPE by family x10)",
+         len(OPTIMIZER_ABSORBED), "non-mechanical"),
         ("OPT-EXT: optimizer pass theorems restricted to reference programs", len(OPT_EXT_ITEMS),
          "non-mechanical, rows with file:line"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
+        ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
+        ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known.tsv, %d cases)" % sum(n for _, n in known),
+         len(known), "mechanical (classes of %s)" % KNOWN_TSV),
+        ("SPEC-UNMODELED: spec gaps that make a step stuck, not yet split into undefined / unmodeled (%d textual .malformed occurrences)"
+         % sum(n for _, n in malformed), 1, "mechanical count, one row"),
+        ("IMAGE-DATA: compiler data sections outside Image", 1, "non-mechanical"),
+        ("RT-RECVWAIT: native wait agrees with runtime.wait (moved out of TCB-ORACLE)", 1, "non-mechanical"),
         ("BOOT-CLOSURE: processes started with a closure value (spawn/1, spawn/3 with a fun)", 1,
          "non-mechanical"),
         ("META removable by extraction", len(META_REMOVABLE), "non-mechanical"),
@@ -468,6 +622,20 @@ def main(obligations_file):
     print("(sub-goals, not counted: %d)" % len(sub))
     for label, n, kind in layers:
         print("  %3d  %-70s [%s]" % (n, label, kind))
+    field_names = {f[1] for f in plain + deliver}
+    missing = [x for x in SPINE_FIELDS if x not in field_names]
+    if missing:
+        fail("SPINE_FIELDS names fields that are not counted: %s" % ", ".join(missing))
+    spine_fields = sum(weight(f[1]) for f in plain + deliver if f[1] in SPINE_FIELDS)
+    spine_layers = 0
+    for x in SPINE_LAYERS:
+        hits = [n for label, n, _ in layers if x in label]
+        if len(hits) != 1:
+            fail("SPINE_LAYERS entry %r matches %d layers, not exactly one" % (x, len(hits)))
+        spine_layers += hits[0]
+    spine = spine_fields + spine_layers
+    print("\n  SPINE %d / LEAF %d  (spine: %s, %s; %s)" % (
+        spine, total - spine, ", ".join(SPINE_FIELDS), ", ".join(SPINE_LAYERS), SPINE_CLOSURE))
     print("\n  top-level [O] fields:")
     for f in plain + deliver:
         big = LARGE.get(f[1])
@@ -492,7 +660,7 @@ def main(obligations_file):
         print("    " + p)
     print("  optimizer input premises (Top/OptimizerInputs.lean):")
     for row, name, subject in premises:
-        print("    row %-3s %-70s %s" % (row, name, subject))
+        print("    row %-3s %-70s %s  [owner: %s]" % (row, name, subject, INPUT_OWNERS.get(row, "K2")))
     print("  optimizer items:")
     for p in OPTIMIZER_ITEMS:
         print("    " + p)
@@ -503,12 +671,23 @@ def main(obligations_file):
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
+    print("  SCOPE-FRAGMENT rows (InFragment fields):")
+    for f in fragment:
+        print("    %-16s %s" % (f, SCOPE_FRAGMENT_OWNERS[f]))
     print("  SCOPE-VERIFY items:")
     for p in SCOPE_VERIFY:
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
         print("    " + p)
+    print("  SPEC-OTP classes (owner F-B; a class closes when known.tsv has no case of it):")
+    for cls, n in known:
+        print("    %4d  %s" % (n, cls))
+    print("  SPEC-UNMODELED (textual .malformed occurrences per file, not producing sites; see SPEC_MALFORMED_DIR):")
+    for rel, n in malformed:
+        print("    %4d  %s" % (n, rel))
+    print("  " + IMAGE_DATA)
+    print("  " + RT_RECVWAIT)
     print("  encode opaque rules (verify_encoded):")
     for rid, what, funs, items in opaque_rules:
         print("    %-18s %s: %s  [%s]" % (rid, what, funs, items))

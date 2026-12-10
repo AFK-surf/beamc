@@ -1,0 +1,99 @@
+/-
+The modelled fragment (`SCOPE-FRAGMENT`): which decoded modules the reference front end
+(`LiftGuard.projectSource`) is expected to accept. Each conjunct of `InFragment` is one
+`SCOPE-FRAGMENT` row of `top-obligations.sh`; proving `DECODE-PROJ` from `InFragment` is the
+remaining obligation.
+-/
+import BeamcProofs.Sim.BeamToSsa.LiftGuard
+
+namespace BeamcProofs.Top.Fragment
+
+open Aeneas.Std BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim.BeamToSsa
+
+/-- Every instruction of `m` whose opcode is in `ops` lowers under the reference front end
+(`LiftGuard.lowerSource`, the per-instruction step of both `projectModule` and
+`extendedModule`). The quantifier ranges over **all** of `m.code`, reachable or not: the reference
+front end lowers every entry. For a group with no reference branch this says that no opcode of
+the group occurs. -/
+def GroupLowers (link : Frontend.Linkage) (m : beamc_core.beam.BeamModule)
+    (literals : List (Option FullVal)) (ops : List Nat) : Prop :=
+  ∀ ctx, Frontend.moduleContext link m literals = some ctx →
+    ∀ (index : Nat) (ins : beamc_core.beam.BeamInstr), m.code.val[index]? = some ins →
+      ins.opcode.val ∈ ops →
+      ∀ pc : Nat, ctx.offsets[index]? = some pc → (LiftGuard.lowerSource ctx pc ins).isSome
+
+/-! ### Opcode groups the production lifter accepts and the reference front end has no branch
+for (measured on OTP 29.1.2: modules of `stdlib` / of all OTP applications using the group) -/
+
+/-- `F1` frame: `allocate_heap` 13, `allocate_zero` 14, `allocate_heap_zero` 15, `trim` 136,
+`init_yregs` 172 (stdlib 89/98 use one). -/
+def frameOps : List Nat := [13, 14, 15, 136, 172]
+/-- `F2` type tests: `is_integer` 45, `is_float` 46, `is_number` 47, `is_pid` 49,
+`is_reference` 50, `is_port` 51, `is_binary` 53, `is_list` 55, `is_function` 77,
+`is_boolean` 114, `is_function2` 115, `is_bitstr` 129, `is_tagged_tuple` 159,
+`is_any_native_record` 186, `is_native_record` 187, `is_record_accessible` 190. -/
+def typeTestOps : List Nat := [45, 46, 47, 49, 50, 51, 53, 55, 77, 114, 115, 129, 159, 186, 187, 190]
+/-- `F3` floats: `fclearerror` 94, `fcheckerror` 95, `fmove` 96, `fconv` 97, `fadd` 98,
+`fsub` 99, `fmul` 100, `fdiv` 101, `fnegate` 102. -/
+def floatOps : List Nat := [94, 95, 96, 97, 98, 99, 100, 101, 102]
+/-- `F4` tuples and records: `set_tuple_element` 67, `get_record_field` 191. -/
+def tupleRecordOps : List Nat := [67, 191]
+/-- `F5` bit syntax: `bs_get_float2` 118, `bs_init_writable` 133, `bs_get_utf8` 138,
+`bs_skip_utf8` 139, `bs_get_utf16` 140, `bs_skip_utf16` 141, `bs_get_utf32` 142,
+`bs_skip_utf32` 143. -/
+def bitOps : List Nat := [118, 133, 138, 139, 140, 141, 142, 143]
+/-- `F6` receive: `timeout` 22. -/
+def timeoutOps : List Nat := [22]
+/-- `F7` metadata: `on_load` 149, `nif_start` 179. -/
+def metadataOps : List Nat := [149, 179]
+
+/-! ### Opcodes the reference front end decodes only for some operand shapes the lifter accepts -/
+
+/-- `S1` `test_heap` 16 with an allocation list (reference: `[Unsigned, Unsigned]` only). -/
+def testHeapOps : List Nat := [16]
+/-- `S2` `bs_start_match4` 170 whose fail operand is an atom other than `no_fail` (`resume`). -/
+def startMatchOps : List Nat := [170]
+/-- `S3` bit-syntax flags the reference does not model (`native`, flag bits outside {2, 4},
+improper flag lists): `bs_get_integer2` 117, `bs_get_binary2` 119, `bs_skip_bits2` 120. -/
+def bitFlagsOps : List Nat := [117, 119, 120]
+/-- `S4` `bs_create_bin` 177: a `LiteralInt` unit, or flags as in `S3`. -/
+def createBinOps : List Nat := [177]
+/-- `S5` `bs_match` 182: an `=:=` value ≥ 2^width, or flags as in `S3`. -/
+def bsMatchOps : List Nat := [182]
+/-- `S6` `put_record` 189 naming `_` or an external record, or a record missing from `Recs`. -/
+def putRecordOps : List Nat := [189]
+/-- `S7` odd-length field lists: `put_map_assoc` 154, `put_map_exact` 155,
+`get_map_elements` 158, `update_record` 181, `get_record_elements` 188. -/
+def fieldListOps : List Nat := [154, 155, 158, 181, 188]
+
+/-- A decoded module inside the modelled fragment. One field per `SCOPE-FRAGMENT` row. -/
+structure InFragment (link : Frontend.Linkage) (m : beamc_core.beam.BeamModule)
+    (literals : List (Option FullVal)) : Prop where
+  frame : GroupLowers link m literals frameOps
+  typeTests : GroupLowers link m literals typeTestOps
+  floats : GroupLowers link m literals floatOps
+  tupleRecord : GroupLowers link m literals tupleRecordOps
+  bits : GroupLowers link m literals bitOps
+  timeout : GroupLowers link m literals timeoutOps
+  metadata : GroupLowers link m literals metadataOps
+  testHeap : GroupLowers link m literals testHeapOps
+  startMatch : GroupLowers link m literals startMatchOps
+  bitFlags : GroupLowers link m literals bitFlagsOps
+  createBin : GroupLowers link m literals createBinOps
+  bsMatch : GroupLowers link m literals bsMatchOps
+  putRecord : GroupLowers link m literals putRecordOps
+  fieldLists : GroupLowers link m literals fieldListOps
+  /-- `U1` AtU8 names are distinct (not checked by `validate_module`). -/
+  atomsUnique : m.atoms.val.Nodup
+  /-- `U2` ExpT keys `(name, arity)` are distinct. -/
+  exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup
+  /-- `U3` FunT `index` fields are distinct. -/
+  funIndexUnique : (m.funs.val.map fun f => f.index.val).Nodup
+  /-- `U4` FunT entry labels are distinct (else two closure identities get one `FuncId`). -/
+  funLabelUnique : (m.funs.val.map fun f => f.label.val).Nodup
+  /-- `U5` Recs names, and the field names of each record, are distinct. -/
+  recordsUnique : (m.records.val.map fun r => r.name_atom.val).Nodup ∧
+    ∀ r ∈ m.records.val, (r.field_atoms.val.map (·.val)).Nodup
+
+end BeamcProofs.Top.Fragment
