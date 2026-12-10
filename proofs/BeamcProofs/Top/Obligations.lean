@@ -241,10 +241,6 @@ structure OptimizerParts (runtime : Runtime World) (p q : ssa.SsaProgram)
   sroaStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
     ∀ execution : OptimizerPrefix.Execution p plan q stats,
       StageResumable runtime external execution.inlineChecked.p execution.specializationChecked.p
-  /-- [O] `OPT-PREPARE-STAGE`: `opt_prepare_rounds` (i: canon_cmps, K2 row 8 input). -/
-  prepareStage : ∀ {stats}, opt.optimize_program_with_stats p plan = ok (.Ok (q, stats)) →
-    ∀ execution : OptimizerPrefix.Execution p plan q stats,
-      StageResumable runtime external execution.specializationChecked.p execution.prepared.p
   /-- [O] `OPT-ROUNDS-FINISH-STAGE`: the scalar rounds and `opt_finish`. (i) scalar fold, unbox,
   peephole, gvn, licm, sink: K2 rows 8–14. (ii) spec_loops (Route B v1), spec_return (Route B v3:
   function contracts), remat (Route B v0), unroll (Route B v1). (c) forward
@@ -352,8 +348,16 @@ theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
     obtain ⟨output, stats⟩ := pair
     cases ok_injective matched
     obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run withStats
+    have prepare : StageResumable runtime external execution.specializationChecked.p
+        execution.prepared.p := by
+      -- the prepare rounds and the checkpoint leave the program unchanged, and `sroaStage`
+      -- already lowers it: the stage is the identity (`StageResumable.refl`)
+      obtain ⟨_, _, _, lowered, _⟩ := parts.sroaStage withStats execution
+      rw [execution.prepared_program,
+        ← Pipeline.checkpoint_preserves_program execution.specializeCheck]
+      exact StageResumable.refl lowered
     exact (((parts.foldStage withStats execution).trans (parts.inlineStage withStats execution)).trans
-      ((parts.sroaStage withStats execution).trans (parts.prepareStage withStats execution))).trans
+      ((parts.sroaStage withStats execution).trans prepare)).trans
       (parts.finishStage withStats execution)
 
 /-- **The chain below the lift** (proved): from each booted entry, the program `lower_rt` hands to
@@ -396,16 +400,20 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   /-- [O] `ORCH` (proposed Front K, next extraction sync): `compile_program` is the extracted
   stages followed by `encode_program` / `attach`, exactly as `lib.rs:41-71` orders them. Becomes
   `rfl`-level once the orchestration (without `encode`) is in an extracted slice. -/
-  orchestration : ∀ img, prod.compileProgram raw target witness = some img →
-    ∃ st, CompileSpec raw target witness (prod.reflectedIds st.low raw) st ∧
-      prod.encodeProgram raw st.mach target = some img
+  orchestration : ∀ img, prod.compileProgram (prod.canonicalOrder raw) target witness = some img →
+    ∃ st, CompileSpec (prod.canonicalOrder raw) target witness
+        (prod.reflectedIds st.low (prod.canonicalOrder raw)) st ∧
+      prod.encodeProgram (prod.canonicalOrder raw) st.mach target = some img
   /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables` + cache-key argument): what the driver wrote is
-  what `compile_program` returns (`DriverAgrees`, which also covers `P-OBJ`). -/
+  what `compile_program` returns on the driver's module order (`DriverAgrees`, which also covers
+  `P-OBJ`). -/
   driver : prod.driver raw target witness = some obj →
-    ∃ img, prod.compileProgram raw target witness = some img ∧ DriverAgrees obj img
+    ∃ img, prod.compileProgram (prod.canonicalOrder raw) target witness = some img ∧
+      DriverAgrees obj img
   /-- [S] The open obligations of the compilation the driver run denotes. -/
-  compilation : ∀ st img, CompileSpec raw target witness (prod.reflectedIds st.low raw) st →
-    prod.encodeProgram raw st.mach target = some img → DriverAgrees obj img →
+  compilation : ∀ st img, CompileSpec (prod.canonicalOrder raw) target witness
+      (prod.reflectedIds st.low (prod.canonicalOrder raw)) st →
+    prod.encodeProgram (prod.canonicalOrder raw) st.mach target = some img → DriverAgrees obj img →
     OpenObligations isa reds model block st witness img obj
 
 end BeamcProofs.Top

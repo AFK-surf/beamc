@@ -119,6 +119,7 @@ ENCODE_GAPS = [
 # land if off by default: Route B (an off-by-default validation beyond --strict-opt-verify's
 # keep-input fallback, which is inside the theorem) and V2 verify_selection.
 SCOPE_VERIFY = [
+    "SCOPE-VERIFY-SELECTION (V2): verify_selection (#973) is off by default (BEAMC_VERIFY_SELECTION=report|on|strict); it covers about 31% of stdlib functions and 9% of ops so far (stdlib, 98 modules), so turning it on by default also needs coverage; cold build cost +1.9..2.7% wall",
     "SCOPE-VERIFY-ENCODED (B2): verify_encoded (V1.7a) is off by default (--verify-encoded / BEAMC_VERIFY_ENCODED=1; README R-CACHE-0); with it on, cache hits for encoded code are not used until V1.7b covers the cache path",
 ]
 # Spec / production mismatches found by the lines (non-mechanical): the Lean semantics disagrees
@@ -164,6 +165,8 @@ META_REMOVABLE = [
 ASSUMED_DRIVER = [
     ("META-DRIVER", "Production.driver is the composition beamc-driver performs (read modules, compile_program, encode, write the object, invoke the linker)",
      "extract beamc-driver's build path (main.rs / build.rs) up to the linker invocation"),
+    ("META-DRIVER-ORDER", "Production.canonicalOrder is beamc-driver's canonical_module_order / CanonicalInputs::new (#916): after decoding, the input modules sorted by name, on_load modules keeping their input order; the top theorems speak about the source program of that order",
+     "move canonical_module_order into beamc-core (extracted, P3 with ORCH) and prove it is that permutation"),
     ("META-V3-SER", "v3_cache::KeyedContext::serialize is injective: tagged, length-prefixed, exhaustive destructuring; left inverse KeyedContext::decode (tests keyed_context_round_trips, keyed_context_every_field_changes_key, corpus v3_scalar_steps_read_only_keyed_context); unextracted driver code",
      "move KeyedContext and its serializer into beamc-core (extracted) and prove decode ∘ serialize = some"),
     ("META-V3-RUNNER", "a V3 cache entry is run_local(ctx): the runner reads only its KeyedContext. Its neutral shell is materialized from ctx alone, including the function table's length (ctx.table_len(), one past the largest id ctx names; this replaces the program's function count n of the earlier design, so the length is in the key too). Release builds check once per worker that the shell is all placeholders again after its batch, else none of that worker's results is used. Residual: the shell's atom table / literal pool lengths are not from ctx, read only as bounds of ids ctx names (audit_keyed_context runs the minimal, production-length and padded tables). Functions that append clones run globally and are never cached as bodies",
@@ -171,11 +174,30 @@ ASSUMED_DRIVER = [
     ("META-V3-BIND", "a V3 hit is used only if its bytes end in SHA-256(tag || key || entry), else a counted miss (v3_entry_bound_to_key_rejects_altered_entries). The digest has no secret: it catches torn, truncated or misplaced bytes, not a writer of the cache directory. Premise TCB-CACHE-DIR: the cache directory is written only by beamc processes. With it and TCB-SHA256: hit => the entry bytes are R(ctx) for the same ctx",
      "extract decode_outcome's digest check (SHA-256 itself stays TCB-SHA256)"),
 ]
+# Explicit binders of the top theorems (read from Top.lean): every one must be classified here.
+# "premise" rows are what a user of the theorem must guarantee separately; they are counted in
+# PREMISES so that rewriting an [O] field as a premise never makes a number disappear.
+THEOREM_BINDERS = {
+    "model": ("parameter", "the native runtime model (TCB: META-LOAD, META-RT, TCB-ORACLE)"),
+    "prod": ("parameter", "the production functions (META / ASSUMED-DRIVER rows)"),
+    "ran": ("hypothesis", "the driver produced obj: what the theorem is about"),
+    "obligations": ("open", "EndToEndObligations: OPEN TOTAL"),
+    "coherent": ("premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"),
+    "linked": ("premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"),
+}
+# Hypotheses inside the conclusion (read from Top.lean): "domain" rows only range the statement
+# over its subject; "premise" rows are guaranteed outside the proof and counted in PREMISES.
+CONCLUSION_ANTECEDENTS = {
+    "model.boot": ("domain", "every process the loader starts"),
+    "SourceBoot": ("domain", "every source entry of that process"),
+    "SafeFrom": ("premise", "the source has defined behavior from the entry across every block and wake-up (guaranteed by the user: the BEAM program)"),
+}
+CONCLUSION_PREMISES = [(k, v[1]) for k, v in CONCLUSION_ANTECEDENTS.items() if v[0] == "premise"]
 TCB = [
     ("TCB-LINK", "the system linker and the runtime loader place the object as Image describes (relocations applied, tables by address)"),
     ("META-LOAD", "NativeModel.boot covers exactly every beamrt start at an exported function (non-empty); closure starts are the open item BOOT-CLOSURE"),
     ("TCB-ORACLE", "single-process semantics: message arrival, send, spawn, links / monitors, registered names and ETS exist only in World and the oracles runtime.invokeBif / send / wait, which are faithful to beamrt; and the native wait (a runtime call, ABI to be fixed by V2's R-RT-RecvWait) agrees with runtime.wait. The other agreements of the ABI with the oracle (send, recv, apply / fun calls) are the explicit premise NativeModel.Coherent, not part of the TCB"),
-    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits and returns"),
+    ("META-RT", "NativeModel.abi / .runtime are faithful to beamrt: R-GC-1, R-GC-CSR, V2's R-RT-*; abi marks exactly the runtime's exits, returns and runtime-call sites (bifAt / gcAt / otherEvent only where beamrt really calls the runtime), so no event edge hides a stuck ISA state from BackendSim.progress"),
     ("TCB-COMPILER-ID", "the V3 key's compiler identity compiler_id::compiler_digest() (SHA-256 of the running image's bytes: Linux /proc/self/exe; other Unix the own path with (dev, ino, size, mtime) checked before and after hashing, else no cache; OpenBSD no cache) is the binary actually running; residual on non-Linux: a replacement between exec and the first digest request (was META-V3-ID; not provable in Lean; backend_cache::build_id: B2 V1.7b)"),
     ("TCB-CACHE-DIR", "the v3_cache / backend_cache directories are written only by beamc processes (premise of META-V3-BIND: the entry digest has no secret, so it does not stop another writer)"),
     ("TCB-SHA256", "SHA-256 collision resistance: content-addressed backend_cache (B2 V1.7b) and v3_cache (Front K Route B §9b) keys"),
@@ -277,6 +299,35 @@ def encode_opaque_rules(root):
     if not rows or any(len(r) != 4 or not r[2].split() for r in rows):
         fail("OPAQUE_RULES rows must be id|what|opaque Lean functions|opaque items")
     return rows
+
+
+def theorem_binders(root):
+    src = open(root + "/BeamcProofs/Top.lean").read()
+    names = set()
+    seen_antecedents = set()
+    for thm in ("compile_program_sound_x86_64", "compile_program_sound_aarch64"):
+        m = re.search(r"^theorem %s (.*?):=" % thm, src, re.S | re.M)
+        if not m:
+            fail("%s not found in Top.lean" % thm)
+        for group in re.findall(r"\(([\w ]+?) :", m.group(1)):
+            names |= set(group.split())
+        # every hypothesis inside the conclusion (a line ending in an implication) is classified
+        for line in m.group(1).splitlines():
+            if line.rstrip().endswith("→"):
+                text = line.strip()
+                if text.startswith("∀"):  # `∀ call process native, model.boot … →`
+                    text = text.split(",", 1)[1].strip()
+                head = text.split()[0]
+                if head not in CONCLUSION_ANTECEDENTS:
+                    fail("unclassified hypothesis in the conclusion of %s: %s" % (thm, line.strip()))
+                seen_antecedents.add(head)
+    stale = sorted(set(CONCLUSION_ANTECEDENTS) - seen_antecedents)
+    if stale:
+        fail("CONCLUSION_ANTECEDENTS lists hypotheses the theorems no longer have: %s" % ", ".join(stale))
+    unknown = sorted(names - set(THEOREM_BINDERS))
+    if unknown:
+        fail("unclassified binders of the top theorems: %s (add them to THEOREM_BINDERS)" % ", ".join(unknown))
+    return sorted(names)
 
 
 PATCHED = {}
@@ -408,8 +459,12 @@ def main(obligations_file):
     print("\n== Open items, layered (scoreboard) ==")
     print("OPEN TOTAL (weighted, authoritative): %d   FIELDS (Lean fields and rows, mechanical): %d"
           % (total, fields_total))
+    binders = theorem_binders(root)
+    premises_list = [b for b in binders if THEOREM_BINDERS[b][0] == "premise"]
     print("ASSUMED-DRIVER (driver assertions argued and tested, not proved in Lean): %d   TCB (trusted, permanent): %d"
           % (len(ASSUMED_DRIVER), len(TCB)))
+    print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
+          % (len(premises_list) + len(CONCLUSION_PREMISES)))
     print("(sub-goals, not counted: %d)" % len(sub))
     for label, n, kind in layers:
         print("  %3d  %-70s [%s]" % (n, label, kind))
@@ -463,6 +518,11 @@ def main(obligations_file):
     print("\n== ASSUMED-DRIVER (driver code not extracted; argued and tested, not proved; not counted) ==")
     for i, d, need in ASSUMED_DRIVER:
         print("  %-20s %s\n  %-20s to prove: %s" % (i, d, "", need))
+    print("\n== PREMISES of compile_program_sound_x86_64 / _aarch64 (explicit, guaranteed outside the proof) ==")
+    for b in premises_list:
+        print("  %-20s %s" % (b, THEOREM_BINDERS[b][1]))
+    for n, d in CONCLUSION_PREMISES:
+        print("  %-20s %s" % (n, d))
     print("\n== TCB (trusted, permanent, not counted) ==")
     for i, d in TCB:
         print("  %-20s %s" % (i, d))

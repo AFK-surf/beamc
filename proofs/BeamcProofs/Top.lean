@@ -19,8 +19,21 @@ translation validators it relies on actually ran: a validator that is off by def
 `verify_encoded`, V1.7a: `--verify-encoded`) leaves the default build outside it
 (`SCOPE-VERIFY-*`, printed by `top-obligations.sh`).
 
+**The modelled fragment.** The conclusion is non-vacuous only for programs inside the fragment
+the reference semantics models; for any other program the source side does not exist or gets
+stuck at once and the statement says nothing. Today the fragment is: (1) every instruction's
+opcode has a branch in the reference front end (`Frontend/DecodeInstructions.lean` and
+`LiftGuard`): about 95 of the 137 opcodes the lifter accepts, so of the 98 `stdlib` modules of
+OTP 29.1.2 only 5 lie entirely inside (`SCOPE-FRAGMENT` rows; E1's measurement at `624f00da`);
+(2) every literal decodes to a value under `model.link` (`DECODE-LIT-TOTAL`); (3) the module's
+FunT index / label, export keys, atom names and record names are unique (the compiler does not
+check them yet; `SCOPE-FRAGMENT`); and (4) `model.link` is the compiler's atom table, an explicit
+premise (`LinkAgrees`).
+
 * **Compiler**: the hypothesis is that the production driver turned the raw module bytes into the
-  loaded image `obj` (`Production.driver … = some obj`). The unextracted production functions
+  loaded image `obj` (`Production.driver … = some obj`). The driver compiles the modules in its
+  canonical order (sorted by name, on_load modules in input order: `Production.canonicalOrder`),
+  so the source program is that of the reordered list. The unextracted production functions
   are explicit parameters (`Production`); obligations `ORCH` and `DRIVER` say how they decompose:
   the driver's sections agree with `compile_program`'s image (`DriverAgrees`), and
   `compile_program` is `CompileSpec` — the extracted `decode_module`, `lift_program`,
@@ -63,8 +76,14 @@ checked against `beamrt`. Three choices would make it say less than it seems to:
   not covered;
 * `abi` declares arbitrary states final (`EventFinal`): `progress` holds trivially there, and
   `terminal` then claims those ends are source ends.
+* `abi` declares runtime events (`bifAt`, `gcAt`, `otherEvent`) at ordinary instructions: an
+  event edge is then always available there, so a state on which the ISA is stuck still makes
+  progress and `progress` no longer rules out stuck ISA states;
+* `link` is not the compiler's atom table: the source program's atoms mean something else (an
+  empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`.
 `META-LOAD` therefore requires `boot` to cover every spawn of `beamrt` exactly, and `META-RT`
-requires `abi` to mark exactly the runtime's exits and returns.
+requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
+else.
 -/
 import BeamcProofs.Top.Obligations
 
@@ -90,6 +109,20 @@ def EndToEndRefines {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa
       SafeFrom (LiftGuard.sourceStep model.runtime source) start →
       NativeRefines (NativeEdge isa reds model obj) model.abi native
         (resumeStep (LiftGuard.sourceStep model.runtime source)) start
+
+/-- **The runtime's atom table is the compiler's.** The reference front end resolves the module's
+atoms through `link` (`Frontend.atomId`), and the compiled program through its own atom table; the
+two meanings agree only if they are the same table. `model.link` is a parameter of the theorem,
+so this is an explicit premise (like `NativeModel.Coherent`), guaranteed by the loader /
+runtime model, not an open obligation; `top-obligations.sh` lists it with the other premises.
+It is satisfiable for every `extra` at once: `st.core` is `lift_program` of the decoded
+modules (`CompileSpec.decoded` / `.program` / `.lifted`, all deterministic), which `extra` does not
+enter, so every `CompileSpec` of one raw input has the same atom table. The proof does not use it
+yet: it restricts the theorem to models in which the source's atoms mean what the compiler's do,
+and the derivation of `BOOT-EXPORT` (E1) will use it. -/
+def LinkAgrees (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : witness.ProgramWitness) : Prop :=
+  ∀ extra st, CompileSpec raw target witness extra st → link.names = st.core.atom_table.val
 
 /-- One compilation: the extracted stages `st`, the image `img` encoded from them and the loaded
 driver output `obj` that agrees with it. -/
@@ -126,8 +159,10 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
     (ran : prod.driver raw target witness = some obj) (coherent : model.Coherent)
+    (_linked : LinkAgrees model.link (prod.canonicalOrder raw) target witness)
     (obligations : EndToEndObligations isa reds model block prod raw target witness obj) :
-    ∃ source, SourceOfModules model.link raw source ∧ EndToEndRefines isa reds model obj source := by
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
+      EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, spec, encoded⟩ := obligations.orchestration img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
@@ -152,9 +187,10 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     (model : NativeModel (x86LTS obj.text).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
+    (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
-    ∃ source, SourceOfModules model.link raw source ∧
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       ∀ call process native, model.boot obj call process native →
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
@@ -162,7 +198,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
-    coherent obligations
+    coherent linked obligations
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics (`a64LTS`, reduction checks by `a64RedsBackend`). -/
@@ -171,9 +207,10 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}
     (ran : prod.driver raw target.1 witness = some obj) (coherent : model.Coherent)
+    (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
     (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
-    ∃ source, SourceOfModules model.link raw source ∧
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       ∀ call process native, model.boot obj call process native →
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
@@ -181,6 +218,6 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
-    coherent obligations
+    coherent linked obligations
 
 end BeamcProofs.Top
