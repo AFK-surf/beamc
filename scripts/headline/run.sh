@@ -6,8 +6,12 @@
 #   measures the checkout the script sits in (out-dir defaults to <checkout>/target/headline)
 # env:   OTP=<OTP install root holding lib/*/ebin/*.beam> (default ~/.cache/shelf/otp-29.1.2/erlang)
 #        BEAMC_SHA=<commit> when the checkout is not a git work tree (a synced copy)
-#        HEADLINE_PROOFS=1 also builds the proofs and checks the theorems (proved.py); otherwise
-#        every theorem counts as unproved and the headline is 0
+#        the theorems must be checked, one of:
+#        HEADLINE_PROVED=<proved.json> made by proved.py elsewhere for this same commit (its
+#                         `repo_sha`), e.g. by the merge gate, which has the proofs built
+#        HEADLINE_PROOFS=1 build the proofs here and check them (proved.py)
+#        with neither, or with a file for another commit or one that was not checked, nothing
+#        is measured (exit 2): an unchecked theorem is never reported as a 0
 # out:   <out-dir>/headline.json   the measurement (see combine.py)
 #        <out-dir>/functions.tsv   one row per function: name, index, module, module_info, then one
 #                                  verdict per census stage (accept or reject:<class>)
@@ -39,6 +43,10 @@ otp=$(cat "$OTP"/releases/*/OTP_VERSION 2>/dev/null | head -1 || true)
 [ ${#beams[@]} -eq $WANT_MODULES ] || not_measured "${#beams[@]} .beam files under $OTP/lib/*/ebin, expected $WANT_MODULES" 2
 corpus=$(for b in "${beams[@]}"; do printf '%s  %s\n' "$(sha256sum < "$b" | cut -d' ' -f1)" "${b#"$OTP"/}"; done | sha256sum | cut -d' ' -f1)
 
+[ -n "${HEADLINE_PROVED:-}" ] || [ "${HEADLINE_PROOFS:-}" = 1 ] \
+  || not_measured "the theorems are not checked (set HEADLINE_PROVED=<proved.json> or HEADLINE_PROOFS=1)" 2
+[ -z "${HEADLINE_PROVED:-}" ] || [ -f "$HEADLINE_PROVED" ] || not_measured "HEADLINE_PROVED=$HEADLINE_PROVED is not a file" 2
+
 cd "$root"
 if [ -n "${BEAMC_SHA:-}" ]; then
   sha=$BEAMC_SHA
@@ -56,7 +64,21 @@ cargo build --release -q -p beamc-driver --bin beamc
 stage="certified build (truth.py)"
 python3 "$here/truth.py" "$root/target/release/beamc" "$OTP" "$out/functions.tsv" "$out/truth.json"
 stage="proofs (proved.py)"
-python3 "$here/proved.py" "$root" "$out/proved.json"
+if [ -n "${HEADLINE_PROVED:-}" ]; then
+  cp "$HEADLINE_PROVED" "$out/proved.json"
+else
+  BEAMC_SHA="$sha" python3 "$here/proved.py" "$root" "$out/proved.json"
+fi
+why=$(python3 - "$out/proved.json" "$sha" <<'EOF'
+import json, sys
+p = json.load(open(sys.argv[1]))
+if p.get("repo_sha") != sys.argv[2]:
+    print(f"the theorems were checked for {p.get('repo_sha')}, not {sys.argv[2]}")
+elif not p.get("checked"):
+    print(f"the theorems are not checked: {p.get('reason')}")
+EOF
+)
+[ -z "$why" ] || not_measured "$why" 2
 stage="combine"
 python3 - "$sha" "$otp" "$OTP" "$corpus" > "$out/provenance.json" <<'EOF'
 import json, sys

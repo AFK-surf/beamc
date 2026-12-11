@@ -4,18 +4,24 @@
 usage: proved.py <repo> <out.json>
 env:   HEADLINE_PROOFS=1  build the proofs here and check them (needs `lake` and the proofs
                           build); otherwise nothing is checked and every row is unproved.
+       BEAMC_SHA=<commit> the commit `repo` holds when it is not a git work tree
+out:   <out.json> with `repo_sha`: `run.sh` takes a file made elsewhere (HEADLINE_PROVED, e.g.
+       the merge gate's, which has the proofs built) only for the same commit.
 
 The rows come from `proofs/BeamcProofs/Top/General.stages.tsv`, maintained with the statements
 (columns: stage, lemma, statement, rust, obligation). A row is proved only when, at this commit,
 `example : <statement> := @<lemma>` type-checks and `#print axioms <lemma>` lists only propext,
 Classical.choice and Quot.sound. A stage is proved only when all of its rows are. The headline
-may be non-zero only when the `headline` row (`certifiedObligations_all`) is proved. Rows are read
+may be non-zero only when the `headline` row is proved, and that row is fixed here: the
+end-to-end theorem `endToEnd_all : Stmt.endToEnd` (V5), whose only premises are the fixed
+production pipeline and runtime-model clauses that mention no program (`InFragmentAll`,
+`LinkAgrees` are derived from the certified build accepting, not assumed). Rows are read
 as they come (the table grows); nothing here depends on how many there are. Anything
 missing (the table, a constant, the build) counts as unproved: fail closed.
 
 The table's text is never trusted as Lean: both columns must be qualified names, the statement a
 `Stmt.*` definition of `General.lean`, and the headline row is fixed here
-(`certifiedObligations_all : Stmt.certifiedObligations`). A row that breaks this is unproved.
+(`endToEnd_all : Stmt.endToEnd`). A row that breaks this is unproved.
 """
 import json, os, re, subprocess, sys, tempfile
 
@@ -25,8 +31,19 @@ MODULE = "BeamcProofs.Top.General"
 SOURCE = "proofs/BeamcProofs/Top/General.lean"
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.']*")
 STMT = MODULE + ".Stmt."
-HEADLINE = (MODULE + ".certifiedObligations_all", STMT + "certifiedObligations")
+HEADLINE = (MODULE + ".endToEnd_all", STMT + "endToEnd")
 CLEAN = {"propext", "Classical.choice", "Quot.sound"}
+
+
+def repo_sha():
+    if os.environ.get("BEAMC_SHA"):
+        return os.environ["BEAMC_SHA"]
+    g = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True)
+    if g.returncode != 0:
+        return None
+    d = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=repo,
+                       capture_output=True, text=True)
+    return g.stdout.strip() + ("-dirty" if d.stdout.strip() else "")
 
 
 def done(rows, reason):
@@ -36,6 +53,7 @@ def done(rows, reason):
     for r in rows:
         stages.setdefault(r["stage"], []).append(r)
     json.dump({
+        "repo_sha": repo_sha(),
         "table": TABLE,
         "checked": reason is None,
         "reason": reason,
@@ -76,6 +94,14 @@ if os.environ.get("HEADLINE_PROOFS") != "1":
     done(rows, "proofs not checked here (HEADLINE_PROOFS=1 builds and checks them)")
 
 proofs = os.path.join(repo, "proofs")
+# Kernel checks switched off anywhere in the proofs would let `#print axioms` vouch for an
+# unchecked declaration: then nothing counts.
+for d, _, files in os.walk(proofs):
+    if "/.lake" in d or "/.deps" in d:
+        continue
+    for n in files:
+        if n.endswith(".lean") and "skipKernelTC" in open(os.path.join(d, n), errors="replace").read():
+            done(rows, f"{os.path.relpath(os.path.join(d, n), repo)} turns off kernel checks (skipKernelTC)")
 b = subprocess.run(["lake", "build", MODULE], cwd=proofs, capture_output=True, text=True)
 if b.returncode != 0:
     for r in rows:
@@ -98,6 +124,11 @@ try:
 finally:
     os.unlink(check)
 out = p.stdout + p.stderr
+if p.returncode != 0 and not re.search(r":\d+:\d+: error", out):
+    for r in rows:
+        if r.get("ok"):
+            r["why"] = f"lean exited {p.returncode} without a located error"
+    done(rows, f"lean exited {p.returncode} without a located error")
 bad = set()
 for m in re.finditer(r":(\d+):\d+: error", out):
     ln = int(m.group(1))

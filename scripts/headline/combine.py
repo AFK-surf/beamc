@@ -7,8 +7,8 @@ usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provena
 Two numbers, named for what they are:
 - headline: functions (module_info/0,1 excluded) of OTP that the certified build really compiles
   (`truth.py`: the driver's `beamc --certified`, i.e. core `compile_program_certified`, on all of
-  OTP as one program), counted only when the top theorem `certifiedObligations_all` is proved at
-  this commit (`proved.py`). Otherwise 0, with the reasons.
+  OTP as one program), counted only when the end-to-end theorem (`endToEnd_all : Stmt.endToEnd`, no
+  per-program premise) is proved at this commit (`proved.py`). Otherwise 0, with the reasons.
 - upper_bound_counterfactual: functions every stage checker the census measures accepts, one
   function at a time (`beamc_bench::headline`). The certified build is all or nothing, so this is
   NOT what it compiles: it is how far the stage checkers would let it get.
@@ -96,15 +96,18 @@ reasons = []
 if not whole["compiled"]:
     reasons.append(f"the certified build does not compile OTP as one program: {whole['message']}")
 if not proved["headline_proved"]:
-    why = proved["reason"] or next((x["why"] for x in proved["rows"] if x["stage"] == "headline"), "unproved")
-    reasons.append(f"certifiedObligations_all is not proved at this commit: {why}")
+    if proved["reason"]:
+        reasons.append(f"the theorems are not checked: {proved['reason']}")
+    else:
+        why = next((x["why"] for x in proved["rows"] if x["stage"] == "headline"), "no headline row")
+        reasons.append(f"endToEnd_all is not proved at this commit: {why}")
 counted = not reasons
 headline = {
     "functions": whole["functions"] if counted else 0,
     "modules": whole["modules"] if counted else 0,
     "definition": "functions of OTP (module_info/0,1 excluded) the certified build (beamc --certified, "
                   "core compile_program_certified) compiles with OTP as one program, counted only when "
-                  "certifiedObligations_all is proved at this commit (axioms only propext, Classical.choice, "
+                  "endToEnd_all (Stmt.endToEnd: no per-program premise) is proved at this commit (axioms only propext, Classical.choice, "
                   "Quot.sound)",
     "why_zero": reasons,
 }
