@@ -6,7 +6,7 @@
 # Dependency: `lift` (liftHop_all) needs CertifiedRun -> InFragment, i.e. the `fragment` row (E1 fail-closed check); it cannot be proved before that row.
 # Stage `headline` is the master theorem (certifiedObligations_all = certified_obligations closed): headline > 0 requires it proved.
 # Reserved (constant not yet present = not proved): fnsPipeline/selectionRoots/frameReturns/machSim (V2, feat/v2-general-witness 12-12 12:00), nativeMachEv (E/K2), inFragment (E1), reflectionAttach.
-# Lift parts (workstream D, #1254 `Top/LiftHopGeneric.lean`): one row per closed Prop of `liftHop_generic`'s parts; reserved lemma = lowerCamel of the Prop (FamilySites .f -> familySites_f) in the same namespace. Until #1254 is on main the statement constants are missing too: not proved. RealOutput is V5 glue (CertifiedRun + fragment row), not a row.
+# Lift parts (workstream D, #1254 `Top/LiftHopGeneric.lean`): one row per closed Prop of `liftHop_generic`'s parts; reserved lemma = lowerCamel of the Prop (FamilySites .f -> familySites_f) in the same namespace. Until #1254 is on main the statement constants are missing too: not proved. `nif` family row (familySites_nif, F-B) comes with NifStart #1248. RealOutput is V5 glue (CertifiedRun + fragment row), not a row.
 headline	BeamcProofs.Top.General.certifiedObligations_all	BeamcProofs.Top.General.Stmt.certifiedObligations	lib::compile_program_with (crates/beamc-core/src/lib.rs:67)	END-TO-END
 decode	BeamcProofs.Top.General.literalsTotal_all	BeamcProofs.Top.General.Stmt.literalsTotal	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-LIT-TOTAL
 decode	BeamcProofs.Top.General.sourceProjects_all	BeamcProofs.Top.General.Stmt.sourceProjects	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-PROJ
@@ -24,6 +24,7 @@ lift	BeamcProofs.Top.LiftHopGeneric.entryAll	BeamcProofs.Top.LiftHopGeneric.Entr
 lift	BeamcProofs.Top.LiftHopGeneric.foldedHopAll	BeamcProofs.Top.LiftHopGeneric.FoldedHopAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G7 (Front C, #1253)
 lift	BeamcProofs.Top.LiftHopGeneric.placementDecodes	BeamcProofs.Top.LiftHopGeneric.PlacementDecodes	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G3b (Front C)
 lift	BeamcProofs.Top.LiftHopGeneric.pendingDecodes	BeamcProofs.Top.LiftHopGeneric.PendingDecodes	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G3b (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.placementInside	BeamcProofs.Top.LiftHopGeneric.PlacementInside	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G3b PlacementInside (Front C; shared by every family but jump, C3 16:00; Prop lands with G3b)
 lift	BeamcProofs.Top.LiftHopGeneric.familySites_jump	BeamcProofs.Top.LiftHopGeneric.FamilySites .jump	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 jump (Front C)
 lift	BeamcProofs.Top.LiftHopGeneric.familySites_arith	BeamcProofs.Top.LiftHopGeneric.FamilySites .arith	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 arith (Front C)
 lift	BeamcProofs.Top.LiftHopGeneric.familySites_call	BeamcProofs.Top.LiftHopGeneric.FamilySites .call	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 call (Front C)
