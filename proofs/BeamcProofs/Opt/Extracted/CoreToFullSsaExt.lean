@@ -36,10 +36,16 @@ def exceptionClass (tag : U64) : Option ExcClass :=
   | 3 => some .exit
   | _ => none
 
-/-- The compactor may put a reduction check in front of a landing row. -/
-def afterReductionHeader : List ssa.SsaInstr → List ssa.SsaInstr
-  | .RedsCheck _ :: body => body
-  | body => body
+/-- A reduction check row (`RedsCheck`). -/
+@[simp] def isReductionCheck : ssa.SsaInstr → Bool
+  | .RedsCheck _ => true
+  | _ => false
+
+/-- The compactor may put reduction checks in front of a landing row: the landing is the first
+row after every leading reduction check. Skipping all of them (not just one) makes the decoder
+blind to reduction checks, so removing them (`LowerRtReductionLink.strip`) keeps `handlerAt`. -/
+def afterReductionHeader (body : List ssa.SsaInstr) : List ssa.SsaInstr :=
+  body.dropWhile isReductionCheck
 
 /-- A catch edge reads the exception in its own trampoline. A try edge may
 instead go through a trampoline that only jumps to a row starting with

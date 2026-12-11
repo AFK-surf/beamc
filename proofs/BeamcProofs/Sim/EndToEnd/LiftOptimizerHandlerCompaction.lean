@@ -113,15 +113,15 @@ private theorem ProtectedHandlerPath.handlerTarget {f : ssa.SsaFunction} {failur
   | catchHandler =>
     apply catch_trampoline_target (dsts := writes) (rest := []) path.trampolineAt
     cases cost : path.header <;>
-      simp [cost, path.trampolineShape, reductionHeader, afterReductionHeader, exceptionReader]
+      simp [cost, path.trampolineShape, reductionHeader, afterReductionHeader, List.dropWhile_cons, exceptionReader]
   | tryHandler =>
     obtain ⟨rest, shape⟩ := path.destinationShape rfl
     apply try_trampoline_target (dsts := writes) (rest := rest) path.trampolineAt _ path.jump
       path.destinationAt
     · cases cost : path.destinationHeader <;>
-        simp [cost, shape, reductionHeader, afterReductionHeader, exceptionReader]
+        simp [cost, shape, reductionHeader, afterReductionHeader, List.dropWhile_cons, exceptionReader]
     · cases cost : path.header <;>
-        simp [cost, path.trampolineShape, reductionHeader, afterReductionHeader]
+        simp [cost, path.trampolineShape, reductionHeader, afterReductionHeader, List.dropWhile_cons]
 
 private theorem ProtectedHandlerPath.relocated {source target : ssa.SsaFunction} {failure next : U32}
     {kind : HandlerKind} {writes args : alloc.vec.Vec ssa.ValId}

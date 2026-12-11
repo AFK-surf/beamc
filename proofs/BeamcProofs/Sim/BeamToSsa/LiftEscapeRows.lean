@@ -25,9 +25,15 @@ private theorem header_projection {left right : List ssa.SsaInstr}
     (afterReductionHeader left).map clear = (afterReductionHeader right).map clear := by
   have strip (body : List ssa.SsaInstr) :
       (afterReductionHeader body).map clear = afterReductionHeader (body.map clear) := by
-    cases body with
+    unfold afterReductionHeader
+    induction body with
     | nil => rfl
-    | cons first rest => cases first <;> rfl
+    | cons first rest ih =>
+      have same : isReductionCheck (clear first) = isReductionCheck first := by cases first <;> rfl
+      rw [List.map_cons, List.dropWhile_cons, List.dropWhile_cons, same]
+      cases isReductionCheck first
+      · simp only [Bool.false_eq_true, ↓reduceIte, List.map_cons]
+      · simp only [↓reduceIte]; exact ih
   have mapped : left.map clear = right.map clear := by
     induction rows with
     | nil => rfl

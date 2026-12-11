@@ -160,7 +160,7 @@ private theorem direct_decoder {f : ssa.SsaFunction} {row : ssa.BlockId} {block 
     (shape : block.instrs.val = reductionHeader cost ++ exceptionReader kind writes :: tail) (base : Nat) :
     exceptionTarget f base row = some ⟨CoreToFullSsa.blockPc f base row.val, kind⟩ := by
   cases kind <;> cases cost <;>
-    simp [exceptionTarget, handlerAt, atBlock, shape, reductionHeader, afterReductionHeader, exceptionReader]
+    simp [exceptionTarget, handlerAt, atBlock, shape, reductionHeader, afterReductionHeader, List.dropWhile_cons, exceptionReader]
 
 private theorem trampoline_decoder {f : ssa.SsaFunction} {failure next : ssa.BlockId}
     {trampoline landing : ssa.SsaBlock} {args writes : alloc.vec.Vec ssa.ValId}
@@ -170,7 +170,7 @@ private theorem trampoline_decoder {f : ssa.SsaFunction} {failure next : ssa.Blo
     (shape : landing.instrs.val = reductionHeader cost ++ exceptionReader .tryHandler writes :: tail)
     (base : Nat) : exceptionTarget f base failure = some ⟨CoreToFullSsa.blockPc f base failure.val, .tryHandler⟩ := by
   apply try_trampoline_target (dsts := writes) (rest := tail) atTrampoline _ jump atLanding
-  · cases cost <;> simp [shape, reductionHeader, afterReductionHeader, exceptionReader]
+  · cases cost <;> simp [shape, reductionHeader, afterReductionHeader, List.dropWhile_cons, exceptionReader]
   · simp [empty, afterReductionHeader]
 
 private def MergeHandlerLayout.reader {f : ssa.SsaFunction} {failure : ssa.BlockId} {kind : HandlerKind}

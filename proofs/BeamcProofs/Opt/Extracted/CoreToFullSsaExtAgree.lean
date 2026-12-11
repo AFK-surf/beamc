@@ -77,9 +77,13 @@ theorem zipIdx_mapM_of_mapM {α β : Type} {g : α → Option β} {h : α × Nat
 theorem mem_of_afterReductionHeader {x : ssa.SsaInstr} {l : List ssa.SsaInstr}
     (h : x ∈ afterReductionHeader l) : x ∈ l := by
   unfold afterReductionHeader at h
-  split at h
-  · exact List.mem_cons_of_mem _ h
-  · exact h
+  induction l with
+  | nil => exact h
+  | cons y ys ih =>
+    rw [List.dropWhile_cons] at h
+    split at h
+    · exact List.mem_cons_of_mem _ (ih h)
+    · exact h
 
 /-- A handler block, or the block its trampoline jumps to, contains a landing
 instruction. -/

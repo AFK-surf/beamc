@@ -439,35 +439,62 @@ theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram}
 
 private theorem split_landing_header (body : List ssa.SsaInstr) :
     ∃ header, body = header ++ LiftSsaExt.afterReductionHeader body ∧
-      (header = [] ∨ ∃ cost, header = [.RedsCheck cost]) := by
-  cases body with
-  | nil => exact ⟨[], rfl, .inl rfl⟩
-  | cons instruction rest =>
-    cases instruction <;> first
-    | exact ⟨[], rfl, .inl rfl⟩
-    | rename_i cost
-      exact ⟨[.RedsCheck cost], rfl, .inr ⟨cost, rfl⟩⟩
+      ∀ i ∈ header, LiftSsaExt.isReductionCheck i = true :=
+  ⟨body.takeWhile LiftSsaExt.isReductionCheck,
+    (List.takeWhile_append_dropWhile ..).symm, fun _ m => List.all_eq_true.mp List.all_takeWhile _ m⟩
+
+private theorem linked_checks {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {program : LiftSsaExt.Program} {base index : Nat} {entry row : ssa.SsaBlock}
+    (linked : LinkedBody program core f base index entry row) :
+    ∀ (header : List ssa.SsaInstr) (k : Nat) (frame : Frame),
+      (∀ j (i : ssa.SsaInstr), header[j]? = some i → row.instrs.val[k + j]? = some i) →
+      (∀ i ∈ header, LiftSsaExt.isReductionCheck i = true) →
+      frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + k⟩ →
+      LandingPrefix program frame
+        { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + k + header.length⟩ }
+  | [], k, frame, _, _, atEntry => by
+    simpa only [List.length_nil, Nat.add_zero, ← atEntry] using LandingPrefix.done (program := program) frame
+  | i :: rest, k, frame, rows, checks, atEntry => by
+    have isCheck := checks i (List.mem_cons_self ..)
+    cases i with
+    | RedsCheck cost =>
+      have here := rows 0 _ rfl
+      rw [Nat.add_zero] at here
+      obtain ⟨actual, lowered, fetched⟩ := linked k _ here
+      rw [LiftSsaExt.Program.lower_reference (target := program) rfl rfl] at lowered
+      obtain rfl := Option.some.inj lowered
+      have entered : program.fetch frame.point = some (.reference (.control (.checkReductions cost.val))) := by
+        rw [atEntry]; exact fetched
+      refine .check entered ?_
+      have next := linked_checks linked rest (k + 1)
+        { frame with point := { frame.point with pc := frame.point.pc + 1 } }
+        (fun j i h => by
+          have := rows (j + 1) i (by simpa using h)
+          rwa [show k + 1 + j = k + (j + 1) by omega])
+        (fun i m => checks i (List.mem_cons_of_mem _ m))
+        (by rw [atEntry]; rfl)
+      have length : CoreToFullSsa.blockPc f base index + (k + 1) + rest.length =
+          CoreToFullSsa.blockPc f base index + k + (ssa.SsaInstr.RedsCheck cost :: rest).length := by
+        simp only [List.length_cons]; omega
+      rw [length] at next
+      exact next
+    | _ => simp at isCheck
 
 private theorem linked_header_path {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {entry row : ssa.SsaBlock}
     {header : List ssa.SsaInstr}
     (linked : LinkedBody program core f base index entry row)
     (split : row.instrs.val = header ++ LiftSsaExt.afterReductionHeader row.instrs.val)
-    (layout : header = [] ∨ ∃ cost, header = [.RedsCheck cost])
+    (layout : ∀ i ∈ header, LiftSsaExt.isReductionCheck i = true)
     (frame : Frame) (atEntry : frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index⟩) :
     LandingPrefix program frame
       { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + header.length⟩ } := by
-  rcases layout with rfl | ⟨cost, rfl⟩
-  · simpa only [List.length_nil, Nat.add_zero, ← atEntry] using LandingPrefix.done (program := program) frame
-  · have check : row.instrs.val[0]? = some (.RedsCheck cost) := by rw [split]; rfl
-    obtain ⟨actual, lowered, fetched⟩ := linked 0 _ check
-    rw [LiftSsaExt.Program.lower_reference (target := program) rfl rfl] at lowered
-    obtain rfl := Option.some.inj lowered
-    have entered : program.fetch frame.point = some (.reference (.control (.checkReductions cost.val))) := by
-      simpa only [atEntry, Nat.add_zero] using fetched
-    refine .check entered ?_
-    simpa only [atEntry, List.length_singleton] using LandingPrefix.done (program := program)
-      { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + 1⟩ }
+  have path := linked_checks linked header 0 frame
+    (fun j i h => by
+      rw [Nat.zero_add, split, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+      exact h)
+    layout (by rw [atEntry]; rfl)
+  simpa only [Nat.add_zero] using path
 
 private theorem linked_reader {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {program : LiftSsaExt.Program} {base index : Nat} {entry row : ssa.SsaBlock}
