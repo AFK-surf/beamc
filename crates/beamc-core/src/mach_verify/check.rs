@@ -1053,7 +1053,7 @@ impl<'a> Cx<'a> {
         let mut alt = false;
         let mut i = 0;
         while i < uses.len() {
-            if ops[i] == self.ar.val(uses[i].0) && self.sinkable(uses[i]) {
+            if ops[i] == self.ar.val(uses[i].0) && (self.sinkable(uses[i]) || self.pure_def(uses[i])) {
                 if let Some((b, k)) = self.def_of(uses[i]) {
                     let d = self.f.blocks[b as usize].instrs[k as usize].clone();
                     self.expand_depth += 1;
@@ -1071,6 +1071,17 @@ impl<'a> Cx<'a> {
             return NONE;
         }
         self.expand_ops(st, ins, &ops)
+    }
+
+    /// Defined by a pure, non-constant instruction (its word-level expansion is its value).
+    fn pure_def(&self, v: ValId) -> bool {
+        match self.def_of(v) {
+            Some((b, k)) => {
+                let ins = &self.f.blocks[b as usize].instrs[k as usize];
+                pure_dst(ins).is_some() && const_dst(ins).is_none()
+            }
+            None => false,
+        }
     }
 
     fn expand_ops(&mut self, st: &St, ins: &SsaInstr, ops: &[u32]) -> u32 {
