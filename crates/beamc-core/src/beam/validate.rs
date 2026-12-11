@@ -13,8 +13,8 @@
 
 use super::keys::{first_repeated_key, name_ids};
 use super::opcodes::{
-    self, OP_ALLOCATE_HEAP, OP_FUNC_INFO, OP_INIT_YREGS, OP_INT_CODE_END, OP_LABEL, OP_LINE,
-    OP_TEST_HEAP, OP_TRIM,
+    self, OP_ALLOCATE_HEAP, OP_CATCH, OP_CATCH_END, OP_FUNC_INFO, OP_INIT_YREGS,
+    OP_INT_CODE_END, OP_LABEL, OP_LINE, OP_TEST_HEAP, OP_TRIM, OP_TRY, OP_TRY_CASE,
 };
 use super::{derr, derr_n, etf, BeamArg, BeamModule, MAX_REG};
 use crate::CompileError;
@@ -824,8 +824,10 @@ fn first_bad_fun(t: &[super::FunEntry], entry_arity: &[u32]) -> usize {
     bad
 }
 
-/// Index of the first lambda entry whose label an earlier entry already names (`len` if
-/// none). The OTP 29 loader rejects such a module ("lambda already defined for label").
+/// Index of the first lambda entry whose label an earlier entry already names, or that is not
+/// below `label_count` (`len` if none). The OTP 29 loader rejects such a module ("lambda already
+/// defined for label"); an out-of-range label is already refused by `check_entry_tables`
+/// (`first_bad_fun`), refused here again so that "no index returned" alone means distinct labels.
 /// `label_count` is bounded by the code length before this runs (`validate_module`'s
 /// `label_count > code.len() + 1` check, the same bound the `defined` table relies on).
 fn first_shared_fun_label(t: &[super::FunEntry], label_count: u32) -> usize {
@@ -835,13 +837,12 @@ fn first_shared_fun_label(t: &[super::FunEntry], label_count: u32) -> usize {
     let mut k = 0;
     while k < t.len() {
         let l = t[k].label as usize;
-        if l < seen.len() && seen[l] {
+        let used = if l < seen.len() { seen[l] } else { true };
+        if used {
             bad = k;
             k = t.len();
         } else {
-            if l < seen.len() {
-                seen[l] = true;
-            }
+            seen[l] = true;
             k += 1;
         }
     }
@@ -1105,6 +1106,118 @@ fn check_conformance(m: &BeamModule) -> Result<(), CompileError> {
             "lambda label already used by another lambda",
             m.funs[f].label as u64,
         ));
+    }
+    Ok(())
+}
+
+/// Handler kind of every label (`0` none, `1` the target of a `try`, `2` of a `catch`, `3`
+/// both); `None` if a handler operand is not a label below `label_count`.
+fn handler_kinds(m: &BeamModule) -> Option<Vec<u8>> {
+    let mut kinds: Vec<u8> = Vec::new();
+    kinds.resize(m.label_count as usize, 0);
+    let mut ok = true;
+    let mut i = 0;
+    while i < m.code.len() {
+        let op = m.code[i].opcode;
+        if op == OP_TRY || op == OP_CATCH {
+            let bit: u8 = if op == OP_TRY { 1 } else { 2 };
+            let mut l = kinds.len();
+            if m.code[i].args.len() == 2 {
+                if let BeamArg::Label(v) = m.code[i].args[1] {
+                    l = v as usize;
+                }
+            }
+            if l < kinds.len() {
+                kinds[l] = if kinds[l] == 0 || kinds[l] == bit { bit } else { 3 };
+            } else {
+                ok = false;
+                i = m.code.len();
+            }
+        }
+        i += 1;
+    }
+    if ok {
+        Some(kinds)
+    } else {
+        None
+    }
+}
+
+/// The opcode a handler label of kind `kind` must be followed by: `try_case` for a `try`,
+/// `catch_end` for a `catch`; `0` (no opcode) for a label that is both.
+fn handler_head(kind: u8) -> u16 {
+    if kind == 1 {
+        OP_TRY_CASE
+    } else if kind == 2 {
+        OP_CATCH_END
+    } else {
+        0
+    }
+}
+
+/// Index of the first `label` instruction of a handler whose next instruction is not the
+/// handler's head (`handler_head`), `len` if none. Immediately next: a `line` in between is
+/// refused too (the reference semantics lands a handler on `target` and `target + 1`).
+fn first_bad_handler(m: &BeamModule, kinds: &[u8]) -> usize {
+    let mut bad = m.code.len();
+    let mut j = 0;
+    while j < m.code.len() {
+        let mut ok = true;
+        if let Some(l) = label_of(m, j) {
+            let l = l as usize;
+            if l < kinds.len() && kinds[l] != 0 {
+                let want = handler_head(kinds[l]);
+                ok = j + 1 < m.code.len() && want != 0 && m.code[j + 1].opcode == want;
+            }
+        }
+        if ok {
+            j += 1;
+        } else {
+            bad = j;
+            j = m.code.len();
+        }
+    }
+    bad
+}
+
+/// Index of the first record whose field names repeat an atom index (`len` if none).
+fn first_repeated_fields(t: &[super::NativeRecordDef]) -> usize {
+    let mut bad = t.len();
+    let mut r = 0;
+    while r < t.len() {
+        let mut keys: Vec<u64> = Vec::with_capacity(t[r].field_atoms.len());
+        let mut k = 0;
+        while k < t[r].field_atoms.len() {
+            keys.push(t[r].field_atoms[k] as u64);
+            k += 1;
+        }
+        if first_repeated_key(&keys).is_some() {
+            bad = r;
+            r = t.len();
+        } else {
+            r += 1;
+        }
+    }
+    bad
+}
+
+/// The certified build's fragment check of one validated module (`super::check_fragment`):
+/// - every `try` handler label is immediately followed by `try_case`, every `catch` handler
+///   label by `catch_end`, and no label is both (OTP's `beam_validator` demands the same of
+///   the compiler's output; the loader does not check it);
+/// - the field names of each native record are distinct atoms.
+pub(super) fn check_fragment(m: &BeamModule) -> Result<(), CompileError> {
+    let kinds = match handler_kinds(m) {
+        Some(k) => k,
+        None => return Err(derr("handler operand is not a label")),
+    };
+    let h = first_bad_handler(m, &kinds);
+    if h < m.code.len() {
+        return Err(derr_n("handler label not followed by its handler head", h as u64));
+    }
+    let r = first_repeated_fields(&m.records);
+    if r < m.records.len() {
+        return Err(derr_n("record field name repeated", r as u64));
     }
     Ok(())
 }
@@ -1533,4 +1646,73 @@ mod tests {
         m.code[i].args[1] = BeamArg::Atom((m.atoms.len() - 1) as u32);
         assert!(validate_module(&m).is_ok());
     }
+
+    /// `check_fragment`: on `features.beam` (four `try`/`catch` handlers, each label followed
+    /// by its head) it passes; a handler label followed by a `line`, a `try` and a `catch` on
+    /// one label, and a repeated record field are each refused.
+    #[test]
+    fn fragment_check_handler_heads_and_record_fields() {
+        let base =
+            decode_module(include_bytes!("../../tests/fixtures/features.beam")).expect("decodes");
+        assert!(check_fragment(&base).is_ok());
+        let handler = |m: &BeamModule, op: u16| {
+            let i = m.code.iter().position(|ins| ins.opcode == op).expect("handler user");
+            match m.code[i].args[1] {
+                BeamArg::Label(l) => {
+                    m.code.iter().position(|ins| label_of_ins(ins) == Some(l)).expect("label")
+                }
+                _ => panic!("handler operand"),
+            }
+        };
+        for op in [OP_TRY, OP_CATCH] {
+            if !base.code.iter().any(|ins| ins.opcode == op) {
+                continue;
+            }
+            let mut m = base.clone();
+            let j = handler(&m, op);
+            m.code.insert(
+                j + 1,
+                super::super::BeamInstr { opcode: OP_LINE, args: vec![BeamArg::Unsigned(0)] },
+            );
+            assert!(check_fragment(&m).is_err(), "line after a handler label of {op}");
+        }
+        let t = base.code.iter().position(|ins| ins.opcode == OP_TRY).expect("try");
+        let c = base.code.iter().position(|ins| ins.opcode == OP_CATCH);
+        if let Some(c) = c {
+            let mut m = base.clone();
+            m.code[c].args[1] = m.code[t].args[1].clone();
+            assert!(check_fragment(&m).is_err(), "try and catch on one label");
+        }
+        let mut r =
+            decode_module(include_bytes!("../../tests/fixtures/records2.beam")).expect("decodes");
+        assert!(check_fragment(&r).is_ok());
+        let f = r.records[0].field_atoms[0];
+        r.records[0].field_atoms.push(f);
+        assert!(check_fragment(&r).is_err(), "repeated field");
+    }
+
+    /// `first_shared_fun_label`: a repeated label and a label not below `label_count` are each
+    /// reported at their position; distinct in-range labels are not.
+    #[test]
+    fn shared_fun_label_and_out_of_range() {
+        let fe = |label: u32| super::super::FunEntry {
+            fun_atom: 0,
+            arity: 0,
+            label,
+            index: 0,
+            num_free: 0,
+            old_uniq: 0,
+        };
+        assert_eq!(first_shared_fun_label(&[fe(1), fe(2)], 3), 2);
+        assert_eq!(first_shared_fun_label(&[fe(1), fe(2), fe(1)], 3), 2);
+        assert_eq!(first_shared_fun_label(&[fe(1), fe(3)], 3), 1);
+    }
+
+    fn label_of_ins(ins: &super::super::BeamInstr) -> Option<u32> {
+        match (ins.opcode, ins.args.first()) {
+            (OP_LABEL, Some(BeamArg::Unsigned(l))) => Some(*l as u32),
+            _ => None,
+        }
+    }
+
 }

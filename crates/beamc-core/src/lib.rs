@@ -98,6 +98,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         modules.push(module);
         i += 1;
     }
+    beam::check_fragment(&modules, mode & build_mode::CERTIFIED != 0)?;
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
     let core_atoms = core_ssa.atom_table.clone();

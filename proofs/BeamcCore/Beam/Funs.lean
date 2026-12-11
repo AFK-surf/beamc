@@ -9362,39 +9362,21 @@ def beam.validate.first_shared_fun_label_loop
     let fe ← Slice.index_usize t k
     let l ← lift (UScalar.cast .Usize fe.label)
     let i1 := alloc.vec.Vec.len seen
-    if l < i1
-    then
-      let b ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) seen l
-      if b
+    let used ←
+      if l < i1
       then
-        let k1 := Slice.len t
-        beam.validate.first_shared_fun_label_loop t seen k k1
-      else
-        let i2 := alloc.vec.Vec.len seen
-        let seen1 ←
-          if l < i2
-          then
-            do
-            let (_, index_mut_back) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-                Bool) seen l
-            ok (index_mut_back true)
-          else ok seen
-        let k1 ← k + 1#usize
-        beam.validate.first_shared_fun_label_loop t seen1 bad k1
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) seen l
+      else ok true
+    if used
+    then
+      let k1 := Slice.len t
+      beam.validate.first_shared_fun_label_loop t seen k k1
     else
-      let i2 := alloc.vec.Vec.len seen
-      let seen1 ←
-        if l < i2
-        then
-          do
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Bool) seen l
-          ok (index_mut_back true)
-        else ok seen
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+          seen l
       let k1 ← k + 1#usize
+      let seen1 := index_mut_back true
       beam.validate.first_shared_fun_label_loop t seen1 bad k1
   else ok bad
 partial_fixpoint
@@ -14813,6 +14795,384 @@ def beam.decode_module
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       beam.BeamModule (core.convert.FromSame CompileError) residual
+
+/-- [beamc_core::beam::validate::first_repeated_fields]: loop 1:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.first_repeated_fields_loop0_loop0
+  (t : Slice beam.NativeRecordDef) (r : Std.Usize)
+  (keys : alloc.vec.Vec Std.U64) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let nrd ← Slice.index_usize t r
+  let i := alloc.vec.Vec.len nrd.field_atoms
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        nrd.field_atoms k
+    let i2 ← lift (UScalar.cast .U64 i1)
+    let keys1 ← alloc.vec.Vec.push keys i2
+    let k1 ← k + 1#usize
+    beam.validate.first_repeated_fields_loop0_loop0 t r keys1 k1
+  else ok keys
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::first_repeated_fields]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.first_repeated_fields_loop0
+  (t : Slice beam.NativeRecordDef) (bad : Std.Usize) (r : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i := Slice.len t
+  if r < i
+  then
+    let nrd ← Slice.index_usize t r
+    let i1 := alloc.vec.Vec.len nrd.field_atoms
+    let keys := alloc.vec.Vec.with_capacity Std.U64 i1
+    let keys1 ←
+      beam.validate.first_repeated_fields_loop0_loop0 t r keys 0#usize
+    let s := alloc.vec.Vec.deref keys1
+    let o ← beam.keys.first_repeated_key s
+    let b := core.option.Option.is_some o
+    if b
+    then let r1 := Slice.len t
+         beam.validate.first_repeated_fields_loop0 t r r1
+    else
+      let r1 ← r + 1#usize
+      beam.validate.first_repeated_fields_loop0 t bad r1
+  else ok bad
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::first_repeated_fields]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.first_repeated_fields
+  (t : Slice beam.NativeRecordDef) : Result Std.Usize := do
+  let bad := Slice.len t
+  beam.validate.first_repeated_fields_loop0 t bad 0#usize
+
+/-- [beamc_core::beam::opcodes::OP_TRY_CASE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_TRY_CASE : Std.U16 := 106#u16
+
+/-- [beamc_core::beam::opcodes::OP_CATCH_END]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_CATCH_END : Std.U16 := 63#u16
+
+/-- [beamc_core::beam::validate::handler_head]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.handler_head (kind : Std.U8) : Result Std.U16 := do
+  if kind = 1#u8
+  then ok beam.opcodes.OP_TRY_CASE
+  else if kind = 2#u8
+       then ok beam.opcodes.OP_CATCH_END
+       else ok 0#u16
+
+/-- [beamc_core::beam::validate::first_bad_handler]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.first_bad_handler_loop
+  (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
+  (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry)
+  (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry)
+  (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32)
+  (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry)
+  (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String)
+  (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8)
+  (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32)
+  (kinds : Slice Std.U8) (bad : Std.Usize) (j : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i4 := alloc.vec.Vec.len v8
+  if j < i4
+  then
+    let o1 ←
+      beam.validate.label_of
+        {
+          «name» := s,
+          atoms := v,
+          exports := v1,
+          imports := v2,
+          funs := v3,
+          literals := v4,
+          records := v5,
+          lines := v6,
+          type_chunk := v7,
+          code := v8,
+          max_opcode := i,
+          label_count := i1,
+          function_count := i2,
+          locals := v9,
+          strings := v10,
+          line_files := v11,
+          meta_chunk := v12,
+          attr_chunk := v13,
+          cinf_chunk := v14,
+          on_load := o,
+          nifs := v15,
+          code_format := i3
+        } j
+    let ok1 ←
+      match o1 with
+      | none => ok true
+      | some l =>
+        do
+        let l1 ← lift (UScalar.cast .Usize l)
+        let i5 := Slice.len kinds
+        if l1 < i5
+        then
+          let i6 ← Slice.index_usize kinds l1
+          if i6 != 0#u8
+          then
+            let want ← beam.validate.handler_head i6
+            let i7 ← j + 1#usize
+            let i8 := alloc.vec.Vec.len v8
+            if i7 < i8
+            then
+              if want != 0#u16
+              then
+                let bi ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    beam.BeamInstr) v8 i7
+                ok (bi.opcode = want)
+              else ok false
+            else ok false
+          else ok true
+        else ok true
+    if ok1
+    then
+      let j1 ← j + 1#usize
+      beam.validate.first_bad_handler_loop s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2
+        v9 v10 v11 v12 v13 v14 o v15 i3 kinds bad j1
+    else
+      let j1 := alloc.vec.Vec.len v8
+      beam.validate.first_bad_handler_loop s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2
+        v9 v10 v11 v12 v13 v14 o v15 i3 kinds j j1
+  else ok bad
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::first_bad_handler]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.first_bad_handler
+  (m : beam.BeamModule) (kinds : Slice Std.U8) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len m.code
+  beam.validate.first_bad_handler_loop m.name m.atoms m.exports m.imports
+    m.funs m.literals m.records m.lines m.type_chunk m.code m.max_opcode
+    m.label_count m.function_count m.locals m.strings m.line_files m.meta_chunk
+    m.attr_chunk m.cinf_chunk m.on_load m.nifs m.code_format kinds bad 0#usize
+
+/-- [beamc_core::beam::validate::handler_kinds]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.handler_kinds_loop
+  (v : alloc.vec.Vec beam.BeamInstr) (kinds : alloc.vec.Vec Std.U8)
+  (ok1 : Bool) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U8) × Bool)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.BeamInstr) v i
+    let (kinds1, ok2, i2) ←
+      if bi.opcode = beam.opcodes.OP_TRY
+      then
+        do
+        let bit ←
+          if bi.opcode = beam.opcodes.OP_TRY
+          then ok 1#u8
+          else ok 2#u8
+        let l := alloc.vec.Vec.len kinds
+        let i3 := alloc.vec.Vec.len bi.args
+        let l1 ←
+          if i3 = 2#usize
+          then
+            do
+            let ba ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                beam.BeamArg) bi.args 1#usize
+            match ba with
+            | beam.BeamArg.LiteralInt _ => ok l
+            | beam.BeamArg.BigInt _ => ok l
+            | beam.BeamArg.Atom _ => ok l
+            | beam.BeamArg.XReg _ => ok l
+            | beam.BeamArg.YReg _ => ok l
+            | beam.BeamArg.FReg _ => ok l
+            | beam.BeamArg.Label v1 => ok (UScalar.cast .Usize v1)
+            | beam.BeamArg.LiteralRef _ => ok l
+            | beam.BeamArg.FloatBits _ => ok l
+            | beam.BeamArg.List _ => ok l
+            | beam.BeamArg.AllocList _ => ok l
+            | beam.BeamArg.TypedReg _ _ _ => ok l
+            | beam.BeamArg.Unsigned _ => ok l
+            | beam.BeamArg.Nil => ok l
+            | beam.BeamArg.Char _ => ok l
+          else ok l
+        let i4 := alloc.vec.Vec.len kinds
+        if l1 < i4
+        then
+          let i5 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              kinds l1
+          let bit1 ←
+            if i5 = 0#u8
+            then ok bit
+            else if i5 = bit
+                 then ok bit
+                 else ok 3#u8
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U8) kinds l1
+          let kinds2 := index_mut_back bit1
+          ok (kinds2, ok1, i)
+        else let i5 := alloc.vec.Vec.len v
+             ok (kinds, false, i5)
+      else
+        if bi.opcode = beam.opcodes.OP_CATCH
+        then
+          do
+          let bit ←
+            if bi.opcode = beam.opcodes.OP_TRY
+            then ok 1#u8
+            else ok 2#u8
+          let l := alloc.vec.Vec.len kinds
+          let i3 := alloc.vec.Vec.len bi.args
+          let l1 ←
+            if i3 = 2#usize
+            then
+              do
+              let ba ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  beam.BeamArg) bi.args 1#usize
+              match ba with
+              | beam.BeamArg.LiteralInt _ => ok l
+              | beam.BeamArg.BigInt _ => ok l
+              | beam.BeamArg.Atom _ => ok l
+              | beam.BeamArg.XReg _ => ok l
+              | beam.BeamArg.YReg _ => ok l
+              | beam.BeamArg.FReg _ => ok l
+              | beam.BeamArg.Label v1 => ok (UScalar.cast .Usize v1)
+              | beam.BeamArg.LiteralRef _ => ok l
+              | beam.BeamArg.FloatBits _ => ok l
+              | beam.BeamArg.List _ => ok l
+              | beam.BeamArg.AllocList _ => ok l
+              | beam.BeamArg.TypedReg _ _ _ => ok l
+              | beam.BeamArg.Unsigned _ => ok l
+              | beam.BeamArg.Nil => ok l
+              | beam.BeamArg.Char _ => ok l
+            else ok l
+          let i4 := alloc.vec.Vec.len kinds
+          if l1 < i4
+          then
+            let i5 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) kinds l1
+            let bit1 ←
+              if i5 = 0#u8
+              then ok bit
+              else if i5 = bit
+                   then ok bit
+                   else ok 3#u8
+            let (_, index_mut_back) ←
+              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                Std.U8) kinds l1
+            let kinds2 := index_mut_back bit1
+            ok (kinds2, ok1, i)
+          else let i5 := alloc.vec.Vec.len v
+               ok (kinds, false, i5)
+        else ok (kinds, ok1, i)
+    let i3 ← i2 + 1#usize
+    beam.validate.handler_kinds_loop v kinds1 ok2 i3
+  else ok (kinds, ok1)
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::handler_kinds]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.handler_kinds
+  (m : beam.BeamModule) : Result (Option (alloc.vec.Vec Std.U8)) := do
+  let i ← lift (UScalar.cast .Usize m.label_count)
+  let kinds ←
+    alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) i 0#u8
+  let (kinds1, ok1) ←
+    beam.validate.handler_kinds_loop m.code kinds true 0#usize
+  if ok1
+  then ok (some kinds1)
+  else ok none
+
+/-- [beamc_core::beam::validate::check_fragment]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.check_fragment
+  (m : beam.BeamModule) : Result (core.result.Result Unit CompileError) := do
+  let o ← beam.validate.handler_kinds m
+  match o with
+  | none =>
+    let ce ← beam.derr (toStr "handler operand is not a label")
+    ok (core.result.Result.Err ce)
+  | some k =>
+    let s := alloc.vec.Vec.deref k
+    let h ← beam.validate.first_bad_handler m s
+    let i := alloc.vec.Vec.len m.code
+    if h < i
+    then
+      let i1 ← lift (UScalar.cast .U64 h)
+      let ce ←
+        beam.derr_n (toStr "handler label not followed by its handler head") i1
+      ok (core.result.Result.Err ce)
+    else
+      let s1 := alloc.vec.Vec.deref m.records
+      let r ← beam.validate.first_repeated_fields s1
+      let i1 := alloc.vec.Vec.len m.records
+      if r < i1
+      then
+        let i2 ← lift (UScalar.cast .U64 r)
+        let ce ← beam.derr_n (toStr "record field name repeated") i2
+        ok (core.result.Result.Err ce)
+      else ok (core.result.Result.Ok ())
+
+/-- [beamc_core::beam::check_fragment]: loop 0:
+    Source: 'crates/beamc-core/src/beam/mod.rs'
+    Visibility: public -/
+@[rust_loop]
+def beam.check_fragment_loop
+  (modules : Slice beam.BeamModule) (certified : Bool)
+  (err : Option CompileError) (i : Std.Usize) :
+  Result (Option CompileError)
+  := do
+  if certified
+  then
+    let i1 := Slice.len modules
+    if i < i1
+    then
+      let bm ← Slice.index_usize modules i
+      let r ← beam.validate.check_fragment bm
+      match r with
+      | core.result.Result.Ok _ =>
+        let i2 ← i + 1#usize
+        beam.check_fragment_loop modules certified err i2
+      | core.result.Result.Err ce =>
+        let i2 := Slice.len modules
+        beam.check_fragment_loop modules certified (some ce) i2
+    else ok err
+  else ok err
+partial_fixpoint
+
+/-- [beamc_core::beam::check_fragment]:
+    Source: 'crates/beamc-core/src/beam/mod.rs'
+    Visibility: public -/
+def beam.check_fragment
+  (modules : Slice beam.BeamModule) (certified : Bool) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let err ← beam.check_fragment_loop modules certified none 0#usize
+  match err with
+  | none => ok (core.result.Result.Ok ())
+  | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::reader::TAG_A]
     Source: 'crates/beamc-core/src/beam/reader.rs'

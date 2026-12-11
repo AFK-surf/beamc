@@ -32,7 +32,8 @@ def fragmentCheck (m : beam.BeamModule) : Bool :=
     decide (m.funs.val.map fun f => f.index.val).Nodup &&
     decide (m.funs.val.map fun f => f.label.val).Nodup &&
     decide (m.records.val.map fun r => r.name_atom.val).Nodup &&
-    m.records.val.all (fun r => decide (r.field_atoms.val.map (·.val)).Nodup)
+    m.records.val.all (fun r => decide (r.field_atoms.val.map (·.val)).Nodup) &&
+    m.code.val.all (fun ins => ins.opcode.val != 104 && ins.opcode.val != 62)
 
 private theorem groupLowers_of_absent {link : Frontend.Linkage} {m : beam.BeamModule}
     {literals : List (Option FullVal)} {ops : List Nat}
@@ -52,11 +53,16 @@ theorem inFragment_of_check {m : beam.BeamModule} (h : fragmentCheck m = true)
     (link : Frontend.Linkage) (literals : List (Option FullVal)) :
     InFragment link m literals := by
   simp only [fragmentCheck, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨absent, atoms⟩, exps⟩, idx⟩, labels⟩, recs⟩, fields⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨absent, atoms⟩, exps⟩, idx⟩, labels⟩, recs⟩, fields⟩, noHandlers⟩ := h
   have g : ∀ ops, (∀ o ∈ ops, o ∈ groupOps) → GroupLowers link m literals ops :=
     fun ops sub => groupLowers_of_absent sub absent
   refine ⟨g _ ?_, g _ ?_, g _ ?_, g _ ?_, g _ ?_, g _ ?_, g _ ?_, g _ ?_, g _ ?_, g _ ?_,
-    g _ ?_, g _ ?_, g _ ?_, g _ ?_, atoms, exps, idx, labels, ⟨recs, ?_⟩⟩
+    g _ ?_, g _ ?_, g _ ?_, g _ ?_, atoms, exps, idx, labels, ⟨recs, ?_⟩, ?_⟩
+  rotate_right
+  · intro i _ ins _ _ _ hins hop
+    have hf := List.all_eq_true.mp noHandlers ins (List.mem_of_getElem? hins)
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hf
+    omega
   all_goals first
     | (intro o ho; simp only [groupOps, List.mem_append]; simp_all)
     | (intro r hr; simpa using List.all_eq_true.mp fields r hr)
