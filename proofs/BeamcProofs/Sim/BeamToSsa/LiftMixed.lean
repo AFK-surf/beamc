@@ -1772,7 +1772,7 @@ theorem bif_source_step {runtime : Runtime World} {source : LiftGuard.SourceProg
     have eval : Prim.eval runtime s.currentModule s.process (.callBif m f) args =
         .failed exc { s.process with world } [event] := by
       simp only [Prim.eval, sourceCall]
-    simp only [FullBeam.exec, sourceArgs, eval] <;> rfl
+    cases fail <;> simp only [FullBeam.exec, sourceArgs, eval] <;> rfl
 
 /-- **A source `bif` instruction inside a try against the lifted caught import call (G4 bif
 family).** The lifter gives a `bif` with fail label 0 inside a try the try's exception edge, so its
