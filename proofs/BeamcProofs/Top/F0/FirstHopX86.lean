@@ -191,6 +191,94 @@ theorem plan_fn0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
   · exact trap_plan quiet pcOfF0 trapNoSiteF0 running (by rw [hop, h2]; rfl)
       (by rw [hpc, h2]; exact bytesAt_of (by decide))
 
+/-- **The program facts of F0 the plans read** (on `progS`, #1155 / #1194, by `rfl` / `decide`). -/
+structure ProgF0 (mabi : Abi) (prog : Prog) (ret : Nat) : Prop where
+  funcs : prog.funcs = stF0.mach.functions.val.map (·.ops.val)
+  addr : ∀ f, f < 3 → opAddrOf prog f = addrF0 f
+  frame : ∀ f, f = 1 ∨ f = 2 → prog.frameSize f = 8
+  saved : ∀ f, f = 1 ∨ f = 2 → prog.saved Arch.x86 f = []
+  xret : prog.xret.toNat = 336
+  entryRet : prog.entryRet.toNat = ret
+  funcAt : ∀ a, prog.funcAt a = none
+  xoff : mabi.ctxOff (.xReg 0) = 104
+  guard : 8 ≤ mabi.stackGuard
+
+/-- The common shape of an F0 case: a running related block start at op `k` of `f`. -/
+structure AtF0 (prog : Prog) (mabi : Abi) (t : EventState X86St W) (ms : State W) (f k : Nat) :
+    Prop where
+  running : ms.outcome = .running
+  pending : ms.proc.pendingExit = none
+  frames : ms.frames = []
+  rel : IsaMachEvRelX86 mabi prog ms t.cpu
+  top : TopRet mabi depF0 prog ms
+  facts : TopFacts depF0 prog ms
+  hf : ms.func = f
+  hk : ms.m.pc = k
+
+theorem AtF0.pc {t : EventState X86St W} {ms : State W} {f k : Nat} (P : ProgF0 mabi prog ret)
+    (f3 : f < 3) (h : AtF0 prog mabi t ms f k) : t.cpu.pc = addrF0 f k := by
+  rw [h.rel.match_.1, h.hf, P.addr f f3, h.hk]
+
+theorem AtF0.op {t : EventState X86St W} {ms : State W} {f k : Nat} (P : ProgF0 mabi prog ret)
+    (f3 : f < 3) (h : AtF0 prog mabi t ms f k) (j : Nat) :
+    prog.opAt ms.func (ms.m.pc + j) = (opsF0 f)[k + j]? := by
+  rw [h.hf, h.hk]; exact opAt_f0 P.funcs f3 _
+
+/-- `FrameEnter 8` (`sub rsp, 8`) at op `k` of `f` (`module_info/0,1`, op 0). -/
+theorem frameEnter_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f : Nat}
+    (hf12 : f = 1 ∨ f = 2) (h : AtF0 prog mabi t ms f 0) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have f3 : f < 3 := by omega
+  have hpc := h.pc P f3
+  have hop : prog.opAt ms.func ms.m.pc = some (.FrameEnter 8#u32) := by
+    have := h.op P f3 0; simp only [Nat.add_zero] at this; rw [this]
+    rcases hf12 with rfl | rfl <;> rfl
+  obtain ⟨noExt, noRel⟩ := plain t.cpu.pc (by rw [hpc]; rcases hf12 with rfl | rfl <;> decide)
+  refine frameEnter_plan quiet pcOfF0 h.running h.pending h.frames h.rel h.top hop (by decide)
+    (by decide) (by rw [h.hf]; exact P.saved f hf12) (by rw [h.hf]; exact P.frame f hf12)
+    (by have := P.guard; exact this) (by rw [h.hf, h.hk]; rcases hf12 with rfl | rfl <;> decide)
+    (by rw [h.hf, h.hk]; rcases hf12 with rfl | rfl <;> decide)
+    (by rw [h.hf, h.hk]; rcases hf12 with rfl | rfl <;> decide) h.facts (by decide)
+    (by rw [hpc]; rcases hf12 with rfl | rfl <;> exact bytesAt_of (by decide)) noExt noRel
+    (by rw [hpc]; rcases hf12 with rfl | rfl <;> decide)
+    (by rw [hpc, h.hf, h.hk, P.addr f f3]; rcases hf12 with rfl | rfl <;> decide)
+
+/-- `FrameExit 8` (`add rsp, 8`) at op `k` of `f`, before the tail jump. -/
+theorem frameExit_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 10) ∨ (f = 2 ∧ k = 12)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hf12 : f = 1 ∨ f = 2 := by omega
+  have f3 : f < 3 := by omega
+  have hpc := h.pc P f3
+  have hop : prog.opAt ms.func ms.m.pc = some (.FrameExit 8#u32) := by
+    have := h.op P f3 0; simp only [Nat.add_zero] at this; rw [this]
+    rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  obtain ⟨noExt, noRel⟩ := plain t.cpu.pc (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+  refine frameExit_plan quiet pcOfF0 h.running h.pending h.frames h.rel h.top hop (by decide)
+    (by decide) (by rw [h.hf]; exact P.saved f hf12) (by rw [h.hf]; exact P.frame f hf12)
+    (by rw [h.hf, h.hk]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+    (by rw [h.hf, h.hk]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+    (by rw [h.hf, h.hk]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide) h.facts (by decide)
+    (by have := P.guard; exact this)
+    (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact bytesAt_of (by decide)) noExt noRel
+    (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+    (by rw [hpc, h.hf, h.hk, P.addr f f3]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+
+/-- `Trap` at op `k` of `f`. -/
+theorem trap_f0 (quiet : CodeQuietX86 codeF0 abi) (P : ProgF0 mabi prog ret)
+    {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 12) ∨ (f = 2 ∧ k = 14)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have f3 : f < 3 := by omega
+  have hpc := h.pc P f3
+  have hop : prog.opAt ms.func ms.m.pc = some .Trap := by
+    have := h.op P f3 0; simp only [Nat.add_zero] at this; rw [this]
+    rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  exact trap_plan quiet pcOfF0 trapNoSiteF0 h.running hop
+    (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact bytesAt_of (by decide))
+
 end
 
 end BeamcProofs.Top.F0.FirstHopX86
