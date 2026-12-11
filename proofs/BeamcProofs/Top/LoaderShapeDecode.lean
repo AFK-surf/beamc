@@ -260,7 +260,7 @@ private theorem is_type_test_of {op : U16} (h : op.val ∈ Fragment.typeTestOps)
 
 set_option maxHeartbeats 1000000 in
 /-- **Clause 1 of `LoaderShape`**: a module `decode_module` returns (`d`; `m` shares its code,
-atoms and literals, as `Top.stripReflection` does) has every instruction of the four groups in a
+atoms and literals, as `Top.stripReflection` does) has every instruction of the five groups in a
 `LoaderShape` shape, when its atoms are names of `link` and its literals convert. -/
 theorem loaderShape_of_decoded {bytes : Slice U8} {d m : BeamModule} {link : Frontend.Linkage}
     {literals : List (Option FullVal)} (h : beam.decode_module bytes = ok (.Ok d))
@@ -289,7 +289,7 @@ theorem loaderShape_of_decoded {bytes : Slice U8} {d m : BeamModule} {link : Fro
     intro l op h0
     have nz := type_test_fail_label_ok_true ptt (is_type_test_of op) l h0
     exact labelOk_of hctx hcode hl arity nz (rng _ (List.mem_of_getElem? h0))
-  refine ⟨fun op => ?_, fun op => ?_, fun op => ?_, fun op => ?_⟩
+  refine ⟨fun op => ?_, fun op => ?_, fun op => ?_, fun op => ?_, fun op => ?_⟩
   · -- frame
     simp only [Fragment.frameOps, List.mem_cons, List.not_mem_nil, or_false] at op
     rcases op with op | op | op
@@ -397,5 +397,9 @@ theorem loaderShape_of_decoded {bytes : Slice U8} {d m : BeamModule} {link : Fro
     obtain ⟨heap, w, hargs⟩ := shape_MU (by simpa using len) kinds'
     simp only [testHeapShape, op, hargs]
     exact (heap_need_ok_true pheap).2 op heap (by simp [hargs])
+  · -- on_load
+    simp only [Fragment.onLoadOps, List.mem_cons, List.not_mem_nil, or_false] at op
+    cases entry_of hoi (X := 149#u32) (by rw [op]; rfl) opInfo_149
+    exact ⟨op, List.length_eq_zero_iff.mp (by simpa using len)⟩
 
 end BeamcProofs.Top.Loader

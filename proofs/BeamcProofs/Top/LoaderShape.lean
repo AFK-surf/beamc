@@ -92,13 +92,17 @@ def typeTestShape (ctx : Frontend.Context) (ins : BeamInstr) : Prop :=
 def timeoutShape (ins : BeamInstr) : Prop :=
   ins.opcode.val = 22 ∧ ins.args.val = []
 
+/-- `F7a` `on_load` 149 takes no operand (`genop.tab`: `149: on_load/0`). -/
+def onLoadShape (ins : BeamInstr) : Prop :=
+  ins.opcode.val = 149 ∧ ins.args.val = []
+
 /-- `S1` `test_heap` 16 `HeapNeed Live`: a heap need as for `allocate_heap` and a `u`. -/
 def testHeapShape (ins : BeamInstr) : Prop :=
   match ins.opcode.val, ins.args.val with
   | 16, [heap, .Unsigned _] => (Frontend.heapNeed heap).isSome
   | _, _ => False
 
-/-- Every instruction of the four groups has a shape the OTP 29.1.2 loader and validator accept. Like `GroupLowers`, it
+/-- Every instruction of the five groups has a shape the OTP 29.1.2 loader and validator accept. Like `GroupLowers`, it
 ranges over all of `m.code`, reachable or not. -/
 def LoaderShape (link : Frontend.Linkage) (m : BeamModule)
     (literals : List (Option FullVal)) : Prop :=
@@ -107,7 +111,8 @@ def LoaderShape (link : Frontend.Linkage) (m : BeamModule)
       (ins.opcode.val ∈ Fragment.frameOps → frameShape ins) ∧
       (ins.opcode.val ∈ Fragment.typeTestOps → typeTestShape ctx ins) ∧
       (ins.opcode.val ∈ Fragment.timeoutOps → timeoutShape ins) ∧
-      (ins.opcode.val ∈ Fragment.testHeapOps → testHeapShape ins)
+      (ins.opcode.val ∈ Fragment.testHeapOps → testHeapShape ins) ∧
+      (ins.opcode.val ∈ Fragment.onLoadOps → onLoadShape ins)
 
 /-! ### `LoaderShape` implies `GroupLowers` (clause 2) -/
 
@@ -295,20 +300,31 @@ theorem testHeap_lowers (h : testHeapShape ins) (mem : ins.opcode.val ∈ Fragme
   exact lowerSource_of_lowerInstruction
     (gc_lowers (by simp only [Frontend.lowerInstruction, mem, hargs]; rfl) h)
 
+theorem onLoad_lowers (h : onLoadShape ins) :
+    (LiftGuard.lowerSource ctx pc ins).isSome := by
+  apply lowerSource_of_lowerInstruction
+  rcases ins with ⟨opcode, args⟩
+  obtain ⟨hop, hargs⟩ := h
+  simp only at hop hargs
+  simp only [Frontend.lowerInstruction, hop, hargs]
+  rfl
+
 end Lowers
 
-/-- Clause 2: a module whose instructions have the shapes OTP accepts satisfies the four
-`GroupLowers` fields `frame`, `typeTests`, `timeout` and `testHeap` of `InFragment`. -/
+/-- Clause 2: a module whose instructions have the shapes OTP accepts satisfies the five
+`GroupLowers` fields `frame`, `typeTests`, `timeout`, `testHeap` and `onLoad` of `InFragment`. -/
 theorem shape_lowers {link : Frontend.Linkage} {m : BeamModule}
     {literals : List (Option FullVal)} (h : LoaderShape link m literals) :
     Fragment.GroupLowers link m literals Fragment.frameOps ∧
     Fragment.GroupLowers link m literals Fragment.typeTestOps ∧
     Fragment.GroupLowers link m literals Fragment.timeoutOps ∧
-    Fragment.GroupLowers link m literals Fragment.testHeapOps := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> intro ctx hctx index ins hins mem pc _
+    Fragment.GroupLowers link m literals Fragment.testHeapOps ∧
+    Fragment.GroupLowers link m literals Fragment.onLoadOps := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> intro ctx hctx index ins hins mem pc _
   · exact frame_lowers ((h ctx hctx index ins hins).1 mem) mem
   · exact typeTest_lowers ((h ctx hctx index ins hins).2.1 mem) mem
   · exact timeout_lowers ((h ctx hctx index ins hins).2.2.1 mem)
-  · exact testHeap_lowers ((h ctx hctx index ins hins).2.2.2 mem) mem
+  · exact testHeap_lowers ((h ctx hctx index ins hins).2.2.2.1 mem) mem
+  · exact onLoad_lowers ((h ctx hctx index ins hins).2.2.2.2 mem)
 
 end BeamcProofs.Top.Loader

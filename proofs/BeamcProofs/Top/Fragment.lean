@@ -53,8 +53,10 @@ not part of this group. -/
 def bitOps : List Nat := [118, 133, 138, 139, 140, 141, 142, 143]
 /-- `F6` receive: `timeout` 22. -/
 def timeoutOps : List Nat := [22]
-/-- `F7` metadata: `on_load` 149, `nif_start` 179. -/
-def metadataOps : List Nat := [149, 179]
+/-- `F7a` `on_load` 149. -/
+def onLoadOps : List Nat := [149]
+/-- `F7b` `nif_start` 179. -/
+def nifStartOps : List Nat := [179]
 
 /-! ### Opcodes the reference front end decodes only for some operand shapes the lifter accepts -/
 
@@ -92,7 +94,8 @@ structure InFragment (link : Frontend.Linkage) (m : beamc_core.beam.BeamModule)
   tupleRecord : GroupLowers link m literals tupleRecordOps
   bits : GroupLowers link m literals bitOps
   timeout : GroupLowers link m literals timeoutOps
-  metadata : GroupLowers link m literals metadataOps
+  onLoad : GroupLowers link m literals onLoadOps
+  nifStart : GroupLowers link m literals nifStartOps
   testHeap : GroupLowers link m literals testHeapOps
   startMatch : GroupLowers link m literals startMatchOps
   bitFlags : GroupLowers link m literals bitFlagsOps

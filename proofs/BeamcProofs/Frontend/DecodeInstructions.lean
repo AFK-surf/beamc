@@ -539,6 +539,11 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 153 => do
     let [_] := args | none
     some (inert pc)
+  -- `on_load`: the loader records the function as the module's on_load hook and emits no code
+  -- (`jit/*/beam_asm_module.cpp` `emit_on_load`, `emu/emu_load.c` `op_on_load`).
+  | 149 => do
+    let [] := args | none
+    some (inert pc)
   | 183 => do
     let [_, _] := args | none
     some (inert pc)

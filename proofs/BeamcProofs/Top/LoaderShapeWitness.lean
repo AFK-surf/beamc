@@ -153,7 +153,7 @@ theorem witness (literals : List (Option FullVal)) : LoaderShape wLink wModule l
   have hmem : ins ∈ wCode := List.mem_of_getElem? hins
   simp only [wCode, List.mem_cons, List.not_mem_nil, or_false] at hmem
   rcases hmem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
-    refine ⟨fun hop => ?_, fun hop => ?_, fun hop => ?_, fun hop => ?_⟩
+    refine ⟨fun hop => ?_, fun hop => ?_, fun hop => ?_, fun hop => ?_, fun hop => ?_⟩
   all_goals try exact absurd hop (by decide)
   -- `is_integer` 45: a real fail label and an X register.
   · exact (show LabelOk _ (.Label 6#u32) ∧ SrcOk _ (.XReg 0#u32) from ⟨rfl, rfl⟩)

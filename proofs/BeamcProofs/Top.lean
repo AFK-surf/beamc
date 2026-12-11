@@ -15,10 +15,12 @@ ran out of resources or found one of its invariants violated (fail-stop, `EventA
 `receive` and wake-up: the source is observed through `resumeStep` (`Top/Resumable.lean`), in
 which a blocked step (`Spec/FullMachine.lean:303`) is resumed by re-stepping the suspended state,
 which re-polls the runtime as the scheduler does. Processes are started at exported functions
-(`NativeModel.boot`); one spawned with a closure is not covered (`BOOT-CLOSURE`). Everything
-outside the process (other processes, message arrival, links, ETS) is the trusted oracle
-`Runtime` (TCB item `TCB-ORACLE`), and the native model's message events must agree with it
-(`NativeModel.Coherent`, an explicit premise).
+(`NativeModel.boot`); one spawned with a closure is not covered (`BOOT-CLOSURE`). A program in
+which some module has an `-on_load` hook is outside the scope: production runs the hook at boot
+and keeps the module uncallable until it succeeds, a phase the boot model does not have
+(`ON-LOAD-BOOT`). Everything outside the process (other processes, message arrival, links, ETS)
+is the trusted oracle `Runtime` (TCB item `TCB-ORACLE`), and the native model's message events
+must agree with it (`NativeModel.Coherent`, an explicit premise).
 
 **The certified build.** The conclusion covers one build mode only, the certified build:
 * every translation validator and checker the proof relies on runs (`verify_selection`,

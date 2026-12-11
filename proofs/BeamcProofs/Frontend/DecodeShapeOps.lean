@@ -188,6 +188,16 @@ theorem opInfo_159 :
   · unfold beam.opcodes.OPCODES; rfl
 
 set_option maxRecDepth 4096 in
+theorem opInfo_149 :
+    beam.opcodes.op_info 149#u32 = ok (some
+      { «name» := toStr "on_load", arity := 0#u8, spec := toStr "", obsolete := false }) := by
+  apply lookupOp _ 149#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
 theorem opInfo_172 :
     beam.opcodes.op_info 172#u32 = ok (some
       { «name» := toStr "init_yregs", arity := 1#u8, spec := toStr "l", obsolete := false }) := by
