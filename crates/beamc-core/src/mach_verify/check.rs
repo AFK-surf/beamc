@@ -3764,7 +3764,10 @@ impl<'a> Cx<'a> {
                 NONE
             };
             if m == NONE || !self.equiv(st, m, args[i]) {
-                return Err(self.err(st, "call argument not in its ABI location"));
+                let sn = self.sem(st, args[i]);
+                let ssa = alloc::format!("sem {}={:?} def {:?}", sn, self.ar.get(sn), self.def_of(args[i]).map(|(b, k)| alloc::format!("b{} i{} {:?}", b, k, self.f.blocks[b as usize].instrs[k as usize])));
+                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach node {}={:?} ssa v{} -> {}]", i, args.len(), m, if m == NONE { None } else { Some(self.ar.get(m)) }, args[i].0, ssa);
+                return Err(self.err(st, &d));
             }
             i += 1;
         }
