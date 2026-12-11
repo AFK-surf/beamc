@@ -476,6 +476,186 @@ def evidence_check(root):
         fail("EVIDENCE: " + "; ".join(bad))
 
 
+def _binder_groups(text):
+    """The top-level bracket groups `(...)`, `{...}`, `[...]` of a binder list, in order."""
+    out, depth, start, opener = [], 0, None, None
+    pairs = {"(": ")", "{": "}", "[": "]", "⦃": "⦄"}
+    closing = set(pairs.values())
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c in pairs:
+            if depth == 0:
+                start, opener = i, c
+            depth += 1
+        elif c in closing:
+            depth -= 1
+            if depth == 0:
+                out.append((opener, text[start + 1:i], start))
+        elif depth == 0 and not c.isspace() and text.startswith("--", i):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+        elif depth == 0 and not c.isspace():
+            fail("f0_end_to_end: unexpected %r between binders" % text[i:i + 30])
+        i += 1
+    return out
+
+
+# The binders of f0_end_to_end outside the open-field block, by their exact text (whitespace
+# normalized): the run, the model and the premises. A change of any of them fails the census until
+# this list is updated with it in review.
+E2E_FIXED = {
+    "World : Type", "img obj : Image", "model : NativeModel (x86LTS obj.text).St World",
+    "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj",
+    "coherent : model.Coherent",
+    "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
+    "interned : model.InternedAtomsAgree",
+    "linkF0 : model.link = f0Link",
+    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc",
+}
+# Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
+# own premises under another name; every other fixed binder must be in E2E_OPEN_PREMISES, so a
+# stronger premise added to E2E_FIXED alone fails instead of leaving the headline unchanged.
+E2E_STRUCTURAL = {"World", "img", "obj", "model", "prod", "trace"}
+E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned": "interned",
+                   "_booting": "booting"}
+# Fields that F0 splits into sub-parameters (`-- SPLIT: <field> <theorem>...` in the block): the
+# theorems build the field from them, and each sub-parameter is then a parameter of its own, open
+# unless closed by `-- CLOSED: <field>.<sub> <theorem>`. Reviewed registry: "witness" sub-parameters
+# are data ([W], not counted), "open" ones count in the headline instead of the field.
+E2E_SPLITS = {
+    "compose": {
+        "witness": ["abi", "prog", "cert", "thunkOf", "unpack", "exportOf"],
+        "open": ["hopOk", "erased", "traces", "progFuncs", "firstHop", "bootStart", "firstLocal"],
+    },
+}
+# Fields whose closing on F0 also needs a non-emptiness theorem (review of #1151): an empty
+# witness would meet them trivially.
+E2E_NONEMPTY = {"redsSites": "the F0 annotation obj.redsSites names at least one site, as f0 has reduction checks"}
+# Instance premises stronger than the top theorems' and not yet weakened to what holds for the real
+# runtime: each counts as one open item of the headline until it is replaced.
+E2E_OPEN_PREMISES = {
+    "linkF0": "linkF0 : model.link = f0Link pins the runtime's builtin table to the run's imports; the "
+              "real one (LIFT-HOP's extracted CallBif table) differs, so it is to be weakened to "
+              "names = f0Link.names and builtin agreeing on the MFAs f0 calls, with the link witnesses "
+              "restated for such a link",
+}
+
+
+def f0_end_to_end(root, census):
+    """The headline (lead ruling of the 12-hour review): the [O] / [G] fields of OpenObligations
+    and BackendParts that `f0_end_to_end` (Top/F0/EndToEnd.lean), the top theorem on the F0 sample
+    under F0-RUN-TRACE, still takes as parameters. Read from the whole binder list: outside the
+    `-- OPEN-FIELDS-BEGIN` / `-- OPEN-FIELDS-END` block only the run, the model and the premises
+    (E2E_FIXED) may appear; inside it, one `(field : ...)` per group. A field closed on F0 is
+    recorded in the block as `-- CLOSED: <field> <theorem>`, and the theorem must occur in the
+    proof. Open + closed must be exactly the [O] / [G] fields of the two structures."""
+    path = root + "/BeamcProofs/Top/F0/EndToEnd.lean"
+    if not os.path.exists(path):
+        fail("Top/F0/EndToEnd.lean (f0_end_to_end) not found")
+    src = open(path).read()
+    if re.search(r"^\s*variable\b", src, re.M):
+        fail("Top/F0/EndToEnd.lean: no `variable` (every parameter must be a binder of f0_end_to_end)")
+    m = re.search(r"^theorem f0_end_to_end\b(.*?)^    :\s*$(.*?)\n(?=\S)", src, re.S | re.M)
+    if not m:
+        fail("Top/F0/EndToEnd.lean: theorem f0_end_to_end with its conclusion on a line `    :` not found")
+    binders, rest = m.group(1), m.group(2)
+    blk = re.search(r"-- OPEN-FIELDS-BEGIN\n(.*?)\n\s*-- OPEN-FIELDS-END", binders, re.S)
+    if not blk:
+        fail("Top/F0/EndToEnd.lean: no OPEN-FIELDS-BEGIN / OPEN-FIELDS-END block")
+    inside = (blk.start(1), blk.end(1))
+    tags = {f[1]: f[2] for g in ("OpenObligations", "BackendParts") for f in census[g]}
+    owed = {n for n, t in tags.items() if t in "OG"}
+    open_, wit, fixed_seen, split_params = [], [], set(), []
+    for opener, body, pos in _binder_groups(binders):
+        nm = re.match(r"^\s*([A-Za-z_][A-Za-z_0-9']*(?:\s+[A-Za-z_][A-Za-z_0-9']*)*)\s*:", body)
+        names = nm.group(1).split() if nm else []
+        if inside[0] <= pos < inside[1]:
+            if opener != "(" or len(names) != 1:
+                fail("f0_end_to_end: the open-field block takes one `(field : ...)` per group, got %s%s"
+                     % (opener, body.strip()[:40]))
+            n = names[0]
+            sub = [(f, k) for f, d in E2E_SPLITS.items() for k in ("witness", "open") if n in d[k]]
+            if sub:
+                split_params.append((sub[0][0], n, sub[0][1]))
+                continue
+            if n not in tags:
+                fail("f0_end_to_end: parameter %s is not a field of OpenObligations / BackendParts"
+                     " nor a registered split sub-parameter (E2E_SPLITS)" % n)
+            (open_ if tags[n] in "OG" else wit).append(n)
+        else:
+            text = " ".join(body.split())
+            if text not in E2E_FIXED:
+                fail("f0_end_to_end: binder `%s` outside the open-field block is not one of the fixed binders (E2E_FIXED)" % text[:80])
+            fixed_seen.add(text)
+    for text in E2E_FIXED:
+        for n in text.split(":")[0].split():
+            if n in E2E_STRUCTURAL or n in E2E_OPEN_PREMISES:
+                continue
+            if E2E_TOP_PREMISE.get(n) not in THEOREM_BINDERS:
+                fail("f0_end_to_end: fixed binder %s is neither a top-theorem premise (E2E_TOP_PREMISE, "
+                     "registered in THEOREM_BINDERS) nor an instance premise counted open (E2E_OPEN_PREMISES)" % n)
+    if fixed_seen != E2E_FIXED:
+        fail("f0_end_to_end: fixed binders missing: %s" % sorted(E2E_FIXED - fixed_seen))
+    code = re.sub(r"/-.*?-/", " ", rest, flags=re.S)
+    code = re.sub(r"--[^\n]*", " ", code)
+    closed = {}
+    for c in re.finditer(r"^\s*-- CLOSED: (\S+) (\S+)(?: nonempty:(\S+))?\s*$", blk.group(1), re.M):
+        field, thm, nonempty = c.group(1), c.group(2), c.group(3)
+        # redsSites is stated on the model's annotation obj.redsSites, which the empty annotation
+        # meets trivially: closing it also needs a theorem that the F0 annotation is non-empty.
+        if field in E2E_NONEMPTY:
+            if not nonempty or not re.search(r"(?<![\w.])%s(?![\w'])" % re.escape(nonempty), code):
+                fail("f0_end_to_end: CLOSED %s needs `nonempty:<theorem>` (%s), used in the proof" % (field, E2E_NONEMPTY[field]))
+        base_field = field.split(".")[0]
+        if field not in owed and not ("." in field and base_field in E2E_SPLITS
+                                      and field.split(".", 1)[1] in sum(E2E_SPLITS[base_field].values(), [])):
+            fail("f0_end_to_end: CLOSED %s is not an [O] / [G] field or a registered split sub-parameter" % field)
+        if not re.search(r"(?<![\w.])%s(?![\w'])" % re.escape(thm), code) or thm in open_ + wit:
+            fail("f0_end_to_end: CLOSED %s names %s, which the proof does not use" % (field, thm))
+        closed[field] = thm
+    split = {}
+    for c in re.finditer(r"^\s*-- SPLIT: (\S+)((?: \S+)+)\s*$", blk.group(1), re.M):
+        field, thms = c.group(1), c.group(2).split()
+        if field not in E2E_SPLITS or field not in owed:
+            fail("f0_end_to_end: SPLIT %s is not a registered split of an [O] / [G] field" % field)
+        for thm in thms:
+            if not re.search(r"(?<![\w.])%s(?![\w'])" % re.escape(thm), code):
+                fail("f0_end_to_end: SPLIT %s names %s, which the proof does not use" % (field, thm))
+        split[field] = " ".join(thms)
+    sub_open = []
+    for field in split:
+        given = {n for f, n, _ in split_params if f == field}
+        for kind in ("witness", "open"):
+            for n in E2E_SPLITS[field][kind]:
+                key = "%s.%s" % (field, n)
+                if n not in given and key not in closed:
+                    fail("f0_end_to_end: split %s: sub-parameter %s is neither a parameter nor CLOSED" % (field, n))
+                # a "witness" sub-parameter left as a parameter counts open too: it closes only by a
+                # CLOSED line naming a definition / theorem on stF0's data (lead ruling).
+                if n in given:
+                    sub_open.append(key)
+    stray = [n for f, n, _ in split_params if f not in split]
+    if stray:
+        fail("f0_end_to_end: split sub-parameters %s without their SPLIT line" % stray)
+    for key in [k for k in closed if "." in k]:
+        if key.split(".")[0] not in split:
+            fail("f0_end_to_end: CLOSED %s without its SPLIT line" % key)
+    open_ = open_ + sub_open
+    split_open = sorted(f for f in split if any(k.startswith(f + ".") for k in sub_open))
+    dup = (set(open_) & set(closed)) | {n for n in open_ if open_.count(n) > 1}
+    if dup:
+        fail("f0_end_to_end: fields both open and closed, or twice: %s" % sorted(dup))
+    fields_open = {n for n in open_ if "." not in n}
+    fields_closed = {n for n in closed if "." not in n}
+    if fields_open | fields_closed | set(split) != owed or (fields_open | fields_closed) & set(split):
+        fail("f0_end_to_end: open (%d) + closed (%d) fields are not the %d [O] / [G] fields of OpenObligations"
+             " / BackendParts (split: %s); missing %s, extra %s" % (len(fields_open), len(fields_closed), len(owed),
+                                                       sorted(split), sorted(owed - fields_open - fields_closed - set(split)),
+                                                       sorted((fields_open | fields_closed) - owed)))
+    return open_, wit, closed, split_open
+
 def main(obligations_file):
     obligations_file = os.path.abspath(obligations_file)
     src = open(obligations_file).read()
@@ -612,7 +792,20 @@ def main(obligations_file):
         fail("EVIDENCE names rows that are not proved rows: %s" % ", ".join(stale_ev))
     ev = lambda k: EVIDENCE.get(k, (None, None))
     full = [k for k in proved if ev(k)[0] is not None and ev(k)[1] is not None]
-    print("PROVED ROWS witnessed and on-path (R10 / R11): %d / %d   (witnessed %d, on-path %d)"
+    e2e_open, e2e_wit, e2e_closed, e2e_split_open = f0_end_to_end(root, census)
+    fields_open = [n for n in e2e_open if "." not in n] + e2e_split_open
+    fields_closed = [n for n in e2e_closed if "." not in n]
+    print("F0 END TO END (headline; f0_end_to_end under F0-RUN-TRACE, 0 = the F0 instance is done): %d by field, %d expanded"
+          "   (fields %d open of %d, closed on F0: %d; split fields' open sub-parameters: %d; instance premises: %d; [W] parameters, not counted: %d)"
+          % (len(fields_open) + len(E2E_OPEN_PREMISES), len(e2e_open) + len(E2E_OPEN_PREMISES),
+             len(fields_open), len(fields_open) + len(fields_closed), len(fields_closed),
+             len(e2e_open) - len(fields_open) + len(e2e_split_open), len(E2E_OPEN_PREMISES), len(e2e_wit)))
+    print("  open: " + " ".join(e2e_open + sorted(E2E_OPEN_PREMISES)))
+    for k, v in sorted(E2E_OPEN_PREMISES.items()):
+        print("  instance premise %s: %s" % (k, v))
+    if e2e_closed:
+        print("  closed: " + " ".join("%s (%s)" % kv for kv in sorted(e2e_closed.items())))
+    print("PROVED ROWS witnessed and on-path (R10 / R11; per-op lemma rows, side evidence, not the headline): %d / %d   (witnessed %d, on-path %d)"
           % (len(full), len(proved), sum(ev(k)[0] is not None for k in proved), sum(ev(k)[1] is not None for k in proved)))
     print("(sub-goals, not counted: %d)" % len(sub))
     for label, n, kind in layers:
