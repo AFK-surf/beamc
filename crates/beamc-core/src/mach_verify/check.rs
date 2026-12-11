@@ -557,6 +557,8 @@ struct Cx<'a> {
     /// Spike (P1, M2): nesting of merged-label continuations, and a covered=false abort.
     inline_depth: u32,
     expand_depth: u32,
+    /// Spike (P1, M2): SSA continuations that end in this block (merged-label tails).
+    m2_alts: Vec<St>,
     abort: bool,
 }
 
@@ -695,6 +697,7 @@ pub fn verify_selection_fn(
         retry: false,
         inline_depth: 0,
         expand_depth: 0,
+        m2_alts: Vec::new(),
         abort: false,
     };
     let _ = &webs_unused(&webs);
@@ -3473,6 +3476,7 @@ impl<'a> Cx<'a> {
         // blocks without labels and effects); each must meet `E(l)` with its own arguments.
         let mut ends: Vec<(St, Vec<ValId>)> = Vec::new();
         let start = st.clone();
+        let mut m2: Vec<St> = Vec::new();
         // Spike rule (P1): the entry path reaching the entry block's own label (a loop header
         // the selector places after the prologue, target of the self-tail-call loop) before any
         // effect: the SSA has not left block 0, whatever the eager fall-through retired.
@@ -3491,7 +3495,16 @@ impl<'a> Cx<'a> {
                 i += 1;
             }
             ends.push((alt, args));
-        } else if !self.ssa_paths(start.clone(), l, 0, &mut ends) || ends.is_empty() {
+        } else if {
+            let saved = core::mem::take(&mut self.m2_alts);
+            let ok = self.ssa_paths(start.clone(), l, 0, &mut ends);
+            let alts = core::mem::replace(&mut self.m2_alts, saved);
+            let lost = !alts.is_empty() && self.label_pc(l) == usize::MAX;
+            if ok && !lost {
+                m2 = alts;
+            }
+            !ok || lost || (ends.is_empty() && m2.is_empty())
+        } {
             // Spike rule (P1, M2, V2 14:06): the selector merged an identical successor, so the
             // machine jumps to another SSA block's label while the SSA stays in its own block.
             // The merged label is not a cut: run the machine code from the label with the SSA
@@ -3541,6 +3554,7 @@ impl<'a> Cx<'a> {
         // Spike (P1): meet the label's copies with this arrival's; a label already explored
         // with more copies than now hold is explored again (copies only shrink: terminates).
         let (nc, shrank) = match self.copies[l as usize].clone() {
+            _ if ends.is_empty() => (self.copies[l as usize].clone().unwrap_or_default(), false),
             None => (mine, false),
             Some(old) => {
                 let mut keep: Vec<(u8, u32)> = Vec::new();
@@ -3555,10 +3569,29 @@ impl<'a> Cx<'a> {
                 (keep, sh)
             }
         };
-        self.copies[l as usize] = Some(nc);
+        if !ends.is_empty() {
+            self.copies[l as usize] = Some(nc);
+        }
         if shrank && self.explored[l as usize] {
             self.explored[l as usize] = false;
             self.tasks.push(l);
+        }
+        // Spike (P1, M2): the merged-label tails, each with its own branch hypotheses.
+        let mut i = 0;
+        while i < m2.len() {
+            let mut alt = m2[i].clone();
+            alt.pc = self.label_pc(l);
+            alt.start = l;
+            self.inline_depth += 1;
+            let ok = self.explore_from(alt)?;
+            self.inline_depth -= 1;
+            if !ok {
+                self.abort = true;
+            }
+            i += 1;
+        }
+        if ends.is_empty() {
+            return Ok(());
         }
         if !self.queued[l as usize] {
             self.queued[l as usize] = true;
@@ -3639,6 +3672,13 @@ impl<'a> Cx<'a> {
                     s.succ = 0
                 }
                 _ => {
+                    // Spike rule (P1, M2): a continuation ending in this block (return, tail
+                    // call…) while the machine went to a merged label: kept, with its branch
+                    // hypotheses, for a run of the label's code (not a cut).
+                    if self.inline_depth < 4 {
+                        self.m2_alts.push(s);
+                        return true;
+                    }
                     self.why = "terminator does not continue";
                     self.why_b = s.b;
                     return false;
