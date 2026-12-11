@@ -37,7 +37,7 @@ use crate::lower_rt::{LowFunction, Liveness};
 use crate::mach::{
     csr_regs, AluOp, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, NO_SAFEPOINT,
 };
-use crate::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::witness::PhysLoc;
 use crate::Target;
 use alloc::vec::Vec;
@@ -104,6 +104,10 @@ pub struct Site {
 pub struct Mx<'a> {
     pub low: &'a LowFunction,
     pub f: &'a SsaFunction,
+    /// Every function of the program (callee signatures of `TailCallDirect`).
+    pub funcs: &'a [LowFunction],
+    /// Match-context parameter mask of every function.
+    pub mctx: &'a [u64],
     pub mf: &'a PhysMachFunction,
     pub atoms: &'a [alloc::string::String],
     pub target: Target,
@@ -288,6 +292,8 @@ pub fn const_word(f: &SsaFunction, ins: &SsaInstr) -> Option<(ValId, u64)> {
 impl<'a> Mx<'a> {
     pub fn new(
         low: &'a LowFunction,
+        funcs: &'a [LowFunction],
+        mctx: &'a [u64],
         mf: &'a PhysMachFunction,
         atoms: &'a [alloc::string::String],
         target: Target,
@@ -303,6 +309,8 @@ impl<'a> Mx<'a> {
         let mut mx = Mx {
             low,
             f: &low.ssa,
+            funcs,
+            mctx,
             mf,
             atoms,
             target,
@@ -1355,6 +1363,34 @@ impl<'a> Mx<'a> {
                 }
                 Ok(())
             }
+            (Pat::TailJmpFunc, MachOp::TailJmpFunc { func }) => {
+                let (callee, args) = match &self.f.blocks[site.b as usize].term {
+                    SsaTerm::TailCallDirect { callee, args } => (callee.0, args),
+                    _ => return Err(fail("tail jump for a non-tail-call terminator", w)),
+                };
+                if *func != callee {
+                    return Err(fail("tail jump to the wrong function", w));
+                }
+                self.exit_ok(w)?;
+                if w.st.regs[ri.ctx as usize & 63] != Av::Ctx {
+                    return Err(fail("tail jump without the ctx register", w));
+                }
+                if args.len() > ri.args.len() {
+                    return Err(fail("tail call arguments beyond the argument registers", w));
+                }
+                let mut i = 0;
+                let mut ok = true;
+                while i < args.len() {
+                    if !self.holds(w.st.regs[ri.args[i] as usize & 63], args[i]) {
+                        ok = false;
+                    }
+                    i += 1;
+                }
+                if !ok {
+                    return Err(fail("tail call argument not in its register", w));
+                }
+                Ok(())
+            }
             (Pat::TailJmpIndResult, MachOp::TailJmpInd { reg }) => {
                 self.exit_ok(w)?;
                 if *reg != ri.cret || w.st.regs[ri.cret as usize] != Av::Res {
@@ -1645,7 +1681,14 @@ impl<'a> Mx<'a> {
         }
         res?;
         w.k = n as u32;
-        let form = match classify_term(self.f, self.atoms, &self.f.blocks[b].term) {
+        let form = match classify_term(
+            self.f,
+            self.atoms,
+            self.funcs,
+            self.mctx,
+            self.ri.args.len(),
+            &self.f.blocks[b].term,
+        ) {
             Some(fm) => fm,
             None => return Err(fail("terminator outside the table", w)),
         };
@@ -1750,7 +1793,8 @@ fn head_kind_matches(p: Pat, op: &MachOp) -> bool {
         | (Pat::RetOperand, MachOp::Ret)
         | (Pat::RetResult, MachOp::Ret)
         | (Pat::RetNonValue, MachOp::Ret)
-        | (Pat::TailJmpIndResult, MachOp::TailJmpInd { .. }) => true,
+        | (Pat::TailJmpIndResult, MachOp::TailJmpInd { .. })
+        | (Pat::TailJmpFunc, MachOp::TailJmpFunc { .. }) => true,
         _ => false,
     }
 }
@@ -1826,7 +1870,89 @@ fn all_term(f: &SsaFunction, vs: &[ValId]) -> bool {
 }
 
 /// The F0 form of a terminator (`None`: outside the table).
-pub fn classify_term(f: &SsaFunction, atoms: &[alloc::string::String], t: &SsaTerm) -> Option<Form> {
+/// The entry block starts with `RedsCheck { cost > 0 }` (the selector's condition for compiling
+/// a self tail call as a loop back to block 0).
+pub fn entry_charged(f: &SsaFunction) -> bool {
+    if f.blocks.is_empty() || f.blocks[0].instrs.is_empty() {
+        false
+    } else {
+        match &f.blocks[0].instrs[0] {
+            SsaInstr::RedsCheck { cost } => *cost > 0,
+            _ => false,
+        }
+    }
+}
+
+/// The form of `TailCallDirect { callee, args }` in `f` (`None`: outside the table). The
+/// selector's preconditions (`mach.rs`, `SsaTerm::TailCallDirect`) are checked here, so the
+/// template sees only calls it compiled: arguments of the callee's parameter types (Term / I64
+/// only), the same return types, no match-context parameter, at most one argument per argument
+/// register (`nargs`); and the callee is a boxed function.
+pub fn classify_tail_direct(
+    f: &SsaFunction,
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    nargs: usize,
+    callee: u32,
+    args: &[ValId],
+) -> Option<Form> {
+    let ci = callee as usize;
+    if ci >= funcs.len() || ci >= mctx.len() || mctx[ci] != 0 {
+        return None;
+    }
+    let cf = &funcs[ci].ssa;
+    // A boxed callee: the lowering (`CoreToFullSsa.term`) makes it a `callDirect` to its entry
+    // (same module) or a `callImport` of its export (another module, closed world), both of
+    // which enter the callee's entry, which is what `TailJmpFunc` does. An unboxed worker is a
+    // `callWorker` (argument representation checks): not this form.
+    if cf.conv != CallConv::Boxed {
+        return None;
+    }
+    if args.len() != cf.param_types.len() || cf.ret_types != f.ret_types || !all_term_or_i64(f, args) {
+        return None;
+    }
+    let mut i = 0;
+    let mut same = true;
+    while i < args.len() {
+        if f.val_types[args[i].0 as usize] != cf.param_types[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    if !same {
+        None
+    } else if callee == f.id.0 && entry_charged(f) {
+        // The selector compiles this self call as a loop back to block 0 (`Jmp 0`): no
+        // template (no Lean row), so the function is uncovered.
+        None
+    } else if args.len() > nargs {
+        None
+    } else {
+        Some(Form::TailDirect)
+    }
+}
+
+fn all_term_or_i64(f: &SsaFunction, vs: &[ValId]) -> bool {
+    let mut i = 0;
+    let mut ok = true;
+    while i < vs.len() {
+        let t = f.val_types[vs[i].0 as usize];
+        if t != ValType::Term && t != ValType::I64 {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+pub fn classify_term(
+    f: &SsaFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    nargs: usize,
+    t: &SsaTerm,
+) -> Option<Form> {
     match t {
         SsaTerm::Return(vs) => {
             if vs.len() == 1 && all_term(f, vs) {
@@ -1873,6 +1999,9 @@ pub fn classify_term(f: &SsaFunction, atoms: &[alloc::string::String], t: &SsaTe
             }
         }
         SsaTerm::Jump { .. } => Some(Form::Jump),
+        SsaTerm::TailCallDirect { callee, args } => {
+            classify_tail_direct(f, funcs, mctx, nargs, callee.0, args)
+        }
         _ => None,
     }
 }
@@ -1881,6 +2010,8 @@ pub fn classify_term(f: &SsaFunction, atoms: &[alloc::string::String], t: &SsaTe
 pub fn uncovered_reason(
     f: &SsaFunction,
     atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
     ri: &RegInfo,
 ) -> Option<&'static str> {
     if f.blocks.is_empty() {
@@ -1895,7 +2026,7 @@ pub fn uncovered_reason(
     let mut b = 0;
     let mut why: Option<&'static str> = None;
     while b < f.blocks.len() && why.is_none() {
-        why = block_uncovered(f, atoms, b);
+        why = block_uncovered(f, atoms, funcs, mctx, ri.args.len(), b);
         b += 1;
     }
     if why.is_some() {
@@ -1912,7 +2043,14 @@ pub fn uncovered_reason(
     why
 }
 
-fn block_uncovered(f: &SsaFunction, atoms: &[alloc::string::String], b: usize) -> Option<&'static str> {
+fn block_uncovered(
+    f: &SsaFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    nargs: usize,
+    b: usize,
+) -> Option<&'static str> {
     let blk = &f.blocks[b];
     let mut k = 0;
     let mut why: Option<&'static str> = None;
@@ -1922,7 +2060,7 @@ fn block_uncovered(f: &SsaFunction, atoms: &[alloc::string::String], b: usize) -
         }
         k += 1;
     }
-    if why.is_none() && classify_term(f, atoms, &blk.term).is_none() {
+    if why.is_none() && classify_term(f, atoms, funcs, mctx, nargs, &blk.term).is_none() {
         why = Some(term_name(&blk.term));
     }
     why

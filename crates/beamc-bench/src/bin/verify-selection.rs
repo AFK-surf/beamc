@@ -219,7 +219,14 @@ fn main() {
     let beam = BeamProgram { modules };
     let ssa = beamc_core::ssa::lift_program(&beam).expect("lift");
     let witness = beamc_oracle::analyze_program_for(&beam, &ssa, Target::LinuxX86_64);
-    let opt = beamc_core::opt::optimize_program(&ssa, &witness).expect("opt");
+    // `CERTIFIED=1`: the certified build's front half (`compile_program_with` in mode
+    // `CERTIFIED_BUILD`): the optimizer does not run, only its read-only IR check.
+    let opt = if std::env::var("CERTIFIED").as_deref() == Ok("1") {
+        beamc_core::opt::wf::check_program(&ssa).expect("wf");
+        ssa.clone()
+    } else {
+        beamc_core::opt::optimize_program(&ssa, &witness).expect("opt")
+    };
     for target in TARGETS {
         let regalloc: Vec<_> = if target == Target::LinuxX86_64 {
             witness.regalloc.clone()
@@ -565,6 +572,27 @@ fn term_class(low: &beamc_core::lower_rt::LowProgram, f: &beamc_core::ssa::SsaFu
             format!("TailCallApply{}", apply_kind(f, *mod_val, *fun_val))
         }
         T::TailCallFun { .. } => "TailCallFun".into(),
+        T::TailCallDirect { callee, args } => {
+            let ci = callee.0 as usize;
+            if ci >= low.functions.len() {
+                return "TailCallDirect.callee-out-of-range".into();
+            }
+            let cf = &low.functions[ci].ssa;
+            let ty = |v: &beamc_core::ssa::ValId| f.val_types[v.0 as usize];
+            if cf.conv != beamc_core::ssa::CallConv::Boxed {
+                "TailCallDirect.unboxed-callee".into()
+            } else if args.len() != cf.param_types.len() {
+                "TailCallDirect.arity".into()
+            } else if cf.ret_types != f.ret_types {
+                format!("TailCallDirect.ret{:?}/{:?}", cf.ret_types, f.ret_types)
+            } else if args.iter().zip(cf.param_types.iter()).any(|(v, p)| ty(v) != *p) {
+                "TailCallDirect.param-type".into()
+            } else if args.iter().any(|v| ty(v) != beamc_core::ssa::ValType::Term && ty(v) != beamc_core::ssa::ValType::I64) {
+                "TailCallDirect.arg-type".into()
+            } else {
+                format!("TailCallDirect.n{}", args.len())
+            }
+        }
         T::Switch { kind, .. } => format!("Switch.{:?}", kind),
         T::TailCallBif { mod_atom, fun_atom, args } => {
             let (m, fu) = (*mod_atom as usize, *fun_atom as usize);
@@ -621,7 +649,7 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
                     add(instr_name(ins), instr_class(low, f, ins));
                 }
             }
-            if classify_term(f, &low.atom_table, &b.term).is_none() {
+            if classify_term(f, &low.atom_table, &low.functions, mctx, ri.args.len(), &b.term).is_none() {
                 add(term_name(&b.term), term_class(low, f, &b.term));
             }
         }
@@ -634,7 +662,7 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
         if beamc_core::lower_rt::bs_webs_lv(f, &lv).count != 0 {
             add("binary match webs", "BinaryMatchWebs".into());
         }
-        let verdict = match linear_check(low, i, target, &selected[i], mctx[i]) {
+        let verdict = match linear_check(low, i, target, &selected[i], mctx) {
             LinearVerdict::Accepted(_) => "accepted".to_string(),
             LinearVerdict::Uncovered(why) => format!("uncovered:{}", why),
             LinearVerdict::Mismatch { why, .. } => format!("mismatch:{}", why),
@@ -647,16 +675,20 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
                 s.iter().cloned().collect::<Vec<_>>().join(";")
             }
         };
+        let tables: Vec<String> =
+            selected[i].jump_tables.iter().map(|t| format!("{:?}", t.kind).split(' ').next().unwrap_or("").trim_end_matches('{').to_string()).collect();
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             fn_name(low, i),
             i,
             (fun == "module_info") as u8,
             join(&fine),
             join(&coarse),
             tname(target),
-            verdict
+            verdict,
+            if tables.is_empty() { "-".to_string() } else { tables.join(";") },
+            selected[i].ops.len()
         );
     }
     print!("{}", out);
@@ -693,7 +725,7 @@ fn run_linear(
                 for (j, op) in selected[i].ops.iter().enumerate() {
                     println!("  {} {:?}", j, op);
                 }
-                println!("linear: {:?}", linear_check(low, i, target, &selected[i], mctx[i]));
+                println!("linear: {:?}", linear_check(low, i, target, &selected[i], mctx));
             }
         }
     }
@@ -709,7 +741,7 @@ fn run_linear(
                         c.iter()
                             .map(|&i| {
                                 let t = Instant::now();
-                                let v = linear_check(low, i, target, &selected[i], mctx[i]);
+                                let v = linear_check(low, i, target, &selected[i], mctx);
                                 (i, v, t.elapsed().as_secs_f64())
                             })
                             .collect::<Vec<_>>()
@@ -868,7 +900,7 @@ fn run_linear(
                 tried += 1;
                 let e = kinds.entry(what).or_insert((0, 0));
                 e.0 += 1;
-                let v = linear_check(low, fi, target, &g, mctx[fi]);
+                let v = linear_check(low, fi, target, &g, mctx);
                 if v.accepted() {
                     if std::env::var("SHOW_ACCEPTED").is_ok() {
                         let w: usize = std::env::var("MUT_CTX").ok().and_then(|x| x.parse().ok()).unwrap_or(4);

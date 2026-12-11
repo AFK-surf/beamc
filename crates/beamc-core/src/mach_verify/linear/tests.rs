@@ -305,6 +305,11 @@ fn program() -> LowProgram {
     }
 }
 
+/// No function has match-context parameters.
+fn no_mctx(prog: &LowProgram) -> Vec<u64> {
+    vec![0; prog.functions.len()]
+}
+
 fn select(prog: &LowProgram, i: usize, t: Target) -> PhysMachFunction {
     let nothrow = vec![false; prog.functions.len()];
     select_function(prog, i, t, &[], &nothrow, false).expect("select F0 function")
@@ -316,7 +321,7 @@ fn f0_functions_are_accepted_on_every_target() {
     for t in TARGETS {
         for i in 0..prog.functions.len() {
             let mf = select(&prog, i, t);
-            let v = linear_check(&prog, i, t, &mf, 0);
+            let v = linear_check(&prog, i, t, &mf, &no_mctx(&prog));
             if i == NON_F0_BUILTIN_FN {
                 assert!(matches!(v, LinearVerdict::Uncovered(_)), "fn {i} on {t:?}: {v:?}");
                 continue;
@@ -334,7 +339,7 @@ fn every_template_is_exercised() {
     for t in TARGETS {
         for i in 0..prog.functions.len() {
             let mf = select(&prog, i, t);
-            if let LinearVerdict::Accepted(st) = linear_check(&prog, i, t, &mf, 0) {
+            if let LinearVerdict::Accepted(st) = linear_check(&prog, i, t, &mf, &no_mctx(&prog)) {
                 for k in 0..used.len() {
                     used[k] += st.uses[k];
                 }
@@ -350,7 +355,8 @@ fn every_template_is_exercised() {
         // `cold_grow` needs a frame beyond the leaf limit; `tail_bif_direct` a whitelisted
         // builtin with a direct key (none in F0 yet).
         let l = super::table::form_label(k);
-        if l != "cold_grow" && l != "tail_bif_direct" {
+        // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
+        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -358,9 +364,13 @@ fn every_template_is_exercised() {
 
 #[test]
 fn outside_the_fragment_is_uncovered() {
-    let mut prog = program();
-    // A self tail call is not in F0.
-    let f = func(
+    let prog = program();
+    // A tail call whose callee returns a different type is not in the table.
+    let mut callee = func(1, vec![ValId(0)], 1, vec![block(0, vec![ValId(0)], vec![], SsaTerm::Return(vec![ValId(0)]))]);
+    callee.ret_types = vec![ValType::I64];
+    callee.val_types = vec![ValType::I64];
+    callee.param_types = vec![ValType::I64];
+    let caller = func(
         0,
         vec![ValId(0)],
         1,
@@ -368,23 +378,30 @@ fn outside_the_fragment_is_uncovered() {
             0,
             vec![ValId(0)],
             vec![SsaInstr::RedsCheck { cost: 1 }],
-            SsaTerm::TailCallDirect {
-                callee: FuncId(0),
-                args: vec![ValId(0)],
-            },
+            SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![ValId(0)] },
         )],
     );
-    prog.functions[0] = lower_function(&f).unwrap();
-    let mf = select(&prog, 0, Target::LinuxX86_64);
+    let two = LowProgram {
+        functions: vec![lower_function(&caller).unwrap(), lower_function(&callee).unwrap()],
+        ..prog.clone()
+    };
     assert!(matches!(
-        linear_check(&prog, 0, Target::LinuxX86_64, &mf, 0),
-        LinearVerdict::Uncovered(_)
+        super::matcher::uncovered_reason(
+            &two.functions[0].ssa,
+            &two.atom_table,
+            &two.functions,
+            &no_mctx(&two),
+            &crate::mach::reg_info(Target::LinuxX86_64)
+        ),
+        Some("TailCallDirect")
     ));
     // Match-context parameters are outside F0 whatever the code is.
     let prog = program();
     let mf = select(&prog, 3, Target::LinuxX86_64);
+    let mut masks = no_mctx(&prog);
+    masks[3] = 1;
     assert!(matches!(
-        linear_check(&prog, 3, Target::LinuxX86_64, &mf, 1),
+        linear_check(&prog, 3, Target::LinuxX86_64, &mf, &masks),
         LinearVerdict::Uncovered(_)
     ));
 }
@@ -533,7 +550,7 @@ fn mutants_are_rejected() {
                 }
                 for (what, g) in muts {
                     tried += 1;
-                    let v = linear_check(&prog, i, t, &g, 0);
+                    let v = linear_check(&prog, i, t, &g, &no_mctx(&prog));
                     assert!(
                         !v.accepted(),
                         "{what} mutant of op {j} ({:?}) accepted: fn {i} on {t:?}\n{:#?}",
@@ -548,7 +565,7 @@ fn mutants_are_rejected() {
 }
 
 fn accepted(prog: &LowProgram, i: usize, t: Target, mf: &PhysMachFunction) -> bool {
-    linear_check(prog, i, t, mf, 0).accepted()
+    linear_check(prog, i, t, mf, &no_mctx(prog)).accepted()
 }
 
 /// Writes outside the allocatable / argument / return / scratch registers are rejected
@@ -582,7 +599,7 @@ fn frame_shape_is_checked() {
             }
         }
         assert!(
-            matches!(linear_check(&prog, 0, t, &g, 0), LinearVerdict::Mismatch { why: "misaligned frame", .. }),
+            matches!(linear_check(&prog, 0, t, &g, &no_mctx(&prog)), LinearVerdict::Mismatch { why: "misaligned frame", .. }),
             "{t:?}"
         );
         let mut h = mf.clone();
@@ -737,7 +754,7 @@ fn empty_instance_cycles_are_rejected() {
     };
     for t in TARGETS {
         let mf = select(&lowered, 0, t);
-        let v = linear_check(&lowered, 0, t, &mf, 0);
+        let v = linear_check(&lowered, 0, t, &mf, &no_mctx(&lowered));
         assert!(
             matches!(v, LinearVerdict::Mismatch { why: "cold fragment jumps to a block", .. }),
             "{t:?} as selected: {v:?}\n{:#?}",
@@ -754,13 +771,13 @@ fn empty_instance_cycles_are_rejected() {
             .cloned()
             .collect();
         // Each variant is rejected for its own reason, not the base's.
-        let v = linear_check(&lowered, 0, t, &g, 0);
+        let v = linear_check(&lowered, 0, t, &g, &no_mctx(&lowered));
         assert!(
             matches!(v, LinearVerdict::Mismatch { why: "control falls off the end of the function", .. }),
             "{t:?}: {v:?}\n{:#?}",
             g.ops
         );
-        let v = linear_check(&raw, 0, t, &g, 0);
+        let v = linear_check(&raw, 0, t, &g, &no_mctx(&raw));
         assert!(
             matches!(v, LinearVerdict::Mismatch { why: "liveness / safepoint certificate rejected", .. }),
             "{t:?}: {v:?}\n{:#?}",
@@ -815,7 +832,7 @@ fn empty_edge_into_a_walked_block_is_rejected() {
         MachOp::Jmp { label: 13 },
     ];
     g.num_labels = 14;
-    let v = linear_check(&prog, 0, t, &g, 0);
+    let v = linear_check(&prog, 0, t, &g, &no_mctx(&prog));
     assert!(
         matches!(v, LinearVerdict::Mismatch { why: "jump target code not found", .. }),
         "{v:?}\n{:#?}",
@@ -902,4 +919,148 @@ fn module_info0_selection_is_the_lean_witness() {
     assert_eq!((op_at[2], op_at[3]), (op_at[1], op_at[1]));
     // v1 is never kept: the tail call's moves materialise `ENC 'f0'` into x0.
     assert_eq!(mf.ops[op_at[3]], MachOp::MovRI { dst: 0, imm: enc });
+}
+
+/// A program of `fs` (ids = indices).
+fn program_of(fs: &[SsaFunction]) -> LowProgram {
+    LowProgram {
+        functions: fs.iter().map(|f| lower_function(f).expect("lower")).collect(),
+        ..program()
+    }
+}
+
+/// `f0(x, y) -> f1(y, x)` and `f1(a, b) -> a` (another module): a direct tail call
+/// (`tail_direct`), and
+/// `f2(a, b) -> f2(b, a)` with a charged entry: the self loop the selector compiles as `Jmp 0`,
+/// outside the table (uncovered).
+fn tail_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let f0 = func(
+        0,
+        vec![ValId(0), ValId(1)],
+        2,
+        vec![block(
+            0,
+            vec![ValId(0), ValId(1)],
+            vec![reds.clone()],
+            SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![ValId(1), ValId(0)] },
+        )],
+    );
+    // `f1` is in another module: a closed-world remote call, still a direct tail jump.
+    let mut f1 = func(
+        1,
+        vec![ValId(0), ValId(1)],
+        2,
+        vec![block(0, vec![ValId(0), ValId(1)], vec![reds.clone()], SsaTerm::Return(vec![ValId(0)]))],
+    );
+    f1.mod_atom = 7;
+    let f2 = func(
+        2,
+        vec![ValId(0), ValId(1)],
+        2,
+        vec![block(
+            0,
+            vec![ValId(0), ValId(1)],
+            vec![reds],
+            SsaTerm::TailCallDirect { callee: FuncId(2), args: vec![ValId(1), ValId(0)] },
+        )],
+    );
+    program_of(&[f0, f1, f2])
+}
+
+#[test]
+fn local_tail_calls_are_accepted() {
+    let prog = tail_program();
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            let v = linear_check(&prog, i, t, &mf, &no_mctx(&prog));
+            match v {
+                LinearVerdict::Accepted(st) if i != 2 => {
+                    if i == 0 {
+                        assert!(st.uses[super::table::form_index(super::table::Form::TailDirect)] == 1, "{t:?}");
+                    }
+                }
+                LinearVerdict::Uncovered(_) if i == 2 => {}
+                other => panic!("fn {i} on {t:?}: {other:?}\n{:#?}", mf.ops),
+            }
+        }
+    }
+}
+
+#[test]
+fn local_tail_call_mutants_are_rejected() {
+    let prog = tail_program();
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        // The wrong callee.
+        let mut g = mf.clone();
+        for op in g.ops.iter_mut() {
+            if let MachOp::TailJmpFunc { func } = op {
+                *func = 2;
+            }
+        }
+        assert!(
+            matches!(linear_check(&prog, 0, t, &g, &no_mctx(&prog)), LinearVerdict::Mismatch { why: "tail jump to the wrong function", .. }),
+            "{t:?}"
+        );
+        // Each argument move dropped: the arguments are swapped, so every move matters.
+        let mut dropped = 0;
+        for j in 0..mf.ops.len() {
+            if matches!(mf.ops[j], MachOp::MovRR { .. }) {
+                let mut g = mf.clone();
+                g.ops = mf.ops.iter().enumerate().filter(|(k, _)| *k != j).map(|(_, op)| op.clone()).collect();
+                assert!(!linear_check(&prog, 0, t, &g, &no_mctx(&prog)).accepted(), "{t:?} without op {j}\n{:#?}", g.ops);
+                dropped += 1;
+            }
+        }
+        assert!(dropped > 0, "{t:?}: no argument move\n{:#?}", mf.ops);
+        // A callee with match-context parameters is outside the table.
+        let mut masks = no_mctx(&prog);
+        masks[1] = 1;
+        assert!(matches!(linear_check(&prog, 0, t, &mf, &masks), LinearVerdict::Uncovered(_)), "{t:?}");
+        // The self loop jumping somewhere else than block 0's label.
+        let ms = select(&prog, 2, t);
+        let mut g = ms.clone();
+        let extra = g.num_labels;
+        g.num_labels += 1;
+        for op in g.ops.iter_mut() {
+            if let MachOp::Jmp { label: 0 } = op {
+                *op = MachOp::Jmp { label: extra };
+            }
+        }
+        g.ops.push(MachOp::Label(extra));
+        g.ops.push(MachOp::Trap);
+        assert!(!linear_check(&prog, 2, t, &g, &no_mctx(&prog)).accepted(), "{t:?}\n{:#?}", g.ops);
+    }
+}
+
+#[test]
+fn tail_calls_beyond_the_argument_registers_are_uncovered() {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let n = 9;
+    let ps: Vec<ValId> = (0..n).map(ValId).collect();
+    let f0 = func(
+        0,
+        vec![ValId(0)],
+        1,
+        vec![block(
+            0,
+            vec![ValId(0)],
+            vec![reds.clone()],
+            SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![ValId(0); n as usize] },
+        )],
+    );
+    let f1 = func(1, ps.clone(), n as usize, vec![block(0, ps, vec![reds], SsaTerm::Return(vec![ValId(0)]))]);
+    let prog = program_of(&[f0, f1]);
+    assert!(matches!(
+        super::matcher::uncovered_reason(
+            &prog.functions[0].ssa,
+            &prog.atom_table,
+            &prog.functions,
+            &no_mctx(&prog),
+            &crate::mach::reg_info(Target::LinuxX86_64)
+        ),
+        Some("TailCallDirect")
+    ));
 }

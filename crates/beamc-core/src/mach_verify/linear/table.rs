@@ -82,9 +82,13 @@ pub enum Form {
     ColdYield,
     /// Cold fragment: exception propagation (`THE_NON_VALUE` return).
     ColdPropagate,
+    /// `TailCallDirect { callee, args }` to a boxed function: arguments into `A(i)`, frame
+    /// left, `TailJmpFunc callee`. (The self call the selector compiles as a loop back to block
+    /// 0, `Jmp 0`, is outside the table: `classify_tail_direct`.)
+    TailDirect,
 }
 
-pub const FORM_COUNT: usize = 12;
+pub const FORM_COUNT: usize = 13;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -100,6 +104,7 @@ pub fn form_index(f: Form) -> usize {
         Form::ColdGrow => 9,
         Form::ColdYield => 10,
         Form::ColdPropagate => 11,
+        Form::TailDirect => 12,
     }
 }
 
@@ -116,7 +121,8 @@ pub fn form_label(i: usize) -> &'static str {
         8 => "jump",
         9 => "cold_grow",
         10 => "cold_yield",
-        _ => "cold_propagate",
+        11 => "cold_propagate",
+        _ => "tail_direct",
     }
 }
 
@@ -192,7 +198,11 @@ pub enum Pat {
     RetNonValue,
     /// `TailJmpInd CRET` with `CRET` = the resolved entry and `X(i) ~ arg i`.
     TailJmpIndResult,
-    /// The block edge of a `Jump`: `Jmp target`, or fall-through into the target's code.
+    /// `TailJmpFunc callee` with `A(i) ~ arg i`, `CTX` pinned, the frame left and the unsaved
+    /// callee-saved registers intact.
+    TailJmpFunc,
+    /// The block edge of a `Jump` (or of a self tail call, to block 0): `Jmp target`, or
+    /// fall-through into the target's code.
     Edge,
     /// `Trap`s after an unconditional transfer (straight-line-speculation barriers, dead).
     Barrier,
@@ -365,6 +375,16 @@ pub static TABLE: [Template; FORM_COUNT] = [
         ],
         note: "R(0) = THE_NON_VALUE",
     },
+    Template {
+        form: Form::TailDirect,
+        elems: &[
+            e(Pat::Moves),
+            framed(Pat::FrameExit),
+            e(Pat::TailJmpFunc),
+            e(Pat::Barrier),
+        ],
+        note: "at jump: func = callee, A(i) ~ arg i (n <= #A), CTX pinned, frame left, unsaved CSRs intact",
+    },
 ];
 
 /// Frame slots the runtime row behind a call pattern writes (MachEv `writtenSlots`). Every
@@ -416,6 +436,7 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::RetResult => "Ret [R(0) = result]",
         Pat::RetNonValue => "Ret [R(0) = THE_NON_VALUE]",
         Pat::TailJmpIndResult => "TailJmpInd CRET",
+        Pat::TailJmpFunc => "TailJmpFunc callee",
         Pat::Edge => "Edge",
         Pat::Barrier => "Trap*",
     }

@@ -1504,7 +1504,7 @@ pub fn linear_check_selected(
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    match_ctx: u64,
+    match_ctx: &[u64],
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
     linear_check_labelled(low, i, target, selected, match_ctx, false).0
 }
@@ -1517,7 +1517,7 @@ fn linear_check_labelled(
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    match_ctx: u64,
+    match_ctx: &[u64],
     for_report: bool,
 ) -> (
     Result<beamc_core::mach::PhysMachFunction, CompileError>,
@@ -1591,7 +1591,7 @@ pub fn gate_selected_function(
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    match_ctx: u64,
+    match_ctx: &[u64],
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
     let report = gate_report_enabled();
     let selected_ok = selected.is_ok();
@@ -1805,7 +1805,7 @@ pub fn select_program_par_with_external(
             compact_cold[i],
             match_ctx_params[i],
         );
-        gate_selected_function(low, i, target, f, match_ctx_params[i])
+        gate_selected_function(low, i, target, f, &match_ctx_params)
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {
