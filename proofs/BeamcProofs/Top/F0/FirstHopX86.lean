@@ -41,6 +41,107 @@ theorem start_mem {f k : Nat} (h : startF0 f k = true) :
   obtain ⟨⟨st, hm, he⟩, -⟩ := h
   exact List.mem_map.mpr ⟨st, hm, he⟩
 
+/-- Op `k` of `f` starts an encoder step: there the program's op address (`Prog.retAddr`, the
+address of the step containing the op) and B3's layout address (`addrF0`, the address of the first
+step at or after the op) agree; inside a multi-op step (a site group) they need not. -/
+def firstF0 (f k : Nat) : Bool := (stepsOf f).any (fun st => st.first.val == k)
+
+theorem first_of_start {f k : Nat} (h : startF0 f k = true) : firstF0 f k = true := by
+  unfold startF0 at h; unfold firstF0
+  simp only [Bool.and_eq_true] at h; exact h.1
+
+/-- The address facts of a program with F0's functions: op addresses agree with B3's layout at
+every step start. -/
+def AddrAgree (prog : Prog) : Prop :=
+  ∀ f k, f < 3 → firstF0 f k = true → opAddrOf prog f k = addrF0 f k
+
+def isJmpOpt : Option mach.MachOp → Bool
+  | some (.Jmp _) => true
+  | _ => false
+
+def nonLocalOpt : Option mach.MachOp → Bool
+  | some op => nonLocalOp op
+  | none => false
+
+def labelOpt : Option mach.MachOp → Bool
+  | some (.Label _) => true
+  | _ => false
+
+/-- Every index B3's layout constrains is a step start: an owned op, the op after an owned local
+op, a label and the op after it. -/
+theorem layout_firsts : ∀ f, f < 3 → ∀ i, i < (opsF0 f).length →
+    (ownF0 f i = true → firstF0 f i = true ∧ (nonLocalOpt (opsF0 f)[i]? = true ∨
+      isJmpOpt (opsF0 f)[i]? = true ∨ firstF0 f (i + 1) = true)) ∧
+    (labelOpt (opsF0 f)[i]? = true → firstF0 f i = true ∧ firstF0 f (i + 1) = true) := by
+  decide
+
+theorem label_first {f : Nat} (f3 : f < 3) {l : Std.U32} {k : Nat} (h : LabelAt (opsF0 f) l k) :
+    firstF0 f k = true ∧ firstF0 f (k + 1) = true :=
+  (layout_firsts f f3 k (List.getElem?_eq_some_iff.mp h).1).2 (by unfold LabelAt at h; rw [h]; rfl)
+
+/-- **B3's layout over any address function agreeing with `addrF0` at the step starts.** -/
+theorem layout_congr {f : Nat} (f3 : f < 3) {code : List Std.U8} {addr' : Nat → Nat}
+    (hA : ∀ k, firstF0 f k = true → addr' k = addrF0 f k)
+    (L : X86LocalLayout (opsF0 f) code (addrF0 f) (fun k => ownF0 f k = true)) :
+    X86LocalLayout (opsF0 f) code addr' (fun k => ownF0 f k = true) where
+  label i l hl := by
+    obtain ⟨h1, h2⟩ := label_first f3 hl
+    rw [hA _ h1, hA _ h2]; exact L.label i l hl
+  straight i op o e st := by
+    obtain ⟨h1, h2⟩ := (layout_firsts f f3 i (List.getElem?_eq_some_iff.mp e).1).1 o
+    have h3 : firstF0 f (i + 1) = true := by
+      rcases h2 with h | h | h
+      · rw [e] at h; exact absurd st (not_localStraight_of_nonLocal h)
+      · rw [e] at h
+        cases op <;> simp [isJmpOpt] at h
+        exact absurd st.1 (by simp [Straight])
+      · exact h
+    obtain ⟨bs, b, ha, r⟩ := L.straight i op o e st
+    exact ⟨bs, by rw [hA _ h1]; exact b, by rw [hA _ h1, hA _ h3]; exact ha, r⟩
+  jmp i l o e := by
+    obtain ⟨h1, -⟩ := (layout_firsts f f3 i (List.getElem?_eq_some_iff.mp e).1).1 o
+    obtain ⟨bs, d, b, dec, tg⟩ := L.jmp i l o e
+    refine ⟨bs, d, by rw [hA _ h1]; exact b, dec, fun k hk => ?_⟩
+    rw [hA _ h1, hA _ (label_first f3 hk).1]; exact tg k hk
+  jcc i cc l o e := by
+    obtain ⟨h1, h2⟩ := (layout_firsts f f3 i (List.getElem?_eq_some_iff.mp e).1).1 o
+    have h3 : firstF0 f (i + 1) = true := by
+      rcases h2 with h | h | h
+      · rw [e] at h; simp [nonLocalOpt, nonLocalOp] at h
+      · rw [e] at h; simp [isJmpOpt] at h
+      · exact h
+    obtain ⟨bs, d, b, dec, ha, tg⟩ := L.jcc i cc l o e
+    refine ⟨bs, d, by rw [hA _ h1]; exact b, dec, by rw [hA _ h1, hA _ h3]; exact ha,
+      fun k hk => ?_⟩
+    rw [hA _ h1, hA _ (label_first f3 hk).1]; exact tg k hk
+
+/-- The op after an owned local op starts a step. -/
+theorem owned_next : ∀ f, f < 3 → ∀ i, i < (opsF0 f).length → ownF0 f i = true →
+    nonLocalOpt (opsF0 f)[i]? = false → firstF0 f (i + 1) = true := by
+  decide
+
+theorem own_lt : ∀ f, f < 3 → ∀ st ∈ stepsOf f, st.first.val < (opsF0 f).length := by
+  decide
+
+theorem own_lt' {f i : Nat} (f3 : f < 3) (h : ownF0 f i = true) : i < (opsF0 f).length := by
+  unfold ownF0 at h
+  obtain ⟨st, hm, he⟩ := List.any_eq_true.mp h
+  simp only [Bool.and_eq_true, beq_iff_eq] at he
+  rw [← he.1.1]; exact own_lt f f3 st hm
+
+/-- The firsts around an owned op that steps locally. -/
+theorem owned_firsts {f : Nat} (f3 : f < 3) {m m' : MState} (h : ownF0 f m.pc = true)
+    (step : MachStep (opsF0 f) m m') : firstF0 f m.pc = true ∧ firstF0 f (m.pc + 1) = true := by
+  have lt := own_lt' f3 h
+  refine ⟨((layout_firsts f f3 m.pc lt).1 h).1, owned_next f f3 m.pc lt h ?_⟩
+  cases hop : (opsF0 f)[m.pc]? with
+  | none => rfl
+  | some op =>
+    cases hn : nonLocalOp op
+    · simp [nonLocalOpt, hn]
+    · exfalso
+      cases step <;> simp_all [nonLocalOp] <;> (subst_vars; simp [nonLocalOp] at hn)
+
 theorem firsts0 : (stepsOf 0).map (fun st => st.first.val) = [0, 1, 2] := by decide
 
 /-- The frame of function `f` is up at op `k`. -/
@@ -159,7 +260,7 @@ abbrev PlanF0 (codeF0 : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St
 /-- **An owned op of F0** (`owned_plan` on B3's layout): the F0 facts by evaluation. -/
 theorem owned_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
     (hP : prog.funcs = stF0.mach.functions.val.map (·.ops.val))
-    (addr : ∀ f, f < 3 → opAddrOf prog f = addrF0 f)
+    (addr : AddrAgree prog)
     {t : EventState X86St W} {ms : State W} {m' : MState} {f : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
@@ -177,17 +278,18 @@ theorem owned_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 rel
   subst hf
   obtain ⟨x, world⟩ := t
   have fn := funcs_opsF0 hP (f := ms.func) (by rw [f0_functions_x86]; exact f3)
-  have layout := plain.layout (f0_local_layout_x86 (f := ms.func) (by rw [f0_functions_x86]; exact f3))
-  rw [← addr _ f3] at layout
+  have layout := layout_congr f3 (fun k hk => addr _ k f3 hk)
+    (plain.layout (f0_local_layout_x86 (f := ms.func) (by rw [f0_functions_x86]; exact f3)))
+  obtain ⟨h1, h2⟩ := owned_firsts f3 owned mstep
   have top' : TopRet mabi depF0 prog { ms with m := m' } :=
     top.keep (keep 4 (Or.inl rfl)) mem depth
   have zone' : X86PlainZone codeF0 relocs costsF0 (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc) := by
-    rw [addr _ f3]; exact zoneF0 plain body zone
+    unfold localEnd; rw [addr _ _ f3 h1, addr _ _ f3 h2]; exact zoneF0 plain body zone
   have facts' : TopFacts depF0 prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (Or.inl rfl)) depth
   exact owned_plan quiet pcOfF0 running pending frames rel fn layout owned mstep top' facts' start' zone'
-    keep (by rw [mem]) (by rw [addr _ f3]; exact moves)
+    keep (by rw [mem]) (by rw [addr _ _ f3 (first_of_start start'), addr _ _ f3 h1]; exact moves)
 
 /-- Op `k` of function `f` of a program with F0's functions. -/
 theorem opAt_f0 (hP : prog.funcs = stF0.mach.functions.val.map (·.ops.val)) {f : Nat} (f3 : f < 3)
@@ -197,10 +299,11 @@ theorem opAt_f0 (hP : prog.funcs = stF0.mach.functions.val.map (·.ops.val)) {f 
   rfl
 
 /-- The native pc of a related state at op `k` of `f`. -/
-theorem pc_f0 (addr : ∀ f, f < 3 → opAddrOf prog f = addrF0 f) {t : EventState X86St W}
-    {ms : State W} {f : Nat} (f3 : f < 3) (hf : ms.func = f) (rel : IsaMachEvRelX86 mabi prog ms t.cpu) :
+theorem pc_f0 (addr : AddrAgree prog) {t : EventState X86St W}
+    {ms : State W} {f : Nat} (f3 : f < 3) (hf : ms.func = f) (hfirst : firstF0 f ms.m.pc = true)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) :
     t.cpu.pc = addrF0 f ms.m.pc := by
-  rw [rel.match_.1, hf, addr f f3]
+  rw [rel.match_.1, hf, addr f _ f3 hfirst]
 
 /-- No reduction site at a `ud2` of the F0 code. -/
 theorem trapNoSiteF0 (plain : BodyPlain codeF0 relocs) :
@@ -224,14 +327,14 @@ theorem trapNoSiteF0 (plain : BodyPlain codeF0 relocs) :
 /-- **`f/0`** (`MovRI r0 687; Ret; Trap`). -/
 theorem plan_fn0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
     (hP : prog.funcs = stF0.mach.functions.val.map (·.ops.val))
-    (addr : ∀ f, f < 3 → opAddrOf prog f = addrF0 f) (landing : prog.entryRet.toNat = ret)
+    (addr : AddrAgree prog) (landing : prog.entryRet.toNat = ret)
     {t : EventState X86St W} {ms : State W}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi depF0 prog ms) (facts : TopFacts depF0 prog ms) (hf : ms.func = 0)
     (starts : startF0 0 ms.m.pc = true) :
     PlanF0 codeF0 relocs abi runtime mabi prog tbl ret t ms := by
-  have hpc := pc_f0 addr (by decide) hf rel
+  have hpc := pc_f0 addr (by decide) hf (first_of_start starts) rel
   have hop : ∀ k, prog.opAt ms.func k = (opsF0 0)[k]? := fun k => by rw [hf]; exact opAt_f0 hP (by decide) k
   have : ms.m.pc = 0 ∨ ms.m.pc = 1 ∨ ms.m.pc = 2 := by
     have mem := start_mem starts
@@ -255,7 +358,7 @@ theorem plan_fn0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 rel
 /-- **The program facts of F0 the plans read** (on `progS`, #1155 / #1194, by `rfl` / `decide`). -/
 structure ProgF0 (mabi : Abi) (prog : Prog) (ret : Nat) : Prop where
   funcs : prog.funcs = stF0.mach.functions.val.map (·.ops.val)
-  addr : ∀ f, f < 3 → opAddrOf prog f = addrF0 f
+  addr : AddrAgree prog
   frame : ∀ f, f = 1 ∨ f = 2 → prog.frameSize f = 8
   saved : ∀ f, f = 1 ∨ f = 2 → prog.saved Arch.x86 f = []
   xret : prog.xret.toNat = 336
@@ -280,10 +383,14 @@ structure AtF0 (prog : Prog) (mabi : Abi) (t : EventState X86St W) (ms : State W
   facts : TopFacts depF0 prog ms
   hf : ms.func = f
   hk : ms.m.pc = k
+  first : firstF0 f k = true
+
+theorem ProgF0.addr_eq (P : ProgF0 mabi prog ret) {f k : Nat} (f3 : f < 3)
+    (h : firstF0 f k = true) : opAddrOf prog f k = addrF0 f k := P.addr f k f3 h
 
 theorem AtF0.pc {t : EventState X86St W} {ms : State W} {f k : Nat} (P : ProgF0 mabi prog ret)
     (f3 : f < 3) (h : AtF0 prog mabi t ms f k) : t.cpu.pc = addrF0 f k := by
-  rw [h.rel.match_.1, h.hf, P.addr f f3, h.hk]
+  rw [h.rel.match_.1, h.hf, h.hk, P.addr f k f3 h.first]
 
 theorem AtF0.op {t : EventState X86St W} {ms : State W} {f k : Nat} (P : ProgF0 mabi prog ret)
     (f3 : f < 3) (h : AtF0 prog mabi t ms f k) (j : Nat) :
@@ -308,7 +415,7 @@ theorem frameEnter_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF
     (by rw [h.hf, h.hk]; rcases hf12 with rfl | rfl <;> decide) h.facts (by decide)
     (by rw [hpc]; rcases hf12 with rfl | rfl <;> exact plain.bytes (bytesAt_of (by decide))) noExt noRel
     (by rw [hpc]; rcases hf12 with rfl | rfl <;> decide)
-    (by rw [hpc, h.hf, h.hk, P.addr f f3]; rcases hf12 with rfl | rfl <;> decide)
+    (by rw [hpc, h.hf, h.hk]; rcases hf12 with rfl | rfl <;> (rw [P.addr_eq] <;> decide))
 
 /-- `FrameExit 8` (`add rsp, 8`) at op `k` of `f`, before the tail jump. -/
 theorem frameExit_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
@@ -330,7 +437,7 @@ theorem frameExit_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0
     (by have := P.guard; exact this)
     (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact plain.bytes (bytesAt_of (by decide))) noExt noRel
     (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
-    (by rw [hpc, h.hf, h.hk, P.addr f f3]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+    (by rw [hpc, h.hf, h.hk]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (rw [P.addr_eq] <;> decide))
 
 /-- `Trap` at op `k` of `f`. -/
 theorem trap_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
@@ -370,28 +477,30 @@ theorem reds_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 r
     (hsite : costsF0 (addrF0 f k) = some 1)
     (hdep : depF0 f (k + 1 + 1) = depF0 f k ∧ depF0 f K = depF0 f k)
     (hstart : startF0 f (k + 1 + 1) = true ∧ startF0 f K = true)
-    (inText : addrF0 f k < codeF0.length) :
+    (inText : addrF0 f k < codeF0.length)
+    (hfst : firstF0 f (k + 1) = true ∧ firstF0 f K = true ∧ firstF0 f (k + 1 + 1) = true) :
     PlanF0 codeF0 relocs abi runtime mabi prog tbl ret t ms := by
   have hpc := h.pc P f3
   obtain ⟨x, world⟩ := t
   simp only at hpc
   have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3)
-  have layout := plain.layout (f0_local_layout_x86 (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3))
-  rw [← P.addr _ (by rw [h.hf]; exact f3)] at layout
+  have layout := layout_congr (f := ms.func) (by rw [h.hf]; exact f3)
+    (fun j hj => P.addr _ j (by rw [h.hf]; exact f3) hj)
+    (plain.layout (f0_local_layout_x86 (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3)))
   have lab : ∀ j, LabelAt (opsF0 ms.func) 5#u32 j → j = K := by
     intro j hj
     rw [h.hf] at hj
     unfold LabelAt at hj
     exact huniq j (List.getElem?_eq_some_iff.mp hj).1 (by rw [hj]; rfl)
   obtain ⟨taken, tgt, check⟩ := BeamcProofs.Top.F0.RedsSitesWitness.f0_reds_sites_x86 (p := addrF0 f k) hsite x hpc
-  have A := P.addr f f3
   refine reds_plan quiet h.running h.pending h.frames h.rel fn layout
     (by rw [h.hf, h.hk]; exact hown.1) (by rw [h.hf, h.hk]; exact hown.2)
     (by rw [h.hf, h.hk]; exact hops.1) (by rw [h.hf, h.hk]; exact hops.2)
     ⟨K, by rw [h.hf]; exact hlab⟩ ?_ (by rw [hpc]; exact inText) (by rw [hpc]; exact hsite) (plain.reduction check)
     h.top ?_ ?_ h.facts
   · intro j hj
-    rw [lab j hj, h.hf, A, h.hk]; exact haway
+    rw [lab j hj, h.hf, h.hk, P.addr_eq f3 hfst.1, P.addr_eq f3 hfst.2.1, P.addr_eq f3 hfst.2.2]
+    exact haway
   · rintro p (rfl | ⟨j, hj, hp⟩)
     · rw [h.hf, h.hk]; exact hdep.1
     · rw [hp, lab j hj, h.hf, h.hk]; exact hdep.2
@@ -407,10 +516,10 @@ theorem reds_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relo
   rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact reds_f0_at (K := 13) quiet plain P (by decide) h (by decide) ⟨rfl, rfl⟩ rfl
       (by decide) (by decide) (by decide) (by decide) (by decide)
-      (Nat.lt_of_lt_of_le (by decide) plain.len)
+      (Nat.lt_of_lt_of_le (by decide) plain.len) (by decide)
   · exact reds_f0_at (K := 15) quiet plain P (by decide) h (by decide) ⟨rfl, rfl⟩ rfl
       (by decide) (by decide) (by decide) (by decide) (by decide)
-      (Nat.lt_of_lt_of_le (by decide) plain.len)
+      (Nat.lt_of_lt_of_le (by decide) plain.len) (by decide)
 
 /-- **An owned op that sets one register `d` ∉ {SP, heap, ctx}** at op `k` of `f`. -/
 theorem setOp_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
@@ -518,8 +627,11 @@ theorem storeCtx_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain code
   obtain ⟨x, world⟩ := t
   have rel := h.rel
   have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [hf, f0_functions_x86]; exact f3)
-  have layout := plain.layout (f0_local_layout_x86 (f := ms.func) (by rw [hf, f0_functions_x86]; exact f3))
-  rw [← P.addr _ (by rw [hf]; exact f3)] at layout
+  have layout := layout_congr (f := ms.func) (by rw [hf]; exact f3)
+    (fun j hj => P.addr _ j (by rw [hf]; exact f3) hj)
+    (plain.layout (f0_local_layout_x86 (f := ms.func) (by rw [hf, f0_functions_x86]; exact f3)))
+  have h1 : firstF0 f k = true := h.first
+  have h2 : firstF0 f (k + 1) = true := first_of_start start'
   have gpr : IsGpr r := by unfold IsGpr; omega
   have gpr15 : IsGpr (15#u8) := by unfold IsGpr; decide
   have mstep : MachStep (opsF0 ms.func) ms.m (ms.m.store64 r.val (15#u8).val off).adv :=
@@ -543,13 +655,14 @@ theorem storeCtx_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain code
     h.facts.keep rfl rfl depth'
   have zone' : X86PlainZone codeF0 relocs costsF0 (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc) := by
-    rw [P.addr _ (by rw [hf]; exact f3), hf, hk]; exact zoneF0 plain body zone
+    unfold localEnd
+    rw [hf, hk, P.addr_eq f3 h1, P.addr_eq f3 h2]; exact zoneF0 plain body zone
   refine owned_plan quiet pcOfF0 h.running h.pending h.frames rel fn layout
     (by rw [hf, hk]; exact owned) mstep top' facts'
     (by show startF0 ms.func (ms.m.pc + 1) = true; rw [hf, hk]; exact start') zone'
     (fun _ _ => rfl) ?_
     (by show opAddrOf prog ms.func (ms.m.pc + 1) ≠ _
-        rw [P.addr _ (by rw [hf]; exact f3), hf, hk]; exact moves)
+        rw [hf, hk, P.addr_eq f3 h1, P.addr_eq f3 h2]; exact moves)
   show (ms.m.mem.write64 (ms.m.addr (15#u8).val off) (ms.m.regs r.val)).read64 _ = _
   rw [haddr]
   apply read64_write64_far
@@ -590,7 +703,8 @@ theorem cmp_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 re
     (stK : startF0 f K = true)
     (zone1 : noSiteIn (addrF0 f (k + 1)) (localEnd (addrF0 f) (k + 1)) = true)
     (body1 : localEnd (addrF0 f) (k + 1) ≤ 117)
-    (mv2 : addrF0 f (k + 1 + 1) ≠ addrF0 f (k + 1)) (mvK : addrF0 f K ≠ addrF0 f (k + 1)) :
+    (mv2 : addrF0 f (k + 1 + 1) ≠ addrF0 f (k + 1)) (mvK : addrF0 f K ≠ addrF0 f (k + 1))
+    (fst1 : firstF0 f (k + 1) = true) :
     PlanF0 codeF0 relocs abi runtime mabi prog tbl ret t ms := by
   have hpc := h.pc P f3
   have hf := h.hf
@@ -599,7 +713,7 @@ theorem cmp_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 re
   obtain ⟨noExt, noRel⟩ := plain.2 t.cpu.pc (Or.inl (by rw [hpc]; exact inBody))
   refine cmpTest_plan quiet pcOfF0 h.running h.frames h.rel h.top h.facts fn
     (by rw [hf, hk]; exact hcmp) (by decide) (by rw [hpc]; exact hb) noExt noRel
-    (by rw [hpc]; exact noSite) (by rw [hpc, hf, P.addr f f3, hk]; exact hnext)
+    (by rw [hpc]; exact noSite) (by rw [hpc, hf, hk, P.addr_eq f3 fst1]; exact hnext)
     (by rw [hf, hk]; exact dep1) ?_
   intro y rel' top' facts'
   have pc1 : (cmpRIM ms.m 0#u8 0#i32).pc = k + 1 := by
@@ -609,7 +723,7 @@ theorem cmp_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 re
   have cond : (cmpRIM ms.m 0#u8 0#i32).condition .Eq = some (decide (ms.m.regs 0 = 0)) := by
     simp [cmpRIM, MState.adv, MState.setFlags, MState.condition, cmpCond]
   have h1 : AtF0 prog mabi ⟨y, t.world⟩ { ms with m := cmpRIM ms.m 0#u8 0#i32 } f (k + 1) :=
-    ⟨h.running, h.pending, h.frames, rel', top', facts', hf, pc1⟩
+    ⟨h.running, h.pending, h.frames, rel', top', facts', hf, pc1, fst1⟩
   by_cases hz : ms.m.regs 0 = 0
   · have mstep : MachStep (opsF0 f) (cmpRIM ms.m 0#u8 0#i32) ((cmpRIM ms.m 0#u8 0#i32).goto K) :=
       MachStep.jccTaken hop1 (by rw [cond, decide_eq_true hz]) hlab
@@ -634,10 +748,10 @@ theorem cmp_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 reloc
   rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact cmp_f0_at (K := 17) quiet plain P (by decide) h rfl rfl rfl (plain.bytes (bytesAt_of (by decide)))
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
   · exact cmp_f0_at (K := 21) quiet plain P (by decide) h rfl rfl rfl (plain.bytes (bytesAt_of (by decide)))
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 /-- **The return site** (`MovRI r0 19; FrameExit 8; Ret` as `jmp` to the shared stub at 356). -/
 theorem retGroup_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
@@ -757,7 +871,8 @@ theorem other_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 rel
   have f3 := start_func starts
   have mem := start_mem starts
   have A : ∀ {f k}, ms.func = f → ms.m.pc = k → AtF0 prog mabi t ms f k :=
-    fun hf hk => ⟨running, pending, frames, rel, top, facts, hf, hk⟩
+    fun hf hk => ⟨running, pending, frames, rel, top, facts, hf, hk,
+      first_of_start (by rw [← hf, ← hk]; exact starts)⟩
   have noLab : ∀ {f k : Nat} {l : Std.U32}, f < 3 → ms.func = f → ms.m.pc = k →
       (opsF0 f)[k]? = some (.Label l) → False := fun f3 hf hk hl =>
     nonLabel _ (by rw [hf, hk, opAt_f0 P.funcs f3]; exact hl)
@@ -1207,7 +1322,7 @@ theorem yieldSite_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain cod
     copies (plain.bytes (bytesAt_of (by decide)))
     (zoneStub plain (Or.inl ⟨by decide, by decide⟩) (by decide)) (by decide) yrel
     (by rw [hpc]; omega) thunk kill henv hlo halign (Or.inl (hent hdm)) ?_ ?_ ?_
-    (by rw [msnPc, hpc, h.hf, P.addr f f3]; exact next)
+    (by rw [msnPc, hpc, h.hf, P.addr_eq f3 (first_of_start hsN2)]; exact next)
     (by rw [msnPc, h.hf, hdN2, hdN]) (by rw [msnPc, h.hf]; exact hsN2) ⟨henv, hent, halign⟩ ?_
   · rw [guard]; omega
   · refine ⟨?_, fun fr hfr => ?_⟩
@@ -1337,7 +1452,9 @@ theorem runningPlanF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF
       opAddrOf prog f (pc + 1) = opAddrOf prog f pc := by
     intro f pc l hl
     obtain ⟨f3, ha, -⟩ := label_facts_of P hl
-    rw [P.addr f f3]; exact ha
+    have lab : LabelAt (opsF0 f) l pc := by unfold LabelAt; rw [← opAt_f0 P.funcs f3]; exact hl
+    obtain ⟨h1, h2⟩ := label_first f3 lab
+    rw [P.addr_eq f3 h1, P.addr_eq f3 h2]; exact ha
   have ld : ∀ f pc l, prog.opAt f pc = some (.Label l) → depF0 f (pc + 1) = depF0 f pc :=
     fun f pc l hl => (label_facts_of P hl).2.2.1
   have lc : ∀ f pc l, prog.opAt f pc = some (.Label l) → tbl.calleeAt prog f (pc + 1) = none := by
