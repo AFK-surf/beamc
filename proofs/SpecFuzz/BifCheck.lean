@@ -19,7 +19,7 @@ operands as Erlang text). Output: one count per verdict:
 * `AGREE`: the Lean value (or the specification's exception) equals OTP's;
 * `MISMATCH`: it does not (the line is printed);
 * `UNCONSTRAINED`: OTP raises and `BifCallResult` describes successful returns only;
-* `NOT-EVALUATED`: a shift by more than 2^21 bits, whose power Lean cannot compute here.
+* `NOT-EVALUATED`: a left shift of a non-zero operand by more than 2^21 bits (`shift`).
 
 This file only parses, prints and calls the Lean definitions: it must not reimplement them.
 -/
@@ -55,36 +55,68 @@ def specDivRem (op : String) (x y : Int) : Option (Except Nat Int) :=
   | .failed ⟨.error, .atom a, _⟩ _ _ => some (.error a)
   | _ => none
 
-def big (k : Int) : Bool := k.natAbs > 2097152
+/-- `erlangShiftLeft` computed without the interpreted `Int` power (`(2 : Int) ^ n` multiplies
+`n` times): right shifts by `Int.shiftRight` and left shifts by the `Nat` power (GMP), both
+proved equal to `erlangShiftLeft` below (`shift_sound`). `none`: a left shift of a non-zero
+operand by more than 2^21 bits, whose result is not computed here (OTP raises
+`system_limit` for these). -/
+def shift (x k : Int) : Option Int :=
+  if k < 0 then some (x >>> (-k).toNat)
+  else if x = 0 then some 0
+  else if k > 2097152 then none
+  else some (x * ((2 ^ k.toNat : Nat) : Int))
 
-/-- `erlangShiftLeft` with the power taken in `Nat` (GMP): `(2 : Int) ^ n = ((2 ^ n : Nat) : Int)`.
-Used for |shift| > 4096, where the interpreted `Int` power is too slow; checked against
-`erlangShiftLeft` on sample points at the end of every run. -/
-def shiftNat (x k : Int) : Int :=
-  if 0 ≤ k then x * Int.ofNat (2 ^ k.toNat) else x.fdiv (Int.ofNat (2 ^ (-k).toNat))
+theorem fdiv_two_pow (x : Int) (n : Nat) : x.fdiv ((2 : Int) ^ n) = x >>> n := by
+  rw [Int.shiftRight_eq_div_pow]
+  have h : (0 : Int) ≤ (2 : Int) ^ n := Int.pow_nonneg (by decide)
+  exact Int.fdiv_eq_ediv_of_nonneg x h
 
-def shiftL (x k : Int) : Int := if k.natAbs > 4096 then shiftNat x k else erlangShiftLeft x k
+theorem shift_sound {x k v : Int} (h : shift x k = some v) : v = erlangShiftLeft x k := by
+  unfold shift at h
+  unfold erlangShiftLeft
+  by_cases hk : k < 0
+  · have hk' : ¬ (0 ≤ k) := by omega
+    simp only [hk, hk', ↓reduceIte, Option.some.injEq] at h ⊢
+    rw [fdiv_two_pow, h]
+  · have hk' : 0 ≤ k := by omega
+    simp only [hk, hk', ↓reduceIte] at h ⊢
+    by_cases hx : x = 0
+    · subst hx
+      simp at h
+      subst h
+      simp
+    · by_cases hb : k > 2097152
+      · simp [hx, hb] at h
+      · simp only [hx, hb, ↓reduceIte, Option.some.injEq] at h
+        rw [← h, Int.natCast_pow]
+        rfl
 
-/-- The `BifCallResult` value: `some v`, or `none` for a shift too large to compute. -/
+/-- The `BifCallResult` value: `some v`, or `none` for a shift `shift` does not compute. -/
 def bitwise (op : String) (args : List Int) : Option (Option Int) :=
   match op, args with
   | "band", [x, y] => some (some (intLand x y))
   | "bor", [x, y] => some (some (intLor x y))
   | "bxor", [x, y] => some (some (intXor x y))
   | "bnot", [x] => some (some (intBnot x))
-  | "bsl", [x, k] => if big k then some none else some (some (shiftL x k))
-  | "bsr", [x, k] => if big k then some none else some (some (shiftL x (-k)))
+  | "bsl", [x, k] => some (shift x k)
+  | "bsr", [x, k] => some (shift x (-k))
   | _, _ => none
 
 /-- `badarith`, spelt plainly or as `A<hex>`. -/
 def isBadarith (r : String) : Bool := r == "badarith" || r == "A6261646172697468"
 
-def verdict (l : String) : String := Id.run do
-  let parts := l.splitOn " | "
-  let lhs := (parts[0]!).splitOn " "
-  let rhs := (parts[1]!).splitOn " "
-  let src := lhs[0]!
-  let op := lhs[1]!
+/-- An integer operand or result, `I`-prefixed or plain. -/
+def parseInt? (w : String) : Option Int := (w.dropWhile (· == 'I')).toInt?
+
+/-- The verdict of one input line; `none` for a line that does not parse. -/
+def verdict (l : String) : Option String := do
+  let (lhsText, rhsText) ← match l.splitOn " | " with
+    | [a, b] => some (a, b)
+    | _ => none
+  let lhs := lhsText.splitOn " "
+  let rhs := rhsText.splitOn " "
+  let src ← lhs[0]?
+  let op ← lhs[1]?
   let isDivRem := op == "div" || op == "rem"
   if src == "N" then
     -- A non-integer operand: the specification raises `badarith`.
@@ -93,12 +125,12 @@ def verdict (l : String) : String := Id.run do
         | ["X", "error", r] => if isBadarith r then s!"AGREE {op} badarith" else s!"MISMATCH {l}"
         | _ => s!"MISMATCH {l}")
     return s!"UNCONSTRAINED {op} error (non-integer)"
-  let args := (lhs.drop 2).map String.toInt!
+  let args ← (lhs.drop 2).mapM parseInt?
   if isDivRem then
     match args with
     | [x, y] =>
       return (match specDivRem op x y, rhs with
-        | some (.ok v), ["V", w] => if (w.dropWhile (· == 'I')).toInt! == v then s!"AGREE {op}" else s!"MISMATCH {l} lean={v}"
+        | some (.ok v), ["V", w] => if parseInt? w == some v then s!"AGREE {op}" else s!"MISMATCH {l} lean={v}"
         | some (.error a), ["X", "error", r] =>
           if a == atomBadarith && isBadarith r then s!"AGREE {op} badarith" else s!"MISMATCH {l}"
         | _, _ => s!"MISMATCH {l}")
@@ -106,8 +138,8 @@ def verdict (l : String) : String := Id.run do
   match rhs with
   | ["V", w] =>
     return (match bitwise op args with
-      | some (some v) => if (w.dropWhile (· == 'I')).toInt! == v then s!"AGREE {op}" else s!"MISMATCH {l} lean={v}"
-      | some none => s!"NOT-EVALUATED {op} (|shift|>2^21)"
+      | some (some v) => if parseInt? w == some v then s!"AGREE {op}" else s!"MISMATCH {l} lean={v}"
+      | some none => s!"NOT-EVALUATED {op} (left shift of a non-zero operand by more than 2^21 bits)"
       | none => s!"UNKNOWN {l}")
   | ["X", c, r] =>
     let r := if r == "A73797374656d5f6c696d6974" then "system_limit" else r
@@ -117,20 +149,27 @@ def verdict (l : String) : String := Id.run do
 end SpecFuzz.BifCheck
 
 open SpecFuzz.BifCheck in
+/-- `lake env lean --run SpecFuzz/BifCheck.lean <check.txt>` (from `proofs/`; input from
+`scripts/specfuzz/bifcheck-gen.py`). Prints one count per verdict; exit 1 on a `MISMATCH`,
+`UNKNOWN` or `NOT-EVALUATED` verdict, exit 2 on a line that does not parse or on an input with no
+`AGREE` verdict. -/
 def main (argv : List String) : IO UInt32 := do
-  let lines ← IO.FS.lines argv.head!
+  let some path := argv.head?
+    | IO.eprintln "usage: BifCheck.lean <check.txt>"; return 2
+  let lines ← IO.FS.lines path
   let mut tally : Std.HashMap String Nat := {}
   let mut bad := 0
-  for l in lines do
+  let mut agree := 0
+  for (l, n) in lines.toList.zip (List.range lines.size) do
     if l.isEmpty || l.startsWith "#" then continue
-    let key := verdict l
-    if key.startsWith "MISMATCH" || key.startsWith "UNKNOWN" then bad := bad + 1
+    let some key := verdict l
+      | IO.eprintln s!"{path}:{n + 1}: malformed line: {l}"; return 2
+    if key.startsWith "MISMATCH" || key.startsWith "UNKNOWN" || key.startsWith "NOT-EVALUATED" then
+      bad := bad + 1
+    if key.startsWith "AGREE" then agree := agree + 1
     tally := tally.insert key (tally.getD key 0 + 1)
-  let mut same := 0
-  for x in [0, 1, -1, 12345678901234567890, -98765432109876543210] do
-    for k in [0, 1, -1, 63, -63, 64, -64, 4000, -4000] do
-      if shiftNat x k == BeamcProofs.Opt.FullPassSound.Fold.erlangShiftLeft x k then same := same + 1
-  IO.println s!"shiftNat = erlangShiftLeft on {same}/45 sample points"
   for (k, n) in tally.toList.toArray.qsort (fun a b => a.1 < b.1) do
     IO.println s!"{n}\t{k}"
-  return (if bad == 0 && same == 45 then 0 else 1)
+  if agree == 0 then
+    IO.eprintln s!"{path}: no AGREE verdict (empty input?)"; return 2
+  return (if bad == 0 then 0 else 1)
