@@ -39,6 +39,7 @@
     clippy::ptr_arg
 )]
 
+use crate::mach::AluOp;
 use crate::opt_verify::seg::{Loc, SegEnd, Segment, StepKind, Write};
 use crate::ssa_sym::sym::{Arena, Node, NONE};
 use alloc::vec::Vec;
@@ -162,7 +163,7 @@ pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
     while i > 0 && !done {
         i -= 1;
         let (a, w, v) = st.mem[i];
-        if a == addr && w == width {
+        if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == width {
             out = v;
             done = true;
         } else if !disjoint(ar, a, w, addr, width) {
@@ -322,16 +323,45 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         }
         Node::Op(o, a, b) => ar.intern(Node::Op(o, m(memo, a), m(memo, b))),
         Node::Fails(o, a, b) => ar.intern(Node::Fails(o, m(memo, a), m(memo, b))),
-        Node::Add(a, b) => ar.intern(Node::Add(m(memo, a), m(memo, b))),
-        Node::Sub(a, b) => ar.intern(Node::Sub(m(memo, a), m(memo, b))),
-        Node::And(a, b) => ar.intern(Node::And(m(memo, a), m(memo, b))),
-        Node::Or(a, b) => ar.intern(Node::Or(m(memo, a), m(memo, b))),
-        Node::Xor(a, b) => ar.intern(Node::Xor(m(memo, a), m(memo, b))),
-        Node::Mul(a, b) => ar.intern(Node::Mul(m(memo, a), m(memo, b))),
+        // Word arithmetic is rebuilt through the arena's canonical constructors (affine sums,
+        // ordered commutative operands, constant folding), the same normal form the value side's
+        // `wexpand` builds in; flags nodes are the exception (`subst_flags`).
+        Node::Add(a, b) => ar.add(m(memo, a), m(memo, b), false),
+        Node::Sub(a, b) => ar.add(m(memo, a), m(memo, b), true),
+        Node::And(a, b) => ar.alu(AluOp::And, m(memo, a), m(memo, b)),
+        Node::Or(a, b) => ar.alu(AluOp::Or, m(memo, a), m(memo, b)),
+        Node::Xor(a, b) => ar.alu(AluOp::Xor, m(memo, a), m(memo, b)),
+        Node::Mul(a, b) => ar.alu(AluOp::Mul, m(memo, a), m(memo, b)),
         Node::Shift(s, a, k) => ar.intern(Node::Shift(s, m(memo, a), k)),
         Node::Load(a, e) => ar.intern(Node::Load(m(memo, a), e)),
         Node::Opaque(o, a, b) => ar.intern(Node::Opaque(o, m(memo, a), m(memo, b))),
         _ => x,
+    }
+}
+
+/// A flags write (`FlagsW`): `Sub(a, b)` / `Add(a, b)` keep their raw shape (the compare's two
+/// operands matter, not their difference), operands substituted; `InFlags` is the current flags.
+fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
+    match ar.get(n) {
+        Node::Sub(a, b) => {
+            let x = subst(ar, st, a);
+            let y = subst(ar, st, b);
+            if x == NONE || y == NONE {
+                NONE
+            } else {
+                ar.intern(Node::Sub(x, y))
+            }
+        }
+        Node::Add(a, b) => {
+            let x = subst(ar, st, a);
+            let y = subst(ar, st, b);
+            if x == NONE || y == NONE {
+                NONE
+            } else {
+                ar.intern(Node::Add(x, y))
+            }
+        }
+        _ => subst(ar, st, n),
     }
 }
 
@@ -343,7 +373,13 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < ws.len() && ok {
-        let v = if ws[i].val == NONE { ar.fresh() } else { subst(ar, st, ws[i].val) };
+        let v = if ws[i].val == NONE {
+            ar.fresh()
+        } else if ws[i].loc == Loc::Flags {
+            subst_flags(ar, st, ws[i].val)
+        } else {
+            subst(ar, st, ws[i].val)
+        };
         let a = match &ws[i].loc {
             Loc::Mem { addr, .. } => subst(ar, st, *addr),
             _ => 0,
@@ -736,7 +772,7 @@ mod tests {
         let want = ar.intern(Node::SetCC(2, b, a));
         assert_eq!(ev, Ev::Branch { step: 2, cond: want, taken: true });
         let ev2 = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
-        let sum2 = ar.intern(Node::Add(b, a));
+        let sum2 = ar.add(b, a, false);
         assert_eq!(ev2, Ev::End { step: 3, end: SegEnd::Return { vals: alloc::vec![sum2] } });
     }
 
