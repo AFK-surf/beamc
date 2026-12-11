@@ -92,6 +92,13 @@ def a64FloatFlags : F64.Comparison → NZCV
   | .greater => ⟨false, false, true, false⟩
   | .unordered => ⟨false, false, true, true⟩
 
+/-- `CBZ` (`nz = false`) branches when `Xt = 0`, `CBNZ` when `Xt ≠ 0` (Arm ARM C6.2, CBZ/CBNZ). -/
+def cbTaken (nz : Bool) (v : BitVec 64) : Bool := (v != 0) == nz
+
+/-- `TBZ` (`nz = false`) branches when bit `bit` of `Rt` is 0, `TBNZ` when it is 1 (Arm ARM C6.2,
+TBZ/TBNZ; with `b5 = 0` the `Wt` form tests the same low bit). -/
+def tbTaken (nz : Bool) (v : BitVec 64) (bit : BitVec 6) : Bool := v.getLsbD bit.toNat == nz
+
 /-- Branch target `pc + 4·sext(imm)` (stuck if negative). -/
 def brTarget (pc : Nat) (off : Int) : Option Nat :=
   if 0 ≤ (pc : Int) + 4 * off then some ((pc : Int) + 4 * off).toNat else none
@@ -202,6 +209,18 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
       brTarget s.pc imm19.toInt = some t → ExecA64 s (.bcond cond imm19) { s with pc := t }
   | bcondNot {s cond imm19} : condHolds s.nzcv cond = false →
       ExecA64 s (.bcond cond imm19) s.adv
+  /-- `CBZ`/`CBNZ Xt, label` (64-bit; Arm ARM C6.2, CBZ and CBNZ): compare `Xt` (`31` reads
+  `XZR`) with zero and branch by `imm19 * 4`, flags unchanged. -/
+  | cbzTaken {s nz rt imm19 t} : cbTaken nz (s.rz rt) = true →
+      brTarget s.pc imm19.toInt = some t → ExecA64 s (.cbz nz rt imm19) { s with pc := t }
+  | cbzNot {s nz rt imm19} : cbTaken nz (s.rz rt) = false →
+      ExecA64 s (.cbz nz rt imm19) s.adv
+  /-- `TBZ`/`TBNZ Rt, #bit, label` (Arm ARM C6.2, TBZ and TBNZ): test bit `bit` of `Rt` and
+  branch by `imm14 * 4`, flags unchanged. -/
+  | tbzTaken {s nz rt bit imm14 t} : tbTaken nz (s.rz rt) bit = true →
+      brTarget s.pc imm14.toInt = some t → ExecA64 s (.tbz nz rt bit imm14) { s with pc := t }
+  | tbzNot {s nz rt bit imm14} : tbTaken nz (s.rz rt) bit = false →
+      ExecA64 s (.tbz nz rt bit imm14) s.adv
   | nop {s} : ExecA64 s .nop s.adv
   /-- `STP`/`LDP Xt1, Xt2` (64-bit integer pair; Arm ARM C6.2, STP and LDP) in the signed-offset,
   pre-index and post-index forms (`A64St.pairExec`). Only the architecturally defined cases are

@@ -3,7 +3,6 @@ import BeamcProofs.Top.F0.RunData
 import BeamcProofs.Top.F0.LinksWitness
 import BeamcProofs.Top.F0.LiftWitness
 import BeamcProofs.Top.F0.LiteralsWitness
-import BeamcProofs.Top.F0.Compose
 
 /-!
 # F0 end to end: the top theorem on one program, with what is still missing as parameters
@@ -61,7 +60,7 @@ open RunData
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image}
-    (model : NativeModel (x86LTS obj.text).St World) {prod : Production}
+    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj)
     -- the premises of the top theorems
@@ -123,35 +122,19 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (encodedOps : ∀ i f k op, stF0.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
       EffectOp op → x86Block img.text (opAddr i k) op)
     (redsSites : ∀ call process native, model.boot obj call process native →
-      ∀ trace reached, EventPath (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) native trace reached →
+      ∀ trace reached, EventPath (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) native trace reached →
         ∀ c, obj.redsSites ((x86RedsBackend obj.text).pc reached.cpu) = some c → ∃ taken t, (x86RedsBackend obj.text).check reached.cpu c taken t)
-    -- SPLIT: compose f0_backend_simulates f0_backend_progress
-    -- BACKEND-COMPOSE on F0 (`Top/F0/Compose.lean`): the `MachEv` program and certificate of the
-    -- run (witness), the second hop's premises (V2, `Sim/F0/Hop.lean`) and the first hop
-    -- (native → `MachEv`: `FirstHop`, F0-BOOT `BootStart`, local progress `FirstHopLocal`)
-    (abi : Sim.MachEv.Abi)
-    (prog : Sim.MachEv.Prog)
-    (cert : Sim.MachRel.Cert)
-    (thunkOf : Nat → Option Sim.MachEv.ThunkKind)
-    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
-    (exportOf : Nat → Nat → Nat → Option (BitVec 64))
-    (hopOk : Sim.F0.HopOk World Sim.MachEv.Arch.x86 abi prog cert
-      (loweredProgram stF0.optimized stF0.low) LinksWitness.f0Lowered thunkOf unpack exportOf)
-    (erased : Sim.F0.ExitStacktraceErased abi)
-    (traces : Sim.F0.TraceReprTotal abi)
-    (progFuncs : prog.funcs = Sim.F0.f0Funcs)
-    (firstHop : FirstHop (x86LTS obj.text) (x86RedsBackend obj.text) model obj abi prog thunkOf
-      unpack exportOf)
-    (bootStart : BootStart model obj abi prog cert LinksWitness.f0Lowered thunkOf unpack exportOf
-      firstHop)
-    (firstLocal : FirstHopLocal firstHop)
+    (compose : (∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s →
+        SsaToMach.CoversFull (loweredProgram stF0.optimized stF0.low) s (place s) (frames s)) →
+      DriverAgrees obj img → model.Coherent →
+      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj LinksWitness.f0Lowered)
     -- OPEN-FIELDS-END
     :
     ∃ source, SourceProgramOf model.link stF0.beam source ∧
-      EndToEndRefines (x86LTS obj.text) (x86RedsBackend obj.text) model obj source :=
-  RunTrace.sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block trace coherent
+      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source :=
+  RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace coherent
     inFragment interned (by rw [linkF0]; rfl)
-    (let parts : BackendParts (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block stF0 img obj
+    (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block stF0 img obj
         (linkExternal model.link) :=
       { lowered := LinksWitness.f0Lowered
         lowLinks := by rw [linkF0]; exact LinksWitness.f0_lowLinks
@@ -185,9 +168,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       entries := entries
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
-      compose := fun _ _ _ =>
-        { simulates := f0_backend_simulates hopOk erased firstHop bootStart
-          progress := f0_backend_progress hopOk erased traces progFuncs firstHop bootStart
-            firstLocal } })
+      compose := fun gc agrees coh => compose gc agrees coh })
 
 end BeamcProofs.Top.F0

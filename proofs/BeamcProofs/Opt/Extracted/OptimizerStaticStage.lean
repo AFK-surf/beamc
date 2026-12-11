@@ -9,10 +9,11 @@ namespace BeamcProofs.Opt.Extracted.OptimizerPrefix
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Opt.FullPassSound (ProgramPassContract)
 
 /-- Static checks are indexed by a single extracted execution. Every
 intermediate program is taken from that execution. -/
-structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+structure StaticInput (contract : ProgramPassContract) {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports)
     (finishCheck : opt.OptRun → Exports → Prop := Finish.StaticInput)
     (inlineMode : InlineTco.CheckMode := .unchanged) where
@@ -23,27 +24,27 @@ structure StaticInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness
   inlineLowered : CoreToFullSsa.program execution.inlineChecked.p external = some inlinedCode
   prepareLowered : CoreToFullSsa.program execution.prepared.p external = some preparedCode
   inlineKeys : inlineMode.inlineInput execution.foldChecked external
-  fold : OptFold.StaticInput execution.begun external
+  fold : OptFold.StaticInput contract execution.begun external
   inlineTco : inlineMode.tcoInput execution.foldChecked external
   specialize : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external
   rounds : ScalarRounds.StaticInput execution.prepared external
   finish : ∀ {last}, ScalarRounds.ReachedFinish execution.prepared last → finishCheck last external
 
-abbrev RecordedInput {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+abbrev RecordedInput (contract : ProgramPassContract) {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} (execution : Execution p plan output stats) (external : Exports) :=
-  StaticInput execution external Finish.RecordedInput .recorded
+  StaticInput contract execution external Finish.RecordedInput .recorded
 
-def StaticInput.withRecordedInline {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+def StaticInput.withRecordedInline {contract : ProgramPassContract} {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} {execution : Execution p plan output stats} {external : Exports}
-    {finishCheck : opt.OptRun → Exports → Prop} (checked : StaticInput execution external finishCheck) :
-    StaticInput execution external finishCheck .recorded :=
+    {finishCheck : opt.OptRun → Exports → Prop} (checked : StaticInput contract execution external finishCheck) :
+    StaticInput contract execution external finishCheck .recorded :=
   { checked with
     inlineKeys := InlineTco.CheckedKeys.recorded checked.inlineKeys
     inlineTco := InlineTco.StaticInput.recorded checked.inlineTco checked.inlineKeys }
 
-def StaticInput.withRecordedFinish {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
+def StaticInput.withRecordedFinish {contract : ProgramPassContract} {p output : ssa.SsaProgram} {plan : witness.ProgramWitness}
     {stats : opt.OptStats} {execution : Execution p plan output stats} {external : Exports}
-    (checked : StaticInput execution external) : RecordedInput execution external :=
+    (checked : StaticInput contract execution external) : RecordedInput contract execution external :=
   { checked.withRecordedInline with finish := fun reached => Finish.StaticInput.recorded (checked.finish reached) }
 
 theorem with_stats_of_plain {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
@@ -88,7 +89,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionWithHistory {contract : Pro
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
-    (checked : OptimizerPrefix.RecordedInput execution external) :
+    (checked : OptimizerPrefix.RecordedInput contract execution external) :
     ∃ _ : OptimizerPrefix.StageHistory execution, ProductionOptStage contract source target := by
   have begun := (execution.begin_lowering external).trans before
   obtain ⟨facts, i, history, phases⟩ := OptFold.cleanup_history_of_run execution.foldRun
@@ -128,7 +129,7 @@ theorem ProductionOptStage.ofOptimizeProgramExecutionStatic {contract : ProgramP
     (before : CoreToFullSsa.program p external = some source)
     (after : CoreToFullSsa.program output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
-    (checked : OptimizerPrefix.StaticInput execution external) :
+    (checked : OptimizerPrefix.StaticInput contract execution external) :
     ∃ (facts : opt.facts.Facts) (i : Usize)
       (history : OptFold.History execution.begun.p execution.begun.fx execution.folded.p facts i)
       (last : opt.OptRun), OptFold.CleanupHistory history ∧
@@ -149,7 +150,7 @@ theorem ProductionOptStage.ofOptimizeProgramStatic {contract : ProgramPassContra
     (after : CoreToFullSsa.program output external = some target)
     (outside : ScalarPost.ExternalWithoutCode external)
     (checked : ∀ execution : OptimizerPrefix.Execution p plan output stats,
-      Nonempty (OptimizerPrefix.StaticInput execution external)) :
+      Nonempty (OptimizerPrefix.StaticInput contract execution external)) :
     ProductionOptStage contract source target := by
   obtain ⟨execution⟩ := OptimizerPrefix.execution_of_run ran
   obtain ⟨checks⟩ := checked execution
@@ -168,7 +169,7 @@ theorem ProductionOptStage.ofOptimizeProgramPlainStatic {contract : ProgramPassC
     (checked : ∀ {stats : opt.OptStats},
       opt.optimize_program_with_stats p plan = ok (.Ok (output, stats)) →
       ∀ execution : OptimizerPrefix.Execution p plan output stats,
-        Nonempty (OptimizerPrefix.StaticInput execution external)) :
+        Nonempty (OptimizerPrefix.StaticInput contract execution external)) :
     ProductionOptStage contract source target := by
   obtain ⟨_, executed⟩ := OptimizerPrefix.with_stats_of_plain ran
   exact .ofOptimizeProgramStatic executed before after outside (checked executed)

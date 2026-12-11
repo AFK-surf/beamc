@@ -45,10 +45,10 @@ private theorem fixture_history {p : ssa.SsaProgram} {facts : opt.facts.Facts} {
     · change 1 < 1 at inBounds
       omega
 
-private theorem checked_fixture {mid target : Program} (stats : opt.OptStats)
+private theorem checked_fixture {contract : ProgramPassContract} {mid target : Program} (stats : opt.OptStats)
     (folded : CoreToFullSsa.program output external = some mid)
     (lowered : CoreToFullSsa.program cleaned external = some target) :
-    OptFold.StaticInput (initial stats) external := by
+    OptFold.StaticInput contract (initial stats) external := by
   intro p q facts next fi prior inside actual
   rcases fixture_history prior with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
   swap
@@ -68,7 +68,7 @@ private theorem checked_fixture {mid target : Program} (stats : opt.OptStats)
     resultCode := target
     foldedLowered := folded
     resultLowered := lowered
-    fold := fun _ => literal_checks
+    fold := fun _ => .literal literal_checks
     cleanup := fun _ steps => Cleanup.ScheduledInput.ofCleanup steps cleanup_core_removes_raw
       (cleanup_checks folded lowered) no_schedule rfl }⟩
 

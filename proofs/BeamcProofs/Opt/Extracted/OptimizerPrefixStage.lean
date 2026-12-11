@@ -45,7 +45,7 @@ theorem ProductionOptStage.ofOptimizeProgramPrefixStatic {contract : ProgramPass
     (afterInline : CoreToFullSsa.program execution.inlineChecked.p external = some target)
     (inlineKeys : InlineTco.CheckedKeys execution.foldChecked)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
-    (foldChecks : OptFold.StaticInput execution.begun external)
+    (foldChecks : OptFold.StaticInput contract execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external) :
     ProductionOptStage contract source target := by
   have begun : CoreToFullSsa.program execution.begun.p external = some source :=
@@ -65,20 +65,21 @@ cleanups and the checkpoint, from the static fold checks of the actual sweep. Th
 keeps the lowered program, so the stage is the resumable fold chain
 (`ProductionOptStageR.ofOptFoldStatic`) bridged to `StageResumable`. -/
 theorem OptimizerPrefix.foldStage_resumable {World : Type} (runtime : Runtime World)
+    {contract : ProgramPassContract} (valid : contract runtime)
     {p output : ssa.SsaProgram} {plan : witness.ProgramWitness} {stats : opt.OptStats}
     (execution : OptimizerPrefix.Execution p plan output stats)
     {external : Exports} {source folded : Program}
     (before : CoreToFullSsa.program p external = some source)
     (afterFold : CoreToFullSsa.program execution.foldChecked.p external = some folded)
     (outside : ∀ m n a pc, external m n a ≠ .function pc)
-    (foldChecks : OptFold.StaticInput execution.begun external) :
+    (foldChecks : OptFold.StaticInput contract execution.begun external) :
     Top.StageResumable runtime external p execution.foldChecked.p := by
   have begun : CoreToFullSsa.program execution.begun.p external = some source :=
     (execution.begin_lowering external).trans before
   have foldCode : CoreToFullSsa.program execution.folded.p external = some folded := by
     simpa only [Pipeline.checkpoint_preserves_program execution.foldCheck] using afterFold
-  have stage : ProductionOptStageR (fun _ => True) source folded :=
+  have stage : ProductionOptStageR contract source folded :=
     .ofOptFoldStatic execution.foldRun begun foldCode outside foldChecks
-  exact stage.stageResumable (runtime := runtime) trivial before afterFold
+  exact stage.stageResumable (runtime := runtime) valid before afterFold
 
 end BeamcProofs.Opt.FullPassSound

@@ -62,40 +62,54 @@ theorem decode_movRdiR15 :
     decodeX86 (movRdiR15Bytes.map (·.bv)) = some ⟨0, true, [0x89], 15, some (.reg 7), []⟩ := by
   decide
 
-/-- The `CallImm` site of `module_info/0` (`MovRI rsi, 0x1_0002_0001` + `CallFunc` to the
-`apply_mfa_packed` thunk): the ISA reaches the thunk with RSP − 8, the return address (the
-instruction after the site) at the new RSP, and `rsi` = the packed MFA. -/
+/-- The 64-bit immediate `movabs` loads from its little-endian bytes. -/
+def le64val (b0 b1 b2 b3 b4 b5 b6 b7 : Std.U8) : BitVec 64 :=
+  b7.bv ++ b6.bv ++ b5.bv ++ b4.bv ++ b3.bv ++ b2.bv ++ b1.bv ++ b0.bv
+
+/-- `movabs rsi, imm64` (`48 BE` + 8 immediate bytes). -/
+def movabsRsiBytes (b0 b1 b2 b3 b4 b5 b6 b7 : Std.U8) : List Std.U8 :=
+  [0x48#u8, 0xBE#u8, b0, b1, b2, b3, b4, b5, b6, b7]
+
+theorem decode_movabsRsi (b0 b1 b2 b3 b4 b5 b6 b7 : Std.U8) :
+    decodeX86 ((movabsRsiBytes b0 b1 b2 b3 b4 b5 b6 b7).map (·.bv)) =
+      some ⟨0, true, [0xB8], 6, none, [b0.bv, b1.bv, b2.bv, b3.bv, b4.bv, b5.bv, b6.bv, b7.bv]⟩ := by
+  have h := decode_rex_plusR 0x48#8 0xBE#8 [b0.bv, b1.bv, b2.bv, b3.bv, b4.bv, b5.bv, b6.bv, b7.bv]
+    (by decide) (by decide) (by simp)
+  exact h.trans (by rfl)
+
+/-- The `CallImm` site (`MovRI rsi, <packed MFA>` + `CallFunc` to the `apply_mfa_packed` thunk;
+the MFA is the stub's immediate, as the object carries it): the ISA reaches the thunk's
+relocation with RSP − 8, the return address (the instruction after the site) at the new RSP,
+`rsi` = the immediate, and the flags unchanged. -/
 theorem f0_x86_callImm_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
-    {d d2 : BitVec 32} {stub : Nat}
+    {d d2 : BitVec 32} {stub : Nat} {b0 b1 b2 b3 b4 b5 b6 b7 : Std.U8}
     (hs : X86BytesAt code s.pc (call32Bytes d)) (ht : x86Target s.pc 5 d = some stub)
     (hl : NoRelocIn relocs s.pc 5) (hl2 : NoRelocIn relocs stub 10)
-    (hstub : X86BytesAt code stub
-      ([0x48#u8, 0xBE#u8, 0x01#u8, 0x00#u8, 0x02#u8, 0x00#u8, 0x01#u8, 0x00#u8, 0x00#u8, 0x00#u8] ++
-        jmp32Bytes d2))
+    (hstub : X86BytesAt code stub (movabsRsiBytes b0 b1 b2 b3 b4 b5 b6 b7 ++ jmp32Bytes d2))
     (hr : RelocAtX86 relocs (stub + 10 + 1) "beamrt_apply_mfa_packed_thunk") :
     ∃ t, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc (stub + 10 + 1) ∧
-      t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 6 0x100020001 ∧
-      t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) := by
-  obtain ⟨u, hu, upc, ur, umem⟩ := x86R_callFunc_run s d stub hl hs ht
-  have hb1 : X86BytesAt code u.pc
-      [0x48#u8, 0xBE#u8, 0x01#u8, 0x00#u8, 0x02#u8, 0x00#u8, 0x01#u8, 0x00#u8, 0x00#u8, 0x00#u8] := by
+      t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 6
+        (le64val b0 b1 b2 b3 b4 b5 b6 b7) ∧
+      t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ t.flags = s.flags := by
+  obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run s d stub hl hs ht
+  have hb1 : X86BytesAt code u.pc (movabsRsiBytes b0 b1 b2 b3 b4 b5 b6 b7) := by
     rw [upc]; exact bytesAt_left hstub
-  have hd : decodeX86 ([0x48#u8, 0xBE#u8, 0x01#u8, 0x00#u8, 0x02#u8, 0x00#u8, 0x01#u8, 0x00#u8,
-      0x00#u8, 0x00#u8].map (·.bv)) = some ⟨0, true, [0xB8], 6, none,
-        [0x01, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00]⟩ := by decide
-  have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; exact hl2) (by decide) hb1 hd
-    (ExecX86.movRI (n := 10) (d := 6) (v := 0x100020001) rfl (by decide))
+  have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; simpa [movabsRsiBytes] using hl2)
+    (by simp [movabsRsiBytes]) hb1 (decode_movabsRsi b0 b1 b2 b3 b4 b5 b6 b7)
+    (ExecX86.movRI (n := 10) (d := 6) (v := le64val b0 b1 b2 b3 b4 b5 b6 b7) rfl rfl)
   have hb2 : X86BytesAt code (u.pc + 10) (jmp32Bytes d2) := by
-    have := bytesAt_right hstub; simpa [upc] using this
-  have h3 := x86R_externJmp_run ((u.write 6 0x100020001).adv 10) d2
+    have := bytesAt_right hstub; simpa [upc, movabsRsiBytes] using this
+  have h3 := x86R_externJmp_run ((u.write 6 (le64val b0 b1 b2 b3 b4 b5 b6 b7)).adv 10) d2
     (by simpa [X86St.adv, X86St.write] using hb2) (by simpa [X86St.adv, X86St.write, upc] using hr)
   refine ⟨_, x86_star_trans0 hu (x86_star_trans0 h2 h3), by simp [X86St.adv, X86St.write, upc],
-    ?_, ?_⟩
+    ?_, ?_, ?_⟩
   · simp only [X86St.adv, X86St.write, ur]; rfl
   · simp only [X86St.adv, X86St.write, umem]
+  · simp only [X86St.adv, X86St.write, uflags]
 
 /-- The `Yield` site of `module_info/0` (`MovRR rdi, r15` + `CallRt Yield`): the ISA reaches the
-yield thunk with RSP − 8, the return address at the new RSP, and `rdi` = `r15` (ctx). -/
+yield thunk's relocation with RSP − 8, the return address at the new RSP, `rdi` = `r15` (ctx),
+and the flags unchanged. -/
 theorem f0_x86_yield_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
     {d d2 : BitVec 32} {stub : Nat}
     (hs : X86BytesAt code s.pc (call32Bytes d)) (ht : x86Target s.pc 5 d = some stub)
@@ -104,8 +118,8 @@ theorem f0_x86_yield_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
     (hr : RelocAtX86 relocs (stub + 3 + 1) "beamrt_yield_thunk") :
     ∃ t, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc (stub + 3 + 1) ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 7 (s.r 15) ∧
-      t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) := by
-  obtain ⟨u, hu, upc, ur, umem⟩ := x86R_callFunc_run s d stub hl hs ht
+      t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ t.flags = s.flags := by
+  obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run s d stub hl hs ht
   have hb1 : X86BytesAt code u.pc movRdiR15Bytes := by rw [upc]; exact bytesAt_left hstub
   have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; exact hl2) (by decide) hb1
     decode_movRdiR15
@@ -115,11 +129,12 @@ theorem f0_x86_yield_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
   have h3 := x86R_externJmp_run ((u.write 7 (u.r 15)).adv 3) d2
     (by simpa [X86St.adv, X86St.write] using hb2) (by simpa [X86St.adv, X86St.write, upc] using hr)
   refine ⟨_, x86_star_trans0 hu (x86_star_trans0 h2 h3), by simp [X86St.adv, X86St.write, upc],
-    ?_, ?_⟩
+    ?_, ?_, ?_⟩
   · simp only [X86St.adv, X86St.write, ur]
     funext k
     simp [Function.update]
   · simp only [X86St.adv, X86St.write, umem]
+  · simp only [X86St.adv, X86St.write, uflags]
 
 /-! ## Return: `jmp stub; stub: mov eax, 19; add rsp, 8; ret` -/
 

@@ -66,6 +66,10 @@ inductive Inst where
   | branch (link : Bool) (imm26 : BitVec 26)
   /-- `b.cond #imm19*4`. -/
   | bcond (cond : BitVec 4) (imm19 : BitVec 19)
+  /-- `cbz`/`cbnz Xt, #imm19*4` (`nz`: `cbnz`). -/
+  | cbz (nz : Bool) (rt : Reg) (imm19 : BitVec 19)
+  /-- `tbz`/`tbnz Rt, #bit, #imm14*4` (`nz`: `tbnz`; `bit` = `b5:b40`). -/
+  | tbz (nz : Bool) (rt : Reg) (bit : BitVec 6) (imm14 : BitVec 14)
   | br (rn : Reg)
   | blr (rn : Reg)
   /-- `ret` (returns through `x30`). -/
@@ -144,6 +148,11 @@ def decodeA64 (w : BitVec 32) : Option Inst :=
       (w.extractLsb' 5 5) (w.extractLsb' 15 7))
   else if w &&& 0x1F000000#32 = 0x10000000#32 then
     some (.adr (w.getLsbD 31) (w.extractLsb' 0 5) (w.extractLsb' 29 2) (w.extractLsb' 5 19))
+  else if w &&& 0xFE000000#32 = 0xB4000000#32 then
+    some (.cbz (w.getLsbD 24) (w.extractLsb' 0 5) (w.extractLsb' 5 19))
+  else if w &&& 0x7E000000#32 = 0x36000000#32 then
+    some (.tbz (w.getLsbD 24) (w.extractLsb' 0 5) (w.extractLsb' 31 1 ++ w.extractLsb' 19 5)
+      (w.extractLsb' 5 14))
   else none
 
 /-- Intended A64 condition code of each selector condition (Arm ARM C1.2.4): `EQ`=0, `NE`=1,

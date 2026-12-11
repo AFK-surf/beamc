@@ -19,6 +19,7 @@ open Lean Meta Aeneas Aeneas.Std
 open BeamcProofs.DiffFuzz.LeanSource
 
 derive_json_closure BeamcProofs.Top.Stages BeamcCore.Opt.witness.ProgramWitness
+  BeamcCore.Lift.ssa.program.LiftPlan
   BeamcCore.Verify.encode.verify.Step
 
 namespace BeamcProofs.DiffFuzz.F0Stages
@@ -60,6 +61,11 @@ def stages (target : BeamcCore.Opt.Target) (raw : List (Slice Std.U8)) (extra : 
   let mach ← ok? "select_and_validate_with_external"
     (BeamcCore.Mach.mach.select_and_validate_with_external low target witness.regalloc.deref extraS)
   return { modules, beam, core, optimized, low, mach }
+
+/-- `lift_prepare` of the stages' BEAM program: the plan `lift_program` lifts from (the extracted
+function, as `lift_program` calls it). -/
+def plan (st : BeamcProofs.Top.Stages) : Except String BeamcCore.Lift.ssa.program.LiftPlan :=
+  ok? "lift_prepare" (BeamcCore.Lift.ssa.program.lift_prepare st.beam)
 
 /-- The functions the program imports, as atom ids of the lifted program's atom table: each
 module's `ImpT` entries, resolved through that module's own atom table. A one-module program
@@ -116,6 +122,15 @@ def traceFuncOffsets (trace : List String) (target : String) : List Nat :=
   match trace.find? (·.startsWith s!"FUNCOFF {target} ") with
   | some l => ((l.drop (9 + target.length)).toString.splitOn ",").filter (· ≠ "") |>.map String.toNat!
   | none => []
+
+/-- `XRET <target> <offset> <size>`: the certified build's `beamc_xret` symbol, if exactly one line
+gives it. -/
+def traceXret (trace : List String) (target : String) : Option (Nat × Nat) :=
+  match trace.filterMap (fun l => match l.splitOn " " with
+      | ["XRET", t, off, size] => if t == target then some (off.toNat!, size.toNat!) else none
+      | _ => none) with
+  | [x] => some x
+  | _ => none
 
 /-- The steps of each function cover its Mach ops exactly, in order. -/
 def stepsCover (mach : BeamcCore.Mach.mach.PhysMachProgram) (steps : alloc.vec.Vec (alloc.vec.Vec Step)) :

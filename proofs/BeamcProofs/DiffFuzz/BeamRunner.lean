@@ -351,6 +351,7 @@ private def supportedBif (modName funName : String) (arity : Nat) : Bool :=
   | "max", 2 | "min", 2 => true
   | "hd", 1 | "tl", 1 | "length", 1 | "++", 2 | "--", 2 => true
   | "tuple_size", 1 | "element", 2 | "setelement", 3 | "make_tuple", 2 => true
+  | "get_module_info", 2 => true
   | "byte_size", 1 | "bit_size", 1 => true
   | "map_size", 1 | "map_get", 2 | "is_map_key", 2 => true
   | "is_integer", 1 | "is_float", 1 | "is_number", 1 | "is_atom", 1 | "is_boolean", 1 => true
@@ -370,6 +371,9 @@ structure FuzzWorld where
   log : Array (BifRequest × BifOutcome) := #[]
   /-- A speculative answer raised: the run stops here until OTP answers. -/
   halted : Bool := false
+  /-- The program's modules and their exports (atom ids), for `erlang:get_module_info`, which
+  the runtime answers from the loaded program (F0's builtins, `Spec/F0Builtins.lean`). -/
+  modules : List (Nat × List (Nat × Nat)) := []
 
 private def selfPid : EntityId := ⟨0, 0, 1, 0⟩
 
@@ -590,6 +594,14 @@ private def evalBif (names : List String) (world : FuzzWorld) (req : BifRequest)
     | "error", [r] => (.raised ⟨.error, r, .nil⟩, world)
     | "exit", [r] => (.raised ⟨.exit, r, .nil⟩, world)
     | "self", [] => (.returned (.pid selfPid), world)
+    -- Only the keys every runtime agrees on: `module` and `exports` (the others describe the
+    -- object file: attributes, compile, md5, functions).
+    | "get_module_info", [.atom m, .atom key] =>
+      match world.modules.lookup m, names[key]? with
+      | some _, some "module" => (.returned (.atom m), world)
+      | some exports, some "exports" =>
+        (.returned (exports.foldr (fun (f, a) acc => .cons (.tuple [.atom f, .int a]) acc) .nil), world)
+      | _, _ => (.raised badargExc, world)
     | "make_ref", [] =>
       let r : EntityId := ⟨0, 0, world.nextRef, 0⟩
       (.returned (.ref r), { world with nextRef := world.nextRef + 1 })
@@ -609,7 +621,8 @@ private def bitsToBytesPad (bits : List Bool) : List UInt8 :=
 /-- BIFs that read or change the process world stay with the runner's world model. -/
 private def worldBif (modName funName : String) : Bool :=
   modName == "erlang" && (funName == "self" || funName == "make_ref" || funName == "node" || funName == "put" ||
-    funName == "get" || funName == "erase" || funName == "process_info" || funName == "send")
+    funName == "get" || funName == "erase" || funName == "process_info" || funName == "send" ||
+    funName == "get_module_info")
 
 /-- Pure BIFs take OTP's answer when one is recorded; otherwise `evalBif` answers
 speculatively and the request is reported for OTP to answer in the next round. A
@@ -953,7 +966,16 @@ private def runLine (answers : List (String × String)) (line : String) : String
       -- `SourceBoot` looks the entry up in `source.tables.exports`.
       match program.tables.exports modAtom funAtom entryArgs.length with
       | .function pc =>
-        let world0 : FuzzWorld := { answers := answered }
+        -- A name the table lacks gets its own id past the table, so two never share one.
+        let wanted := (m :: others).flatMap fun mod =>
+          mod.«name» :: mod.exports.val.map fun e => (mod.atoms.val[e.fun_atom.val]?).getD ""
+        let unknown := (wanted.filter fun n => !names.contains n).eraseDups
+        let atomIdOf := fun (n : String) =>
+          (names.idxOf? n).getD (names.length + 1000 + unknown.idxOf n)
+        let modules := (m :: others).map fun mod =>
+          (atomIdOf mod.«name», mod.exports.val.map fun e =>
+            (atomIdOf ((mod.atoms.val[e.fun_atom.val]?).getD ""), e.arity.val))
+        let world0 : FuzzWorld := { answers := answered, modules }
         let init : State FuzzWorld :=
           State.initial ⟨modAtom, pc⟩ ⟨selfPid, 4000, #[], {}, world0⟩ entryArgs
         let (tr, res, last) := runKeep (Sim.BeamToSsa.LiftGuard.sourceStep runtime program) 20000 init

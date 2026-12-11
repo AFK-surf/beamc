@@ -86,7 +86,7 @@ theorem ProductionOptStage.ofOptimizeProgramThroughRoundsStatic {contract : Prog
     (afterPrepare : CoreToFullSsa.program execution.prepared.p external = some prepared)
     (inlineKeys : InlineTco.CheckedKeys execution.foldChecked)
     (outside : ScalarPost.ExternalWithoutCode external)
-    (foldChecks : OptFold.StaticInput execution.begun external)
+    (foldChecks : OptFold.StaticInput contract execution.begun external)
     (inlineChecks : InlineTco.StaticInput execution.foldChecked external)
     (sroaChecks : Sroa.DriverChecks execution.inlineChecked execution.specialized plan external)
     (roundChecks : ScalarRounds.StaticInput execution.prepared external) :

@@ -65,10 +65,10 @@ theorem x86R_callFunc_run {code : List Std.U8} {relocs : List Reloc} (s : X86St)
     (ht : x86Target s.pc 5 d = some t) :
     ∃ u, Star (x86LTSR code relocs) s [] u ∧ u.pc = t ∧
       u.r = Function.update s.r 4 (s.r 4 - 8) ∧
-      u.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) := by
+      u.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ u.flags = s.flags := by
   refine ⟨s.call 5 t, x86R_run_one (by rw [call32Bytes_length]; exact hn)
     (by rw [call32Bytes_length]; decide) hb (decode_call32 d) (x86_call32_exec s d t ht), rfl,
-    ?_, rfl⟩
+    ?_, rfl, rfl⟩
   simp [X86St.call, X86St.write]
 
 /-- An external `jmp rel32` whose field is a relocation to `S`: `pc := externPc` of the field,
@@ -135,7 +135,7 @@ theorem x86_grow_site_run {code : List Std.U8} {relocs : List Reloc} {s : X86St}
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 10 (BitVec.ofNat 64 frame) ∧
       t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) := by
-  obtain ⟨u, hu, upc, ur, umem⟩ := x86R_callFunc_run s b.d stub b.hlocal b.hcall b.hstub
+  obtain ⟨u, hu, upc, ur, umem, -⟩ := x86R_callFunc_run s b.d stub b.hlocal b.hcall b.hstub
   have hb1 : X86BytesAt code u.pc b.bs := by rw [upc]; exact bytesAt_left b.hbytes
   have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; exact b.hmovLocal) b.hmovLen hb1 b.hdec
     (ExecX86.movRI (n := b.bs.length) b.hpfx b.hmov)

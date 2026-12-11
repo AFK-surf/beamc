@@ -6,8 +6,11 @@
 //! * for x86-64 and AArch64, the encoder's grouping of each selected function's Mach ops
 //!   (`encode_program_witness`, not extracted): `STEP <target> <function> <first> <count> <kind>
 //!   <out> <phase> <aux> <off>`, and each function's `text_offset`: `FUNCOFF <target> <offsets>`.
-//!   On x86-64 this re-encoding is asserted to give the certified build's text and offsets; the
-//!   AArch64 ones are the encoder's own (no AArch64 object in this trace).
+//!   On both targets this re-encoding is asserted to give the text and offsets of that target's
+//!   certified build;
+//! * for x86-64 and AArch64, the certified build's `beamc_xret` symbol (`mach::SYM_XRET`, the
+//!   symbol `verify_encoded` checks against the x-return stub, `encode/verify/meta.rs`):
+//!   `XRET <target> <offset> <size>`.
 
 use beamc_core::beam::{self, BeamProgram};
 use beamc_core::witness::ProgramWitness;
@@ -67,22 +70,25 @@ pub fn f0_trace(path: &str) {
         let selected = mach::select_and_validate_with_external(&low, t, &witness.regalloc, &extra)
             .expect("select");
         let (encoded, w) = encode::encode_program_witness(&selected, t).expect("encode");
-        if t == target {
-            // This encoding is the certified build's own: same text and function offsets as the
-            // `compile_program_certified` run above (`TEXT`, `FUNC`).
-            assert_eq!(
-                encoded.text, out.text,
-                "re-encoding differs from the certified build"
-            );
-            assert!(
-                encoded
-                    .funcs
-                    .iter()
-                    .map(|f| f.text_offset)
-                    .eq(out.funcs.iter().map(|f| f.text_offset)),
-                "re-encoded function offsets differ from the certified build"
-            );
-        }
+        // The certified build of this target (on x86-64 the run above, `TEXT`, `FUNC`).
+        let certified = if t == target {
+            out.clone()
+        } else {
+            beamc_core::compile_program_certified(&[&bytes], t, &witness).expect("compile")
+        };
+        // This encoding is the certified build's own: same text and function offsets.
+        assert_eq!(
+            encoded.text, certified.text,
+            "re-encoding differs from the certified build ({name})"
+        );
+        assert!(
+            encoded
+                .funcs
+                .iter()
+                .map(|f| f.text_offset)
+                .eq(certified.funcs.iter().map(|f| f.text_offset)),
+            "re-encoded function offsets differ from the certified build ({name})"
+        );
         for (i, steps) in w.steps.iter().enumerate() {
             for st in steps {
                 println!(
@@ -95,5 +101,12 @@ pub fn f0_trace(path: &str) {
             "FUNCOFF {name} {}",
             join(encoded.funcs.iter().map(|f| f.text_offset))
         );
+        let xret: Vec<_> = certified
+            .symbols
+            .iter()
+            .filter(|s| s.name == mach::SYM_XRET && s.section == encode::SymSection::Text)
+            .collect();
+        assert_eq!(xret.len(), 1, "one {} text symbol ({name})", mach::SYM_XRET);
+        println!("XRET {name} {} {}", xret[0].offset, xret[0].size);
     }
 }

@@ -115,14 +115,17 @@ theorem production_echo_returns :
       (.final (final := .returned (.int 27)) ⟨rfl, rfl, rfl⟩)
 
 /-- **The echo lift hop on the production run** (R10 witness of `LiftResumable.ResumableCoverage`,
-unconditional): for the plan the production `lift_prepare` computes for the echo module and the
-source its projection gives, quiet prefixes from the source entry `echoSourceStart` and the
+unconditional). The module is a hand-written fixture (`LiftFixtureData.fixture`, not decoded from
+`.beam` bytes); `lift_prepare`, `lift_program`, compaction and `projectModules` are the production
+extracted functions. For the plan `lift_prepare` computes, whose `lift_program` output is
+`echoCore`, and the source its projection gives, quiet prefixes from the source entry `echoSourceStart` and the
 target entry `echoSSAStart` reach a pair from which the lifted echo function refines its BEAM
 source as a `ResumableHop` (`echoResumableHop`, with the rows and the body site discharged by
 `echoRawProjection` and `echoBodySite`). -/
 theorem production_echo_resumableHop :
     ∃ (plan : LiftPlan) (raw : SourceProgram) (ids : LiftSourceNames.ModuleNames),
       lift_prepare input = ok (.Ok plan) ∧
+      lift_program input = ok (.Ok (echoCore plan.ctx.atoms.names)) ∧
       LiftSourceNames.projectModules echoLink plan (fun _ => []) = some (raw, ids) ∧
       ∃ s t ns nt sourceEvents targetEvents,
         Segment (sourceStep echoRuntime (echoFolded raw ids)) echoSourceStart ns sourceEvents s ∧
@@ -133,9 +136,9 @@ theorem production_echo_resumableHop :
         Nonempty (BeamcProofs.Top.ResumableHop
           (LiftSsaExt.step echoRuntime (echoTarget plan.ctx.atoms.names))
           (sourceStep echoRuntime (echoFolded raw ids)) t s) := by
-  obtain ⟨plan, mc, prepared, _, _, moduleAt, ctx, named, _, literals⟩ := echoCompiles
+  obtain ⟨plan, mc, prepared, planned, finished, moduleAt, ctx, named, _, literals⟩ := echoCompiles
   obtain ⟨raw, ids, projected, _, sourceRows⟩ := echoRawProjection plan mc moduleAt ctx named
-  exact ⟨plan, raw, ids, prepared, projected,
+  exact ⟨plan, raw, ids, prepared, echoSequential prepared planned finished, projected,
     echoResumableHop _ raw ids sourceRows (echoBodySite plan mc literals)⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho

@@ -208,6 +208,18 @@ def execA64Step (s : A64St) (i : A64.Inst) : Option A64St :=
       | some t => some { s with pc := t }
       | none => none
     else some s.adv
+  | .cbz nz rt imm19 =>
+    if cbTaken nz (s.rz rt) then
+      match brTarget s.pc imm19.toInt with
+      | some t => some { s with pc := t }
+      | none => none
+    else some s.adv
+  | .tbz nz rt bit imm14 =>
+    if tbTaken nz (s.rz rt) bit then
+      match brTarget s.pc imm14.toInt with
+      | some t => some { s with pc := t }
+      | none => none
+    else some s.adv
   | .nop => some s.adv
   | .ldrRegNarrow size rt rn rm =>
     if size.toNat < 3 then
@@ -354,6 +366,28 @@ theorem execA64Step_sound {s s' : A64St} {i : A64.Inst}
       cases ht : brTarget s.pc imm19.toInt with
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; dsimp only at h; cases h; exact ExecA64.bcondTaken hc ht
+  | cbz nz rt imm19 =>
+    dsimp only [execA64Step] at h
+    cases hc : cbTaken nz (s.rz rt) with
+    | false =>
+      simp only [hc, Bool.false_eq_true, ite_false] at h; cases h
+      exact ExecA64.cbzNot hc
+    | true =>
+      simp only [hc, ite_true] at h
+      cases ht : brTarget s.pc imm19.toInt with
+      | none => rw [ht] at h; cases h
+      | some t => rw [ht] at h; dsimp only at h; cases h; exact ExecA64.cbzTaken hc ht
+  | tbz nz rt bit imm14 =>
+    dsimp only [execA64Step] at h
+    cases hc : tbTaken nz (s.rz rt) bit with
+    | false =>
+      simp only [hc, Bool.false_eq_true, ite_false] at h; cases h
+      exact ExecA64.tbzNot hc
+    | true =>
+      simp only [hc, ite_true] at h
+      cases ht : brTarget s.pc imm14.toInt with
+      | none => rw [ht] at h; cases h
+      | some t => rw [ht] at h; dsimp only at h; cases h; exact ExecA64.tbzTaken hc ht
   | nop => dsimp only [execA64Step] at h; cases h; exact ExecA64.nop
   | ldrRegNarrow size rt rn rm =>
     dsimp only [execA64Step] at h
@@ -472,6 +506,10 @@ theorem execA64Step_complete {s s' : A64St} {i : A64.Inst}
   case branchLink imm t ht => simp [execA64Step.eq_def, ht]
   case bcondTaken cond imm t hc ht => simp [execA64Step.eq_def, hc, ht]
   case bcondNot cond imm hc => simp [execA64Step.eq_def, hc]
+  case cbzTaken nz rt imm t hc ht => simp [execA64Step.eq_def, hc, ht]
+  case cbzNot nz rt imm hc => simp [execA64Step.eq_def, hc]
+  case tbzTaken nz rt bit imm t hc ht => simp [execA64Step.eq_def, hc, ht]
+  case tbzNot nz rt bit imm hc => simp [execA64Step.eq_def, hc]
   case pair load mode rt1 rt2 rn imm7 h0 h1 h2 =>
     simp only [execA64Step.eq_def]
     rw [ite_eq_left ⟨h0, h1, h2⟩]

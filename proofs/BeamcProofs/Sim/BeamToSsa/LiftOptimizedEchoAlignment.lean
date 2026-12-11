@@ -108,6 +108,8 @@ theorem echoSourceCovered {raw : SourceProgram} (rows : EchoSourceRows raw)
     obtain rfl := Option.some.inj fetched
     exact ⟨by simp [LiftRename.sourceOperands, LiftRename.referenceOperands, LiftRename.LiteralFixed], trivial⟩
 
+/-- The source the echo hop runs on: the projection's canonical modules with no closure tail
+folded (`foldClosureTails` with no fold site), as `echoAlignment` states it. -/
 def echoFolded (raw : SourceProgram) (ids : LiftSourceNames.ModuleNames) : SourceProgram :=
   LiftIndirect.foldClosureTails (fun _ => false) (LiftSourceNames.canonicalModules ids raw)
 

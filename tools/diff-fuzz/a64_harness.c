@@ -27,6 +27,11 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifndef MAP_FIXED_NOREPLACE
+/* Not on macOS (Apple silicon, run natively with --a64-native): the address is then a hint. */
+#define MAP_FIXED_NOREPLACE 0
+#endif
+
 #define SCRATCH_MAP_SIZE  (128 * 1024)
 #define SCRATCH_WIN_OFF   (64 * 1024)
 #define SCRATCH_WIN_SIZE  256
@@ -55,7 +60,22 @@ typedef struct {
     uint64_t host_d[8];     /* offset 1152..1215 (d8..d15) */
 } A64Ctx;
 
+#ifdef __APPLE__
+/* macOS (native runs, --a64-native): executables are always position-independent and the low
+   4 GiB is __PAGEZERO, so the context, scratch window and code page are mapped at fixed high
+   addresses; every harness process then reports the same addresses, as the Lean runner needs. */
+#define SCRATCH_HINT 0x10000000000ULL
+#define CODE_HINT    0x10001000000ULL
+#define CTX_HINT     0x10002000000ULL
+#define HINT_FLAGS   MAP_FIXED
+static A64Ctx *g_ctxp;
+#define g_ctx (*g_ctxp)
+#else
+#define SCRATCH_HINT 0x20000000ULL
+#define CODE_HINT    0x21000000ULL
+#define HINT_FLAGS   MAP_FIXED_NOREPLACE
 static A64Ctx g_ctx __attribute__((aligned(64)));
+#endif
 
 static inline uint32_t enc_ldr_x(uint32_t rt, uint32_t rn, uint32_t off) {
     return 0xF9400000U | ((off >> 3) << 10) | (rn << 5) | rt;
@@ -189,7 +209,7 @@ static int parse_hex_bytes(const char *s, uint8_t *out, size_t max_len, size_t *
 }
 
 static void *map_hint(uintptr_t hint, size_t size, int prot) {
-    void *p = mmap((void *)hint, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    void *p = mmap((void *)hint, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | HINT_FLAGS, -1, 0);
     if (p != MAP_FAILED) return p;
     p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
@@ -200,8 +220,11 @@ static void *map_hint(uintptr_t hint, size_t size, int prot) {
 }
 
 int main(int argc, char **argv) {
-    uint8_t *scratch_map = (uint8_t *)map_hint(0x20000000ULL, SCRATCH_MAP_SIZE, PROT_READ | PROT_WRITE);
-    uint8_t *code_page = (uint8_t *)map_hint(0x21000000ULL, CODE_PAGE_SIZE, PROT_READ | PROT_WRITE);
+#ifdef __APPLE__
+    g_ctxp = (A64Ctx *)map_hint(CTX_HINT, 16384, PROT_READ | PROT_WRITE);
+#endif
+    uint8_t *scratch_map = (uint8_t *)map_hint(SCRATCH_HINT, SCRATCH_MAP_SIZE, PROT_READ | PROT_WRITE);
+    uint8_t *code_page = (uint8_t *)map_hint(CODE_HINT, CODE_PAGE_SIZE, PROT_READ | PROT_WRITE);
     uint8_t *scratch_win = scratch_map + SCRATCH_WIN_OFF;
 
     if (argc >= 2 && strcmp(argv[1], "--print-base") == 0) {

@@ -32,6 +32,7 @@ def main : IO Unit := do
       ("stF0", toJson stF0 == toJson st),
       ("stF0A64", toJson stF0A64 == toJson a64),
       ("f0Imports", f0Imports == imports st),
+      ("planF0", match plan st with | .ok p => toJson planF0 == toJson p | .error _ => false),
       ("f0Link.names", f0Link.names == st.core.atom_table.val)]
     -- Against the Rust run of the same input.
     let checks := checks ++ [
@@ -39,6 +40,8 @@ def main : IO Unit := do
       ("stepsF0A64", toJson stepsF0A64 == toJson (traceSteps trace "a64" a64.mach.functions.val.length)),
       ("funcOffsetsF0", funcOffsetsF0 == traceFuncOffsets trace "x86"),
       ("funcOffsetsF0A64", funcOffsetsF0A64 == traceFuncOffsets trace "a64"),
+      ("xretOffF0", some xretOffF0 == (traceXret trace "x86").map (·.1)),
+      ("xretOffF0A64", some xretOffF0A64 == (traceXret trace "a64").map (·.1)),
       ("rust STEP covers stF0.mach ops", stepsCover stF0.mach stepsF0),
       ("rust STEP covers stF0A64.mach ops", stepsCover stF0A64.mach stepsF0A64),
       ("no STEP x86 line dropped", traceStepRows trace "x86" == stepsRows stepsF0),
