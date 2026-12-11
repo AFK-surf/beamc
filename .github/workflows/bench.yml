@@ -1,18 +1,32 @@
 name: Benchmark
 
 on:
+  # The compiler, the runtime and the benchmark inputs only: a change elsewhere cannot move a
+  # benchmark (proofs, docs, Wasm/JS packages, proof tooling).
   push:
     branches: [main]
-    paths-ignore:
-      - "proofs/**"
-      - "docs/**"
-      - "**.md"
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain*"
+      - ".cargo/**"
+      - "tests/fixtures/*.beam"
+      - "scripts/ci-bench.py"
+      - "scripts/bench-*"
+      - ".github/workflows/bench.yml"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "proofs/**"
-      - "docs/**"
-      - "**.md"
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain*"
+      - ".cargo/**"
+      - "tests/fixtures/*.beam"
+      - "scripts/ci-bench.py"
+      - "scripts/bench-*"
+      - ".github/workflows/bench.yml"
   workflow_dispatch:
 
 concurrency:
@@ -51,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- . ':(exclude)proofs' ':(exclude)docs' ':(glob,exclude)**/*.md' ':(glob,exclude)*.md')"
+          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
           if [[ -z "${bench_sha}" ]]; then
             bench_sha="${TARGET_REF}"
           fi

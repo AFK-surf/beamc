@@ -5,11 +5,37 @@ name: Extraction inputs
 # (seconds per slice), digests each normalized `.llbc` with the Aeneas version and flags, and
 # compares with proofs/BeamcCore/extract-inputs.json. A red run names the slice to regenerate.
 on:
-  # No path filter: the inputs include the root Cargo files, the extraction and projection scripts
-  # and setup-aeneas.sh, and the job only runs Charon.
+  # The inputs of the extracted models: beamc-core and the Cargo files Charon builds it with, the
+  # committed models and manifest, and the extraction tooling (`extract-inputs.py tooling-files`:
+  # extract.sh, extract-inputs.py, aeneas-normalize.sh, setup-aeneas.sh, LowerRt/extract.sh, every
+  # project*.py, check-verify-extractable.sh; LowerRt's and Lift's are under proofs/BeamcCore).
   push:
     branches: [main]
+    paths:
+      - 'crates/beamc-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'proofs/BeamcCore/**'
+      - 'proofs/scripts/extract.sh'
+      - 'proofs/scripts/extract-inputs.py'
+      - 'proofs/scripts/aeneas-normalize.sh'
+      - 'proofs/scripts/setup-aeneas.sh'
+      - 'proofs/scripts/project-*.py'
+      - 'scripts/check-verify-extractable.sh'
+      - '.github/workflows/extract-inputs.yml'
   pull_request:
+    paths:
+      - 'crates/beamc-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'proofs/BeamcCore/**'
+      - 'proofs/scripts/extract.sh'
+      - 'proofs/scripts/extract-inputs.py'
+      - 'proofs/scripts/aeneas-normalize.sh'
+      - 'proofs/scripts/setup-aeneas.sh'
+      - 'proofs/scripts/project-*.py'
+      - 'scripts/check-verify-extractable.sh'
+      - '.github/workflows/extract-inputs.yml'
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * *'
