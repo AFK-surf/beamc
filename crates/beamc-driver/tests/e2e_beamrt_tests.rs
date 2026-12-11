@@ -2311,6 +2311,18 @@ fn e2e_persistent_term_get_raises_badarg_for_absent_key() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
 }
 
+/// Shows in the log that this host leaves this file's AArch64 runs out (see
+/// `common::Aarch64Runner`); with `--ignored` it fails unless they can run.
+#[cfg(not(all(target_arch = "aarch64", target_os = "linux")))]
+#[test]
+#[ignore = "the AArch64 runs of this file need an AArch64 Linux host (CI: check-aarch64) or BEAMRT_LIB_AARCH64 + qemu-aarch64"]
+fn aarch64_runs_need_an_aarch64_host() {
+    assert!(
+        common::Aarch64Runner::get().is_some(),
+        "set BEAMRT_LIB_AARCH64 (an aarch64-unknown-linux-gnu libbeamrt.a) and install qemu-aarch64"
+    );
+}
+
 #[test]
 fn e2e_cmp_thunk_matches_otp_across_all_boundaries() {
     let expected = [
@@ -2328,7 +2340,9 @@ fn e2e_cmp_thunk_matches_otp_across_all_boundaries() {
     let exe = build_exe("cmp_thunk", std::slice::from_ref(&beam), "e2e_cmp_thunk", true);
     assert_eq!(lines(&run_exe(&exe, &[])), expected);
 
-    let Some(runtime_a64) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+    // On an AArch64 host the run above is the AArch64 one; elsewhere, see
+    // `aarch64_runs_need_an_aarch64_host`.
+    let Some(a64) = common::Aarch64Runner::get().filter(|runner| !runner.prefix.is_empty()) else {
         return;
     };
     let raw = std::fs::read(&beam).unwrap();
@@ -2339,29 +2353,18 @@ fn e2e_cmp_thunk_matches_otp_across_all_boundaries() {
     let obj = dir.join("cmp_thunk.o");
     let a64_exe = dir.join("cmp_thunk");
     std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
-    let link = Command::new("aarch64-linux-gnu-gcc")
-        .arg(&obj)
-        .arg(runtime_a64)
-        .args(["-Wl,--export-dynamic", "-lpthread", "-ldl", "-lm", "-o"])
-        .arg(&a64_exe)
-        .output()
-        .unwrap();
-    assert!(
-        link.status.success(),
-        "aarch64 link failed: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-    let sysroot =
-        std::env::var("QEMU_LD_PREFIX").unwrap_or_else(|_| "/usr/aarch64-linux-gnu".into());
-    let run = Command::new("qemu-aarch64")
-        .args(["-L", &sysroot])
-        .arg(&a64_exe)
-        .env("BEAMRT_SCHEDULERS", "1")
-        .output()
-        .unwrap();
+    link_executable(
+        beamc_core::Target::LinuxAArch64,
+        obj,
+        a64.runtime.clone(),
+        a64_exe.clone(),
+        Vec::new(),
+    )
+    .unwrap();
+    let run = a64.command(&a64_exe).env("BEAMRT_SCHEDULERS", "1").output().unwrap();
     assert!(
         run.status.success(),
-        "qemu-aarch64 failed: {}",
+        "AArch64 run failed: {}",
         String::from_utf8_lossy(&run.stderr)
     );
     let out = String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).into_owned();
@@ -2810,7 +2813,9 @@ fn e2e_inline_bif_fast_paths_and_boundaries() {
         out_lines[6]
     );
 
-    let Some(runtime_a64) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+    // On an AArch64 host the run above is the AArch64 one; elsewhere, see
+    // `aarch64_runs_need_an_aarch64_host`.
+    let Some(a64) = common::Aarch64Runner::get().filter(|runner| !runner.prefix.is_empty()) else {
         return;
     };
     let mut prog_a64 = beamc_driver::compile_ssa(
@@ -2824,22 +2829,15 @@ fn e2e_inline_bif_fast_paths_and_boundaries() {
     let obj_a64 = dir.join("inline_bif_a64.o");
     let exe_a64 = dir.join("inline_bif_a64");
     std::fs::write(&obj_a64, write_object(&prog_a64).unwrap()).unwrap();
-    let link = Command::new("aarch64-linux-gnu-gcc")
-        .arg(&obj_a64)
-        .arg(runtime_a64)
-        .args(["-Wl,--export-dynamic", "-lpthread", "-ldl", "-lm", "-o"])
-        .arg(&exe_a64)
-        .output()
-        .unwrap();
-    assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
-    let sysroot =
-        std::env::var("QEMU_LD_PREFIX").unwrap_or_else(|_| "/usr/aarch64-linux-gnu".into());
-    let run = Command::new("qemu-aarch64")
-        .args(["-L", &sysroot])
-        .arg(&exe_a64)
-        .env("BEAMRT_SCHEDULERS", "1")
-        .output()
-        .unwrap();
+    link_executable(
+        beamc_core::Target::LinuxAArch64,
+        obj_a64,
+        a64.runtime.clone(),
+        exe_a64.clone(),
+        Vec::new(),
+    )
+    .unwrap();
+    let run = a64.command(&exe_a64).env("BEAMRT_SCHEDULERS", "1").output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     let out_a64 = String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).into_owned();
     let a64_lines = lines(&out_a64);

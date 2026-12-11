@@ -37,7 +37,7 @@ unsafe fn bytes<'a>(p: *const c_char, len: usize) -> &'a [u8] {
     if len == 0 {
         &[]
     } else {
-        core::slice::from_raw_parts(p as *const u8, len)
+        core::slice::from_raw_parts(p.cast::<u8>(), len)
     }
 }
 
@@ -491,7 +491,7 @@ pub unsafe extern "C" fn enif_get_atom(
     if raw.len() + 1 > len as usize {
         return 0;
     }
-    core::ptr::copy_nonoverlapping(raw.as_ptr(), buf as *mut u8, raw.len());
+    core::ptr::copy_nonoverlapping(raw.as_ptr(), buf.cast::<u8>(), raw.len());
     *buf.add(raw.len()) = 0;
     (raw.len() + 1) as c_int
 }
@@ -723,7 +723,7 @@ pub unsafe extern "C" fn enif_get_string(
     };
     let cap = len as usize - 1;
     let n = raw.len().min(cap);
-    core::ptr::copy_nonoverlapping(raw.as_ptr(), buf as *mut u8, n);
+    core::ptr::copy_nonoverlapping(raw.as_ptr(), buf.cast::<u8>(), n);
     *buf.add(n) = 0;
     if raw.len() > cap {
         -(len as c_int)
@@ -1765,7 +1765,7 @@ pub unsafe extern "C" fn enif_getenv(
         *value_size = v.len() + 1;
         return 1;
     }
-    core::ptr::copy_nonoverlapping(v.as_ptr(), value as *mut u8, v.len());
+    core::ptr::copy_nonoverlapping(v.as_ptr(), value.cast::<u8>(), v.len());
     *value.add(v.len()) = 0;
     *value_size = v.len();
     0

@@ -262,6 +262,7 @@ SKIPS["float_opt"]["t9a_inline_bif_e2e_aarch64_qemu"] = "QEMU repeats the same f
 SKIPS["float_opt"]["bignum_list_text_limit_matches_otp"] = (
     "lists of 10^6 characters need more linear memory than either Wasm target's host gives (out of memory "
     "allocating 45623096 bytes on wasm32-wasip1 and wasm32-unknown-unknown); big_limit covers the kernels")
+SKIPS["e2e_beamrt"]["aarch64_runs_need_an_aarch64_host"] = "a placeholder for the native AArch64 runs, no fixture"
 PARTIAL_SKIPS = {
     "e2e_hibernate_with_otp_preloaded_erlang": "idle CPU is individually bounded, not byte-compared",
     "e2e_standalone_with_static_nif_omits_cabi_wrappers": "native C wrappers and exports; static NIF loading covered",

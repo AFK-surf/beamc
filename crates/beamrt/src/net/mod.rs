@@ -714,7 +714,7 @@ impl RawAddress {
                 let count = (self.len as usize)
                     .saturating_sub(offset_of!(libc::sockaddr_un, sun_path))
                     .min(a.sun_path.len());
-                let mut path: Vec<u8> = a.sun_path[..count].iter().map(|b| *b as u8).collect();
+                let mut path: Vec<u8> = a.sun_path[..count].iter().map(|b| u8::from_ne_bytes(b.to_ne_bytes())).collect();
                 if path.first() != Some(&0) {
                     path.truncate(path.iter().position(|b| *b == 0).unwrap_or(path.len()));
                 }

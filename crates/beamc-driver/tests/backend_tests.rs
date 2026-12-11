@@ -214,6 +214,18 @@ impl Fb {
     }
 }
 
+/// Shows in the log that this host leaves this file's AArch64 runs out (see
+/// `common::Aarch64Runner`); with `--ignored` it fails unless they can run.
+#[cfg(not(all(target_arch = "aarch64", target_os = "linux")))]
+#[test]
+#[ignore = "the AArch64 runs of this file need an AArch64 Linux host (CI: check-aarch64) or BEAMRT_LIB_AARCH64 + qemu-aarch64"]
+fn aarch64_runs_need_an_aarch64_host() {
+    assert!(
+        common::Aarch64Runner::get().is_some(),
+        "set BEAMRT_LIB_AARCH64 (an aarch64-unknown-linux-gnu libbeamrt.a) and install qemu-aarch64"
+    );
+}
+
 #[test]
 fn aarch64_long_branch_preserves_gc_roots_and_lines() {
     use beamc_core::encode::{encode_program, read_u32};
@@ -318,7 +330,8 @@ fn aarch64_long_branch_preserves_gc_roots_and_lines() {
         assert_eq!(call & 0xFC00_0000, 0x9400_0000);
     }
 
-    let Some(runtime) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+    // Natively on an AArch64 host, else under qemu; see `aarch64_runs_need_an_aarch64_host`.
+    let Some(a64) = common::Aarch64Runner::get() else {
         return;
     };
     let entry = beamc_driver::entry_xentry_symbol(&program, "long_branch", "main", 0).unwrap();
@@ -327,13 +340,10 @@ fn aarch64_long_branch_preserves_gc_roots_and_lines() {
     let object = dir.join("branch.o");
     let executable = dir.join("branch");
     std::fs::write(&object, write_object(&program).unwrap()).unwrap();
-    let link = Command::new("aarch64-linux-gnu-gcc")
-        .arg(object).arg(runtime).args(["-lpthread", "-ldl", "-lm", "-o"])
-        .arg(&executable).output().unwrap();
-    assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
-    let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    let run = Command::new("qemu-aarch64").args(["-L", &sysroot])
-        .arg(executable).env("BEAMRT_SCHEDULERS", "1").output().unwrap();
+    beamc_driver::link::link_executable(
+        target, object, a64.runtime.clone(), executable.clone(), Vec::new(),
+    ).unwrap();
+    let run = a64.command(&executable).env("BEAMRT_SCHEDULERS", "1").output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     let output = [run.stdout, run.stderr].concat();
     assert_eq!(String::from_utf8(output).unwrap(), "{1,{123,-456}}\n{2,{123,-456}}\n");
@@ -1688,17 +1698,35 @@ fn elf_text_padding_preserves_encoded_bytes() {
     }
 }
 
+/// A binutils `tool` that reads x86-64 objects: the cross `x86_64-linux-gnu-<tool>` first (on an
+/// AArch64 host the native `objdump` cannot disassemble x86-64), then the native one when it lists
+/// the `elf64-x86-64` target. `readelf` reads every ELF machine.
+fn x86_64_binutil(tool: &str) -> Option<String> {
+    let reads_x86_64 = |t: &str| {
+        let help = Command::new(t).arg("--help").output();
+        help.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("elf64-x86-64"))
+    };
+    let candidates = [format!("x86_64-linux-gnu-{tool}"), tool.to_string()];
+    candidates
+        .into_iter()
+        .find(|t| have(t) && (tool == "readelf" || reads_x86_64(t)))
+}
+
 #[test]
 fn elf_x86_64_readelf_and_objdump() {
-    if !have("readelf") || !have("objdump") {
-        eprintln!("skipping: binutils missing");
+    let (Some(readelf), Some(objdump)) = (x86_64_binutil("readelf"), x86_64_binutil("objdump"))
+    else {
+        eprintln!(
+            "skipping elf_x86_64_readelf_and_objdump: no readelf/objdump that reads x86-64 \
+             (install binutils, or binutils-x86-64-linux-gnu on a non-x86-64 host)"
+        );
         return;
-    }
+    };
     let dir = work_dir("x86_64_tools");
     let obj = write_object(&compile(Target::LinuxX86_64)).unwrap();
     let p = dir.join("t.o");
     std::fs::write(&p, &obj).unwrap();
-    let re = run(Command::new("readelf").args(["-a", "-W"]).arg(&p));
+    let re = run(Command::new(&readelf).args(["-a", "-W"]).arg(&p));
     std::fs::write(dir.join("readelf.txt"), &re).unwrap();
     assert!(re.contains("REL (Relocatable file)"));
     assert!(re.contains("Advanced Micro Devices X86-64"));
@@ -1710,7 +1738,7 @@ fn elf_x86_64_readelf_and_objdump() {
             && re.contains("beamc_pcln_table")
             && re.contains("beamc_export_table")
     );
-    let od = run(Command::new("objdump")
+    let od = run(Command::new(&objdump)
         .args(["-d", "-r", "--no-show-raw-insn", "-M", "intel"])
         .arg(&p));
     std::fs::write(dir.join("objdump.txt"), &od).unwrap();

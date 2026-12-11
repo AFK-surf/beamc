@@ -801,24 +801,19 @@ fn t12a_bitwise_bif_e2e_matches_otp() {
     assert_matches_otp("bitwise_bif", &out);
 }
 
-/// The same fixture compiled for Linux AArch64 and run under `qemu-aarch64` (exercises the
-/// `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU fusion and every fast path).
-/// Needs `BEAMRT_LIB_AARCH64` (an `aarch64-unknown-linux-gnu` `libbeamrt.a`), `clang`,
-/// `ld.lld` and `qemu-aarch64`; skipped otherwise.
+/// The same fixtures compiled for Linux AArch64 and run natively on an AArch64 host, else under
+/// `qemu-aarch64` (exercises the `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU
+/// fusion and every fast path). See `common::Aarch64Runner`; on an AArch64 host the other
+/// tests of this file already run these fixtures, so this one is for the x86-64 host.
+#[cfg(not(all(target_arch = "aarch64", target_os = "linux")))]
 #[test]
+#[ignore = "needs BEAMRT_LIB_AARCH64, clang and qemu-aarch64; CI runs these fixtures natively in check-aarch64"]
 fn t9a_inline_bif_e2e_aarch64_qemu() {
-    let Some(lib) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
-        eprintln!("skipping: BEAMRT_LIB_AARCH64 not set");
-        return;
-    };
-    let have = |t: &str| Command::new(t).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
-    if !have("qemu-aarch64") || !have("clang") {
-        eprintln!("skipping: qemu-aarch64 / clang missing");
-        return;
-    }
-    let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
+    let runner = common::Aarch64Runner::get()
+        .expect("set BEAMRT_LIB_AARCH64 (an aarch64-unknown-linux-gnu libbeamrt.a) and install qemu-aarch64");
+    let prefix: Vec<&str> = runner.prefix.iter().map(String::as_str).collect();
     for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web", "float_seg", "bs_size", "big_limit", "big_limit_list"] {
-        let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
+        let out = run_fixture(module, beamc_core::Target::LinuxAArch64, &runner.runtime, &prefix);
         assert_matches_otp(module, &out);
     }
 }

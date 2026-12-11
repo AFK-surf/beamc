@@ -208,7 +208,7 @@ use wasm::emit;
 unsafe fn write_buf(buffer: *mut c_char, size: usize, data: &[u8]) -> c_int {
     if size > 0 && !buffer.is_null() {
         let n = data.len().min(size - 1);
-        core::ptr::copy_nonoverlapping(data.as_ptr(), buffer as *mut u8, n);
+        core::ptr::copy_nonoverlapping(data.as_ptr(), buffer.cast::<u8>(), n);
         *buffer.add(n) = 0;
     }
     data.len() as c_int
