@@ -28,6 +28,7 @@
 
 pub mod cut;
 pub mod derive;
+pub mod seg;
 pub mod hints;
 pub mod shape;
 
