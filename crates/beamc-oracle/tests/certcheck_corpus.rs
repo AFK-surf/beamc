@@ -83,6 +83,8 @@ fn emit(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Option<Cert> {
 
 #[derive(Default)]
 struct Count {
+    /// Paths per start cut, over every identity certificate.
+    per_cut: Vec<u32>,
     codes: BTreeMap<(String, u8), u64>,
     notes: Vec<String>,
 }
@@ -103,6 +105,11 @@ fn pair(c: &mut Count, what: &str, f: &SsaFunction, g: &SsaFunction, cert: &CutC
 
 fn one(c: &mut Count, f: &SsaFunction) {
     let id = cut::identity_cert(f);
+    let mut cnt: BTreeMap<u32, u32> = BTreeMap::new();
+    for q in &id.paths {
+        *cnt.entry(q.g_blocks[0]).or_default() += 1;
+    }
+    c.per_cut.extend(cnt.values().copied());
     let e = pair(c, "identity", f, f, &id);
     type Pass = fn(&mut SsaFunction);
     let passes: [(&str, Pass); 3] = [
@@ -207,6 +214,14 @@ fn checker_accepts_engine_certificates_and_rejects_mutants() {
     }
     for m in &c.notes {
         eprintln!("  NOTE {m}");
+    }
+    let mut pc = c.per_cut.clone();
+    pc.sort();
+    if !pc.is_empty() {
+        let q = |x: f64| pc[((pc.len() - 1) as f64 * x) as usize];
+        eprintln!("  paths per cut: {} cuts, p50 {}, p99 {}, p99.9 {}, p99.99 {}, max {}, >256: {}, >1024: {}",
+            pc.len(), q(0.5), q(0.99), q(0.999), q(0.9999), pc[pc.len() - 1],
+            pc.iter().filter(|&&x| x > 256).count(), pc.iter().filter(|&&x| x > 1024).count());
     }
     assert!(funcs > 0);
     let bad: u64 = c.codes.iter().filter(|((w, code), _)| (!w.starts_with("mutant") && !w.starts_with("MUTANT") && *code != VALID) || w.starts_with("MUTANT")).map(|(_, n)| *n).sum();
