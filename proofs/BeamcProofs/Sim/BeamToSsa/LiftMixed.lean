@@ -1853,149 +1853,6 @@ theorem matched_bif_caught {runtime : Runtime World} {core : ssa.SsaProgram}
     exact ⟨next, arrived, ran, ObservedSteps.pair_step ran landed observed, .single landed,
       .inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, process⟩
 
-/-- **A source `bif` instruction with a fail label against its `bifFailure` row (G4 bif family,
-`LIFT-LINK-BIF-FAIL`).** The row `.prim ⟨.callBif m f, operands, [targetDst], some trampoline⟩` calls
-the same BIF on the uncharged process, as the source does. On a return both sides write the value
-and fall through. On a raise the source jumps to its fail label `fail`; the target jumps to the
-parameterless trampoline, whose row jumps along `edge` to the paired label. Jumps only add erasable
-charge events. -/
-theorem matched_bif_failure {runtime : Runtime World} {core : ssa.SsaProgram}
-    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
-    {op : Prim} {m f sourceDst targetDst fail trampoline : Nat} {srcs : List FullBeam.Src}
-    {operands : List FullSsa.Operand} {args : List FullVal} {edge : FullSsa.Edge}
-    {writes : List (Nat × FullVal)} {outcome : BifOutcome} {world : World}
-    (sourceAt : source.fetch s.frame.point =
-      some (.reference (.exec op srcs [sourceDst] (some fail))))
-    (targetAt : program.fetch t.frame.point =
-      some (.reference (.prim ⟨.callBif m f, operands, [targetDst], some trampoline⟩)))
-    (asBif : Prim.eval runtime s.currentModule s.process op args =
-      Prim.eval runtime s.currentModule s.process (.callBif m f) args)
-    (sourceArgs : srcs.mapM (FullBeam.Src.read s.frame.regs) = some args)
-    (targetArgs : operands.mapM (FullSsa.Operand.read t.frame.regs) = some args)
-    (agreement : StatesAgree core program s t)
-    (sameModule : s.currentModule = t.currentModule)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
-      (outcome, world))
-    (resume : ∀ value, outcome = .returned value →
-      FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
-        (t.advance.withRegs (t.frame.regs.write targetDst value)).frame)
-    (jumpAt : program.fetch { t.frame.point with pc := trampoline } =
-      some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
-    (arguments : edge.arguments.mapM (fun (slot, value) =>
-      (value.read t.frame.regs).map (slot, ·)) = some writes)
-    (destination : ∀ exc, outcome = .raised exc → FrameSite core (s.atPc fail).frame
-      ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
-        edge.target).frame) :
-    ∃ (left right : Trace) (s' t' : State World),
-      LiftGuard.sourceStep runtime source s = .next left s' ∧
-      ObservedSteps core runtime source program s t left right s' t' ∧
-      EmissionSpan (LiftSsaExt.step runtime program) t right t' ∧
-      StatesAgree core program s' t' := by
-  let event := (BifRequest.at runtime.atoms s.currentModule m f args).event outcome
-  let sourceProcess : Process World := { s.process with world }
-  let targetProcess : Process World := { t.process with world }
-  have process : { sourceProcess with reds := 0 } = { targetProcess with reds := 0 } :=
-    congrArg (fun (p : Process World) => { p with world }) agreement.process
-  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
-  have targetCall : runtime.callBif t.process t.currentModule m f args = (outcome, targetProcess, event) := by
-    change (let (result, next) := runtime.invokeBif t.process.world
-              (BifRequest.at runtime.atoms t.currentModule m f args)
-            (result, { t.process with world := next },
-              (BifRequest.at runtime.atoms t.currentModule m f args).event result)) = _
-    rw [worldEq, ← sameModule, invoked]
-  have sourceRun := bif_source_step (dst := sourceDst) (fail := some fail) sourceAt asBif sourceArgs invoked
-  have targetStep : LiftSsaExt.step runtime program t =
-      FullSsa.execPrim runtime t ⟨.callBif m f, operands, [targetDst], some trampoline⟩ := by
-    simp only [LiftSsaExt.step_of_fetch runtime program t targetAt, LiftSsaExt.exec, FullSsa.exec]
-  cases outcome with
-  | returned value =>
-    have teval : Prim.eval runtime t.currentModule t.process (.callBif m f) args =
-        .values [value] targetProcess [event] := by
-      simp only [Prim.eval, targetCall]
-    let sourceNext : State World :=
-      { s.advance.withRegs (s.frame.regs.write sourceDst value) with process := sourceProcess }
-    let targetNext : State World :=
-      { t.advance.withRegs (t.frame.regs.write targetDst value) with process := targetProcess }
-    have ran : LiftGuard.sourceStep runtime source s = .next [event] sourceNext := sourceRun
-    have landed : LiftSsaExt.step runtime program t = .next [event] targetNext := by
-      rw [targetStep]
-      simp only [FullSsa.execPrim, targetArgs, teval, FullSsa.bindResults, List.length_singleton,
-        if_true, List.zip_cons_cons, List.zip_nil_left, List.foldl_cons, List.foldl_nil] <;> rfl
-    exact ⟨_, _, sourceNext, targetNext, ran, ObservedSteps.pair_step ran landed rfl, .single landed,
-      .inl (resume value rfl), agreement.saved, process⟩
-  | raised exc =>
-    have teval : Prim.eval runtime t.currentModule t.process (.callBif m f) args =
-        .failed exc targetProcess [event] := by
-      simp only [Prim.eval, targetCall]
-    let sourceFailed : State World := { s with process := sourceProcess }
-    let targetFailed : State World := { t with process := targetProcess }
-    obtain ⟨sourceJumpTrace, sourceNext, sourceJump, sourceQuiet, sourceFrame, sourceStack, sourceProc⟩ :=
-      advance_jump runtime sourceFailed fail
-    obtain ⟨jumpTrace, middle, targetJump, jumpQuiet, middleFrame, middleStack, middleProc⟩ :=
-      advance_jump runtime targetFailed trampoline
-    obtain ⟨edgeTrace, targetNext, edgeJump, edgeQuiet, nextFrame, nextStack, nextProc⟩ :=
-      advance_jump runtime
-        (middle.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) middle.frame.regs))
-        edge.target
-    have ran : LiftGuard.sourceStep runtime source s = .next ([event] ++ sourceJumpTrace) sourceNext := by
-      change _ = TracedStep.prepend [event] (jump runtime sourceFailed fail) at sourceRun
-      rw [sourceJump] at sourceRun
-      exact sourceRun
-    have failed : LiftSsaExt.step runtime program t = .next ([event] ++ jumpTrace) middle := by
-      rw [targetStep]
-      simp only [FullSsa.execPrim, targetArgs, teval]
-      change TracedStep.prepend [event] (jump runtime targetFailed trampoline) = _
-      rw [targetJump]
-      rfl
-    have middlePoint : middle.frame.point = { t.frame.point with pc := trampoline } := by
-      rw [middleFrame]; rfl
-    have middleRegs : middle.frame.regs = t.frame.regs := by
-      rw [middleFrame]; rfl
-    have edgeStep : LiftSsaExt.step runtime program middle = .next edgeTrace targetNext := by
-      have middleAt : program.fetch middle.frame.point =
-          some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
-        rw [middlePoint]; exact jumpAt
-      simp only [LiftSsaExt.step_of_fetch runtime program middle middleAt, LiftSsaExt.exec, FullSsa.exec,
-        FullSsa.execTerm]
-      change FullSsa.execEdge runtime middle edge = _
-      unfold FullSsa.execEdge
-      rw [show edge.arguments.mapM (fun (slot, value) => (value.read middle.frame.regs).map (slot, ·)) =
-        some writes by rw [middleRegs]; exact arguments]
-      exact edgeJump
-    have targetSteps : Steps (LiftSsaExt.step runtime program) t
-        (([event] ++ jumpTrace) ++ (edgeTrace ++ [])) targetNext :=
-      Steps.next failed (Steps.next edgeStep (.refl _))
-    have quiet : eraseRuntimeEvents (edgeTrace ++ []) = [] := by
-      rw [List.append_nil]; exact edgeQuiet
-    have span : EmissionSpan (LiftSsaExt.step runtime program) t
-        (([event] ++ jumpTrace) ++ (edgeTrace ++ [])) targetNext :=
-      .emit failed (Steps.next edgeStep (.refl _)) quiet
-    have observed : eraseRuntimeEvents ([event] ++ sourceJumpTrace) =
-        eraseRuntimeEvents (([event] ++ jumpTrace) ++ (edgeTrace ++ [])) := by
-      simp only [eraseRuntimeEvents_append, sourceQuiet, jumpQuiet, edgeQuiet, List.append_nil]
-    have frame : targetNext.frame =
-        ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
-          edge.target).frame := by
-      rw [nextFrame]
-      simp only [State.atPc, State.withRegs]
-      rw [middleFrame]
-      try rfl
-    have sourceP : { sourceNext.process with reds := 0 } = { sourceProcess with reds := 0 } := by
-      rw [sourceProc]; try rfl
-    have middleP : { middle.process with reds := 0 } = { targetProcess with reds := 0 } := by
-      rw [middleProc]; try rfl
-    have nextP : { targetNext.process with reds := 0 } = { middle.process with reds := 0 } := by
-      rw [nextProc]; try rfl
-    refine ⟨_, _, sourceNext, targetNext, ran,
-      .ordinary (by simpa only [List.append_nil] using Steps.next ran (.refl _)) targetSteps observed,
-      span, ⟨.inl ?_, ?_, ?_⟩⟩
-    · rw [frame, sourceFrame]
-      exact destination exc rfl
-    · rw [sourceStack, nextStack, show (middle.withRegs (writes.foldl (fun rs (slot, value) =>
-        rs.write slot value) middle.frame.regs)).stack = middle.stack from rfl, middleStack]
-      exact agreement.saved
-    · exact sourceP.trans (process.trans (nextP.trans middleP).symm)
-
 /-- An unprotected synchronous BIF exception can reach a saved handler.
 The target consumes the paired saved handler and preserves the BIF event,
 including when the target used named apply fallback. -/
@@ -3393,31 +3250,6 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
         (t.advance.withRegs (t.frame.regs.write targetDst value)).frame →
       LocalStepSite runtime source program s t site
-  /-- G4 bif family: a source `bif` / `gc_bif` with a fail label whose lifted row is its
-  `bifFailure` row (`matched_bif_failure`), for either outcome. -/
-  | bifFailure {op : Prim} {m f sourceDst targetDst fail trampoline : Nat} {srcs : List FullBeam.Src}
-      {operands : List FullSsa.Operand} {args : List FullVal} {edge : FullSsa.Edge}
-      {writes : List (Nat × FullVal)} {outcome : BifOutcome} {world : World} :
-      source.fetch s.frame.point = some (.reference (.exec op srcs [sourceDst] (some fail))) →
-      program.fetch t.frame.point =
-        some (.reference (.prim ⟨.callBif m f, operands, [targetDst], some trampoline⟩)) →
-      Prim.eval runtime s.currentModule s.process op args =
-        Prim.eval runtime s.currentModule s.process (.callBif m f) args →
-      srcs.mapM (FullBeam.Src.read s.frame.regs) = some args →
-      operands.mapM (FullSsa.Operand.read t.frame.regs) = some args →
-      s.currentModule = t.currentModule →
-      runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
-        (outcome, world) →
-      (∀ value, outcome = .returned value →
-        FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
-          (t.advance.withRegs (t.frame.regs.write targetDst value)).frame) →
-      program.fetch { t.frame.point with pc := trampoline } =
-        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
-      edge.arguments.mapM (fun (slot, value) => (value.read t.frame.regs).map (slot, ·)) = some writes →
-      (∀ exc, outcome = .raised exc → FrameSite core (s.atPc fail).frame
-        ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
-          edge.target).frame) →
-      LocalStepSite runtime source program s t site
 
 theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
@@ -3542,13 +3374,6 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
-  | bifFailure sourceAt targetAt asBif sourceArgs targetArgs sameModule invoked resume jumpAt arguments
-      destination =>
-    obtain ⟨_, raw, _, next, ran, observed, span, agrees⟩ := matched_bif_failure sourceAt targetAt asBif
-      sourceArgs targetArgs agreement sameModule invoked resume jumpAt arguments destination
-    rw [ran] at step
-    cases step
-    exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
 
 
 /-- A raise can first materialize its reason, then use a current
