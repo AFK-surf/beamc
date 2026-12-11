@@ -116,7 +116,8 @@ abbrev X86Edge := EventEdge (x86LTSR code relocs) abi runtime reds costs
 `MachEv` edge that emits it). -/
 def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
   owed = [] ∧
-  ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ IsaMachEvRelX86 mabi prog ms t.cpu) ∨
+  ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ ms.frames = [] ∧
+      IsaMachEvRelX86 mabi prog ms t.cpu) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
       t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
    (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]))
@@ -247,12 +248,33 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
   · show x.ret.mem = ms.m.mem
     simp [X86St.ret, X86St.write, regs.mem]
 
+/-- **A local op of one native instruction**: the instruction's step from the quiet point `x`
+reaches `y`, matched to the op's result `m'` at the next op address; the op keeps SP, the heap and
+`ctx` registers and the `ctx` heap limit. -/
+theorem local_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {x y : X86St} {ms : State W} {ops : List mach.MachOp} {m' : MState} {world : W}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms x)
+    (fn : prog.funcs[ms.func]? = some ops) (mstep : MachStep ops ms.m m')
+    (inText : x.pc < code.length) (noSite : costs x.pc = none)
+    (det : ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs).step x e₁ u₁ →
+      (x86LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
+    (step : (x86LTSR code relocs).step x none y)
+    (matched : X86Match (opAddrOf prog ms.func) m' y)
+    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
+    X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms ⟨x, world⟩ :=
+  single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
+    (RelSeg.cons (MachEvStep.localOp running fn mstep) (.nil _))
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel.keep frames matched keep heapLimit⟩⟩
+
 variable (code relocs abi runtime reds costs mabi prog tbl ret) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
 def RunningPlan : Prop :=
   ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
-    ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
+    ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
     Guard Arch.x86 mabi prog tbl ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms u
@@ -268,8 +290,8 @@ def x86Cover (running : RunningPlan code relocs abi runtime reds costs mabi prog
   Block := X86Block code mabi prog ret
   plan := by
     rintro t ms owed ⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨-, ud2⟩⟩ guarded
-    · obtain ⟨outcome, pending, related⟩ := runs
-      exact running outcome pending related guarded
+    · obtain ⟨outcome, pending, frames, related⟩ := runs
+      exact running outcome pending frames related guarded
     · exact ⟨0, t, .zero t, returned_exit land pcOf noSite returned pending atRet rax mem⟩
     · exact ⟨0, t, .zero t, fault_exit quiet pcOf trapNoSite ud2⟩
   realize := by
