@@ -1490,12 +1490,14 @@ noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlai
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none) :
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret)
+    (landOk : ∀ {ms : State W}, Guard Arch.x86 mabi prog tbl ms →
+      OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms) (noSite : costsF0 ret = none) :
     RankedSimulationRel (X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0)
       (EventFinal abi) (MachEvStep Arch.x86 mabi prog tbl runtime)
       (MachEv.Ends Arch.x86 mabi prog tbl) (Guard Arch.x86 mabi prog tbl) :=
   x86FirstHop (invF0 prog) (fun ha e => invF0_closed P T ha e)
-    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite (trapNoSiteF0 plain)
+    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land landOk pcOfF0 noSite (trapNoSiteF0 plain)
 
 /-- **The first hop's local progress on F0**: a native state related to a guarded `MachEv` state
 steps, ends or is at `failStopAt`, unless the `MachEv` state silently reaches a `fault`
@@ -1513,16 +1515,18 @@ theorem firstHopF0_live (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain cod
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret)
+    (landOk : ∀ {ms : State W}, Guard Arch.x86 mabi prog tbl ms →
+      OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms) (noSite : costsF0 ret = none)
     {t : EventState X86St W} {ms : State W} {owed : Trace}
-    (related : (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t ms owed)
+    (related : (firstHopF0 quiet plain P T yrel thunk kill apply land landOk noSite).related t ms owed)
     (guarded : Guard Arch.x86 mabi prog tbl ms) :
     ((∃ out v, X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 t out v) ∨
       (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu) ∨
       ∃ k pre m', RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k pre m' ∧
         m'.outcome = .fault :=
   (x86Cover (invF0 prog) (fun ha e => invF0_closed P T ha e)
-    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite
+    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land landOk pcOfF0 noSite
     (trapNoSiteF0 plain)).live related guarded
 
 /-! ## The boot state is related -/
@@ -1561,10 +1565,12 @@ theorem firstHopF0_related_init (quiet : CodeQuietX86 codeF0 abi) (plain : BodyP
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret)
+    (landOk : ∀ {ms : State W}, Guard Arch.x86 mabi prog tbl ms →
+      OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {t : EventState X86St W} {s0 : State W}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (rel : IsaMachEvRelX86 mabi prog s0 t.cpu) :
-    (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t s0 [] :=
+    (firstHopF0 quiet plain P T yrel thunk kill apply land landOk noSite).related t s0 [] :=
   BlockCover.related_of_block _ (boot_block f3 init rel)
 
 /-- The x-entry of F0 function `f` (`encode_xentry`, the address `beamrt_call_xentry` jumps to):
@@ -1623,18 +1629,20 @@ theorem firstHopF0_related_boot (quiet : CodeQuietX86 codeF0 abi) (plain : BodyP
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret)
+    (landOk : ∀ {ms : State W}, Guard Arch.x86 mabi prog tbl ms →
+      OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {native : EventState X86St W} {s0 : State W}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (entry : native.cpu.pc = xentryAddrF0 f)
     (rel : IsaMachEvRelX86 mabi prog s0 (xentryPostF0 f native.cpu)) :
-    (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related native s0 [] := by
+    (firstHopF0 quiet plain P T yrel thunk kill apply land landOk noSite).related native s0 [] := by
   obtain ⟨x, w⟩ := native
   simp only at entry rel
   let t0 : EventState X86St W := ⟨xentryPostF0 f x, w⟩
   have blk := boot_block (codeF0 := codeF0) (ret := ret) (t := t0) f3 init rel
   refine ⟨t0, blk, fun g => ?_⟩
   obtain ⟨n, u, lane, exit⟩ := (x86Cover (invF0 prog) (fun ha e => invF0_closed P T ha e)
-    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite
+    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land landOk pcOfF0 noSite
     (trapNoSiteF0 plain)).plan blk g
   have : f = 0 ∨ f = 1 ∨ f = 2 := by omega
   rcases this with rfl | rfl | rfl
