@@ -116,6 +116,14 @@ fn validator_on_and_off_produce_identical_objects() {
                                     p.step_addrs.iter().flatten().all(|&a| (a as usize) <= p.text.len()),
                                     "{target:?}: a step address past .text"
                                 );
+                                // `safepoint_rets`: one row per function, like `step_addrs`; every
+                                // kept safepoint has a stack-map row at its return address.
+                                assert_eq!(p.safepoint_rets.len(), p.step_addrs.len(), "safepoint_rets per function");
+                                assert!(
+                                    p.safepoint_rets.iter().flatten().all(|&(a, kept)| !kept
+                                        || p.stack_maps.iter().any(|e| e.pc_offset == a)),
+                                    "{target:?}: a kept safepoint without a stack-map row at its return address"
+                                );
                                 let sorted = p.reds_sites.windows(2).all(|w| w[0].0 < w[1].0);
                                 let inside = p.reds_sites.iter().all(|&(a, c)| (a as usize) < p.text.len() && c > 0);
                                 assert!(

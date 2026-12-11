@@ -1644,23 +1644,23 @@ pub fn verify_encoded_sites(
     w: &super::EncodeWitness,
 ) -> Result<Vec<(u32, u32)>, CompileError> {
     match verify_encoded_layout(prog, out, w) {
-        Ok((reds, _)) => Ok(reds),
+        Ok((reds, _, _)) => Ok(reds),
         Err(e) => Err(e),
     }
 }
 
 /// `verify_encoded`, returning what the validated layout hands out: the reduction-check sites
-/// (`reds_sites`) and the address of every witness step (`step_addrs`, per function, per step:
+/// (`reds_sites`), the address of every witness step (`step_addrs`, per function, per step:
 /// where the step's own bytes are, in the function body or in the stub of an outlined step; an
 /// outlined step lives in a stub shared by its callers, so every caller's step gets the same
-/// address inside that stub).
+/// address inside that stub) and the return address of every safepoint (`safepoint_rets`).
 #[allow(clippy::vec_init_then_push)]
 #[allow(clippy::type_complexity)]
 pub fn verify_encoded_layout(
     prog: &PhysMachProgram,
     out: &CompiledProgram,
     w: &super::EncodeWitness,
-) -> Result<(Vec<(u32, u32)>, Vec<Vec<u32>>), CompileError> {
+) -> Result<(Vec<(u32, u32)>, Vec<Vec<u32>>, Vec<Vec<(u32, bool)>>), CompileError> {
     let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
     let mut fi = 0;
     while fi < prog.functions.len() {
@@ -1671,46 +1671,41 @@ pub fn verify_encoded_layout(
     let mut chunks = Vec::with_capacity(1);
     chunks.push(chunk);
     match finish_walk_sites(prog, out, w, chunks) {
-        Ok((_, _, reds, steps)) => Ok((reds, steps)),
+        Ok((_, _, reds, steps, rets)) => Ok((reds, steps, rets)),
         Err(e) => Err(e),
     }
 }
 
-/// `verify_encoded`, also returning each function's safepoint return addresses (code-relative
-/// byte offsets; `u32::MAX`: no row emitted), function-major. Witness data for proofs about one
-/// compiled program (`proofs/BeamcProofs/F0`); not on the compile path, not extracted.
+/// `verify_encoded`, returning only each function's safepoint return addresses (the addresses
+/// of `safepoint_rets`). Not on the compile path; for proofs about one compiled program
+/// (`proofs/BeamcProofs/F0`).
 #[doc(hidden)]
-#[allow(clippy::vec_init_then_push)]
 pub fn verify_encoded_safepoints(
     prog: &PhysMachProgram,
     out: &CompiledProgram,
     w: &super::EncodeWitness,
 ) -> Result<Vec<Vec<u32>>, CompileError> {
-    let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
-    let mut fi = 0;
-    while fi < prog.functions.len() {
-        pre.push(prepare_function(prog, w, out.target, fi)?);
-        fi += 1;
+    match verify_encoded_layout(prog, out, w) {
+        Ok((_, _, rets)) => Ok(pcs_of(&rets)),
+        Err(e) => Err(e),
     }
-    let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
-    let sp = chunk.sp.clone();
-    let mut chunks = Vec::with_capacity(1);
-    chunks.push(chunk);
-    finish_walk(prog, out, w, chunks)?;
-    let (_, sp_bases) = walk_bases_of(prog);
-    let mut per: Vec<Vec<u32>> = Vec::with_capacity(prog.functions.len());
-    fi = 0;
-    while fi < prog.functions.len() {
-        let mut v: Vec<u32> = Vec::new();
-        let mut k = sp_bases[fi];
-        while k < sp_bases[fi + 1] {
-            v.push(sp[k]);
+}
+
+/// The return addresses of `safepoint_rets`, per function.
+fn pcs_of(rets: &[Vec<(u32, bool)>]) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(rets.len());
+    let mut fi = 0;
+    while fi < rets.len() {
+        let mut row: Vec<u32> = Vec::with_capacity(rets[fi].len());
+        let mut k = 0;
+        while k < rets[fi].len() {
+            row.push(rets[fi][k].0);
             k += 1;
         }
-        per.push(v);
+        out.push(row);
         fi += 1;
     }
-    Ok(per)
+    out
 }
 
 /// The reduction-check sites as the walk visits them, in walk order and before `sort_sites`
@@ -1954,14 +1949,14 @@ pub fn finish_walk(
     chunks: Vec<WalkChunk>,
 ) -> Result<([u64; STATS], Vec<u8>), CompileError> {
     match finish_walk_sites(prog, out, wit, chunks) {
-        Ok((stats, cov, _, _)) => Ok((stats, cov)),
+        Ok((stats, cov, _, _, _)) => Ok((stats, cov)),
         Err(e) => Err(e),
     }
 }
 
-/// A checked walk: statistics, per-byte coverage, the reduction-check sites and the address of
-/// every step (`step_addrs`).
-pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>, Vec<Vec<u32>>);
+/// A checked walk: statistics, per-byte coverage, the reduction-check sites, the address of
+/// every step (`step_addrs`) and the return address of every safepoint (`safepoint_rets`).
+pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>, Vec<Vec<u32>>, Vec<Vec<(u32, bool)>>);
 
 /// `finish_walk`, also returning the reduction-check sites of the validated layout
 /// (`REDS-SITE`): `(address, cost)` of every `reds_left -= cost` op followed by its
@@ -2013,7 +2008,8 @@ pub fn finish_walk_sites(
     lits::check(prog, out)?;
     let reds = sort_sites(&w.reds)?;
     let step_addrs = steps_by_function(&w.step_at, &wit.steps)?;
-    Ok((w.stats, w.cov, reds, step_addrs))
+    let rets = meta::safepoint_rows(prog, out, &sp_pcs, &sp_bases)?;
+    Ok((w.stats, w.cov, reds, step_addrs, rets))
 }
 
 /// The walk's step placements as one address per witness step, per function (`step_addrs`):

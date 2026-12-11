@@ -157,6 +157,7 @@ structure encode.CompiledProgram where
   reflection_atoms : alloc.vec.Vec String
   reds_sites : alloc.vec.Vec (Std.U32 × Std.U32)
   step_addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)
+  safepoint_rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))
 
 /-- [beamc_core::encode::verify::Step]
     Source: 'crates/beamc-core/src/encode/verify.rs'

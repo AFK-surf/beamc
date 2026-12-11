@@ -146,6 +146,12 @@ pub struct CompiledProgram {
     /// same address. A zero-length step at a function's end has the function's end address.
     /// Filled only by a validated encoding; empty otherwise.
     pub step_addrs: Vec<Vec<u32>>,
+    /// Every safepoint (`PhysMachFunction::safepoints`), per function and per safepoint, as
+    /// `verify_encoded` walked and checked it: `(return address, kept)`. The return address is
+    /// the code-relative byte offset its call returns to; `kept` says whether `stack_maps` holds
+    /// the safepoint's row there (a safepoint referenced only by calls that need no stack map has
+    /// none). Filled only by a validated encoding; empty otherwise.
+    pub safepoint_rets: Vec<Vec<(u32, bool)>>,
 }
 
 /// Encode `prog` and validate the final `.text` and its metadata against `prog`
@@ -158,10 +164,11 @@ pub fn encode_program(
 ) -> Result<CompiledProgram, CompileError> {
     match encode_program_witness(prog, target) {
         Ok((out, w)) => match verify::verify_encoded_layout(prog, &out, &w) {
-            Ok((sites, steps)) => {
+            Ok((sites, steps, rets)) => {
                 let mut out = out;
                 out.reds_sites = sites;
                 out.step_addrs = steps;
+                out.safepoint_rets = rets;
                 Ok(out)
             }
             Err(e) => Err(e),
@@ -1278,6 +1285,7 @@ fn finish_program(
         reflection_atoms: Vec::new(),
         reds_sites: Vec::new(),
         step_addrs: Vec::new(),
+        safepoint_rets: Vec::new(),
     })
 }
 
