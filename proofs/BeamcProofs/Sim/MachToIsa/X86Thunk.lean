@@ -212,6 +212,152 @@ theorem quietPoint_pfx0 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   exact ⟨by rw [pcOf]; exact hc, noBif, noGc, noOther, noExit, noReturn,
     x86LTSR_det_at hb hd (by rintro ⟨d, r, rfl, -⟩; exact absurd hp (by simp))⟩
 
+/-- **The yield tail** (`MovRR rdi, r15` + `CallRt Yield` at `ms`), for any lane `x →ⁿ x₃` that
+reaches the thunk entry `x₃`: `x₃` holds `s`'s registers with `rsp − 8` and `rdi := r15`, and `s`'s
+memory with the return address `s.pc + 5` pushed, where `s` is related to `ms` (the native state at
+the call, after whatever the lane did before it). Each native edge from the entry is a return
+`ThunkReturnX86` allows: `x86_yield_return`'s `rtCall` after the `MovRR`, landing on the block start
+of the op after the call; an end there is `YieldKillEnd`. `yield_plan` (lane: `call`,
+`mov rdi, r15`, `jmp`) and `coldYield_plan` (frame copies in the stub first) are its instances. -/
+theorem yield_tail
+    {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : tbl = abiTable (W := W) Arch.x86 thunkOf unpack exportOf)
+    {ms : State W} {ops : List mach.MachOp} {sym : Std.U32} {s x x₃ : X86St} {n off : Nat}
+    {world : W}
+    (run : QuietN (x86LTSR code relocs) abi reds costs n x x₃)
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (regs : RegsRelX86 ms.m s) (sep : Separated Arch.x86 mabi ms)
+    (ctx₀ : ms.m.regs 15 = ms.proc.ctxAddr) (stackLo : ms.stackLo.toNat ≤ (ms.m.regs 4).toNat)
+    (stackTop : (ms.m.regs 4).toNat ≤ ms.stackTop.toNat)
+    (top : TopRet mabi dep prog ms)
+    (hfn : prog.funcs[ms.func]? = some ops) (hi : ops[ms.m.pc]? = some (.MovRR 7#u8 15#u8))
+    (hcall : ops[ms.m.pc + 1]? = some (.CallRt .Yield sym))
+    (hrel : RelocAtX86 relocs off "beamrt_yield_thunk") (atThunk : x₃.pc = externPc off)
+    (tr_ : x₃.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 7 (s.r 15))
+    (tmem : x₃.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)))
+    (hpc : s.pc + 5 < 2 ^ 64)
+    (thunk : ThunkReturnX86 code relocs abi runtime reds costs (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    (henv : ms.m.env = prog.consts ms.func) (hlo : ms.stackLo.toNat + 8 ≤ (ms.m.regs 4).toNat)
+    (halign : (ms.m.regs 4).toNat % 8 = 0)
+    (hentered : ms.entered = true ∨ prog.frameSize ms.func = 0)
+    (hmap : (prog.stackRoots ms.func (ms.m.pc + 2)).isSome ∧
+      ∀ fr ∈ ms.frames, (prog.stackRoots fr.func fr.retOp).isSome)
+    (hroots : ∀ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots Arch.x86 mabi prog
+        { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv } (ms.m.pc + 1 + 1) 0 →
+      (ms.stackLo.toNat ≤ p.toNat ∧ p.toNat + 8 ≤ ms.stackTop.toNat ∧ p.toNat % 8 = 0) ∨
+      ∃ g, RootField g ∧ CtxReal mabi g ∧ p = ctxAt mabi ms g)
+    (hdisj : ∀ f g, CtxReal mabi f → CtxReal mabi g → f ≠ g →
+      (ctxAt mabi ms f).toNat + 8 ≤ (ctxAt mabi ms g).toNat ∨
+        (ctxAt mabi ms g).toNat + 8 ≤ (ctxAt mabi ms f).toNat)
+    (next : opAddrOf prog ms.func (ms.m.pc + 2) = s.pc + 5)
+    (depth : dep ms.func (ms.m.pc + 2) = dep ms.func ms.m.pc)
+    (bootSafe : ∀ b : BitVec 64, ms.m.regs 4 =
+      (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
+      ∀ a, InWord b a → ¬ InWord (ms.m.regs 4 - 8) a ∧
+        ¬ RtWritable Arch.x86 mabi prog yieldRow
+          { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv } a) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  subst htbl
+  have hreg : ∀ r, r < 16 → s.r r = ms.m.regs r := fun r h => regs.regs r h
+  refine ⟨n, ⟨x₃, world⟩, lane_of_quiet (runtime := runtime) run world, ?_⟩
+  -- The thunk entry.
+  let ms₁ : State W := { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv }
+  have hgpr7 : IsGpr 7#u8 := by unfold IsGpr; decide
+  have hgpr15 : IsGpr 15#u8 := by unfold IsGpr; decide
+  have edge₁ : MachEvStep Arch.x86 mabi prog (abiTable Arch.x86 thunkOf unpack exportOf) runtime
+      ms [] ms₁ := MachEvStep.localOp running hfn (MachStep.movRR hi hgpr7 hgpr15)
+  have enter : (yieldClass mabi prog runtime (abiTable Arch.x86 thunkOf unpack exportOf)).enter
+      ms₁ x₃ := by
+    refine ⟨running, ?_, fun r h16 h4 => ?_, ?_⟩
+    · show (match prog.opAt ms.func (ms.m.pc + 1) with
+        | some (.CallRt sym _) => some (Callee.rt sym)
+        | some (.GrowStack _) => some .grow
+        | some (.CallFunc g _) => (thunkOf g.val).map .thunk
+        | _ => none) = _
+      simp [Prog.opAt, hfn, hcall]
+    · rw [tr_]
+      show _ = Function.update ms.m.regs 7 (ms.m.regs 15) r
+      by_cases h7 : r = 7
+      · subst h7; simp [Function.update, hreg 15 (by decide)]
+      · simp [Function.update, h7, h4, hreg r h16]
+    · rw [tr_]
+      show _ = Function.update ms.m.regs 7 (ms.m.regs 15) 4 - 8
+      simp [Function.update, hreg 4 (by decide)]
+  obtain ⟨returns, noReturn⟩ := thunk _ hrel x₃ world ms₁ atThunk enter
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  · obtain ⟨erased, rt, proc', tr, sem⟩ := returns out v stepped
+    obtain ⟨pc', edge₂, regs'⟩ := x86_yield_return (abi := mabi) (runtime := runtime)
+      (thunkOf := thunkOf) (unpack := unpack) (exportOf := exportOf) ms s running hfn hcall regs
+      tr_ tmem hpc henv sep hlo stackTop halign ctx₀ hentered hmap hroots hdisj
+      v.cpu proc' tr rt sem
+    let ms₂ : State W := { ms₁ with m := x86GrowM ms₁.m v.cpu, proc := proc' }
+    have h4₃ : x₃.r 4 = s.r 4 - 8 := by rw [tr_]; simp [Function.update]
+    have sp₂ : v.cpu.r 4 = ms.m.regs 4 := by
+      rw [rt.sp, h4₃, sub_add_cancel, hreg 4 (by decide)]
+    have hk : (15 : Nat) ∈ rtKept Arch.x86 mabi prog yieldRow ms₁ := List.mem_cons_self ..
+    have ctx₂ : v.cpu.r 15 = ms.proc.ctxAddr := by
+      rw [rt.keep 15 hk, tr_]; simp [Function.update]; rw [hreg 15 (by decide)]; exact ctx₀
+    obtain ⟨w₁, hrow, hsig⟩ := sem.sem
+    have htr : tr = [.evYield] := hrow.1
+    simp only [yieldRow, osBodyRow, ↓reduceIte] at hsig
+    obtain ⟨msgs, exit, hs', -, -, hpe⟩ := hsig
+    have hs'' : msgs = [] ∧ exit = none ∧ proc'.world = w₁ := hs'
+    have pending₂ : ms₂.proc.pendingExit = none := by
+      show proc'.pendingExit = none
+      rw [hpe, hs''.2.1, show ms₁.proc.pendingExit = none from pending]; rfl
+    have sep₁ : Separated Arch.x86 mabi ms₁ := sep
+    have rel₂ : IsaMachEvRelX86 mabi prog ms₂ v.cpu :=
+      { match_ := ⟨by
+          show v.cpu.pc = opAddrOf prog ms.func (ms.m.pc + 1 + 1)
+          rw [pc', ← next], regs'⟩
+        ctx := by
+          show v.cpu.r 15 = proc'.ctxAddr
+          rw [sem.ctxAddr]; exact ctx₂
+        stackLo := by
+          show ms.stackLo.toNat ≤ (v.cpu.r 4).toNat
+          rw [sp₂]; exact stackLo
+        stackTop := by
+          show (v.cpu.r 4).toNat ≤ ms.stackTop.toNat
+          rw [sp₂]; exact stackTop
+        sep := sem.sep sep₁
+        ret := fun fr member => by simp [ms₂, ms₁, frames] at member }
+    have top₂ : TopRet mabi dep prog ms₂ := by
+      obtain ⟨b, hb', lo, hi, hsp⟩ := top
+      refine ⟨b, ?_, lo, hi, ?_⟩
+      · show v.cpu.mem.read64 b = _
+        have hp : b.toNat + 8 ≤ 2 ^ 64 := by have := ms.stackTop.isLt; omega
+        have h8 : 8 ≤ (ms.m.regs 4).toNat := by omega
+        have hsl : (ms.m.regs 4 - 8).toNat = (ms.m.regs 4).toNat - 8 := by
+          rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simpa using h8)]; rfl
+        rw [read64_keep (m := s.mem) hp ?_, regs.mem]
+        · exact hb'
+        intro a lo' hi'
+        obtain ⟨notPush, notW⟩ := bootSafe b hsp a ⟨lo', hi'⟩
+        have keep₃ : x₃.mem a = s.mem a := by
+          rw [tmem]
+          refine write64_byte_outside _ _ _ _ (fun k hk8 hka => notPush ?_)
+          have e := slot_toNat (s.r 4) k hk8 (by rw [hreg 4 (by decide)]; exact h8)
+          unfold InWord
+          rw [hka, e, hreg 4 (by decide), hsl]
+          omega
+        by_contra hne
+        exact notW (rt.mem a (by rw [keep₃]; exact hne))
+      · show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
+        rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
+    refine ⟨2, [] ++ (tr ++ []), ms₂, [], by omega, RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _)),
+      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂⟩⟩, ?_⟩
+    simp only [List.nil_append, List.append_nil]
+    rw [erased, htr]; rfl
+  · cases ended with
+    | exited h =>
+      obtain ⟨k, before, m', last, path, ends, same⟩ := kill ms₁ x₃ _ enter h
+      refine ⟨k + 1, [] ++ before, m', last, RelSeg.cons edge₁ path, ends, ?_⟩
+      simpa using same
+    | returned h => exact absurd h (noReturn _)
+
 /-- **The yield block** (`MovRR rdi, r15` + `CallRt Yield`, the production site): the `call`, the
 stub's `mov rdi, r15` and its `jmp` to the thunk are the lane; the thunk entry is the exit. Each
 native edge there is a return `ThunkReturnX86` allows: `x86_yield_return`'s `rtCall` after the
@@ -292,106 +438,13 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (decode_jmp32 d2) rfl
   have run : QuietN (x86LTSR code relocs) abi reds costs 3 x x₃ :=
     .succ qp₀ step₀ (.succ qp₁ step₁ (.succ qp₂ step₂ (.zero _)))
-  refine ⟨3, ⟨x₃, world⟩, lane_of_quiet (runtime := runtime) run world, ?_⟩
-  -- The thunk entry.
-  let ms₁ : State W := { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv }
-  have hgpr7 : IsGpr 7#u8 := by unfold IsGpr; decide
-  have hgpr15 : IsGpr 15#u8 := by unfold IsGpr; decide
-  have edge₁ : MachEvStep Arch.x86 mabi prog (abiTable Arch.x86 thunkOf unpack exportOf) runtime
-      ms [] ms₁ := MachEvStep.localOp running hfn (MachStep.movRR hi hgpr7 hgpr15)
   have tr_ : x₃.r = Function.update (Function.update x.r 4 (x.r 4 - 8)) 7 (x.r 15) := by
     funext k; simp [x₃, x₂, x₁, X86St.adv, X86St.write, X86St.call, Function.update]
   have tmem : x₃.mem = x.mem.write64 (x.r 4 - 8) (BitVec.ofNat 64 (x.pc + 5)) := by
     simp [x₃, x₂, x₁, X86St.adv, X86St.write, X86St.call]
-  have enter : (yieldClass mabi prog runtime (abiTable Arch.x86 thunkOf unpack exportOf)).enter
-      ms₁ x₃ := by
-    refine ⟨running, ?_, fun r h16 h4 => ?_, ?_⟩
-    · show (match prog.opAt ms.func (ms.m.pc + 1) with
-        | some (.CallRt sym _) => some (Callee.rt sym)
-        | some (.GrowStack _) => some .grow
-        | some (.CallFunc g _) => (thunkOf g.val).map .thunk
-        | _ => none) = _
-      simp [Prog.opAt, hfn, hcall]
-    · rw [tr_]
-      show _ = Function.update ms.m.regs 7 (ms.m.regs 15) r
-      by_cases h7 : r = 7
-      · subst h7; simp [Function.update, hreg 15 (by decide)]
-      · simp [Function.update, h7, h4, hreg r h16]
-    · rw [tr_]
-      show _ = Function.update ms.m.regs 7 (ms.m.regs 15) 4 - 8
-      simp [Function.update, hreg 4 (by decide)]
-  obtain ⟨returns, noReturn⟩ := thunk _ hrel x₃ world ms₁ rfl enter
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
-  · obtain ⟨erased, rt, proc', tr, sem⟩ := returns out v stepped
-    obtain ⟨pc', edge₂, regs'⟩ := x86_yield_return (abi := mabi) (runtime := runtime)
-      (thunkOf := thunkOf) (unpack := unpack) (exportOf := exportOf) ms x running hfn hcall regs
-      tr_ tmem hpc henv rel.sep hlo rel.stackTop halign rel.ctx hentered hmap hroots hdisj
-      v.cpu proc' tr rt sem
-    let ms₂ : State W := { ms₁ with m := x86GrowM ms₁.m v.cpu, proc := proc' }
-    have h4₃ : x₃.r 4 = x.r 4 - 8 := by rw [tr_]; simp [Function.update]
-    have sp₂ : v.cpu.r 4 = ms.m.regs 4 := by
-      rw [rt.sp, h4₃, sub_add_cancel, hreg 4 (by decide)]
-    have hk : (15 : Nat) ∈ rtKept Arch.x86 mabi prog yieldRow ms₁ := List.mem_cons_self ..
-    have ctx₀ : ms.m.regs 15 = ms.proc.ctxAddr := rel.ctx
-    have ctx₂ : v.cpu.r 15 = ms.proc.ctxAddr := by
-      rw [rt.keep 15 hk, tr_]; simp [Function.update]; rw [hreg 15 (by decide)]; exact ctx₀
-    obtain ⟨w₁, hrow, hsig⟩ := sem.sem
-    have htr : tr = [.evYield] := hrow.1
-    simp only [yieldRow, osBodyRow, ↓reduceIte] at hsig
-    obtain ⟨msgs, exit, hs', -, -, hpe⟩ := hsig
-    have hs'' : msgs = [] ∧ exit = none ∧ proc'.world = w₁ := hs'
-    have pending₂ : ms₂.proc.pendingExit = none := by
-      show proc'.pendingExit = none
-      rw [hpe, hs''.2.1, show ms₁.proc.pendingExit = none from pending]; rfl
-    have sep₁ : Separated Arch.x86 mabi ms₁ := rel.sep
-    have rel₂ : IsaMachEvRelX86 mabi prog ms₂ v.cpu :=
-      { match_ := ⟨by
-          show v.cpu.pc = opAddrOf prog ms.func (ms.m.pc + 1 + 1)
-          rw [pc', ← next], regs'⟩
-        ctx := by
-          show v.cpu.r 15 = proc'.ctxAddr
-          rw [sem.ctxAddr]; exact ctx₂
-        stackLo := by
-          show ms.stackLo.toNat ≤ (v.cpu.r 4).toNat
-          rw [sp₂]; exact rel.stackLo
-        stackTop := by
-          show (v.cpu.r 4).toNat ≤ ms.stackTop.toNat
-          rw [sp₂]; exact rel.stackTop
-        sep := sem.sep sep₁
-        ret := fun fr member => by simp [ms₂, ms₁, frames] at member }
-    have top₂ : TopRet mabi dep prog ms₂ := by
-      obtain ⟨b, hb', lo, hi, hsp⟩ := top
-      refine ⟨b, ?_, lo, hi, ?_⟩
-      · show v.cpu.mem.read64 b = _
-        have hp : b.toNat + 8 ≤ 2 ^ 64 := by have := ms.stackTop.isLt; omega
-        have h8 : 8 ≤ (ms.m.regs 4).toNat := by omega
-        have hsl : (ms.m.regs 4 - 8).toNat = (ms.m.regs 4).toNat - 8 := by
-          rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simpa using h8)]; rfl
-        rw [read64_keep (m := x.mem) hp ?_, regs.mem]
-        · exact hb'
-        intro a lo' hi'
-        obtain ⟨notPush, notW⟩ := bootSafe b hsp a ⟨lo', hi'⟩
-        have keep₃ : x₃.mem a = x.mem a := by
-          rw [tmem]
-          refine write64_byte_outside _ _ _ _ (fun k hk8 hka => notPush ?_)
-          have e := slot_toNat (x.r 4) k hk8 (by rw [hreg 4 (by decide)]; exact h8)
-          unfold InWord
-          rw [hka, e, hreg 4 (by decide), hsl]
-          omega
-        by_contra hne
-        exact notW (rt.mem a (by rw [keep₃]; exact hne))
-      · show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
-        rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
-    refine ⟨2, [] ++ (tr ++ []), ms₂, [], by omega, RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _)),
-      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂⟩⟩, ?_⟩
-    simp only [List.nil_append, List.append_nil]
-    rw [erased, htr]; rfl
-  · cases ended with
-    | exited h =>
-      obtain ⟨k, before, m', last, path, ends, same⟩ := kill ms₁ x₃ _ enter h
-      refine ⟨k + 1, [] ++ before, m', last, RelSeg.cons edge₁ path, ends, ?_⟩
-      simpa using same
-    | returned h => exact absurd h (noReturn _)
+  exact yield_tail (htbl := rfl) run running pending frames regs rel.sep rel.ctx rel.stackLo
+    rel.stackTop top hfn hi hcall hrel rfl tr_ tmem hpc thunk kill henv hlo halign hentered hmap
+    hroots hdisj next depth bootSafe
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
   (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
