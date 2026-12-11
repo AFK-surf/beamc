@@ -126,6 +126,8 @@ pub enum SegEnd {
     /// block's contract `E(b)`): the Mach producer lists the read leaves of those contract
     /// locations in contract order, so the engine compares both sides through `args` alike and
     /// resolves the leaves against its state.
+    /// The listed locations are exactly the contract's own (`fc.loc`), never copies the
+    /// engine's block-entry meet derives.
     Edge { block: u32, args: Vec<u32> },
     /// Return of `vals`.
     Return { vals: Vec<u32> },

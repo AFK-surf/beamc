@@ -1405,6 +1405,40 @@ pub fn verify_code(f: &SsaFunction) -> u8 {
     check_reductions(f)
 }
 
+/// Availability of values at block entries, for translation validators (`opt_verify::sim`):
+/// the segment-graph dominator information `verify_code` computes.
+pub struct AvailInfo {
+    base: Vec<u32>,
+    d: DomInfo,
+}
+
+/// `None` if a value is out of range or defined twice (`verify_code` rejects such functions).
+pub fn avail_info(f: &SsaFunction) -> Option<AvailInfo> {
+    let g = build_segments(f);
+    match collect_defs(f, &g) {
+        Some(defs) => {
+            let (idom, _rpo) = dominators(&g);
+            let (pre, post) = dom_intervals(&idom);
+            Some(AvailInfo {
+                base: g.base,
+                d: DomInfo {
+                    def_node: defs.node,
+                    def_pos: defs.pos,
+                    pre,
+                    post,
+                },
+            })
+        }
+        None => None,
+    }
+}
+
+/// Is `v` defined on every path from the entry to the start of block `b`, before `b`'s own
+/// parameters are bound? (A parameter of `b` itself is not; callers treat those apart.)
+pub fn avail_at_entry(a: &AvailInfo, v: ValId, b: usize) -> bool {
+    b < a.base.len() && check_use(&a.d, v, a.base[b], -1) == VERIFY_OK
+}
+
 /// Verify CoreSSA well-formedness of one function (see module docs).
 pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
     let e = verify_code(f);

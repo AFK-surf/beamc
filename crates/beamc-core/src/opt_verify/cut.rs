@@ -42,8 +42,9 @@
 //! fact entry is rejected (`REJECT_FLOAT_GATE`: a `Float` fact does not tell a boxed float from
 //! a raw `f64`, so the checker's soundness premise holds vacuously); then the symbolic part.
 //!
-//! The symbolic part (R2: barriers in order, floating instructions by symbol, the invariants at
-//! both ends of a path) runs only on a structurally valid certificate.
+//! The symbolic part (R2, `opt_verify::sim`: barriers in order, floating instructions by
+//! symbol, decisions of `f` implied by the `g` path, the invariants at both ends of a path)
+//! runs only on a structurally valid certificate with valid facts.
 //!
 //! An *arm* of a block is one of its out-edges, numbered as `block_edges` lists them: first the
 //! failure edges of its instructions in row order, then the terminator's successors; one past
@@ -62,7 +63,7 @@
 )]
 
 use crate::ssa::verify::{instr_edge, term_succs};
-use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaTerm};
+use crate::ssa::{BlockId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -90,6 +91,9 @@ pub const REJECT_FLOAT_GATE: u8 = 16;
 /// The symbolic part (R2) is not implemented yet: nothing beyond the structure is checked, so
 /// nothing is accepted.
 pub const REJECT_PENDING: u8 = 17;
+/// A `PathEnd::Infeasible` path's failure is not contradicted by the start cut's facts (or the
+/// check is not implemented yet: R4).
+pub const REJECT_INFEASIBLE: u8 = 25;
 
 pub const NONE: u32 = u32::MAX;
 
@@ -160,6 +164,14 @@ pub enum PathEnd {
     SelfTail,
     /// At an exit terminator of `f`, as the `g` path ends at an exit of `g`.
     Exit,
+    /// The `g` path cannot be taken (LV 15:07, unbox): its last arm is the failure arm of a `g`
+    /// `UnboxI64` / `Prim FloatUnbox` row (the block and arm are the path's last entries, the
+    /// row is the one whose failure edge that arm is), into a block with no parameters, no
+    /// rows, an `Unreachable` terminator and no other incoming edge; the `f` walk is empty. The
+    /// symbolic part must show the failure predicate contradicts the start cut's `inv.facts`
+    /// on the row's source: a fixnum `SmallInt` fact for `UnboxI64`, `Float` for `FloatUnbox`,
+    /// with the source available at the start cut (R4; until then `REJECT_INFEASIBLE`).
+    Infeasible,
 }
 
 /// One path of `g` and the walk of `f` it simulates. `g_arms[i]` is the arm taken out of
@@ -390,6 +402,9 @@ fn path_ok(f: &SsaFunction, g: &SsaFunction, ef: &Edges, eg: &Edges, c: &CutCert
         }
         i += 1;
     }
+    if p.end == PathEnd::Infeasible {
+        return infeasible_ok(g, eg, p, gt);
+    }
     let f_start = c.cuts[start as usize].1;
     // Where `f` must be when the path ends: the `f` block of the `g` end cut, or an exit.
     let f_goal = if gt == NONE {
@@ -426,11 +441,76 @@ fn path_ok(f: &SsaFunction, g: &SsaFunction, ef: &Edges, eg: &Edges, c: &CutCert
         PathEnd::Block(fb) => gt != NONE && ft == fb && f_goal == fb,
         PathEnd::SelfTail => gt != NONE && ft == NONE && is_self_tail(f, &f.blocks[last_f].term) && f_goal == 0,
         PathEnd::Exit => gt == NONE && ft == NONE,
+        PathEnd::Infeasible => false,
     };
     if ok {
         VALID
     } else {
         REJECT_PATH
+    }
+}
+
+/// Structure of a `PathEnd::Infeasible` path (`PathEnd` docs); `gt` is its last arm's target.
+fn infeasible_ok(g: &SsaFunction, eg: &Edges, p: &PathCert, gt: u32) -> u8 {
+    if !p.f_blocks.is_empty() || !p.f_arms.is_empty() || gt == NONE {
+        return REJECT_PATH;
+    }
+    let n = p.g_blocks.len();
+    let b = p.g_blocks[n - 1] as usize;
+    let row = failure_row(&g.blocks[b], p.g_arms[n - 1]);
+    if row == NONE || !unbox_row(&g.blocks[b].instrs[row as usize]) {
+        return REJECT_PATH;
+    }
+    let t = &g.blocks[gt as usize];
+    let dead = t.params.is_empty() && t.instrs.is_empty() && match t.term {
+        SsaTerm::Unreachable => true,
+        _ => false,
+    };
+    // No other incoming edge, from any block (reachable or not).
+    let mut ins = 0;
+    let mut x = 0;
+    while x < eg.edges.len() {
+        let mut k = 0;
+        while k < eg.edges[x].len() {
+            if eg.edges[x][k] == gt {
+                ins += 1;
+            }
+            k += 1;
+        }
+        x += 1;
+    }
+    if dead && ins == 1 {
+        VALID
+    } else {
+        REJECT_PATH
+    }
+}
+
+/// The row whose failure edge is arm `arm` of `b`, or `NONE` (a terminator arm).
+pub fn failure_row(b: &SsaBlock, arm: u32) -> u32 {
+    let mut seen: u32 = 0;
+    let mut row = NONE;
+    let mut k = 0;
+    while k < b.instrs.len() && row == NONE {
+        match instr_edge(&b.instrs[k]) {
+            Some(_) => {
+                if seen == arm {
+                    row = k as u32;
+                }
+                seen += 1;
+            }
+            None => {}
+        }
+        k += 1;
+    }
+    row
+}
+
+fn unbox_row(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::UnboxI64 { .. } => true,
+        SsaInstr::Prim { op: PrimOp::FloatUnbox, fail: Some(_), .. } => true,
+        _ => false,
     }
 }
 
@@ -676,7 +756,7 @@ pub fn validate_cut(f: &SsaFunction, g: &SsaFunction, cert: &CutCert, facts: &Fa
         code = facts_ok(f, cert, facts, input_has_float_test);
     }
     if code == VALID {
-        code = REJECT_PENDING;
+        code = super::sim::check_paths(f, g, cert);
     }
     code
 }

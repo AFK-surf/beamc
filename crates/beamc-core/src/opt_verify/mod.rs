@@ -34,6 +34,7 @@
 pub mod cut;
 pub mod derive;
 pub mod seg;
+pub mod sim;
 pub mod hints;
 pub mod shape;
 
@@ -66,7 +67,7 @@ pub const REJECT_SIZE: u8 = 8;
 
 pub(crate) const INDEX_LIMIT: u64 = 4294967295;
 
-fn is_const(ins: &SsaInstr) -> bool {
+pub(crate) fn is_const(ins: &SsaInstr) -> bool {
     matches!(
         ins,
         SsaInstr::ConstSmall { .. }
@@ -131,7 +132,7 @@ fn env_reset(s: &mut Side) {
     s.touched = Vec::new();
 }
 
-fn const_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr) -> u32 {
+pub(crate) fn const_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr) -> u32 {
     let no_args: Vec<u32> = Vec::new();
     let s = instr_sym(ar, f, ins, &no_args);
     if s.defs.len() == 1 {
