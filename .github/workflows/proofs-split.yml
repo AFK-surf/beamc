@@ -18,10 +18,24 @@ concurrency:
 jobs:
   split:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: The default target is the import closure of BeamcProofs.Top
         run: python3 proofs/scripts/split-roots.py --check
       - name: The workflows' path filters cover what they guard
         run: python3 scripts/check-workflow-paths.py
+      - name: Scoreboard data loads (fails on a repeated or malformed entry)
+        run: python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean > /dev/null
+      - name: Scoreboard of this PR (merge-base -> head, removed entries)
+        if: github.event_name == 'pull_request'
+        run: |
+          bash proofs/scripts/scoreboard-diff.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}" | tee scoreboard.txt
+          { echo '### Scoreboard (merge-base -> head)'; echo '```'; cat scoreboard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: R12 build targets of this PR
+        if: github.event_name == 'pull_request'
+        run: |
+          bash proofs/scripts/r12-targets.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}" > r12.txt
+          { echo "### R12 targets ($(wc -l < r12.txt) modules): lake build \$(bash scripts/r12-targets.sh origin/${{ github.base_ref }})"; } >> "$GITHUB_STEP_SUMMARY"

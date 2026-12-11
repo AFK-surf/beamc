@@ -6,13 +6,14 @@
 #   ids(MERGED) = ids(MERGED^) + added(PR) - removed(PR),
 # with added / removed taken between the PR head and its merge-base with MERGED^.
 #
-#   bash proofs/scripts/scoreboard-merge-check.sh PR_HEAD MERGED
-# MERGED is the commit on main that took the PR (a merge, squash or rebase-merge commit whose first
-# parent is main before it). Exit 1 and list the ids on any difference.
+#   bash proofs/scripts/scoreboard-merge-check.sh PR_HEAD MERGED [BEFORE]
+# MERGED is main after the PR landed. BEFORE is main before it, by default MERGED^ (a merge or
+# squash commit); after a rebase merge of several commits give it explicitly. Exit 1 and list the
+# ids on any difference.
 set -euo pipefail
-head=$1; merged=$2
+head=$1; merged=$2; before_arg=${3:-}
 cd "$(git rev-parse --show-toplevel)"
-before=$(git rev-parse "$merged^")
+before=$(git rev-parse "${before_arg:-$merged^}")
 base=$(git merge-base "$head" "$before")
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 ids() {
