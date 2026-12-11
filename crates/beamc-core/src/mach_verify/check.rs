@@ -555,6 +555,7 @@ struct Cx<'a> {
     retry: bool,
     /// Spike (P1, M2): nesting of merged-label continuations, and a covered=false abort.
     inline_depth: u32,
+    expand_depth: u32,
     abort: bool,
 }
 
@@ -692,6 +693,7 @@ pub fn verify_selection_fn(
         deny: Vec::new(),
         retry: false,
         inline_depth: 0,
+        expand_depth: 0,
         abort: false,
     };
     let _ = &webs_unused(&webs);
@@ -1036,7 +1038,21 @@ impl<'a> Cx<'a> {
         let mut ops: Vec<u32> = Vec::with_capacity(uses.len());
         let mut i = 0;
         while i < uses.len() {
-            let s = self.sem(st, uses[i]);
+            let mut s = self.sem(st, uses[i]);
+            // Spike rule (P1): an operand whose sinkable definition (allocation) was skipped
+            // stands for the object that definition builds on this path (nested allocation:
+            // a cons of a fresh tuple). Bounded nesting.
+            if s == self.ar.val(uses[i].0) && self.expand_depth < 3 && self.sinkable(uses[i]) {
+                if let Some((b, k)) = self.def_of(uses[i]) {
+                    let d = self.f.blocks[b as usize].instrs[k as usize].clone();
+                    self.expand_depth += 1;
+                    let e = self.expand(st, &d);
+                    self.expand_depth -= 1;
+                    if e != NONE {
+                        s = e;
+                    }
+                }
+            }
             ops.push(s);
             i += 1;
         }
@@ -2147,7 +2163,14 @@ impl<'a> Cx<'a> {
                     Some(PhysLoc::Reg(h)) => h as usize,
                     _ => 64,
                 };
-                let m = self.read_loc(st, v);
+                let mut m = self.read_loc(st, v);
+                if m == NONE {
+                    // No location (coalesced away): the arriving SSA binding, if any.
+                    let sv = self.sem(st, v);
+                    if sv != self.ar.val(v.0) {
+                        m = sv;
+                    }
+                }
                 {
                     if m != NONE {
                         let mut r = 0;
@@ -3428,14 +3451,29 @@ impl<'a> Cx<'a> {
             return Err(self.err(st, &m));
         }
         let mut e = 0;
+        let mut mine: Vec<(u8, u32)> = Vec::new();
         while e < ends.len() {
             let (mut alt, args) = ends[e].clone();
+            // Spike (P1): copies as seen by each SSA continuation (block parameters bound).
+            let cs = self.edge_copies(&alt, l);
+            if e == 0 {
+                mine = cs;
+            } else {
+                let mut keep: Vec<(u8, u32)> = Vec::new();
+                let mut i = 0;
+                while i < mine.len() {
+                    if cs.contains(&mine[i]) {
+                        keep.push(mine[i]);
+                    }
+                    i += 1;
+                }
+                mine = keep;
+            }
             self.check_entry(&mut alt, l, &args)?;
             e += 1;
         }
         // Spike (P1): meet the label's copies with this arrival's; a label already explored
         // with more copies than now hold is explored again (copies only shrink: terminates).
-        let mine = self.edge_copies(st, l);
         let (nc, shrank) = match self.copies[l as usize].clone() {
             None => (mine, false),
             Some(old) => {
