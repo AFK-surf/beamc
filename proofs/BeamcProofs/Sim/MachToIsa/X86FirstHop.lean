@@ -76,6 +76,33 @@ theorem X86BytesAt.lt_length {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : 
   obtain ⟨pre, post, rfl, hpre⟩ := at_
   simp; omega
 
+/-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
+same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no
+ghost frame. -/
+theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
+    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
+    (matched : X86Match (opAddrOf prog ms.func) m' x')
+    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
+    IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
+  have sp : m'.regs 4 = ms.m.regs 4 := keep 4 (Or.inl rfl)
+  have heap : m'.regs 13 = ms.m.regs 13 := keep 13 (Or.inr (Or.inl rfl))
+  have ctx : m'.regs 15 = ms.m.regs 15 := keep 15 (Or.inr (Or.inr rfl))
+  obtain ⟨_, hctx, hlo, htop, sepOld, -⟩ := rel
+  refine ⟨matched, ?_, ?_, ?_, ?_, ?_⟩
+  · show m'.regs 15 = _; rw [ctx]; exact hctx
+  · show _ ≤ (m'.regs 4).toNat; rw [sp]; exact hlo
+  · show (m'.regs 4).toNat ≤ _; rw [sp]; exact htop
+  · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
+    unfold Separated at sepOld ⊢
+    rw [hw]
+    refine ⟨?_, sepOld.2.1, sepOld.2.2⟩
+    show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
+    rw [heap]; exact sepOld.1
+  · intro fr member
+    simp [frames] at member
+
 section Blocks
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
