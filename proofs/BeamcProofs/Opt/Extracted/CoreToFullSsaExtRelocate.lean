@@ -132,6 +132,28 @@ theorem primitiveBlock_relocated
     | none => exact lowerPrimitive_relocated _ op args writes lowered
     | some handler => simp [rewriteBlock, ExtBlock.relocate]
 
+/-- The fail-label BIF row moves with its failure exit. -/
+theorem bifFailure_relocated
+    (moved : ReferenceRelocation layout source target base relocated link newLink)
+    (entry : List ssa.ValId) (ordinary : ssa.SsaInstr) (e : ssa.BlockId) :
+    bifFailure target relocated entry ordinary e =
+      (bifFailure source base entry ordinary e).map (rewriteBlock (layout source.mod_atom.val) id) := by
+  unfold bifFailure
+  simp only [continuation_relocated moved]
+  cases ordinary <;> try rfl
+  case CallBif dst m n args fail =>
+    cases continuation source base (some e) <;> simp [rewriteBlock]
+  case Prim dsts op args fail =>
+    cases op <;> try rfl
+    case Bif kind m n =>
+      try dsimp only
+      cases hd : dsts.val with
+      | nil => rfl
+      | cons dst rest =>
+        cases rest with
+        | nil => cases continuation source base (some e) <;> simp [rewriteBlock]
+        | cons _ _ => rfl
+
 /-! ## Instructions -/
 
 /-- Each production instruction translates to the moved row. -/
@@ -149,14 +171,19 @@ theorem instrExt_relocated
   | some pair =>
     obtain ⟨ordinary, e⟩ := pair
     dsimp only
-    rw [row ordinary, exceptionTarget_relocated moved handlers e]
-    cases instr source base entry ordinary link with
-    | none => rfl
-    | some lowered =>
-      cases lowered with
-      | control call => cases exceptionTarget source base e <;> rfl
-      | prim _ => rfl
-      | ext _ => rfl
+    rw [exceptionTarget_relocated moved handlers e]
+    cases exceptionTarget source base e with
+    | none => exact bifFailure_relocated moved entry ordinary e
+    | some handler =>
+      dsimp only [Option.map_some]
+      rw [row ordinary]
+      cases instr source base entry ordinary link with
+      | none => rfl
+      | some lowered =>
+        cases lowered with
+        | control call => rfl
+        | prim _ => rfl
+        | ext _ => rfl
   | none =>
     dsimp only
     rw [row i]
