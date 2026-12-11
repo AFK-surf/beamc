@@ -70,6 +70,27 @@ def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Targe
     prod.ends.extra_external eR st.low = ok extra ∧
     prod.ends.finish eR st.mach target = ok (.Ok img, e1)
 
+/-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
+
+/-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_all`): for every
+certified run and every linked lifter output, from the lifter's initial state of a valid exported
+call to the canonical source start, under `SourceBoot` only (no native model). -/
+def Stmt.liftHop : Prop :=
+  ∀ (W : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
+    CertifiedRun prod raw target witness st img →
+    ∀ (runtime : Runtime W) (link : Frontend.Linkage) (lifted : LiftSsaExt.Program),
+      LiftSsaExt.program st.core (linkExternal link) = some lifted →
+      ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+        LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
+          some (rawMods, names) →
+        ∀ (call : ExportedCall) (process : Process W) s start,
+          call.entry (LiftVertical.project lifted) = some s →
+          SourceBoot (LiftSourceNames.canonicalModules names rawMods) call process start →
+          SafeHop (FullSsa.step runtime (LiftVertical.project lifted))
+            (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names rawMods))
+            (State.initial s process call.args) start
+
 section Fields
 
 variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel isa.St World}
@@ -143,11 +164,20 @@ theorem entries_general (run : CertifiedRun prod raw target witness st img)
           linkedStart call process = State.initial s process call.args :=
   sorry
 
-/-- `LIFT-HOP` (D, Front C). -/
+/-- `LIFT-HOP` (D, Front C, G0 `liftHop_all`). -/
+theorem liftHop_all : Stmt.liftHop :=
+  sorry
+
+/-- The obligation field `liftHop` from `Stmt.liftHop`: `entries` fixes `linkedStart` at the
+lifter's initial state, and `liftProject` identifies the lifted program with `input`. -/
 theorem liftHop_general (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {lifted : LiftSsaExt.Program}
+    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
-    (linkedStart : ExportedCall → Process World → State World) :
+    (proj : LiftVertical.project lifted = input)
+    {linkedStart : ExportedCall → Process World → State World}
+    (entries : ∀ call process native, model.boot obj call process native →
+      ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+        linkedStart call process = State.initial s process call.args) :
     ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
       LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) =
         some (raw, names) →
@@ -155,8 +185,12 @@ theorem liftHop_general (run : CertifiedRun prod raw target witness st img)
         SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
         SafeHop (FullSsa.step model.runtime (LiftVertical.project lifted))
           (LiftGuard.sourceStep model.runtime (LiftSourceNames.canonicalModules names raw))
-          (linkedStart call process) start :=
-  sorry
+          (linkedStart call process) start := by
+  intro plan raw' names prep projected call process native start booted sboot
+  obtain ⟨s, -, hs, hstart⟩ := entries call process native booted
+  rw [hstart]
+  exact liftHop_all World prod raw target witness st img run model.runtime model.link lifted linked
+    plan raw' names prep projected call process s start (proj ▸ hs) sboot
 
 /-! ### The optimizer (workflow C): nothing is owed in the certified build -/
 
@@ -254,7 +288,7 @@ theorem openObligations_general {st : Stages} {img obj : Image}
     lifted := lifted
     liftLinks := liftLinks
     linkedStart := linkedStart
-    liftHop := liftHop_general run agrees liftLinks linkedStart
+    liftHop := liftHop_general run liftLinks (liftProject_general run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
     liftProject := liftProject_general run liftLinks inputLinks

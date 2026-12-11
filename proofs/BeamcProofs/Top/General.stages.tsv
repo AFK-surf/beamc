@@ -13,7 +13,7 @@ lift	BeamcProofs.Top.General.liftLinks_general	BeamcProofs.Top.General.Stmt.lift
 lift	BeamcProofs.Top.General.inputLinks_general	BeamcProofs.Top.General.Stmt.inputLinks	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	OPT-IN-LINK
 lift	BeamcProofs.Top.General.liftProject_general	BeamcProofs.Top.General.Stmt.liftProject	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-PROJECT
 lift	BeamcProofs.Top.General.entries_general	BeamcProofs.Top.General.Stmt.entries	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	OPT-ENTRY
-lift	BeamcProofs.Top.General.liftHop_general	BeamcProofs.Top.General.Stmt.liftHop	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP
+lift	BeamcProofs.Top.General.liftHop_all	BeamcProofs.Top.General.Stmt.liftHop	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP
 wf	BeamcProofs.Top.General.certOpt_general	BeamcProofs.Top.General.Stmt.certOpt	opt::wf::check_program (crates/beamc-core/src/opt/wf.rs:27)	CERT-OPT
 opt	BeamcProofs.Top.General.optimizer_general	BeamcProofs.Top.General.Stmt.optimizer	opt::optimize_program (crates/beamc-core/src/opt.rs:103)	OPT-PARTS
 lower_rt	BeamcProofs.Top.General.lowLinks_general	BeamcProofs.Top.General.Stmt.lowLinks	lower_rt::lower_program (crates/beamc-core/src/lower_rt.rs:3499)	P-LOWSEM-LINK
