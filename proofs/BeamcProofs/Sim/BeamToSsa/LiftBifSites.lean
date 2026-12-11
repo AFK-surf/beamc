@@ -28,7 +28,7 @@ theorem bif_call_projection (f : ssa.SsaFunction) (base : Nat) (entry : List ssa
         (.keep (CoreToFullSsa.slot entry dst)))) ∧
       ssa.verify.instr_edge instruction = ok none := by
   simp only [ssa.lift.bif_instr] at emitted
-  cases emitted
+  obtain rfl := (Result.ok_injective emitted).symm
   exact ⟨rfl, rfl⟩
 
 /-- **Fetch of an edge-free `bif` row.** The `CallBif` the lifter emitted with no edge is fetched as
