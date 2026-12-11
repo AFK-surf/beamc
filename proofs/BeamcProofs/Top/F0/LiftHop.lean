@@ -101,8 +101,8 @@ theorem callExt_builtin_tail (runtime : Runtime World) (exports : Exports) (s : 
 
 /-! ## The target rows
 
-`f0Model` is `f0Input` with module 31's rows written out, so that the steps below reduce without
-re-evaluating the translation; `f0Model_eq` evaluates the translation once. -/
+`f0ModelOf P` is `P` with module 31's rows written out, so that the steps below reduce without
+re-evaluating the translation; `f0Input_rows` evaluates the translation once. -/
 
 /-- Module 31 of `f0Input`, evaluated. -/
 def f0Rows : Array FullSsa.Block := #[
@@ -119,45 +119,51 @@ def f0Rows : Array FullSsa.Block := #[
   .prim ⟨.move, [.constant (.atom 31)], [4], none⟩,
   .control (.callImport 25 34 [.param 5, .param 3] .tail)]
 
-def f0Model : FullSsa.Program :=
-  { f0Input with blocks := fun m => if m = 31 then f0Rows else f0Input.blocks m }
-
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 theorem f0Input_rows : f0Input.blocks 31 = f0Rows := by
   rfl
 
-theorem f0Model_eq : f0Model = f0Input := by
-  have blocks : (fun m => if m = 31 then f0Rows else f0Input.blocks m) = f0Input.blocks := by
+/-- Any program whose module 31 has the rows `f0Rows`, with those rows written out (so that its
+steps reduce whatever the rest of the program is). -/
+def f0ModelOf (P : FullSsa.Program) : FullSsa.Program :=
+  { P with blocks := fun m => if m = 31 then f0Rows else P.blocks m }
+
+theorem f0ModelOf_eq (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows) : f0ModelOf P = P := by
+  have blocks : (fun m => if m = 31 then f0Rows else P.blocks m) = P.blocks := by
     funext m
     by_cases hm : m = 31
     · subst hm
-      simp [f0Input_rows]
+      simp [rows]
     · simp [hm]
-  unfold f0Model
+  unfold f0ModelOf
   rw [blocks]
 
 /-! ## The hop -/
 
 set_option maxHeartbeats 1000000 in
-/-- **`LIFT-HOP` on the F0 run.** From every booted export with term arguments, the lifted F0
-program refines every source with the shape of `f0.beam`'s projection, as a `ResumableHop` from
-the linked entry `f0LinkedStart` to the source entry. -/
-theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
+/-- **`LIFT-HOP` on the F0 run, for any target program with the F0 rows.** The target `P` is
+used only through module 31's rows (`rows`) and the two imports it calls (`builtin1`, `builtin2`),
+so the hop holds for every linkage's translation of the run (`LiftHopParam`). From every booted
+export with term arguments, `P` refines every source with the shape of `f0.beam`'s projection, as
+a `ResumableHop` from the linked entry `f0LinkedStart` to the source entry. -/
+theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
+    (tbuiltin1 : P.exports 25 34 1 = .builtin) (tbuiltin2 : P.exports 25 34 2 = .builtin)
+    {src : SourceProgram} (facts : F0SourceFacts src)
     (runtime : Runtime World) (call : ExportedCall) (process : Process World) (start : State World)
     (terms : call.args.all (CallRep.accepts .term) = true)
     (boot : SourceBoot src call process start) :
-    Nonempty (BeamcProofs.Top.ResumableHop (FullSsa.step runtime (LiftVertical.project f0Lifted))
+    Nonempty (BeamcProofs.Top.ResumableHop (FullSsa.step runtime P)
       (sourceStep runtime src) (f0LinkedStart call process) start) := by
   obtain ⟨shape, exportsAgree, builtin1, builtin2⟩ := facts
-  rw [f0_liftProject, ← f0Model_eq]
+  rw [← f0ModelOf_eq P rows]
+  replace tbuiltin1 : (f0ModelOf P).exports 25 34 1 = .builtin := tbuiltin1
+  replace tbuiltin2 : (f0ModelOf P).exports 25 34 2 = .builtin := tbuiltin2
   obtain ⟨modAtom, funAtom, args⟩ := call
   obtain ⟨pc, hexp, rfl⟩ := boot
   dsimp only at hexp terms ⊢
   obtain ⟨rfl, hcase⟩ := shape.entry _ _ _ _ hexp
   have named := exportsAgree _ _ _ hexp
-  have tbuiltin1 : f0Model.exports 25 34 1 = .builtin := rfl
-  have tbuiltin2 : f0Model.exports 25 34 2 = .builtin := rfl
   rcases hcase with ⟨ha, rfl⟩ | ⟨ha, rfl⟩ | ⟨ha, rfl⟩
   · -- `f/0`
     obtain rfl : funAtom = 32 := by omega
@@ -166,7 +172,7 @@ theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
       simp only [f0LinkedStart, ExportedCall.entry, terms, ↓reduceIte, List.length_nil,
         f0Input_export_f]
     rw [linked]
-    let tstep := FullSsa.step runtime f0Model
+    let tstep := FullSsa.step runtime (f0ModelOf P)
     let t0 : State World := State.initial ⟨31, 0⟩ process []
     let t1 := nextOf (tstep t0) t0
     let t2 := nextOf (tstep t1) t1
@@ -202,7 +208,7 @@ theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
       simp only [f0LinkedStart, ExportedCall.entry, terms, ↓reduceIte, List.length_nil,
         f0Input_export_module_info0]
     rw [linked]
-    let tstep := FullSsa.step runtime f0Model
+    let tstep := FullSsa.step runtime (f0ModelOf P)
     let t0 : State World := State.initial ⟨31, 4⟩ process []
     let t1 := nextOf (tstep t0) t0
     let t2 := nextOf (tstep t1) t1
@@ -210,8 +216,8 @@ theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
     have e0 := step_eq_next (t := tstep t0) t0 ⟨_, _, rfl⟩
     have e1 := step_eq_next (t := tstep t1) t1 ⟨_, _, rfl⟩
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
-    have call : tstep t3 = callExt runtime f0Model.exports t3 25 34 [.atom 31] .tail := rfl
-    have fin := call.trans (callExt_builtin_tail runtime f0Model.exports t3 tbuiltin1 rfl rfl)
+    have call : tstep t3 = callExt runtime (f0ModelOf P).exports t3 25 34 [.atom 31] .tail := rfl
+    have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports t3 tbuiltin1 rfl rfl)
     have quiet : eraseRuntimeEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
       have q0 : eraseRuntimeEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
@@ -246,7 +252,7 @@ theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
       simp only [f0LinkedStart, ExportedCall.entry, terms, ↓reduceIte, List.length_singleton,
         f0Input_export_module_info1]
     rw [linked]
-    let tstep := FullSsa.step runtime f0Model
+    let tstep := FullSsa.step runtime (f0ModelOf P)
     let t0 : State World := State.initial ⟨31, 8⟩ process [arg]
     let t1 := nextOf (tstep t0) t0
     let t2 := nextOf (tstep t1) t1
@@ -254,8 +260,8 @@ theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
     have e0 := step_eq_next (t := tstep t0) t0 ⟨_, _, rfl⟩
     have e1 := step_eq_next (t := tstep t1) t1 ⟨_, _, rfl⟩
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
-    have call : tstep t3 = callExt runtime f0Model.exports t3 25 34 [.atom 31, arg] .tail := rfl
-    have fin := call.trans (callExt_builtin_tail runtime f0Model.exports t3 tbuiltin2 rfl rfl)
+    have call : tstep t3 = callExt runtime (f0ModelOf P).exports t3 25 34 [.atom 31, arg] .tail := rfl
+    have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports t3 tbuiltin2 rfl rfl)
     have quiet : eraseRuntimeEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
       have q0 : eraseRuntimeEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
@@ -287,6 +293,16 @@ theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
       (.cons e0 (.cons e1 (.cons e2 (.nil t3)))) quiet fin
       (.cons d0 (.cons d1 (.cons d2 (.nil s3)))) d3
       (by simp [eraseRuntimeEvents_append, erase_state_charge])⟩
+
+/-- **`LIFT-HOP` on the F0 run.** `f0_liftHop_on` at the run's lifted program `f0Lifted`. -/
+theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
+    (runtime : Runtime World) (call : ExportedCall) (process : Process World) (start : State World)
+    (terms : call.args.all (CallRep.accepts .term) = true)
+    (boot : SourceBoot src call process start) :
+    Nonempty (BeamcProofs.Top.ResumableHop (FullSsa.step runtime (LiftVertical.project f0Lifted))
+      (sourceStep runtime src) (f0LinkedStart call process) start) := by
+  rw [f0_liftProject]
+  exact f0_liftHop_on f0Input f0Input_rows rfl rfl facts runtime call process start terms boot
 
 /-- A call with an entry has term arguments (`ExportedCall.entry` checks them). The `entries`
 field of `OpenObligations` gives an entry for every booted call, so the hypothesis `terms` of
