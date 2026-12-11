@@ -332,7 +332,8 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
     {x x₁ x₂ : X86St} {ms ms' : State W} {k c : Nat} {world : W}
     (inText : x.pc < code.length) (site : costs x.pc = some c)
     (step₁ : (x86LTS code).step x none x₁) (step₂ : (x86LTS code).step x₁ none x₂)
-    (det₀ : ¬ X86NanSelfAt code x) (det₁ : ¬ X86NanSelfAt code x₁) (pos : 0 < k)
+    (det₀ : ∀ e u, (x86LTS code).step x e u → u = x₁)
+    (det₁ : ∀ e u, (x86LTS code).step x₁ e u → u = x₂) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
     (block : X86Block code mabi prog ret ⟨x₂, world⟩ ms' []) :
     X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret ms ⟨x, world⟩ := by
@@ -350,9 +351,9 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
         rw [site] at site'; exact (Option.some.inj site').symm
       subst hc
       obtain ⟨mid, h₁, h₂⟩ := x86_reduction_steps check
-      have e₁ : mid = x₁ := x86_step_det h₁ step₁ det₀
+      have e₁ : mid = x₁ := det₀ none mid h₁
       subst e₁
-      have e₂ : t = x₂ := x86_step_det h₂ step₂ det₁
+      have e₂ : t = x₂ := det₁ none t h₂
       subst e₂
       refine ⟨k, [], ms', [], pos, path, block, ?_⟩
       cases taken <;> rfl
@@ -363,6 +364,148 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
     cases ended with
     | exited at_ => exact noExit _ at_
     | returned at_ => exact noReturn _ at_
+
+/-- **The first step of a run that leaves the range at once**: a run that moves, from a state
+whose step lands outside `[lo, hi)`, is that step, and that step is the only one. -/
+theorem RunWithin.first {L : LTS} {pcOf : L.St → Nat} {lo hi : Nat} {x y s1 : L.St}
+    (run : RunWithin L pcOf lo hi x y) (ne : y ≠ x) (step : L.step x none s1)
+    (out : ¬ (lo ≤ pcOf s1 ∧ pcOf s1 < hi)) :
+    y = s1 ∧ ∀ e u, L.step x e u → u = s1 := by
+  cases run with
+  | refl => exact absurd rfl ne
+  | step _ _ _ hdet rest =>
+    have e := hdet none s1 step
+    subst e
+    refine ⟨?_, hdet⟩
+    cases rest with
+    | refl => rfl
+    | step hlo hhi _ _ _ => exact absurd ⟨hlo, hhi⟩ out
+
+/-- A decoded instruction has bytes. -/
+theorem decodeX86_ne_nil {bs : List Std.U8} {i : Inst} (h : decodeX86 (bs.map (·.bv)) = some i) :
+    bs ≠ [] := by
+  rintro rfl; simp [decodeX86] at h
+
+/-- **A reduction group is a block** (`sub r14, c` then `jle`, two local ops the layout owns):
+from a related state at the debit, the check's two native steps are the two ops' runs, so its
+result is the block start of the ops' result, and the group's exit is `reds_exit`. The branch
+target must not lie inside the `jle`'s own bytes (`away`). -/
+theorem reds_plan (quiet : CodeQuietX86 code abi)
+    {ops : List mach.MachOp} {own : Nat → Prop} {x t : X86St} {ms : State W} {world : W}
+    {imm l c taken} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms x)
+    (fn : prog.funcs[ms.func]? = some ops)
+    (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own)
+    (own₁ : own ms.m.pc) (own₂ : own (ms.m.pc + 1))
+    (hop₁ : ops[ms.m.pc]? = some (.AluRI .Sub 14#u8 imm))
+    (hop₂ : ops[ms.m.pc + 1]? = some (.Jcc .Le l))
+    (label : ∃ k, LabelAt ops l k)
+    (away : ∀ k, LabelAt ops l k → ¬ (opAddrOf prog ms.func (ms.m.pc + 1) ≤ opAddrOf prog ms.func k ∧
+      opAddrOf prog ms.func k < opAddrOf prog ms.func (ms.m.pc + 1 + 1)))
+    (inText : x.pc < code.length) (site : costs x.pc = some c)
+    (check : X86Reduction code x c taken t) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime (x86RedsBackend code) costs) (EventFinal abi) n
+        ⟨x, world⟩ u ∧
+      X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret ms u := by
+  obtain ⟨mid, first, second, hfirst, ⟨i₁, hdec₁⟩, hmid, hsecond, ⟨i₂, hdec₂⟩, st₁, st₂, hpc⟩ :=
+    x86_reduction_pcs check
+  have gpr : IsGpr (14#u8) := by unfold IsGpr; decide
+  -- the debit
+  have mstep₁ := MachStep.aluRI (ops := ops) (m := ms.m) hop₁ gpr
+  obtain ⟨y₁, run₁, match₁, edge₁⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
+    (tbl := tbl) (runtime := runtime) running fn layout own₁ rel.match_ mstep₁
+  obtain ⟨bs₁, hb₁, hnext₁, -, hdebit⟩ :=
+    layout.straight _ _ own₁ hop₁ (localStraight_of_step hop₁ trivial mstep₁)
+  have hx : x.pc = opAddrOf prog ms.func ms.m.pc := rel.match_.1
+  obtain ⟨e₀, -⟩ := x86_decode_boundary (show X86BytesAt code x.pc bs₁ by rw [hx]; exact hb₁) (hdebit _ rfl) hfirst hdec₁
+  subst e₀
+  have ne₁ : bs₁ ≠ [] := decodeX86_ne_nil hdec₁
+  have len₁ : 0 < bs₁.length := List.length_pos_iff.mpr ne₁
+  have y₁pc : y₁.pc = opAddrOf prog ms.func (ms.m.pc + 1) := by
+    rw [match₁.1]; simp [MState.adv]
+  have endEq : localEnd (opAddrOf prog ms.func) ms.m.pc = opAddrOf prog ms.func (ms.m.pc + 1) := by
+    unfold localEnd; omega
+  obtain ⟨e₁, det₀⟩ := RunWithin.first run₁ (by intro h; rw [h] at y₁pc; omega) st₁
+    (by rw [endEq]; show ¬ (_ ≤ mid.pc ∧ mid.pc < _); omega)
+  rw [e₁] at match₁ y₁pc
+  -- the branch
+  let ms₁ : State W := { ms with m := (ms.m.alu .Sub (14#u8).val (ms.m.regs (14#u8).val)
+    (imm.bv.signExtend 64)).adv }
+  have pc₁ : ms₁.m.pc = ms.m.pc + 1 := by simp [ms₁, MState.adv]
+  have cond : ∃ b, ms₁.m.condition .Le = some b := by
+    simp [ms₁, MState.alu, MState.adv, MState.setFlags, MState.set, MState.condition, aluFlags,
+      cmpCond]
+  obtain ⟨b, hb⟩ := cond
+  obtain ⟨k, hk⟩ := label
+  have hop₂' : ops[ms₁.m.pc]? = some (.Jcc .Le l) := by rw [pc₁]; exact hop₂
+  obtain ⟨m₂, mstep₂, m₂eq⟩ : ∃ m₂, MachStep ops ms₁.m m₂ ∧
+      (m₂ = ms₁.m.goto k ∨ m₂ = ms₁.m.adv) := by
+    cases b
+    · exact ⟨_, MachStep.jccNot hop₂' hb, Or.inr rfl⟩
+    · exact ⟨_, MachStep.jccTaken hop₂' hb hk, Or.inl rfl⟩
+  have m₂pc : m₂.pc = k ∨ m₂.pc = ms.m.pc + 1 + 1 := by
+    rcases m₂eq with rfl | rfl
+    · exact Or.inl rfl
+    · exact Or.inr (by simp [MState.adv, pc₁])
+  have rel₁ : IsaMachEvRelX86 mabi prog ms₁ mid :=
+    rel.keep frames match₁ (by
+      rintro r (rfl | rfl | rfl) <;> simp [ms₁, MState.alu, MState.adv, MState.setFlags, MState.set])
+      (by simp [ms₁, MState.alu, MState.adv, MState.setFlags, MState.set])
+  obtain ⟨y₂, run₂, match₂, edge₂⟩ := x86_local_machEv (s := ms₁) (arch := Arch.x86) (abi := mabi)
+    (tbl := tbl) (runtime := runtime) running fn layout (pc₁ ▸ own₂) rel₁.match_ mstep₂
+  obtain ⟨bs₂, disp, hb₂, hdec, hnext₂, htarget⟩ := layout.jcc _ _ _ (pc₁ ▸ own₂) hop₂'
+  rw [pc₁] at hb₂ hnext₂ htarget
+  have hmidpc : mid.pc = opAddrOf prog ms.func (ms.m.pc + 1) := y₁pc
+  have dec₂ : ∃ i, decodeX86 (bs₂.map (·.bv)) = some i := by
+    cases hdec with
+    | rel32 h => exact ⟨_, h⟩
+    | rel8 h => exact ⟨_, h⟩
+  obtain ⟨i₂', hdec₂'⟩ := dec₂
+  obtain ⟨e₂, -⟩ := x86_decode_boundary (show X86BytesAt code mid.pc bs₂ by rw [hmidpc]; exact hb₂) hdec₂' hsecond hdec₂
+  subst e₂
+  have ne₂ : 0 < bs₂.length := List.length_pos_iff.mpr (decodeX86_ne_nil hdec₂')
+  have endEq₂ : localEnd (opAddrOf prog ms.func) ms₁.m.pc =
+      opAddrOf prog ms.func (ms.m.pc + 1 + 1) := by
+    rw [pc₁]; unfold localEnd; omega
+  have tOut : ¬ (opAddrOf prog ms.func ms₁.m.pc ≤ t.pc ∧ t.pc < localEnd (opAddrOf prog ms.func) ms₁.m.pc) := by
+    rw [endEq₂, pc₁]
+    rcases hpc with h | ⟨d0, d1, d2, d3, hd, ht⟩ | ⟨d0, hd, ht⟩
+    · omega
+    · have hdisp : disp = le32val d0 d1 d2 d3 := by
+        cases hdec with
+        | rel32 h => rw [hd] at h; simp [x86BranchOpcode, condX86] at h; obtain ⟨rfl, rfl, rfl, rfl⟩ := h; rfl
+        | rel8 h => rw [hd] at h; simp at h
+      have := htarget k hk
+      rw [← hmidpc, hdisp, ht] at this
+      rw [Option.some.inj this]
+      exact away k hk
+    · have hdisp : disp = d0.signExtend 32 := by
+        cases hdec with
+        | rel32 h => rw [hd] at h; simp at h
+        | rel8 h => rw [hd] at h; simp [x86Branch8Opcode, condX86] at h; obtain rfl := h; rfl
+      have := htarget k hk
+      rw [← hmidpc, hdisp, ht] at this
+      rw [Option.some.inj this]
+      exact away k hk
+  have y₂ne : y₂ ≠ mid := by
+    intro h
+    have e : opAddrOf prog ms.func m₂.pc = opAddrOf prog ms.func (ms.m.pc + 1) := by
+      rw [← match₂.1, h, hmidpc]
+    rcases m₂pc with h' | h'
+    · rw [h'] at e
+      exact away k hk ⟨by omega, by rw [e]; omega⟩
+    · rw [h'] at e; omega
+  obtain ⟨e₃, det₁⟩ := RunWithin.first run₂ y₂ne st₂ tOut
+  rw [e₃] at match₂
+  have rel₂ : IsaMachEvRelX86 mabi prog { ms₁ with m := m₂ } t :=
+    rel₁.keep frames match₂ (fun _ _ => by rcases m₂eq with rfl | rfl <;> rfl)
+      (by rcases m₂eq with rfl | rfl <;> rfl)
+  have block : X86Block code mabi prog ret ⟨t, world⟩ { ms₁ with m := m₂ } [] :=
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel₂⟩⟩
+  have path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms 2 [] { ms₁ with m := m₂ } :=
+    RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _))
+  exact ⟨0, ⟨x, world⟩, .zero _,
+    reds_exit quiet inText site st₁ st₂ det₀ det₁ (by omega) path block⟩
 
 variable (code relocs abi runtime reds costs mabi prog tbl ret) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
