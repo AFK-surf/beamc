@@ -158,7 +158,7 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   the machine. -/
   redsSites : ∀ call process native, model.boot obj call process native →
     ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
-      ∀ c, img.redsSites (reds.pc reached.cpu) = some c → ∃ taken t, reds.check reached.cpu c taken t
+      ∀ c, obj.redsSites (reds.pc reached.cpu) = some c → ∃ taken t, reds.check reached.cpu c taken t
 
 /-- What the GC premises give: at every reachable state of the lowered program, the rows the
 collector reads cover every live tagged root (`CoversFull`), so a copying collection preserves
@@ -192,12 +192,14 @@ The loaded text is the image's text followed by padding (`img.text ++ pad`): the
 object (B2, #1145). The padding is left arbitrary: the ISA semantics read code only through
 `X86BytesAt` / `fetch32`, which are stable under appending bytes (an instruction of `img.text`
 decodes the same in `img.text ++ pad`); a native run that reaches the padding is a run the
-backend obligations must exclude or simulate either way. `redsSites` is the model's view of the
-image's reduction-check sites, not a section the loader reads: the object stores no such table, so
-an `obj` built from the written object takes the image's sites (B2's F0 readback does). -/
+backend obligations must exclude or simulate either way. `redsSites` is not compared: it is the
+model's annotation of where the event semantics sees a reduction check, not a section the loader
+reads (the object stores no such table), so an equation with the image's sites would hold by
+construction and check nothing. It is chosen with the proof, and `[G] redsSites` makes every
+annotated site of `obj` a real check sequence on the loaded text. `entries` (and the atom table)
+are compared, and an `obj` must take them from the written object, not copy the image's. -/
 def DriverAgrees (obj img : Image) : Prop :=
-  (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧
-    obj.redsSites = img.redsSites ∧ obj.entries = img.entries
+  (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
