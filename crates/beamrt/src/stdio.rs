@@ -623,7 +623,7 @@ pub(crate) extern "C" fn user_entry(ctx: *mut ProcessCtx) -> u64 {
                 Event::Bif(bif::call(p, index, &args))
             }
             Action::CallCompiled(entry) => {
-                Event::Compiled(unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) })
+                Event::Compiled(unsafe { crate::exports::call_xentry(ctx, entry) })
             }
             Action::Yield => {
                 p.yield_reason = process::Y_YIELD;

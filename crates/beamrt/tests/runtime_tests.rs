@@ -758,6 +758,23 @@ mod fake_compiled {
         );
     }
 
+    pub static ENTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// An x-entry that records that it ran.
+    pub extern "C" fn mark_entered(_ctx: *mut ProcessCtx) -> u64 {
+        ENTERED.store(true, std::sync::atomic::Ordering::SeqCst);
+        Eterm::NIL.0
+    }
+
+    /// An x-entry that returns its stack pointer at its first instruction.
+    #[unsafe(naked)]
+    pub extern "C" fn sp_probe(_ctx: *mut ProcessCtx) -> u64 {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!("mov rax, rsp", "ret");
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!("mov x0, sp", "ret");
+    }
+
     #[cfg(target_arch = "x86_64")]
     pub const FRAME: u16 = 24;
     #[cfg(target_arch = "aarch64")]
@@ -1157,6 +1174,50 @@ impl OwnedTermHelper {
     fn atom(s: &str) -> Eterm {
         a(s)
     }
+}
+
+/// An x-entry starts with `stack_limit <= sp` even when the limit is above the Rust caller's
+/// stack pointer (the Rust frames before the first entry are not bounded by the initial window).
+#[test]
+fn compiled_entry_starts_with_stack_limit_at_or_below_its_stack_pointer() {
+    use beamrt::exports::call_xentry;
+
+    let r = run(|p| {
+        let probe = fake_compiled::sp_probe as *const () as usize;
+        let above = (beamrt::asm_ctx::current_sp() + 4096) & !15;
+        p.process().ctx.stack_limit = above as *mut u64;
+        let entry_sp = unsafe { call_xentry(p.process().ctx_ptr(), probe) } as usize;
+        let limit = p.process().ctx.stack_limit as usize;
+        assert!(limit <= entry_sp, "stack_limit {limit:#x} above the entry's sp {entry_sp:#x}");
+        assert_eq!(limit % 16, 0);
+        // A limit already at or below the entry's stack pointer stays where it is.
+        let low = limit - 4096;
+        p.process().ctx.stack_limit = low as *mut u64;
+        unsafe { call_xentry(p.process().ctx_ptr(), probe) };
+        assert_eq!(p.process().ctx.stack_limit as usize, low);
+    });
+    assert_eq!(r, "normal");
+}
+
+/// A process with an exit pending when the runtime is about to enter compiled code for it (a
+/// Rust-native process such as the portable service calls compiled code in the middle of its
+/// slice) ends with that reason and runs no compiled code, as OTP 29.1.2 ends a process
+/// killed before it runs (`exit(Pid, kill)`: `killed`).
+#[test]
+fn compiled_entry_is_not_entered_with_an_exit_pending() {
+    use beamrt::exports::call_xentry;
+    use std::sync::atomic::Ordering;
+
+    fake_compiled::ENTERED.store(false, Ordering::SeqCst);
+    let r = run(|p| {
+        let me = p.pid();
+        scheduler::send_exit(me, me, Eterm::KILL, false);
+        let entry = fake_compiled::mark_entered as *const () as usize;
+        unsafe { call_xentry(p.process().ctx_ptr(), entry) };
+        unreachable!("the process ended at the entry");
+    });
+    assert_eq!(r, "killed");
+    assert!(!fake_compiled::ENTERED.load(Ordering::SeqCst), "compiled code ran");
 }
 
 #[test]

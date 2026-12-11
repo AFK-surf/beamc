@@ -891,16 +891,7 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         .ok()
         .and_then(|n| n.checked_next_multiple_of(16));
     let Some(need_aligned) = need_aligned.filter(|&n| n <= avail) else {
-        if !p.ctx.sched_os_sp().is_null() && !p.is_rust_native() {
-            // beamc code does not check the result: the process cannot continue, so it
-            // exits with `system_limit` (instead of running off its reservation).
-            p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(
-                Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT),
-            ));
-            return scheduler::exit_helper(p);
-        }
-        fail(p, Exc::system_limit());
-        return 0;
+        return stack_exhausted(p);
     };
     let used = (p.stack_hi() & !15).saturating_sub(limit);
     // Double the committed window while room remains, clamping to `avail` so `used > reserve/2`
@@ -911,6 +902,76 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     p.ctx.set_stack_limit(new_limit as *mut u64);
     new_limit as u64
 }
+/// The process's stack reservation cannot give what it needs. Returns 0 with `system_limit`
+/// pending, or, for beamc code (which does not check the result), ends the process with
+/// `system_limit` instead of letting it run off its reservation.
+#[cfg(not(target_arch = "wasm32"))]
+fn stack_exhausted(p: &mut Process) -> u64 {
+    if !p.ctx.sched_os_sp().is_null() && !p.is_rust_native() {
+        p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::from_atom(
+            abi::ATOM_SYSTEM_LIMIT,
+        )));
+        return scheduler::exit_helper(p);
+    }
+    fail(p, Exc::system_limit());
+    0
+}
+
+/// Bytes [`beamrt_call_xentry`](crate::asm_ctx::beamrt_call_xentry) puts below its caller's
+/// stack pointer before the entry's first instruction: its return address, its saved
+/// registers, and the return address of its call to the entry (x86-64); its register save
+/// area (AArch64, where calls push nothing).
+#[cfg(target_arch = "x86_64")]
+const XENTRY_FRAME: usize = 8 + 56 + 8;
+#[cfg(target_arch = "aarch64")]
+const XENTRY_FRAME: usize = 160;
+
+/// The one way the runtime enters compiled code from Rust: calls the x-entry `entry` of the
+/// process `ctx` from Rust on its stack, as
+/// [`beamrt_call_xentry`](crate::asm_ctx::beamrt_call_xentry), and the entry starts
+/// - with no exit pending: the signals that reached the process are taken first, and a
+///   process with an exit pending (`exit(Pid, kill)` while the Rust adapter ran) ends here as
+///   at any other point where it takes its signals ([`scheduler::exit_helper`]) and runs no
+///   compiled code. A scheduler slice of a compiled process starts with no exit pending
+///   (`prepare_slice`), but a Rust-native process (the portable service) calls compiled code
+///   in the middle of its slice;
+/// - with `stack_limit <= sp`. The initial limit is a fixed distance below the top of the
+///   stack, and the Rust frames that run before the first entry (the trampoline, the entry
+///   adapter) are not bounded by it. Compiled code would lower the limit with
+///   `beamrt_grow_stack` at its first prologue check anyway; this does it before the call.
+///   When the reservation cannot give that much, the process ends as `beamrt_grow_stack`
+///   ends it ([`stack_exhausted`]).
+///
+/// Its callers: spawned processes (`apply_entry`), the boot process (`boot_entry`) and the
+/// portable service (`stdio::user_entry`).
+///
+/// # Safety
+/// `ctx` is the running process's context and `entry` an x-entry of the loaded program.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+pub unsafe fn call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    scheduler::fetch_signals(p);
+    if p.pending_exit.is_some() {
+        return scheduler::exit_helper(p);
+    }
+    // An address in a frame below this one: this function's own stack pointer, from which it
+    // calls `beamrt_call_xentry`, is above it.
+    let sp = crate::asm_ctx::current_sp();
+    if sp >= p.stack_lo() && sp < p.stack_hi() {
+        let floor = sp.saturating_sub(XENTRY_FRAME) & !15;
+        if p.ctx.stack_limit() as usize > floor {
+            if floor < p.stack_lo().saturating_add(STACK_GUARD) {
+                stack_exhausted(p);
+                return NON_VALUE;
+            }
+            p.ctx.set_stack_limit(floor as *mut u64);
+        }
+        debug_assert!(p.ctx.stack_limit() as usize <= floor);
+    }
+    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 crate::os_thunk!(
     /// `beamrt_grow_stack(ctx, need_bytes) -> new stack_limit` (O(1): the reservation is
@@ -2024,7 +2085,7 @@ fn prepare_apply_entry(p: &mut Process) -> (CallTarget, u64) {
 extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
     match resolve_apply_entry(ctx) {
         0 | BLOCK => NON_VALUE,
-        code => unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) },
+        code => unsafe { call_xentry(ctx, code as usize) },
     }
 }
 
@@ -2606,7 +2667,7 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
     loop {
         match boot.advance(unsafe { from_ctx(ctx) }, result) {
             BootAction::Call(entry) => {
-                result = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) };
+                result = unsafe { call_xentry(ctx, entry) };
             }
             BootAction::Return(result) => return result,
         }
