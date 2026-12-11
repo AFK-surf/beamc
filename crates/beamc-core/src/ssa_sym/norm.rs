@@ -15,6 +15,8 @@
 //! * `hits[r]` counts the applications of rule `r` (`R_*` below), for the OTP hit counts.
 //!
 //! Rules (numbers as in `g3-rules.md` table A):
+//! 4–6 (`norm_branch`) a branch on `>=`, `=/=`, `/=` is the branch on `<`, `=:=`, `==` with its
+//!     arms swapped;
 //! 1–3 commutativity of `Add` / `Mul` (every lane, with or without an exit; the failure node is
 //!     ordered the same way) and `EqI64`: operands in increasing id order;
 //! 7 `BoxI64(UnboxI64 t) = t`; 8 `UnboxI64(Int c) = I64C c`;
@@ -38,12 +40,16 @@ pub const R_CMP_BOXED: usize = 3;
 pub const R_TUPLE_GET: usize = 4;
 pub const R_CONS_HEAD: usize = 5;
 pub const R_CONS_TAIL: usize = 6;
-pub const N_RULES: usize = 7;
+pub const R_BRANCH_NEG: usize = 7;
+pub const N_RULES: usize = 8;
 
 /// `cmp_code` of `EqExact`, `Eq` and `Lt` (`ssa_sym::ssa::cmp_code`).
 const CMP_EQ_EXACT: u16 = 0;
 const CMP_EQ: u16 = 2;
 const CMP_LT: u16 = 4;
+const CMP_NE_EXACT: u16 = 1;
+const CMP_NE: u16 = 3;
+const CMP_GE: u16 = 5;
 
 /// The normal form of every node below `map.len()`, and the rule counters.
 pub struct Norm {
@@ -207,6 +213,35 @@ pub fn normalize(ar: &mut Arena, nm: &mut Norm, id: u32) -> u32 {
     nm.map[id as usize]
 }
 
+/// Rules 4–6: a branch on a negated term compare is the branch on the compare with its arms
+/// swapped: `Branch(Cmp Ge a b, T, E) = Branch(Cmp Lt a b, E, T)`, `NeExact` → `EqExact`,
+/// `Ne` → `Eq`. Returns the normal condition and whether the arms swap. `cond` is normalized
+/// first.
+pub fn norm_branch(ar: &mut Arena, nm: &mut Norm, cond: u32) -> (u32, bool) {
+    let c = normalize(ar, nm, cond);
+    if c == NONE || ar.overflow {
+        return (c, false);
+    }
+    if let Node::Op(op, a, b) = ar.get(c) {
+        let pos = if op == OP_CMP + CMP_GE {
+            OP_CMP + CMP_LT
+        } else if op == OP_CMP + CMP_NE_EXACT {
+            OP_CMP + CMP_EQ_EXACT
+        } else if op == OP_CMP + CMP_NE {
+            OP_CMP + CMP_EQ
+        } else {
+            0
+        };
+        if pos != 0 {
+            nm.hits[R_BRANCH_NEG] += 1;
+            let n = ar.intern(Node::Op(pos, a, b));
+            let n2 = normalize(ar, nm, n);
+            return (n2, true);
+        }
+    }
+    (c, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::ssa::list;
@@ -335,6 +370,30 @@ mod tests {
         let tl = op(&mut ar, OP_CONS_TAIL, c, NONE);
         assert_eq!(normalize(&mut ar, &mut nm, hd), h);
         assert_eq!(normalize(&mut ar, &mut nm, tl), t);
+    }
+
+    #[test]
+    fn r4_6_branch_on_negated_compare() {
+        let mut ar = Arena::new();
+        let mut nm = Norm::new();
+        let a = ar.val(1);
+        let b = ar.val(2);
+        let ge = op(&mut ar, OP_CMP + CMP_GE, a, b);
+        let lt = op(&mut ar, OP_CMP + CMP_LT, a, b);
+        assert_eq!(norm_branch(&mut ar, &mut nm, ge), (lt, true));
+        assert_eq!(norm_branch(&mut ar, &mut nm, lt), (lt, false));
+        let ne = op(&mut ar, OP_CMP + CMP_NE_EXACT, a, b);
+        let eq = op(&mut ar, OP_CMP + CMP_EQ_EXACT, a, b);
+        assert_eq!(norm_branch(&mut ar, &mut nm, ne), (eq, true));
+        let ne2 = op(&mut ar, OP_CMP + CMP_NE, a, b);
+        let eq2 = op(&mut ar, OP_CMP + CMP_EQ, a, b);
+        assert_eq!(norm_branch(&mut ar, &mut nm, ne2), (eq2, true));
+        // Ge of boxed operands: swap, then the boxed-compare rule.
+        let bx = op(&mut ar, OP_BOX_I64, a, NONE);
+        let by = op(&mut ar, OP_BOX_I64, b, NONE);
+        let geb = op(&mut ar, OP_CMP + CMP_GE, bx, by);
+        let lti = op(&mut ar, OP_LT_I64, a, b);
+        assert_eq!(norm_branch(&mut ar, &mut nm, geb), (lti, true));
     }
 
     #[test]
