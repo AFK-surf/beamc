@@ -49,17 +49,20 @@ def run : MetaM Unit := do
       (mkApp (mkConst ``alloc.vec.Vec [Level.zero]) (mkConst ``BeamcCore.Verify.encode.verify.Step))
     let steps := traceSteps trace "x86" st.mach.functions.val.length
     let stepsA64 := traceSteps trace "a64" a64.mach.functions.val.length
-    unless stepsCover st.mach steps && stepsCover a64.mach stepsA64 do
-      IO.println "STAGE-ERROR the encoder steps do not cover the selected functions' ops"
+    unless stepsCover st.mach steps && stepsCover a64.mach stepsA64 &&
+        traceStepRows trace "x86" == stepsRows steps && traceStepRows trace "a64" == stepsRows stepsA64 &&
+        (traceFuncOffsets trace "x86").length == st.mach.functions.val.length &&
+        (traceFuncOffsets trace "a64").length == a64.mach.functions.val.length do
+      IO.println "STAGE-ERROR the encoder steps or offsets do not match the selected functions"
       return
     let natList := mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)
-    IO.println s!"/-- The encoder's steps of each selected function (`encode_program_witness`, not extracted;\nthe Rust run's `STEP x86` lines). `off` is producer bookkeeping that `verify_encoded` does not\nread. -/\ndef stepsF0 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=\n  {← source stepsTy (toJson steps)}\n"
-    IO.println s!"/-- Each selected function's `text_offset` in the x86-64 text (the Rust run's `FUNCOFF x86`). -/\ndef funcOffsetsF0 : List Nat :=\n  {← source natList (toJson (traceFuncOffsets trace "x86"))}\n"
+    IO.println s!"/-- The encoder's steps of each selected function: the Rust run's `STEP x86` lines\n(`encode_program_witness`, not extracted). Checked: `first` / `count` cover the function's ops.\nNot checked: `kind`, `out`, `phase`, `aux`, `off`; a proof using an address from `off` must check\nthe bytes there itself. -/\ndef stepsF0 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=\n  {← source stepsTy (toJson steps)}\n"
+    IO.println s!"/-- Each selected function's `text_offset` in the x86-64 text: the Rust run's `FUNCOFF x86`, not\nextracted; checked equal to the certified build's (`FUNC`). -/\ndef funcOffsetsF0 : List Nat :=\n  {← source natList (toJson (traceFuncOffsets trace "x86"))}\n"
     IO.println "END"
     IO.println "BEGIN-A64"
     IO.println s!"/-- The stages on AArch64: those of x86-64 up to `lower_rt` (target-independent, checked\nwhen generated), then AArch64 selection. -/\ndef stF0A64 : Stages :=\n  \{ stF0 with mach := {a64Src} }\n"
-    IO.println s!"/-- The encoder's steps on AArch64 (the Rust run's `STEP a64` lines). -/\ndef stepsF0A64 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=\n  {← source stepsTy (toJson stepsA64)}\n"
-    IO.println s!"/-- Each selected function's `text_offset` in the AArch64 text (`FUNCOFF a64`). -/\ndef funcOffsetsF0A64 : List Nat :=\n  {← source natList (toJson (traceFuncOffsets trace "a64"))}\n"
+    IO.println s!"/-- The encoder's steps on AArch64: the Rust run's `STEP a64` lines, not extracted. Checked:\n`first` / `count` cover the function's ops. Not checked: `kind`, `out`, `phase`, `aux`, `off`;\na proof using an address from `off` must check the bytes there itself. -/\ndef stepsF0A64 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=\n  {← source stepsTy (toJson stepsA64)}\n"
+    IO.println s!"/-- Each selected function's `text_offset` in the AArch64 text: the AArch64 encoder's own\n(`FUNCOFF a64`), not extracted and not checked against a build (the trace has none). -/\ndef funcOffsetsF0A64 : List Nat :=\n  {← source natList (toJson (traceFuncOffsets trace "a64"))}\n"
     IO.println "END-A64"
 
 /-- `lake env lean --run DiffFuzzMain/F0RunData.lean` (no `#eval`, as `audit.sh` asks of runners). -/
