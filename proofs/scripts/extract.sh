@@ -484,6 +484,8 @@ extract_orch() {
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
     --opaque crate::mach::select_and_validate_with_external \
+    --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
+    --opaque crate::mach_verify::linear::check_program_strict \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
