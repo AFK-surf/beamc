@@ -9,8 +9,7 @@ import BeamcProofs.Sim.F0.NoStackExit
 lowered program, built from
 
 * the **second hop** (V2, `Sim/F0/Hop.lean`): `MachEv` into the resumed lowered program,
-  `f0_simulates` / `f0_progress`, under its premises `HopOk`, `ExitStacktraceErased`,
-  `TraceReprTotal` (x86-64: `FrameEnterTotal` from `HopOk.fits`, `frameEnterTotal_x86`);
+  `f0_simulates` / `f0_progress`, under its premises `HopOk`, `TraceReprTotal` (x86-64: `FrameEnterTotal` from `HopOk.fits`, `frameEnterTotal_x86`);
 * the **first hop** (native edges into `MachEv`, Front B / K2), as three premises:
   - `outer`: a `RankedSimulationRel` of the native edges into `MachEv` whose guard is the call-site
     guard `MachEv.Guard`;
@@ -33,7 +32,7 @@ the first hop's parameters, given by the caller who supplies them (`DriverAgrees
 `trace.agrees`, `RunTrace.agrees`; `model.Coherent` is the theorem's `coherent`; `GcCovered` is
 proved, `BackendParts.gcCovered`). The first hop on x86-64 uses the first two (the prefix
 `obj.text = img.text ++ pad` with the image's relocations, and `Coherent` for `evApply`); the
-second hop (`HopOk`, `ExitStacktraceErased`, `TraceReprTotal`) is about `prog` / `cert` only and
+second hop (`HopOk`, `TraceReprTotal`) is about `prog` / `cert` only and
 uses none of them. The generic `compose` takes them because the generic theorem has no `trace`.
 -/
 
@@ -44,7 +43,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MachEv (Arch Abi Prog ThunkKind abiTable Init Halts StackExit Guard Ends)
 open BeamcProofs.Sim.MachRel (Cert)
-open BeamcProofs.Sim.F0 (HopOk BootOk ExitStacktraceErased TraceReprTotal MidStop f0Funcs
+open BeamcProofs.Sim.F0 (HopOk BootOk TraceReprTotal MidStop f0Funcs
   f0_stackExit_absent f0_simulates f0_progress frameEnterTotal_x86)
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 
@@ -92,27 +91,30 @@ abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpac
     (∃ events t', NativeEdge isa reds model obj t events t') ∨
       (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu
 
-/-- **`BackendSim.simulates` on F0**, from the two hops. -/
+/-- **`BackendSim.simulates` on F0**, from the two hops, between the semantics with exit stack
+traces dropped (`SCOPE-STACKTRACE`): the second hop matches exits up to their stack traces
+(`TemplateSim.sim`), the first is stripped (`RankedSimulationRel.strip`). -/
 theorem f0_backend_simulates
     (ok : HopOk World Arch.x86 abi prog cert p lowered thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
     (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer) :
     ∀ call process native, model.boot obj call process native → ∀ point,
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
-          (resumeStep (FullSsa.step model.runtime lowered)),
+      ∃ sim : NativeSimulation (stripEdge (NativeEdge isa reds model obj))
+          (EventFinal model.abi.strip) (resumeStep (stripStep (FullSsa.step model.runtime lowered))),
         sim.related native (State.initial point process call.args) [] := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  exact f0_simulates ok erased outer related init hfc boot safe
+  obtain ⟨sim, related⟩ := f0_simulates ok outer related init hfc boot safe
+  exact ⟨sim.mono (fun e => e) (fun ended => by rw [eventFinal_strip] at ended; exact ended)
+    (fun e => e) (fun e => e), related⟩
 
 /-- **`BackendSim.progress` on F0** (in the shape of `simulates`: from the lowered entry, under the
 lowered program's safety), from the two hops. -/
 theorem f0_backend_progress
     (ok : HopOk World Arch.x86 abi prog cert p lowered thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    (traces : TraceReprTotal abi)
     (funcs : prog.funcs = f0Funcs)
     (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
     (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer)
@@ -126,7 +128,7 @@ theorem f0_backend_progress
           model.abi.failStopAt reached.cpu := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok erased traces
+  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok traces
     (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot safe
   intro t m owed rel guard live
   refine local_ rel guard ?_

@@ -546,7 +546,6 @@ E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned":
 # Sub-parameters that no CLOSED line may close (lead ruling on #1157): they stay open whatever is
 # written, until the named work lands.
 E2E_UNCLOSABLE = {
-    "compose.erased": "ExitStacktraceErased abiS is false of the real runtime (F0-STACKTRACE); it goes with V5's stripFinal, not by modelling traceRepr as erased",
     "compose.traces": "TraceReprTotal abiS holds only once abiS's traceRepr has a source",
 }
 # Fields that F0 splits into sub-parameters (`-- SPLIT: <field> <theorem>...` in the block): the
@@ -572,7 +571,6 @@ E2E_SPLITS = {
             "hv": "hv : Sim.F0.HeapViewWriteOutside",
             "functional": "functional : Sim.F0.FullReprFunctional",
             "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
-            "erased": "erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS",
             "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
             "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
             "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
@@ -596,7 +594,7 @@ E2E_SPLITS = {
             "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
                     "crates/beamc-core/src/abi.rs:95-109 (locked by offset_of! in crates/beamrt/src/process.rs), EXC_* "
                     "abi.rs:122-125, stackGuard exports.rs:875 + abi.rs:118, growExit atom 17 abi.rs:63; traceRepr is "
-                    "modelled (no runtime source), which is why erased / traces stay unclosable"},
+                    "modelled (no runtime source), which is why traces stays unclosable"},
             "thunkOf": {"BeamcProofs.Sim.F0.WitnessStF0.thunkOfS": "4294967292 = u32::MAX - 3 = ApplyMfaPacked's func_id: "
                         "crates/beamc-core/src/abi_names/native_thunk.rs:30-33,51,64-66 (three thunks after it); emitted "
                         "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475"},

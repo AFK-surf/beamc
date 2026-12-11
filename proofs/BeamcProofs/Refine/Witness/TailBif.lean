@@ -56,7 +56,7 @@ theorem tailBif :
   ends := by
     rintro m s owed (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) output final ⟨stop, rfl, rfl⟩
     · exact absurd stop (by decide)
-    · exact ⟨0, [], [bifEv, retEv], s, .nil s, rfl, rfl⟩
+    · exact ⟨0, [], [bifEv, retEv], s, .nil s, DoneUpTo.exact rfl, rfl⟩
   realize := by
     rintro m s owed (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) owes
     · exact absurd rfl owes
@@ -64,6 +64,6 @@ theorem tailBif :
 
 /-- The resulting lagging simulation relates the in-flight state with the BIF event owed. -/
 theorem tailBif_owes : tailBif.sim.related 1 () [bifEv] :=
-  .inr ⟨rfl, rfl⟩
+  ⟨[bifEv], .inr ⟨rfl, rfl⟩, rfl⟩
 
 end BeamcProofs.Refine.Witness.TailBif

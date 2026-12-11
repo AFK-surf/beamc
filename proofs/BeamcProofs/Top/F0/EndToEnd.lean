@@ -150,7 +150,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     -- CLOSED: compose.hv Sim.F0.f0_hv
     -- CLOSED: compose.functional Sim.F0.f0_functional
     -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
-    (erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS)
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
     (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
       Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
@@ -198,14 +197,11 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
       compose := fun _ _ _ =>
-        { simulates := fun call process native boot point entry safe => by
-            obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
-              (Sim.F0.WitnessStF0.hopOkS Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
-              erased firstHop (BootEntry.bootStart_of_native bootNative) call process native boot
-              point entry safe
-            exact ⟨sim.strip, NativeSimulation.strip_related sim related⟩
+        { simulates := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
+            (Sim.F0.WitnessStF0.hopOkS Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
+            firstHop (BootEntry.bootStart_of_native bootNative)
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.WitnessStF0.hopOkS Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased traces rfl firstHop
+            (Sim.F0.WitnessStF0.hopOkS Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) traces rfl firstHop
             (BootEntry.bootStart_of_native bootNative) firstLocal } })
 
 end BeamcProofs.Top.F0
