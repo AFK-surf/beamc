@@ -886,6 +886,204 @@ theorem local_keeps {f : Nat} {m m' : MState} (f3 : f < 3) (xr : BitVec 64)
         · exact machStep_nonLocal mstep (by rw [h]; rfl) rfl
   · exact crit_label f3 hl
 
+/-! ## `invF0` is closed under `MachEvStep` -/
+
+/-- The table of F0's runtime rows (`abiTable`): every `CallFunc` of F0 calls the apply thunk,
+and no export is reachable through it (F0 applies only builtins). -/
+structure TblF0 (tbl : AbiTable W) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
+  table : tbl = abiTable (W := W) Arch.x86 thunkOf unpack exportOf
+  apply : ∀ {f k : Nat} {g sp : Std.U32}, f < 3 → (opsF0 f)[k]? = some (.CallFunc g sp) →
+    thunkOf g.val = some .applyMfaPacked
+  noExport : ∀ a b c, exportOf a b c = none
+
+/-- Where a runtime call or a frame op lands relative to the stretch. -/
+def landOk (f k : Nat) : Bool :=
+  match (opsF0 f)[k]? with
+  | some (.CallRt _ _) => !critF0 f (k + 1)
+  | some (.GrowStack _) => !critF0 f (k + 1)
+  | some (.CallFunc _ _) => !jccF0 f (k + 1) && !tailF0 f (k + 1)
+  | some (.FrameEnter _) => !critF0 f (k + 1)
+  | some (.FrameExit fr) =>
+    !critF0 f (k + 1) || (fr.val != 0 && tailF0 f k && tailF0 f (k + 1) && !jccF0 f (k + 1))
+  | _ => true
+
+theorem landOk_all : ∀ f, f < 3 → ∀ k, k < (opsF0 f).length → landOk f k = true := by decide
+
+theorem landOk_of {f : Nat} (f3 : f < 3) (k : Nat) : landOk f k = true := by
+  by_cases hk : k < (opsF0 f).length
+  · exact landOk_all f f3 k hk
+  · unfold landOk; rw [List.getElem?_eq_none (by omega)]
+
+theorem func_lt_of (P : ProgF0 mabi prog ret) {f : Nat} {ops : List mach.MachOp}
+    (h : prog.funcs[f]? = some ops) : f < 3 := by
+  have := (List.getElem?_eq_some_iff.mp h).1
+  rw [P.funcs, List.length_map, f0_functions_x86] at this
+  exact this
+
+theorem func_lt_opAt (P : ProgF0 mabi prog ret) {f k : Nat} {op : mach.MachOp}
+    (h : prog.opAt f k = some op) : f < 3 := by
+  unfold Prog.opAt at h
+  cases hf : prog.funcs[f]? with
+  | none => simp [hf] at h
+  | some ops => exact func_lt_of P hf
+
+theorem abiTable_resumes (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) :
+    ((abiTable (W := W) Arch.x86 thunkOf unpack exportOf).row c).resumes = .next := by
+  cases c with
+  | rt sym => cases sym <;> rfl
+  | thunk k => cases k <;> rfl
+  | grow => rfl
+
+theorem calleeAt_cases {tbl : AbiTable W} {f pc : Nat} {c : Callee}
+    (h : tbl.calleeAt prog f pc = some c) :
+    (∃ sym x, prog.opAt f pc = some (.CallRt sym x)) ∨ (∃ x, prog.opAt f pc = some (.GrowStack x)) ∨
+    (∃ g sp k, prog.opAt f pc = some (.CallFunc g sp) ∧ tbl.thunkOf g.val = some k ∧
+      c = .thunk k) := by
+  unfold AbiTable.calleeAt at h
+  split at h
+  · next sym x hop => exact Or.inl ⟨sym, x, hop⟩
+  · next x hop => exact Or.inr (Or.inl ⟨x, hop⟩)
+  · next g sp hop =>
+    cases hk : tbl.thunkOf g.val with
+    | none => simp [hk] at h
+    | some k =>
+      simp [hk] at h
+      exact Or.inr (Or.inr ⟨g, sp, k, hop, hk, h.symm⟩)
+  · cases h
+
+/-- Outside the stretch, only the frames clause is left. -/
+theorem invF0_of_out {s : State W} (fr : ∀ x ∈ s.frames, critF0 x.func x.retOp = false)
+    (out : critF0 s.func s.m.pc = false) : invF0 prog s := by
+  refine ⟨fr, fun h => ?_, fun h => ?_, fun h => ?_⟩
+  · rw [out] at h; cases h
+  · rw [crit_of_jcc h] at out; cases out
+  · rw [crit_of_tail h] at out; cases out
+
+/-- **`invF0` is closed under `MachEvStep`.** -/
+theorem invF0_closed (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (T : TblF0 (W := W) tbl thunkOf unpack exportOf) {a : State W} {tr : Trace} {b : State W}
+    (ha : invF0 prog a) (step : MachEvStep Arch.x86 mabi prog tbl runtime a tr b) :
+    invF0 prog b := by
+  obtain ⟨htbl, happ, hexp⟩ := T
+  subst htbl
+  obtain ⟨hfr, hc, hj, ht⟩ := ha
+  cases step with
+  | @localOp ops m' run hfn mstep =>
+    have f3 := func_lt_of P hfn
+    rw [funcs_opsF0 P.funcs (by rw [f0_functions_x86]; exact f3)] at hfn
+    obtain rfl := Option.some.inj hfn
+    obtain ⟨c', j', t'⟩ := local_keeps f3 prog.xret mstep hc hj
+    exact ⟨hfr, c', j', t'⟩
+  | @rtCall c tr' s' run hcal ok sat =>
+    unfold RowSat at sat
+    obtain ⟨h1, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hsem, -⟩ := sat
+    rw [abiTable_resumes] at h1
+    obtain ⟨hpc, hfn, hfrs, -, -⟩ := h1
+    have fr' : ∀ x ∈ b.frames, critF0 x.func x.retOp = false := by rw [hfrs]; exact hfr
+    rcases calleeAt_cases hcal with ⟨sym, x, hop⟩ | ⟨x, hop⟩ | ⟨g, sp, k, hop, hk, rfl⟩
+    · have f3 := func_lt_opAt P hop
+      have hland := landOk_of f3 a.m.pc
+      rw [opAt_f0 P.funcs f3] at hop
+      unfold landOk at hland; rw [hop] at hland
+      simp only [Bool.not_eq_true'] at hland
+      exact invF0_of_out fr' (by rw [hfn, hpc]; exact hland)
+    · have f3 := func_lt_opAt P hop
+      have hland := landOk_of f3 a.m.pc
+      rw [opAt_f0 P.funcs f3] at hop
+      unfold landOk at hland; rw [hop] at hland
+      simp only [Bool.not_eq_true'] at hland
+      exact invF0_of_out fr' (by rw [hfn, hpc]; exact hland)
+    · have f3 := func_lt_opAt P hop
+      have hland := landOk_of f3 a.m.pc
+      rw [opAt_f0 P.funcs f3] at hop
+      have ka : k = .applyMfaPacked := by
+        have := happ f3 hop
+        rw [show (abiTable (W := W) Arch.x86 thunkOf unpack exportOf).thunkOf g.val
+          = thunkOf g.val from rfl, this] at hk
+        exact (Option.some.inj hk).symm
+      subst ka
+      unfold landOk at hland; rw [hop] at hland
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hland
+      obtain ⟨hj1, ht1⟩ := hland
+      obtain ⟨ma, fa, ar, -, -, hm⟩ := hsem
+      rw [hexp] at hm
+      obtain ⟨-, vals, outcome, -, -, -, hout⟩ := hm
+      have r0 : b.m.regs 0 = 0 ∨ b.m.regs 0 = prog.xret := by
+        cases outcome with
+        | returned v => exact Or.inr hout.1
+        | raised e => exact Or.inl hout.1
+      refine ⟨fr', fun _ => r0, fun h => ?_, fun h => ?_⟩
+      · rw [hfn, hpc, hj1] at h; cases h
+      · rw [hfn, hpc, ht1] at h; cases h
+  | @callFunc f sp m' run hop hthunk flt hpost =>
+    exfalso
+    have f3 := func_lt_opAt P hop
+    rw [opAt_f0 P.funcs f3] at hop
+    have := happ f3 hop
+    exact absurd ((show thunkOf f.val = none from hthunk).symm.trans this) (by simp)
+  | @callInd r sp f m' run hop hfa flt hpost =>
+    rw [P.funcAt] at hfa; cases hfa
+  | @ret fr rest m' run hop hfrs hsp hra hpost =>
+    obtain ⟨-, -, -, hpc, -⟩ := hpost
+    have hmem : fr ∈ a.frames := by rw [hfrs]; simp
+    exact invF0_of_out (fun x hx => hfr x (by rw [hfrs]; exact List.mem_cons_of_mem _ hx))
+      (by show critF0 fr.func m'.pc = false; rw [hpc]; exact hfr fr hmem)
+  | @retTop run hop hfrs hra => exact ⟨hfr, hc, hj, ht⟩
+  | @tailFunc f m' run hop hthunk flt hpost =>
+    obtain ⟨-, -, hpc, -⟩ := hpost
+    exact invF0_of_out hfr (by show critF0 f.val m'.pc = false; rw [hpc]; exact crit_zero _)
+  | @tailInd r f m' run hop hfa flt hpost =>
+    rw [P.funcAt] at hfa; cases hfa
+  | @xret r fr rest m' run hop hx hfrs hsp hra hpost =>
+    obtain ⟨-, -, -, hpc, -⟩ := hpost
+    have hmem : fr ∈ a.frames := by rw [hfrs]; simp
+    exact invF0_of_out (fun x hx => hfr x (by rw [hfrs]; exact List.mem_cons_of_mem _ hx))
+      (by show critF0 fr.func m'.pc = false; rw [hpc]; exact hfr fr hmem)
+  | @xretTop r run hop hx hfrs hra => exact ⟨hfr, hc, hj, ht⟩
+  | @frameNop frame run hop hz =>
+    have f3 : a.func < 3 := by rcases hop with h | h <;> exact func_lt_opAt P h
+    have hland := landOk_of f3 a.m.pc
+    unfold landOk at hland
+    rcases hop with hop | hop <;> rw [opAt_f0 P.funcs f3] at hop <;> rw [hop] at hland <;>
+      simp only [hz, bne_self_eq_false, Bool.false_and, Bool.or_false, Bool.not_eq_true'] at hland <;>
+      exact invF0_of_out hfr hland
+  | @frameEnter frame m' run hop hz hpost =>
+    obtain ⟨-, -, -, -, -, hpc, -⟩ := hpost
+    have f3 := func_lt_opAt P hop
+    have hland := landOk_of f3 a.m.pc
+    rw [opAt_f0 P.funcs f3] at hop
+    unfold landOk at hland; rw [hop] at hland
+    simp only [Bool.not_eq_true'] at hland
+    exact invF0_of_out hfr (by show critF0 a.func m'.pc = false; rw [hpc]; exact hland)
+  | @frameExit frame m' run hop hz hpost =>
+    obtain ⟨-, -, -, hregs, -, hpc, -⟩ := hpost
+    have f3 := func_lt_opAt P hop
+    have hland := landOk_of f3 a.m.pc
+    rw [opAt_f0 P.funcs f3] at hop
+    unfold landOk at hland; rw [hop] at hland
+    simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq] at hland
+    rcases hland with out | ⟨⟨⟨-, tk⟩, tk1⟩, jk1⟩
+    · exact invF0_of_out hfr (by show critF0 a.func m'.pc = false; rw [hpc]; exact out)
+    · have f12 : a.func = 1 ∨ a.func = 2 := by
+        unfold tailF0 at tk
+        simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at tk
+        omega
+      have r0 : m'.regs 0 = prog.xret := by
+        rw [hregs 0 (by decide) (by rw [P.saved _ f12]; simp)
+          (fun lr slot h => by simp [Arch.x86] at h)]
+        exact ht tk
+      refine ⟨hfr, fun _ => Or.inr r0, fun h => ?_, fun _ => r0⟩
+      exfalso
+      change jccF0 a.func m'.pc = true at h
+      rw [hpc, jk1] at h; cases h
+  | @trap run hop => exact ⟨hfr, hc, hj, ht⟩
+
 end
 
 end BeamcProofs.Top.F0.FirstHopX86
