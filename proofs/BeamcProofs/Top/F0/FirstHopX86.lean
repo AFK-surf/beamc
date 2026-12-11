@@ -13,6 +13,7 @@
 -/
 import BeamcProofs.Top.F0.LocalLayoutX86
 import BeamcProofs.Sim.MachToIsa.X86SitePlan
+import BeamcProofs.Top.F0.RedsSitesWitness
 
 open Aeneas Aeneas.Std
 
@@ -278,6 +279,143 @@ theorem trap_f0 (quiet : CodeQuietX86 codeF0 abi) (P : ProgF0 mabi prog ret)
     rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   exact trap_plan quiet pcOfF0 trapNoSiteF0 h.running hop
     (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact bytesAt_of (by decide))
+
+/-- Whether an op is `Label l`. -/
+def labelIs (l : Nat) : Option mach.MachOp → Bool
+  | some (.Label x) => x.val == l
+  | _ => false
+
+/-- **A reduction group** (`AluRI Sub r14 1; Jcc Le L`) at op `k` of `f`, its label at `K`: the
+F0 facts by evaluation at the call. -/
+theorem reds_f0_at (quiet : CodeQuietX86 codeF0 abi) (P : ProgF0 mabi prog ret)
+    {t : EventState X86St W} {ms : State W} {f k K : Nat} (f3 : f < 3)
+    (h : AtF0 prog mabi t ms f k)
+    (hown : ownF0 f k = true ∧ ownF0 f (k + 1) = true)
+    (hops : (opsF0 f)[k]? = some (.AluRI .Sub 14#u8 1#i32) ∧ (opsF0 f)[k + 1]? = some (.Jcc .Le 5#u32))
+    (hlab : (opsF0 f)[K]? = some (.Label 5#u32))
+    (huniq : ∀ j, j < (opsF0 f).length → labelIs 5 (opsF0 f)[j]? = true → j = K)
+    (haway : ¬ (addrF0 f (k + 1) ≤ addrF0 f K ∧ addrF0 f K < addrF0 f (k + 1 + 1)))
+    (hsite : costsF0 (addrF0 f k) = some 1)
+    (hdep : depF0 f (k + 1 + 1) = depF0 f k ∧ depF0 f K = depF0 f k)
+    (hstart : startF0 f (k + 1 + 1) = true ∧ startF0 f K = true)
+    (inText : addrF0 f k < codeF0.length) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hpc := h.pc P f3
+  obtain ⟨x, world⟩ := t
+  simp only at hpc
+  have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3)
+  have layout := f0_local_layout_x86 (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3)
+  rw [← P.addr _ (by rw [h.hf]; exact f3)] at layout
+  have lab : ∀ j, LabelAt (opsF0 ms.func) 5#u32 j → j = K := by
+    intro j hj
+    rw [h.hf] at hj
+    unfold LabelAt at hj
+    exact huniq j (List.getElem?_eq_some_iff.mp hj).1 (by rw [hj]; rfl)
+  obtain ⟨taken, tgt, check⟩ := BeamcProofs.Top.F0.RedsSitesWitness.f0_reds_sites_x86 (p := addrF0 f k) hsite x hpc
+  have A := P.addr f f3
+  refine reds_plan quiet h.running h.pending h.frames h.rel fn layout
+    (by rw [h.hf, h.hk]; exact hown.1) (by rw [h.hf, h.hk]; exact hown.2)
+    (by rw [h.hf, h.hk]; exact hops.1) (by rw [h.hf, h.hk]; exact hops.2)
+    ⟨K, by rw [h.hf]; exact hlab⟩ ?_ (by rw [hpc]; exact inText) (by rw [hpc]; exact hsite) check
+    h.top ?_ ?_ h.facts
+  · intro j hj
+    rw [lab j hj, h.hf, A, h.hk]; exact haway
+  · rintro p (rfl | ⟨j, hj, hp⟩)
+    · rw [h.hf, h.hk]; exact hdep.1
+    · rw [hp, lab j hj, h.hf, h.hk]; exact hdep.2
+  · rintro p (rfl | ⟨j, hj, hp⟩)
+    · rw [h.hf, h.hk]; exact hstart.1
+    · rw [hp, lab j hj, h.hf]; exact hstart.2
+
+theorem reds_f0 (quiet : CodeQuietX86 codeF0 abi) (P : ProgF0 mabi prog ret)
+    {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 1) ∨ (f = 2 ∧ k = 2)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact reds_f0_at (K := 13) quiet P (by decide) h (by decide) ⟨rfl, rfl⟩ rfl
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact reds_f0_at (K := 15) quiet P (by decide) h (by decide) ⟨rfl, rfl⟩ rfl
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+/-- **An owned op that sets one register `d` ∉ {SP, heap, ctx}** at op `k` of `f`. -/
+theorem setOp_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k d : Nat}
+    {v : BitVec 64} (f3 : f < 3) (h : AtF0 prog mabi t ms f k)
+    (mstep : MachStep (opsF0 f) ms.m (ms.m.set d v).adv) (hd : d ≠ 4 ∧ d ≠ 13 ∧ d ≠ 15)
+    (owned : ownF0 f k = true) (start' : startF0 f (k + 1) = true)
+    (zone : noSiteIn (addrF0 f k) (localEnd (addrF0 f) k) = true)
+    (body : localEnd (addrF0 f) k ≤ 117) (moves : addrF0 f (k + 1) ≠ addrF0 f k)
+    (depth : depF0 f (k + 1) = depF0 f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hk := h.hk
+  refine owned_f0 quiet plain P.funcs P.addr h.running h.pending h.frames h.rel h.top h.facts h.hf f3
+    mstep (by rw [hk]; exact owned) (by show startF0 f (ms.m.pc + 1) = true; rw [hk]; exact start')
+    (by rw [hk]; exact zone) (by rw [hk]; exact body)
+    (by show addrF0 f (ms.m.pc + 1) ≠ _; rw [hk]; exact moves)
+    (by show depF0 f (ms.m.pc + 1) = _; rw [hk]; exact depth) ?_ rfl
+  rintro r (rfl | rfl | rfl) <;>
+    simp [MState.set, MState.adv, Function.update_of_ne (Ne.symm hd.1),
+      Function.update_of_ne (Ne.symm hd.2.1), Function.update_of_ne (Ne.symm hd.2.2)]
+
+/-- **`Jmp L`** at op `k` of `f`, the label at `K`. -/
+theorem jmp_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k K : Nat} {l : Std.U32}
+    (f3 : f < 3) (h : AtF0 prog mabi t ms f k)
+    (hop : (opsF0 f)[k]? = some (.Jmp l)) (hlab : (opsF0 f)[K]? = some (.Label l))
+    (owned : ownF0 f k = true) (start' : startF0 f K = true)
+    (zone : noSiteIn (addrF0 f k) (localEnd (addrF0 f) k) = true)
+    (body : localEnd (addrF0 f) k ≤ 117) (moves : addrF0 f K ≠ addrF0 f k)
+    (depth : depF0 f K = depF0 f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hk := h.hk
+  refine owned_f0 quiet plain P.funcs P.addr h.running h.pending h.frames h.rel h.top h.facts h.hf f3
+    (m' := ms.m.goto K) (MachStep.jmp (by rw [hk]; exact hop) hlab) (by rw [hk]; exact owned) start'
+    (by rw [hk]; exact zone) (by rw [hk]; exact body) (by rw [hk]; exact moves)
+    (by show depF0 f K = _; rw [hk]; exact depth) (fun _ _ => rfl) rfl
+
+/-- The owned register ops of F0. -/
+theorem f0_gpr0 : IsGpr (0#u8) := by unfold IsGpr; decide
+theorem f0_gpr1 : IsGpr (1#u8) := by unfold IsGpr; decide
+theorem f0_gpr7 : IsGpr (7#u8) := by unfold IsGpr; decide
+theorem f0_gpr4 : IsGpr (4#u8) := by unfold IsGpr; decide
+
+theorem movRI_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 4) ∨ (f = 2 ∧ k = 5)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · have hop : (opsF0 1)[ms.m.pc]? = some (.MovRI 0#u8 1995#u64) := by rw [h.hk]; rfl
+    exact setOp_f0 quiet plain P (by decide) h (MachStep.movRI hop f0_gpr0) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  · have hop : (opsF0 2)[ms.m.pc]? = some (.MovRI 1#u8 1995#u64) := by rw [h.hk]; rfl
+    exact setOp_f0 quiet plain P (by decide) h (MachStep.movRI hop f0_gpr1) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem movRR_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W}
+    (h : AtF0 prog mabi t ms 2 1) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hop : (opsF0 2)[ms.m.pc]? = some (.MovRR 0#u8 7#u8) := by rw [h.hk]; rfl
+  exact setOp_f0 quiet plain P (by decide) h (MachStep.movRR hop f0_gpr0 f0_gpr7) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem load_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W}
+    (h : AtF0 prog mabi t ms 2 19) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hop : (opsF0 2)[ms.m.pc]? = some (.Load 0#u8 4#u8 0#i32) := by rw [h.hk]; rfl
+  exact setOp_f0 quiet plain P (by decide) h (MachStep.load hop f0_gpr0 f0_gpr4) (by decide)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem jmpBack_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 16) ∨ (f = 2 ∧ k = 20)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact jmp_f0 (K := 3) (l := 6#u32) quiet plain P (by decide) h (by rfl) (by rfl) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact jmp_f0 (K := 4) (l := 6#u32) quiet plain P (by decide) h (by rfl) (by rfl) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide)
 
 end
 
