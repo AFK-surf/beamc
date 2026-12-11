@@ -6,10 +6,10 @@
 //! * behaviour-changing mutants checked with the unmutated run's certificate are rejected.
 
 use beamc_core::beam::{decode_module, BeamProgram};
-use beamc_core::certcheck;
+use beamc_core::{certcheck, certfmt};
 use beamc_core::certfmt::{Cert, Claim, ContractExt, Decision, LitKind, MachCarry, PathExt};
 use beamc_core::opt::{self, rewrite};
-use beamc_core::opt_verify::cut::{self, CutCert, ValExpr};
+use beamc_core::opt_verify::cut::{self, CutCert, PathEnd, ValExpr};
 use beamc_core::opt_verify::{sim, VALID};
 use beamc_core::ssa::{lift_program, SsaFunction, SsaInstr, SsaTerm};
 use std::collections::BTreeMap;
@@ -78,13 +78,49 @@ fn emit(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Option<Cert> {
             infeasible_fact: u32::MAX,
         })
         .collect();
-    Some(Cert { cut: c.clone(), contracts, paths })
+    Some(Cert { cut: c.clone(), contracts, paths, cut_rank: ranks(g, c) })
+}
+
+/// Generator side of `cut_rank`: the longest chain of empty-`f`-walk paths from each cut (the
+/// engine has rejected any cycle of them, `REJECT_STUTTER_CYCLE`).
+fn ranks(g: &SsaFunction, c: &CutCert) -> Vec<u32> {
+    let n = c.cuts.len();
+    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for p in &c.paths {
+        if !p.f_blocks.is_empty() || !matches!(p.end, PathEnd::Block(_)) {
+            continue;
+        }
+        let k = p.g_blocks.len() - 1;
+        let t = cut::block_edges(&g.blocks[p.g_blocks[k] as usize])[p.g_arms[k] as usize];
+        let (s, e) = (cut::find_cut(&c.cuts, p.g_blocks[0]), cut::find_cut(&c.cuts, t));
+        succ[s as usize].push(e as usize);
+    }
+    // Iterative longest path in a DAG (post-order).
+    let mut rank = vec![u32::MAX; n];
+    for root in 0..n {
+        let mut stack = vec![(root, 0usize)];
+        while let Some((v, i)) = stack.pop() {
+            if rank[v] != u32::MAX && i == 0 {
+                continue;
+            }
+            if i < succ[v].len() {
+                stack.push((v, i + 1));
+                let w = succ[v][i];
+                if rank[w] == u32::MAX {
+                    stack.push((w, 0));
+                }
+            } else {
+                rank[v] = succ[v].iter().map(|&w| rank[w] + 1).max().unwrap_or(0);
+            }
+        }
+    }
+    rank
 }
 
 #[derive(Default)]
 struct Count {
-    /// Paths per start cut, over every identity certificate.
-    per_cut: Vec<u32>,
+    /// Identity certificates: work charged / (rows + blocks of f and g), with the function.
+    work: Vec<(f64, u32, usize)>,
     codes: BTreeMap<(String, u8), u64>,
     notes: Vec<String>,
 }
@@ -105,12 +141,11 @@ fn pair(c: &mut Count, what: &str, f: &SsaFunction, g: &SsaFunction, cert: &CutC
 
 fn one(c: &mut Count, f: &SsaFunction) {
     let id = cut::identity_cert(f);
-    let mut cnt: BTreeMap<u32, u32> = BTreeMap::new();
-    for q in &id.paths {
-        *cnt.entry(q.g_blocks[0]).or_default() += 1;
-    }
-    c.per_cut.extend(cnt.values().copied());
     let e = pair(c, "identity", f, f, &id);
+    if let Some(e) = &e {
+        let (_, w) = certcheck::check_ssa_work(f, f, e, u64::MAX);
+        c.work.push((w as f64 / certcheck::work_size(f, f) as f64, f.id.0, f.blocks.len()));
+    }
     type Pass = fn(&mut SsaFunction);
     let passes: [(&str, Pass); 3] = [
         ("dce", |g| rewrite::dce(g)),
@@ -215,13 +250,17 @@ fn checker_accepts_engine_certificates_and_rejects_mutants() {
     for m in &c.notes {
         eprintln!("  NOTE {m}");
     }
-    let mut pc = c.per_cut.clone();
-    pc.sort();
-    if !pc.is_empty() {
-        let q = |x: f64| pc[((pc.len() - 1) as f64 * x) as usize];
-        eprintln!("  paths per cut: {} cuts, p50 {}, p99 {}, p99.9 {}, p99.99 {}, max {}, >256: {}, >1024: {}",
-            pc.len(), q(0.5), q(0.99), q(0.999), q(0.9999), pc[pc.len() - 1],
-            pc.iter().filter(|&&x| x > 256).count(), pc.iter().filter(|&&x| x > 1024).count());
+    let mut w = c.work.clone();
+    w.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    if !w.is_empty() {
+        let q = |x: f64| w[((w.len() - 1) as f64 * x) as usize].0;
+        let over = w.iter().filter(|x| x.0 > certfmt::MAX_WORK_FACTOR as f64).count();
+        let top = &w[w.len() - 1];
+        eprintln!("  work/size (identity, {} fns): p50 {:.2}, p99 {:.2}, p99.9 {:.2}, max {:.2} (f{} {} blocks), over {}: {} ({:.3}%)",
+            w.len(), q(0.5), q(0.99), q(0.999), top.0, top.1, top.2, certfmt::MAX_WORK_FACTOR, over, 100.0 * over as f64 / w.len() as f64);
+        for x in w.iter().rev().take(5) {
+            eprintln!("    top: {:.2} f{} ({} blocks)", x.0, x.1, x.2);
+        }
     }
     assert!(funcs > 0);
     let bad: u64 = c.codes.iter().filter(|((w, code), _)| (!w.starts_with("mutant") && !w.starts_with("MUTANT") && *code != VALID) || w.starts_with("MUTANT")).map(|(_, n)| *n).sum();

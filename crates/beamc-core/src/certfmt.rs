@@ -129,7 +129,16 @@ pub struct Cert {
     pub cut: CutCert,
     pub contracts: Vec<ContractExt>,
     pub paths: Vec<PathExt>,
+    /// Rank of each cut (parallel to `CutCert.cuts`): every path whose src walk is empty ends
+    /// at a cut of strictly lower rank than its start (`SelfTail` ends at the entry cut), so no
+    /// cycle of cuts is made only of such paths. The generator computes it as the longest chain
+    /// of empty-src-walk paths; the checker only compares (LV ③, `RouteB/CutRank.lean`).
+    pub cut_rank: Vec<u32>,
 }
 
-/// Hard cap on the paths of one segment (from one cut); over it the function is rejected.
-pub const MAX_PATHS_PER_CUT: usize = 4096;
+/// Work budget factor: the checker charges every path its blocks' rows + terminators on both
+/// sides *before* walking it, and rejects once the total exceeds
+/// `MAX_WORK_FACTOR × (rows + blocks of f and g)`. 64 = the next power of two above the repo
+/// corpus maximum of work / size (V2 12-11; distribution in the checker PR); the Lean `Sound`
+/// theorem does not mention it (over budget only rejects).
+pub const MAX_WORK_FACTOR: u64 = 64;

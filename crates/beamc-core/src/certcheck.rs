@@ -23,7 +23,10 @@
 //!   must be defined on the walk or available at the start (a linear check per path instead of a
 //!   dominator computation). The entry cut's `avail` must be `f` block 0's parameters.
 //! * **Context claims** are the certificate's `IsCtx` claims (no fixpoint here).
-//! * **Path count**: at most `MAX_PATHS_PER_CUT` paths start at one cut.
+//! * **Work**: before walking a path the checker charges its blocks' rows + terminators on both
+//!   sides; over `MAX_WORK_FACTOR × (rows + blocks of f and g)` in total it rejects (`CC_WORK`).
+//! * **Rank**: a path whose `f` walk is empty ends at a cut of strictly lower `cut_rank` than
+//!   its start (no cycle of stutter-only cuts; one comparison per path, `CC_RANK`).
 
 #![allow(
     clippy::match_like_matches_macro,
@@ -40,7 +43,7 @@
     clippy::manual_range_contains
 )]
 
-use crate::certfmt::{Cert, Claim, ContractExt, Decision, LitKind, PathExt, MAX_PATHS_PER_CUT};
+use crate::certfmt::{Cert, Claim, ContractExt, Decision, LitKind, PathExt, MAX_WORK_FACTOR};
 use crate::opt_verify::cut::{
     check_structure, failure_row, find_cut, is_exit, CutCert, Leaf, PathCert, PathEnd,
     ValExpr,
@@ -72,8 +75,8 @@ pub const CC_END: u8 = 44;
 pub const CC_ENTRY: u8 = 45;
 /// A bsm heap guard fails, or a start resumes a value not known to be a live context.
 pub const CC_CTX: u8 = 46;
-/// Too many paths from one cut.
-pub const CC_PATHS: u8 = 47;
+/// The work budget (`MAX_WORK_FACTOR`) is exhausted.
+pub const CC_WORK: u8 = 47;
 /// The structural check of the cut certificate failed (its code is not reported further).
 pub const CC_STRUCTURE: u8 = 48;
 /// An operand has no symbol.
@@ -81,6 +84,8 @@ pub const CC_UNDEF: u8 = 49;
 /// A contract expression lacks the fact its denotation needs (`UnboxI64`: fixnum, `TupleField`:
 /// tuple of larger arity, `UnboxF64`: float).
 pub const CC_FACT: u8 = 50;
+/// A path whose `f` walk is empty does not end at a cut of lower `cut_rank` than its start.
+pub const CC_RANK: u8 = 51;
 
 const ARENA_SOFT_LIMIT: usize = 1 << 16;
 
@@ -315,26 +320,58 @@ struct St {
 
 /// Check certificate `cert` for pass input `f` and output `g`: `VALID` or a reject code.
 pub fn check_ssa(f: &SsaFunction, g: &SsaFunction, cert: &Cert) -> u8 {
+    check_ssa_work(f, g, cert, MAX_WORK_FACTOR).0
+}
+
+/// Rows + terminators of `f` and `g` (the unit of the work budget).
+pub fn work_size(f: &SsaFunction, g: &SsaFunction) -> u64 {
+    blocks_work(f) + blocks_work(g)
+}
+
+fn blocks_work(f: &SsaFunction) -> u64 {
+    let mut n: u64 = 0;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        n += f.blocks[b].instrs.len() as u64 + 1;
+        b += 1;
+    }
+    n
+}
+
+fn walk_work(f: &SsaFunction, blocks: &[u32]) -> u64 {
+    let mut n: u64 = 0;
+    let mut i = 0;
+    while i < blocks.len() {
+        n += f.blocks[blocks[i] as usize].instrs.len() as u64 + 1;
+        i += 1;
+    }
+    n
+}
+
+/// `check_ssa` with work factor `factor`; also returns the work charged (for measuring).
+pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64) -> (u8, u64) {
     let c = &cert.cut;
     if check_structure(f, g, c) != VALID {
-        return CC_STRUCTURE;
+        return (CC_STRUCTURE, 0);
     }
-    if cert.contracts.len() != c.inv.len() || cert.paths.len() != c.paths.len() {
-        return CC_FORMAT;
+    if cert.contracts.len() != c.inv.len()
+        || cert.paths.len() != c.paths.len()
+        || cert.cut_rank.len() != c.cuts.len()
+    {
+        return (CC_FORMAT, 0);
     }
+    let budget = factor.saturating_mul(work_size(f, g));
+    let mut work: u64 = 0;
     let mut i = 0;
     while i < cert.contracts.len() {
         let k = &cert.contracts[i];
         if !sorted_strict(&k.avail) || !sorted_strict(&k.live) || !claims_ok(c, i, k) {
-            return CC_FORMAT;
+            return (CC_FORMAT, 0);
         }
         if !fact_premises(c, i) {
-            return CC_FACT;
+            return (CC_FACT, 0);
         }
         i += 1;
-    }
-    if !paths_per_cut_ok(c) {
-        return CC_PATHS;
     }
     let mut st = St {
         sf: env_new(f),
@@ -362,18 +399,24 @@ pub fn check_ssa(f: &SsaFunction, g: &SsaFunction, cert: &Cert) -> u8 {
     let mut code = entry_ok(&mut ar, f, g, &mut st, cert);
     let mut p = 0;
     while p < c.paths.len() && code == VALID {
-        env_reset(&mut st.sf);
-        env_reset(&mut st.sg);
-        code = path(&mut ar, f, g, &mut st, cert, p);
-        if ar.overflow {
-            code = REJECT_SIZE;
-        }
-        if ar.nodes.len() > ARENA_SOFT_LIMIT {
-            ar.clear();
+        // Charged before the walk, so an over-budget certificate costs at most one path more.
+        work += walk_work(g, &c.paths[p].g_blocks) + walk_work(f, &c.paths[p].f_blocks);
+        if work > budget {
+            code = CC_WORK;
+        } else {
+            env_reset(&mut st.sf);
+            env_reset(&mut st.sg);
+            code = path(&mut ar, f, g, &mut st, cert, p);
+            if ar.overflow {
+                code = REJECT_SIZE;
+            }
+            if ar.nodes.len() > ARENA_SOFT_LIMIT {
+                ar.clear();
+            }
         }
         p += 1;
     }
-    code
+    (code, work)
 }
 
 /// Claims name `f` values of the cut's `MatchCtx` eqs; the entry cut has none.
@@ -427,26 +470,6 @@ fn fact_premises(c: &CutCert, ci: usize) -> bool {
             _ => true,
         };
         e += 1;
-    }
-    ok
-}
-
-fn paths_per_cut_ok(c: &CutCert) -> bool {
-    let mut cnt: Vec<u32> = Vec::new();
-    cnt.resize(c.cuts.len(), 0);
-    let mut ok = true;
-    let mut p = 0;
-    while p < c.paths.len() && ok {
-        let ci = find_cut(&c.cuts, c.paths[p].g_blocks[0]);
-        if ci == NONE {
-            ok = false;
-        } else {
-            cnt[ci as usize] += 1;
-            if cnt[ci as usize] as usize > MAX_PATHS_PER_CUT {
-                ok = false;
-            }
-        }
-        p += 1;
     }
     ok
 }
@@ -1592,6 +1615,9 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
         _ => {
             if end_cut == NONE {
                 return CC_END;
+            }
+            if p.f_blocks.is_empty() && cert.cut_rank[end_cut as usize] >= cert.cut_rank[ci] {
+                return CC_RANK;
             }
             code = f_end(ar, f, g, st, cert, ci, p, fo);
             if code != VALID {
