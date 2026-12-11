@@ -292,6 +292,11 @@ theorem trap_f0 (quiet : CodeQuietX86 codeF0 abi) (P : ProgF0 mabi prog ret)
   exact trap_plan quiet pcOfF0 trapNoSiteF0 h.running hop
     (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact bytesAt_of (by decide))
 
+/-- Whether an op is a label. -/
+def isLabelOp : Option mach.MachOp → Bool
+  | some (.Label _) => true
+  | _ => false
+
 /-- Whether an op is `Label l`. -/
 def labelIs (l : Nat) : Option mach.MachOp → Bool
   | some (.Label x) => x.val == l
@@ -750,6 +755,136 @@ theorem other_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
     · exact jmpBack_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
     · exact (noLab (by decide) hf hk (l := 2#u32) rfl).elim
     · exact retGroup_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+
+/-! ## The invariant is closed under `MachEvStep` -/
+
+theorem crit_of_jcc {f k : Nat} (h : jccF0 f k = true) : critF0 f k = true := by
+  unfold jccF0 at h; unfold critF0
+  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h ⊢
+  omega
+
+theorem crit_of_tail {f k : Nat} (h : tailF0 f k = true) : critF0 f k = true := by
+  unfold tailF0 at h; unfold critF0
+  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h ⊢
+  omega
+
+theorem crit_succ {f k : Nat} (h : critF0 f (k + 1) = true) :
+    (f = 1 ∧ 7 ≤ k ∧ k ≤ 10) ∨ (f = 2 ∧ 9 ≤ k ∧ k ≤ 12) := by
+  unfold critF0 at h
+  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  omega
+
+theorem crit_zero (f : Nat) : critF0 f 0 = false := by
+  unfold critF0; simp
+
+/-- No label of F0 lies in the stretch. -/
+theorem crit_label {f k : Nat} {l : Std.U32} (f3 : f < 3) (h : LabelAt (opsF0 f) l k) :
+    critF0 f k = false := by
+  have lt := (List.getElem?_eq_some_iff.mp h).1
+  have key : ∀ f, f < 3 → ∀ k, k < (opsF0 f).length →
+      isLabelOp (opsF0 f)[k]? = true → critF0 f k = false := by decide
+  exact key f f3 k lt (by unfold LabelAt at h; rw [h]; rfl)
+
+/-- An op `MachStep` has no step at. -/
+theorem machStep_nonLocal {ops : List mach.MachOp} {m m' : MState} {op : mach.MachOp}
+    (h : MachStep ops m m') (hop : ops[m.pc]? = some op) (nl : nonLocalOp op = true) : False := by
+  cases h <;> (try simp_all [nonLocalOp]) <;> (subst_vars; simp [nonLocalOp] at nl)
+
+theorem shift_pc' (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) :
+    (m.shift op d n amt).pc = m.pc := by
+  unfold MState.shift; dsimp only; split <;> simp [MState.set, MState.setFlags]
+
+theorem floatNeg_pc' (m : MState) (d s : Nat) : (m.floatNeg d s).pc = m.pc := by
+  unfold MState.floatNeg; dsimp only; split <;> simp [MState.set]
+
+/-- A local step goes to the next op or to a label. -/
+theorem machStep_land {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops m m') :
+    m'.pc = m.pc + 1 ∨ ∃ l, LabelAt ops l m'.pc := by
+  cases h
+  all_goals first
+    | exact Or.inr ⟨_, ‹LabelAt _ _ _›⟩
+    | exact Or.inl rfl
+    | (left; simp only [MState.adv, MState.alu_pc, shift_pc', floatNeg_pc']; done)
+
+theorem machStep_cmpRI {ops : List mach.MachOp} {m m' : MState} {a : Std.U8} {imm : Std.I32}
+    (h : MachStep ops m m') (hop : ops[m.pc]? = some (.CmpRI a imm)) :
+    m' = (m.setFlags (some (m.regs a.val, imm.bv.signExtend 64))).adv := by
+  cases h
+  all_goals first
+    | (exfalso; simp_all; done)
+    | (rename_i hop' _; rw [hop] at hop'; injection hop' with e; injection e with e1 e2
+       subst e1 e2; rfl)
+
+theorem machStep_jcc {ops : List mach.MachOp} {m m' : MState} {c : mach.Cond} {l : Std.U32}
+    (h : MachStep ops m m') (hop : ops[m.pc]? = some (.Jcc c l)) :
+    (∃ k, LabelAt ops l k ∧ m' = m.goto k) ∨ (m.condition c = some false ∧ m' = m.adv) := by
+  cases h
+  all_goals first
+    | (exfalso; simp_all; done)
+    | (rename_i hop' _ hl; rw [hop] at hop'; injection hop' with e; injection e with e1 e2
+       subst e1 e2; exact Or.inl ⟨_, hl, rfl⟩)
+    | (rename_i hop' hc; rw [hop] at hop'; injection hop' with e; injection e with e1 e2
+       subst e1 e2; exact Or.inr ⟨hc, rfl⟩)
+
+/-- **A local step keeps the stretch facts.** -/
+theorem local_keeps {f : Nat} {m m' : MState} (f3 : f < 3) (xr : BitVec 64)
+    (mstep : MachStep (opsF0 f) m m')
+    (c : critF0 f m.pc = true → m.regs 0 = 0 ∨ m.regs 0 = xr)
+    (j : jccF0 f m.pc = true → m.flags = some (m.regs 0, 0)) :
+    (critF0 f m'.pc = true → m'.regs 0 = 0 ∨ m'.regs 0 = xr) ∧
+    (jccF0 f m'.pc = true → m'.flags = some (m'.regs 0, 0)) ∧
+    (tailF0 f m'.pc = true → m'.regs 0 = xr) := by
+  have none_of : critF0 f m'.pc = false →
+      (critF0 f m'.pc = true → m'.regs 0 = 0 ∨ m'.regs 0 = xr) ∧
+      (jccF0 f m'.pc = true → m'.flags = some (m'.regs 0, 0)) ∧
+      (tailF0 f m'.pc = true → m'.regs 0 = xr) := by
+    intro out
+    refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+    · rw [out] at h; cases h
+    · rw [crit_of_jcc h] at out; cases out
+    · rw [crit_of_tail h] at out; cases out
+  by_cases hcmp : (f = 1 ∧ m.pc = 8) ∨ (f = 2 ∧ m.pc = 10)
+  · have hop : (opsF0 f)[m.pc]? = some (.CmpRI 0#u8 0#i32) := by
+      rcases hcmp with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] <;> rfl
+    have cr : critF0 f m.pc = true := by rcases hcmp with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] <;> rfl
+    rw [machStep_cmpRI mstep hop]
+    refine ⟨fun _ => c cr, fun _ => rfl, fun ht => ?_⟩
+    exfalso
+    change tailF0 f (m.pc + 1) = true at ht
+    rcases hcmp with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] at ht <;> revert ht <;> decide
+  by_cases hjc : (f = 1 ∧ m.pc = 9) ∨ (f = 2 ∧ m.pc = 11)
+  · have hop : (opsF0 f)[m.pc]? = some (.Jcc .Eq 2#u32) := by
+      rcases hjc with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] <;> rfl
+    have cr : critF0 f m.pc = true := by rcases hjc with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] <;> rfl
+    have jj : jccF0 f m.pc = true := by rcases hjc with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] <;> rfl
+    have fl := j jj
+    rcases machStep_jcc mstep hop with ⟨k, hl, rfl⟩ | ⟨hcond, rfl⟩
+    · exact none_of (crit_label f3 hl)
+    · have hne : m.regs 0 ≠ 0 := by
+        rw [MState.condition_of_flags m .Eq (by intro h; cases h) fl] at hcond
+        simpa [cmpCond] using hcond
+      have rx : m.regs 0 = xr := by rcases c cr with h | h; exact absurd h hne; exact h
+      refine ⟨fun _ => Or.inr rx, fun hj' => ?_, fun _ => rx⟩
+      exfalso
+      change jccF0 f (m.pc + 1) = true at hj'
+      rcases hjc with ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> rw [h] at hj' <;> revert hj' <;> decide
+  -- every other local op lands outside the stretch
+  apply none_of
+  rcases machStep_land mstep with hpc | ⟨l, hl⟩
+  · rw [hpc]
+    cases hc : critF0 f (m.pc + 1)
+    · rfl
+    · exfalso
+      rcases crit_succ hc with ⟨rfl, lo, hi⟩ | ⟨rfl, lo, hi⟩
+      · have : m.pc = 7 ∨ m.pc = 10 := by omega
+        rcases this with h | h
+        · exact machStep_nonLocal mstep (by rw [h]; rfl) rfl
+        · exact machStep_nonLocal mstep (by rw [h]; rfl) rfl
+      · have : m.pc = 9 ∨ m.pc = 12 := by omega
+        rcases this with h | h
+        · exact machStep_nonLocal mstep (by rw [h]; rfl) rfl
+        · exact machStep_nonLocal mstep (by rw [h]; rfl) rfl
+  · exact crit_label f3 hl
 
 end
 
