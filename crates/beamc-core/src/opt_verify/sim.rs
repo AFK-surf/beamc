@@ -327,6 +327,10 @@ struct St {
     next_bar: usize,
     /// Where the last rejection arose: (block, row, on the `f` side); `NONE` rows for ends.
     at: (u32, u32, bool),
+    /// Same-exit rule (`f` only): an undecided fallible row of the current `f` block was run as
+    /// not failing because the walk owes a failure exit into this block later in the same `f`
+    /// block, with only floating rows (and markers) in between. `NONE` when nothing is owed.
+    owe: u32,
 }
 
 /// How a block's run left it.
@@ -535,8 +539,9 @@ fn run_row(
     k: usize,
     args: Vec<u32>,
     takes: bool,
-    has_edge: bool,
+    edge_t: u32,
 ) -> (u8, bool) {
+    let has_edge = edge_t != NONE;
     let fun = match role {
         Role::G => g,
         Role::F => f,
@@ -563,13 +568,29 @@ fn run_row(
         (VALID, false)
     } else if floating {
         if s.fails != NONE && !literal(ar, st, role, s.fails, takes) {
-            (REJECT_DECIDE, false)
+            // Same-exit rule: `f` may run an undecided fallible row as not failing when its
+            // failure edge enters the block a later row of this block leaves through.
+            if role == Role::F && !takes && has_edge && (st.owe == NONE || st.owe == edge_t) {
+                st.owe = edge_t;
+                set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
+                (VALID, false)
+            } else {
+                (REJECT_DECIDE, false)
+            }
         } else if takes {
-            (VALID, true)
+            if st.owe == NONE || st.owe == edge_t {
+                st.owe = NONE;
+                (VALID, true)
+            } else {
+                (REJECT_DECIDE, false)
+            }
         } else {
             set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
             (VALID, false)
         }
+    } else if st.owe != NONE {
+        // Nothing observable may run while a failure exit is owed.
+        (REJECT_DECIDE, false)
     } else if guarded {
         set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
         (VALID, false)
@@ -615,6 +636,7 @@ fn run_block(
     let mut left = false;
     // Index of the next failure edge among the block's rows (arm numbering).
     let mut edge_no: u32 = 0;
+    st.owe = NONE;
     let mut k = 0;
     while k < blk.instrs.len() && code == VALID && !left {
         let ins = &blk.instrs[k];
@@ -632,7 +654,11 @@ fn run_block(
         if any_none(&args) {
             code = REJECT_UNDEF;
         } else {
-            let r = run_row(ar, f, g, st, role, b, k, args, takes, edge.is_some());
+            let et = match edge {
+                Some(t) => t.0,
+                None => NONE,
+            };
+            let r = run_row(ar, f, g, st, role, b, k, args, takes, et);
             code = r.0;
             left = r.1;
             if code != VALID {
@@ -652,6 +678,11 @@ fn run_block(
     }
     if left {
         return out;
+    }
+    if st.owe != NONE {
+        // The owed failure exit was not taken in this block.
+        st.at = (b as u32, NONE, role == Role::F);
+        return Out::Bad(REJECT_DECIDE);
     }
     run_term(ar, f, g, st, c, ci, role, &blk.term, arm - edge_no)
 }
@@ -1538,7 +1569,7 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
     let sf = env_new(f);
     let sg = env_new(g);
     let live = live_at_cuts(g, &sg, c);
-    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false) };
+    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE };
     let mut code = cuts_avail(f, g, &av, &st, c);
     let mut ar = Arena::new();
     if code == VALID {

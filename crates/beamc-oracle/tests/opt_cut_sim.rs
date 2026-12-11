@@ -73,6 +73,28 @@ fn first_const_small(f: &SsaFunction) -> Option<(usize, usize)> {
     None
 }
 
+/// The overflow target of an overflow-checked `Add` / `Sub` / `Mul`.
+fn overflow_of(i: &SsaInstr) -> Option<beamc_core::ssa::BlockId> {
+    match i {
+        SsaInstr::Add { overflow, .. } | SsaInstr::Sub { overflow, .. } | SsaInstr::Mul { overflow, .. } => *overflow,
+        _ => None,
+    }
+}
+
+fn set_overflow(i: &mut SsaInstr, t: beamc_core::ssa::BlockId) {
+    match i {
+        SsaInstr::Add { overflow, .. } | SsaInstr::Sub { overflow, .. } | SsaInstr::Mul { overflow, .. } => *overflow = Some(t),
+        _ => unreachable!(),
+    }
+}
+
+fn arith_dst(i: &SsaInstr) -> beamc_core::ssa::ValId {
+    match i {
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => *dst,
+        _ => unreachable!(),
+    }
+}
+
 type Pass = fn(&mut SsaFunction);
 
 fn one(c: &mut Count, f: &SsaFunction) {
@@ -134,6 +156,62 @@ fn one(c: &mut Count, f: &SsaFunction) {
                     }
                 }
                 mutant_with(c, "swap arms", f, &g, &cert);
+            }
+        }
+    }
+    // Adjacent overflow-checked arithmetic rows swapped (what the scheduler does), with a
+    // certificate that maps each failure arm to the same row's arm in `f`: accepted when both
+    // fail into the same block (same-exit rule), a mutant otherwise.
+    'swap: for (b, blk) in f.blocks.iter().enumerate() {
+        let mut e = 0u32;
+        for k in 0..blk.instrs.len().saturating_sub(1) {
+            let (x, y) = (&blk.instrs[k], &blk.instrs[k + 1]);
+            let ex = beamc_core::ssa::verify::instr_edge(x);
+            if let (Some(tx), Some(ty)) = (overflow_of(x), overflow_of(y)) {
+                let mut uy = Vec::new();
+                beamc_core::ssa::verify::instr_uses(y, &mut uy);
+                let dx = arith_dst(x);
+                if !uy.contains(&dx) {
+                    let mut g = f.clone();
+                    g.blocks[b].instrs.swap(k, k + 1);
+                    let mut cert = cut::identity_cert(f);
+                    for q in cert.paths.iter_mut() {
+                        for i in 0..q.g_blocks.len() {
+                            if q.g_blocks[i] as usize == b && q.f_blocks.get(i) == Some(&(b as u32)) {
+                                if q.g_arms[i] == e {
+                                    q.f_arms[i] = e + 1;
+                                } else if q.g_arms[i] == e + 1 {
+                                    q.f_arms[i] = e;
+                                }
+                            }
+                        }
+                    }
+                    if tx == ty {
+                        let r = check(f, &g, &cert);
+                        tally(c, "same-exit swap", r);
+                        if r != VALID && c.notes.len() < 30 {
+                            c.notes.push(format!("same-exit swap f{} b{b} k{k} rejected {r}", f.id.0));
+                        }
+                        // Soundness: `f`'s first row now fails into a fresh dead-end block of its
+                        // own, so its outcome matters; the owed exit no longer matches.
+                        let mut f2 = f.clone();
+                        let nb = beamc_core::ssa::BlockId(f2.blocks.len() as u32);
+                        f2.blocks.push(beamc_core::ssa::SsaBlock { id: nb, params: vec![], instrs: vec![], term: SsaTerm::Unreachable });
+                        set_overflow(&mut f2.blocks[b].instrs[k], nb);
+                        let r2 = check(&f2, &g, &cert);
+                        tally(c, "other-exit owe (mutant)", r2);
+                        c.mutants += 1;
+                        if r2 == VALID && c.misses.len() < 30 {
+                            c.misses.push(format!("other-exit owe: f{} accepted", f.id.0));
+                        }
+                    } else {
+                        mutant_with(c, "other-exit swap", f, &g, &cert);
+                    }
+                    break 'swap;
+                }
+            }
+            if ex.is_some() {
+                e += 1;
             }
         }
     }
