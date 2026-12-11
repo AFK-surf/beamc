@@ -3,6 +3,7 @@ import BeamcProofs.Top.F0.RunData
 import BeamcProofs.Top.F0.LinksWitness
 import BeamcProofs.Top.F0.LiftWitness
 import BeamcProofs.Top.F0.LiteralsWitness
+import BeamcProofs.Top.F0.Compose
 
 /-!
 # F0 end to end: the top theorem on one program, with what is still missing as parameters
@@ -124,10 +125,29 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (redsSites : ∀ call process native, model.boot obj call process native →
       ∀ trace reached, EventPath (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) native trace reached →
         ∀ c, obj.redsSites ((x86RedsBackend obj.text).pc reached.cpu) = some c → ∃ taken t, (x86RedsBackend obj.text).check reached.cpu c taken t)
-    (compose : (∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s →
-        SsaToMach.CoversFull (loweredProgram stF0.optimized stF0.low) s (place s) (frames s)) →
-      DriverAgrees obj img → model.Coherent →
-      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj LinksWitness.f0Lowered)
+    -- SPLIT: compose f0_backend_simulates f0_backend_progress
+    -- BACKEND-COMPOSE on F0 (`Top/F0/Compose.lean`): the `MachEv` program and certificate of the
+    -- run (witness), the second hop's premises (V2, `Sim/F0/Hop.lean`) and the first hop
+    -- (native → `MachEv`: `FirstHop`, F0-BOOT `BootStart`, local progress `FirstHopLocal`).
+    -- `compose`'s antecedents are not passed on, on purpose: here they are in the scope of every
+    -- one of these parameters, given by the same caller (`DriverAgrees obj img` is `trace.agrees`,
+    -- `model.Coherent` is `coherent`, `GcCovered` is proved: `BackendParts.gcCovered`).
+    (abi : Sim.MachEv.Abi)
+    (prog : Sim.MachEv.Prog)
+    (cert : Sim.MachRel.Cert)
+    (thunkOf : Nat → Option Sim.MachEv.ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64))
+    (hopOk : Sim.F0.HopOk World Sim.MachEv.Arch.x86 abi prog cert
+      (loweredProgram stF0.optimized stF0.low) LinksWitness.f0Lowered thunkOf unpack exportOf)
+    (erased : Sim.F0.ExitStacktraceErased abi)
+    (traces : Sim.F0.TraceReprTotal abi)
+    (progFuncs : prog.funcs = Sim.F0.f0Funcs)
+    (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj abi prog
+      thunkOf unpack exportOf)
+    (bootStart : BootStart model obj abi prog cert LinksWitness.f0Lowered thunkOf unpack exportOf
+      firstHop)
+    (firstLocal : FirstHopLocal firstHop)
     -- OPEN-FIELDS-END
     :
     ∃ source, SourceProgramOf model.link stF0.beam source ∧
@@ -168,6 +188,9 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       entries := entries
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
-      compose := fun gc agrees coh => compose gc agrees coh })
+      compose := fun _ _ _ =>
+        { simulates := f0_backend_simulates hopOk erased firstHop bootStart
+          progress := f0_backend_progress hopOk erased traces progFuncs firstHop bootStart
+            firstLocal } })
 
 end BeamcProofs.Top.F0
