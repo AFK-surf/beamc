@@ -1221,6 +1221,111 @@ theorem cold2_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
       by decide, zoneStub plain (Or.inl ⟨by decide, by decide⟩) (by decide), rfl⟩
     (by decide) P.roots2 (by simp)
 
+/-! ## The assembly -/
+
+/-- Whether an op is a runtime call (has a `calleeAt`). -/
+def isCallOp : Option mach.MachOp → Bool
+  | some (.CallRt _ _) => true
+  | some (.GrowStack _) => true
+  | some (.CallFunc _ _) => true
+  | _ => false
+
+/-- A label's block is the next op's: same address, same depth, a block start, not a call. -/
+theorem label_facts : ∀ f, f < 3 → ∀ pc, pc < (opsF0 f).length → isLabelOp (opsF0 f)[pc]? = true →
+    addrF0 f (pc + 1) = addrF0 f pc ∧ depF0 f (pc + 1) = depF0 f pc ∧
+    (startF0 f pc = true → startF0 f (pc + 1) = true) ∧ isCallOp (opsF0 f)[pc + 1]? = false := by
+  decide
+
+theorem label_facts_of (P : ProgF0 mabi prog ret) {f pc : Nat} {l : Std.U32}
+    (hl : prog.opAt f pc = some (.Label l)) :
+    f < 3 ∧ addrF0 f (pc + 1) = addrF0 f pc ∧ depF0 f (pc + 1) = depF0 f pc ∧
+    (startF0 f pc = true → startF0 f (pc + 1) = true) ∧ isCallOp (opsF0 f)[pc + 1]? = false := by
+  have f3 := func_lt_opAt P hl
+  rw [opAt_f0 P.funcs f3] at hl
+  have lt := (List.getElem?_eq_some_iff.mp hl).1
+  exact ⟨f3, label_facts f f3 pc lt (by rw [hl]; rfl)⟩
+
+/-- **The running blocks of F0** (`runningPlan_of`): labels merge into the next op's block, the
+other ops by `other_f0`; the yield sites by `yield1_f0` / `cold2_f0`; the apply call group by
+`ApplyPlanX86` (OPEN). -/
+theorem runningPlanF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (T : TblF0 (W := W) tbl thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
+      depF0 startF0) :
+    RunningPlan codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret depF0
+      startF0 (invF0 prog) := by
+  have S : SitesF0 relocs abi runtime mabi prog tbl ret := {
+    yield1 := yield1_f0 quiet plain P T.table yrel thunk kill
+    cold2 := cold2_f0 quiet plain P T.table yrel thunk kill
+    apply := by
+      intro t ms f k hfk h guard
+      have f3 : f < 3 := by omega
+      have h0 := h.op P f3 0
+      have h1 := h.op P f3 1
+      simp only [Nat.add_zero] at h0
+      have hop1 : (opsF0 f)[k + 1]? = some (.CallFunc (0xfffffffc#u32) (1#u32)) := by
+        rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+      obtain ⟨d, v, hop0⟩ : ∃ d v, (opsF0 f)[k]? = some (.MovRI d v) := by
+        rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨_, _, rfl⟩
+      have hk := T.apply f3 hop1
+      exact apply t ms d v _ _ .applyMfaPacked h.running h.pending h.frames h.rel h.top h.facts
+        (by rw [h.hf, h.hk]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide)
+        guard (h0.trans hop0) (h1.trans hop1)
+        (by rw [T.table]; exact hk) }
+  have la : ∀ f pc l, prog.opAt f pc = some (.Label l) →
+      opAddrOf prog f (pc + 1) = opAddrOf prog f pc := by
+    intro f pc l hl
+    obtain ⟨f3, ha, -⟩ := label_facts_of P hl
+    rw [P.addr f f3]; exact ha
+  have ld : ∀ f pc l, prog.opAt f pc = some (.Label l) → depF0 f (pc + 1) = depF0 f pc :=
+    fun f pc l hl => (label_facts_of P hl).2.2.1
+  have lc : ∀ f pc l, prog.opAt f pc = some (.Label l) → tbl.calleeAt prog f (pc + 1) = none := by
+    intro f pc l hl
+    obtain ⟨f3, -, -, -, nc⟩ := label_facts_of P hl
+    unfold AbiTable.calleeAt
+    rw [opAt_f0 P.funcs f3]
+    revert nc
+    cases (opsF0 f)[pc + 1]? with
+    | none => intro; rfl
+    | some op => cases op <;> simp [isCallOp]
+  have ls : ∀ f pc l, prog.opAt f pc = some (.Label l) → startF0 f pc = true →
+      startF0 f (pc + 1) = true :=
+    fun f pc l hl => (label_facts_of P hl).2.2.2.1
+  intro t ms
+  exact runningPlan_of (invF0_closed P T) la ld lc ls
+    (fun running pending frames rel top facts starts inv guard nonLabel =>
+      other_f0 quiet plain P S running pending frames rel top facts starts inv guard nonLabel)
+
+/-- **The first hop on the F0 sample, x86-64 (B4)**: the ranked simulation of the ISA run of the
+certified F0 image by `MachEv` over the F0 program. Premises: the code is quiet (`CodeQuietX86`),
+the relocation facts (`BodyPlain`, the yield thunk's relocation), the F0 program data
+(`ProgF0`) and table (`TblF0`), the yield thunk's contract and kill end, the return landing,
+and `ApplyPlanX86` (OPEN). -/
+noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (T : TblF0 (W := W) tbl thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
+      depF0 startF0)
+    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none) :
+    RankedSimulationRel (X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0)
+      (EventFinal abi) (MachEvStep Arch.x86 mabi prog tbl runtime)
+      (MachEv.Ends Arch.x86 mabi prog tbl) (Guard Arch.x86 mabi prog tbl) :=
+  x86FirstHop (invF0 prog) (fun ha e => invF0_closed P T ha e)
+    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite trapNoSiteF0
+
 end
 
 end BeamcProofs.Top.F0.FirstHopX86
