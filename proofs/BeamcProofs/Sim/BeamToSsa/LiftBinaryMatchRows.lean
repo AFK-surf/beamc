@@ -468,7 +468,8 @@ def binaryEnsureAtLeastProgram (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : s
 read goes to the common failure return. -/
 theorem binary_ensure_at_least_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (external : Exports) (width : U64) (guardUnit readUnit : U32)
-    (input context flag size result onMiss : ssa.ValId) :
+    (input context flag size result onMiss : ssa.ValId)
+    (flagBool : f.val_types.val[flag.val]? = some .Bool) :
     let core := binaryEnsureAtLeastProgram p f b width guardUnit readUnit input context flag size result onMiss
     let operand := CoreToFullSsa.operand b.params.val
     let slot := CoreToFullSsa.slot b.params.val
@@ -501,8 +502,16 @@ theorem binary_ensure_at_least_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (
       (readMatch readUnit .binary context size result 2#u32) link = none := rfl
   have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
     simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, readInstructions, rejectedRead]
+  -- The guard's flag is `Bool`-typed (it feeds the branch), so its result stays raw (`resultRep`).
+  have raw : CoreToFullSsa.boxedFor fn [flag] = false := by
+    simp only [CoreToFullSsa.boxedFor]
+    rw [show fn.val_types.val[flag.val]? = some .Bool from flagBool]
+  have entryLowered : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+      some ([startRow, .prim ⟨.bsEnsureAtLeast width.val guardUnit.val (CoreToFullSsa.boxedFor fn [flag]),
+        [operand context], [slot flag], none⟩, branchRow].map LiftSsaExt.Block.reference) := rfl
   have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
-      some ([startRow, guardRow, branchRow].map LiftSsaExt.Block.reference) := rfl
+      some ([startRow, guardRow, branchRow].map LiftSsaExt.Block.reference) := by
+    rw [entryLowered, raw]
   have readCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link reader =
       some ([readRow, returned].map LiftSsaExt.Block.reference) := rfl
   have missCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link miss =
