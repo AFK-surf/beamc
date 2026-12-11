@@ -211,14 +211,14 @@ theorem linked_caught_raise {core : ssa.SsaProgram} {f : ssa.SsaFunction}
           (dsts.val.map (CoreToFullSsa.slot entry.params.val)) handler) := by
   obtain ⟨entry, _, head, _, _, linked⟩ := LiftSsaExt.linked_rows_at projected installed placed row block atRow
   obtain ⟨actual, lowering, fetched⟩ := linked index _ atIndex
-  have expected : LiftSsaExt.instr core.atom_table.val f base entry.params.val
+  have expected : LiftSsaExt.instr (.ofProgram core) f base entry.params.val
       (.Prim dsts op.core args (some edge)) (CoreToFullSsa.programLink core) =
       some (.caughtPrimitive op.model (args.val.map (CoreToFullSsa.operand entry.params.val))
         (dsts.val.map (CoreToFullSsa.slot entry.params.val)) handler) := by
     cases op with
     | fixed =>
       simpa only [RaiseOp.core, RaiseOp.model, abi.EXC_ERROR] using
-        (LiftSsaExt.raise_instruction (names := core.atom_table.val) (entry := entry.params.val)
+        (LiftSsaExt.raise_instruction (names := .ofProgram core) (entry := entry.params.val)
           (link := CoreToFullSsa.programLink core) (args := args) (dsts := dsts) atEdge noParams target)
     | runtimeRaise raw => exact LiftSsaExt.runtime_raise_instruction raw atEdge noParams target
   change LiftSsaExt.instr _ _ _ _ _ _ = some actual at lowering

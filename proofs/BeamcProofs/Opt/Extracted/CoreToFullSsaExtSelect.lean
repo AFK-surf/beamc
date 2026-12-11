@@ -107,11 +107,11 @@ theorem exec_lowerSelect (runtime : Runtime World) (p : Program) (s : State Worl
 
 /-! ## Arity test -/
 
-theorem primExt_testArity {names : List String} {n : U32} :
+theorem primExt_testArity {names : ExtCtx} {n : U32} :
     primExt names (.TestArity n) = some (.tupleArity n.val) := rfl
 
 /-- An uncaught arity test is an extended primitive row. -/
-theorem instrExt_testArity {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_testArity {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {n : U32}
     {dsts args : alloc.vec.Vec ssa.ValId} :
     instrExt names f base entry (.Prim dsts (.TestArity n) args none) link resume =

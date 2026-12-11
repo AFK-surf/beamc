@@ -34,7 +34,7 @@ inductive Primitive where
 definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
 export BeamcProofs.Opt.Extracted.CoreToFullSsa (exceptionClass createBinSegment utfBinSegment
   createBinWithUtf flagEndian utfEncoding getFloat switchKey isRuntimeCheck afterReductionHeader handlerAt exceptionTarget callEdge
-  rawFailure rawFailure_eq matchStringBits testPrim boolRep)
+  rawFailure rawFailure_eq matchStringBits testPrim boolRep recordRef putRecordExt)
 export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 
 /-- An integer read with its byte order and signedness taken from the flags
@@ -42,12 +42,12 @@ export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 private def getInteger (unit flags : U32) : Option Primitive :=
   some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2)))
 
-def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
+def prim (names : CoreToFullSsa.ExtCtx) (op : ssa.PrimOp) : Option Primitive :=
   match CoreToFullSsa.prim op with
   | some old => some (.reference old)
   | none =>
     match op with
-    | .Cmp kind => some (.comparison names kind)
+    | .Cmp kind => some (.comparison names.names kind)
     | .TypeTest .Atom => some .isAtom
     | .TypeTest .Tuple => some .isTuple
     | .TypeTest .Map => some .isMap
@@ -78,9 +78,12 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
     | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
+    | .GetRecordField record field => some (.reference (.getRecordField (recordRef record) field.val))
+    | .PutRecord record create keys =>
+      (putRecordExt names record create (keys.val.map (·.val))).map .reference
     | _ => none
 
-private theorem prim_create_cons {names : List String} {unit : U32}
+private theorem prim_create_cons {names : CoreToFullSsa.ExtCtx} {unit : U32}
     {full tail : alloc.vec.Vec ssa.BsSegment} {head : ssa.BsSegment} {segment : BinSegment}
     {suffix : List BinSegment}
     (segments : full.val = head :: tail.val) (lowered : createBinSegment head = some segment)
@@ -95,7 +98,7 @@ private theorem prim_create_cons {names : List String} {unit : U32}
 
 /-- A floating construction segment uses a value and its separate size
 operand in either byte order. The same accepted suffix follows it. -/
-theorem prim_create_float_prefix {names : List String} {unit floatUnit : U32}
+theorem prim_create_float_prefix {names : CoreToFullSsa.ExtCtx} {unit floatUnit : U32}
     {bytes : alloc.vec.Vec U8} {full tail : alloc.vec.Vec ssa.BsSegment} {suffix : List BinSegment}
     (little : Bool)
     (segments : full.val = ⟨.Float, floatUnit, if little then 2#u32 else 0#u32, bytes⟩ :: tail.val)
@@ -106,7 +109,7 @@ theorem prim_create_float_prefix {names : List String} {unit floatUnit : U32}
 
 /-- Both append descriptors read the input bitstring and one ignored size
 operand. Their unit applies to the entire input, before any suffix is built. -/
-theorem prim_create_append_prefix {names : List String} {unit appendUnit flags : U32}
+theorem prim_create_append_prefix {names : CoreToFullSsa.ExtCtx} {unit appendUnit flags : U32}
     {bytes : alloc.vec.Vec U8} {full tail : alloc.vec.Vec ssa.BsSegment} {suffix : List BinSegment}
     (privateAppend : Bool)
     (segments : full.val =
@@ -118,7 +121,7 @@ theorem prim_create_append_prefix {names : List String} {unit appendUnit flags :
 
 /-- An inline string can precede any supported construction suffix. The
 literal's flags do not affect the bytes or consume an argument. -/
-theorem prim_create_literal_prefix {names : List String} {unit strUnit flags : U32}
+theorem prim_create_literal_prefix {names : CoreToFullSsa.ExtCtx} {unit strUnit flags : U32}
     {bytes : alloc.vec.Vec U8} {full tail : alloc.vec.Vec ssa.BsSegment} {suffix : List BinSegment}
     (segments : full.val = ⟨.String, strUnit, flags, bytes⟩ :: tail.val)
     (fits : bytes.val.length < 2 ^ 32) (aligned : (bytes.val.length * 8) % max 1 strUnit.val = 0)
@@ -133,7 +136,7 @@ theorem prim_create_literal_prefix {names : List String} {unit strUnit flags : U
   exact prim_create_cons segments head translated
 
 /-- Reject an unencodable literal descriptor before emitting any SSA row. -/
-theorem prim_create_literal_rejected {names : List String} {unit strUnit flags : U32}
+theorem prim_create_literal_rejected {names : CoreToFullSsa.ExtCtx} {unit strUnit flags : U32}
     {bytes : alloc.vec.Vec U8} {full : alloc.vec.Vec ssa.BsSegment} {tail : List ssa.BsSegment}
     (segments : full.val = ⟨.String, strUnit, flags, bytes⟩ :: tail)
     (invalid : ¬ (bytes.val.length < 2 ^ 32 ∧
@@ -147,7 +150,7 @@ theorem prim_create_literal_rejected {names : List String} {unit strUnit flags :
 
 /-- Success carries the operands expected by FullSSA. Previously supported
 primitives use the original layout, and UTF construction adapts its sizes. -/
-def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List FullSsa.Operand) :
+def primitiveWithOperands (names : CoreToFullSsa.ExtCtx) (op : ssa.PrimOp) (args : List FullSsa.Operand) :
     Option (Primitive × List FullSsa.Operand) :=
   match prim names op with
   | some translated => some (translated, args)
@@ -160,12 +163,12 @@ def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List F
       return (Primitive.reference (.bsCreateBin segments), operands)
     | _ => none
 
-@[simp] theorem primitiveWithOperands_of_prim {names : List String} {op : ssa.PrimOp}
+@[simp] theorem primitiveWithOperands_of_prim {names : CoreToFullSsa.ExtCtx} {op : ssa.PrimOp}
     {translated : Primitive} (args : List FullSsa.Operand) (known : prim names op = some translated) :
     primitiveWithOperands names op args = some (translated, args) := by
   simp [primitiveWithOperands, known]
 
-theorem prim_reference {names : List String} {op : ssa.PrimOp} {old : Spec.Prim}
+theorem prim_reference {names : CoreToFullSsa.ExtCtx} {op : ssa.PrimOp} {old : Spec.Prim}
     (existing : CoreToFullSsa.prim op = some old) :
     prim names op = some (.reference old) := by
   simp [prim, existing]
@@ -286,7 +289,7 @@ private def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : Primitive)
     | .reference old => .reference (.prim ⟨old, args, writes, lowered⟩)
     | _ => .primitive op args writes lowered
 
-def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+def instr (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : CoreToFullSsa.Link) : Option Block :=
   match callEdge i with
   | some (ordinary, edge) =>
@@ -333,7 +336,8 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
         | .TypeTest .Reference, _, _ | .TypeTest .Port, _, _ | .TypeTest .Binary, _, _
         | .TypeTest .Bitstring, _, _ | .TypeTest .List, _, _ | .TypeTest .Function, _, _
         | .TypeTest .Boolean, _, _ | .TypeTest .AnyNativeRecord, _, _
-        | .IsTaggedTuple _ _, _, _ | .IsFunctionArity, _, _ | .IsNativeRecord _, _, _ => do
+        | .IsTaggedTuple _ _, _, _ | .IsFunctionArity, _, _ | .IsNativeRecord _, _, _
+        | .IsRecordAccessible _, _, _ => do
           let test ← testPrim op
           let boxed ← boolRep f dsts.val
           let failure ← (coreLowering% continuation) f base fail
@@ -348,7 +352,7 @@ def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List
 
 /-- The exact-width command of BS_MATCH has the same linked row as
 BS_TEST_TAIL2, including its destinations and any failure continuation. -/
-theorem ensure_exactly_instr (names : List String) (f : ssa.SsaFunction) (base : Nat)
+theorem ensure_exactly_instr (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat)
     (entry : List ssa.ValId) (link : CoreToFullSsa.Link)
     (dsts args : alloc.vec.Vec ssa.ValId) (failure : Option ssa.BlockId) (width : U64) :
     instr names f base entry (.Prim dsts (.BsEnsureExactly width) args failure) link =
@@ -356,7 +360,7 @@ theorem ensure_exactly_instr (names : List String) (f : ssa.SsaFunction) (base :
 
 /-- A translated binary construction uses its projected operands and the
 same ordinary failure continuation as the other bitstring primitives. -/
-theorem binary_create_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem binary_create_instruction {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {unit : U32}
     {descriptors : alloc.vec.Vec ssa.BsSegment} {segments : List BinSegment}
     {dsts args : alloc.vec.Vec ssa.ValId} {edge : ssa.BlockId} {target : ssa.SsaBlock}
@@ -372,7 +376,7 @@ theorem binary_create_instruction {names : List String} {f : ssa.SsaFunction} {b
   simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, projected, next,
     primitiveBlock, exceptionTarget, ordinary]
 
-theorem landing_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem landing_instruction {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (kind : HandlerKind)
     (dsts : alloc.vec.Vec ssa.ValId) :
     instr names f base entry (.Prim dsts (match kind with
@@ -381,7 +385,7 @@ theorem landing_instruction {names : List String} {f : ssa.SsaFunction} {base : 
       some (.landing kind (dsts.val.map (CoreToFullSsa.slot entry))) := by
   cases kind <;> rfl
 
-theorem raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem raise_instruction {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
     {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId}
     (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
@@ -394,7 +398,7 @@ theorem raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Na
 
 /-- RAISE and RAW_RAISE use the same exception-edge projection as the
 fixed-class primitive, but decode their class and traceback at runtime. -/
-theorem runtime_raise_instruction {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem runtime_raise_instruction {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
     {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId}
     (raw : Bool) (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
@@ -406,7 +410,7 @@ theorem runtime_raise_instruction {names : List String} {f : ssa.SsaFunction} {b
   cases raw <;> simp [instr, CoreToFullSsa.instr, CoreToFullSsa.prim,
     primitiveBlock, rawFailure, callEdge, next, target]
 
-theorem instr_reference {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instr_reference {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : CoreToFullSsa.Link}
     {old : FullSsa.Block} (existing : CoreToFullSsa.instr f base entry i link = some old)
     (noEdge : ssa.verify.instr_edge i = Result.ok none) :
@@ -454,14 +458,14 @@ theorem termBlock_reference {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
     | exact congrArg (Option.map fun tail => Block.reference (.control tail)) existing
     | cases existing
 
-private def block (names : List String) (f : ssa.SsaFunction) (base : Nat)
+private def block (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat)
     (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (source : ssa.SsaBlock) :
     Option (List Block) := do
   let body ← source.instrs.val.mapM fun i => instr names f base entry i link
   let tail ← termBlock f base entry source.term link
   return body ++ [tail]
 
-def function (names : List String) (f : ssa.SsaFunction) (base : Nat)
+def function (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat)
     (link : CoreToFullSsa.Link) : Option (Array Block) := do
   let entry ← f.blocks.val.head?
   let blocks ← f.blocks.val.mapM (block names f base entry.params.val link)
@@ -482,7 +486,7 @@ def Program.tables : Program → FullSsa.Program
 private def moduleCode (core : ssa.SsaProgram) (m : Nat) : Option (Nat × Array Block) := do
   let link := CoreToFullSsa.programLink core
   let code ← ((coreLowering% moduleLayout) core m).mapM fun (f, base) =>
-    function core.atom_table.val f base link
+    function (.ofProgram core) f base link
   return (m, code.foldl (· ++ ·) #[])
 
 private def extendedProgram (core : ssa.SsaProgram) (external : Exports) : Option Program := do
@@ -514,7 +518,7 @@ theorem program_reference {core : ssa.SsaProgram} {external : Exports} {old : Fu
 
 open BeamcProofs.Opt.FullPassSound.Gvn (instructionCount lowered_block_pc)
 
-private theorem block_width {names : List String} {f : ssa.SsaFunction} {base : Nat}
+private theorem block_width {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {source : ssa.SsaBlock}
     {result : List Block} (lowered : block names f base entry link source = some result) :
     result.length = source.instrs.val.length + 1 := by
@@ -524,7 +528,7 @@ private theorem block_width {names : List String} {f : ssa.SsaFunction} {base : 
   rw [← Option.some.inj placed, List.length_append, List.length_singleton,
     ← (List.mapM_eq_some_iff_forall₂.mp bodyRun).length_eq]
 
-private theorem blocks_width {names : List String} {f : ssa.SsaFunction} {base : Nat}
+private theorem blocks_width {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     {source : List ssa.SsaBlock} {lowered : List (List Block)}
     (related : List.Forall₂ (fun source code => block names f base entry link source = some code)
@@ -556,7 +560,7 @@ private theorem mapM_at {α β : Type} {lower : α → Option β}
 
 /-- The extended function compiler uses the reference block offsets. Both
 the last instruction and the control instruction occupy their actual PCs. -/
-theorem function_block {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem function_block {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : CoreToFullSsa.Link} {out : Array Block} {row : Nat} {source : ssa.SsaBlock}
     (lowered : function names f base link = some out)
     (atRow : f.blocks.val[row]? = some source) :
@@ -604,7 +608,7 @@ theorem function_block {names : List String} {f : ssa.SsaFunction} {base : Nat}
           List.flatten_cons, List.getElem?_toArray, offset, List.getElem?_append_right (by omega),
           Nat.add_sub_cancel_left, List.getElem?_append_left (by simpa using Nat.lt_succ_of_le present)]
 
-private theorem function_width {names : List String} {f : ssa.SsaFunction} {base : Nat}
+private theorem function_width {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : CoreToFullSsa.Link} {out : Array Block}
     (lowered : function names f base link = some out) :
     base + out.size = CoreToFullSsa.blockPc f base f.blocks.val.length := by
@@ -750,7 +754,7 @@ private theorem linked_function_at {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction} {base : Nat}
     (run : program core external = some (.extended tables blocks))
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
-    ∃ body, function core.atom_table.val f base (CoreToFullSsa.programLink core) = some body ∧
+    ∃ body, function (.ofProgram core) f base (CoreToFullSsa.programLink core) = some body ∧
       ∀ i < body.size, (blocks f.mod_atom.val)[base + i]? = body[i]? := by
   unfold program at run
   split at run
@@ -771,7 +775,7 @@ private theorem linked_function_at {core : ssa.SsaProgram} {external : Exports}
     rw [← same]
     simpa [rowsRead] using rowsEq.symm
   obtain ⟨body, compiled, read⟩ := place_function_at
-    (fun _ _ _ run => function_width (names := core.atom_table.val)
+    (fun _ _ _ run => function_width (names := .ofProgram core)
       (link := CoreToFullSsa.programLink core) run) placed
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
   exact ⟨body, compiled, fun i inside => content ▸ read i inside⟩
@@ -781,7 +785,7 @@ theorem linked_function {core : ssa.SsaProgram} {external : Exports}
     {tables : FullSsa.Program} {blocks : Nat → Array Block} {f : ssa.SsaFunction}
     (run : program core external = some (.extended tables blocks)) (member : f ∈ core.functions.val) :
     ∃ (base : Nat) (compiled : Array Block),
-      function core.atom_table.val f base (CoreToFullSsa.programLink core) = some compiled ∧
+      function (.ofProgram core) f base (CoreToFullSsa.programLink core) = some compiled ∧
       ∀ i < compiled.size, (blocks f.mod_atom.val)[base + i]? = compiled[i]? := by
   have inModule : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
     simp [member]
@@ -802,7 +806,7 @@ private theorem linked_rows_extended_at {core : ssa.SsaProgram} {external : Expo
       (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + source.instrs.val.length]? =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
-        ∃ actual, instr core.atom_table.val f base entry.params.val instruction (CoreToFullSsa.programLink core) =
+        ∃ actual, instr (.ofProgram core) f base entry.params.val instruction (CoreToFullSsa.programLink core) =
           some actual ∧ (blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base row + index]? = some actual := by
   obtain ⟨compiled, one, lookup⟩ := linked_function_at run member placed
   intro row source atRow
@@ -873,14 +877,14 @@ private theorem reference_function_at {core : ssa.SsaProgram} {external : Export
     (List.mapM_eq_some_iff_forall₂.mp loweredMembers) #[] rfl
   exact ⟨body, compiled, fun i inside => content ▸ read i inside⟩
 
-def Program.lowerInstr (target : Program) (names : List String) (f : ssa.SsaFunction)
+def Program.lowerInstr (target : Program) (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction)
     (base : Nat) (entry : List ssa.ValId) (instruction : ssa.SsaInstr) (link : CoreToFullSsa.Link) :
     Option Block :=
   match target with
   | .reference _ => (CoreToFullSsa.instr f base entry instruction link).map .reference
   | .extended _ _ => instr names f base entry instruction link
 
-theorem Program.lower_reference {target : Program} {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem Program.lower_reference {target : Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {instruction : ssa.SsaInstr} {link : CoreToFullSsa.Link}
     {body : FullSsa.Block} (current : CoreToFullSsa.instr f base entry instruction link = some body)
     (noEdge : ssa.verify.instr_edge instruction = Result.ok none) :
@@ -889,7 +893,7 @@ theorem Program.lower_reference {target : Program} {names : List String} {f : ss
   | reference => simp [Program.lowerInstr, current]
   | extended => exact instr_reference current noEdge
 
-theorem Program.lower_landing {target : Program} {names : List String} {f : ssa.SsaFunction}
+theorem Program.lower_landing {target : Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {kind : HandlerKind}
     {dsts : alloc.vec.Vec ssa.ValId} {block : Block}
     (lowered : target.lowerInstr names f base entry (.Prim dsts (match kind with
@@ -916,7 +920,7 @@ theorem linked_rows_at {core : ssa.SsaProgram} {external : Exports} {target : Pr
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
-        ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
+        ∃ actual, target.lowerInstr (.ofProgram core) f base entry.params.val instruction
             (CoreToFullSsa.programLink core) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   cases target with
@@ -980,7 +984,7 @@ theorem linked_rows {core : ssa.SsaProgram} {external : Exports} {target : Progr
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
-        ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
+        ∃ actual, target.lowerInstr (.ofProgram core) f base entry.params.val instruction
             (CoreToFullSsa.programLink core) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   have inModule : f ∈ core.functions.val.filter (fun g => g.mod_atom.val == f.mod_atom.val) := by
@@ -1000,7 +1004,7 @@ theorem linked_row {core : ssa.SsaProgram} {external : Exports} {target : Progra
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + source.instrs.val.length⟩ =
         some tail ∧
       ∀ (index : Nat) instruction, source.instrs.val[index]? = some instruction →
-        ∃ actual, target.lowerInstr core.atom_table.val f base entry.params.val instruction
+        ∃ actual, target.lowerInstr (.ofProgram core) f base entry.params.val instruction
             (CoreToFullSsa.programLink core) = some actual ∧
           target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some actual := by
   obtain ⟨base, rows⟩ := linked_rows run member
@@ -1016,7 +1020,7 @@ theorem linked_block {core : ssa.SsaProgram} {external : Exports}
     (member : f ∈ core.functions.val) (atRow : f.blocks.val[row]? = some source)
     (atIndex : source.instrs.val[index]? = some instruction) :
     ∃ (base : Nat) (entry : List ssa.ValId) (body : Block) (tail : Block),
-      target.lowerInstr core.atom_table.val f base entry instruction (CoreToFullSsa.programLink core) = some body ∧
+      target.lowerInstr (.ofProgram core) f base entry instruction (CoreToFullSsa.programLink core) = some body ∧
       LiftSsaExt.termBlock f base entry source.term (CoreToFullSsa.programLink core) =
         some tail ∧
       target.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base row + index⟩ = some body ∧
@@ -2040,11 +2044,11 @@ theorem compiled_failure_unwinds_to_saved_call (runtime : Runtime World) (p : Pr
 /-- The production compare instruction evaluates the boxed comparison into
 the very SSA slot consumed by its conditional terminator. -/
 theorem comparison_instruction {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : CoreToFullSsa.Link} {names : List String}
+    {link : CoreToFullSsa.Link} {names : CoreToFullSsa.ExtCtx}
     {kind : ssa.CmpOp} {dst lhs rhs : ssa.ValId} {code : ssa.SsaInstr}
     (emitted : ssa.lift.comparison_instr dst kind lhs rhs = Result.ok code) :
     instr names f base entry code link =
-      some (.primitive (.comparison names kind)
+      some (.primitive (.comparison names.names kind)
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs]
         [CoreToFullSsa.slot entry dst] none) := by
   obtain ⟨dsts, args, rfl, destinations, operands⟩ := LiftCompare.comparison_emission emitted

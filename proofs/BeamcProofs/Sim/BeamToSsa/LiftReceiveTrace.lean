@@ -52,15 +52,15 @@ theorem target_projected : LiftSsaExt.program compiledProgram external = some ta
   with_unfolding_all rfl
 
 theorem recvPeek_rejects_non_term_message :
-    LiftSsaExt.instr echoAtoms function 0 [] (.RecvPeek 4#u32 2#u32)
+    LiftSsaExt.instr ⟨echoAtoms, [], #[]⟩ function 0 [] (.RecvPeek 4#u32 2#u32)
       (CoreToFullSsa.programLink compiledProgram) = none := rfl
 
 theorem recvPeek_rejects_non_bool_flag :
-    LiftSsaExt.instr echoAtoms function 0 [] (.RecvPeek 1#u32 3#u32)
+    LiftSsaExt.instr ⟨echoAtoms, [], #[]⟩ function 0 [] (.RecvPeek 1#u32 3#u32)
       (CoreToFullSsa.programLink compiledProgram) = none := rfl
 
 theorem recvPeek_rejects_out_of_range_flag :
-    LiftSsaExt.instr echoAtoms function 0 [] (.RecvPeek 1#u32 6#u32)
+    LiftSsaExt.instr ⟨echoAtoms, [], #[]⟩ function 0 [] (.RecvPeek 1#u32 6#u32)
       (CoreToFullSsa.programLink compiledProgram) = none := rfl
 
 /-- The receive trace and mailbox are measured immediately before the actual

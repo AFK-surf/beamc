@@ -194,7 +194,7 @@ theorem callEdge_none_of_instr {f : ssa.SsaFunction} {base : Nat} {entry : List 
   | _ => rfl
 
 /-- Without handler blocks, `instrExt` matches `instr` wherever `instr` is defined. -/
-theorem instrExt_of_instr {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_of_instr {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i : ssa.SsaInstr} {b : Block}
     (noHandler : ∀ e, handlerAt f e = none) (h : instr f base entry i link = some b) :
     instrExt names f base entry i link resume = some b := by
@@ -212,7 +212,7 @@ theorem instrExt_of_instr {names : List String} {f : ssa.SsaFunction} {base : Na
   | control => rfl
   | ext => rfl
 
-theorem bodyExt_of_mapM {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem bodyExt_of_mapM {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
     (noHandler : ∀ e, handlerAt f e = none) :
     ∀ {is : List ssa.SsaInstr} {rows : List Block},
@@ -238,7 +238,7 @@ theorem termBlockExt_of_term {f : ssa.SsaFunction} {base : Nat} {entry : List ss
     | (simp only [termBlockExt, ext, Option.map_some]; done)
     | cases h
 
-theorem blockExt_of_block {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem blockExt_of_block {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {b : ssa.SsaBlock} {index : Nat} {rows : List Block}
     (noHandler : ∀ e, handlerAt f e = none)
     (h : block f base entry (fun _ => none) b link = some rows) :
@@ -256,7 +256,7 @@ theorem blockExt_of_block {names : List String} {f : ssa.SsaFunction} {base : Na
       simp [blockExt, bodyExt_of_mapM noHandler hbody, termBlockExt_of_term hlast]
 
 /-- `functionExt` matches `function` wherever `function` is defined. -/
-theorem functionExt_of_function {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem functionExt_of_function {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : Link} {compiled : Array Block}
     (h : function f base (fun _ => none) link = some compiled) :
     functionExt names f base link = some compiled := by
@@ -289,7 +289,7 @@ theorem moduleCodeExt_of_moduleCode {p : ssa.SsaProgram} {link : Link} {m : Nat}
       Option.some.injEq] at h
     subst h
     have ext := mapM_mono
-      (h := fun (fb : ssa.SsaFunction × Nat) => functionExt p.atom_table.val fb.1 fb.2 link)
+      (h := fun (fb : ssa.SsaFunction × Nat) => functionExt (.ofProgram p) fb.1 fb.2 link)
       (fun fb c translated => functionExt_of_function translated) hmembers
     simp [moduleCodeExt, ext]
 

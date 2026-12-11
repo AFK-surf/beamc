@@ -11,7 +11,7 @@ open BeamcProofs.Opt.Extracted
 
 /-- Accepted construction descriptors translate to the same FullSSA primitive
 at every PC, with the operands and ordinary failure PC from the function layout. -/
-theorem binary_create_row {f : ssa.SsaFunction} {names : List String} {base pc : Nat}
+theorem binary_create_row {f : ssa.SsaFunction} {names : CoreToFullSsa.ExtCtx} {base pc : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {unit : U32}
     {segments : alloc.vec.Vec ssa.BsSegment} {translated : List BinSegment}
     {dsts args : alloc.vec.Vec ssa.ValId} {failure : ssa.BlockId} {target : ssa.SsaBlock}
@@ -49,7 +49,7 @@ theorem binary_create_link_with_operands (p : ssa.SsaProgram) (f : ssa.SsaFuncti
     (external : Exports) (unit : U32) (segments : alloc.vec.Vec ssa.BsSegment)
     (args : alloc.vec.Vec ssa.ValId) (result onMiss : ssa.ValId) {translated : List BinSegment}
     {operands : List FullSsa.Operand}
-    (projected : LiftSsaExt.primitiveWithOperands p.atom_table.val (.BsCreateBin unit segments)
+    (projected : LiftSsaExt.primitiveWithOperands (.ofProgram p) (.BsCreateBin unit segments)
       (args.val.map (CoreToFullSsa.operand b.params.val)) =
       some (.reference (.bsCreateBin translated), operands)) :
     let core := binaryCreateProgram p f b unit segments args result onMiss
@@ -84,7 +84,7 @@ theorem binary_create_link_with_operands (p : ssa.SsaProgram) (f : ssa.SsaFuncti
 theorem binary_create_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaBlock)
     (external : Exports) (unit : U32) (segments : alloc.vec.Vec ssa.BsSegment)
     (args : alloc.vec.Vec ssa.ValId) (result onMiss : ssa.ValId) {translated : List BinSegment}
-    (recognized : LiftSsaExt.prim p.atom_table.val (.BsCreateBin unit segments) =
+    (recognized : LiftSsaExt.prim (.ofProgram p) (.BsCreateBin unit segments) =
       some (.reference (.bsCreateBin translated))) :
     let core := binaryCreateProgram p f b unit segments args result onMiss
     ∃ tables rows,

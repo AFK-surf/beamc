@@ -160,7 +160,7 @@ theorem bifFailure_relocated
 theorem instrExt_relocated
     (moved : ReferenceRelocation layout source target base relocated link newLink)
     (handlers : ∀ e : ssa.BlockId, handlerAt target e = handlerAt source e)
-    (names : List String) (entry : List ssa.ValId) (i : ssa.SsaInstr) (resume : Option Edge) :
+    (names : ExtCtx) (entry : List ssa.ValId) (i : ssa.SsaInstr) (resume : Option Edge) :
     instrExt names target relocated entry i newLink
         (resume.map (Edge.relocate (layout source.mod_atom.val) id)) =
       (instrExt names source base entry i link resume).map
@@ -252,7 +252,7 @@ theorem instrExt_relocated
       all_goals rfl
 
 /-- Only a wait reads the resume edge. -/
-theorem instrExt_resume_irrelevant {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_resume_irrelevant {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {i : ssa.SsaInstr}
     (notWait : ∀ duration timedOut, i ≠ .RecvWait duration timedOut) (resume other : Option Edge) :
     instrExt names f base entry i link resume = instrExt names f base entry i link other := by
@@ -261,7 +261,7 @@ theorem instrExt_resume_irrelevant {names : List String} {f : ssa.SsaFunction} {
   all_goals rfl
 
 /-- A wait translates only with a resume edge. -/
-theorem instrExt_wait_resume {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_wait_resume {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {duration : Option ssa.ValId} {timedOut : Option ssa.BlockId}
     {row : Block} (run : instrExt names f base entry (.RecvWait duration timedOut) link none = some row) :
     False := by

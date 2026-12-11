@@ -33,7 +33,10 @@ fn ext_prim(op: &PrimOp, dsts: usize, args: usize, fail: bool) -> bool {
             | PrimOp::TypeTest(TypeTest::Integer | TypeTest::Number | TypeTest::Pid | TypeTest::Reference
                 | TypeTest::Port | TypeTest::Binary | TypeTest::Bitstring | TypeTest::List | TypeTest::Function
                 | TypeTest::Boolean | TypeTest::AnyNativeRecord)
-            | PrimOp::IsTaggedTuple { .. } | PrimOp::IsFunctionArity | PrimOp::IsNativeRecord(_))
+            | PrimOp::IsTaggedTuple { .. } | PrimOp::IsFunctionArity | PrimOp::IsNativeRecord(_)
+            | PrimOp::IsRecordAccessible(_) | PrimOp::GetRecordField { .. })
+        // A creation needs a named record; a `Local` one also its declaration (assumed present).
+        || matches!(op, PrimOp::PutRecord { create: false, .. } | PrimOp::PutRecord { record: beamc_core::ssa::RecordRef::Local(_) | beamc_core::ssa::RecordRef::External(_), .. })
         || matches!(op, PrimOp::FloatArith(FloatOp::Add | FloatOp::Sub | FloatOp::Mul | FloatOp::Div | FloatOp::Neg)
             | PrimOp::BsGet { kind: BsKind::Utf8 | BsKind::Utf16 | BsKind::Utf32, .. }
             | PrimOp::BsSkip { kind: BsKind::Utf8 | BsKind::Utf16 | BsKind::Utf32, .. } | PrimOp::TupleSetElement { .. })

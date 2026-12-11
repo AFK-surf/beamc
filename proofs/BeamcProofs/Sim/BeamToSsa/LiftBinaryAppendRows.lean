@@ -62,7 +62,7 @@ theorem append_binary_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
   intro segments args core
   let suffix : alloc.vec.Vec ssa.BsSegment := alloc.vec.Vec.from
     [⟨.Binary, binUnit, 0#u32, alloc.vec.Vec.new _⟩] (by scalar_tac)
-  have translated : LiftSsaExt.prim p.atom_table.val (.BsCreateBin unit suffix) =
+  have translated : LiftSsaExt.prim (.ofProgram p) (.BsCreateBin unit suffix) =
     some (.reference (.bsCreateBin [.bits (.fromOperand binUnit.val)])) := rfl
   exact binary_create_link p f b external unit segments args result onMiss
     (LiftSsaExt.prim_create_append_prefix privateAppend rfl translated)

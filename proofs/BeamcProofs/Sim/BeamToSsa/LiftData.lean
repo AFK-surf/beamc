@@ -242,7 +242,7 @@ theorem Instruction.blocks_length (entry : List ssa.ValId) (op : Instruction) :
     (op.blocks entry).length = op.emitted.length := by cases op <;> rfl
 
 theorem Instruction.lowered_block (op : Instruction) {program : LiftSsaExt.Program}
-    {names : List String} {f : ssa.SsaFunction} {base n : Nat} {entry : List ssa.ValId}
+    {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base n : Nat} {entry : List ssa.ValId}
     {link : CoreToFullSsa.Link} {ins : ssa.SsaInstr} {body : LiftSsaExt.Block}
     (selected : op.emitted[n]? = some ins)
     (lowered : program.lowerInstr names f base entry ins link = some body) :

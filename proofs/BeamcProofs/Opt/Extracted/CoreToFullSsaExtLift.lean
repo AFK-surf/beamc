@@ -73,7 +73,7 @@ theorem toExt_ofExt (p : ExtPrim) : toExt (ofExt p) = p := by
   induction p <;> simp_all [toExt, ofExt, extCmp_cmpOfExt]
 
 /-- Both sides give the same primitive table. -/
-theorem liftPrim_eq (names : List String) (op : ssa.PrimOp) :
+theorem liftPrim_eq (names : ExtCtx) (op : ssa.PrimOp) :
     LiftSsaExt.prim names op = (primExt names op).map ofExt := by
   unfold LiftSsaExt.prim primExt
   cases prim op with
@@ -88,9 +88,10 @@ theorem liftPrim_eq (names : List String) (op : ssa.PrimOp) :
     case FloatArith f => cases f <;> rfl
     case Raise tag => simp [Option.map_map, Function.comp_def, ofExt]
     case BsCreateBin u segs => simp [Option.map_map, Function.comp_def, ofExt]
+    case PutRecord record create keys => simp [Option.map_map, Function.comp_def, ofExt]
     all_goals rfl
 
-theorem liftPrim_some_iff {names : List String} {op : ssa.PrimOp} {p : LiftSsaExt.Primitive} :
+theorem liftPrim_some_iff {names : ExtCtx} {op : ssa.PrimOp} {p : LiftSsaExt.Primitive} :
     LiftSsaExt.prim names op = some p ↔ primExt names op = some (toExt p) := by
   rw [liftPrim_eq]
   constructor
@@ -102,7 +103,7 @@ theorem liftPrim_some_iff {names : List String} {op : ssa.PrimOp} {p : LiftSsaEx
     simp [ofExt_toExt]
 
 /-- Both sides read the same operands. -/
-theorem liftPrimitiveWithOperands_eq (names : List String) (op : ssa.PrimOp) (args : List Operand) :
+theorem liftPrimitiveWithOperands_eq (names : ExtCtx) (op : ssa.PrimOp) (args : List Operand) :
     LiftSsaExt.primitiveWithOperands names op args =
       (primitiveWithOperands names op args).map fun (p, operands) => (ofExt p, operands) := by
   unfold LiftSsaExt.primitiveWithOperands primitiveWithOperands

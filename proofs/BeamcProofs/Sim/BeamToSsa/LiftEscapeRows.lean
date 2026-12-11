@@ -123,7 +123,7 @@ private theorem primitive_block_projection {f g : ssa.SsaFunction} (rows : Funct
 landing rows unchanged in the extended instruction translation. -/
 theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     (rows : FunctionRows SameOperands f g) (links : SameLink a b)
-    (names : List String) (base : Nat) (entry : List ssa.ValId) {before after : ssa.SsaInstr}
+    (names : CoreToFullSsa.ExtCtx) (base : Nat) (entry : List ssa.ValId) {before after : ssa.SsaInstr}
     (same : SameOperands before after) :
     instr names f base entry before a = instr names g base entry after b := by
   have clearInstr (fn : ssa.SsaFunction) (link : CoreToFullSsa.Link) (i : ssa.SsaInstr) :

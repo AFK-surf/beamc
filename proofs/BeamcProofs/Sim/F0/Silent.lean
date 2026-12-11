@@ -106,7 +106,7 @@ private theorem lowered_nil {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
 
 /-- The full-form lowering of a row whose reference lowering is a primitive without a failure
 edge is that primitive. -/
-theorem instrExt_of_prim {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_of_prim {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : Opt.Extracted.CoreToFullSsa.Link}
     {resume : Option Edge} {body : PrimBlock}
     (noCall : callEdge i = none) (noFail : rawFailure i = none)
@@ -145,7 +145,7 @@ theorem step_discard (runtime : Runtime W) (code : Program) (t : FullMachine.Sta
 the same Mach state. -/
 theorem silent_line (runtime : Runtime W) (code : Program)
     (rel : MachRel arch abi prog cert bootSp s t) (hfc : cert.funcs s.func = some fc)
-    {n : Std.U32} {names : List String} {link : Opt.Extracted.CoreToFullSsa.Link}
+    {n : Std.U32} {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {link : Opt.Extracted.CoreToFullSsa.Link}
     {resume : Option Edge} {blk : Block}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? = some blk)
     (lowered : instrExt names fc.fn fc.base fc.entry (.Line n) link resume = some blk)
@@ -169,7 +169,7 @@ theorem silent_line (runtime : Runtime W) (code : Program)
 
 /-- A constant row's lowering: one `move` of a value of the destination's type, which `ENC c`
 represents at that type in every heap view. -/
-theorem const_cases {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem const_cases {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option Edge}
     {sigs : SsaSym.Sigs} {d : ssa.ValId} {ins : ssa.SsaInstr} {blk : Block}
     (kind : (∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d)
@@ -211,7 +211,7 @@ theorem silent_const (runtime : Runtime W) (code : Program)
     {sigs : SsaSym.Sigs} {d : ssa.ValId} {ins : ssa.SsaInstr}
     (kind : (∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d)
     (typedRow : SsaSym.RowTyped sigs fc.fn ins)
-    {names : List String} {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option Edge}
+    {names : Opt.Extracted.CoreToFullSsa.ExtCtx} {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option Edge}
     {blk : Block}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? = some blk)
     (lowered : instrExt names fc.fn fc.base fc.entry ins link resume = some blk)

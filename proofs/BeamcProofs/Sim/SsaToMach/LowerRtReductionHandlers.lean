@@ -204,7 +204,7 @@ theorem strip_rowsUpToChecks (policy : RowFilter) (f : ssa.SsaFunction)
 /-- **A function that translates still translates without its reduction checks**, at any
 base and under any covering link: the instance of `SameShape.functionExt_some` for the
 reduction pass. -/
-theorem functionExt_strip_reductions {names : List String} {f : ssa.SsaFunction} {base base' : Nat}
+theorem functionExt_strip_reductions {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base base' : Nat}
     {link next : CoreToFullSsa.Link} (cover : CoreToFullSsa.LinkCovers link next)
     {code : Array FullSsa.Block} (lowered : functionExt names f base link = some code) :
     ∃ code', functionExt names (strip (checkFilter .reductions) f) base' next = some code' :=
@@ -213,7 +213,7 @@ theorem functionExt_strip_reductions {names : List String} {f : ssa.SsaFunction}
 
 /-- The same for the heap pass: a function that translates still translates without its heap
 checks. -/
-theorem functionExt_strip_heap {names : List String} {f : ssa.SsaFunction} {base base' : Nat}
+theorem functionExt_strip_heap {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base base' : Nat}
     {link next : CoreToFullSsa.Link} (cover : CoreToFullSsa.LinkCovers link next)
     {code : Array FullSsa.Block} (lowered : functionExt names f base link = some code) :
     ∃ code', functionExt names (strip (checkFilter .heap) f) base' next = some code' :=

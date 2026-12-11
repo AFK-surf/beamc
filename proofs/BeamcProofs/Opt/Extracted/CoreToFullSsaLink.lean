@@ -47,7 +47,7 @@ def programWith (member : Member) (p : ssa.SsaProgram) (external : Exports) : Op
 
 def referenceMember : Member := fun _ link f base => function f base (fun _ => none) link
 
-def extMember : Member := fun p link f base => functionExt p.atom_table.val f base link
+def extMember : Member := fun p link f base => functionExt (.ofProgram p) f base link
 
 theorem program_eq_with (p : ssa.SsaProgram) (external : Exports) :
     program p external = programWith referenceMember p external := rfl
@@ -467,12 +467,12 @@ theorem programExt_function_code {p : ssa.SsaProgram} {external : Exports} {prog
     {f : ssa.SsaFunction} {base : Nat} (built : programExt p external = some program)
     (inProgram : f ∈ p.functions.val) (placed : ModuleFunctionAt p f base) :
     ∃ code : ExtFunctionCode program f base,
-      code.link = programLink p ∧ code.names = p.atom_table.val := by
+      code.link = programLink p ∧ code.names = .ofProgram p := by
   obtain ⟨rows, lowered, codeRead⟩ := programWith_function_at extMember_sized built inProgram placed
   cases head : f.blocks.val.head? with
   | none => simp [extMember, functionExt, head] at lowered
   | some entry =>
-    exact ⟨⟨rows, entry, p.atom_table.val, programLink p, head, lowered, codeRead⟩, rfl, rfl⟩
+    exact ⟨⟨rows, entry, .ofProgram p, programLink p, head, lowered, codeRead⟩, rfl, rfl⟩
 
 /-- Every row of a linked `programExt` is a row of one placed function's code. -/
 theorem programExt_pc_origin {p : ssa.SsaProgram} {external : Exports} {program : Program}
@@ -480,7 +480,7 @@ theorem programExt_pc_origin {p : ssa.SsaProgram} {external : Exports} {program 
     (read : (program.blocks m)[pc]? = some actual) :
     ∃ f base, ∃ code : ExtFunctionCode program f base,
       f ∈ p.functions.val ∧ f.mod_atom.val = m ∧ ModuleFunctionAt p f base ∧
-      code.link = programLink p ∧ code.names = p.atom_table.val ∧
+      code.link = programLink p ∧ code.names = .ofProgram p ∧
       base ≤ pc ∧ code.compiled[pc - base]? = some actual := by
   obtain ⟨f, base, rows, inProgram, moduleEq, placed, lowered, within, atOffset⟩ :=
     programWith_pc_origin extMember_sized (member := extMember) built read

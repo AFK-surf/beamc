@@ -39,7 +39,7 @@ theorem primitiveBlock_not_wait {f : ssa.SsaFunction} {base : Nat} {op : ExtPrim
   · exact lowerPrimitive_not_wait run
 
 /-- Only a `RecvWait` translates to a wait row. -/
-theorem instrExt_waits {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_waits {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {i : ssa.SsaInstr} {link : Link} {r : Option Edge} {body : ExtBlock}
     (run : instrExt names f base entry i link r = some (.ext body)) (waits : body.waits) :
     isWait i = true := by

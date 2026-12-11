@@ -177,7 +177,7 @@ section Lowered
 variable {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   {link : Opt.Extracted.CoreToFullSsa.Link} {pc : Nat} {blk : FullSsa.Block}
 
-theorem lowered_reds {names : List String} {cost : Std.U32} {resume : Option FullSsa.Edge}
+theorem lowered_reds {names : BeamcProofs.Opt.Extracted.CoreToFullSsa.ExtCtx} {cost : Std.U32} {resume : Option FullSsa.Edge}
     (h : instrExt names f base entry (.RedsCheck cost) link resume = some blk) :
     blk = .control (.checkReductions cost.val) := by
   have e : instrExt names f base entry (.RedsCheck cost) link resume =
@@ -460,7 +460,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
 /-- **`line`.** -/
 theorem flight_line (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
-    {n : Std.U32} {blk : FullSsa.Block} {names : List String}
+    {n : Std.U32} {blk : FullSsa.Block} {names : BeamcProofs.Opt.Extracted.CoreToFullSsa.ExtCtx}
     {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? = some blk)
     (lowered : instrExt names fc.fn fc.base fc.entry (.Line n) link resume = some blk)
@@ -481,7 +481,7 @@ theorem flight_const (at_ : At arch abi prog cert bootSp runtime code s t fc)
     {sigs : SsaSym.Sigs} {d : ssa.ValId} {ins : ssa.SsaInstr}
     (kind : (∃ n, ins = .ConstSmall d n) ∨ (∃ a, ins = .ConstAtom d a) ∨ ins = .ConstNil d)
     (typedRow : SsaSym.RowTyped sigs fc.fn ins)
-    {blk : FullSsa.Block} {names : List String}
+    {blk : FullSsa.Block} {names : BeamcProofs.Opt.Extracted.CoreToFullSsa.ExtCtx}
     {link : Opt.Extracted.CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? = some blk)
     (lowered : instrExt names fc.fn fc.base fc.entry ins link resume = some blk)

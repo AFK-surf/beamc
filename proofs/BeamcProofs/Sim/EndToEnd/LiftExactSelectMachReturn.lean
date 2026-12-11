@@ -277,7 +277,7 @@ theorem linked_small_integer_return {World : Type} (runtime : Runtime World)
   obtain ⟨actual, lowered, readMove⟩ := linkedInstr 0 (.ConstSmall dst result) (by simp [body])
   have coreLowered : CoreToFullSsa.instr f base entry.params.val (.ConstSmall dst result)
       (CoreToFullSsa.programLink core) = some prim := CoreToFullSsa.instr_term_small typed
-  have expected : program.lowerInstr core.atom_table.val f base entry.params.val
+  have expected : program.lowerInstr (.ofProgram core) f base entry.params.val
       (.ConstSmall dst result) (CoreToFullSsa.programLink core) = some move := by
     exact LiftSsaExt.Program.lower_reference coreLowered rfl
   rw [expected] at lowered

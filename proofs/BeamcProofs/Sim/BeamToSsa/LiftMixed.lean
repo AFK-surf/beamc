@@ -2218,7 +2218,7 @@ theorem matched_protected_call_from_entry {runtime : Runtime World} {core : ssa.
 abbrev LinkedBody (program : LiftSsaExt.Program) (core : ssa.SsaProgram) (f : ssa.SsaFunction)
     (base index : Nat) (entry : ssa.SsaBlock) (row : ssa.SsaBlock) :=
   ∀ offset instruction, row.instrs.val[offset]? = some instruction →
-    ∃ actual, program.lowerInstr core.atom_table.val f base entry.params.val instruction
+    ∃ actual, program.lowerInstr (.ofProgram core) f base entry.params.val instruction
       (CoreToFullSsa.programLink core) = some actual ∧
       program.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + offset⟩ = some actual
 
@@ -2667,7 +2667,7 @@ theorem FramePlacement.fetch_data_instruction {core : ssa.SsaProgram} {s t : Fra
     {instruction : ssa.SsaInstr} {i : Nat}
     (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some instruction)
     (noEdge : ssa.verify.instr_edge instruction = ok none) :
-    ∃ body, program.lowerInstr core.atom_table.val site.fn site.base site.entry.params.val instruction
+    ∃ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
       (CoreToFullSsa.programLink core) = some body ∧
       program.fetch { t.point with pc := t.point.pc + i } = some body := by
   obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=

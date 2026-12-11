@@ -17,7 +17,7 @@ open Spec FullMachine FullSsa
 
 /-! ## Peek -/
 
-theorem instrExt_recvPeek {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_recvPeek {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {msg flag : ssa.ValId}
     (term : f.val_types.val[msg.val]? = some .Term) (bool : f.val_types.val[flag.val]? = some .Bool) :
     instrExt names f base entry (.RecvPeek msg flag) link resume =
@@ -35,14 +35,14 @@ theorem exec_recvPeek (runtime : Runtime World) (p : Program) (s : State World) 
 
 /-! ## Wait -/
 
-theorem instrExt_recvWait {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_recvWait {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {duration : ssa.ValId} {timedOut : ssa.BlockId}
     {expired resume : Edge} (timeoutEdge : edge f base entry timedOut [] = some expired) :
     instrExt names f base entry (.RecvWait (some duration) (some timedOut)) link (some resume) =
       some (.ext (.recvWait (operand entry duration) expired.target resume)) := by
   simp [instrExt, callEdge, instr, timeoutEdge]
 
-theorem instrExt_recvWaitForever {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_recvWaitForever {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Edge} :
     instrExt names f base entry (.RecvWait none none) link (some resume) =
       some (.ext (.recvWaitForever resume)) := by
@@ -50,14 +50,14 @@ theorem instrExt_recvWaitForever {names : List String} {f : ssa.SsaFunction} {ba
 
 /-- A wait without a resume edge, one that does not end a block with a `Jump`,
 is not translated. -/
-theorem instrExt_recvWait_noResume {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_recvWait_noResume {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {duration : Option ssa.ValId}
     {timedOut : Option ssa.BlockId} :
     instrExt names f base entry (.RecvWait duration timedOut) link none = none := by
   cases duration <;> cases timedOut <;> simp [instrExt, callEdge, instr]
 
 /-- Only the last instruction of a body sees the resume edge. -/
-theorem bodyExt_cons {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem bodyExt_cons {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i : ssa.SsaInstr}
     {rest : List ssa.SsaInstr} (nonempty : rest ≠ []) :
     bodyExt names f base entry link resume (i :: rest) = (do
@@ -83,11 +83,11 @@ theorem exec_recvWaitForever (runtime : Runtime World) (p : Program) (s : State 
 
 /-! ## Timeout check -/
 
-theorem primExt_checkTimeout {names : List String} :
+theorem primExt_checkTimeout {names : ExtCtx} :
     primExt names .CheckTimeout = some .checkTimeout := rfl
 
 /-- An uncaught timeout check is an extended primitive row. -/
-theorem instrExt_checkTimeout {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_checkTimeout {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
     {dsts args : alloc.vec.Vec ssa.ValId} :
     instrExt names f base entry (.Prim dsts .CheckTimeout args none) link resume =

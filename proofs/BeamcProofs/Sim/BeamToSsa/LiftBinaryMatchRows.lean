@@ -20,7 +20,7 @@ local macro "unfold_lift " field:ident : tactic =>
 
 /-- Both match-start opcodes with a label use this CoreSSA primitive.
 The ordinary failure edge is resolved in the enclosing function. -/
-theorem start_match_row {f : ssa.SsaFunction} {names : List String} {base : Nat}
+theorem start_match_row {f : ssa.SsaFunction} {names : CoreToFullSsa.ExtCtx} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     {dsts args : alloc.vec.Vec ssa.ValId} {failure : ssa.BlockId} {target : ssa.SsaBlock}
     (found : f.blocks.val[failure.val]? = some target) (empty : target.params.val = [])
@@ -44,7 +44,7 @@ def matchIntegerFlags : Endian → Bool → U32
   | .big, true => 4#u32
   | .little, true => 6#u32
 
-theorem match_integer_primitive (names : List String) (unit : U32) (endian : Endian)
+theorem match_integer_primitive (names : CoreToFullSsa.ExtCtx) (unit : U32) (endian : Endian)
     (signed : Bool) :
     LiftSsaExt.prim names (.BsGet .Integer unit (matchIntegerFlags endian signed)) =
       some (.reference (.bsGetInteger unit.val endian signed)) := by
@@ -71,7 +71,7 @@ private def ReadKind.primitive (format : ReadKind) (unit : U32) : Prim :=
   | .integer endian signed => .bsGetInteger unit.val endian signed
   | .binary => .bsGetBinary unit.val
 
-private theorem ReadKind.recognized (format : ReadKind) (names : List String) (unit : U32) :
+private theorem ReadKind.recognized (format : ReadKind) (names : CoreToFullSsa.ExtCtx) (unit : U32) :
     LiftSsaExt.prim names (.BsGet format.kind unit format.flags) =
       some (.reference (format.primitive unit)) := by
   cases format with
@@ -91,7 +91,7 @@ private def tailRow (entry : List ssa.ValId) (context result : ssa.ValId) : Full
   .prim ⟨.bsGetTail, [CoreToFullSsa.operand entry context], [CoreToFullSsa.slot entry result], none⟩
 
 /-- The production tail read consumes the context operand and writes a single result. -/
-theorem get_tail_row (names : List String) (f : ssa.SsaFunction) (base : Nat)
+theorem get_tail_row (names : CoreToFullSsa.ExtCtx) (f : ssa.SsaFunction) (base : Nat)
     (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (context result : ssa.ValId) :
     LiftSsaExt.instr names f base entry
       (.Prim (alloc.vec.Vec.from [result] (by scalar_tac)) .BsGetTail
@@ -181,20 +181,20 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
     [operand context, operand size], [slot result], some failure⟩
   let returned : FullSsa.Block := .control (.retMany [operand (tail.getD result)])
   let missed : FullSsa.Block := .control (.retMany [operand onMiss])
-  have loweredStart : LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val start link =
+  have loweredStart : LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val start link =
       some (.reference startRow) := by
-    have translated := start_match_row (names := core.atom_table.val) (link := link)
+    have translated := start_match_row (names := .ofProgram core) (link := link)
       (base := 0) (entry := entry.params.val)
       (dsts := alloc.vec.Vec.from [context] (by scalar_tac))
       (args := alloc.vec.Vec.from [input] (by scalar_tac)) found empty ordinary
     rw [address] at translated
     exact translated
-  have loweredRead : LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val read link =
+  have loweredRead : LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val read link =
       some (.reference readRow) := by
     have translated := (bit_read_row (pc := 1) (base := 0) (entry := entry.params.val)
       (link := link) (dsts := alloc.vec.Vec.from [result] (by scalar_tac))
       (args := alloc.vec.Vec.from [context, size] (by scalar_tac))
-      (format.recognized core.atom_table.val unit) found empty ordinary).1
+      (format.recognized (.ofProgram core) unit) found empty ordinary).1
     rw [address] at translated
     exact translated
   have rejectedRead : CoreToFullSsa.instr fn 0 entry.params.val read link = none := by
@@ -205,18 +205,18 @@ private theorem match_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
   have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
     simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, entryInstrs, rejectedRead]
   have term : entry.term = .Return (alloc.vec.Vec.from [tail.getD result] (by scalar_tac)) := rfl
-  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+  have entryCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link entry =
       some (([startRow, readRow] ++ tail.toList.map (tailRow b.params.val context) ++ [returned]).map
         LiftSsaExt.Block.reference) := by
     unfold_lift block
     have lowerTail (id : ssa.ValId) :
-        LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (getTail context id) link =
+        LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val (getTail context id) link =
           some (.reference (tailRow b.params.val context id)) :=
-      get_tail_row core.atom_table.val fn 0 entry.params.val link context id
+      get_tail_row (.ofProgram core) fn 0 entry.params.val link context id
     cases tail <;> simp [entryInstrs, loweredStart, loweredRead, term, lowerTail] <;> rfl
-  have missCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link miss =
+  have missCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link miss =
       some [.reference missed] := rfl
-  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code.toArray := by
+  have lowered : LiftSsaExt.function (.ofProgram core) fn 0 link = some code.toArray := by
     simp [LiftSsaExt.function, blocks, entryCode, missCode, code, startRow, readRow, returned, missed,
       List.map_append, List.append_assoc]
   have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code.toArray[offset]? = some row) :
@@ -506,17 +506,17 @@ theorem binary_ensure_at_least_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (
   have raw : CoreToFullSsa.boxedFor fn [flag] = false := by
     simp only [CoreToFullSsa.boxedFor]
     rw [show fn.val_types.val[flag.val]? = some .Bool from flagBool]
-  have entryLowered : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+  have entryLowered : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link entry =
       some ([startRow, .prim ⟨.bsEnsureAtLeast width.val guardUnit.val (CoreToFullSsa.boxedFor fn [flag]),
         [operand context], [slot flag], none⟩, branchRow].map LiftSsaExt.Block.reference) := rfl
-  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+  have entryCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link entry =
       some ([startRow, guardRow, branchRow].map LiftSsaExt.Block.reference) := by
     rw [entryLowered, raw]
-  have readCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link reader =
+  have readCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link reader =
       some ([readRow, returned].map LiftSsaExt.Block.reference) := rfl
-  have missCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link miss =
+  have missCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link miss =
       some [.reference missed] := rfl
-  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code := by
+  have lowered : LiftSsaExt.function (.ofProgram core) fn 0 link = some code := by
     simp [LiftSsaExt.function, blocks, entryCode, readCode, missCode, code, startRow, guardRow,
       branchRow, readRow, returned, missed]
   have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :

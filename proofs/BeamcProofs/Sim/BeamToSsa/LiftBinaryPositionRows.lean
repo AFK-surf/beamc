@@ -161,12 +161,12 @@ theorem binary_replay_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.S
       none := rfl
   have rejected : CoreToFullSsa.function fn 0 (fun _ => none) link = none := by
     simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, instructions, rejectedRead]
-  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+  have entryCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link entry =
       some ([initRow, savedRow, readRow first, seekRow, readRow replayed, returned].map
         LiftSsaExt.Block.reference) := rfl
-  have missCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link miss =
+  have missCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link miss =
       some [.reference missed] := rfl
-  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code := by
+  have lowered : LiftSsaExt.function (.ofProgram core) fn 0 link = some code := by
     simp [LiftSsaExt.function, blocks, entryCode, missCode, code, initRow, savedRow, seekRow, returned, missed]
   have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
       (lowerBlock row offset).isSome := by

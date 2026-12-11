@@ -147,13 +147,13 @@ theorem SameShape.resumeEdge_some (same : SameShape f g) {base base' : Nat} {ent
   all_goals simp [resumeEdge] at found
 
 /-- A runtime check always translates. -/
-theorem instrExt_check {names : List String} {base : Nat} {entry : List ssa.ValId}
+theorem instrExt_check {names : ExtCtx} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} {r : Option Edge} (check : isRuntimeCheck i = true) :
     ∃ b, instrExt names f base entry i link r = some b := by
   cases i <;> simp [isRuntimeCheck] at check <;> exact ⟨_, rfl⟩
 
 /-- A runtime check translates to a reduction check row or a heap safepoint row. -/
-theorem instrExt_check_row {names : List String} {base : Nat} {entry : List ssa.ValId}
+theorem instrExt_check_row {names : ExtCtx} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} {r : Option Edge} {b : Block} (check : isRuntimeCheck i = true)
     (lowered : instrExt names f base entry i link r = some b) :
     (∃ c, b = .control (.checkReductions c)) ∨ (∃ w, b = .prim ⟨.gcSafepoint w, [], [], none⟩) := by
@@ -162,7 +162,7 @@ theorem instrExt_check_row {names : List String} {base : Nat} {entry : List ssa.
   · exact .inr ⟨_, (Option.some.inj lowered).symm⟩
 
 /-- A wait without a resume edge does not translate. -/
-theorem instrExt_wait_none {names : List String} {base : Nat} {entry : List ssa.ValId}
+theorem instrExt_wait_none {names : ExtCtx} {base : Nat} {entry : List ssa.ValId}
     {i : ssa.SsaInstr} {link : Link} (wait : isWait i = true) :
     instrExt names f base entry i link none = none := by
   cases run : instrExt names f base entry i link none with
@@ -179,7 +179,7 @@ theorem instrExt_wait_none {names : List String} {base : Nat} {entry : List ssa.
 given the resume edge whenever it is a wait that had one. -/
 theorem SameShape.instrExt_some (same : SameShape f g) (handlers : ∀ e, handlerAt g e = handlerAt f e)
     {link next : Link} (cover : LinkCovers link next)
-    {names : List String} {base base' : Nat} {entry : List ssa.ValId} {i : ssa.SsaInstr}
+    {names : ExtCtx} {base base' : Nat} {entry : List ssa.ValId} {i : ssa.SsaInstr}
     {r r' : Option Edge} {b : Block}
     (lowered : instrExt names f base entry i link r = some b)
     (resumes : isWait i = true → r.isSome = true → r'.isSome = true) :
@@ -334,7 +334,7 @@ private theorem forall₂_left {α β : Type} {R : α → β → Prop} :
     · exact forall₂_left rest x member
 
 /-- Each block of a translated function translates. -/
-theorem functionExt_block {names : List String} {base : Nat} {link : Link} {code : Array Block}
+theorem functionExt_block {names : ExtCtx} {base : Nat} {link : Link} {code : Array Block}
     {entry : ssa.SsaBlock} (head : f.blocks.val.head? = some entry)
     (lowered : functionExt names f base link = some code) {j : Nat} {b : ssa.SsaBlock}
     (found : f.blocks.val[j]? = some b) :
@@ -343,7 +343,7 @@ theorem functionExt_block {names : List String} {base : Nat} {link : Link} {code
   exact forall₂_left blocks (b, j) (List.mem_zipIdx_iff_getElem?.mpr found)
 
 /-- In a function that translates, a wait row ends its block. -/
-theorem functionExt_waits {names : List String} {base : Nat} {link : Link} {code : Array Block}
+theorem functionExt_waits {names : ExtCtx} {base : Nat} {link : Link} {code : Array Block}
     (lowered : functionExt names f base link = some code) :
     ∀ (j : Nat) (b : ssa.SsaBlock), f.blocks.val[j]? = some b →
       ∀ i ∈ b.instrs.val.dropLast, isWait i = false := by
@@ -368,7 +368,7 @@ theorem functionExt_waits {names : List String} {base : Nat} {link : Link} {code
     · cases atK
 
 /-- A function that translates has its own rows up to checks. -/
-theorem RowsUpToChecks.refl_of_lowered {names : List String} {base : Nat} {link : Link}
+theorem RowsUpToChecks.refl_of_lowered {names : ExtCtx} {base : Nat} {link : Link}
     {code : Array Block} (lowered : functionExt names f base link = some code) : RowsUpToChecks f f where
   rows _ rg found := ⟨rg, found, rfl, fun _ member _ => member⟩
   entry rf head := ⟨rf, head, rfl⟩
@@ -382,7 +382,7 @@ instance for the reduction strip policy (`handlerAt_strip_reductions`) and for
 the heap policy (`handlerAt_strip_heap`). -/
 theorem SameShape.functionExt_some (same : SameShape f g) (rows : RowsUpToChecks f g)
     (handlers : ∀ e, handlerAt g e = handlerAt f e) {link next : Link} (cover : LinkCovers link next)
-    {names : List String} {base base' : Nat}
+    {names : ExtCtx} {base base' : Nat}
     {code : Array Block} (lowered : functionExt names f base link = some code) :
     ∃ code', functionExt names g base' next = some code' := by
   cases hf : f.blocks.val.head? with

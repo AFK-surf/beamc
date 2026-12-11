@@ -54,7 +54,7 @@ theorem utf_binary_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa.SsaB
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
         some (.reference (.control (.retMany [CoreToFullSsa.operand b.params.val onMiss]))) := by
   intro descriptors args core
-  have legacy : LiftSsaExt.prim p.atom_table.val (.BsCreateBin unit descriptors) = none := rfl
+  have legacy : LiftSsaExt.prim (.ofProgram p) (.BsCreateBin unit descriptors) = none := rfl
   let operand := CoreToFullSsa.operand b.params.val
   have normalized := utf_binary_operand_layout utf16Little utf32Little binUnit
     (operand utf8) (operand size8) (operand utf16) (operand size16)
