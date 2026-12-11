@@ -73,4 +73,17 @@ def ssa.verify.verify_code := BeamcCore.Opt.ssa.verify.verify_code
 def mach.select_and_validate_with_external :=
   BeamcCore.Mach.mach.select_and_validate_with_external
 
+/-- `mach::match_read::facts::compute_match_ctx_params_with_external` (Mach slice). -/
+def mach.match_read.facts.compute_match_ctx_params_with_external :=
+  BeamcCore.Mach.mach.match_read.facts.compute_match_ctx_params_with_external
+
+/-- `mach_verify::linear::check_program_strict`: the certified build's strict linear check of
+every selected function. Not extracted yet (the `mach_verify` slice, VERIFY-LINEAR-ROWS), so it
+is an opaque constant here: no theorem reads its result beyond its being `Ok` or `Err`, so the
+statements hold for every behaviour of the check (it only adds failure paths). Hand-written,
+axiom-free (`opaque`, not `axiom`). -/
+opaque mach_verify.linear.check_program_strict :
+    BeamcCore.LowerRt.lower_rt.LowProgram → beamc_core.Target → BeamcCore.Mach.mach.PhysMachProgram →
+      Slice Std.U64 → Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+
 end BeamcCore.Orch
