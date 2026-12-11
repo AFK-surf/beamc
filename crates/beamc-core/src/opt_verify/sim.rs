@@ -747,6 +747,15 @@ fn bs_start(ar: &mut Arena, ins: &SsaInstr, args: &[u32]) -> Option<InstrSym> {
             defs.push((dsts[0], s));
             Some(InstrSym { kind: Kind::Fallible, defs, fails: fl, exit: Some(*t) })
         }
+        // Without a failure edge (`bsm::resume_known_starts`): only a start on a live context
+        // symbol is understood, as that context itself; any other stays a barrier.
+        SsaInstr::Prim { dsts, op: PrimOp::BsStartMatch, args: pargs, fail: None }
+            if dsts.len() == 1 && pargs.len() == 1 && args.len() == 1 && is_start_sym(ar, args[0]) =>
+        {
+            let mut defs = Vec::new();
+            defs.push((dsts[0], args[0]));
+            Some(InstrSym { kind: Kind::Pure, defs, fails: NONE, exit: None })
+        }
         _ => None,
     }
 }
@@ -853,8 +862,10 @@ fn run_row(
     let resumes = is_start && args.len() == 1 && is_start_sym(ar, args[0]);
     if resumes {
         if let Some(r) = &start {
-            st.lits.push((r.fails, false));
-            st.lit_src.push((LIT_RESUME, NONE));
+            if r.fails != NONE {
+                st.lits.push((r.fails, false));
+                st.lit_src.push((LIT_RESUME, NONE));
+            }
         }
     }
     let s = match start {
@@ -1396,8 +1407,9 @@ fn live_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, sf: &Env, fb: us
 }
 
 /// Static checks of every cut (module docs, Availability).
-fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &CutCert) -> u8 {
+fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &CutCert) -> (u8, u32, u32) {
     let mut code = VALID;
+    let mut at = (NONE, NONE);
     let mut i = 0;
     while i < c.cuts.len() && code == VALID {
         let fb = c.cuts[i].1 as usize;
@@ -1405,17 +1417,23 @@ fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &Cut
         let mut k = 0;
         while k < eqs.len() && code == VALID {
             code = expr_avail(f, g, av, &st.sf, c, &c.inv[i].facts, fb, eqs[k].0, &eqs[k].1);
+            if code != VALID {
+                at = (i as u32, eqs[k].0);
+            }
             k += 1;
         }
         let live = &st.live[i];
         k = 0;
         while k < live.len() && code == VALID {
             code = live_avail(f, g, av, &st.sf, fb, eqs, live[k]);
+            if code != VALID {
+                at = (i as u32, live[k]);
+            }
             k += 1;
         }
         i += 1;
     }
-    code
+    (code, at.0, at.1)
 }
 
 /// Sorted non-constant `g` values live into each cut's `g` block: for every use outside its
@@ -1993,7 +2011,12 @@ pub fn check_paths_trace(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (Diag
     let bs_float = uses_match_ctx(c);
     let ctx_mode = ctx_modes(c);
     let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE, bs_float, g_start: false, f_heap: false, ctx_mode, demote: (NONE, NONE), lit_src: Vec::new(), cur_step: 0, pairs: Vec::new(), decs: Vec::new(), tdecs: Vec::new(), owe_dec: NONE, traces: Vec::new() };
-    let base = cuts_avail(f, g, &av, &st, c);
+    // A per-cut rejection reports the cut index as `block` and the `g` value as `row`.
+    let (base, bad_cut, bad_val) = cuts_avail(f, g, &av, &st, c);
+    if base != VALID {
+        d.block = bad_cut;
+        d.row = bad_val;
+    }
     let mut ar = Arena::new();
     let mut code = base;
     // Context claims are an inductive invariant: assume every one, check every path, drop a
