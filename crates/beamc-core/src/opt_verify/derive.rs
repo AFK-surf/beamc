@@ -510,10 +510,12 @@ fn body_of(f: &SsaFunction, h: usize) -> usize {
 
 /// `unroll_counted`: every group `H4, B4[, D4]` appended to `f` (see `spec.rs`, "Counted-loop
 /// unrolling"). Old blocks keep their ids (entry edges retargeted `H -> H4`), so `BlockMap` is
-/// identity on them plus `H4 -> H`, `B4 -> B` and `D4 -> D`; `ValueMap` maps every cloned
-/// definition (header constants, the `K` iterations of `B` with their iteration number, the
-/// clone of `D`); one `UnrollHint` per group carries the guard data and the reductions; `D4`
-/// is a `Resume` at `H` with `H4`'s params. Empty if any group does not have that shape.
+/// identity on them plus `H4 -> H`, `B4 -> B` and `D4 -> D` (`D4 -> H` for an integer loop,
+/// whose `D4` is the trampoline `Jump H(H4 params)`); `ValueMap` maps every cloned definition
+/// (header constants, the `K` iterations of `B` with their iteration number, the clone of `D`);
+/// one `UnrollHint` per group carries the guard data and the reductions; a binary-match `D4`
+/// (a clone of `D`) is a `Resume` at `H` with `H4`'s params. Empty if any group does not have
+/// that shape.
 pub fn derive_unroll(f: &SsaFunction, g: &SsaFunction) -> Hints {
     let mut h = Hints::empty();
     let nf = f.blocks.len();
@@ -544,7 +546,7 @@ pub fn derive_unroll(f: &SsaFunction, g: &SsaFunction) -> Hints {
     while j < ng && ok && guard < ng {
         guard += 1;
         match unroll_group(f, g, j, &site, &mut env, &mut vm, &mut vc) {
-            Some((u, d4, hb, bb, db)) => {
+            Some((u, d4, hb, bb, db, resume)) => {
                 let len = if d4 { 3 } else { 2 };
                 source.push(hb);
                 source.push(bb);
@@ -560,7 +562,9 @@ pub fn derive_unroll(f: &SsaFunction, g: &SsaFunction) -> Hints {
                         args.push(p4[k].0);
                         k += 1;
                     }
-                    h.resumes.resumes.push(Resume { deopt_block: (j + 2) as u32, resume_block: hb, args });
+                    if resume {
+                        h.resumes.resumes.push(Resume { deopt_block: (j + 2) as u32, resume_block: hb, args });
+                    }
                 }
                 h.unroll.push(u);
                 j += len;
@@ -578,7 +582,8 @@ pub fn derive_unroll(f: &SsaFunction, g: &SsaFunction) -> Hints {
     h
 }
 
-/// One unroll group at `g` block `j`: `(hint, has D4, H, B, D)` in `f` ids.
+/// One unroll group at `g` block `j`: `(hint, has D4, H, B, D4's source, D4 is a Resume)` in
+/// `f` ids (an integer loop's `D4` is the trampoline to `H`, its source `H`).
 fn unroll_group(
     f: &SsaFunction,
     g: &SsaFunction,
@@ -587,7 +592,7 @@ fn unroll_group(
     env: &mut [ValId],
     vm: &mut [u32],
     vc: &mut [u32],
-) -> Option<(UnrollHint, bool, u32, u32, u32)> {
+) -> Option<(UnrollHint, bool, u32, u32, u32, bool)> {
     let nf = f.blocks.len();
     let ng = g.blocks.len();
     if j + 1 >= ng {
@@ -867,8 +872,21 @@ fn unroll_group(
         u.reductions.swap(a, m);
         a += 1;
     }
-    // D4: a clone of D with the header environment of the group start.
-    if d4 {
+    // Integer loop: D4 restarts the group in the scalar loop, `Jump H(H4 params)`.
+    if d4 && !is_bs {
+        let gdb = &g.blocks[j + 2];
+        let ok = gdb.params.is_empty()
+            && gdb.instrs.is_empty()
+            && match &gdb.term {
+                SsaTerm::Jump { target, args } => target.0 as usize == hh && *args == h4.params,
+                _ => false,
+            };
+        if !ok {
+            return None;
+        }
+    }
+    // Binary-match loop: D4 is a clone of D with the header environment of the group start.
+    if d4 && is_bs {
         let fdb = &f.blocks[fd as usize];
         let gdb = &g.blocks[j + 2];
         if fdb.instrs.len() != gdb.instrs.len() {
@@ -894,10 +912,11 @@ fn unroll_group(
     reset_env(env, &fh.params);
     reset_defs(env, fh);
     reset_defs(env, fb);
-    if d4 {
+    if d4 && is_bs {
         reset_defs(env, &f.blocks[fd as usize]);
     }
-    Some((u, d4, hh as u32, bb as u32, fd))
+    let src = if d4 && !is_bs { hh as u32 } else { fd };
+    Some((u, d4, hh as u32, bb as u32, src, d4 && is_bs))
 }
 
 fn reset_env(env: &mut [ValId], vals: &[ValId]) {

@@ -1355,15 +1355,18 @@ fn build_resume(
 //
 //   H4(n, ..) { guard n and the exit value; Branch remainder -> H(n, ..) | B4 }
 //   B4        { RedsCheck{c * K}; B[iter 0]; ..; B[iter K-1]; Jump H4(..) }
-//   D4        = D with H's parameters replaced by H4's
+//   D4        { Jump H(n, ..) }   (binary-match loops: D with H's parameters replaced by H4's)
 //
 // * For a descending counter, `n >= c0 - K*delta` puts the entire group at or above
 //   `c0`, with equality permitted only after the final step. The ascending guard is
 //   `n <= c0 - K*delta`. Both guards make the omitted tests false and the steps safe.
 //   Other checked ops keep their overflow exits to `D4`.
-// * `D4` restarts the whole group in the generic code from the state at the start of the
+// * `D4` restarts the whole group in the scalar loop `H` from the state at the start of the
 //   group: the body is pure arithmetic, so the replay is unobservable except for charging
-//   up to `K` reductions twice (same argument as the speculation itself).
+//   up to `K` reductions twice (same argument as the speculation itself); the scalar loop
+//   re-runs the iterations before the failing one and fails into `D` with that iteration's
+//   state, as the input does, so the exit needs nothing of `D` (for the cut validator it is a
+//   silent stutter path back to `H`).
 // * Reductions: one `RedsCheck{c * K}` per group charges exactly what the `K` original
 //   iterations charge, so preemption points (`yields`) are preserved; every cycle through
 //   `B4` passes the check, the remainder loop keeps `H`'s own check.
@@ -1375,8 +1378,9 @@ fn build_resume(
 // * Binary-match loops (`bs_loop`): the header test is `bs_ensure_at_least(c, b, u)` on a
 //   context the body advances by fixed-size integer `bs_get`s (`S` bits per iteration); the
 //   group test `bs_ensure_at_least(c, (K-1)*S + b, u)` implies the `K` per-iteration ones
-//   (`S` a multiple of `u`), and `D4` rewinds `c` to the group start like `D` rewinds it to
-//   the iteration start.
+//   (`S` a multiple of `u`); their `D4` is `D` from the group start, which rewinds `c` to the
+//   group start like `D` rewinds it to the iteration start (restarting at `H` would need that
+//   rewind first).
 //
 // Runs in the final, fact-independent stage (`rewrite::forward_single_pred_params`).
 
@@ -2217,8 +2221,21 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
         instrs,
         term: SsaTerm::Jump { target: BlockId(h4 as u32), args: cur },
     });
-    if d4 != usize::MAX {
-        // Deopt from the group start: H's parameters (and constants) -> H4's.
+    if d4 != usize::MAX && !is_bs {
+        // A side exit of the group restarts it in the scalar loop: `H(p4)` re-runs the
+        // iterations before the failing one and fails there into `D` with that iteration's
+        // state, exactly as the input does (LV 17:40: no premise about `D`; the exit path is a
+        // silent stutter for the cut validator).
+        f.blocks.push(SsaBlock {
+            id: BlockId(d4 as u32),
+            params: Vec::new(),
+            instrs: Vec::new(),
+            term: SsaTerm::Jump { target: BlockId(h as u32), args: p4.clone() },
+        });
+    } else if d4 != usize::MAX {
+        // Binary-match loop: B4's `bs_get`s moved the context, so restarting at `H` would need
+        // the rewind first; deopt from the group start instead: H's parameters (and constants)
+        // -> H4's.
         let mut dm = hmap.clone();
         let dblk = f.blocks[c.d].clone();
         let mut di: Vec<SsaInstr> = Vec::with_capacity(dblk.instrs.len());
