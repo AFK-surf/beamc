@@ -1613,11 +1613,16 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
             exit_ok(ar, f, g, st, cert, ci, &f.blocks[fl].term, &g.blocks[gl as usize].term, &go, &fo)
         }
         _ => {
+            // Rank (LV ③): a `SelfTail` end is the entry cut, checked here, not left to the
+            // engine's invariant that its `f` walk is non-empty.
+            let rank_end = if p.end == PathEnd::SelfTail { find_cut(&c.cuts, 0) } else { end_cut };
+            if p.f_blocks.is_empty()
+                && (rank_end == NONE || cert.cut_rank[rank_end as usize] >= cert.cut_rank[ci])
+            {
+                return CC_RANK;
+            }
             if end_cut == NONE {
                 return CC_END;
-            }
-            if p.f_blocks.is_empty() && cert.cut_rank[end_cut as usize] >= cert.cut_rank[ci] {
-                return CC_RANK;
             }
             code = f_end(ar, f, g, st, cert, ci, p, fo);
             if code != VALID {
