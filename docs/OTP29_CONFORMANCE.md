@@ -155,6 +155,16 @@ For an `error` or a `throw`, the runtime also sends the `Error in process ~p wit
 
 Programs linked with `--keep-boot` run OTP's own `init`, which applies the same rule. A module whose on-load function needs a dynamic NIF library therefore stops a Wasm program from starting, and a native one when the library is not found. stdlib's `zstd` is such a module: its `on_load() -> ok = erlang:load_nif("zstd", zstd).` raises `badmatch`, so the program ends with `{on_load_function_failed,zstd,{{badmatch,{error,{load_failed,…}}},[…]}}`. It is kept when `raw_file_io_inflate` or `raw_file_io_deflate` from kernel is linked. Leave `zstd.beam` out of the input (the suites above do), or leave out those two kernel modules.
 
+## Calls into a module while its on-load function runs
+
+As in OTP 29.1.2, under `--keep-boot` (checked against OTP by `scripts/test-beamc-on-load-nif-window.py`):
+
+- Another process's external call to the module (direct, `apply`, any export) waits until the on-load function returns. It goes through `resolve_unloaded_export` while `on_load::is_available` is false.
+- The loading process reaches the body of a `-nifs` stub (`erlang:nif_error(not_loaded)`) before its `erlang:load_nif/2`, and the NIF after it.
+- A fun of the module, running in another process, calls a stub locally and gets the NIF as soon as `erlang:load_nif/2` has loaded it, before the on-load function returns. That is why the stub's `nif_start` check asks only whether the NIF is loaded (`prim.rs` `nif_loaded`), not which process asks.
+
+**Known difference.** The stack trace of a stub's `not_loaded` error lacks OTP's top frame `{erlang,nif_error,[not_loaded],[{error_info,#{module => erl_erts_errors}}]}`, and its frames carry no `file`. This is one of the stack trace formatting differences counted under "Remaining failures".
+
 ## Runtime-provided I/O servers
 
 A program built without kernel still gets two I/O servers from `beamrt` (`crates/beamrt/src/stdio.rs`). They are a deliberate deviation, so that OTP's unmodified `io` module works: on a real BEAM without kernel there is no process behind either name. Both are system processes. Like every live process, they appear in `erlang:processes/0` once started, and they never keep an executable alive.
