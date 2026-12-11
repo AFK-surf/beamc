@@ -3,13 +3,17 @@ name: Proofs split
 # Static check only (Python, no Lean / lake: Lean never runs in CI): the root module of the
 # default target `lake build BeamcProofs` imports exactly `BeamcProofs.Top`, so the default
 # target is the import closure of the top-level theorem (`BeamcProofsExtra` globs every module).
+# It also runs on every PR (seconds), so that a PR whose paths start no other workflow still has
+# one check run for the merge gate.
 on:
   push:
     branches: [main]
-    paths: ['proofs/**']
   pull_request:
-    paths: ['proofs/**']
   workflow_dispatch:
+
+concurrency:
+  group: proofs-split-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   split:
@@ -19,3 +23,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: The default target is the import closure of BeamcProofs.Top
         run: python3 proofs/scripts/split-roots.py --check
+      - name: The workflows' path filters cover what they guard
+        run: python3 scripts/check-workflow-paths.py

@@ -1,0 +1,44 @@
+name: F0 trace
+
+# The F0 trace fixture against a fresh run of the fuzz helper, for changes that touch only the
+# fixture or the helper (the CI workflow's check job runs the same step whenever it runs).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/fixtures/f0/**'
+      - 'tools/diff-fuzz/**'
+      - '.github/workflows/f0-trace.yml'
+  pull_request:
+    paths:
+      - 'tests/fixtures/f0/**'
+      - 'tools/diff-fuzz/**'
+      - '.github/workflows/f0-trace.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: f0-trace-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  f0-trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache the fuzz helper's own build (its own workspace and target)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            tools/diff-fuzz/beamc-fuzz-helper/target
+          key: f0-helper-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/diff-fuzz/beamc-fuzz-helper/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: |
+            f0-helper-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+      - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
+        run: |
+          cargo run -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
+            | diff -u tests/fixtures/f0/f0-trace.txt -
