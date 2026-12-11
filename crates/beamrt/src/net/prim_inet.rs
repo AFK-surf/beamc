@@ -63,19 +63,19 @@ const DELAY_SEND: u8 = 31;
 
 static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
 
-/// The ports to end after an active close with `exit_on_close`, as `(port, driver serial)`:
-/// ended by one long-lived thread, off the driver's locks. `None` if it could not start
-/// (the drivers then only answer as closed ports).
-fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64)>> {
-    static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<(Eterm, u64)>>> = std::sync::OnceLock::new();
+/// The ports to end after an active close with `exit_on_close`, as `(port, driver serial,
+/// exit reason)`: ended by one long-lived thread, off the driver's locks. `None` if it could
+/// not start (the drivers then only answer as closed ports).
+fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64, Eterm)>> {
+    static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<(Eterm, u64, Eterm)>>> = std::sync::OnceLock::new();
     EXITS
         .get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<(Eterm, u64)>();
+            let (tx, rx) = std::sync::mpsc::channel::<(Eterm, u64, Eterm)>();
             crate::sys::thread::Builder::new()
                 .name("inet-exit".into())
                 .spawn(move || {
-                    for (port, serial) in rx {
-                        crate::port::driver_exit(port, serial, Eterm::NORMAL);
+                    for (port, serial, reason) in rx {
+                        crate::port::driver_exit(port, serial, reason);
                     }
                 })
                 .ok()
@@ -728,6 +728,9 @@ pub(crate) struct Driver {
     /// The port ends after an active close with `exit_on_close` (ERTS `driver_exit`); from
     /// then on it takes no more control requests.
     exiting: AtomicBool,
+    /// The reason it ends with, set before `exiting`: `normal` for a close, the POSIX error
+    /// of a read error (`tcp_recv_error`: `driver_exit(port, err)`).
+    exit_reason: AtomicU64,
     /// Latest desired read-watch id (`0` when disarmed or closed). Written ONLY under `state`;
     /// checked under `read_arm_lock` before invoking `io_poller` read arm/cancel so out-of-order
     /// deferred actions never overwrite a newer arm or re-arm a cancelled/closed socket.
@@ -787,6 +790,7 @@ impl Driver {
             protocol,
             read_persistent: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
+            exit_reason: AtomicU64::new(Eterm::NORMAL.0),
             serial: NEXT_DRIVER_SERIAL.fetch_add(1, Ordering::Relaxed),
             read_arm_wanted: AtomicU64::new(0),
             read_arm_lock: Mutex::new(()),
@@ -1424,7 +1428,7 @@ impl Driver {
                                     )
                                 });
                             }
-                            self.send_closed(&mut st, crate::atom!("tcp_closed"));
+                            self.send_closed(&mut st, crate::atom!("tcp_closed"), Eterm::NORMAL);
                         } else {
                             self.pump_read(&mut st, caller_proc);
                         }
@@ -2684,7 +2688,9 @@ impl Driver {
                     heap::make_tuple(f, &[error, self.port, crate::atom::atom(reason)])
                 });
             }
-            self.send_closed(st, closed);
+            // `tcp_recv_error`: the port ends with the error, a close with `normal`.
+            let exit = if reason == "closed" { Eterm::NORMAL } else { crate::atom::atom(reason) };
+            self.send_closed(st, closed, exit);
         }
     }
 
@@ -2734,13 +2740,27 @@ impl Driver {
         self.serial
     }
 
+    /// Whether the port is ending after an active close with `exit_on_close` (`driver_exit`,
+    /// with [`Self::exit_reason`]: `normal` after a close, the POSIX error after a read
+    /// error). Set under the same `state` lock that marks the distribution input closed, so
+    /// the connection's reader, which reads that under `state`, sees this too.
+    pub(crate) fn exiting(&self) -> bool {
+        self.exiting.load(Ordering::Acquire)
+    }
+
+    /// The reason the port ends with once [`Self::exiting`]: `normal`, or a read error's.
+    pub(crate) fn exit_reason(&self) -> Eterm {
+        Eterm(self.exit_reason.load(Ordering::Acquire))
+    }
+
     /// `{tcp_closed, Port}` (or `udp_closed`) to the owner, once per socket as ERTS's
     /// `tcp_closed_message` sends it. A TCP port with `exit_on_close` (the default) then
-    /// ends, as `driver_exit(port, 0)` ends it in ERTS: later requests on it fail (`{error,
-    /// einval}`), and its owner gets no `{'EXIT', Port, normal}`, also when trapping exits
-    /// (other linked processes do; see `port::driver_exit`). SSL relies on that: after a `tcp_closed` that came while it was
+    /// ends with `reason`, as `driver_exit` ends it in ERTS (`normal` after a close, the POSIX
+    /// error after a read error): later requests on it fail (`{error, einval}`), and its owner
+    /// gets no exit signal, also when trapping exits (other linked processes get
+    /// `{'EXIT', Port, Reason}`; see `port::driver_exit`). SSL relies on that: after a `tcp_closed` that came while it was
     /// passive, it learns of the close from `setopts(Socket, [{active, N}])` failing.
-    fn send_closed(&self, st: &mut State, closed: Eterm) {
+    fn send_closed(&self, st: &mut State, closed: Eterm, reason: Eterm) {
         st.opts.active = Active::No;
         if self.protocol == Protocol::Tcp {
             if st.close_sent {
@@ -2749,16 +2769,17 @@ impl Driver {
             st.close_sent = true;
         }
         scheduler::send_external(st.owner, |f| heap::make_tuple(f, &[closed, self.port]));
-        // A distribution port is ended by its controller (`noconnection`), not here.
-        if self.protocol == Protocol::Tcp
-            && st.opts.exit_on_close()
-            && st.distribution.is_none()
-            && !self.exiting.swap(true, Ordering::AcqRel)
-        {
+        // A distribution port ends here too, as in ERTS (`driver_exit` after `tcp_closed`);
+        // the connection goes down with it (`port::close_distribution`).
+        // The check and the two stores are one step: every caller holds the `state` lock
+        // (`st`), and only `send_closed` sets `exiting`.
+        if self.protocol == Protocol::Tcp && st.opts.exit_on_close() && !self.exiting() {
+            self.exit_reason.store(reason.0, Ordering::Release);
+            self.exiting.store(true, Ordering::Release);
             // Ending the port takes this driver's locks, which the caller holds: one shared
             // thread ends it. Until then the driver answers as a closed port.
             if let Some(exits) = port_exits() {
-                let _ = exits.send((self.port, self.serial));
+                let _ = exits.send((self.port, self.serial, reason));
             }
         }
     }
@@ -3234,7 +3255,7 @@ impl Driver {
             let ended = {
                 let mut st = self.state();
                 if st.phase != Phase::Closed && st.opts.active != Active::No {
-                    self.send_closed(&mut st, crate::atom!("tcp_closed"));
+                    self.send_closed(&mut st, crate::atom!("tcp_closed"), Eterm::NORMAL);
                 }
                 self.exiting.load(Ordering::Acquire)
             };

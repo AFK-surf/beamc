@@ -481,9 +481,16 @@ pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn close_distribution(port: Eterm) {
-    if let Some(port) = get(port) {
-        close(&port, crate::atom!("noconnection"));
+    let Some(pt) = get(port) else { return };
+    // A socket its peer closed, or that failed to read, ends as ERTS ends it (`driver_exit`
+    // once inet_drv has sent `tcp_closed`): `normal` after a close, the POSIX error after a
+    // read error; the owner gets no exit signal, other linked processes that trap exits get
+    // `{'EXIT', Port, Reason}` (OTP 29.1.2). Any other end is `noconnection`.
+    if let Some(inet) = pt.inet.as_ref().filter(|inet| inet.exiting()) {
+        driver_exit(port, inet.serial(), inet.exit_reason());
+        return;
     }
+    close(&pt, crate::atom!("noconnection"));
 }
 
 pub fn open_count() -> usize {
@@ -2082,14 +2089,13 @@ fn link_exited_now(pt: &Arc<Port>, pid: Eterm, reason: Eterm) {
 pub(crate) fn driver_exit(port: Eterm, serial: u64, reason: Eterm) {
     if let Some(pt) = get(port) {
         if pt.inet.as_ref().is_some_and(|inet| inet.serial() == serial) {
-            // As in ERTS (OTP 29): ending normally sends no `{'EXIT', Port, normal}` to the
-            // owner (the connected process, which has `tcp_closed`), also when it traps
-            // exits; other linked processes that trap exits do get it.
-            let normal = reason == Eterm::NORMAL;
-            if let Some(owner) = close_with(&pt, reason, Closer::Runtime, normal) {
-                if normal {
-                    unlink_owner(port, owner);
-                }
+            // As in ERTS (OTP 29.1.2): the owner (the connected process, which has had
+            // `tcp_closed`, and `tcp_error` first for a read error) gets no exit signal, also
+            // when it traps exits, whatever the reason; other linked processes that trap exits
+            // get `{'EXIT', Port, Reason}`: `normal` after a close, `econnreset` (with
+            // `show_econnreset`), `etimedout`, ... after a read error.
+            if let Some(owner) = close_with(&pt, reason, Closer::Runtime, true) {
+                unlink_owner(port, owner);
             }
         }
     }

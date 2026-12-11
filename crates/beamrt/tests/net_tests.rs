@@ -763,6 +763,8 @@ fn distribution_tcp_port_uses_inet_packet_four() {
 
     let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
     let (tx, rx) = std::sync::mpsc::channel();
+    // The peer sends and closes once a bystander is linked to the port.
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
     let peer = std::thread::spawn(move || {
         let (port, receiver) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
@@ -788,6 +790,7 @@ fn distribution_tcp_port_uses_inet_packet_four() {
         let mut body = vec![112];
         body.extend(etf::encode(control).unwrap());
         body.extend(etf::encode(nh::mk_atom("from_peer")).unwrap());
+        go_rx.recv_timeout(Duration::from_secs(3)).unwrap();
         stream
             .write_all(&(body.len() as u32).to_be_bytes())
             .unwrap();
@@ -842,18 +845,152 @@ fn distribution_tcp_port_uses_inet_packet_four() {
             let address = p.tuple(&[atom("receiver"), remote]);
             p.call_bif("erlang", "send", &[address, atom("from_runtime")])
                 .unwrap();
+            let bystander = link_bystander(p, connection);
+            go_tx.send(()).unwrap();
             p.receive(|m| m == atom("from_peer"), Some(Duration::from_secs(3)))
                 .expect("distribution packet over TCP");
-            // Known gap: OTP 29.1.2 ends the port `normal` here, and its owner gets only
-            // `{tcp_closed, Port}`; this runtime closes it with `noconnection`.
+            // As OTP 29.1.2 (`probe/eof/eofp.erl`): the peer's EOF ends the port `normal`, and
+            // its owner, which traps exits, gets `{tcp_closed, Port}` and no exit signal.
             p.receive(
-                |m| {
-                    m.is_tuple()
-                        && m.tuple_elems() == [atom("EXIT"), connection, atom("noconnection")]
-                },
+                |m| m.is_tuple() && m.tuple_elems() == [atom("tcp_closed"), connection],
                 Some(Duration::from_secs(3)),
             )
-            .expect("distribution controller closed on EOF");
+            .expect("tcp_closed on EOF");
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while p.call_bif("erlang", "port_info", &[connection]).unwrap() != Eterm::UNDEFINED {
+                assert!(std::time::Instant::now() < deadline, "the port ends on EOF");
+                p.receive(|_| false, Some(Duration::from_millis(10)));
+            }
+            let exit = p.receive(
+                |m| m.is_tuple() && m.tuple_elems().first() == Some(&atom("EXIT")),
+                Some(Duration::from_millis(200)),
+            );
+            if let Some(m) = exit {
+                panic!("the owner gets no exit signal: {m}");
+            }
+            // Another linked process that traps exits gets `{'EXIT', Port, normal}`.
+            assert_eq!(bystander_exit(p, bystander), Eterm::NORMAL);
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+    peer.join().unwrap();
+}
+
+/// Starts a process that traps exits, links to `port` and reports the port's exit reason to
+/// `p` as `{bystander, Pid, Reason}`; returns once it is linked.
+fn link_bystander(p: &mut Proc, port: Eterm) -> Eterm {
+    let parent = p.pid();
+    let opts = SpawnOpts {
+        trap_exit: true,
+        ..SpawnOpts::default()
+    };
+    let pid = scheduler::spawn_rust(
+        move |q| {
+            q.call_bif("erlang", "link", &[port]).unwrap();
+            let me = q.pid();
+            let linked = q.tuple(&[atom("linked"), me]);
+            q.call_bif("erlang", "send", &[parent, linked]).unwrap();
+            let exit = q
+                .receive(
+                    |m| m.is_tuple() && m.tuple_elems()[..2] == [atom("EXIT"), port],
+                    Some(Duration::from_secs(5)),
+                )
+                .expect("the port's exit");
+            let report = q.tuple(&[atom("bystander"), me, exit.tuple_elems()[2]]);
+            q.call_bif("erlang", "send", &[parent, report]).unwrap();
+        },
+        opts,
+        None,
+    );
+    p.receive(
+        |m| m.is_tuple() && m.tuple_elems() == [atom("linked"), pid],
+        Some(Duration::from_secs(3)),
+    )
+    .expect("the bystander links to the port");
+    pid
+}
+
+fn bystander_exit(p: &mut Proc, bystander: Eterm) -> Eterm {
+    p.receive(
+        |m| m.is_tuple() && m.tuple_elems()[..2] == [atom("bystander"), bystander],
+        Some(Duration::from_secs(5)),
+    )
+    .expect("the bystander's report")
+    .tuple_elems()[2]
+}
+
+/// A read error on an active TCP port (`econnreset` with `show_econnreset`) ends the port with
+/// the error, as OTP 29.1.2's `tcp_recv_error` (`driver_exit(port, err)`): the owner, which
+/// traps exits, gets `{tcp_error, Port, econnreset}` and `{tcp_closed, Port}` and no exit
+/// signal; another linked process that traps exits gets `{'EXIT', Port, econnreset}`.
+#[test]
+fn tcp_read_error_ends_the_port_with_the_error() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let peer = std::thread::spawn(move || {
+        let port = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+        go_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        // Closing with a zero linger time resets the connection.
+        use std::os::fd::AsRawFd as _;
+        let linger = libc::linger { l_onoff: 1, l_linger: 0 };
+        let set = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&raw const linger).cast(),
+                std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0);
+        drop(stream);
+    });
+    let result = scheduler::spawn_and_wait(
+        move |p| {
+            p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
+                .unwrap();
+            let protocol = p.binary(b"tcp_inet");
+            let name = p.tuple(&[atom("spawn_driver"), protocol]);
+            let listener = p
+                .call_bif("erlang", "open_port", &[name, Eterm::NIL])
+                .unwrap();
+            assert_eq!(control(p, listener, 1, &[1, 1, 1]), [1]);
+            let addr = control(p, listener, 6, &[4, 0, 0]);
+            let port = u16::from_be_bytes([addr[1], addr[2]]);
+            assert_eq!(control(p, listener, 27, &16u16.to_be_bytes()), [1]);
+            tx.send(port).unwrap();
+            let accept = control(p, listener, 26, &3000u32.to_be_bytes());
+            let result = expect_inet(p, listener, u16::from_be_bytes([accept[1], accept[2]]));
+            assert_eq!(result.tuple_elems()[0], Eterm::OK);
+            let session = result.tuple_elems()[1];
+            // `show_econnreset`, then `{active, true}`.
+            assert_eq!(control(p, session, 7, &[39, 0, 0, 0, 1]), [1]);
+            assert_eq!(control(p, session, 7, &[22, 0, 0, 0, 1]), [1]);
+            let bystander = link_bystander(p, session);
+            go_tx.send(()).unwrap();
+            let error = p.receive(
+                |m| m.is_tuple() && m.tuple_elems().first() == Some(&atom("tcp_error")),
+                Some(Duration::from_secs(3)),
+            );
+            assert_eq!(
+                error.map(|m| m.tuple_elems().to_vec()),
+                Some(vec![atom("tcp_error"), session, atom("econnreset")])
+            );
+            p.receive(
+                |m| m.is_tuple() && m.tuple_elems() == [atom("tcp_closed"), session],
+                Some(Duration::from_secs(3)),
+            )
+            .expect("tcp_closed after the error");
+            assert_eq!(bystander_exit(p, bystander), atom("econnreset"));
+            let exit = p.receive(
+                |m| m.is_tuple() && m.tuple_elems().first() == Some(&atom("EXIT")),
+                Some(Duration::from_millis(200)),
+            );
+            if let Some(m) = exit {
+                panic!("the owner gets no exit signal: {m}");
+            }
         },
         SpawnOpts::default(),
     );

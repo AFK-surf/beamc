@@ -1915,12 +1915,15 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
             entry.input = entry.port_receiver.or(entry.controller);
         }
     }
+    // A connection ended `normal` (its socket closed) is reported `connection_closed`, as
+    // OTP rewrites it (`dist.c` `erts_do_net_exits`).
+    let nodedown_reason = if reason == Eterm::NORMAL { atom("connection_closed") } else { reason };
     for (node, generation, flags) in disconnected {
         table.node_event(
             node,
             Eterm::small(i64::from(generation)),
             NodeType::of(flags),
-            Some(reason),
+            Some(nodedown_reason),
         );
     }
     if stop_kernel {
