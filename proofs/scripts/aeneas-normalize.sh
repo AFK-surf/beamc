@@ -17,7 +17,7 @@
 EXTRACT_INPUTS_PY="${EXTRACT_INPUTS_PY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/extract-inputs.py}"
 export EXTRACT_INPUTS_PY
 aeneas() {
-  local rc=0 dest="" prev="" arg llbc="" digest="" portable="" hit=0 out="" entry="" tmp=""
+  local rc=0 dest="" prev="" arg llbc="" digest="" portable="" hit=0 out="" entry="" tmp="" line=""
   local cache="${AENEAS_OUTPUT_CACHE-$HOME/.cache/beamc-aeneas-out}"
   for arg in "$@"; do
     if [ "$prev" = -dest ]; then dest="$arg"; fi
@@ -25,7 +25,18 @@ aeneas() {
     prev="$arg"
   done
   if [ -n "$llbc" ] && [ -f "$llbc" ] && { [ -n "$cache" ] || [ -n "${EXTRACT_INPUTS_LOG:-}" ]; }; then
-    read -r _ digest portable < <(command python3 "$EXTRACT_INPUTS_PY" digest "$llbc" "$(type -P aeneas)" -- "$@")
+    if line=$(command python3 "$EXTRACT_INPUTS_PY" digest "$llbc" "$(type -P aeneas)" -- "$@"); then
+      read -r _ digest portable <<<"$line"
+    fi
+    if [ -z "$portable" ]; then
+      # A run without a digest is recorded as broken, so no check or comparison can pass over it.
+      echo "aeneas-normalize: no input digest for $llbc" >&2
+      digest=""
+      if [ -n "${EXTRACT_INPUTS_LOG:-}" ]; then
+        echo "${EXTRACT_SLICE:-?}/$(basename "$llbc" .llbc) !digest-failed" >>"$EXTRACT_INPUTS_LOG"
+      fi
+      if [ "${EXTRACT_INPUTS_MODE:-}" = check ]; then return 1; fi
+    fi
   fi
   if [ "${EXTRACT_INPUTS_MODE:-}" = check ]; then
     # `extract.sh --check-inputs` / `--affected-since`: record the input digest, run nothing.

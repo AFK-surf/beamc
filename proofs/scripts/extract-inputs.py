@@ -75,13 +75,38 @@ def short_runs(rows, slices):
     return {s: count.get(s, 0) for s in slices if count.get(s, 0) < EXPECTED_RUNS.get(s, 1)}
 
 
-def normalize(node, files):
+# What `aeneas-normalize.sh` records for a run whose digest could not be computed: such a run is
+# broken, never equal to anything, and makes `check`, `update` and `affected` fail.
+DIGEST_FAILED = '!digest-failed'
+
+
+def failed_runs(rows):
+    return sorted(k for k, v in rows.items() if v == DIGEST_FAILED)
+
+
+def normalize(node, files, spans=None, key=None):
+    """Charon writes a span once as `"span": {"Value": [id, span]}` and its later uses as
+    `"span": {"Deduplicated": id}`. The ids follow the order Charon happened to visit things in and
+    differ between two runs on the same sources, so both forms become the normalized span itself."""
+    if spans is None:
+        spans = {}
     if isinstance(node, dict):
         if set(node) == {'file_id', 'beg', 'end'}:  # a Charon RawSpan
             return {'file': files.get(node['file_id'], node['file_id'])}
-        return {k: normalize(v, files) for k, v in node.items()}
-    if isinstance(node, list):
-        return [normalize(v, files) for v in node]
+        if key == 'span' and set(node) == {'Value'}:
+            if not (isinstance(node['Value'], list) and len(node['Value']) == 2 and
+                    isinstance(node['Value'][0], int)):
+                sys.exit(f"extract-inputs: unexpected span definition {str(node)[:200]}")
+            span_id, span = node['Value']
+            spans[span_id] = normalize(span, files, spans)
+            return spans[span_id]
+        if key == 'span' and set(node) == {'Deduplicated'}:
+            if node['Deduplicated'] not in spans:
+                sys.exit(f"extract-inputs: span {node['Deduplicated']} is used before it is defined")
+            return spans[node['Deduplicated']]
+        return {k: normalize(v, files, spans, k) for k, v in node.items()}
+    if isinstance(node, list):  # only a dict value carries its field name
+        return [normalize(v, files, spans) for v in node]
     return node
 
 
@@ -161,10 +186,14 @@ def main():
         slices = expand(sys.argv[5:])
         broken = {**{f'{s} at {name}': n for s, n in short_runs(base, slices).items()},
                   **{f'{s} in the work tree': n for s, n in short_runs(head, slices).items()}}
-        if broken:
+        bad = [f'{k} at {name}' for k in failed_runs(base)] + [f'{k} in the work tree' for k in failed_runs(head)]
+        if broken or bad:
             for where, n in sorted(broken.items()):
                 print(f'extract-inputs: {where}: only {n} extraction run(s) recorded; Charon failed '
                       f'part-way (see .lake/extract/inputs-*.out): the affected set is unknown')
+            for where in bad:
+                print(f'extract-inputs: {where}: the input digest could not be computed '
+                      f'(see .lake/extract/inputs-*.out): the affected set is unknown')
             return 2
         changed = {}
         for key in sorted(set(base) | set(head)):
@@ -190,6 +219,9 @@ def main():
     new = read_log(log)
     mine = lambda rows: {k: v for k, v in rows.items() if k.split('/', 1)[0] in slices}
     if cmd == 'update':
+        if failed_runs(mine(new)):
+            print('extract-inputs: no digest recorded, these runs have none: ' + ' '.join(failed_runs(mine(new))))
+            return 1
         merged = {k: v for k, v in manifest.items() if k.split('/', 1)[0] not in slices}
         merged.update(mine(new))
         with open(manifest_path, 'w') as f:
@@ -201,8 +233,9 @@ def main():
     stale = {s: [f'{s}: only {n} extraction run(s) recorded (Charon failed part-way? see the log)']
              for s, n in short_runs(cur, slices).items()}
     for key in sorted(set(old) | set(cur)):
-        if old.get(key) != cur.get(key):
+        if cur.get(key) == DIGEST_FAILED or old.get(key) != cur.get(key):
             why = ('not run (Charon failed? see the log)' if key not in cur else
+                   'the input digest could not be computed (see the log)' if cur[key] == DIGEST_FAILED else
                    'new input, not in the manifest' if key not in old else 'input changed')
             stale.setdefault(key.split('/', 1)[0], []).append(f'{key}: {why}')
     if not stale:
