@@ -99,6 +99,9 @@ pub struct ContractExt {
     pub claims: Vec<Claim>,
     /// Pending ctxs `(vf, vg)`, sorted (g started, f not).
     pub pending: Vec<(u32, u32)>,
+    /// SSA → SSA: src values available at the cut's src block (sorted), checked by one linear
+    /// pass over the segment graph.
+    pub avail: Vec<u32>,
     pub mach: MachCarry,
 }
 
