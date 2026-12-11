@@ -86,9 +86,9 @@ theorem heapView_eq_landingView {World : Type} (arch : Arch) (prog : MachEv.Prog
   rfl
 
 /-- **The ghost heap is in the native memory** (`q2-shape` r3): `ms`'s memory is the native
-state's, its `ctx` is at the native `ctx` register, every word of its heap view (young
-generation, `off`, constant area) is the native word at that address, and every off-heap binary's
-payload is the native bytes there. The runtime keeps the old generation, the heap fragments and
+state's, its `ctx` is at the native `ctx` register, and every word of its heap view (young
+generation, `off`, constant area) is the native word at that address. Off-heap binary payloads are
+not required: the landing reads values through `FullRepr`, which reads stable words only. The runtime keeps the old generation, the heap fragments and
 the binaries in the process's memory; `MachEv` holds them as ghost state. -/
 structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi) (literals : Mem)
     (ms : MachEv.State World) (s : St) : Prop where
@@ -96,8 +96,6 @@ structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi)
   ctx : ms.proc.ctxAddr = V.reg s arch.ctxReg
   stable : ∀ a x, (landingView arch literals ms).stable a = some x →
     Memory.words (V.mem s) a = some x
-  bins : ∀ a bs, ms.proc.bins a = some bs → ∀ i (h : i < bs.length),
-    V.mem s (BitVec.ofNat 64 (a + i)) = BitVec.ofNat 8 (bs[i]'h).toNat
 
 /-- The class and reason of the exception recorded in `ms`'s `ctx` (`MachEv.ExcOf` without the
 trace, which the conclusion does not compare since #1199). -/
@@ -130,6 +128,9 @@ structure ReturnLanding {St World : Type} (V : IsaView St) (abi : EventABI St Wo
     (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧ ¬ abi.failStopAt s
   /-- At the landing the process returns or exits (`scheduler.rs` `exit_reason_at_exit`). -/
   done : ∀ s, V.pc s = ret → (∃ v, abi.returnAt s v) ∨ (∃ e, abi.exitAt s e)
+  /-- The runtime reports a return only for a term: with `THE_NON_VALUE` in the return register it
+  takes the exit path (`scheduler.rs` `exit_reason_at_exit`). -/
+  nonValue : ∀ s v, abi.returnAt s v → V.reg s arch.retReg ≠ theNonValue
   /-- A returned value is the only value the return word represents in the ghost heap. -/
   repr : ∀ (ms : MachEv.State World) s v, abi.returnAt s v → GhostSub V arch mabi literals ms s →
     ∀ w, ms.outcome = .returned w → V.reg s arch.retReg = w →
