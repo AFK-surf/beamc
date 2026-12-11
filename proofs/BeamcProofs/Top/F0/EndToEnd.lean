@@ -66,7 +66,7 @@ the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
-    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj)
+    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 CompiledData.tablesF0 img obj)
     -- the premises of the top theorems
     (coherent : model.Coherent)
     (inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m →

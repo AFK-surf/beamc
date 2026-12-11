@@ -11,6 +11,8 @@
 //! * for x86-64 and AArch64, the certified build's `beamc_xret` symbol (`mach::SYM_XRET`, the
 //!   symbol `verify_encoded` checks against the x-return stub, `encode/verify/meta.rs`):
 //!   `XRET <target> <offset> <size>`.
+//! * on x86-64, the reduction sites `verify_encoded_sites` finds in that text:
+//!   `REDS x86 <address:cost,...>`.
 
 use beamc_core::beam::{self, BeamProgram};
 use beamc_core::witness::ProgramWitness;
@@ -89,6 +91,16 @@ pub fn f0_trace(path: &str) {
                 .eq(certified.funcs.iter().map(|f| f.text_offset)),
             "re-encoded function offsets differ from the certified build ({name})"
         );
+        if t == target {
+            // The reduction sites the encode validator's walk finds in the certified text (what
+            // `Image.redsSites` of the image reads, `Top/ImageOf.lean`): `REDS <addr:cost,...>`.
+            let sites = encode::verify::verify_encoded_sites(&selected, &encoded, &w)
+                .expect("verify_encoded_sites");
+            println!(
+                "REDS {name} {}",
+                join(sites.iter().map(|(a, c)| format!("{a}:{c}")))
+            );
+        }
         for (i, steps) in w.steps.iter().enumerate() {
             for st in steps {
                 println!(
