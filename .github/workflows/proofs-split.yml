@@ -27,6 +27,8 @@ jobs:
         run: python3 proofs/scripts/split-roots.py --check
       - name: The workflows' path filters cover what they guard
         run: python3 scripts/check-workflow-paths.py
+      - name: The scoreboard merge driver (jsonl-id) merges by entry id
+        run: python3 proofs/scripts/test_jsonl_id_merge.py
       - name: Scoreboard data loads (fails on a repeated or malformed entry)
         run: python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean > /dev/null
       - name: Scoreboard of this PR (merge-base -> head, removed entries)
