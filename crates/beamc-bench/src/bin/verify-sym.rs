@@ -220,6 +220,10 @@ fn dead_after(f: &PhysMachFunction, j: usize, d: u8, t: Target) -> bool {
                     };
                     if ri.args[..n].contains(&d) || d == ri.s0 || d == ri.s1 { Some(false) } else if d == ri.cret || ri.args.contains(&d) { Some(true) } else { Some(false) }
                 }
+                MachOp::FrameExit { .. } | MachOp::FrameEnter { .. } => None,
+                MachOp::Ret => Some(!ri.rets.contains(&d)),
+                MachOp::TailJmpFunc { .. } => Some(!ri.args.contains(&d)),
+                MachOp::Trap => Some(true),
                 _ => Some(false),
             };
             match done {
