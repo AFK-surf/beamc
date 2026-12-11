@@ -520,6 +520,11 @@ struct Cx<'a> {
     label_at: Vec<u32>,
     queued: Vec<bool>,
     tasks: Vec<u32>,
+    /// Spike (P1): per label, the register copies `(reg, value)` every arriving edge agrees on
+    /// (meet of the incoming states); `None` before the first arrival.
+    copies: Vec<Option<Vec<(u8, u32)>>>,
+    /// Spike (P1): the label's task has been explored with its current `copies`.
+    explored: Vec<bool>,
     /// Constant-defined values: their representation word (`NONE` otherwise).
     konst: Vec<u32>,
     /// (block, instr) defining each value (`NONE` for parameters).
@@ -659,6 +664,8 @@ pub fn verify_selection_fn(
         label_at: Vec::new(),
         queued: Vec::new(),
         tasks: Vec::new(),
+        copies: Vec::new(),
+        explored: Vec::new(),
         konst: Vec::new(),
         def_site: Vec::new(),
         entry_edge: Vec::new(),
@@ -732,6 +739,8 @@ impl<'a> Cx<'a> {
             i += 1;
         }
         self.queued.resize(f.blocks.len(), false);
+        self.copies.resize(f.blocks.len(), None);
+        self.explored.resize(f.blocks.len(), false);
         self.konst.resize(f.val_types.len(), NONE);
         self.def_site.resize(f.val_types.len(), (NONE, NONE));
         // Predecessor edges: count all, remember the single branch arm.
@@ -848,6 +857,8 @@ impl<'a> Cx<'a> {
         let mut i = 0;
         while i < self.queued.len() {
             self.queued[i] = false;
+            self.copies[i] = None;
+            self.explored[i] = false;
             i += 1;
         }
         self.tasks.clear();
@@ -1962,6 +1973,7 @@ impl<'a> Cx<'a> {
             let n = self.tasks.len();
             let b = self.tasks[n - 1];
             self.tasks.resize(n - 1, 0);
+            self.explored[b as usize] = true;
             let st = self.block_state(b);
             ok = self.explore_from(st)?;
         }
@@ -2093,7 +2105,60 @@ impl<'a> Cx<'a> {
             self.place(&mut st, v);
             i += 1;
         }
+        // Spike (P1): copies every incoming edge agrees on.
+        if let Some(cs) = self.copies[b as usize].clone() {
+            let mut i = 0;
+            while i < cs.len() {
+                let (r, v) = cs[i];
+                st.regs[r as usize] = self.ar.val(v);
+                i += 1;
+            }
+        }
         st
+    }
+
+    /// Spike (P1): register copies of the values live into `l` in an arriving state `st`
+    /// (a register other than the value's own location holding the same node).
+    fn edge_copies(&mut self, st: &St, l: u32) -> Vec<(u8, u32)> {
+        let mut vs: Vec<ValId> = self.lv.live_in(l as usize).to_vec();
+        let params = self.f.blocks[l as usize].params.clone();
+        let mut i = 0;
+        while i < params.len() {
+            vs.push(params[i]);
+            i += 1;
+        }
+        let mut out: Vec<(u8, u32)> = Vec::new();
+        let mut i = 0;
+        while i < vs.len() {
+            let v = vs[i];
+            if self.konst[v.0 as usize] == NONE {
+                if let Some(PhysLoc::Reg(home)) = self.locs[v.0 as usize] {
+                    let m = st.regs[home as usize];
+                    if m != NONE {
+                        let mut r = 0;
+                        while r < 64 {
+                            if r != home as usize && r != self.ri.ctx as usize && !self.is_csr(r) && st.regs[r] == m {
+                                out.push((r as u8, v.0));
+                            }
+                            r += 1;
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn is_csr(&self, r: usize) -> bool {
+        let mut i = 0;
+        while i < self.csrs.len() {
+            if self.csrs[i] as usize == r {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// A constant live into block `c` is kept in its location when no other value live
@@ -3331,6 +3396,29 @@ impl<'a> Cx<'a> {
             let (mut alt, args) = ends[e].clone();
             self.check_entry(&mut alt, l, &args)?;
             e += 1;
+        }
+        // Spike (P1): meet the label's copies with this arrival's; a label already explored
+        // with more copies than now hold is explored again (copies only shrink: terminates).
+        let mine = self.edge_copies(st, l);
+        let (nc, shrank) = match self.copies[l as usize].clone() {
+            None => (mine, false),
+            Some(old) => {
+                let mut keep: Vec<(u8, u32)> = Vec::new();
+                let mut i = 0;
+                while i < old.len() {
+                    if mine.contains(&old[i]) {
+                        keep.push(old[i]);
+                    }
+                    i += 1;
+                }
+                let sh = keep.len() != old.len();
+                (keep, sh)
+            }
+        };
+        self.copies[l as usize] = Some(nc);
+        if shrank && self.explored[l as usize] {
+            self.explored[l as usize] = false;
+            self.tasks.push(l);
         }
         if !self.queued[l as usize] {
             self.queued[l as usize] = true;
