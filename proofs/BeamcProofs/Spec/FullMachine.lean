@@ -294,6 +294,31 @@ def apply (runtime : Runtime World) (exports : Exports) (s : State World)
     (invokeExport runtime exports next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
   | _, _ => next.raise badarg
 
+/-- The export table of a call that reaches a loaded NIF: every key is a builtin, so the call
+is the `invokeBif` request `M:F(Args)` (`TCB-ORACLE`, R-RT-NIF). -/
+def nifExports : Exports := fun _ _ _ => .builtin
+
+/-- **A `-nifs` stub whose NIF is loaded** (`nif_start` of `M:F/A`): OTP's loader replaces the
+function's code by the NIF, so entering it runs `M:F(Args)` on the stub's arguments and returns
+to the stub's caller. It is the `apply` of `M:F` that reaches a builtin, in tail position: one
+reduction, `evApply`, then the `invokeBif` request and its `evBif` (beamc's stub tail-calls
+`beamrt_apply_mfa`, which runs a loaded NIF first). -/
+def nifCall (runtime : Runtime World) (s : State World) (modAtom funAtom : Nat)
+    (args : List FullVal) : TracedStep (State World) :=
+  apply runtime nifExports s (.atom modAtom) (.atom funAtom) args .tail
+
+/-- The `M:F` a `nif_start` query names, when both are atoms. -/
+def nifTarget : FullVal → FullVal → Option (Nat × Nat)
+  | .atom modAtom, .atom funAtom => some (modAtom, funAtom)
+  | _, _ => none
+
+/-- The `nif_start` query on values (`prim.rs:1607 nif_loaded`): atoms `M`, `F` and an arity in
+`0..=255`, else not loaded. -/
+def nifLoadedAt (runtime : Runtime World) (world : World) : FullVal → FullVal → FullVal → Bool
+  | .atom modAtom, .atom funAtom, .int arity =>
+    decide (0 ≤ arity ∧ arity ≤ 255) && runtime.nifLoaded world modAtom funAtom arity.toNat
+  | _, _, _ => false
+
 def callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (funVal : FullVal) (args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
@@ -621,6 +646,11 @@ theorem plain_apply (runtime : Runtime World) (exports : Exports) (s : State Wor
   · rw [PlainResult.prepend]
     exact plain_invokeExport runtime exports next _ _ args mode (stack ▸ plain)
   · exact plain_raise next _ (stack ▸ plain)
+
+theorem plain_nifCall (runtime : Runtime World) (s : State World) (modAtom funAtom : Nat)
+    (args : List FullVal) (plain : Plain s.stack) :
+    PlainResult (nifCall runtime s modAtom funAtom args) :=
+  plain_apply runtime nifExports s _ _ args .tail plain
 
 theorem plain_callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries)
     (s : State World) (funVal : FullVal) (args : List FullVal) (mode : CallMode)

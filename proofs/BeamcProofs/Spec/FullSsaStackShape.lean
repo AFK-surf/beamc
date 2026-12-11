@@ -192,6 +192,10 @@ theorem step_stackShape {runtime : Runtime World} {p : Program} {s s' : State Wo
   | closureCall _ _ _ invocation => exact StackShape.of_charged charged.1 charged.2 invocation.shape
   | applyCall _ _ _ _ invocation => exact StackShape.of_charged charged.1 charged.2 invocation.shape
   | returned _ _ _ run => exact returnValues_shape run
+  | nifStart _ outcome =>
+    rcases outcome with ⟨stack, -⟩ | ⟨-, _, _, _, invocation⟩
+    · exact .level stack.symm
+    · exact StackShape.of_charged charged.1 charged.2 invocation.shape
   | caughtCall fetched empty protect inner after =>
     rename_i call handler events next
     subst after

@@ -86,7 +86,7 @@ theorem ssaLocalStep_congr {runtime : Runtime World} {target source : FullSsa.Pr
   simp only [ssaLocalStep, sameStep, samePoint]
 
 def beamLocalInstr : FullBeam.Instr → Bool
-  | .callLocal .. | .callExt .. | .callFun .. | .apply .. | .ret .. => false
+  | .callLocal .. | .callExt .. | .callFun .. | .apply .. | .ret .. | .nifStart .. => false
   | _ => true
 
 def beamLocalPoint (program : FullBeam.Program) (s : State World) : Bool :=

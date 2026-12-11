@@ -33,6 +33,9 @@ def lower : FullBeam.Instr → FullSsa.Block
   | .wait resume => .control (.recvWaitForever resume)
   | .redsCheck cost => .control (.checkReductions cost)
   | .ret val => .control (.ret (lowerOperand val))
+  | .nifStart modAtom funAtom args =>
+    .ext (.nifStart (.constant (.atom modAtom)) (.constant (.atom funAtom))
+      (.constant (.int args.length)) (args.map lowerOperand) [] true)
 
 /-- Lowering emits one block per decoded instruction. The block boundary represents
 the register file by its parameter vector. Program points and module ids are retained,
@@ -66,7 +69,14 @@ theorem bindResults_simulates (params : RegFile) (dsts : List Nat) (vals : List 
 theorem exec_simulates (runtime : Runtime World) (p : FullBeam.Program) (s : State World)
     (ins : FullBeam.Instr) :
     FullSsa.exec runtime (compile p) s (lower ins) = FullBeam.exec runtime p s ins := by
-  cases ins <;>
+  cases ins
+  case nifStart modAtom funAtom args =>
+    simp only [FullSsa.exec, FullSsa.execExt, FullSsa.execNifStart, FullBeam.exec, lower,
+      FullSsa.Operand.read, lowerOperands_read, nifTarget]
+    split
+    · rfl
+    · simp [FullSsa.bindResults, State.advance, State.atPc, State.withRegs]
+  all_goals
     simp [FullSsa.exec, FullSsa.execPrim, FullSsa.execTerm, FullBeam.exec, lower, compile,
       State.advance, State.atPc, State.withRegs, bindResults_simulates] <;> try rfl
   case exec op args dsts fail =>

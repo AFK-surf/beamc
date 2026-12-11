@@ -1104,6 +1104,46 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
       (fun arg member => reads arg.2 (by
         simp only [extOperands, ExtBlock.operands, List.mem_map]
         exact ⟨arg, member, rfl⟩)) (adjacent trivial) (directionNext trivial)
+  | nifStart modOp funOp arityOp args writes boxed =>
+    have sameModule := reads modOp (by simp [extOperands, ExtBlock.operands])
+    have sameFunction := reads funOp (by simp [extOperands, ExtBlock.operands])
+    have sameArity := reads arityOp (by simp [extOperands, ExtBlock.operands])
+    have sameArgs := arguments args (fun _ member => by
+      simp [extOperands, ExtBlock.operands, member])
+    have handlers : (layout.state state).frame.handlers.isEmpty = state.frame.handlers.isEmpty := by
+      simp [PcLayout.state, PcLayout.frame]
+    have world : (layout.state state).process = state.process := rfl
+    have nifs : layout.exports nifExports = nifExports := by
+      funext m f a
+      rfl
+    simp only [FullSsa.execExt, ExtBlock.relocate, FullSsa.execNifStart, regs, sameModule,
+      sameFunction, sameArity, sameArgs, handlers, world]
+    cases modOp.read state.frame.regs <;> cases funOp.read state.frame.regs <;>
+      cases arityOp.read state.frame.regs
+    all_goals try rfl
+    rename_i modVal funVal arityVal
+    cases loaded : nifLoadedAt runtime state.process.world modVal funVal arityVal <;>
+      cases empty : state.frame.handlers.isEmpty <;>
+      simp only [loaded, empty, Bool.false_eq_true, ↓reduceIte]
+    all_goals first
+      | rfl
+      | (cases bind : bindResults state.frame.regs writes (writes.map fun _ => nifFalse boxed) with
+          | none => rfl
+          | some written =>
+            dsimp only
+            rw [layout.advance state (adjacent trivial)]
+            rfl)
+      | (cases nifTarget modVal funVal with
+          | none => rfl
+          | some target =>
+            obtain ⟨m, f⟩ := target
+            cases args.mapM (Operand.read state.frame.regs) with
+            | none => rfl
+            | some values =>
+              have call := layout.applyCall runtime nifExports state (.atom m)
+                (.atom f) values .tail (fun keeps => by simp [CallMode.Keeps] at keeps)
+              rw [nifs] at call
+              exact call)
   | landing kind writes =>
     simp only [FullSsa.execExt, ExtBlock.relocate, regs]
     cases caught : state.frame.caught with

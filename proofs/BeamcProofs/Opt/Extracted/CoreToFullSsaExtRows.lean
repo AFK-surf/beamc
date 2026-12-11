@@ -167,6 +167,11 @@ theorem instrExt_ext_targets {names : ExtCtx} {f : ssa.SsaFunction} {base pc : N
              obtain ⟨failure, hfail, h⟩ := Option.bind_eq_some_iff.mp h
              exact primitiveBlock_ext_targets
                (fun t ht => continuation_in_func hfail ht) (Option.some.inj h))
+          | (simp only [pure, Option.some.injEq, Block.ext.injEq] at h
+             subst h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht)
+          | (obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+             simp only [pure, Option.some.injEq, Block.ext.injEq] at h
+             subst h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht)
       · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht
       · split at h
         · cases h; intro t ht; simp [ExtBlock.targets] at ht; exact Or.inl ht

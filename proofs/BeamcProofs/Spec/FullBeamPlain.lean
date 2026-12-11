@@ -84,6 +84,15 @@ theorem exec_plain (runtime : Runtime World) (p : Program) (s : State World) (in
     split
     · exact plain_returnValues s _ plain
     · trivial
+  | nifStart modAtom funAtom args =>
+    simp only [exec, nifTarget]
+    split
+    · split
+      · split
+        · exact plain_nifCall runtime s _ _ _ plain
+        · trivial
+      · trivial
+    · exact plain
 
 /-- A FullBEAM step keeps every saved caller free of protected-call records. -/
 theorem step_plain (runtime : Runtime World) (p : Program) (s : State World)

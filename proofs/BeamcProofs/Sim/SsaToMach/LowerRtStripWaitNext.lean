@@ -69,6 +69,10 @@ theorem instrExt_waits {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {bas
           all_goals first
             | (simp only [Option.some.injEq, Block.ext.injEq] at run; subst run; exact waits)
             | (cases run)
+            | (simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq, Block.ext.injEq] at run
+               obtain ⟨_, _, run⟩ := run
+               subst run
+               simp [ExtBlock.waits] at waits)
             | (simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at run
                obtain ⟨_, _, _, _, _, _, run⟩ := run
                exact primitiveBlock_not_wait run waits)
