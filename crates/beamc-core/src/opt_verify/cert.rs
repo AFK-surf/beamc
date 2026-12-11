@@ -582,7 +582,7 @@ pub fn cert_bsm_hoist(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<Cut
             return None;
         }
         cert.inv[hc as usize].eqs.push((c, ValExpr::MatchCtx(c)));
-        let live = live_cuts(g, hb, c, &cert);
+        let live = live_cuts(g, hb, true, c, &cert);
         let mut k = 0;
         while k < live.len() {
             if live[k] != hc {
@@ -591,6 +591,42 @@ pub fn cert_bsm_hoist(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<Cut
             k += 1;
         }
         i += 1;
+    }
+    // Front K 18:25: a loop-carried context (a value that is a match context on every run of
+    // `f`, e.g. the body's param passed back into the header) reaches the header cut as
+    // `MatchCtx` of itself (`bs_start_match` of a context resumes it as is): state it at every
+    // cut where it is live, so the header's `MatchCtx(c)` follows from it.
+    let is_ctx = crate::opt::bsm::ctx_values(f);
+    let gdef = cfg::def_sites(g);
+    let mut v = 0;
+    while v < is_ctx.len() && v < gdef.len() {
+        let hoisted = {
+            let mut x = false;
+            let mut q = 0;
+            while q < hs.len() {
+                if hs[q].1 as usize == v {
+                    x = true;
+                }
+                q += 1;
+            }
+            x
+        };
+        if is_ctx[v] && !hoisted {
+            let site = match &gdef[v] {
+                cfg::DefSite::Param { block, .. } => Some((*block as usize, true)),
+                cfg::DefSite::Instr { block, .. } => Some((*block as usize, false)),
+                _ => None,
+            };
+            if let Some((db, param)) = site {
+                let live = live_cuts(g, db, param, v as u32, &cert);
+                let mut k = 0;
+                while k < live.len() {
+                    cert.inv[live[k] as usize].eqs.push((v as u32, ValExpr::MatchCtx(v as u32)));
+                    k += 1;
+                }
+            }
+        }
+        v += 1;
     }
     let mut k = 0;
     while k < cert.inv.len() {
@@ -680,9 +716,10 @@ pub fn cert_unroll(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCer
     Some(cert)
 }
 
-/// The cuts of `cert` at whose `g` block `v` (a parameter of `g` block `def`) is live in: a
-/// backward walk from every block using `v` over predecessors, not past `def`.
-fn live_cuts(g: &SsaFunction, def: usize, v: u32, cert: &CutCert) -> Vec<u32> {
+/// The cuts of `cert` at whose `g` block `v` (defined in `g` block `def`: a parameter of it
+/// when `param`, else a row) is live in: a backward walk from every block using `v` over
+/// predecessors, not past `def` (a row's own block is never live-in).
+fn live_cuts(g: &SsaFunction, def: usize, param: bool, v: u32, cert: &CutCert) -> Vec<u32> {
     let n = g.blocks.len();
     let mut preds: Vec<Vec<u32>> = Vec::with_capacity(n);
     while preds.len() < n {
@@ -716,7 +753,7 @@ fn live_cuts(g: &SsaFunction, def: usize, v: u32, cert: &CutCert) -> Vec<u32> {
             }
             u += 1;
         }
-        if hit && !seen[b] {
+        if hit && !seen[b] && (param || b != def) {
             seen[b] = true;
             work.push(b as u32);
         }
@@ -729,7 +766,7 @@ fn live_cuts(g: &SsaFunction, def: usize, v: u32, cert: &CutCert) -> Vec<u32> {
             let mut k = 0;
             while k < preds[x].len() {
                 let p = preds[x][k] as usize;
-                if !seen[p] {
+                if !seen[p] && (param || p != def) {
                     seen[p] = true;
                     work.push(p as u32);
                 }
