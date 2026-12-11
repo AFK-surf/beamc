@@ -1,16 +1,21 @@
 /-
 # F0: the hop's premises hold for `module_info/0` (non-vacuity)
 
-`module_info() -> erlang:get_module_info(m)` as `crates/beamc-core/src/mach_verify/linear/tests.rs`
-builds it (function 0 of `f0_functions`), lowered by `lower_function` and selected for x86-64 at
-`e4216409` (`select_function`; `linear_check` accepts it). Transcribed here:
+`module_info() -> erlang:get_module_info(f0)` of the F0 sample (`tests/fixtures/f0/f0.beam`), from
+the shared F0 run data (`Top/F0/RunData.lean`, `stF0`: the certified build's stages, x86-64,
+checked against the Rust run by `proofs/scripts/f0-rundata.sh --check`):
 
-* the lowered SSA function (`fn0`: `RedsCheck 1; ConstAtom v0 'm'; TailCallBif erlang:get_module_info/1 [v0]`);
-* its 21 selected Mach ops (`ops0`: `FrameEnter 8`, the reduction check with its `cold_yield`
-  fragment at label 4, the moves into `x0` and the packed MFA, `CallFunc ApplyMfaPacked`, the
-  return check, `FrameExit`, the tail jump to `beamc_xret`, and `cold_propagate` at label 1);
-* its certificate (`fc0`): boundaries `0 ↦ 1`, `1 ↦ 4`, `2 ↦ 4`, and `v0` at row 2 as the
-  immediate `ENC 'm' = 11` (`skip_def`).
+* the lowered SSA function (`fn0`, function 1 of `stF0.low`, at base row 4 of module `f0`:
+  `b0: RedsCheck 1; Jump b1`, `b1: ConstAtom v1 'f0'; TailCallBif erlang:get_module_info/1 [v1]`),
+  bound to the data by `fn0_shared` (`rfl`);
+* its 21 selected Mach ops (`ops0`, function 1 of `stF0.mach`, bound by `ops0_shared`):
+  `FrameEnter 8`, the reduction check with its `cold_yield` fragment at label 5, the moves into
+  `x0` and the packed MFA, `CallFunc ApplyMfaPacked`, the return check, `FrameExit`, the tail
+  jump to `beamc_xret`, and `cold_propagate` at label 2;
+* its certificate (`fc0`): boundaries `4 ↦ 1`, `5 ↦ 4` (the jump to `b1`, an empty instance),
+  `6 ↦ 4`, `7 ↦ 4`, and `v1` at row 7 as the immediate `ENC 'f0' = 1995` (`skip_def`). The
+  Rust test `module_info0_selection_is_the_lean_witness` selects the same function from the
+  fixture and checks the ops and these boundaries.
 
 For every premise of `HopOk` but the three B3 premises (below), an instance is constructed
 (`hopOk0`), and a boot state satisfying `MachEv.Init` and `BootOk` is exhibited (`init0`). The
@@ -20,7 +25,7 @@ evaluation is by `decide` / `rfl` (`native_decide` is banned by `audit.sh`).
 * `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue`: named premises, unproved in
   this tree (B3's PR); statements about every heap view and every word, not facts of this
   function; `hopOk0` takes them as hypotheses.
-* (`SafeFrom` of the lowered program from its entry is proved, `safe0`: the reduction check, the
+* (`SafeFrom` of the lowered program from its entry is proved, `safe0`: the reduction check, the jump,
   constant and the builtin tail call each step, whatever the builtin returns.)
 
 The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
@@ -30,8 +35,8 @@ The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `
 * `code0.exports`: every key `.builtin` (the lowered program's link is not modelled);
 * `thunkOf0` / `unpack0` / `exportOf0`: the thunk id and packed MFA the selected code uses, no
   compiled exports (F0: the builtin has none);
-* `prog0`'s `consts`, `retAddr`, `entryRet`, `literals`, `funcAt`, `xret`: unused by this
-  function's code, chosen freely (`xret = 1 ≠ 0`, `funcAt` empty so `ProgOk.xret` holds);
+* `prog0` holds `module_info/0`'s code alone (as function 0); its `consts`, `retAddr`,
+  `entryRet`, `literals`, `funcAt`, `xret`: unused by this function's code, chosen freely (`xret = 1 ≠ 0`, `funcAt` empty so `ProgOk.xret` holds);
 * the boot state `s0`: SP, `stackLo`, `stackTop`, `ctx`, the young generation and
   `stack_limit` are chosen to satisfy `Init` (SP entry-aligned, `stack_limit` between the guard
   above `stackLo` and SP, `stackLo ≥ 2^31 + 64`, `ctx` and the young generation away from the
@@ -39,6 +44,7 @@ The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `
 -/
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
+import BeamcProofs.Top.F0.RunData
 
 open Aeneas Aeneas.Std
 
@@ -46,56 +52,74 @@ namespace BeamcProofs.Sim.F0.Witness
 
 open beamc_core BeamcProofs.Spec FullMachine BeamcProofs.Top BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot instrExt termBlockExt blockPc
-  programLink functionExt ModuleFunctionAt instrOperands instrDests)
+  programLink moduleCodeExt ModuleFunctionAt instrOperands instrDests)
 open MachEv MachRel BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.AbiWitness
+open BeamcProofs.Top.F0.RunData (stF0)
 open BeamcProofs.Opt.FullPassSound (Segment)
 
 set_option maxRecDepth 8192
 
-/-! ## The function -/
+/-! ## The function: the F0 run's data -/
 
-def atomTable : List String :=
-  ["m", "erlang", "get_module_info", "module_info", "length", "function_clause", "ok", "error"]
+/-- The lowered SSA program of the F0 run (`Top/F0/RunData.lean`): the program instruction
+selection reads and `programExt` translates (`BackendParts.lowLinks`). -/
+def p0 : ssa.SsaProgram := loweredProgram stF0.optimized stF0.low
+
+/-- The atom table of the run (`f0` is atom 31, `erlang` 25, `get_module_info` 34). -/
+abbrev atomTable : List String := p0.atom_table.val
 
 def block0 : ssa.SsaBlock :=
   ⟨0#u32, alloc.vec.Vec.new _,
-    alloc.vec.Vec.from [.RedsCheck 1#u32, .ConstAtom 0#u32 0#u32] (by scalar_tac),
-    .TailCallBif 1#u32 2#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac))⟩
+    alloc.vec.Vec.from [.RedsCheck 1#u32] (by scalar_tac),
+    .Jump 1#u32 (alloc.vec.Vec.new _)⟩
 
+def block1 : ssa.SsaBlock :=
+  ⟨1#u32, alloc.vec.Vec.new _,
+    alloc.vec.Vec.from [.ConstAtom 1#u32 31#u32] (by scalar_tac),
+    .TailCallBif 25#u32 34#u32 (alloc.vec.Vec.from [1#u32] (by scalar_tac))⟩
+
+/-- `module_info/0` as lowered, transcribed (`fn0_shared` binds it to the run's data). -/
 def fn0 : ssa.SsaFunction :=
-  ⟨0#u32, 0#u32, 3#u32, 0#u16, .Boxed, alloc.vec.Vec.new _,
+  ⟨1#u32, 31#u32, 33#u32, 0#u16, .Boxed, alloc.vec.Vec.new _,
     alloc.vec.Vec.from [.Term] (by scalar_tac),
-    alloc.vec.Vec.from [block0] (by scalar_tac),
-    alloc.vec.Vec.from [.Term] (by scalar_tac)⟩
+    alloc.vec.Vec.from [block0, block1] (by scalar_tac),
+    alloc.vec.Vec.from [.Term, .Term] (by scalar_tac)⟩
 
-def p0 : ssa.SsaProgram :=
-  ⟨alloc.vec.Vec.from atomTable (by simp [atomTable]; scalar_tac), alloc.vec.Vec.from [fn0] (by scalar_tac),
-    alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _, alloc.vec.Vec.new _⟩
+/-- **`fn0` is the F0 run's lowered `module_info/0`** (function 1 of `stF0.low`). -/
+theorem fn0_shared : p0.functions.val[1]? = some fn0 := rfl
 
-/-- The selected x86-64 code, pinned by the Rust test
-`mach_verify::linear::tests::module_info0_selection_is_the_lean_witness`; change both together. -/
+/-- The selected x86-64 code, transcribed (`ops0_shared` binds it to the run's data). -/
 def ops0 : List mach.MachOp :=
   [.FrameEnter 8#u32,
    .AluRI .Sub 14#u8 1#i32,
-   .Jcc .Le 4#u32,
-   .Label 5#u32,
-   .MovRI 0#u8 11#u64,
+   .Jcc .Le 5#u32,
+   .Label 6#u32,
+   .MovRI 0#u8 1995#u64,
    .Store 0#u8 15#u8 104#i32,
-   .MovRI 6#u8 4295098369#u64,
+   .MovRI 6#u8 4297195545#u64,
    .CallFunc 4294967292#u32 1#u32,
    .CmpRI 0#u8 0#i32,
-   .Jcc .Eq 1#u32,
+   .Jcc .Eq 2#u32,
    .FrameExit 8#u32,
    .TailJmpInd 0#u8,
    .Trap,
-   .Label 4#u32,
+   .Label 5#u32,
    .MovRR 7#u8 15#u8,
    .CallRt .Yield 0#u32,
-   .Jmp 5#u32,
-   .Label 1#u32,
+   .Jmp 6#u32,
+   .Label 2#u32,
    .MovRI 0#u8 19#u64,
    .FrameExit 8#u32,
    .Ret]
+
+/-- **`ops0` is the F0 run's selected `module_info/0`** (function 1 of `stF0.mach`, the
+certified build's x86-64 selection, `select_and_validate_with_external`). -/
+theorem ops0_shared : (stF0.mach.functions.val[1]?).map (·.ops.val) = some ops0 := rfl
+
+/-- The frame size the run selected (`frame_size = 8`, `saved_csr_mask = 0`). -/
+theorem frame0_shared :
+    (stF0.mach.functions.val[1]?).map (fun f => (f.frame_size.val, f.saved_csr_mask.val)) =
+      some (8, 0) := rfl
 
 def prog0 : Prog where
   funcs := [ops0]
@@ -108,18 +132,18 @@ def prog0 : Prog where
   entryRet := 7
   literals _ := none
   stackRoots g k := if g = 0 ∧ (k = 8 ∨ k = 16) then some [] else none
-  modAtom _ := 0
+  modAtom _ := 31
   bifOfKey _ := none
   atomName n := atomTable.getD n ""
 
-/-- The packed MFA `erlang:get_module_info/1` the moves load. -/
-def packed0 : BitVec 64 := (4295098369#u64).bv
+/-- The packed MFA `erlang:get_module_info/1` the moves load (atoms 25, 34, arity 1). -/
+def packed0 : BitVec 64 := (4297195545#u64).bv
 
 def thunkOf0 (n : Nat) : Option ThunkKind :=
   if n = 4294967292 then some .applyMfaPacked else none
 
 def unpack0 (w : BitVec 64) : Option (Nat × Nat × Nat) :=
-  if w = packed0 then some (1, 2, 1) else none
+  if w = packed0 then some (25, 34, 1) else none
 
 def exportOf0 (_ _ _ : Nat) : Option (BitVec 64) := none
 
@@ -130,59 +154,75 @@ abbrev abi0 : Abi := abiReal
 
 def fc0 : FuncCert where
   fn := fn0
-  modAtom := 0
-  base := 0
+  modAtom := 31
+  base := 4
   entry := []
-  opAt pc := if pc = 0 then some 1 else if pc = 1 then some 4 else if pc = 2 then some 4 else none
+  opAt pc := if pc = 4 then some 1 else if pc = 5 then some 4 else if pc = 6 then some 4
+    else if pc = 7 then some 4 else none
   retOpAt _ := none
-  loc pc id := if pc = 2 ∧ id = 0#u32 then some (.imm 11) else none
+  loc pc id := if pc = 7 ∧ id = 1#u32 then some (.imm 1995) else none
   locAcross _ _ := none
 
 def cert0 : Cert := ⟨fun g => if g = 0 then some fc0 else none⟩
 
-/-- The lowered program: module 0's rows are `fn0`'s full-form lowering. -/
+/-- The lowered program: module `f0`'s rows are its full-form lowering (`moduleCodeExt`, as
+`programExt` translates it); the exports are modelled. -/
 def code0 : FullSsa.Program where
-  blocks _ := (functionExt atomTable fn0 0 (programLink p0)).getD #[]
+  blocks _ := ((moduleCodeExt p0 (programLink p0) 31).map Prod.snd).getD #[]
   exports _ _ _ := .builtin
 
 def rank0 (pc : Nat) : Nat := 10 - pc
 
 /-! ## The SSA rows -/
 
+theorem blockPc1 : blockPc fn0 4 1 = 6 := rfl
+
 theorem instrAt_cases {pc : Nat} {ins : ssa.SsaInstr} (h : fc0.InstrAt pc ins) :
-    (pc = 0 ∧ ins = .RedsCheck 1#u32) ∨ (pc = 1 ∧ ins = .ConstAtom 0#u32 0#u32) := by
+    (pc = 4 ∧ ins = .RedsCheck 1#u32) ∨ (pc = 6 ∧ ins = .ConstAtom 1#u32 31#u32) := by
   obtain ⟨row, blk, col, hrow, hcol, rfl⟩ := h
-  have hr : row < 1 := by
+  have hr : row < 2 := by
     have := (List.getElem?_eq_some_iff.mp hrow).1
     simpa [fc0, fn0] using this
-  obtain rfl : row = 0 := by omega
-  have hb : blk = block0 := by simpa [fc0, fn0] using hrow.symm
-  subst hb
-  have hc : col < 2 := by
-    have := (List.getElem?_eq_some_iff.mp hcol).1
-    simpa [block0] using this
-  interval_cases col
-  · left; simp [block0] at hcol; exact ⟨rfl, hcol.symm⟩
-  · right; simp [block0] at hcol; exact ⟨rfl, hcol.symm⟩
+  interval_cases row
+  · have hb : blk = block0 := by simpa [fc0, fn0] using hrow.symm
+    subst hb
+    have hc : col < 1 := by
+      have := (List.getElem?_eq_some_iff.mp hcol).1
+      simpa [block0] using this
+    interval_cases col
+    left; simp [block0] at hcol; exact ⟨rfl, hcol.symm⟩
+  · have hb : blk = block1 := by simpa [fc0, fn0] using hrow.symm
+    subst hb
+    have hc : col < 1 := by
+      have := (List.getElem?_eq_some_iff.mp hcol).1
+      simpa [block1] using this
+    interval_cases col
+    right; simp [block1] at hcol; exact ⟨rfl, hcol.symm⟩
 
 theorem termAt_cases {pc : Nat} {term : ssa.SsaTerm} (h : fc0.TermAt pc term) :
-    pc = 2 ∧ term = .TailCallBif 1#u32 2#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac)) := by
+    (pc = 5 ∧ term = .Jump 1#u32 (alloc.vec.Vec.new _)) ∨
+      (pc = 7 ∧ term = .TailCallBif 25#u32 34#u32 (alloc.vec.Vec.from [1#u32] (by scalar_tac))) := by
   obtain ⟨row, blk, hrow, hterm, rfl⟩ := h
-  have hr : row < 1 := by
+  have hr : row < 2 := by
     have := (List.getElem?_eq_some_iff.mp hrow).1
     simpa [fc0, fn0] using this
-  obtain rfl : row = 0 := by omega
-  have hb : blk = block0 := by simpa [fc0, fn0] using hrow.symm
-  subst hb
-  exact ⟨rfl, hterm.symm⟩
+  interval_cases row
+  · have hb : blk = block0 := by simpa [fc0, fn0] using hrow.symm
+    subst hb
+    exact .inl ⟨rfl, hterm.symm⟩
+  · have hb : blk = block1 := by simpa [fc0, fn0] using hrow.symm
+    subst hb
+    exact .inr ⟨rfl, hterm.symm⟩
 
-theorem instrAt0 : fc0.InstrAt 0 (.RedsCheck 1#u32) := ⟨0, block0, 0, rfl, rfl, rfl⟩
+theorem instrAt4 : fc0.InstrAt 4 (.RedsCheck 1#u32) := ⟨0, block0, 0, rfl, rfl, rfl⟩
 
-theorem instrAt1 : fc0.InstrAt 1 (.ConstAtom 0#u32 0#u32) := ⟨0, block0, 1, rfl, rfl, rfl⟩
+theorem instrAt6 : fc0.InstrAt 6 (.ConstAtom 1#u32 31#u32) := ⟨1, block1, 0, rfl, rfl, rfl⟩
 
-theorem termAt2 :
-    fc0.TermAt 2 (.TailCallBif 1#u32 2#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac))) :=
-  ⟨0, block0, rfl, rfl, rfl⟩
+theorem termAt5 : fc0.TermAt 5 (.Jump 1#u32 (alloc.vec.Vec.new _)) := ⟨0, block0, rfl, rfl, rfl⟩
+
+theorem termAt7 :
+    fc0.TermAt 7 (.TailCallBif 25#u32 34#u32 (alloc.vec.Vec.from [1#u32] (by scalar_tac))) :=
+  ⟨1, block1, rfl, rfl, rfl⟩
 
 /-! ## The program-level premises -/
 
@@ -224,12 +264,12 @@ theorem traces0 : TraceReprTotal abi0 := fun _ _ _ => ⟨.nil, rfl⟩
 
 /-! ## The certificate -/
 
-theorem placed0 : ModuleFunctionAt p0 fn0 0 := by
+theorem placed0 : ModuleFunctionAt p0 fn0 4 := by
   unfold ModuleFunctionAt
-  exact List.mem_cons_self ..
+  exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
 
 theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 code0 0 where
-  member := List.mem_singleton_self _
+  member := List.mem_of_getElem? fn0_shared
   placed := placed0
   modAtom := ⟨rfl, rfl⟩
   entryParams := ⟨block0, rfl, rfl⟩
@@ -238,22 +278,25 @@ theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 code0 0 where
     · exact ⟨_, none, rfl, rfl⟩
     · exact ⟨_, none, rfl, rfl⟩
   loweredTerm pc term h := by
-    obtain ⟨rfl, rfl⟩ := termAt_cases h
-    exact ⟨_, rfl, rfl⟩
+    rcases termAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
+    · exact ⟨_, rfl, rfl⟩
   boundaries pc k h := by
     simp only [fc0] at h
-    split_ifs at h with h0 h1 h2
-    · subst h0; exact .inl ⟨_, instrAt0⟩
-    · subst h1; exact .inl ⟨_, instrAt1⟩
-    · subst h2; exact .inr ⟨_, termAt2⟩
+    split_ifs at h with h4 h5 h6 h7
+    · subst h4; exact .inl ⟨_, instrAt4⟩
+    · subst h5; exact .inr ⟨_, termAt5⟩
+    · subst h6; exact .inl ⟨_, instrAt6⟩
+    · subst h7; exact .inr ⟨_, termAt7⟩
   returnPoints pc k h := by simp [fc0] at h
   usesInstr pc ins h id hid := by
     rcases instrAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [instrOperands] at hid
   usesTerm pc term h id hid := by
-    obtain ⟨rfl, rfl⟩ := termAt_cases h
-    simp [termUses] at hid
-    subst hid
-    simp [fc0]
+    rcases termAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [termUses] at hid
+    · simp [termUses] at hid
+      subst hid
+      simp [fc0]
   flowInstr pc ins h id notDest hl := by
     rcases instrAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · simp [fc0] at hl
@@ -261,9 +304,13 @@ theorem wf0 : fc0.WellFormed Arch.x86 prog0 p0 code0 0 where
       split_ifs at hl with hc
       · exact absurd (by simp [instrDests, hc.2]) notDest
       · simp at hl
-  flowEdge pc term h target args hin := by
-    obtain ⟨rfl, rfl⟩ := termAt_cases h
-    simp [termEdges] at hin
+  flowEdge pc term h target args hin blk hblk id notParam hl := by
+    rcases termAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [termEdges] at hin
+      obtain ⟨rfl, -⟩ := hin
+      rw [show blockPc fc0.fn fc0.base (1#u32 : Std.U32).val = 6 from blockPc1] at hl
+      simp [fc0] at hl
+    · simp [termEdges] at hin
   across pc ins h hcall := by
     rcases instrAt_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [IsCall] at hcall
   roots pc id l k h := by simp [fc0] at h
@@ -292,12 +339,12 @@ theorem labelAt_unique {l : Std.U32} {k k' : Nat} (h : LabelAt ops0 l k) (h' : L
     k = k' :=
   progOk0.labels 0 ops0 rfl l k k' h h'
 
-theorem redsOk0 : RedsRowOk Arch.x86 abi0 prog0 0 fc0 0 ops0 [] 1 where
+theorem redsOk0 : RedsRowOk Arch.x86 abi0 prog0 0 fc0 4 ops0 [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
   movesOk op h := absurd h List.not_mem_nil
-  shape := .inr ⟨14#u8, 1#i32, 4#u32, 5#u32, 13, by unfold IsGpr; decide, by decide, rfl, rfl, rfl, rfl, rfl,
+  shape := .inr ⟨14#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by decide, rfl, rfl, rfl, rfl, rfl,
     fun id l' h => by simp [fc0] at h⟩
 
 theorem callCertYield : CallCert Arch.x86 prog0 tbl0 0 15 (.rt .Yield) where
@@ -318,7 +365,7 @@ theorem rootsInFrame0 : RootsInFrame Arch.x86 prog0 0 := by
 theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     ops0[1 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
     ops0[1 + ([] : List mach.MachOp).length + 1]? = some (.Jcc .Le cold) → LabelAt ops0 cold kc →
-    RedsColdOk Arch.x86 abi0 prog0 tbl0 0 fc0 0 [] reds.val kc
+    RedsColdOk Arch.x86 abi0 prog0 tbl0 0 fc0 4 [] reds.val kc
       (1 + ([] : List mach.MachOp).length + 2) := by
   intro reds imm cold kc h1 h2 h3
   simp [ops0] at h1 h2
@@ -326,7 +373,7 @@ theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat
   subst h2
   obtain rfl : kc = 13 := labelAt_unique h3 (by rfl)
   exact
-    { ops := ⟨ops0, [.MovRR 7#u8 15#u8], [], 0#u32, 5#u32, 5#u32, [], rfl, ⟨4#u32, rfl⟩,
+    { ops := ⟨ops0, [.MovRR 7#u8 15#u8], [], 0#u32, 6#u32, 6#u32, [], rfl, ⟨5#u32, rfl⟩,
         fun i h => by
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
@@ -337,7 +384,12 @@ theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat
       roots := rootsInFrame0
       raFrame := fun r h => by simp [Arch.x86] at h }
 
-theorem silentOk1 : SilentRowOk fc0 1 (.ConstAtom 0#u32 0#u32) where
+theorem jumpOk5 : JumpRowOk Arch.x86 abi0 prog0 0 fc0 5 [] [] 6 true where
+  ops := ⟨ops0, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
+    fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
+    fun h => absurd h (by decide), fun id l' h => by simp [fc0] at h⟩
+
+theorem silentOk6 : SilentRowOk fc0 6 (.ConstAtom 1#u32 31#u32) where
   form := trivial
   empty := rfl
   keep id l h hl := by
@@ -349,13 +401,13 @@ theorem silentOk1 : SilentRowOk fc0 1 (.ConstAtom 0#u32 0#u32) where
     simp only [fc0] at hl
     simp at hl
     subst hl
-    exact ⟨11, rfl, by decide, by decide⟩
+    exact ⟨1995, rfl, by decide, by decide⟩
 
 def moves0 : List mach.MachOp :=
-  [.MovRI 0#u8 11#u64, .Store 0#u8 15#u8 104#i32, .MovRI 6#u8 4295098369#u64]
+  [.MovRI 0#u8 1995#u64, .Store 0#u8 15#u8 104#i32, .MovRI 6#u8 4297195545#u64]
 
-theorem tailOk2 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 2 1 2 [0#u32] unpack0 where
-  ops := ⟨ops0, 4, moves0, 4294967292#u32, 1#u32, 0#u8, 0#i32, 1#u32, 17, 11, 6, packed0,
+theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 7 25 34 [1#u32] unpack0 where
+  ops := ⟨ops0, 4, moves0, 4294967292#u32, 1#u32, 0#u8, 0#i32, 2#u32, 17, 11, 6, packed0,
     [.MovRI 0#u8 19#u64], 20,
     rfl, rfl,
     fun i h => by
@@ -369,7 +421,7 @@ theorem tailOk2 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 2 1 2 [0#u32] unpa
       | 0, h =>
         simp at h
         subst h
-        exact ⟨by decide, rfl, .imm 11, rfl, by decide⟩,
+        exact ⟨by decide, rfl, .imm 1995, rfl, by decide⟩,
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
@@ -387,15 +439,18 @@ theorem rows0 : F0Rows Arch.x86 abi0 prog0 tbl0 unpack0 code0 cert0 := by
   subst hg
   refine ⟨rank0, fun pc k hk => ?_⟩
   simp only [fc0] at hk
-  split_ifs at hk with h0 h1 h2
-  · subst h0
-    exact .inr (.inr (.inl ⟨1#u32, ops0, [], 1, instrAt0, redsOk0, coldOk0,
+  split_ifs at hk with h4 h5 h6 h7
+  · subst h4
+    exact .inr (.inr (.inl ⟨1#u32, ops0, [], 1, instrAt4, redsOk0, coldOk0,
       fun h => by simp [fc0] at h⟩))
-  · subst h1
-    exact .inr (.inl ⟨0#u32, .ConstAtom 0#u32 0#u32, sigs0, .inr (.inl ⟨0#u32, rfl⟩), rfl,
-      instrAt1, silentOk1, by decide⟩)
-  · subst h2
-    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨1#u32, 2#u32, _, termAt2, tailOk2, by decide,
+  · subst h5
+    exact .inr (.inr (.inr (.inl ⟨1#u32, alloc.vec.Vec.new _, block1, true, termAt5, rfl,
+      jumpOk5, List.nodup_nil, List.Forall₂.nil, fun _ => by decide⟩)))
+  · subst h6
+    exact .inr (.inl ⟨1#u32, .ConstAtom 1#u32 31#u32, sigs0, .inr (.inl ⟨31#u32, rfl⟩), rfl,
+      instrAt6, silentOk6, by decide⟩)
+  · subst h7
+    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termAt7, tailOk7, by decide,
       rfl⟩)))))
 
 theorem entryOk0 : EntryBodyOk Arch.x86 abi0 prog0 0 fc0 ops0 [] 0 where
@@ -546,49 +601,72 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
 
 /-! ## The source is safe from its entry -/
 
-theorem row0 : (code0.blocks 0)[0]? = some (.control (.checkReductions (1#u32).val)) := by
-  obtain ⟨blk, res, hrow, hlow⟩ := wf0.instr_row instrAt0
+theorem row4 : (code0.blocks 31)[4]? = some (.control (.checkReductions (1#u32).val)) := by
+  obtain ⟨blk, res, hrow, hlow⟩ := wf0.instr_row instrAt4
   rw [lowered_reds hlow] at hrow
   exact hrow
 
-theorem row1 : ∃ v, (code0.blocks 0)[1]? =
-    some (.prim ⟨.move, [.constant v], [slot [] 0#u32], none⟩) := by
-  obtain ⟨blk, res, hrow, hlow⟩ := wf0.instr_row instrAt1
-  obtain ⟨v, rfl, -⟩ := const_cases (sigs := sigs0) (f := fn0) (d := 0#u32)
-    (ins := .ConstAtom 0#u32 0#u32) (.inr (.inl ⟨0#u32, rfl⟩))
-    (show SsaSym.RowTyped sigs0 fn0 (.ConstAtom 0#u32 0#u32) from rfl) hlow
+theorem row5 : (code0.blocks 31)[5]? =
+    some (.control (.condBr (.constant (.bool true)) ⟨6, []⟩ ⟨6, []⟩)) := by
+  obtain ⟨blk, hrow, hlow⟩ := wf0.term_row termAt5
+  rw [(lowered_jump (b := block1) rfl hlow).2] at hrow
+  exact hrow
+
+theorem row6 : ∃ v, (code0.blocks 31)[6]? =
+    some (.prim ⟨.move, [.constant v], [slot [] 1#u32], none⟩) := by
+  obtain ⟨blk, res, hrow, hlow⟩ := wf0.instr_row instrAt6
+  obtain ⟨v, rfl, -⟩ := const_cases (sigs := sigs0) (f := fn0) (d := 1#u32)
+    (ins := .ConstAtom 1#u32 31#u32) (.inr (.inl ⟨31#u32, rfl⟩))
+    (show SsaSym.RowTyped sigs0 fn0 (.ConstAtom 1#u32 31#u32) from rfl) hlow
   exact ⟨v, hrow⟩
 
-theorem row2 : (code0.blocks 0)[2]? = some (.control (.callImport (1#u32).val (2#u32).val
-    ([0#u32].map (operand [])) .tail)) := by
-  obtain ⟨blk, hrow, hlow⟩ := wf0.term_row termAt2
+theorem row7 : (code0.blocks 31)[7]? = some (.control (.callImport (25#u32).val (34#u32).val
+    ([1#u32].map (operand [])) .tail)) := by
+  obtain ⟨blk, hrow, hlow⟩ := wf0.term_row termAt7
   rw [lowered_tail hlow] at hrow
   exact hrow
 
-/-- **`SafeFrom` for the witness**: the reduction check, the constant and the builtin tail call
-each take a step (the tail call ends, whatever the builtin does). -/
+open FullSsa in
+/-- **`SafeFrom` for the witness**: the reduction check, the jump, the constant and the builtin
+tail call each take a step (the tail call ends, whatever the builtin does). -/
 theorem safe0 (runtime : Runtime Unit) :
     SafeFrom (FullSsa.step runtime code0) (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) := by
   set t0 : FullMachine.State Unit := State.initial ⟨fc0.modAtom, fc0.base⟩ process0 [] with ht0
-  obtain ⟨tr1, t1, h0, -, hp1, hr1, hh1, -, hs1, -, -⟩ := step_reds runtime code0 t0 row0
-  obtain ⟨v, r1⟩ := row1
-  have r1' : (code0.blocks t1.frame.point.modAtom)[t1.frame.point.pc]? =
-      some (.prim ⟨.move, [.constant v], [slot [] 0#u32], none⟩) := by
-    rw [hp1]; exact r1
-  have h1 := step_move runtime code0 t1 r1'
-  set t2 := t1.advance.withRegs (t1.frame.regs.write (slot [] 0#u32) v) with ht2
-  have r2' : (code0.blocks t2.frame.point.modAtom)[t2.frame.point.pc]? =
-      some (.control (.callImport (1#u32).val (2#u32).val ([0#u32].map (operand [])) .tail)) := by
-    show (code0.blocks t1.frame.point.modAtom)[t1.frame.point.pc + 1]? = _
-    rw [hp1]; exact row2
-  have reads : ([0#u32].map (operand [])).mapM (FullSsa.Operand.read t2.frame.regs) =
+  obtain ⟨tr1, t1, h0, -, hp1, -, hh1, -, hs1, -, -⟩ := step_reds runtime code0 t0 row4
+  have r5' : (code0.blocks t1.frame.point.modAtom)[t1.frame.point.pc]? =
+      some (.control (.condBr (.constant (.bool true)) ⟨6, []⟩ ⟨6, []⟩)) := by
+    rw [hp1]; exact row5
+  obtain ⟨pairs, rel, hedge⟩ := execEdge_spec runtime t1 ⟨6, []⟩ (fun q h => by cases h)
+  obtain rfl : pairs = [] := by cases rel; rfl
+  obtain ⟨tr2, t2, hj, -, hp2, -, hh2, -, hs2, -, -⟩ :=
+    jump_spec runtime (t1.withRegs (([] : List (Nat × FullVal)).foldl
+      (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2) t1.frame.regs)) 6
+  have h1 : FullSsa.step runtime code0 t1 = .next tr2 t2 := by
+    rw [← hj]
+    show _ = FullMachine.jump runtime _ (Edge.target ⟨6, []⟩)
+    rw [← hedge]
+    simp only [FullSsa.step, State.currentModule, r5', exec, execTerm, Operand.read, ite_true]
+  obtain ⟨v, r6⟩ := row6
+  have r6' : (code0.blocks t2.frame.point.modAtom)[t2.frame.point.pc]? =
+      some (.prim ⟨.move, [.constant v], [slot [] 1#u32], none⟩) := by
+    rw [hp2]; show (code0.blocks t1.frame.point.modAtom)[6]? = _
+    rw [hp1]; exact r6
+  have h2 := step_move runtime code0 t2 r6'
+  set t3 := t2.advance.withRegs (t2.frame.regs.write (slot [] 1#u32) v) with ht3
+  have r7' : (code0.blocks t3.frame.point.modAtom)[t3.frame.point.pc]? =
+      some (.control (.callImport (25#u32).val (34#u32).val ([1#u32].map (operand [])) .tail)) := by
+    show (code0.blocks t2.frame.point.modAtom)[t2.frame.point.pc + 1]? = _
+    rw [hp2]; show (code0.blocks t1.frame.point.modAtom)[7]? = _
+    rw [hp1]; exact row7
+  have reads : ([1#u32].map (operand [])).mapM (FullSsa.Operand.read t3.frame.regs) =
       some [v] := by
-    simp [t2, operand, FullSsa.Operand.read, FullMachine.State.withRegs, FullMachine.State.advance,
+    simp [t3, operand, FullSsa.Operand.read, FullMachine.State.withRegs, FullMachine.State.advance,
       FullMachine.State.atPc, RegFile.write]
-  obtain ⟨trc, -, h2⟩ := step_tail_bif runtime code0 t2 r2' reads rfl
-    (by show t1.frame.handlers = []; rw [hh1]; rfl) (by show t1.stack = []; rw [hs1]; rfl)
-  obtain ⟨last, fin, hd⟩ : ∃ last fin, FullSsa.step runtime code0 t2 = .done last fin := by
-    rw [h2]; split <;> exact ⟨_, _, rfl⟩
+  obtain ⟨trc, -, h3⟩ := step_tail_bif runtime code0 t3 r7' reads rfl
+    (by show t2.frame.handlers = []; rw [hh2]; show t1.frame.handlers = []; rw [hh1]; rfl)
+    (by show t2.stack = []; rw [hs2]; show t1.stack = []; rw [hs1]; rfl)
+  obtain ⟨last, fin, hd⟩ : ∃ last fin, FullSsa.step runtime code0 t3 = .done last fin := by
+    rw [h3]; split <;> exact ⟨_, _, rfl⟩
   intro n trace s seg
   cases seg with
   | nil => rw [h0]; simp
@@ -597,14 +675,19 @@ theorem safe0 (runtime : Runtime Unit) :
     cases first
     cases rest with
     | nil => rw [h1]; simp
-    | cons first' rest' =>
-      rw [resumeStep_next h1] at first'
-      cases first'
-      cases rest' with
-      | nil => rw [hd]; simp
-      | cons first'' _ =>
-        rw [resumeStep_done hd] at first''
-        cases first''
+    | cons first2 rest2 =>
+      rw [resumeStep_next h1] at first2
+      cases first2
+      cases rest2 with
+      | nil => rw [h2]; simp
+      | cons first3 rest3 =>
+        rw [resumeStep_next h2] at first3
+        cases first3
+        cases rest3 with
+        | nil => rw [hd]; simp
+        | cons first4 _ =>
+          rw [resumeStep_done hd] at first4
+          cases first4
 
 /-- **The hop for `module_info/0`, safety discharged**: only B3's three premises and
 `ExitStacktraceErased` (temporary) remain. -/
