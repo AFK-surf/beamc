@@ -278,15 +278,26 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         case Err e => simp [branch_err, bind_ok, residual_err] at hy
         rename_i mach
         simp only [branch_ok, bind_ok] at hy
-        rw [bind_eq_ok] at hy
-        obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-        simp at hy
-        obtain ⟨rfl, rfl⟩ := hy
-        have hopt : OptimizeStep mode w core core := by
-          unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
-        exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3⟩,
-          hextra, hfin⟩
+        try simp only [lift, bind_ok] at hy
+        try split at hy
+        try (
+          rw [bind_eq_ok] at hy
+          obtain ⟨_, -, hy⟩ := hy
+          rw [bind_eq_ok] at hy
+          obtain ⟨rs, -, hy⟩ := hy
+          cases rs
+          case Err e => simp [branch_err, bind_ok, residual_err] at hy
+          simp only [branch_ok, bind_ok] at hy)
+        all_goals
+          rw [bind_eq_ok] at hy
+          obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+          simp at hy
+          obtain ⟨rfl, rfl⟩ := hy
+          have hopt : OptimizeStep mode w core core := by
+            unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
+          exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
+            ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3⟩,
+            hextra, hfin⟩
       · rename_i hc
         rw [bind_eq_ok] at hy
         obtain ⟨r1, hr1, hy⟩ := hy
@@ -311,15 +322,26 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         case Err e => simp [branch_err, bind_ok, residual_err] at hy
         rename_i mach
         simp only [branch_ok, bind_ok] at hy
-        rw [bind_eq_ok] at hy
-        obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-        simp at hy
-        obtain ⟨rfl, rfl⟩ := hy
-        have hopt : OptimizeStep mode w core optd := by
-          unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
-        exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3⟩,
-          hextra, hfin⟩
+        try simp only [lift, bind_ok] at hy
+        try split at hy
+        try (
+          rw [bind_eq_ok] at hy
+          obtain ⟨_, -, hy⟩ := hy
+          rw [bind_eq_ok] at hy
+          obtain ⟨rs, -, hy⟩ := hy
+          cases rs
+          case Err e => simp [branch_err, bind_ok, residual_err] at hy
+          simp only [branch_ok, bind_ok] at hy)
+        all_goals
+          rw [bind_eq_ok] at hy
+          obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+          simp at hy
+          obtain ⟨rfl, rfl⟩ := hy
+          have hopt : OptimizeStep mode w core optd := by
+            unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
+          exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
+            ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3⟩,
+            hextra, hfin⟩
     · intro x' hx
       rw [bind_eq_ok] at hx
       obtain ⟨r, -, hx⟩ := hx
@@ -351,9 +373,20 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         cases r3
         case Err e => simp [branch_err, bind_ok, residual_err] at hx
         simp only [branch_ok, bind_ok] at hx
-        rw [bind_eq_ok] at hx
-        obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
-        simp at hx
+        try simp only [lift, bind_ok] at hx
+        try split at hx
+        try (
+          rw [bind_eq_ok] at hx
+          obtain ⟨_, -, hx⟩ := hx
+          rw [bind_eq_ok] at hx
+          obtain ⟨rs, -, hx⟩ := hx
+          cases rs
+          case Err e => simp [branch_err, bind_ok, residual_err] at hx
+          simp only [branch_ok, bind_ok] at hx)
+        all_goals
+          rw [bind_eq_ok] at hx
+          obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
+          simp at hx
       · rw [bind_eq_ok] at hx
         obtain ⟨r1, -, hx⟩ := hx
         cases r1
@@ -372,9 +405,20 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         cases r3
         case Err e => simp [branch_err, bind_ok, residual_err] at hx
         simp only [branch_ok, bind_ok] at hx
-        rw [bind_eq_ok] at hx
-        obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
-        simp at hx
+        try simp only [lift, bind_ok] at hx
+        try split at hx
+        try (
+          rw [bind_eq_ok] at hx
+          obtain ⟨_, -, hx⟩ := hx
+          rw [bind_eq_ok] at hx
+          obtain ⟨rs, -, hx⟩ := hx
+          cases rs
+          case Err e => simp [branch_err, bind_ok, residual_err] at hx
+          simp only [branch_ok, bind_ok] at hx)
+        all_goals
+          rw [bind_eq_ok] at hx
+          obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
+          simp at hx
 
 /-- **ORCH** (for the extracted `compile_program_with`): a successful run read `count` raw
 modules, and its result is a `CompileSpec` run of the extracted stages over them followed by the
