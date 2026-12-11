@@ -3942,10 +3942,17 @@ impl<'a> Cx<'a> {
                         let mut j = 0;
                         while j < us.len() {
                             let sj = self.sem(st, us[j]);
-                            t.push_str(&alloc::format!(" use v{}={}", us[j].0, self.dbg_node(sj, 3)));
+                            let we = self.word_expansion(st, sj);
+                            t.push_str(&alloc::format!(" use v{}={} wexp {}", us[j].0, self.dbg_node(sj, 3), self.dbg_node(we, 4)));
                             j += 1;
                         }
-                        t.push_str(&alloc::format!(" hw {:?} heap {}", st.hwrites, self.dbg_node(st.regs[self.ri.heap as usize], 2)));
+                        let mut hw = String::new();
+                        let mut j = 0;
+                        while j < st.hwrites.len() {
+                            hw.push_str(&alloc::format!(" @{}={}", st.hwrites[j].1, self.dbg_node(st.hwrites[j].2, 4)));
+                            j += 1;
+                        }
+                        t.push_str(&alloc::format!(" hw [{}] heap {} epoch {}", hw, self.dbg_node(st.regs[self.ri.heap as usize], 2), st.epoch));
                         t
                     }
                     None => String::new(),

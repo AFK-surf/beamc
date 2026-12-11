@@ -9,5 +9,5 @@ ls /tmp/otp/lib/*/ebin/*.beam > out/beams.txt
 rm -f out/d2.tsv
 CERTIFIED=1 SYM_MASK=1 SYM_VERDICTS=$PWD/out/d2.tsv target/release/verify-sym --threads $(nproc) $(cat out/beams.txt) > out/d2.log 2>&1
 grep -E "^== |cost:|covered non" out/d2.log | head -20
-awk -F"\t" '$1=="x86_64-linux" && $4 ~ /ABI location/' out/d2.tsv | cut -c1-1500 | shuf -n 12 --random-source=out/beams.txt
+awk -F"\t" '$1=="x86_64-linux" && $4 ~ /ABI location/' out/d2.tsv | cut -c1-1500 | grep yeccpars2_755 | head -2; awk -F"\t" '$1=="x86_64-linux" && $4 ~ /machine call without/' out/d2.tsv | head -5 | cut -c1-600 # --random-source=out/beams.txt
 gzip -kf out/d2.tsv
