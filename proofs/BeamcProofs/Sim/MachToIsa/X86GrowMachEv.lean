@@ -226,8 +226,8 @@ thunk that satisfies `X86GrowThunk` (R-GROW), the ISA is at the next op and the 
 theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    {code : List Std.U8} (ms : State W) (s : X86St) (frame : Std.U32) {stub thunk : Nat}
-    (owned : BitVec 64 → Prop) (b : X86GrowBytes code s.pc frame.val stub thunk)
+    {code : List Std.U8} {relocs : List Reloc} (ms : State W) (s : X86St) (frame : Std.U32)
+    {stub : Nat} (owned : BitVec 64 → Prop) (b : X86GrowBytes code relocs s.pc frame.val stub)
     (hpc : s.pc + 5 < 2 ^ 64)
     (hrun : ms.outcome = .running) (hop : prog.opAt ms.func ms.m.pc = some (.GrowStack frame))
     (hr : RegsRelX86 ms.m s) (henv : ms.m.env = prog.consts ms.func)
@@ -242,17 +242,18 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hown : ∀ a, owned a → ¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
       ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 13).toNat) ∧
       ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a) :
-    ∃ t, Star (x86LTS code) s [] t ∧ t.pc = thunk ∧
+    ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+      RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', X86GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
           (ms.stackLo.toNat + abi.stackGuard) owned t t' →
         t'.pc = s.pc + 5 ∧
         MachEvStep Arch.x86 abi prog (abiTable (W := W) Arch.x86 thunkOf unpack exportOf) runtime ms []
           { ms with m := x86GrowM ms.m t' } ∧
         RegsRelX86 (x86GrowM ms.m t') t' := by
-  obtain ⟨t, ht, tpc, tmem, hres⟩ := x86_grow_resume (ctx := ms.proc.ctxAddr)
+  obtain ⟨t, off, ht, tpc, hrel, tmem, hres⟩ := x86_grow_resume (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
     (lo := ms.stackLo.toNat + abi.stackGuard) (owned := owned) b hpc
-  refine ⟨t, ht, tpc, fun t' c => ?_⟩
+  refine ⟨t, off, ht, tpc, hrel, fun t' c => ?_⟩
   obtain ⟨rpc, rsp, rkeep, rmem, rlower, rguard⟩ := hres t' c
   have h4 : s.r 4 = ms.m.regs 4 := hr.regs 4 (by decide)
   have hsp : 8 ≤ (ms.m.regs 4).toNat := by omega
