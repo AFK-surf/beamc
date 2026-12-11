@@ -346,14 +346,11 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       show ms.m.mem.read64 (ms.m.regs 4) = _; rw [hsp]; exact hb')
   have mem₂ : x₂.mem = ms.m.mem := regs.mem
   have sp₂ : x₂.r 4 = ms.m.regs 4 := by
-    show Function.update x.r (BitVec.toNat (0 : BitVec 4)) _ 4 = _
-    rw [Function.update_of_ne (by decide)]; exact sp
+    simp [x₂, x₁, X86St.adv, X86St.write, sp]
   have rax₂ : x₂.r 0 = ctxWord mabi ms (.xReg 0) := by
-    show Function.update x.r (BitVec.toNat (0 : BitVec 4)) _ 0 = _
-    simp only [ctxWord, xoff]
-    rw [show BitVec.toNat (0 : BitVec 4) = 0 from rfl, Function.update_self]
-    show x.mem.read64 (x.r 15 + (104#32).signExtend 64) = _
-    rw [ctx, regs.mem]; rfl
+    have : x₂.r 0 = x.mem.read64 (x.r 15 + (104#32).signExtend 64) := by
+      simp [x₂, x₁, X86St.adv, X86St.write, X86St.addr]
+    rw [this, ctx, regs.mem, ctxWord, xoff]; rfl
   refine ⟨2, ⟨x₂, world⟩, ?_⟩
   exact exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
     (Block := X86Block code mabi prog ret dep)
