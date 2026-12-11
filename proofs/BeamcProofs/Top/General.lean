@@ -91,6 +91,163 @@ def Stmt.liftHop : Prop :=
             (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names rawMods))
             (State.initial s process call.args) start
 
+/-- Closed statement of `literalsTotal_general`. -/
+def Stmt.literalsTotal : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    ∀ m ∈ st.beam.modules.val, ∀ values,
+      Frontend.literalValues model.link m.literals.val = ok values → ∀ v ∈ values, v.isSome
+
+/-- Closed statement of `sourceProjects_general`. -/
+def Stmt.sourceProjects : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+      (∀ i m, st.beam.modules.val[i]? = some m →
+        Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
+      ∃ raw names, LiftSourceNames.projectModules model.link plan
+        (moduleLiterals model.link st.beam.modules.val) = some (raw, names)
+
+/-- Closed statement of `bootExported_general`. -/
+def Stmt.bootExported : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img),
+    ∀ source, SourceProgramOf model.link st.beam source →
+      ∀ call process native, model.boot obj call process native →
+        ∃ start, SourceBoot source call process start
+
+/-- Closed statement of `exportsEntered_general`. -/
+def Stmt.exportsEntered : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img),
+    ∀ source, SourceProgramOf model.link st.beam source →
+      ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
+        ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry
+
+/-- Closed statement of `liftLinks_general`. -/
+def Stmt.liftLinks : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    ∃ lifted, LiftSsaExt.program st.core (linkExternal model.link) = some lifted
+
+/-- Closed statement of `inputLinks_general`. -/
+def Stmt.inputLinks : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) = some input
+
+/-- Closed statement of `liftProject_general`. -/
+def Stmt.liftProject : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    LiftVertical.project lifted = input
+
+/-- Closed statement of `entries_general`. -/
+def Stmt.entries : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) {input : FullSsa.Program}
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    ∃ linkedStart : ExportedCall → Process World → State World,
+      ∀ call process native, model.boot obj call process native →
+        ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+          linkedStart call process = State.initial s process call.args
+
+/-- Closed statement of `optimizer_general`. -/
+def Stmt.optimizer : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    certified certifiedMode = false →
+      OptimizerParts model.runtime st.core st.optimized witness (linkExternal model.link)
+
+/-- Closed statement of `certOpt_general`. -/
+def Stmt.certOpt : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
+    {p q : ssa.SsaProgram} (step : OptimizeStep certifiedMode plan p q) {A : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt p external = some A),
+    StageResumable runtime external p q
+
+/-- Closed statement of `lowLinks_general`. -/
+def Stmt.lowLinks : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    ∃ lowered, CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) = some lowered
+
+/-- Closed statement of `lowHop_general`. -/
+def Stmt.lowHop : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    StageResumable model.runtime (linkExternal model.link) st.optimized
+      (loweredProgram st.optimized st.low)
+
+/-- Closed statement of `backendParts_general`. -/
+def Stmt.backendParts : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
+    (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) = some lowered),
+    ∃ parts : BackendParts isa reds model block st img obj (linkExternal model.link),
+      parts.lowered = lowered
+
+/-- Closed statement of `compose_general`. -/
+def Stmt.compose : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (parts : BackendParts isa reds model block st img obj (linkExternal model.link)),
+    parts.GcCovered → DriverAgrees obj img → model.Coherent →
+      BackendSim isa reds model obj parts.lowered
+
 section Fields
 
 variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel isa.St World}
@@ -262,6 +419,81 @@ theorem compose_general (run : CertifiedRun prod raw target witness st img)
 
 end Fields
 
+/-! ### Closed forms for `General.stages.tsv` -/
+
+section
+set_option linter.unusedVariables false
+theorem literalsTotal_all : Stmt.literalsTotal := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply literalsTotal_general <;> assumption
+
+theorem sourceProjects_all : Stmt.sourceProjects := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply sourceProjects_general <;> assumption
+
+theorem bootExported_all : Stmt.bootExported := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply bootExported_general <;> assumption
+
+theorem exportsEntered_all : Stmt.exportsEntered := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply exportsEntered_general <;> assumption
+
+theorem liftLinks_all : Stmt.liftLinks := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply liftLinks_general <;> assumption
+
+theorem inputLinks_all : Stmt.inputLinks := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply inputLinks_general <;> assumption
+
+theorem liftProject_all : Stmt.liftProject := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply liftProject_general <;> assumption
+
+theorem entries_all : Stmt.entries := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply entries_general <;> assumption
+
+theorem optimizer_all : Stmt.optimizer := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply optimizer_general <;> assumption
+
+theorem certOpt_all : Stmt.certOpt := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply certOpt_general <;> assumption
+
+theorem lowLinks_all : Stmt.lowLinks := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply lowLinks_general <;> assumption
+
+theorem lowHop_all : Stmt.lowHop := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply lowHop_general <;> assumption
+
+theorem backendParts_all : Stmt.backendParts := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply backendParts_general <;> assumption
+
+theorem compose_all : Stmt.compose := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply compose_general <;> assumption
+end
+
 /-! ## The master theorems (no `sorry` of their own) -/
 
 section Master
@@ -308,5 +540,17 @@ theorem certified_obligations {obj : Image} (fixed : FixedModel prod target)
        Classical.choice (openObligations_general run agrees) }⟩
 
 end Master
+
+/-- Closed statement of the headline (`certified_obligations`): for every input, a certified
+driver run meets the end-to-end obligations under the fixed premises only. -/
+def Stmt.certifiedObligations : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (obj : Image), FixedModel prod target → prod.driver raw target witness = some obj →
+    Nonempty (EndToEndObligations isa reds model block prod raw target witness obj)
+
+theorem certifiedObligations_all : Stmt.certifiedObligations :=
+  fun _ _ _ _ _ _ _ _ _ _ fixed ran => certified_obligations fixed ran
 
 end BeamcProofs.Top.General
