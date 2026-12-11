@@ -4,6 +4,7 @@
 extern crate alloc;
 
 pub mod build_mode;
+pub mod certcheck;
 pub mod certfmt;
 pub mod abi;
 pub mod beam;
