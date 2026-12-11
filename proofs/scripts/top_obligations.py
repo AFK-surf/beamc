@@ -31,12 +31,15 @@ import sys
 #   `list tuple`   one array per line, read as a tuple: its first element is the id;
 #   `dict` / `dict tuple`   one [key, value] per line (value read as a tuple with `tuple`).
 # Every entry has an id. The loader fails closed on what a line-wise merge of two edits of one
-# entry leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
-# (SCOREBOARD_FILES). A line-wise merge can also bring back a line one side deleted; that is caught
+# entry leaves behind (a repeated id or line) and on a malformed line; the set of files is the
+# directory's (SCOREBOARD_FILES). A line-wise merge can also bring back a line one side deleted; that is caught
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
-SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
+# Every *.jsonl of proofs/scoreboard is a file; each must carry a '#kind' line (a stray file fails
+# closed on that), code that reads a name the directory lacks fails with a KeyError, and a file no
+# column or check reads fails too (`_check_scoreboard_read`).
+SCOREBOARD_FILES = sorted(fn[:-len(".jsonl")] for fn in os.listdir(SCOREBOARD) if fn.endswith(".jsonl"))
 TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -50,10 +53,6 @@ def _sb_fail(msg):
 
 def load_scoreboard():
     data, ids = {}, []
-    present = sorted(fn[:-len(".jsonl")] for fn in os.listdir(SCOREBOARD) if fn.endswith(".jsonl"))
-    if present != sorted(SCOREBOARD_FILES):
-        _sb_fail("proofs/scoreboard holds %s; expected exactly %s" % (
-            sorted(set(present) ^ set(SCOREBOARD_FILES)), "SCOREBOARD_FILES"))
     for name in SCOREBOARD_FILES:
         where = "scoreboard/%s.jsonl" % name
         kind, entries, seen = None, [], set()
@@ -143,6 +142,29 @@ def load_scoreboard():
 
 _SCOREBOARD, SCOREBOARD_IDS = load_scoreboard()
 globals().update(_SCOREBOARD)
+
+
+def _check_scoreboard_read():
+    # SCOREBOARD_FILES is the directory's, so a new file loads without a script edit; it must also be
+    # read by some column or check, or its rows would be silently uncounted. A file is read when its
+    # name appears in this script outside the loader (globals().update makes it a global) or a
+    # WEIGHTS entry counts it (`count_of`).
+    src = open(os.path.abspath(__file__), encoding="utf-8").read()
+    src = src.replace(src[src.index("def load_scoreboard():"):src.index("def _check_scoreboard_read():")], "")
+    counted = set()
+    for line in open(os.path.join(SCOREBOARD, "WEIGHTS.jsonl"), encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            v = json.loads(line)[1]
+            if isinstance(v, dict) and "count_of" in v:
+                counted.add(v["count_of"])
+    unread = [n for n in SCOREBOARD_FILES
+              if n not in counted and not re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(n), src)]
+    if unread:
+        _sb_fail("loaded but read by no column or check: %s (wire each into the census or a check)"
+                 % ", ".join("scoreboard/%s.jsonl" % n for n in unread))
+
+
+_check_scoreboard_read()
 
 GROUPS = ["EndToEndObligations", "OpenObligations", "OptimizerParts", "BackendParts"]
 ALL = GROUPS + ["BackendSim"]
@@ -887,6 +909,23 @@ def f0_end_to_end(root, census):
                                                        sorted((fields_open | fields_closed) - owed)))
     return open_, wit, closed, split_open
 
+def runtrace_fields(root):
+    """The field names of `structure RunTrace` (Top/F0/RunTrace.lean), checked against
+    RUNTRACE_FIELDS: the same set, each with a status."""
+    src = open(os.path.join(root, "BeamcProofs/Top/F0/RunTrace.lean"), encoding="utf-8").read()
+    m = re.search(r"^structure RunTrace\b.*?\bwhere\n(.*?)(?=^\S)", src, re.S | re.M)
+    if not m:
+        fail("Top/F0/RunTrace.lean: no `structure RunTrace ... where`")
+    names = re.findall(r"^  ([a-zA-Z_][A-Za-z0-9_']*) :", m.group(1), re.M)
+    if sorted(names) != sorted(RUNTRACE_FIELDS):
+        fail("RUNTRACE_FIELDS must name exactly the fields of RunTrace: %s (has %s)"
+             % (", ".join(names), ", ".join(sorted(RUNTRACE_FIELDS))))
+    bad = [n for n in names if RUNTRACE_FIELDS[n][0] not in ("landed", "partial", "not landed")]
+    if bad:
+        fail("RUNTRACE_FIELDS status must be landed / partial / not landed: %s" % ", ".join(bad))
+    return names
+
+
 def main(obligations_file):
     obligations_file = os.path.abspath(obligations_file)
     src = open(obligations_file).read()
@@ -1014,6 +1053,12 @@ def main(obligations_file):
                  "what closes it]; %r is not a TCB or META_REMOVABLE id" % (row[0], row[1] if len(row) > 1 else None))
     print("TCB-UNTESTED (trusted clauses no executable differential checks; not in OPEN TOTAL): %d"
           % len(TCB_UNTESTED))
+    print("SCOPE (statements of what the conclusion leaves out by choice; not in OPEN TOTAL): %d   (%s)"
+          % (len(SCOPE_STATEMENTS), " ".join(x.split(" ", 1)[0] for x in SCOPE_STATEMENTS)))
+    rt_fields = runtrace_fields(root)
+    print("RUNTRACE FIELDS (fields of the F0-RUN-TRACE premise by the status of their --check line): %d   (%s)"
+          % (len(rt_fields), ", ".join("%s %d" % (k, sum(RUNTRACE_FIELDS[n][0] == k for n in rt_fields))
+                                       for k in ("landed", "partial", "not landed"))))
     print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
     evidence_check(root)
@@ -1144,6 +1189,12 @@ def main(obligations_file):
     print("  META removable:")
     for i, d in META_REMOVABLE:
         print("    %-20s %s" % (i, d))
+    print("\n== SCOPE (what the conclusion leaves out by choice; not counted) ==")
+    for p in SCOPE_STATEMENTS:
+        print("  " + p)
+    print("\n== RUNTRACE FIELDS (F0-RUN-TRACE, Top/F0/RunTrace.lean; each with its --check line) ==")
+    for n in rt_fields:
+        print("  %-12s [%s] %s" % (n, RUNTRACE_FIELDS[n][0], RUNTRACE_FIELDS[n][1]))
     print("\n== ASSUMED-DRIVER (driver code not extracted; argued and tested, not proved; not counted) ==")
     for i, d, need in ASSUMED_DRIVER:
         print("  %-20s %s\n  %-20s to prove: %s" % (i, d, "", need))
