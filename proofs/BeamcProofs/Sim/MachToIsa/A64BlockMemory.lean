@@ -18,7 +18,7 @@ theorem rsp_rel {m s} (hr : RegsRel m s) (b : Std.U8) (hb : A64Base b.val) :
       (by rw [r5_toNat b (by omega), hb]; rfl)
     simp [h, A64St.rsp, hb, hr.sp]
 
-private theorem scaled_sext (off : Std.I32) (hs : ScaledOff off) :
+theorem scaled_sext (off : Std.I32) (hs : ScaledOff off) :
     (BitVec.ofNat 12 (off.val.toNat / 8)).setWidth 64 * 8 = off.bv.signExtend 64 := by
   obtain ⟨h0, hmod, hq⟩ := hs
   have ht : (off.val.toNat : Int) = off.val := Int.toNat_of_nonneg h0
@@ -46,7 +46,7 @@ private theorem unscaled_sext (off : Std.I32) (hu : -256 ≤ off.val ∧ off.val
 def memEffect (load : Bool) (t b : Nat) (off : Std.I32) (m : MState) : MState :=
   if load then m.load64 t b off else m.store64 t b off
 
-private theorem transfer_rel {m s} (hr : RegsRel m s) (load : Bool) (t b : Std.U8)
+theorem transfer_rel {m s} (hr : RegsRel m s) (load : Bool) (t b : Std.U8)
     (ht : A64Reg t.val) (off : Std.I32) (p : BitVec 64) (hp : p = m.addr b.val off) :
     (s.transfer64 load (t.bv.setWidth 5) p).adv.pc = s.pc + 4 ∧
       RegsRel (memEffect load t.val b.val off m) (s.transfer64 load (t.bv.setWidth 5) p).adv := by
