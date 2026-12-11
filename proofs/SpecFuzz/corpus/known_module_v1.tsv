@@ -1,6 +1,6 @@
 # diff_beam.py --seed 20261201 --count 1080 --v1-count 240: accepted mismatches of the v1 section (OTP 29.1.2);
 # the v0 section is known_module.tsv. Rows where Lean agrees with OTP are beamc discrepancies (RT-OTP).
-#SF v1=240 executed=1378 skipped=2 skipped_ids=102019,102020
+#SF v1=240 executed=1386 skipped=2 skipped_ids=102019,102020
 # id	OTP	Lean	beamc	label
 100023	["RET", "T(A:6261647265636f7264,C(A:6d616465,C(A:6261647265636f7264,[])))"]	["RET", "T(A:6261647265636f7264,C(A:6d616465,C(A:6261647265636f7264,[])))"]	["RET", "T(I:-576460752303423489,C(A:6d616465,C(T(A:6f6b,I:-576460752303423489),[])))"]	beamc: native record visibility: a local-form field read of another module's record fails, or a private record of another module is read remotely (runtime, RC #1001)
 100031	["RET", "T(I:810801976381007602122,C(A:6d616465,C(T(A:6f6b,I:810801976381007602122),[])))"]	["RET", "T(I:810801976381007602122,C(A:6d616465,C(T(A:6f6b,I:810801976381007602122),[])))"]	["RET", "T(A:6261647265636f7264,C(A:6d616465,C(A:6261647265636f7264,[])))"]	beamc: native record visibility: a local-form field read of another module's record fails, or a private record of another module is read remotely (runtime, RC #1001)
