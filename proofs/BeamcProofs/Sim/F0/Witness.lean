@@ -202,6 +202,8 @@ def prog0 : Prog where
   modAtom _ := mf0.mod_atom.val
   bifOfKey _ := none
   atomName n := atomTable.getD n ""
+  -- The key hash only places HAMT keys; this witness relates no HAMT map.
+  mapKeyHash _ := 0
 
 /-- The packed MFA `erlang:get_module_info/1` the moves load (atoms 25, 34, arity 1). -/
 def packed0 : BitVec 64 := (4297195545#u64).bv
