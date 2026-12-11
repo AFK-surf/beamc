@@ -2,6 +2,13 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+extern crate std;
+
+std::thread_local! {
+    /// SCRATCH (Front K OTP measurement, not for merge): every Route B validation of a changed
+    /// pass output, as (function id, pass, reason code; 0 = accepted).
+    pub static OPTV_LOG: core::cell::RefCell<alloc::vec::Vec<(u32, u8, u8)>> = const { core::cell::RefCell::new(alloc::vec::Vec::new()) };
+}
 
 pub mod build_mode;
 pub mod abi;

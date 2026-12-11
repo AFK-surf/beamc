@@ -870,6 +870,7 @@ pub fn cleanup_then_schedule(f: &mut SsaFunction, st: &mut super::OptStats) {
 /// against `f`; otherwise keep `f` and record the rejection. Returns whether `g` was taken.
 fn take_validated(f: &mut SsaFunction, g: SsaFunction, pass: u8, st: &mut super::OptStats) -> bool {
     let code = crate::opt_verify::validate_same_cfg(f, &g);
+    crate::OPTV_LOG.with(|l| l.borrow_mut().push((f.id.0, pass, code)));
     if code == crate::opt_verify::VALID {
         *f = g;
         st.opt_verify_validated += 1;
