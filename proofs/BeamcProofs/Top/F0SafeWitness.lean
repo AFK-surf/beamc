@@ -34,6 +34,7 @@ neither are the atom numbers: `A` is the module's atom, `E` / `G` those of `erla
 `get_module_info` under the linkage.
 -/
 import BeamcProofs.Top.Pipeline
+import BeamcProofs.Top.F0.RunData
 import BeamcProofs.Refine.Resumable
 
 namespace BeamcProofs.Top.F0Safe
@@ -213,76 +214,26 @@ theorem F0Shape.canonical {src : SourceProgram} {A E G : Nat} (shape : F0Shape s
 
 /-! ## `f0.beam` has the shape
 
-`f0Module` is `beam::decode_module` of `tests/fixtures/f0/f0.beam` (sha256 `c1948a44…f4af4ba`),
-**transcribed by hand** field by field (after `stripReflection`); `f0Link` is its linkage when it
-is the whole program, also chosen by hand (atom ids in table order, `erlang:get_module_info/1,2`
-builtins). The reference front end's projection (`projectSource`) is evaluated in the kernel.
+`f0Module` is the decoded module of the run (`RunData.stF0.modules`, `F0-RUN-TRACE`: P3's export
+of `beam::decode_module` + `take_reflection_chunks` on `tests/fixtures/f0/f0.beam`, checked by
+`f0-rundata.sh --check`), and `f0Link` the run's linkage (`RunData.f0Link`: the lifted atom table
+`stF0.core.atom_table`, with `erlang:get_module_info/1,2` as builtins). Under it the atoms are
+`f0` = 31, `erlang` = 25, `get_module_info` = 34. The reference front end's projection
+(`projectSource`) is evaluated in the kernel.
 
-**Pending identification (F0 rows 0 / 4).** The witness is about the run of `f0.beam` only once
-`f0Module` is shown equal (`rfl`) to the module of `RunTrace`'s `st.beam` (`Top/F0/RunData.lean`,
-F0-RUN-TRACE, P3) and `f0Source` to the `source` of `SourceOfModules` for those bytes. That step must
-also give the atoms `A E G` under the top theorem's `model.link` (constrained by `LinkAgrees`, not
-necessarily `0 3 4`) and show that `erlang` is not a module of the program (`F0Shape.builtin`). -/
+What stays open is the identification of `f0Source` with the `source` of `SourceOfModules` for
+these bytes (F0 row 4, `projectModules` over the lift plan), not the module itself.
 
-private def vec (xs : List α) (fits : xs.length ≤ Usize.max := by scalar_tac) : alloc.vec.Vec α :=
-  alloc.vec.Vec.from xs fits
+**Assembly constraint.** The instance holds for `model.link := RunData.f0Link` only: the atoms
+`31 25 34` and `F0Shape.builtin` come from its `names` and its `builtin`, and `RunTrace.sound`'s
+`linkTable` constrains `names` but not `builtin`. The top-level instantiation must therefore take
+the model's link to be `f0Link` itself. -/
 
-/-- The `Code` chunk of `f0.beam` as `beam::decode_module` returns it. -/
-def f0Code : List BeamInstr := [
-    ⟨1#u16, vec [.Unsigned 1#u64]⟩,
-    ⟨153#u16, vec [.Unsigned 1#u64]⟩,
-    ⟨2#u16, vec [.Atom 0#u32, .Atom 1#u32, .Unsigned 0#u64]⟩,
-    ⟨1#u16, vec [.Unsigned 2#u64]⟩,
-    ⟨64#u16, vec [.LiteralInt 42#i64, .XReg 0#u32]⟩,
-    ⟨19#u16, vec []⟩,
-    ⟨1#u16, vec [.Unsigned 3#u64]⟩,
-    ⟨153#u16, vec [.Unsigned 0#u64]⟩,
-    ⟨2#u16, vec [.Atom 0#u32, .Atom 2#u32, .Unsigned 0#u64]⟩,
-    ⟨1#u16, vec [.Unsigned 4#u64]⟩,
-    ⟨64#u16, vec [.Atom 0#u32, .XReg 0#u32]⟩,
-    ⟨78#u16, vec [.Unsigned 1#u64, .Unsigned 0#u64]⟩,
-    ⟨1#u16, vec [.Unsigned 5#u64]⟩,
-    ⟨153#u16, vec [.Unsigned 0#u64]⟩,
-    ⟨2#u16, vec [.Atom 0#u32, .Atom 2#u32, .Unsigned 1#u64]⟩,
-    ⟨1#u16, vec [.Unsigned 6#u64]⟩,
-    ⟨64#u16, vec [.XReg 0#u32, .XReg 1#u32]⟩,
-    ⟨64#u16, vec [.Atom 0#u32, .XReg 0#u32]⟩,
-    ⟨78#u16, vec [.Unsigned 2#u64, .Unsigned 1#u64]⟩,
-    ⟨3#u16, vec []⟩]
+/-- The decoded module of the run. -/
+def f0Module : BeamModule := F0.RunData.stF0.modules[0]'(by decide)
 
-/-- `beam::decode_module` of `f0.beam`, with the reflection chunks removed (`stripReflection`,
-as `compile_program` does): every field as decoded. -/
-def f0Module : BeamModule where
-  «name» := "f0"
-  atoms := vec ["f0", "f", "module_info", "erlang", "get_module_info"]
-  exports := vec [⟨2#u32, 1#u32, 6#u32⟩, ⟨2#u32, 0#u32, 4#u32⟩, ⟨1#u32, 0#u32, 2#u32⟩]
-  imports := vec [⟨3#u32, 4#u32, 1#u32⟩, ⟨3#u32, 4#u32, 2#u32⟩]
-  funs := vec []
-  literals := vec []
-  records := vec []
-  lines := vec [⟨0#u32, 0#u32⟩, ⟨0#u32, 3#u32⟩]
-  type_chunk := vec [0#u8, 0#u8, 0#u8, 4#u8, 0#u8, 0#u8, 0#u8, 1#u8, 31#u8, 255#u8]
-  code := vec f0Code (by rw [show f0Code.length = 20 from rfl]; scalar_tac)
-  max_opcode := 181#u32
-  label_count := 7#u32
-  function_count := 3#u32
-  locals := vec []
-  strings := vec []
-  line_files := vec ["f0.erl"]
-  meta_chunk := vec [131#u8, 108#u8, 0#u8, 0#u8, 0#u8, 1#u8, 104#u8, 2#u8, 119#u8, 16#u8, 101#u8,
-    110#u8, 97#u8, 98#u8, 108#u8, 101#u8, 100#u8, 95#u8, 102#u8, 101#u8, 97#u8, 116#u8, 117#u8,
-    114#u8, 101#u8, 115#u8, 108#u8, 0#u8, 0#u8, 0#u8, 1#u8, 119#u8, 10#u8, 109#u8, 97#u8, 121#u8,
-    98#u8, 101#u8, 95#u8, 101#u8, 120#u8, 112#u8, 114#u8, 106#u8, 106#u8]
-  attr_chunk := vec []
-  cinf_chunk := vec []
-  on_load := none
-  nifs := vec []
-  code_format := 0#u32
-
-/-- The linkage of a program made of `f0` alone: its atoms in table order, with
-`erlang:get_module_info/1,2` builtins. -/
-def f0Link : Frontend.Linkage :=
-  ⟨f0Module.atoms.val, fun m f a => m == 3 && f == 4 && (a == 1 || a == 2)⟩
+/-- The run's linkage. -/
+abbrev f0Link : Frontend.Linkage := F0.RunData.f0Link
 
 /-- The reference front end's projection of `f0.beam`, evaluated. -/
 def f0Source : SourceProgram :=
@@ -298,8 +249,8 @@ set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 theorem f0Source_exports (m n a : Nat) :
     f0Source.tables.exports m n a =
-      if m = 0 then
-        match (#[((2, 1), 15), ((2, 0), 9), ((1, 0), 3)] : Array ((Nat × Nat) × Nat)).findSome?
+      if m = 31 then
+        match (#[((33, 1), 15), ((33, 0), 9), ((32, 0), 3)] : Array ((Nat × Nat) × Nat)).findSome?
             (fun (key, pc) => if key = (n, a) then some pc else none) with
         | some pc => .function pc
         | none => if f0Link.builtin m n a then .builtin else .undefined
@@ -307,27 +258,28 @@ theorem f0Source_exports (m n a : Nat) :
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
-theorem f0Source_shape : F0Shape f0Source 0 3 4 where
+theorem f0Source_shape : F0Shape f0Source 31 25 34 where
   entry := by
     intro m n a pc h
     rw [f0Source_exports] at h
-    by_cases hm : m = 0
+    by_cases hm : m = 31
     · subst hm
       refine ⟨rfl, ?_⟩
       simp only [↓reduceIte] at h
-      by_cases e1 : (2, 1) = (n, a)
+      by_cases e1 : (33, 1) = (n, a)
       · simp [e1] at h; cases e1; simp_all
-      by_cases e2 : (2, 0) = (n, a)
+      by_cases e2 : (33, 0) = (n, a)
       · simp [e1, e2] at h; cases e2; simp_all
-      by_cases e3 : (1, 0) = (n, a)
+      by_cases e3 : (32, 0) = (n, a)
       · simp [e1, e2, e3] at h; cases e3; simp_all
-      simp [e1, e2, e3, f0Link] at h
+      simp [e1, e2, e3] at h
+      split at h <;> cases h
     · simp only [hm, ↓reduceIte] at h
       split at h <;> cases h
   builtin := by
     intro k pc h
     rw [f0Source_exports] at h
-    simp only [show (3 : Nat) ≠ 0 by decide, ↓reduceIte] at h
+    simp only [show (25 : Nat) ≠ 31 by decide, ↓reduceIte] at h
     split at h <;> cases h
   r3 := rfl
   r4 := rfl
