@@ -220,7 +220,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
   obtain ⟨hop⟩ := SafeHop.trans lift chain safe
   exact resumable_refines_safe hop safe
     (sim.simulates call process native booted point lowEntry) (fun _ _ _ ended => ended)
-    (sim.progress call process native booted)
+    (sim.progress call process native booted point lowEntry)
 
 /-- The architecture-independent statement: the driver turned the raw modules into `obj`. `isa`
 and `reds` are the ISA semantics and the reduction-counter view of the final bytes `obj.text`;

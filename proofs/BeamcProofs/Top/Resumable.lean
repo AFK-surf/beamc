@@ -345,12 +345,12 @@ theorem resumable_refines_safe {middle source : StepFn (State W)}
     (native : SafeFrom middle middleStart →
       ∃ sim : NativeSimulation edge ends (resumeStep middle), sim.related nativeStart middleStart [])
     {abi : EventABI St W} (endsIsFinal : ∀ n trace final, EventFinal abi n trace final → ends n trace final)
-    (progress : ∀ trace reached, EventPath edge nativeStart trace reached →
+    (progress : SafeFrom middle middleStart → ∀ trace reached, EventPath edge nativeStart trace reached →
       (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
         abi.failStopAt reached.cpu) :
     NativeRefines edge abi nativeStart (resumeStep source) start := by
   obtain ⟨sim, related⟩ := native (hop.safe safe)
-  exact resumable_refines sim hop endsIsFinal related progress
+  exact resumable_refines sim hop endsIsFinal related (progress (hop.safe safe))
 
 end Refines
 

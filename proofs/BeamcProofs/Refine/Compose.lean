@@ -83,10 +83,9 @@ of), provided:
   reaching a stuck state (permitted middle terminals have no source counterpart and need none);
 * `safe`: the source never gets stuck from its entry.
 
-This is stronger in its premises than `BackendSim.progress` (`Top/Obligations.lean`) as stated
-today, which assumes only the boot relation: it additionally needs the two entry relations and the
-source's `SafeFrom`, the premises `BackendSim.simulates` already has. Progress is only claimed when
-the source itself cannot get stuck. -/
+Its premises match `BackendSim.progress` (`Top/Obligations.lean`), which, like
+`BackendSim.simulates`, takes the lowered entry and the lowered program's `SafeFrom` there.
+Progress is only claimed when the source itself cannot get stuck. -/
 theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop) (midStop : M → Prop)
     (outer : RankedSimulationRel edge ends midEdge midEnds guard)
     (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
