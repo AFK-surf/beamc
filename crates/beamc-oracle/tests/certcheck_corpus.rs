@@ -7,10 +7,10 @@
 
 use beamc_core::beam::{decode_module, BeamProgram};
 use beamc_core::{certcheck, certfmt};
-use beamc_core::certfmt::{Cert, Claim, ContractExt, Decision, LitKind, MachCarry, PathExt};
+use beamc_core::certfmt::Cert;
 use beamc_core::opt::{self, rewrite};
-use beamc_core::opt_verify::cut::{self, CutCert, PathEnd, ValExpr};
-use beamc_core::opt_verify::{sim, VALID};
+use beamc_core::opt_verify::cut::{self, CutCert};
+use beamc_core::opt_verify::{emit, sim, VALID};
 use beamc_core::ssa::{lift_program, SsaFunction, SsaInstr, SsaTerm};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,97 +24,9 @@ fn load(p: &Path) -> Option<(Vec<SsaFunction>, Vec<SsaFunction>)> {
     Some((ssa.functions, out))
 }
 
-fn dec(d: &sim::Decision) -> Decision {
-    match d.kind {
-        sim::DEC_CONST => Decision::Const,
-        sim::DEC_TGT_FAILS => Decision::FromTgt { step: d.a, kind: LitKind::Fails, polarity: d.polarity, negated: d.negated },
-        sim::DEC_TGT_COND => Decision::FromTgt { step: d.a, kind: LitKind::Cond, polarity: d.polarity, negated: d.negated },
-        sim::DEC_TGT_SWITCH => Decision::FromTgt { step: d.a, kind: LitKind::Switch(d.b), polarity: d.polarity, negated: d.negated },
-        sim::DEC_OWED => Decision::Owed { target: d.a, discharged_at: d.b },
-        sim::DEC_CONTRACT => Decision::FromContract { eq: d.a },
-        sim::DEC_RESUME => Decision::Resume,
-        _ => Decision::FromPath,
-    }
-}
-
 /// The certificate the engine's accepted run of `c` yields (`None` when the engine rejects).
 fn emit(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Option<Cert> {
-    if cut::check_structure(f, g, c) != VALID {
-        return None;
-    }
-    let (d, traces, ctx_mode, frames) = sim::check_paths_trace_frames(f, g, c);
-    if d.code != VALID {
-        return None;
-    }
-    let mut contracts = Vec::new();
-    for (i, (live, avail)) in frames.iter().enumerate() {
-        let mut claims = Vec::new();
-        let mut pending = Vec::new();
-        for (e, (v, x)) in c.inv[i].eqs.iter().enumerate() {
-            if let ValExpr::MatchCtx(u) = x {
-                if ctx_mode.get(i).and_then(|r| r.get(e)).copied().unwrap_or(false) {
-                    claims.push(Claim::IsCtx(*u));
-                } else {
-                    pending.push((*u, *v));
-                }
-            }
-        }
-        pending.sort();
-        contracts.push(ContractExt {
-            copies: Vec::new(),
-            claims,
-            pending,
-            avail: avail.clone(),
-            live: live.clone(),
-            mach: MachCarry { frame_live: false, flags: None, reds_owed: false, must_yield: false },
-        });
-    }
-    let paths = traces
-        .iter()
-        .map(|t| PathExt {
-            pairs: t.pairs.clone(),
-            decisions: t.decisions.iter().map(dec).collect(),
-            tgt_decisions: t.tgt_decisions.iter().map(|(s, d)| (*s, dec(d))).collect(),
-            infeasible_fact: u32::MAX,
-        })
-        .collect();
-    Some(Cert { cut: c.clone(), contracts, paths, cut_rank: ranks(g, c) })
-}
-
-/// Generator side of `cut_rank`: the longest chain of empty-`f`-walk paths from each cut (the
-/// engine has rejected any cycle of them, `REJECT_STUTTER_CYCLE`).
-fn ranks(g: &SsaFunction, c: &CutCert) -> Vec<u32> {
-    let n = c.cuts.len();
-    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for p in &c.paths {
-        if !p.f_blocks.is_empty() || !matches!(p.end, PathEnd::Block(_)) {
-            continue;
-        }
-        let k = p.g_blocks.len() - 1;
-        let t = cut::block_edges(&g.blocks[p.g_blocks[k] as usize])[p.g_arms[k] as usize];
-        let (s, e) = (cut::find_cut(&c.cuts, p.g_blocks[0]), cut::find_cut(&c.cuts, t));
-        succ[s as usize].push(e as usize);
-    }
-    // Iterative longest path in a DAG (post-order).
-    let mut rank = vec![u32::MAX; n];
-    for root in 0..n {
-        let mut stack = vec![(root, 0usize)];
-        while let Some((v, i)) = stack.pop() {
-            if rank[v] != u32::MAX && i == 0 {
-                continue;
-            }
-            if i < succ[v].len() {
-                stack.push((v, i + 1));
-                let w = succ[v][i];
-                if rank[w] == u32::MAX {
-                    stack.push((w, 0));
-                }
-            } else {
-                rank[v] = succ[v].iter().map(|&w| rank[w] + 1).max().unwrap_or(0);
-            }
-        }
-    }
-    rank
+    emit::emit_cert(f, g, c).1
 }
 
 #[derive(Default)]

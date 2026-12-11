@@ -46,6 +46,12 @@ fn one(c: &mut Count, f: &SsaFunction) {
         c.misses.push(format!("identity f{} rejected {r}", f.id.0));
         return;
     }
+    // `cut_rank`: identity certificates have no stutter path, so every rank is 0.
+    let rk = cut::cut_rank(f, &id);
+    c.corrupt_checked += 1;
+    if (rk.len() != id.cuts.len() || rk.iter().any(|&r| r != 0)) && c.misses.len() < 20 {
+        c.misses.push(format!("identity rank f{} {rk:?}", f.id.0));
+    }
     // Dropping a path leaves an edge uncovered.
     if !id.paths.is_empty() {
         let mut x = id.clone();
@@ -76,7 +82,36 @@ fn one(c: &mut Count, f: &SsaFunction) {
             x.paths[k].f_blocks = Vec::new();
             x.paths[k].f_arms = Vec::new();
             expect(c, "stutter cycle", f, &x, cut::REJECT_STUTTER_CYCLE);
+            c.corrupt_checked += 1;
+            if !cut::cut_rank(f, &x).is_empty() && c.misses.len() < 20 {
+                c.misses.push(format!("rank of stutter cycle f{} not empty", f.id.0));
+            }
             break;
+        }
+        k += 1;
+    }
+    // An acyclic stutter path a -> b (a != b): the rank strictly decreases along it.
+    let mut k = 0;
+    while k < id.paths.len() {
+        let q = &id.paths[k];
+        if let PathEnd::Block(e) = q.end {
+            if e != q.g_blocks[0] {
+                let mut x = id.clone();
+                x.paths[k].f_blocks = Vec::new();
+                x.paths[k].f_arms = Vec::new();
+                let rk = cut::cut_rank(f, &x);
+                let a = id.cuts.iter().position(|cp| cp.0 == q.g_blocks[0]);
+                let b = id.cuts.iter().position(|cp| cp.0 == e);
+                c.corrupt_checked += 1;
+                let ok = match (a, b) {
+                    (Some(a), Some(b)) => rk.len() == id.cuts.len() && rk[b] < rk[a],
+                    _ => false,
+                };
+                if !ok && c.misses.len() < 20 {
+                    c.misses.push(format!("rank chain f{} {rk:?}", f.id.0));
+                }
+                break;
+            }
         }
         k += 1;
     }

@@ -97,6 +97,8 @@ pub const REJECT_PENDING: u8 = 17;
 pub const REJECT_INFEASIBLE: u8 = 25;
 /// The stage produced no certificate (`opt::rewrite::take_cut`).
 pub const REJECT_NO_CERT: u8 = 26;
+/// E⁺ emission (`emit`): the engine accepted, but its run left no usable `cut_rank` or trace.
+pub const REJECT_RANK: u8 = 27;
 
 pub const NONE: u32 = u32::MAX;
 
@@ -781,6 +783,113 @@ fn stutter_cycle(g: &SsaFunction, eg: &Edges, c: &CutCert) -> bool {
         w += 1;
     }
     freed < n
+}
+
+/// `(start cut, end cut)` of a stutter path (empty `f` walk) for `cut_rank`; end `NONE` when
+/// `path` is not one or ends at no cut.
+fn stutter_edge(g: &SsaFunction, eg: &Edges, c: &CutCert, path: &PathCert) -> (u32, u32) {
+    let stutter = path.f_blocks.is_empty() & !path.g_blocks.is_empty();
+    let mut a = NONE;
+    let mut b = NONE;
+    if stutter {
+        a = find_cut(&c.cuts, path.g_blocks[0]);
+        // `SelfTail` ends at the entry cut; `Exit` / `Infeasible` end at no cut.
+        b = rank_end(g, eg, c, path);
+    }
+    if a == NONE {
+        b = NONE;
+    }
+    (a, b)
+}
+
+/// The cut a stutter path ends at for `cut_rank` (`NONE`: none).
+fn rank_end(g: &SsaFunction, eg: &Edges, c: &CutCert, path: &PathCert) -> u32 {
+    let self_tail = path.end == PathEnd::SelfTail;
+    let block = matches!(path.end, PathEnd::Block(_));
+    let mut r = NONE;
+    if self_tail {
+        r = find_cut(&c.cuts, 0);
+    }
+    if block {
+        let tgt = walk(g, eg, &path.g_blocks, &path.g_arms);
+        if tgt < NONE - 1 {
+            r = find_cut(&c.cuts, tgt);
+        }
+    }
+    r
+}
+
+/// `cut_rank` (E⁺ certificate, LV 20:02): per cut, the length of the longest chain of paths with
+/// an empty `f` walk starting there, so every such path `a -> b` has `rank[b] < rank[a]` (the
+/// checker's termination measure, no search). Empty when those paths form a cycle (the
+/// structure check already rejects that, `REJECT_STUTTER_CYCLE`).
+pub fn cut_rank(g: &SsaFunction, c: &CutCert) -> Vec<u32> {
+    let eg = edges_of(g);
+    let n = c.cuts.len();
+    let mut from: Vec<u32> = Vec::new();
+    let mut to: Vec<u32> = Vec::new();
+    let mut p = 0;
+    while p < c.paths.len() {
+        let (a, b) = stutter_edge(g, &eg, c, &c.paths[p]);
+        if b != NONE {
+            from.push(a);
+            to.push(b);
+        }
+        p += 1;
+    }
+    let mut indeg: Vec<u32> = Vec::new();
+    indeg.resize(n, 0);
+    let mut e = 0;
+    while e < to.len() {
+        indeg[to[e] as usize] += 1;
+        e += 1;
+    }
+    // Kahn order (start cut before end cut), then ranks in reverse order.
+    let mut order: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if indeg[i] == 0 {
+            order.push(i as u32);
+        }
+        i += 1;
+    }
+    let mut w = 0;
+    while w < order.len() {
+        let x = order[w];
+        let mut e = 0;
+        while e < from.len() {
+            if from[e] == x {
+                let y = to[e] as usize;
+                indeg[y] -= 1;
+                if indeg[y] == 0 {
+                    order.push(y as u32);
+                }
+            }
+            e += 1;
+        }
+        w += 1;
+    }
+    let mut rank: Vec<u32> = Vec::new();
+    if order.len() < n {
+        return rank;
+    }
+    rank.resize(n, 0);
+    let mut k = n;
+    while k > 0 {
+        k -= 1;
+        let x = order[k];
+        let mut e = 0;
+        while e < from.len() {
+            if from[e] == x {
+                let r = rank[to[e] as usize] + 1;
+                if r > rank[x as usize] {
+                    rank[x as usize] = r;
+                }
+            }
+            e += 1;
+        }
+    }
+    rank
 }
 
 /// The certificate of a CFG-preserving pass: every block is a cut paired with itself, one

@@ -34,6 +34,7 @@
 pub mod cert;
 pub mod cut;
 pub mod derive;
+pub mod emit;
 pub mod seg;
 pub mod sim;
 pub mod hints;

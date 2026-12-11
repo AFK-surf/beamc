@@ -437,6 +437,8 @@ struct St {
     /// `g` rows decided by earlier `g` literals (a raising row run as not raising): (step, how).
     tdecs: Vec<(u32, Decision)>,
     owe_dec: u32,
+    /// `PathEnd::Infeasible`: index of the start cut's fact that made the row unable to fail.
+    inf_fact: u32,
     traces: Vec<PathTrace>,
 }
 
@@ -480,6 +482,9 @@ pub struct PathTrace {
     pub decisions: Vec<Decision>,
     /// `PathCert.tgt_decisions` (P1 final draft): `g` steps decided on the `g` path itself.
     pub tgt_decisions: Vec<(u32, Decision)>,
+    /// `PathEnd::Infeasible`: index into the start cut's `facts` of the fact the failure
+    /// contradicts (`PathExt.infeasible_fact`); `NONE` for other ends.
+    pub infeasible_fact: u32,
 }
 
 /// How a block's run left it.
@@ -1899,10 +1904,31 @@ fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: 
         _ => false,
     };
     if ok {
+        if let Node::Val(u) = ar.get(sym) {
+            st.inf_fact = fact_index(facts, u);
+        }
         VALID
     } else {
         REJECT_INFEASIBLE
     }
+}
+
+/// Index of `u`'s entry in the sorted `facts` (`NONE` when absent).
+fn fact_index(facts: &[(u32, ValFact)], u: u32) -> u32 {
+    let mut lo = 0;
+    let mut hi = facts.len();
+    let mut r = NONE;
+    while lo < hi && r == NONE {
+        let mid = lo + (hi - lo) / 2;
+        if facts[mid].0 == u {
+            r = mid as u32;
+        } else if facts[mid].0 < u {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    r
 }
 
 fn exit_ok(
@@ -2125,7 +2151,7 @@ fn check_paths_trace_run(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (Diag
     let live = live_at_cuts(g, &sg, c);
     let bs_float = uses_match_ctx(c);
     let ctx_mode = ctx_modes(c);
-    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE, bs_float, g_start: false, f_heap: false, ctx_mode, demote: (NONE, NONE), lit_src: Vec::new(), cur_step: 0, pairs: Vec::new(), decs: Vec::new(), tdecs: Vec::new(), owe_dec: NONE, traces: Vec::new() };
+    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE, bs_float, g_start: false, f_heap: false, ctx_mode, demote: (NONE, NONE), lit_src: Vec::new(), cur_step: 0, pairs: Vec::new(), decs: Vec::new(), tdecs: Vec::new(), owe_dec: NONE, inf_fact: NONE, traces: Vec::new() };
     // A per-cut rejection reports the cut index as `block` and the `g` value as `row`.
     let (base, bad_cut, bad_val) = cuts_avail(f, g, &av, &st, c);
     if base != VALID {
@@ -2190,12 +2216,14 @@ fn paths_all(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &
         env_reset(&mut st.sf);
         env_reset(&mut st.sg);
         st.at = (NONE, NONE, false);
+        st.inf_fact = NONE;
         code = path(ar, f, g, st, c, &c.paths[p]);
         if code == VALID {
             let pairs = core::mem::take(&mut st.pairs);
             let decisions = core::mem::take(&mut st.decs);
             let tgt_decisions = core::mem::take(&mut st.tdecs);
-            st.traces.push(PathTrace { pairs, decisions, tgt_decisions });
+            let infeasible_fact = st.inf_fact;
+            st.traces.push(PathTrace { pairs, decisions, tgt_decisions, infeasible_fact });
         }
         if code != VALID {
             d.path = p as u32;

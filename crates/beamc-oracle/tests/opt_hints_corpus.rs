@@ -37,6 +37,70 @@ struct Cov {
     bytes: u64,
     /// Harness: rejection class (`why_key`) -> count.
     why: std::collections::BTreeMap<String, u64>,
+    ep: Eplus,
+}
+
+/// E⁺ (Front K C0 + C1): over the certificates the engine accepts, the emitted `certfmt::Cert`
+/// (`opt_verify::emit`) checked by the small checker (`certcheck::check_ssa`).
+#[derive(Default, Debug)]
+struct Eplus {
+    /// emit code (non-zero: engine accepted but emission failed) / checker code -> count.
+    codes: std::collections::BTreeMap<(u8, u8), u64>,
+    emit_ns: u64,
+    check_ns: u64,
+    misses: Vec<String>,
+}
+
+impl Eplus {
+    fn merge(&mut self, o: Eplus) {
+        for (k, v) in o.codes {
+            *self.codes.entry(k).or_default() += v;
+        }
+        self.emit_ns += o.emit_ns;
+        self.check_ns += o.check_ns;
+        for m in o.misses {
+            if self.misses.len() < 8 {
+                self.misses.push(m);
+            }
+        }
+    }
+
+    fn run(&mut self, module: &str, f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert) {
+        let t0 = std::time::Instant::now();
+        let (e, cert) = beamc_core::opt_verify::emit::emit_cert(f, g, c);
+        self.emit_ns += t0.elapsed().as_nanos() as u64;
+        let k = match cert {
+            Some(cert) => {
+                let t1 = std::time::Instant::now();
+                let r = beamc_core::certcheck::check_ssa(f, g, &cert);
+                self.check_ns += t1.elapsed().as_nanos() as u64;
+                (e, r)
+            }
+            None => (e, u8::MAX),
+        };
+        if k != (0, 0) && self.misses.len() < 8 {
+            self.misses.push(format!("{module} fun_atom {} emit {} checker {}", f.fun_atom, k.0, k.1));
+        }
+        *self.codes.entry(k).or_default() += 1;
+    }
+
+    fn line(&self, name: &str) {
+        let n: u64 = self.codes.values().sum();
+        if n == 0 {
+            return;
+        }
+        let ok = self.codes.get(&(0, 0)).copied().unwrap_or(0);
+        eprintln!(
+            "eplus {name}	engine_accept {n}	checker_accept {ok}	{:.2}%	emit_ms {:.1}	check_ms {:.1}	{:?}",
+            100.0 * ok as f64 / n as f64,
+            self.emit_ns as f64 / 1e6,
+            self.check_ns as f64 / 1e6,
+            self.codes
+        );
+        for m in &self.misses {
+            eprintln!("  eplus miss {name}: {m}");
+        }
+    }
 }
 
 impl Cov {
@@ -50,6 +114,7 @@ impl Cov {
         self.gen_ns += o.gen_ns;
         self.check_ns += o.check_ns;
         self.bytes += o.bytes;
+        self.ep.merge(o.ep);
         for (k, v) in o.vcodes {
             *self.vcodes.entry(k).or_default() += v;
         }
@@ -701,6 +766,7 @@ struct SameCov {
     check_ns: u64,
     bytes: u64,
     why: std::collections::BTreeMap<String, u64>,
+    ep: Eplus,
 }
 
 impl SameCov {
@@ -712,6 +778,7 @@ impl SameCov {
         self.gen_ns += o.gen_ns;
         self.check_ns += o.check_ns;
         self.bytes += o.bytes;
+        self.ep.merge(o.ep);
         for (k, v) in o.codes {
             *self.codes.entry(k).or_default() += v;
         }
@@ -795,6 +862,9 @@ impl Ctx {
             let t1 = std::time::Instant::now();
             let v = validate(f, g, c, fv);
             cov.check_ns += t1.elapsed().as_nanos() as u64;
+            if v == 0 {
+                cov.ep.run(&self.module, f, g, c);
+            }
             if v != 0 {
                 if self.quick {
                     let k = why_key(f, g, c, v);
@@ -883,6 +953,9 @@ impl Ctx {
                 let t2 = std::time::Instant::now();
                 let v = validate(f, g, c, self.facts.as_ref());
                 cov.check_ns += t2.elapsed().as_nanos() as u64;
+                if v == 0 {
+                    cov.ep.run(&self.module, f, g, c);
+                }
                 if v != 0 {
                     if self.quick {
                         let k = why_key(f, g, c, v);
@@ -1284,6 +1357,12 @@ fn harness() {
     }
     for c in &same {
         row(&format!("same-cfg {}", c.name), c.changed, c.changed, c.valid, &c.vcodes, 0, c.bytes, c.gen_ns, c.check_ns);
+    }
+    for (k, name) in PASSES.iter().enumerate() {
+        tally[k].ep.line(name);
+    }
+    for c in &same {
+        c.ep.line(&format!("same-cfg {}", c.name));
     }
     eprintln!("rejection classes (code side where kind: count):");
     for (k, name) in PASSES.iter().enumerate() {
