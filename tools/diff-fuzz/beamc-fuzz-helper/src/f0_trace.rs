@@ -2,11 +2,14 @@
 //! default witness) that are not extracted, for `proofs/scripts/f0-rundata.sh`:
 //! * `EXTRA <ids>`: `reflected_fun_ids_for_low` of the lowered program (`extra_external`);
 //! * the `CompiledProgram` the production ends' `finish` returns: `TEXT`, `FUNC`, `STACKMAP`,
-//!   `PCLN`, `RELOC`, `ATOMS` lines.
+//!   `PCLN`, `RELOC`, `ATOMS` lines;
+//! * for x86-64 and AArch64, the encoder's grouping of each selected function's Mach ops
+//!   (`encode_program_witness`, not extracted): `STEP <target> <function> <first> <count> <kind>
+//!   <out> <phase> <aux> <off>`, and each function's `text_offset`: `FUNCOFF <target> <offsets>`.
 
 use beamc_core::beam::{self, BeamProgram};
 use beamc_core::witness::ProgramWitness;
-use beamc_core::{lower_rt, module_reflection, opt, ssa, Target};
+use beamc_core::{encode, lower_rt, mach, module_reflection, opt, ssa, Target};
 use std::fs;
 
 fn join<T: ToString>(xs: impl IntoIterator<Item = T>) -> String {
@@ -58,4 +61,21 @@ pub fn f0_trace(path: &str) {
         "ATOMS {}",
         join(out.atom_table.iter().map(|a| format!("{a:?}")))
     );
+    for (name, t) in [("x86", Target::LinuxX86_64), ("a64", Target::LinuxAArch64)] {
+        let selected = mach::select_and_validate_with_external(&low, t, &witness.regalloc, &extra)
+            .expect("select");
+        let (encoded, w) = encode::encode_program_witness(&selected, t).expect("encode");
+        for (i, steps) in w.steps.iter().enumerate() {
+            for st in steps {
+                println!(
+                    "STEP {name} {i} {} {} {} {} {} {} {}",
+                    st.first, st.count, st.kind, st.out, st.phase, st.aux, st.off
+                );
+            }
+        }
+        println!(
+            "FUNCOFF {name} {}",
+            join(encoded.funcs.iter().map(|f| f.text_offset))
+        );
+    }
 }
