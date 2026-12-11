@@ -39,7 +39,7 @@ theorem echoDebit (runtime : Runtime Unit) : EchoEdge runtime echoStart [] echoM
   change EchoEdge runtime echoStart (yieldTrace false) echoMiddle
   apply EventEdge.reduction (cost := 1) rfl
   change X86Reduction echoBytes echoCPU 1 false echoMiddle.cpu
-  refine ⟨debitBytes, conditionalBytes, 0x83, [1], 0, 0, 0, 0, by decide, rfl,
+  refine Or.inl ⟨debitBytes, conditionalBytes, 0x83, [1], 0, 0, 0, 0, by decide, rfl,
     ⟨[], conditionalBytes ++ jumpBytes ++ returnBytes, rfl, rfl⟩, ?_,
     ⟨debitBytes, jumpBytes ++ returnBytes, rfl, rfl⟩, ?_, ?_, ?_⟩
   · with_unfolding_all rfl
