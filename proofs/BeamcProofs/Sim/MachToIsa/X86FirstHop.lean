@@ -270,17 +270,18 @@ theorem quiet_of_runWithin (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
   | @step s s1 s' hlo hhi hstep hdet _ ih =>
     obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 _ hlo hhi
     obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (by
-      have := zone.1; simp only at hhi; omega)
+      have := zone.1; exact Nat.lt_of_lt_of_le hhi this)
     have stepR : (x86LTSR code relocs).step s none s1 := x86LTSR_step_of notExtern noReloc hstep
     have back : ∀ e u, (x86LTSR code relocs).step s e u → u = s1 := by
       rintro e u ⟨rfl, ⟨ext, -⟩ | ⟨-, bs, i, hb, hd, -, hx⟩⟩
       · exact absurd ext notExtern
       · exact hdet none u ⟨rfl, bs, i, hb, hd, hx⟩
     have here : QuietPoint (x86LTSR code relocs) abi reds costs s :=
-      ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
+      ⟨by rw [pcOf s]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
         fun _ _ _ _ h₁ h₂ => by rw [back _ _ h₁, back _ _ h₂]⟩
     rcases ih with rfl | ⟨n, u, qrun, qu, last⟩
-    · exact Or.inr ⟨0, s, .zero s, here, stepR⟩
+    · exact Or.inr ⟨0, s, QuietN.zero (I := x86LTSR code relocs) (abi := abi) (reds := reds)
+        (costs := costs) s, here, stepR⟩
     · exact Or.inr ⟨n + 1, u, .succ here stepR qrun, qu, last⟩
 
 /-- **A local op** (B2c's `x86_local_machEv` on B3's `X86LocalLayout`, at an op the layout owns):
