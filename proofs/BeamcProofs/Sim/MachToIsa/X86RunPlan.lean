@@ -352,7 +352,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       simp [x₂, x₁, X86St.adv, X86St.write, X86St.addr]
     rw [this, ctx, regs.mem, ctxWord, xoff]; rfl
   refine ⟨2, ⟨x₂, world⟩, ?_⟩
-  exact exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+  refine exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
     (Block := X86Block code mabi prog ret dep)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
