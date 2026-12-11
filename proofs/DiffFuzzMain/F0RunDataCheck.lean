@@ -39,7 +39,12 @@ def main : IO Unit := do
       ("funcOffsetsF0", funcOffsetsF0 == traceFuncOffsets trace "x86"),
       ("funcOffsetsF0A64", funcOffsetsF0A64 == traceFuncOffsets trace "a64"),
       ("rust STEP covers stF0.mach ops", stepsCover stF0.mach stepsF0),
-      ("rust STEP covers stF0A64.mach ops", stepsCover stF0A64.mach stepsF0A64)]
+      ("rust STEP covers stF0A64.mach ops", stepsCover stF0A64.mach stepsF0A64),
+      ("no STEP x86 line dropped", traceStepRows trace "x86" == stepsRows stepsF0),
+      ("no STEP a64 line dropped", traceStepRows trace "a64" == stepsRows stepsF0A64),
+      ("funcOffsetsF0: one per selected function", funcOffsetsF0.length == stF0.mach.functions.val.length),
+      ("funcOffsetsF0A64: one per selected function",
+        funcOffsetsF0A64.length == stF0A64.mach.functions.val.length)]
     let trace := trace.toArray
     let atoms : List String := match trace.toList.find? (·.startsWith "ATOMS ") with
       | some l => match Json.parse ("[" ++ (l.drop 6).toString ++ "]") >>= fromJson? with
@@ -50,10 +55,15 @@ def main : IO Unit := do
       match (l.splitOn " ") with
       | ["FUNC", m, f, a, _, _, _] => some (m.toNat!, f.toNat!, a.toNat!)
       | _ => none
+    let funcOffsets : List Nat := trace.toList.filterMap fun l =>
+      match (l.splitOn " ") with
+      | ["FUNC", _, _, _, off, _, _] => some off.toNat!
+      | _ => none
     let selected := stF0.mach.functions.val.map fun f => (f.mod_atom.val, f.fun_atom.val, f.arity.val)
     let checks := checks ++ [
       ("rust ATOMS = stF0.mach.atom_table", !atoms.isEmpty && atoms == stF0.mach.atom_table.val),
-      ("rust FUNC = stF0.mach.functions", !funcs.isEmpty && funcs == selected)]
+      ("rust FUNC = stF0.mach.functions", !funcs.isEmpty && funcs == selected),
+      ("funcOffsetsF0 = FUNC text_offset", funcOffsetsF0 == funcOffsets)]
     for (n, ok) in checks do
       IO.println s!"ROUNDTRIP {n} {if ok then "ok" else "DIFFERS"}"
     unless checks.all (·.2) do throw (IO.userError "RunData differs from a fresh run")

@@ -103,6 +103,14 @@ def traceSteps (trace : List String) (target : String) (n : Nat) : alloc.vec.Vec
     | _ => none
   vec ((List.range n).map fun i => vec (rows.filterMap fun (j, st) => if j == i then some st else none))
 
+/-- The number of `STEP <target>` lines of the trace (none may be dropped). -/
+def traceStepRows (trace : List String) (target : String) : Nat :=
+  (trace.filter fun l => l.startsWith s!"STEP {target} ").length
+
+/-- The number of steps kept. -/
+def stepsRows (steps : alloc.vec.Vec (alloc.vec.Vec Step)) : Nat :=
+  steps.val.foldl (fun n s => n + s.val.length) 0
+
 /-- `FUNCOFF <target> …`: each function's `text_offset`. -/
 def traceFuncOffsets (trace : List String) (target : String) : List Nat :=
   match trace.find? (·.startsWith s!"FUNCOFF {target} ") with

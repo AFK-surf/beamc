@@ -6,6 +6,8 @@
 //! * for x86-64 and AArch64, the encoder's grouping of each selected function's Mach ops
 //!   (`encode_program_witness`, not extracted): `STEP <target> <function> <first> <count> <kind>
 //!   <out> <phase> <aux> <off>`, and each function's `text_offset`: `FUNCOFF <target> <offsets>`.
+//!   On x86-64 this re-encoding is asserted to give the certified build's text and offsets; the
+//!   AArch64 ones are the encoder's own (no AArch64 object in this trace).
 
 use beamc_core::beam::{self, BeamProgram};
 use beamc_core::witness::ProgramWitness;
@@ -65,6 +67,22 @@ pub fn f0_trace(path: &str) {
         let selected = mach::select_and_validate_with_external(&low, t, &witness.regalloc, &extra)
             .expect("select");
         let (encoded, w) = encode::encode_program_witness(&selected, t).expect("encode");
+        if t == target {
+            // This encoding is the certified build's own: same text and function offsets as the
+            // `compile_program_certified` run above (`TEXT`, `FUNC`).
+            assert_eq!(
+                encoded.text, out.text,
+                "re-encoding differs from the certified build"
+            );
+            assert!(
+                encoded
+                    .funcs
+                    .iter()
+                    .map(|f| f.text_offset)
+                    .eq(out.funcs.iter().map(|f| f.text_offset)),
+                "re-encoded function offsets differ from the certified build"
+            );
+        }
         for (i, steps) in w.steps.iter().enumerate() {
             for st in steps {
                 println!(
