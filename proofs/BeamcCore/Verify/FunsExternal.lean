@@ -71,12 +71,12 @@ def alloc.string.String.Insts.CoreCmpPartialEqString.eq (s t : String) : Result 
   ok (s == t)
 
 /-- [beamc_core::encode::aarch64::cold_moves::{beamc_core::encode::aarch64::cold_moves::Sites}::new]:
-    Source: 'crates/beamc-core/src/encode/aarch64/cold_moves.rs', lines 90:4-92:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64/cold_moves.rs' -/
 opaque encode.aarch64.cold_moves.Sites.new
   : Std.U32 → Bool → Result encode.aarch64.cold_moves.Sites
 
 /-- [beamc_core::encode::aarch64::cold_moves::{beamc_core::encode::aarch64::cold_moves::Sites}::emit_cold]:
-    Source: 'crates/beamc-core/src/encode/aarch64/cold_moves.rs', lines 96:4-101:5 -/
+    Source: 'crates/beamc-core/src/encode/aarch64/cold_moves.rs' -/
 opaque encode.aarch64.cold_moves.Sites.emit_cold
   :
   encode.aarch64.cold_moves.Sites → encode.aarch64.A64Emitter →
@@ -85,7 +85,7 @@ opaque encode.aarch64.cold_moves.Sites.emit_cold
     encode.aarch64.A64Emitter × (alloc.vec.Vec encode.Relocation))
 
 /-- [beamc_core::encode::native::switch_stubs::emit_a64_site]:
-    Source: 'crates/beamc-core/src/encode/native/switch_stubs.rs', lines 188:0-244:1 -/
+    Source: 'crates/beamc-core/src/encode/native/switch_stubs.rs' -/
 opaque encode.native.switch_stubs.emit_a64_site
   :
   encode.aarch64.A64Emitter → alloc.vec.Vec encode.Relocation →
@@ -93,13 +93,13 @@ opaque encode.native.switch_stubs.emit_a64_site
     (alloc.vec.Vec encode.Relocation))
 
 /-- [beamc_core::encode::sym_ref_name]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 1362:0-1368:1
+    Source: 'crates/beamc-core/src/encode/mod.rs'
     Visibility: public -/
 opaque encode.sym_ref_name
   : mach.PhysMachProgram → mach.SymRef → Result String
 
 /-- [beamc_core::encode::native::a64_pairs::emit_pair]:
-    Source: 'crates/beamc-core/src/encode/native/a64_pairs.rs', lines 84:0-287:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_pairs.rs' -/
 opaque encode.native.a64_pairs.emit_pair
   :
   encode.aarch64.A64Emitter → encode.aarch64.OpsState → alloc.vec.Vec
@@ -108,21 +108,21 @@ opaque encode.native.a64_pairs.emit_pair
     (Std.U32 × Std.U32)))
 
 /-- [beamc_core::encode::native::a64_setup::emit_grow_stack]:
-    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs', lines 204:0-208:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs' -/
 opaque encode.native.a64_setup.emit_grow_stack
   :
   encode.aarch64.A64Emitter → alloc.vec.Vec encode.Relocation → Std.U32 →
     Result (encode.aarch64.A64Emitter × (alloc.vec.Vec encode.Relocation))
 
 /-- [beamc_core::encode::native::a64_setup::prim_site]:
-    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs', lines 227:0-248:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs' -/
 opaque encode.native.a64_setup.prim_site
   :
   Slice mach.MachOp → Result (Option (Std.U32 × Std.U64 × Std.U32 ×
     Std.Usize))
 
 /-- [beamc_core::encode::native::a64_setup::emit_prim]:
-    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs', lines 250:0-266:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs' -/
 opaque encode.native.a64_setup.emit_prim
   :
   encode.aarch64.A64Emitter → alloc.vec.Vec encode.Relocation → Slice
@@ -130,7 +130,7 @@ opaque encode.native.a64_setup.emit_prim
     (alloc.vec.Vec encode.Relocation) × (Slice Std.U32))
 
 /-- [beamc_core::encode::native::a64_setup::emit_prim_opcode]:
-    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs', lines 268:0-285:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs' -/
 opaque encode.native.a64_setup.emit_prim_opcode
   :
   encode.aarch64.A64Emitter → alloc.vec.Vec encode.Relocation → Slice
@@ -139,7 +139,7 @@ opaque encode.native.a64_setup.emit_prim_opcode
     Std.U32))
 
 /-- [beamc_core::encode::native::a64_setup::emit]:
-    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs', lines 287:0-317:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_setup.rs' -/
 opaque encode.native.a64_setup.emit
   :
   encode.aarch64.A64Emitter → alloc.vec.Vec encode.Relocation → Slice
@@ -148,19 +148,19 @@ opaque encode.native.a64_setup.emit
     Std.U32))
 
 /-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::new]:
-    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 115:4-124:5 -/
+    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs' -/
 opaque encode.native.cold_copies.Sites.new
   : Std.U32 → Std.U8 → Result encode.native.cold_copies.Sites
 
 /-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::sync]:
-    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 150:4-171:5 -/
+    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs' -/
 opaque encode.native.cold_copies.Sites.sync
   :
   encode.native.cold_copies.Sites → Slice mach.MachOp → Std.Usize →
     Result encode.native.cold_copies.Sites
 
 /-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::emit_checked]:
-    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 174:4-187:5 -/
+    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs' -/
 opaque encode.native.cold_copies.Sites.emit_checked
   :
   encode.native.cold_copies.Sites → encode.x86_64.X86Emitter →
@@ -174,7 +174,7 @@ opaque encode.native.cold_copies.Sites.emit_checked
   fun _ _ _ _ _ _ _ _ => .fail .panic
 
 /-- [beamc_core::encode::native::switch_stubs::emit_x64_site]:
-    Source: 'crates/beamc-core/src/encode/native/switch_stubs.rs', lines 117:0-182:1 -/
+    Source: 'crates/beamc-core/src/encode/native/switch_stubs.rs' -/
 opaque encode.native.switch_stubs.emit_x64_site
   :
   encode.x86_64.X86Emitter → alloc.vec.Vec encode.Relocation →
@@ -182,11 +182,11 @@ opaque encode.native.switch_stubs.emit_x64_site
     (alloc.vec.Vec encode.Relocation))
 
 /-- [beamc_core::encode::native::stub_kind]:
-    Source: 'crates/beamc-core/src/encode/native.rs', lines 365:0-379:1 -/
+    Source: 'crates/beamc-core/src/encode/native.rs' -/
 opaque encode.native.stub_kind : Str → Result Std.U8
 
 /-- [beamc_core::encode::native::expected_x64_stub]:
-    Source: 'crates/beamc-core/src/encode/native.rs', lines 382:0-395:1 -/
+    Source: 'crates/beamc-core/src/encode/native.rs' -/
 opaque encode.native.expected_x64_stub
   :
   encode.x86_64.X86Emitter → alloc.vec.Vec encode.Relocation → Str →
@@ -194,7 +194,7 @@ opaque encode.native.expected_x64_stub
     encode.x86_64.X86Emitter × (alloc.vec.Vec encode.Relocation))
 
 /-- [beamc_core::encode::native::expected_a64_stub]:
-    Source: 'crates/beamc-core/src/encode/native.rs', lines 398:0-411:1 -/
+    Source: 'crates/beamc-core/src/encode/native.rs' -/
 opaque encode.native.expected_a64_stub
   :
   encode.aarch64.A64Emitter → alloc.vec.Vec encode.Relocation → Str →
@@ -202,5 +202,5 @@ opaque encode.native.expected_a64_stub
     encode.aarch64.A64Emitter × (alloc.vec.Vec encode.Relocation))
 
 /-- [beamc_core::encode::native::a64_cold_start]:
-    Source: 'crates/beamc-core/src/encode/native.rs', lines 414:0-416:1 -/
+    Source: 'crates/beamc-core/src/encode/native.rs' -/
 opaque encode.native.a64_cold_start : Slice mach.MachOp → Result Std.Usize

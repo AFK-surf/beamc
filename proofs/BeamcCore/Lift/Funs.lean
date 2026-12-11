@@ -37,7 +37,7 @@ impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
 }
 
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 231:0-231:37
+    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs'
     Name pattern: [core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>] -/
 @[reducible, rust_trait_impl
   "core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>"]
@@ -60,7 +60,7 @@ def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
 }
 
 /-- [beamc_core::abi_names::WELL_KNOWN_ATOMS]
-    Source: 'crates/beamc-core/src/abi_names.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names.rs', lines 24:0-50:1 -/
+    Source: 'crates/beamc-core/src/abi_names.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names.rs' -/
 @[global_simps, irreducible]
 def abi_names.WELL_KNOWN_ATOMS : Array abi_names.AtomName 25#usize :=
   Array.make 25#usize [
@@ -1117,7 +1117,7 @@ def ssa.atoms.AtomTable.lookup
 
 set_option maxRecDepth 8192 in
 /-- [beamc_core::ssa::bifs::BIF_ROWS]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/bifs.rs', lines 29:0-589:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/bifs.rs' -/
 @[global_simps, irreducible]
 def ssa.bifs.BIF_ROWS : Array ssa.bifs.BifEntry 559#usize :=
   Array.make 559#usize [

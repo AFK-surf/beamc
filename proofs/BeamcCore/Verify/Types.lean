@@ -46,7 +46,7 @@ inductive abi_names.desc_mode.PclnForm where
 | Flat : abi_names.desc_mode.PclnForm
 
 /-- [beamc_core::abi_names::tables::StackMapDescriptor]
-    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 160:0-164:2
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 structure abi_names.tables.StackMapDescriptor where
   first_root : Std.U32
@@ -54,13 +54,13 @@ structure abi_names.tables.StackMapDescriptor where
   root_count : Std.U16
 
 /-- [beamc_core::abi_names::tables::CompactStackMapDescriptor]
-    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 204:0-206:2
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 structure abi_names.tables.CompactStackMapDescriptor where
   bits : Std.U32
 
 /-- [beamc_core::abi_names::tables::PrimTableEntry]
-    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 509:0-514:2
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs'
     Visibility: public -/
 structure abi_names.tables.PrimTableEntry where
   opcode : Std.U32
