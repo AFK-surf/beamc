@@ -827,50 +827,66 @@ fn empty_edge_into_a_walked_block_is_rejected() {
 /// non-vacuity witness `ops0` (`proofs/BeamcProofs/Sim/F0/Witness.lean`); change both together.
 #[test]
 fn module_info0_selection_is_the_lean_witness() {
+    // `module_info/0` of the F0 sample (tests/fixtures/f0/f0.beam), function 1 of the lowered
+    // program: the Lean witness (proofs/BeamcProofs/Sim/F0/Witness.lean) is stated on the same
+    // function from the shared run data (`stF0`, Top/F0/RunData.lean, `ops0_shared`).
+    use crate::beam::{self, BeamProgram};
     use crate::mach::{AluOp, Cond, RtSym};
-    let prog = program();
-    let mf = select(&prog, 0, Target::LinuxX86_64);
+    let bytes: &[u8] = include_bytes!("../../../../../tests/fixtures/f0/f0.beam");
+    let mut module = beam::decode_module(bytes).expect("decode");
+    let _ = beam::take_reflection_chunks(&mut module);
+    let core = crate::ssa::lift_program(&BeamProgram {
+        modules: vec![module],
+    })
+    .expect("lift");
+    let prog = crate::lower_rt::lower_program(&core, Target::LinuxX86_64).expect("lower");
+    let f = &prog.functions[1].ssa;
+    assert_eq!(prog.atom_table[f.mod_atom as usize], "f0");
+    assert_eq!(prog.atom_table[f.fun_atom as usize], "module_info");
+    assert_eq!(f.arity, 0);
+    let mf = select(&prog, 1, Target::LinuxX86_64);
+    let enc = crate::abi::encode_atom(31);
+    assert_eq!(prog.atom_table[31], "f0");
+    assert_eq!(enc, 1995);
     let expected = vec![
         MachOp::FrameEnter { frame: 8 },
         MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
-        MachOp::Jcc { cond: Cond::Le, label: 4 },
-        MachOp::Label(5),
-        MachOp::MovRI { dst: 0, imm: 11 },
-        MachOp::Store { src: 0, base: 15, off: 104 },
-        MachOp::MovRI { dst: 6, imm: 4295098369 },
+        MachOp::Jcc { cond: Cond::Le, label: 5 },
+        MachOp::Label(6),
+        MachOp::MovRI { dst: 0, imm: enc },
+        MachOp::Store { src: 0, base: 15, off: crate::abi::CTX_OFF_X_REGS },
+        MachOp::MovRI { dst: 6, imm: 4297195545 },
         MachOp::CallFunc { func: 4294967292, safepoint: 1 },
         MachOp::CmpRI { a: 0, imm: 0 },
-        MachOp::Jcc { cond: Cond::Eq, label: 1 },
+        MachOp::Jcc { cond: Cond::Eq, label: 2 },
         MachOp::FrameExit { frame: 8 },
         MachOp::TailJmpInd { reg: 0 },
         MachOp::Trap,
-        MachOp::Label(4),
+        MachOp::Label(5),
         MachOp::MovRR { dst: 7, src: 15 },
         MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
-        MachOp::Jmp { label: 5 },
-        MachOp::Label(1),
+        MachOp::Jmp { label: 6 },
+        MachOp::Label(2),
         MachOp::MovRI { dst: 0, imm: 19 },
         MachOp::FrameExit { frame: 8 },
         MachOp::Ret,
     ];
     assert_eq!(mf.ops, expected);
     assert_eq!((mf.frame_size, mf.saved_csr_mask), (8, 0));
-    assert!(accepted(&prog, 0, Target::LinuxX86_64, &mf));
-    // The Lean certificate `fc0`: `opAt` = SSA row 0 (RedsCheck) at op 1, rows 1 (ConstAtom) and
-    // 2 (TailCallBif) at op 4; `loc` = v0 at row 2 is the immediate `ENC 'm'`.
-    let op_at = [1usize, 4, 4];
-    // Row 0 starts right after the entry template (FrameEnter) with the reduction decrement.
+    assert!(accepted(&prog, 1, Target::LinuxX86_64, &mf));
+    // The packed MFA is erlang:get_module_info/1 (atoms 25, 34; arity 1), Lean's `unpack0`.
+    assert_eq!(prog.atom_table[25], "erlang");
+    assert_eq!(prog.atom_table[34], "get_module_info");
+    assert_eq!(4297195545u64, (1u64 << 32) | (34 << 16) | 25);
+    // The Lean certificate `fc0` (base row 4 of module `f0`): `opAt` = row 4 (RedsCheck) at op 1,
+    // rows 5 (the jump to b1, no code), 6 (ConstAtom) and 7 (TailCallBif) at op 4; `loc` = v1
+    // at row 7 is the immediate `ENC 'f0'`.
+    let op_at = [1usize, 4, 4, 4];
     assert_eq!(mf.ops[op_at[0] - 1], MachOp::FrameEnter { frame: 8 });
     assert!(matches!(mf.ops[op_at[0]], MachOp::AluRI { op: AluOp::Sub, .. }));
-    // Row 0's instance ends with its rejoin label; the constant row has no code.
-    assert_eq!(mf.ops[op_at[1] - 1], MachOp::Label(5));
-    assert_eq!(op_at[2], op_at[1]);
-    // v0 is never kept: the tail call's moves materialise `ENC 'm'` into x0.
-    let enc = crate::abi::encode_atom(0);
-    assert_eq!(enc, 11);
-    assert_eq!(mf.ops[op_at[2]], MachOp::MovRI { dst: 0, imm: enc });
-    assert_eq!(
-        mf.ops[op_at[2] + 1],
-        MachOp::Store { src: 0, base: 15, off: crate::abi::CTX_OFF_X_REGS }
-    );
+    // Row 4's instance ends with its rejoin label; the jump and the constant rows have no code.
+    assert_eq!(mf.ops[op_at[1] - 1], MachOp::Label(6));
+    assert_eq!((op_at[2], op_at[3]), (op_at[1], op_at[1]));
+    // v1 is never kept: the tail call's moves materialise `ENC 'f0'` into x0.
+    assert_eq!(mf.ops[op_at[3]], MachOp::MovRI { dst: 0, imm: enc });
 }
