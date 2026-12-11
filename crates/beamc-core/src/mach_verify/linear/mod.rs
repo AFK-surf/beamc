@@ -212,12 +212,12 @@ fn frameless_violation(target: Target, ops: &[MachOp]) -> Option<u32> {
     let mut i = 0;
     let mut bad: Option<u32> = None;
     while i < ops.len() {
-        let op = &ops[i];
+        let op = ops[i].clone();
         let ok = match op {
             MachOp::CallFunc { .. } | MachOp::CallInd { .. } | MachOp::GrowStack { .. } => false,
             MachOp::CallRt { sym, .. } => {
                 target == Target::LinuxX86_64
-                    && (*sym == crate::mach::RtSym::Yield || *sym == crate::mach::RtSym::Raise)
+                    && (sym == crate::mach::RtSym::Yield || sym == crate::mach::RtSym::Raise)
             }
             _ => true,
         };

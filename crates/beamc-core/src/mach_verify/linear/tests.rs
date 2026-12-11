@@ -606,6 +606,27 @@ fn rendered_table_lists_every_entry() {
 }
 
 /// `F0_BUILTINS` is exactly the Lean `f0Builtins` list, name by name.
+/// `table::f0_builtin` (written out for the extraction) accepts exactly `F0_BUILTINS`.
+#[test]
+fn f0_builtin_matches_the_list() {
+    use super::table::{f0_builtin, F0_BUILTINS};
+    for &(m, f, a) in F0_BUILTINS {
+        assert!(f0_builtin(m, f, a), "{m}:{f}/{a}");
+    }
+    let near = [
+        ("erlang", "get_module_info", 0),
+        ("erlang", "get_module_info", 3),
+        ("erlang", "get_module_inf", 1),
+        ("erlan", "get_module_info", 1),
+        ("lists", "get_module_info", 1),
+        ("erlang", "module_info", 1),
+    ];
+    for (m, f, a) in near {
+        assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
+    }
+    assert_eq!(F0_BUILTINS.len(), 2);
+}
+
 #[test]
 fn f0_builtins_match_the_lean_spec() {
     let text = include_str!(concat!(

@@ -1717,11 +1717,11 @@ pub fn has_beam_call(ops: &[MachOp]) -> bool {
     let mut i = 0;
     let mut found = false;
     while i < ops.len() {
-        let op = &ops[i];
+        let op = ops[i].clone();
         match op {
             MachOp::CallInd { .. } => found = true,
             MachOp::CallFunc { func, .. } => {
-                if !NativeThunk::is_reserved(*func) {
+                if !NativeThunk::is_reserved(func) {
                     found = true;
                 }
             }
