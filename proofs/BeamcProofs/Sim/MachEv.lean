@@ -196,6 +196,10 @@ structure Prog where
   /-- The linked atom table: the name of each atom id. Its agreement with the runtime's atom
   table is the existing link premise `LinkAgrees`, not a new trusted item. -/
   atomName : Nat → String
+  /-- The runtime's map key hash (`beamrt::map::key_hash`, `map.rs:37`), which places the keys of
+  a HAMT map; the heap view carries it (`HeapView.keyHash`). Its agreement with the Rust
+  `hash_term` is the open row HAMT-HASH-SSOT. -/
+  mapKeyHash : FullVal → UInt64
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
@@ -426,6 +430,7 @@ def heapView (arch : Arch) (prog : Prog) (s : State W) : HeapView where
       Memory.words s.m.mem a
     else (s.proc.off a).orElse fun _ => prog.literals a
   bins := s.proc.bins
+  keyHash := prog.mapKeyHash
 
 /-- The pending exception recorded in `ctx`: its class code, its reason word and its trace. -/
 def ExcOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (e : Exception) : Prop :=
