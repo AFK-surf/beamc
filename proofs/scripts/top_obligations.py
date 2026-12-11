@@ -512,7 +512,8 @@ E2E_FIXED = {
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
-    "linkF0 : model.link = f0Link",
+    "linkTable : model.link.names = stF0.core.atom_table.val",
+    "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
     "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
@@ -520,7 +521,7 @@ E2E_FIXED = {
 # stronger premise added to E2E_FIXED alone fails instead of leaving the headline unchanged.
 E2E_STRUCTURAL = {"World", "img", "obj", "model", "prod", "trace"}
 E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned": "interned",
-                   "_booting": "booting"}
+                   "linkTable": "linked", "_booting": "booting"}
 # Sub-parameters that no CLOSED line may close (lead ruling on #1157): they stay open whatever is
 # written, until the named work lands.
 E2E_UNCLOSABLE = {
@@ -645,10 +646,11 @@ E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend o
 # Instance premises stronger than the top theorems' and not yet weakened to what holds for the real
 # runtime: each counts as one open item of the headline until it is replaced.
 E2E_OPEN_PREMISES = {
-    "linkF0": "linkF0 : model.link = f0Link pins the runtime's builtin table to the run's imports; the "
-              "real one (LIFT-HOP's extracted CallBif table) differs, so it is to be weakened to "
-              "names = f0Link.names and builtin agreeing on the MFAs f0 calls, with the link witnesses "
-              "restated for such a link",
+    "linkBuiltins": "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true: "
+                    "the runtime registers erlang:get_module_info/1 and /2 (atoms 25 / 34), which F0's "
+                    "tail_mfa rows need as .builtin exports of f0LoweredAt model.link (HopRows RowCert); "
+                    "an F0 instance premise beyond the top theorems' (replaced linkF0, lead 06:44), the "
+                    "same binder as #1191's SourceWitness",
 }
 
 
