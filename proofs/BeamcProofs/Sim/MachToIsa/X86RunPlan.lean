@@ -155,7 +155,7 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     ⟨b, hb', lo, hi, by
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
       have hpc : m'.pc = ms.m.pc + 1 := rfl
-      rw [hpc, up, if_pos rfl, hsize]; exact sp'⟩
+      rw [hpc, up, hsize]; exact sp'⟩
   exact rspImm_plan quiet pcOf (.inl ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
 
@@ -202,7 +202,7 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     ⟨b, hb', lo, hi, by
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
       have hpc : m'.pc = ms.m.pc + 1 := rfl
-      rw [hpc, down, if_neg (by decide)]; exact sp'⟩
+      rw [hpc, down]; exact sp'⟩
   exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
 
