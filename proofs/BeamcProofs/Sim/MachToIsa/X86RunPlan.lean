@@ -468,4 +468,134 @@ theorem apart_frame {sp bs o : BitVec 64} {fs : Nat} (hsp : sp = bs - BitVec.ofN
   have := o.isLt
   bv_omega
 
+
+/-- **The return group of the entry activation** (`MovRI r0 19; FrameExit frame; Ret`, one site of
+the encoder: `jmp` to the shared epilogue stub `mov eax, 19; add rsp, frame; ret`): three `MachEv`
+edges (`localOp`, `frameExit`, `retTop`); the `jmp`, the `mov` and the `add` are the lane, the
+`ret` to the return landing the exit. The frame is up at the group (`dep`), so `add rsp` brings SP
+back to the boot SP, whose word is `entryRet` (`TopRet`). -/
+theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {frame : Std.U32}
+    {d : BitVec 32} {stub : Nat}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (top : TopRet mabi dep prog ms) (hfn : prog.funcs[ms.func]? = some ops)
+    (h0 : ops[ms.m.pc]? = some (.MovRI 0#u8 19#u64))
+    (h1 : prog.opAt ms.func (ms.m.pc + 1) = some (.FrameExit frame))
+    (h2 : prog.opAt ms.func (ms.m.pc + 1 + 1) = some .Ret)
+    (hf0 : frame.val ≠ 0) (hf : frame.val ≤ 127) (noCsr : prog.saved Arch.x86 ms.func = [])
+    (hsize : prog.frameSize ms.func = frame.val) (up : dep ms.func ms.m.pc = true)
+    (landing : prog.entryRet.toNat = ret)
+    (hs : X86BytesAt code t.cpu.pc (jmp32Bytes d)) (ht : x86Target t.cpu.pc 5 d = some stub)
+    (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1))
+    (hstub : X86BytesAt code stub
+      (F0SiteWitness.movEax19Bytes ++ rspImmBytes 196#u8 frame.val ++ retBytes))
+    (szone : X86PlainZone code relocs costs stub (stub + 10)) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  obtain ⟨b, hb', -, -, hsp⟩ := top
+  rw [up, hsize] at hsp
+  simp only [↓reduceIte] at hsp
+  obtain ⟨x, world⟩ := t
+  simp only at rel hs ht zone
+  have regs := rel.match_.2
+  have sp : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
+  have hlen : (rspImmBytes 196#u8 frame.val).length = 4 := by
+    unfold rspImmBytes; simp [hf]
+  have notNan : ∀ {s : X86St} {i : Inst}, i.pfx = 0 → ¬ X86NanSelf s i := by
+    rintro s i hp ⟨d', r', heq, -⟩
+    rw [heq] at hp; simp at hp
+  -- the jump to the stub
+  obtain ⟨-, notExtern₀, noReloc₀⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  let x₁ : X86St := { x with pc := stub }
+  have step₀ : (x86LTSR code relocs).step x none x₁ := by
+    refine x86LTSR_step_of notExtern₀ noReloc₀ (x86_step hs (decode_jmp32 d) ?_)
+    rw [jmp32Bytes_length]
+    simp only [le32, List.map_cons, List.map_nil]
+    apply ExecX86.jmp
+    convert ht using 2
+    exact le32val_le32 d
+  have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
+    (Nat.lt_succ_self _) hs (decode_jmp32 d) (notNan rfl)
+  -- `mov eax, 19`
+  have hb₁ : X86BytesAt code x₁.pc F0SiteWitness.movEax19Bytes :=
+    bytesAt_left (bytesAt_left hstub)
+  let x₂ : X86St := (x₁.write 0 19).adv 5
+  obtain ⟨-, notExtern₁, noReloc₁⟩ := szone.2 stub (Nat.le_refl _) (by omega)
+  have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
+    x86LTSR_step_of notExtern₁ noReloc₁
+      (x86_step hb₁ F0SiteWitness.decode_movEax19 (ExecX86.movRI (n := 5) (d := 0) (v := 19) rfl rfl))
+  have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (Nat.le_refl _)
+    (by show stub < stub + 10; omega) hb₁ F0SiteWitness.decode_movEax19 (notNan rfl)
+  -- `add rsp, frame`
+  have pc₂ : x₂.pc = stub + 5 := rfl
+  have hb₂ : X86BytesAt code x₂.pc (rspImmBytes 196#u8 frame.val) := by
+    have := bytesAt_right (bytesAt_left hstub)
+    simpa [x₂, x₁, X86St.adv, X86St.write, F0SiteWitness.movEax19Bytes] using this
+  have hf31 : frame.val < 2 ^ 31 := by omega
+  obtain ⟨i₂, hd₂, hx₂, hp₂⟩ := rspImm_exec .Add 196#u8 (.inr ⟨rfl, rfl⟩) frame.val hf31 x₂
+  let x₃ : X86St := (x₂.alu .Add 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 196#u8 frame.val).length
+  obtain ⟨-, notExtern₂, noReloc₂⟩ := szone.2 x₂.pc (by omega) (by omega)
+  have step₂ : (x86LTSR code relocs).step x₂ none x₃ :=
+    x86LTSR_step_of notExtern₂ noReloc₂ (x86_step hb₂ hd₂ hx₂)
+  have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
+    (by omega) hb₂ hd₂ (notNan hp₂)
+  -- `ret`
+  have pc₃ : x₃.pc = stub + 9 := by
+    show x₂.pc + _ = _; rw [hlen, pc₂]
+  have hb₃ : X86BytesAt code x₃.pc retBytes := by
+    have := bytesAt_right hstub
+    rw [pc₃]; simpa [F0SiteWitness.movEax19Bytes, hlen] using this
+  have dret : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by decide
+  obtain ⟨-, notExtern₃, noReloc₃⟩ := szone.2 x₃.pc (by omega) (by omega)
+  have step₃ : (x86LTSR code relocs).step x₃ none x₃.ret :=
+    x86LTSR_step_of notExtern₃ noReloc₃ (x86_step hb₃ dret ExecX86.ret)
+  have qp₃ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
+    (by omega) hb₃ dret (notNan rfl)
+  -- the `MachEv` edges
+  have gpr : IsGpr (0#u8) := by unfold IsGpr; decide
+  let m₁ : MState := (ms.m.set (0#u8 : Std.U8).val (19#u64 : Std.U64).bv).adv
+  have edge₁ : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m₁ } :=
+    MachEvStep.localOp running hfn (MachStep.movRI h0 gpr)
+  let m₂ := rspMState m₁ (aluVal .Add (m₁.regs 4) (BitVec.ofNat 64 frame.val))
+  have post : FrameExitPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val m₁ m₂ := by
+    rw [noCsr]
+    refine ⟨by simp [m₂, rspMState, Arch.x86, aluVal], fun k hk => ?_, fun lr slot h => ?_,
+      fun q hq _ _ => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · simp at hk
+    · simp [Arch.x86] at h
+    · simp [m₂, rspMState, Function.update_of_ne (show q ≠ 4 from hq)]
+  have edge₂ : MachEvStep Arch.x86 mabi prog tbl runtime { ms with m := m₁ } []
+      { ms with m := m₂ } :=
+    MachEvStep.frameExit running h1 hf0 post
+  have sp₂ : m₂.regs 4 = b := by
+    simp [m₂, m₁, rspMState, aluVal, MState.set, MState.adv, hsp]
+  have mem₂ : m₂.mem = ms.m.mem := rfl
+  have edge₃ : MachEvStep Arch.x86 mabi prog tbl runtime { ms with m := m₂ } []
+      { ms with m := m₂, outcome := .returned (m₂.regs Arch.x86.retReg) } :=
+    MachEvStep.retTop running h2 frames (by
+      show m₂.mem.read64 (m₂.regs 4) = _; rw [sp₂, mem₂]; exact hb')
+  have rax₂ : m₂.regs Arch.x86.retReg = 19 := by
+    simp [m₂, m₁, rspMState, MState.set, MState.adv, Arch.x86]
+  -- native values
+  have sp₃ : x₃.r 4 = b := by
+    simp [x₃, x₂, x₁, X86St.adv, X86St.alu, X86St.write, aluVal, sp, hsp]
+  have mem₃ : x₃.mem = ms.m.mem := by
+    simp only [x₃, x₂, x₁, X86St.adv, X86St.alu, X86St.write]; exact regs.mem
+  have rax₃ : x₃.r 0 = 19 := by
+    simp [x₃, x₂, x₁, X86St.adv, X86St.alu, X86St.write]
+  refine ⟨3, ⟨x₃, world⟩, ?_⟩
+  refine exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+    (Block := X86Block code mabi prog ret dep)
+    (.succ qp₀ step₀ (.succ qp₁ step₁ (.succ qp₂ step₂ (.zero _)))) qp₃ step₃ (k := 3) (by omega)
+    (RelSeg.cons edge₁ (RelSeg.cons edge₂ (RelSeg.cons edge₃ (.nil _)))) rfl world
+    ⟨rfl, Or.inr (Or.inl ⟨m₂.regs Arch.x86.retReg, rfl, pending, ?_, ?_, ?_⟩)⟩
+  · show (x₃.mem.read64 (x₃.r 4)).toNat = ret
+    rw [mem₃, sp₃, hb', landing]
+  · show (x₃.ret.r 0) = _
+    simp only [X86St.ret, X86St.write]
+    rw [Function.update_of_ne (by decide), rax₂]; exact rax₃
+  · show x₃.ret.mem = m₂.mem
+    simp only [X86St.ret, X86St.write]; exact mem₃
+
 end BeamcProofs.Sim

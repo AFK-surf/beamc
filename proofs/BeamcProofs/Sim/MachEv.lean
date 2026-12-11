@@ -170,8 +170,8 @@ inductive FLoc where
 
 * per-function op lists and constants, the saved-CSR mask and the frame size;
 * `funcAt`: the resolution of indirect targets (x-entry address → function, entered at op 0;
-  `R-RT-XENTRY`); `xret`: the address of the runtime's `beamc_xret` stub, which returns
-  `x_regs[0]` (`R-RT-XENTRY`);
+  `R-RT-XENTRY`); `xret`: the address of `beamc_xret`, compiled code in the same text after
+  the functions (`encode_xret`), which returns `x_regs[0]` (`R-RT-XENTRY`);
 * `retAddr f k`: the code address of op `k` of function `f`, and `entryRet` the return address
   the boot trampoline passes (instantiated by the ISA hop from the layout witness);
 * `literals`: the read-only constant area as words;

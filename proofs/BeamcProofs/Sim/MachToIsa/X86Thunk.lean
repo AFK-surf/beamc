@@ -396,14 +396,17 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
   (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
   (prog : Prog) (tbl : AbiTable W) (ret : Nat) (dep : Nat → Nat → Bool) in
-/-- **OPEN (`ApplyPlanX86`, scoreboard, not TCB)**: a running block at a `CallFunc` to a native
-thunk has a plan (its lane and exit). Closed by `applyClass` (`ThunkReturnX86`) and Front B's apply
-bridge, the same way `yield_plan` gives the yield block. -/
+/-- **OPEN (`ApplyPlanX86`, scoreboard, not TCB)**: a running block at the start of a call group
+to a native thunk (`MovRI d v; CallFunc g sp`, one site of the encoder: F0 loads the packed MFA
+into `r6` and calls `ApplyMfaPacked`) has a plan (its lane and exit). Closed by `applyClass`
+(`ThunkReturnX86`) and Front B's apply bridge, the same way `yield_plan` gives the yield block. -/
 def ApplyPlanX86 : Prop :=
-  ∀ (t : EventState X86St W) (ms : State W) (g sp : Std.U32) (k : ThunkKind),
+  ∀ (t : EventState X86St W) (ms : State W) (d : Std.U8) (v : Std.U64) (g sp : Std.U32)
+    (k : ThunkKind),
     ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
     IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
-    prog.opAt ms.func ms.m.pc = some (.CallFunc g sp) → tbl.thunkOf g.val = some k →
+    prog.opAt ms.func ms.m.pc = some (.MovRI d v) →
+    prog.opAt ms.func (ms.m.pc + 1) = some (.CallFunc g sp) → tbl.thunkOf g.val = some k →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
 
