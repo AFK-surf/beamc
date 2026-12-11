@@ -617,7 +617,7 @@ fn term_class(low: &beamc_core::lower_rt::LowProgram, f: &beamc_core::ssa::SsaFu
 /// `uncovered_reason`, binary match webs) but does not stop at the first one.
 fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected: &[PhysMachFunction], mctx: &[u64]) {
     use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, instr_name, term_name};
-    use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+    use beamc_core::mach_verify::linear::{linear_check_cert, LinearVerdict};
     use beamc_core::ssa::ValType;
     use std::collections::BTreeSet;
     use std::fmt::Write;
@@ -662,10 +662,19 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
         if beamc_core::lower_rt::bs_webs_lv(f, &lv).count != 0 {
             add("binary match webs", "BinaryMatchWebs".into());
         }
-        let verdict = match linear_check(low, i, target, &selected[i], mctx) {
+        let mut cert = None;
+        let verdict = match linear_check_cert(low, i, target, &selected[i], mctx, &mut cert) {
             LinearVerdict::Accepted(_) => "accepted".to_string(),
             LinearVerdict::Uncovered(why) => format!("uncovered:{}", why),
             LinearVerdict::Mismatch { why, .. } => format!("mismatch:{}", why),
+        };
+        // The certified build's verdict: `check_func_cert` on the walk's certificate.
+        let cert_verdict = match &cert {
+            None => "-".to_string(),
+            Some(c) => match beamc_core::mach_verify::cert::check_func_cert(low, i, target, &selected[i], c) {
+                Ok(()) => "cert-ok".to_string(),
+                Err(e) => format!("cert:{}@{}", beamc_core::mach_verify::cert::why_text(e.why), e.row),
+            },
         };
         let fun = &low.atom_table[f.fun_atom as usize];
         let join = |s: &BTreeSet<String>| {
@@ -679,7 +688,7 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
             selected[i].jump_tables.iter().map(|t| format!("{:?}", t.kind).split(' ').next().unwrap_or("").trim_end_matches('{').to_string()).collect();
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             fn_name(low, i),
             i,
             (fun == "module_info") as u8,
@@ -688,7 +697,8 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
             tname(target),
             verdict,
             if tables.is_empty() { "-".to_string() } else { tables.join(";") },
-            selected[i].ops.len()
+            selected[i].ops.len(),
+            cert_verdict
         );
     }
     print!("{}", out);
@@ -726,6 +736,17 @@ fn run_linear(
                     println!("  {} {:?}", j, op);
                 }
                 println!("linear: {:?}", linear_check(low, i, target, &selected[i], mctx));
+                let mut cert = None;
+                let _ = beamc_core::mach_verify::linear::linear_check_cert(low, i, target, &selected[i], mctx, &mut cert);
+                if let Some(c) = &cert {
+                    for (r, row) in c.rows.iter().enumerate() {
+                        println!("  row {} op_at {} rank {} loc {:?}", r, row.op_at as i64, row.rank, row.loc);
+                    }
+                    println!(
+                        "cert: {:?}",
+                        beamc_core::mach_verify::cert::check_func_cert(low, i, target, &selected[i], c)
+                    );
+                }
             }
         }
     }
@@ -741,7 +762,7 @@ fn run_linear(
                         c.iter()
                             .map(|&i| {
                                 let t = Instant::now();
-                                let v = linear_check(low, i, target, &selected[i], mctx);
+                                let v = beamc_core::mach_verify::linear::linear_check_certified(low, i, target, &selected[i], mctx);
                                 (i, v, t.elapsed().as_secs_f64())
                             })
                             .collect::<Vec<_>>()
@@ -900,7 +921,7 @@ fn run_linear(
                 tried += 1;
                 let e = kinds.entry(what).or_insert((0, 0));
                 e.0 += 1;
-                let v = linear_check(low, fi, target, &g, mctx);
+                let v = beamc_core::mach_verify::linear::linear_check_certified(low, fi, target, &g, mctx);
                 if v.accepted() {
                     if std::env::var("SHOW_ACCEPTED").is_ok() {
                         let w: usize = std::env::var("MUT_CTX").ok().and_then(|x| x.parse().ok()).unwrap_or(4);

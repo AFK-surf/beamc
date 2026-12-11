@@ -1523,7 +1523,7 @@ fn linear_check_labelled(
     Result<beamc_core::mach::PhysMachFunction, CompileError>,
     Option<String>,
 ) {
-    use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+    use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
     use std::sync::atomic::Ordering::Relaxed;
     let mode = linear_check_mode();
     let f = match selected {
@@ -1534,7 +1534,7 @@ fn linear_check_labelled(
         return (Ok(f), None);
     }
     let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        linear_check(low, i, target, &f, match_ctx)
+        linear_check_certified(low, i, target, &f, match_ctx)
     }))
     .unwrap_or(LinearVerdict::Mismatch {
         why: "linear checker panicked",

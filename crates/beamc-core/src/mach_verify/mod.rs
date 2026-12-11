@@ -5,4 +5,5 @@
 //! one Lean lemma per entry of its template table. (The earlier symbolic-execution validator
 //! `verify_selection` is retired; `linear` supersedes it.)
 
+pub mod cert;
 pub mod linear;
