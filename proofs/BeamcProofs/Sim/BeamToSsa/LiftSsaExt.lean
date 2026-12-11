@@ -54,6 +54,7 @@ def prim (names : List String) (op : ssa.PrimOp) : Option Primitive :=
     | .TypeTest .NonEmptyList => some .isCons
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
+    | .RecvTimeout => some (.reference .recvTimeout)
     | .BsGet .Integer unit flags => getInteger unit flags
     | .BsGet .Binary unit _ => some (.reference (.bsGetBinary unit.val))
     | .BsGet .Float unit flags => (getFloat unit flags).map .reference
@@ -1194,15 +1195,9 @@ theorem Program.finishTailCall_reference (p : FullSsa.Program) (s : State World)
     · simp [Program.returnCaller_reference]
     · rfl
 
-def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
-  match timeoutValue runtime value with
-  | some (some ticks) =>
-    if s.process.mailbox.peek.isSome then false
-    else if ticks = 0 then true
-    else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
-      | .timedOut => true
-      | _ => false
-  | _ => false
+/-- The same as `FullSsa.waitExpires`. -/
+abbrev waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : Bool :=
+  FullSsa.waitExpires runtime s value
 
 /-- A successful wait takes the jump linked at the following PC. The
 ordinary edge semantics applies its live-in bindings and reduction charge. -/
@@ -1247,13 +1242,10 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
     | some value => FullSsa.execEdge runtime s (selectDestination kind value cases fallback)
   | .recvPeek message flag =>
-    let peeked := s.process.mailbox.peek
-    -- An empty peek has no BEAM value. The emitted branch tests the flag
-    -- before control can reach a block that uses the message slot.
-    let regs : RegFile := fun slot =>
-      if message = slot then peeked.map (·.value) else s.frame.regs slot
-    .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { s.process with mailbox := { s.process.mailbox with peeked } } }
+    -- A peek first fetches the arrived messages, as `FullSsa.execExt`. An empty peek has no
+    -- BEAM value: the emitted branch tests the flag before control can reach a block that uses
+    -- the message slot.
+    FullSsa.peekFetched (s.fetchSignals runtime) message flag
   | .recvWait duration timedOut =>
     match duration.read s.frame.regs with
     | some value => execWait runtime p s value (some timedOut)

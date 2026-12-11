@@ -124,7 +124,7 @@ def recvPeekState (state : State World) (message flag : Nat) : State World :=
 theorem recv_peek_step (runtime : Runtime World) (p : Program) (state : State World)
     {message flag : Nat}
     (fetched : p.fetch state.frame.point = some (.recvPeek message flag)) :
-    step runtime p state = .next [] (recvPeekState state message flag) := by
+    step runtime p state = .next [] (recvPeekState (state.fetchSignals runtime) message flag) := by
   rw [step_of_fetch runtime p state fetched]
   rfl
 
@@ -164,11 +164,11 @@ theorem recv_wait_zero (runtime : Runtime World) (p : Program) (state : State Wo
     {duration : FullSsa.Operand} {timeout : Nat}
     (fetched : p.fetch state.frame.point = some (.recvWait duration timeout))
     (read : duration.read state.frame.regs = some (.int 0))
-    (empty : state.process.mailbox.peek = none) :
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none) :
     step runtime p state = .next [] { state.atPc timeout with
-      process := { state.process with mailbox := state.process.mailbox.reset } } := by
+      process := { (state.process.fetchSignals runtime) with mailbox := (state.process.fetchSignals runtime).mailbox.reset } } := by
   rw [step_of_fetch runtime p state fetched]
-  simp [exec, execWait, read, waitExpires, waitTimeout, timeoutValue, empty, State.atPc, State.advance]
+  simp [exec, execWait, read, waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, waitTimeout, waitTimeoutFetched, timeoutValue, empty, State.atPc, State.advance]
 
 /-- A positive timed wait either stays suspended at its wait row or
 redirects to the linked timeout row and resets the mailbox scan. -/
@@ -178,30 +178,31 @@ theorem recv_wait_idle (runtime : Runtime World) (p : Program) (state : State Wo
     (fetched : p.fetch state.frame.point = some (.recvWait duration timeout))
     (read : duration.read state.frame.regs = some value)
     (valid : timeoutValue runtime value = some (some ticks)) (positive : ticks ≠ 0)
-    (empty : state.process.mailbox.peek = none)
-    (waiting : runtime.wait state.process.world state.process.pid (some ticks) = (outcome, world)) :
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (waiting : runtime.wait (state.process.fetchSignals runtime).world state.process.pid (some ticks) = (outcome, world)) :
     (outcome = .blocked → step runtime p state =
-      .blocked [.evYield] { state with process := { state.process with world } }) ∧
+      .blocked [.evYield] { state with process := { (state.process.fetchSignals runtime) with world } }) ∧
     (outcome = .timedOut → step runtime p state =
       .next [.evYield] { state.atPc timeout with
-        process := { state.process with world, mailbox := state.process.mailbox.reset } }) := by
+        process := { (state.process.fetchSignals runtime) with world, mailbox := (state.process.fetchSignals runtime).mailbox.reset } }) := by
   constructor <;> intro idle <;> subst outcome
   all_goals
     rw [step_of_fetch runtime p state fetched]
-    simp [exec, execWait, read, waitExpires, waitTimeout, valid, empty, positive, waiting,
+    simp [exec, execWait, read, waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, waitTimeout, waitTimeoutFetched, valid, empty, positive, waiting,
       State.atPc, State.advance]
 
 private theorem exec_wait_ready (runtime : Runtime World) (p : Program) (state : State World)
     {value : FullVal} {ticks timeout : Option Nat} {resumeEdge : FullSsa.Edge}
     (valid : timeoutValue runtime value = some ticks)
-    (ready : state.process.mailbox.peek.isSome = true)
+    (ready : (state.process.fetchSignals runtime).mailbox.peek.isSome = true)
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
-    execWait runtime p state value timeout = FullSsa.execEdge runtime state.advance resumeEdge := by
-  have waited : waitTimeout runtime state state.advance.frame.point.pc value = .next [] state.advance := by
-    simp [waitTimeout, valid, ready, jump, State.advance, State.atPc]
-  cases ticks <;> simp [execWait, waited, valid, waitExpires, ready, resume] <;>
-    cases FullSsa.execEdge runtime state.advance resumeEdge <;> rfl
+    execWait runtime p state value timeout = FullSsa.execEdge runtime (state.fetchSignals runtime).advance resumeEdge := by
+  have waited : waitTimeout runtime state state.advance.frame.point.pc value = .next [] (state.fetchSignals runtime).advance := by
+    simp [waitTimeout, waitTimeoutFetched, valid, ready, jump, State.advance, State.atPc]
+  change p.fetch (state.fetchSignals runtime).advance.frame.point = _ at resume
+  cases ticks <;> simp [execWait, waited, valid, waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, ready, resume] <;>
+    cases FullSsa.execEdge runtime (state.fetchSignals runtime).advance resumeEdge <;> rfl
 
 theorem recv_wait_ready (runtime : Runtime World) (p : Program) (state : State World)
     {duration : FullSsa.Operand} {timeout : Nat} {value : FullVal} {ticks : Option Nat}
@@ -209,10 +210,10 @@ theorem recv_wait_ready (runtime : Runtime World) (p : Program) (state : State W
     (fetched : p.fetch state.frame.point = some (.recvWait duration timeout))
     (read : duration.read state.frame.regs = some value)
     (valid : timeoutValue runtime value = some ticks)
-    (ready : state.process.mailbox.peek.isSome = true)
+    (ready : (state.process.fetchSignals runtime).mailbox.peek.isSome = true)
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
-    step runtime p state = FullSsa.execEdge runtime state.advance resumeEdge := by
+    step runtime p state = FullSsa.execEdge runtime (state.fetchSignals runtime).advance resumeEdge := by
   rw [step_of_fetch runtime p state fetched]
   simpa only [exec, read] using exec_wait_ready runtime p state (timeout := some timeout) valid ready resume
 
@@ -226,23 +227,23 @@ private theorem exec_wait_arrived (runtime : Runtime World) (p : Program) (state
     {value : FullVal} {ticks timeout : Option Nat}
     {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
     (valid : timeoutValue runtime value = some ticks) (positive : ticks ≠ some 0)
-    (empty : state.process.mailbox.peek = none)
-    (arrival : runtime.wait state.process.world state.process.pid ticks = (.arrived messages, world))
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (state.process.fetchSignals runtime).world state.process.pid ticks = (.arrived messages, world))
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
     execWait runtime p state value timeout =
-      (FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge).prepend [.evYield] := by
+      (FullSsa.execEdge runtime (recvArrivedState (state.fetchSignals runtime) messages world) resumeEdge).prepend [.evYield] := by
   have waited : waitTimeout runtime state state.advance.frame.point.pc value =
-      .next [.evYield] (recvArrivedState state messages world) := by
-    simp [waitTimeout, valid, empty, positive, arrival, jump, State.advance, State.atPc,
+      .next [.evYield] (recvArrivedState (state.fetchSignals runtime) messages world) := by
+    simp [waitTimeout, waitTimeoutFetched, valid, empty, positive, arrival, jump, State.advance, State.atPc,
       recvArrivedState, TracedStep.prepend]
   have unexpired : waitExpires runtime state value = false := by
     cases ticks with
-    | none => simp [waitExpires, valid]
+    | none => simp [waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, valid]
     | some ticks =>
       have nonzero : ticks ≠ 0 := fun h => positive (congrArg some h)
-      simp [waitExpires, valid, empty, nonzero, arrival]
-  change p.fetch (recvArrivedState state messages world).frame.point = _ at resume
+      simp [waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, valid, empty, nonzero, arrival]
+  change p.fetch (recvArrivedState (state.fetchSignals runtime) messages world).frame.point = _ at resume
   simp [execWait, waited, valid, unexpired, resume]
 
 theorem recv_wait_arrived (runtime : Runtime World) (p : Program) (state : State World)
@@ -251,12 +252,12 @@ theorem recv_wait_arrived (runtime : Runtime World) (p : Program) (state : State
     (fetched : p.fetch state.frame.point = some (.recvWait duration timeout))
     (read : duration.read state.frame.regs = some value)
     (valid : timeoutValue runtime value = some ticks) (positive : ticks ≠ some 0)
-    (empty : state.process.mailbox.peek = none)
-    (arrival : runtime.wait state.process.world state.process.pid ticks = (.arrived messages, world))
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (state.process.fetchSignals runtime).world state.process.pid ticks = (.arrived messages, world))
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
     step runtime p state =
-      (FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge).prepend [.evYield] := by
+      (FullSsa.execEdge runtime (recvArrivedState (state.fetchSignals runtime) messages world) resumeEdge).prepend [.evYield] := by
   rw [step_of_fetch runtime p state fetched]
   simpa only [exec, read] using exec_wait_arrived runtime p state
     (timeout := some timeout) valid positive empty arrival resume
@@ -266,12 +267,12 @@ resume edge with its full argument list. -/
 theorem recv_wait_forever_arrived (runtime : Runtime World) (p : Program) (state : State World)
     {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
     (fetched : p.fetch state.frame.point = some .recvWaitForever)
-    (empty : state.process.mailbox.peek = none)
-    (arrival : runtime.wait state.process.world state.process.pid none = (.arrived messages, world))
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (state.process.fetchSignals runtime).world state.process.pid none = (.arrived messages, world))
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
     step runtime p state =
-      (FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge).prepend [.evYield] := by
+      (FullSsa.execEdge runtime (recvArrivedState (state.fetchSignals runtime) messages world) resumeEdge).prepend [.evYield] := by
   rw [step_of_fetch runtime p state fetched]
   simpa only [exec] using exec_wait_arrived runtime p state
     (value := .atom runtime.infinityAtom) (ticks := none) (timeout := none)
@@ -280,10 +281,10 @@ theorem recv_wait_forever_arrived (runtime : Runtime World) (p : Program) (state
 theorem recv_wait_forever_ready (runtime : Runtime World) (p : Program) (state : State World)
     {resumeEdge : FullSsa.Edge}
     (fetched : p.fetch state.frame.point = some .recvWaitForever)
-    (ready : state.process.mailbox.peek.isSome = true)
+    (ready : (state.process.fetchSignals runtime).mailbox.peek.isSome = true)
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge)))) :
-    step runtime p state = FullSsa.execEdge runtime state.advance resumeEdge := by
+    step runtime p state = FullSsa.execEdge runtime (state.fetchSignals runtime).advance resumeEdge := by
   rw [step_of_fetch runtime p state fetched]
   simpa only [exec] using exec_wait_ready runtime p state
     (value := .atom runtime.infinityAtom) (ticks := none) (timeout := none)
@@ -291,18 +292,18 @@ theorem recv_wait_forever_ready (runtime : Runtime World) (p : Program) (state :
 
 theorem recv_wait_forever_blocked (runtime : Runtime World) (p : Program) (state : State World)
     {world : World} (fetched : p.fetch state.frame.point = some .recvWaitForever)
-    (empty : state.process.mailbox.peek = none)
-    (waiting : runtime.wait state.process.world state.process.pid none = (.blocked, world)) :
-    step runtime p state = .blocked [.evYield] { state with process := { state.process with world } } := by
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (waiting : runtime.wait (state.process.fetchSignals runtime).world state.process.pid none = (.blocked, world)) :
+    step runtime p state = .blocked [.evYield] { state with process := { (state.process.fetchSignals runtime) with world } } := by
   rw [step_of_fetch runtime p state fetched]
-  simp [exec, execWait, waitTimeout, timeoutValue, empty, waiting]
+  simp [exec, execWait, waitTimeout, waitTimeoutFetched, timeoutValue, empty, waiting]
 
 /-- Continue from the state written by LOOP_REC to the exact result of the
 chosen scan path. A blocked wait never supplies a terminal run. -/
 theorem recv_peek_terminal_run (runtime : Runtime World) (p : Program) (state : State World)
     {message flag fuel : Nat} {events : Trace} {final : Final}
     (fetched : p.fetch state.frame.point = some (.recvPeek message flag))
-    (ran : TracedStep.run (step runtime p) fuel (recvPeekState state message flag) =
+    (ran : TracedStep.run (step runtime p) fuel (recvPeekState (state.fetchSignals runtime) message flag) =
       (events, some (.inl final))) :
     TracedStep.run (step runtime p) (fuel + 1) state = (events, some (.inl final)) := by
   simp only [TracedStep.run, recv_peek_step runtime p state fetched, ran, List.nil_append]
@@ -314,11 +315,11 @@ theorem recv_wait_arrived_terminal_run (runtime : Runtime World) (p : Program) (
     (fetched : p.fetch state.frame.point = some (.recvWait duration timeout))
     (read : duration.read state.frame.regs = some value)
     (valid : timeoutValue runtime value = some ticks) (positive : ticks ≠ some 0)
-    (empty : state.process.mailbox.peek = none)
-    (arrival : runtime.wait state.process.world state.process.pid ticks = (.arrived messages, world))
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (state.process.fetchSignals runtime).world state.process.pid ticks = (.arrived messages, world))
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge))))
-    (resumed : FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge =
+    (resumed : FullSsa.execEdge runtime (recvArrivedState (state.fetchSignals runtime) messages world) resumeEdge =
       .next resumeEvents next)
     (ran : TracedStep.run (step runtime p) fuel next = (events, some (.inl final))) :
     TracedStep.run (step runtime p) (fuel + 1) state =
@@ -330,11 +331,11 @@ theorem recv_wait_forever_arrived_terminal_run (runtime : Runtime World) (p : Pr
     {fuel : Nat} {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
     {next : State World} {resumeEvents events : Trace} {final : Final}
     (fetched : p.fetch state.frame.point = some .recvWaitForever)
-    (empty : state.process.mailbox.peek = none)
-    (arrival : runtime.wait state.process.world state.process.pid none = (.arrived messages, world))
+    (empty : (state.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (state.process.fetchSignals runtime).world state.process.pid none = (.arrived messages, world))
     (resume : p.fetch state.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge))))
-    (resumed : FullSsa.execEdge runtime (recvArrivedState state messages world) resumeEdge =
+    (resumed : FullSsa.execEdge runtime (recvArrivedState (state.fetchSignals runtime) messages world) resumeEdge =
       .next resumeEvents next)
     (ran : TracedStep.run (step runtime p) fuel next = (events, some (.inl final))) :
     TracedStep.run (step runtime p) (fuel + 1) state =
@@ -370,7 +371,7 @@ theorem SelectedLiftRefinement.canonicalExtended_receive {World : Type} {isa : L
     {message flag liftFuel : Nat} {liftEvents nativeEvents : Trace} {expected actual : Final}
     (fetched : lifted.fetch start.frame.point = some (.recvPeek message flag))
     (ran : TracedStep.run (LiftSsaExt.step runtime lifted) liftFuel
-      (LiftSsaExt.recvPeekState start message flag) = (liftEvents, some (.inl expected)))
+      (LiftSsaExt.recvPeekState (start.fetchSignals runtime) message flag) = (liftEvents, some (.inl expected)))
     (completed : SelectedTermination selected.group selected.stops native nativeEvents actual) :
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
@@ -401,11 +402,11 @@ theorem SelectedLiftRefinement.canonicalExtended_receive_arrived {World : Type} 
     (fetched : lifted.fetch start.frame.point = some (.recvWait duration timeout))
     (read : duration.read start.frame.regs = some value)
     (valid : timeoutValue runtime value = some ticks) (positive : ticks ≠ some 0)
-    (empty : start.process.mailbox.peek = none)
-    (arrival : runtime.wait start.process.world start.process.pid ticks = (.arrived messages, world))
+    (empty : (start.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (start.process.fetchSignals runtime).world start.process.pid ticks = (.arrived messages, world))
     (resume : lifted.fetch start.advance.frame.point = some
       (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge))))
-    (resumed : Spec.FullSsa.execEdge runtime (LiftSsaExt.recvArrivedState start messages world) resumeEdge =
+    (resumed : Spec.FullSsa.execEdge runtime (LiftSsaExt.recvArrivedState (start.fetchSignals runtime) messages world) resumeEdge =
       .next resumeEvents next)
     (ran : TracedStep.run (LiftSsaExt.step runtime lifted) liftFuel next =
       (liftEvents, some (.inl expected)))
@@ -436,11 +437,11 @@ theorem SelectedLiftRefinement.canonicalExtended_receive_forever_arrived {World 
     {liftFuel : Nat} {messages : List (Bool × FullVal)} {world : World} {resumeEdge : FullSsa.Edge}
     {resumeEvents liftEvents nativeEvents : Trace} {expected actual : Final}
     (fetched : lifted.fetch start.frame.point = some .recvWaitForever)
-    (empty : start.process.mailbox.peek = none)
-    (arrival : runtime.wait start.process.world start.process.pid none = (.arrived messages, world))
+    (empty : (start.process.fetchSignals runtime).mailbox.peek = none)
+    (arrival : runtime.wait (start.process.fetchSignals runtime).world start.process.pid none = (.arrived messages, world))
     (resume : lifted.fetch start.advance.frame.point = some
       (.reference (.control (.condBr (.constant (.bool true)) resumeEdge resumeEdge))))
-    (resumed : FullSsa.execEdge runtime (LiftSsaExt.recvArrivedState start messages world) resumeEdge =
+    (resumed : FullSsa.execEdge runtime (LiftSsaExt.recvArrivedState (start.fetchSignals runtime) messages world) resumeEdge =
       .next resumeEvents next)
     (ran : TracedStep.run (LiftSsaExt.step runtime lifted) liftFuel next = (liftEvents, some (.inl expected)))
     (completed : SelectedTermination selected.group selected.stops native nativeEvents actual) :

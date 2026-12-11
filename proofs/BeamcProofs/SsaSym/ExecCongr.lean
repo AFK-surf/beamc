@@ -353,7 +353,7 @@ theorem waitTimeout_regs (runtime : Runtime World) (s : State World) (resume : N
     (v : FullVal) (hv : (timeoutValue runtime v).isSome) :
     ∀ tr n, waitTimeout runtime s resume v = .next tr n → n.frame.regs = s.frame.regs := by
   intro tr n hw
-  unfold waitTimeout at hw
+  unfold waitTimeout waitTimeoutFetched at hw
   cases ht : timeoutValue runtime v with
   | none => simp [ht] at hv
   | some d =>
@@ -374,7 +374,8 @@ theorem waitTimeout_same {R : Regs} {Rs : List Regs} (runtime : Runtime World)
       waitTimeout runtime s₂ resume v = .next tr₂ n₂ → tr₁ = tr₂ ∧ StateRelS R Rs n₁ n₂ := by
   intro tr₁ n₁ tr₂ n₂ e₁ e₂
   obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
-  unfold waitTimeout at e₁ e₂
+  unfold waitTimeout waitTimeoutFetched State.fetchSignals at e₁ e₂
+  try dsimp only at e₁ e₂
   cases ht : timeoutValue runtime v with
   | none => simp [ht] at hv
   | some d =>

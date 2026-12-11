@@ -1,2 +1,2 @@
 #kind scalar
-"RT-RECVWAIT (V2, R-RT-RecvWait): the native wait for a message is a runtime call with no EventEdge of its own; that it agrees with runtime.wait (message arrival while waiting) is assumed, not stated. Close by fixing its ABI and adding the edge plus a NativeModel.Coherent clause"
+"RT-RECVWAIT (V2, R-RT-RecvWait): the native receive peek and wait are runtime calls (beamrt_recv_peek, beamrt_recv_wait) with no EventEdge of their own; that the peek agrees with runtime.fetch and the wait with runtime.fetch followed by runtime.wait (the messages that have arrived, and arrival while waiting) is assumed, not stated. Close by fixing their ABI and adding the edges plus NativeModel.Coherent clauses"

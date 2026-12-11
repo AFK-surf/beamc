@@ -314,7 +314,7 @@ theorem waitTimeout_congr {R : Regs} {Rs : List Regs} (runtime : Runtime World)
     After R Rs (waitTimeout runtime s₁ resume timeout)
       (waitTimeout runtime s₂ resume timeout) := by
   obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
-  unfold waitTimeout
+  unfold waitTimeout waitTimeoutFetched State.fetchSignals
   dsimp only
   split
   · exact raise_congr _ (stateRelS_mk hr hst)

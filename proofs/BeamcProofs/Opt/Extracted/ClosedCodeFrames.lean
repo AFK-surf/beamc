@@ -205,6 +205,12 @@ theorem StateInside.waitTimeout {World : Type} {inside : Point → Prop} {s : St
     (next : inside s.advance.frame.point) :
     Stays inside (FullMachine.waitTimeout runtime s resume timeout) := by
   unfold FullMachine.waitTimeout
+  replace started : StateInside inside (s.fetchSignals runtime) :=
+    ⟨started.frame, started.callers, started.edges⟩
+  replace retry : inside ⟨(s.fetchSignals runtime).frame.point.modAtom, resume⟩ := retry
+  replace next : inside (s.fetchSignals runtime).advance.frame.point := next
+  generalize s.fetchSignals runtime = s at started retry next ⊢
+  unfold FullMachine.waitTimeoutFetched
   split
   · exact started.raise _
   · split

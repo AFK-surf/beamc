@@ -126,7 +126,7 @@ theorem production_branch_returns :
     rw [show atoms.val = echoAtoms from names]
     exact ⟨.inl rfl, .inl rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward ids) runtime id :=
-    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ => rfl)
   refine ⟨plan, raw, ids, prepared, seq, planned, finished, projected, exported, targetProjected atoms,
     representable atoms, ⟨facts, nextFacts, allAny, optimized⟩, ?_⟩
   intro hit

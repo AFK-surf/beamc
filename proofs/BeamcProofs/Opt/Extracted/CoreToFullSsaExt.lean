@@ -186,6 +186,7 @@ def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
     | .TypeTest .NonEmptyList => some .isCons
     | .TypeTest .Nil => some .isNil
     | .TestArity n => some (.tupleArity n.val)
+    | .RecvTimeout => some (.reference .recvTimeout)
     | .BsGet .Integer unit flags => getInteger unit flags
     | .BsGet .Binary unit _ => some (.reference (.bsGetBinary unit.val))
     | .BsGet .Float unit flags => (getFloat unit flags).map .reference

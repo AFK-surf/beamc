@@ -147,6 +147,11 @@ structure RuntimeCompatible (rename : Rename) (runtime : Runtime World)
     let left := runtime.wait raw pid duration
     let right := runtime.wait canonical pid duration
     right.1 = waitOutcome rename left.1 ∧ WorldRelated left.2 right.2
+  fetch : ∀ raw canonical, WorldRelated raw canonical → ∀ pid,
+    let left := runtime.fetch raw pid
+    let right := runtime.fetch canonical pid
+    right.1 = left.1.map (fun (priority, term) => (priority, value rename term)) ∧
+      WorldRelated left.2 right.2
 
 /-- An executable world encoding supplies a functional world relation for
 the deterministic source trace bridge. -/
@@ -156,7 +161,8 @@ abbrev EncodingCompatible (rename : Rename) (runtime : Runtime World)
 
 theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runtime World)
     (invoke : ∀ world req, runtime.invokeBif world req = (.returned .nil, world))
-    (wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world)) :
+    (wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world))
+    (fetch : ∀ world pid, runtime.fetch world pid = ([], world)) :
     RuntimeCompatible rename runtime := by
   constructor
   · intro raw canonical related caller m f args
@@ -164,6 +170,9 @@ theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runti
     exact ⟨by rfl, related⟩
   · intro raw canonical related pid duration
     simp only [wait, waitOutcome]
+    exact ⟨trivial, related⟩
+  · intro raw canonical related pid
+    simp only [fetch, List.map_nil]
     exact ⟨trivial, related⟩
 
 theorem EncodingCompatible.invoke_eq {rename : Rename} {runtime : Runtime World}
@@ -181,6 +190,14 @@ theorem EncodingCompatible.wait_eq {rename : Rename} {runtime : Runtime World}
       let original := runtime.wait world pid duration
       (waitOutcome rename original.1, worldMap original.2) := by
   obtain ⟨result, worlds⟩ := compat.wait world (worldMap world) rfl pid duration
+  exact Prod.ext result worlds.symm
+
+theorem EncodingCompatible.fetch_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (world : World) (pid : EntityId) :
+    runtime.fetch (worldMap world) pid =
+      let original := runtime.fetch world pid
+      (original.1.map (fun (priority, term) => (priority, value rename term)), worldMap original.2) := by
+  obtain ⟨result, worlds⟩ := compat.fetch world (worldMap world) rfl pid
   exact Prod.ext result worlds.symm
 
 theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
@@ -414,16 +431,23 @@ private theorem mailbox_arrivals (rename : Rename) (mb : Mailbox) (posted : List
     rw [mailbox_enqueue]
     exact ih _
 
+/-- Fetching commutes with the encoding. -/
+theorem fetch_renamed {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (s : State World) :
+    (stateWith rename worldMap s).fetchSignals runtime = stateWith rename worldMap (s.fetchSignals runtime) := by
+  simp only [State.fetchSignals, Process.fetchSignals, stateWith, processWith]
+  rw [compat.fetch_eq]
+  simp only [mailbox_arrivals]
 
-theorem wait_renamed {rename : Rename} {runtime : Runtime World}
+private theorem wait_fetched_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (s : State World) (resume : Nat) (timeout : FullVal) :
-    waitTimeout runtime (stateWith rename worldMap s) resume (value rename timeout) =
-      outcomeWith rename worldMap (waitTimeout runtime s resume timeout) := by
+    waitTimeoutFetched runtime (stateWith rename worldMap s) resume (value rename timeout) =
+      outcomeWith rename worldMap (waitTimeoutFetched runtime s resume timeout) := by
   have parsed : timeoutValue runtime (value rename timeout) = timeoutValue runtime timeout := by
     cases timeout <;> rfl
   have mailReady : (stateWith rename worldMap s).process.mailbox.peek.isSome = s.process.mailbox.peek.isSome := by
     simp only [stateWith, processWith, mailbox_peek, Option.isSome_map]
-  simp only [waitTimeout, parsed, mailReady]
+  simp only [waitTimeoutFetched, parsed, mailReady]
   cases timeoutValue runtime timeout with
   | none =>
     exact raise_renamed rename s ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
@@ -478,5 +502,13 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
           · simp only [ite_eq_right finite]
             rfl
         | blocked => rfl
+
+theorem wait_renamed {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (s : State World) (resume : Nat) (timeout : FullVal) :
+    waitTimeout runtime (stateWith rename worldMap s) resume (value rename timeout) =
+      outcomeWith rename worldMap (waitTimeout runtime s resume timeout) := by
+  unfold waitTimeout
+  rw [fetch_renamed compat]
+  exact wait_fetched_renamed compat (s.fetchSignals runtime) resume timeout
 
 end BeamcProofs.Sim.BeamToSsa.LiftRename

@@ -50,6 +50,8 @@ def runtime : Runtime Unit where
   invokeBif := fun w _ => (.raised ⟨.error, .atom atomUndef, .nil⟩, w)
   send := fun w _ _ _ => (.raised ⟨.error, .atom atomBadarg, .nil⟩, w)
   wait := fun w _ _ => (.blocked, w)
+  -- No mailbox: nothing is ever sent here, so a fetch delivers nothing.
+  fetch := fun w _ => ([], w)
 
 def process0 : Process Unit :=
   { pid := ⟨0, 0, 0, 0⟩, reds := 4000, heap := #[], mailbox := {}, world := () }

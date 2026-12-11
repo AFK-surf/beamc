@@ -122,6 +122,10 @@ private theorem bsGetFloatAt_budget (process : Process World) (budget : Nat) (re
     · rfl
   · rfl
 
+private theorem fetch_budget (runtime : Runtime World) (process : Process World) (budget : Nat) :
+    Process.fetchSignals runtime { process with reds := budget } =
+      { process.fetchSignals runtime with reds := budget } := rfl
+
 private theorem independent_budget (runtime : Runtime World) (process : Process World)
     (budget : Nat) (op : Prim) (args : List FullVal) :
     evalIndependent runtime { process with reds := budget } op args =
@@ -130,7 +134,7 @@ private theorem independent_budget (runtime : Runtime World) (process : Process 
   unfoldPrimitive evalIndependent
   split
   all_goals dsimp (config := { failIfUnchanged := false }) only
-  all_goals simp (config := { failIfUnchanged := false }) only [getCtx_budget]
+  all_goals simp (config := { failIfUnchanged := false }) only [getCtx_budget, fetch_budget]
   all_goals first
     | rfl
     | apply arithmetic_budget

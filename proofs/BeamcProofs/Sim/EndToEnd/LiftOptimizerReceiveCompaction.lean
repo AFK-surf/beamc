@@ -135,47 +135,49 @@ private theorem compacted_exec_wait (runtime : Runtime World) (before after : Pr
         relocateReceiveStep edge.after.target newPc ((FullSsa.execEdge runtime next edge.before).prepend trace) := by
     exact compacted_receive_transfer runtime next (newPc + 1) newPc
       ⟨edge.before, edge.after, edge.bindings, by rw [atNext]; exact edge.direction⟩ trace
-  by_cases ready : state.process.mailbox.peek.isSome
+  by_cases ready : (state.process.fetchSignals runtime).mailbox.peek.isSome
   · have expiry : waitExpires runtime state value = false := by
-      cases ticks <;> simp [waitExpires, valid, ready]
+      cases ticks <;> simp [waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, valid, ready]
     have left : waitTimeout runtime state state.advance.frame.point.pc value =
-        .next [] state.advance := by
-      simp [waitTimeout, valid, ready, jump, State.atPc, State.advance]
+        .next [] (state.fetchSignals runtime).advance := by
+      simp [waitTimeout, waitTimeoutFetched, valid, ready, jump, State.atPc, State.advance]
     have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
-        .next [] (state.atPc newPc).advance := by
-      simp [waitTimeout, valid, ready, jump, State.atPc, State.advance]
+        .next [] ((state.fetchSignals runtime).atPc newPc).advance := by
+      simp [waitTimeout, waitTimeoutFetched, valid, ready, jump, State.atPc, State.advance]
     have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
+    change before.fetch (state.fetchSignals runtime).advance.frame.point = _ at beforeResume
+    change after.fetch ((state.fetchSignals runtime).atPc newPc).advance.frame.point = _ at afterResume
     simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
       expiry, sameExpiry, beforeResume, afterResume]
-    exact transfer state.advance rfl []
+    exact transfer (state.fetchSignals runtime).advance rfl []
   · by_cases zero : ticks = some 0
     · subst ticks
-      simp [execWait, waitTimeout, waitExpires, valid, ready, relocateReceiveStep, State.atPc, State.advance]
-    · rcases wait : runtime.wait state.process.world state.process.pid ticks with ⟨outcome, world⟩
+      simp [execWait, waitTimeout, waitTimeoutFetched, waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, valid, ready, relocateReceiveStep, State.atPc, State.advance]
+    · rcases wait : runtime.wait (state.process.fetchSignals runtime).world state.process.pid ticks with ⟨outcome, world⟩
       cases outcome with
       | blocked =>
-        simp [execWait, waitTimeout, valid, ready, zero, wait, relocateReceiveStep, State.atPc]
+        simp [execWait, waitTimeout, waitTimeoutFetched, valid, ready, zero, wait, relocateReceiveStep, State.atPc]
       | timedOut =>
         cases ticks <;>
-          simp [execWait, waitTimeout, valid, ready, zero, wait, waitExpires, relocateReceiveStep,
+          simp [execWait, waitTimeout, waitTimeoutFetched, valid, ready, zero, wait, waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched, relocateReceiveStep,
             State.atPc, State.advance]
       | arrived messages =>
         have expiry : waitExpires runtime state value = false := by
-          cases ticks <;> simp_all [waitExpires]
+          cases ticks <;> simp_all [waitExpires, FullSsa.waitExpires, FullSsa.waitExpiresFetched]
         have left : waitTimeout runtime state state.advance.frame.point.pc value =
-            .next [.evYield] (recvArrivedState state messages world) := by
-          simp [waitTimeout, valid, ready, zero, wait, jump, State.atPc, State.advance,
+            .next [.evYield] (recvArrivedState (state.fetchSignals runtime) messages world) := by
+          simp [waitTimeout, waitTimeoutFetched, valid, ready, zero, wait, jump, State.atPc, State.advance,
             recvArrivedState, TracedStep.prepend]
         have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
-            .next [.evYield] (recvArrivedState (state.atPc newPc) messages world) := by
-          simp [waitTimeout, valid, ready, zero, wait, jump, State.atPc, State.advance,
+            .next [.evYield] (recvArrivedState ((state.fetchSignals runtime).atPc newPc) messages world) := by
+          simp [waitTimeout, waitTimeoutFetched, valid, ready, zero, wait, jump, State.atPc, State.advance,
             recvArrivedState, TracedStep.prepend]
         have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
-        change before.fetch (recvArrivedState state messages world).frame.point = _ at beforeResume
-        change after.fetch (recvArrivedState (state.atPc newPc) messages world).frame.point = _ at afterResume
+        change before.fetch (recvArrivedState (state.fetchSignals runtime) messages world).frame.point = _ at beforeResume
+        change after.fetch (recvArrivedState ((state.fetchSignals runtime).atPc newPc) messages world).frame.point = _ at afterResume
         simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
           expiry, sameExpiry, beforeResume, afterResume]
-        exact transfer (recvArrivedState state messages world) rfl [.evYield]
+        exact transfer (recvArrivedState (state.fetchSignals runtime) messages world) rfl [.evYield]
 
 /-- A linked production LOOP_REC still records the same message and flag,
 then takes the same presence arm with the same edge bindings and charge. -/
@@ -208,7 +210,7 @@ theorem remove_unreachable_linked_peek {source target : ssa.SsaFunction} {base r
         let before := Program.extended beforeTables beforeRows
         let after := Program.extended afterTables afterRows
         let pc := CoreToFullSsa.blockPc target base dense.val + index
-        let dest := if state.process.mailbox.peek.isSome then yesId else noId
+        let dest := if (state.process.fetchSignals runtime).mailbox.peek.isSome then yesId else noId
         execReceivePair runtime after (state.atPc pc) =
           relocateReceiveStep (CoreToFullSsa.blockPc target base dest.val) pc
             (execReceivePair runtime before state) := by
@@ -265,22 +267,23 @@ theorem remove_unreachable_linked_peek {source target : ssa.SsaFunction} {base r
   rw [execReceivePair, execReceivePair, recv_peek_step runtime before state peekBefore,
     recv_peek_step runtime after (state.atPc pc) peekAfter]
   simp only [
-    recv_peek_branch runtime before state distinct branchBefore,
-    recv_peek_branch runtime after (state.atPc pc) distinct branchAfter]
-  have samePeek : (state.atPc pc).process.mailbox.peek.isSome = state.process.mailbox.peek.isSome := rfl
+    recv_peek_branch runtime before (state.fetchSignals runtime) distinct branchBefore,
+    recv_peek_branch runtime after ((state.atPc pc).fetchSignals runtime) distinct branchAfter]
+  have samePeek : ((state.atPc pc).fetchSignals runtime).process.mailbox.peek.isSome =
+      (state.fetchSignals runtime).process.mailbox.peek.isSome := rfl
   rw [samePeek]
   have preserve (edge : CompactedReceiveEdge (CoreToFullSsa.blockPc source base row + index + 1)
       (pc + 1)) :
-      (FullSsa.execEdge runtime (recvPeekState (state.atPc pc) messageSlot flagSlot) edge.after).prepend [] =
+      (FullSsa.execEdge runtime (recvPeekState ((state.atPc pc).fetchSignals runtime) messageSlot flagSlot) edge.after).prepend [] =
         relocateReceiveStep edge.after.target pc
-          ((FullSsa.execEdge runtime (recvPeekState state messageSlot flagSlot) edge.before).prepend []) := by
-    have same : recvPeekState (state.atPc pc) messageSlot flagSlot =
-        (recvPeekState state messageSlot flagSlot).atPc (pc + 1) := rfl
+          ((FullSsa.execEdge runtime (recvPeekState (state.fetchSignals runtime) messageSlot flagSlot) edge.before).prepend []) := by
+    have same : recvPeekState ((state.atPc pc).fetchSignals runtime) messageSlot flagSlot =
+        (recvPeekState (state.fetchSignals runtime) messageSlot flagSlot).atPc (pc + 1) := rfl
     rw [same]
     exact compacted_receive_transfer runtime _ (pc + 1) pc
       ⟨edge.before, edge.after, edge.bindings,
-        by simpa only [recvPeekState, State.withRegs, State.advance, State.atPc, point] using edge.direction⟩ []
-  cases hasMessage : state.process.mailbox.peek.isSome
+        by simpa only [recvPeekState, State.withRegs, State.advance, State.atPc, State.fetchSignals_frame, point] using edge.direction⟩ []
+  cases hasMessage : (state.process.fetchSignals runtime).mailbox.peek.isSome
   · simpa [hasMessage, noPc, pc] using preserve noEdge
   · simpa [hasMessage, yesPc, pc] using preserve yesEdge
 

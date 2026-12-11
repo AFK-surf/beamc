@@ -180,7 +180,7 @@ private theorem call_fun_terminal (runtime : Runtime World) (exports : Exports) 
 
 private theorem wait_terminal (runtime : Runtime World) (s : State World) (resume : Nat)
     (timeout : FullVal) : MarksFinal (waitTimeout runtime s resume timeout) := by
-  unfold waitTimeout
+  unfold waitTimeout waitTimeoutFetched
   split
   · exact raise_terminal _ _
   · split

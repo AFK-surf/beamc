@@ -25,6 +25,7 @@ private def runtime : Runtime Unit where
   sliceReds := 1
   invokeBif := fun w _ => (.returned .nil, w)
   send := fun w _ _ m => (.returned m, w)
+  fetch := fun w _ => ([], w)
   wait := fun w _ _ => (.blocked, w)
 
 private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 0, #[], {}, ()⟩
@@ -262,7 +263,7 @@ theorem production_tail_loop_yields :
     rw [show atomNames.val = echoAtoms from prep.atomNames]
     exact ⟨.inl rfl, .inl rfl⟩
   have compatible : LiftRename.EncodingCompatible (LiftRename.forward names) runtime id :=
-    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl)
+    LiftRename.RuntimeCompatible.of_constant_waiting _ _ (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ => rfl)
   have validCall : call.ValidFor (code atomNames) := by
     intro arg member
     obtain rfl := List.mem_singleton.mp member
