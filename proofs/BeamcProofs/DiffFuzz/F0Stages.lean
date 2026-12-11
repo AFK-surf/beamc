@@ -132,6 +132,24 @@ def traceXret (trace : List String) (target : String) : Option (Nat × Nat) :=
   | [x] => some x
   | _ => none
 
+/-- A relocation as Rust's `Debug` prints it (the trace's `RELOC` lines). -/
+def relocDebug (r : BeamcCore.Verify.encode.Relocation) : String :=
+  let kind : BeamcCore.Verify.encode.RelocKind → String
+    | .X86PcRel32 => "X86PcRel32" | .X86Pc32 => "X86Pc32" | .AArch64Call26 => "AArch64Call26"
+    | .AArch64AdrpPage21 => "AArch64AdrpPage21" | .AArch64AddLo12 => "AArch64AddLo12"
+    | .Abs64 => "Abs64"
+  s!"Relocation \{ offset: {r.offset.val}, symbol: \"{r.symbol}\", kind: {kind r.kind}, addend: {r.addend.val} }"
+
+/-- A stack-map row as Rust's `Debug` prints it (the trace's `STACKMAP` lines). -/
+def stackMapDebug (e : beamc_core.abi.StackMapEntry) : String :=
+  let loc : beamc_core.abi.GcLocKind → String
+    | .PhysReg => "PhysReg" | .StackSlot => "StackSlot" | .SavedCsrMask => "SavedCsrMask"
+  let kind : beamc_core.abi.GcRootKind → String
+    | .TaggedTerm => "TaggedTerm" | .RawHeapPtr => "RawHeapPtr" | .BinaryMatchBase => "BinaryMatchBase"
+  let root (r : beamc_core.abi.StackMapRoot) : String :=
+    s!"StackMapRoot \{ loc_kind: {loc r.loc_kind}, root_kind: {kind r.root_kind}, reg_or_slot: {r.reg_or_slot.val} }"
+  s!"StackMapEntry \{ pc_offset: {e.pc_offset.val}, frame_size: {e.frame_size.val}, roots: [{", ".intercalate (e.roots.val.map root)}] }"
+
 /-- The steps of each function cover its Mach ops exactly, in order. -/
 def stepsCover (mach : BeamcCore.Mach.mach.PhysMachProgram) (steps : alloc.vec.Vec (alloc.vec.Vec Step)) :
     Bool :=
