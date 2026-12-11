@@ -169,6 +169,74 @@ fn gc_mutants(f: &PhysMachFunction, t: Target) -> Vec<(PhysMachFunction, &'stati
     out
 }
 
+
+/// Classification only (not trusted): `dst` is overwritten on the straight-line path after
+/// op `j` before any read, so deleting the write at `j` is an equivalent mutant.
+fn dead_after(f: &PhysMachFunction, j: usize, d: u8, t: Target) -> bool {
+    let ri = mach::reg_info(t);
+    let mut k = j;
+    while k < f.ops.len() {
+        match &f.ops[k] {
+            MachOp::MovRR { dst, src } => {
+                if *src == d {
+                    return false;
+                }
+                if *dst == d {
+                    return true;
+                }
+            }
+            MachOp::MovRI { dst, .. } | MachOp::LeaSym { dst, .. } | MachOp::PrimDesc { dst, .. } => {
+                if *dst == d {
+                    return true;
+                }
+            }
+            MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. } => {
+                if *base == d {
+                    return false;
+                }
+                if *dst == d {
+                    return true;
+                }
+            }
+            MachOp::Store { src, base, .. } => {
+                if *src == d || *base == d {
+                    return false;
+                }
+            }
+            MachOp::AluRR { dst, src, .. } => {
+                if *dst == d || *src == d {
+                    return false;
+                }
+            }
+            MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } => {
+                if *dst == d {
+                    return false;
+                }
+            }
+            MachOp::CmpRR { a, b } => {
+                if *a == d || *b == d {
+                    return false;
+                }
+            }
+            MachOp::CmpRI { a, .. } => {
+                if *a == d {
+                    return false;
+                }
+            }
+            MachOp::Jcc { .. } => {}
+            MachOp::CallRt { .. } | MachOp::CallFunc { .. } => {
+                if ri.args.contains(&d) || d == ri.s0 || d == ri.s1 {
+                    return false;
+                }
+                return d == ri.cret;
+            }
+            _ => return false,
+        }
+        k += 1;
+    }
+    false
+}
+
 /// `--linear` mutations: the classic ones, plus adjacent-op swaps and register-operand
 /// changes (the moves the linear checker executes abstractly).
 fn mutate_linear(f: &PhysMachFunction, seed: u64, t: Target) -> Option<(PhysMachFunction, &'static str, usize)> {
@@ -730,6 +798,7 @@ fn main() {
         }
         if std::env::var("GC_MUT").is_ok() && !covered_ids.is_empty() {
             let mut kinds: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+            let mut deadn: BTreeMap<&str, u64> = BTreeMap::new();
             let mut shown = 0;
             for &fi in &covered_ids {
                 for (g, what, at) in gc_mutants(&selected[fi], target) {
@@ -741,7 +810,13 @@ fn main() {
                     };
                     if rej {
                         e.1 += 1;
-                    } else if shown < 12 {
+                    } else if let Some(MachOp::Load { dst, .. }) = selected[fi].ops.get(at).filter(|_| what == "gc.drop") {
+                        if dead_after(&selected[fi], at + 1, *dst, target) {
+                            *deadn.entry(what).or_default() += 1;
+                            continue;
+                        }
+                    }
+                    if !rej && shown < 12 {
                         shown += 1;
                         println!("     GC-ACCEPTED {} {} op={} orig={:?} mut={:?}", what, fn_name(&low, fi), at, selected[fi].ops.get(at), g.ops.get(at));
                         let lo = at.saturating_sub(8);
@@ -753,7 +828,7 @@ fn main() {
                 }
             }
             for (k, (t, c)) in &kinds {
-                println!("   GC mutants {}: {} tried, {} rejected, {} accepted", k, t, c, t - c);
+                println!("   GC mutants {}: {} tried, {} rejected, {} accepted ({} of them: reload dead on the straight-line path)", k, t, c, t - c, deadn.get(k).copied().unwrap_or(0));
             }
         }
         if mutate_n > 0 && !covered_ids.is_empty() {

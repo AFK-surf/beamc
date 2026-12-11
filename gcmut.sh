@@ -8,4 +8,4 @@ cargo build --release -p beamc-bench --bin verify-sym > out/build.log 2>&1 || { 
 ls /tmp/otp/lib/*/ebin/*.beam > out/beams.txt
 CERTIFIED=1 GC_MUT=1 target/release/verify-sym --threads $(nproc) $(cat out/beams.txt) > out/gcmut.log 2>&1
 grep -E "^== |cost:|covered non|GC mutants|GC-ACCEPTED" out/gcmut.log | head -40
-grep -A14 "GC-ACCEPTED" out/gcmut.log | head -120
+grep -A14 "GC-ACCEPTED" out/gcmut.log | head -200
