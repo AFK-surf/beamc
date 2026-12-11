@@ -49,6 +49,12 @@ pub const VALID: u8 = 0;
 /// Passes reported in `OptStats::opt_verify_reject_pass`.
 pub const PASS_SCHEDULE: u8 = 1;
 pub const PASS_REMAT: u8 = 2;
+pub const PASS_DCE: u8 = 3;
+pub const PASS_REMOVE_UNREACHABLE: u8 = 4;
+pub const PASS_MERGE_BLOCKS: u8 = 5;
+pub const PASS_TCO: u8 = 6;
+pub const PASS_LICM: u8 = 7;
+pub const PASS_SINK: u8 = 8;
 /// Function headers differ.
 pub const REJECT_HEADER: u8 = 1;
 /// Block structure (count, ids, parameters) differs.

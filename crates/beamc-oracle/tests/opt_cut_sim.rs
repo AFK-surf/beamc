@@ -12,7 +12,7 @@ use beamc_core::beam::{decode_module, BeamProgram};
 use beamc_core::opt::{self, rewrite};
 use beamc_core::opt_verify::cut::{self, CutCert};
 use beamc_core::opt_verify::{sim, VALID};
-use beamc_core::ssa::{lift_program, SsaFunction, SsaInstr, SsaTerm, ValType};
+use beamc_core::ssa::{lift_program, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValType};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -212,6 +212,24 @@ fn one(c: &mut Count, f: &SsaFunction) {
             }
             if ex.is_some() {
                 e += 1;
+            }
+        }
+    }
+    // A binary-match read moved past a row that advances the same context: the read now sees
+    // another position, so it must be rejected (the read's epoch rule, `sim::bs_read`).
+    'bsread: for (b, blk) in f.blocks.iter().enumerate() {
+        for k in 0..blk.instrs.len().saturating_sub(1) {
+            if let (
+                SsaInstr::Prim { dsts, op: PrimOp::BsGetPosition, args: ra, fail: None },
+                SsaInstr::Prim { op: PrimOp::BsSkip { .. } | PrimOp::BsGet { .. } | PrimOp::BsSetPosition, args: wa, .. },
+            ) = (&blk.instrs[k], &blk.instrs[k + 1])
+            {
+                if ra.len() == 1 && wa.first() == Some(&ra[0]) && !wa.contains(&dsts[0]) {
+                    let mut g = f.clone();
+                    g.blocks[b].instrs.swap(k, k + 1);
+                    mutant(c, "bs read past advance", f, &g);
+                    break 'bsread;
+                }
             }
         }
     }

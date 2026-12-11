@@ -67,7 +67,7 @@ use super::shape::{same_instr_shape, same_term_shape};
 use super::{REJECT_SIZE, VALID};
 use crate::ssa::verify::{avail_at_entry, avail_info, instr_defs, instr_edge, instr_uses, term_uses, AvailInfo};
 use crate::ssa::{BlockId, PrimOp, SsaFunction, SsaInstr, SsaTerm, SwitchKey, SwitchKind, ValId};
-use crate::ssa_sym::ssa::{instr_sym, Kind, OP_BOX_I64, OP_CMP, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_TUPLE_GET, OP_UNBOX_I64};
+use crate::ssa_sym::ssa::{instr_sym, InstrSym, Kind, OP_BOX_I64, OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT, OP_LIST, OP_CMP, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_TUPLE_GET, OP_UNBOX_I64};
 use crate::opt::facts::{FIX_MAX, FIX_MIN};
 use crate::ssa::ValType;
 use crate::witness::ValFact;
@@ -100,6 +100,9 @@ struct Env {
     touched: Vec<u32>,
     /// `(block, row)` of the constant instruction defining a value, `(NONE, NONE)` otherwise.
     konst: Vec<(u32, u32)>,
+    /// SSA copies: for a parameter `p` of a block whose only incoming edge (over every edge kind)
+    /// is a `Jump` passing `a`, `copy[p] = a` (`p = a` wherever `p` is defined); `NONE` otherwise.
+    copy: Vec<u32>,
 }
 
 fn env_new(fun: &SsaFunction) -> Env {
@@ -124,7 +127,76 @@ fn env_new(fun: &SsaFunction) -> Env {
     }
     let mut env: Vec<u32> = Vec::new();
     env.resize(n, NONE);
-    Env { env, touched: Vec::new(), konst }
+    let copy = copies(fun, n);
+    Env { env, touched: Vec::new(), konst, copy }
+}
+
+/// `Env::copy` of `fun` (`n` values).
+fn copies(fun: &SsaFunction, n: usize) -> Vec<u32> {
+    let nb = fun.blocks.len();
+    let mut ins: Vec<u32> = Vec::new();
+    ins.resize(nb, 0);
+    // The one `Jump` into each block, if any: (source block).
+    let mut via: Vec<u32> = Vec::new();
+    via.resize(nb, NONE);
+    let mut b = 0;
+    while b < nb {
+        let ts = block_edges(&fun.blocks[b]);
+        let mut k = 0;
+        while k < ts.len() {
+            let t = ts[k] as usize;
+            if t < nb {
+                ins[t] += 1;
+            }
+            k += 1;
+        }
+        if let SsaTerm::Jump { target, .. } = &fun.blocks[b].term {
+            if (target.0 as usize) < nb {
+                via[target.0 as usize] = b as u32;
+            }
+        }
+        b += 1;
+    }
+    let mut copy: Vec<u32> = Vec::new();
+    copy.resize(n, NONE);
+    let mut t = 0;
+    while t < nb {
+        if t != 0 && ins[t] == 1 && via[t] != NONE {
+            if let SsaTerm::Jump { args, .. } = &fun.blocks[via[t] as usize].term {
+                let ps = &fun.blocks[t].params;
+                if args.len() == ps.len() {
+                    let mut k = 0;
+                    while k < ps.len() {
+                        if (ps[k].0 as usize) < n && args[k].0 != ps[k].0 {
+                            copy[ps[k].0 as usize] = args[k].0;
+                        }
+                        k += 1;
+                    }
+                }
+            }
+        }
+        t += 1;
+    }
+    copy
+}
+
+/// The root of `u`'s copy chain (`Env::copy`) among values not set on the current path: a value
+/// the path has (re)defined ends the chain before it, since the copy holds for the value as of
+/// the path's start. At most `copy.len()` steps, so a cycle among unreachable blocks stops.
+fn copy_root(s: &Env, u: u32) -> u32 {
+    let mut v = u;
+    let mut steps = 0;
+    let mut go = (v as usize) < s.env.len() && s.env[v as usize] == NONE;
+    while go && steps < s.copy.len() {
+        let n = s.copy[v as usize];
+        if n != NONE && (n as usize) < s.env.len() && s.env[n as usize] == NONE {
+            v = n;
+            steps += 1;
+        } else {
+            go = false;
+        }
+    }
+    v
 }
 
 fn env_set(s: &mut Env, v: u32, sym: u32) {
@@ -155,8 +227,10 @@ fn konst_sym(ar: &mut Arena, fun: &SsaFunction, s: &Env, v: u32) -> u32 {
     super::const_sym(ar, fun, &fun.blocks[b as usize].instrs[k as usize])
 }
 
-/// `f`'s symbol of `u` at the current point of the walk.
-fn f_sym(ar: &mut Arena, f: &SsaFunction, sf: &Env, u: u32) -> u32 {
+/// `f`'s symbol of `u` at the current point of the walk (a value not set on the path stands
+/// for the root of its copy chain).
+fn f_sym(ar: &mut Arena, f: &SsaFunction, sf: &Env, u0: u32) -> u32 {
+    let u = if (u0 as usize) < sf.env.len() { copy_root(sf, u0) } else { u0 };
     let i = u as usize;
     if i >= sf.env.len() {
         NONE
@@ -527,6 +601,38 @@ fn barrier(
     }
 }
 
+/// A read-only binary-match query (`BsGetPosition`, `BsTestTail`, `BsTestUnit`,
+/// `BsEnsureAtLeast`, `BsEnsureExactly`, no failure edge) as a pure row whose symbol names the context and the number of barriers (`epoch`) the
+/// side has run on this path: only barriers change a match context, and barriers pair in order,
+/// so two such reads with one symbol see one state.
+#[allow(clippy::vec_init_then_push)]
+fn bs_read(ar: &mut Arena, ins: &SsaInstr, args: &[u32], epoch: usize) -> Option<InstrSym> {
+    match ins {
+        SsaInstr::Prim { dsts, op, args: pargs, fail: None } if dsts.len() == 1 && pargs.len() == 1 && args.len() == 1 => {
+            let (code, param, unit) = match op {
+                PrimOp::BsGetPosition => (OP_BS_GET_POSITION, 0i64, NONE),
+                PrimOp::BsTestTail { bits } => (OP_BS_TEST_TAIL, *bits as i64, NONE),
+                PrimOp::BsTestUnit { unit } => (OP_BS_TEST_UNIT, *unit as i64, NONE),
+                PrimOp::BsEnsureExactly { bits } => (OP_BS_ENSURE_EXACTLY, *bits as i64, NONE),
+                PrimOp::BsEnsureAtLeast { bits, unit } => {
+                    let u = ar.intern(Node::Int(*unit as i64));
+                    (OP_BS_ENSURE_AT_LEAST, *bits as i64, u)
+                }
+                _ => return None,
+            };
+            let p0 = ar.intern(Node::Int(param));
+            let pi = if unit == NONE { p0 } else { ar.intern(Node::Op(OP_LIST, p0, unit)) };
+            let ei = ar.intern(Node::Int(epoch as i64));
+            let l = ar.intern(Node::Op(OP_LIST, pi, ei));
+            let s = ar.intern(Node::Op(code, args[0], l));
+            let mut defs = Vec::new();
+            defs.push((dsts[0], s));
+            Some(InstrSym { kind: Kind::Pure, defs, fails: NONE, exit: None })
+        }
+        _ => None,
+    }
+}
+
 /// Run row `k` of block `b` (operand symbols `args`; `takes`: the path leaves through its
 /// failure edge). Returns the code and whether the block was left.
 fn run_row(
@@ -547,7 +653,14 @@ fn run_row(
         Role::F => f,
     };
     let ins = &fun.blocks[b].instrs[k];
-    let s = instr_sym(ar, fun, ins, &args);
+    let epoch = match role {
+        Role::G => st.bars.len(),
+        Role::F => st.next_bar,
+    };
+    let s = match bs_read(ar, ins, &args, epoch) {
+        Some(r) => r,
+        None => instr_sym(ar, fun, ins, &args),
+    };
     let one_def = s.defs.len() == 1 && s.defs[0].1 != NONE;
     let floating = match s.kind {
         Kind::Pure => s.exit.is_none() && s.fails == NONE && one_def,

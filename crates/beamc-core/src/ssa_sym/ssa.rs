@@ -72,9 +72,18 @@ pub const OP_BOX_I64: u16 = 17;
 /// `UnboxI64`: the i64 of a fixnum-range integer (fails otherwise).
 pub const OP_UNBOX_I64: u16 = 18;
 /// `Prim FloatBox`: the boxed float term of an `F64` lane.
-pub const OP_FLOAT_BOX: u16 = 19;
+pub const OP_FLOAT_BOX: u16 = 22;
 /// `Prim FloatUnbox` with a failure edge: the `F64` of a float term (fails otherwise).
-pub const OP_FLOAT_UNBOX: u16 = 20;
+pub const OP_FLOAT_UNBOX: u16 = 23;
+/// Read-only binary-match queries (`opt_verify::sim` only): `a` is the context, `b` is
+/// `OP_LIST(Int(param), Int(epoch))`, `epoch` the number of barriers the side has run on the
+/// current path (`BsGetPosition`'s param is 0, `BsTestTail`'s its bits, `BsTestUnit`'s its unit).
+pub const OP_BS_GET_POSITION: u16 = 24;
+pub const OP_BS_TEST_TAIL: u16 = 25;
+pub const OP_BS_TEST_UNIT: u16 = 26;
+/// `BsEnsureAtLeast`: param is `OP_LIST(Int(bits), Int(unit))`.
+pub const OP_BS_ENSURE_AT_LEAST: u16 = 27;
+pub const OP_BS_ENSURE_EXACTLY: u16 = 28;
 
 /// Hash-consed operand list of `xs`.
 pub fn list(ar: &mut Arena, xs: &[u32]) -> u32 {
@@ -545,4 +554,30 @@ fn take(ops: &[u32], from: usize, n: usize) -> Vec<u32> {
         i += 1;
     }
     v
+}
+
+#[cfg(test)]
+mod op_code_tests {
+    use super::*;
+
+    /// Hash-consing identifies nodes by op code: no two operations may share one. `OP_TYPE_TEST`
+    /// and `OP_CMP` start ranges of 100 codes each.
+    #[test]
+    fn op_codes_are_distinct() {
+        let single = [
+            OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET,
+            OP_CONS_HEAD, OP_CONS_TAIL, OP_TEST_ARITY, OP_IS_TAGGED_TUPLE, OP_MUL_I64,
+            OP_MAKE_TUPLE, OP_MAKE_CONS, OP_LIST, OP_BOX_I64, OP_UNBOX_I64, OP_FLOAT_BOX,
+            OP_FLOAT_UNBOX, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT,
+            OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_MUL_TERM,
+            OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP,
+        ];
+        for (i, a) in single.iter().enumerate() {
+            assert!(*a < OP_TYPE_TEST, "op {a} inside a range");
+            for b in &single[i + 1..] {
+                assert_ne!(a, b, "op code {a} used twice");
+            }
+        }
+        const { assert!(OP_TYPE_TEST + 100 <= OP_CMP) };
+    }
 }

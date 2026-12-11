@@ -862,8 +862,79 @@ pub fn cleanup(f: &mut SsaFunction) {
 /// `cleanup` followed by the (validated) adjacent-arithmetic scheduler: what every optimizer
 /// stage boundary runs.
 pub fn cleanup_then_schedule(f: &mut SsaFunction, st: &mut super::OptStats) {
-    cleanup(f);
+    if st.opt_verify_on {
+        cleanup_validated(f, st);
+    } else {
+        cleanup(f);
+    }
     schedule_validated(f, st);
+}
+
+/// `cleanup` with every step validated: remove_unreachable and merge_blocks through their
+/// cut-point certificates (`take_cut`), dce through its same-blocks certificate.
+fn cleanup_validated(f: &mut SsaFunction, st: &mut super::OptStats) {
+    remove_unreachable_validated(f, st);
+    merge_blocks_validated(f, st);
+    remove_unreachable_validated(f, st);
+    dce_validated(f, st);
+    dce_validated(f, st);
+}
+
+fn remove_unreachable_validated(f: &mut SsaFunction, st: &mut super::OptStats) {
+    let mut g = f.clone();
+    remove_unreachable(&mut g);
+    if g != *f {
+        let h = crate::opt_verify::derive::derive_remove_unreachable(f, &g);
+        let c = crate::opt_verify::cert::cert_remove_unreachable(f, &g, &h);
+        take_cut(f, g, c, None, crate::opt_verify::PASS_REMOVE_UNREACHABLE, st);
+    }
+}
+
+fn merge_blocks_validated(f: &mut SsaFunction, st: &mut super::OptStats) {
+    let mut g = f.clone();
+    if merge_blocks(&mut g) > 0 {
+        let h = crate::opt_verify::derive::derive_merge_blocks(f, &g);
+        let c = crate::opt_verify::cert::cert_merge_blocks(f, &g, &h);
+        take_cut(f, g, c, None, crate::opt_verify::PASS_MERGE_BLOCKS, st);
+    }
+}
+
+fn dce_validated(f: &mut SsaFunction, st: &mut super::OptStats) {
+    let mut g = f.clone();
+    dce(&mut g);
+    if g != *f {
+        let c = crate::opt_verify::cert::cert_same_blocks(f, &g, None);
+        take_cut(f, g, c, None, crate::opt_verify::PASS_DCE, st);
+    }
+}
+
+/// Route B, cut-point engine: accept `g` (a changed output of `pass` on `f`) only when
+/// `opt_verify::cut::validate_cut` accepts `cert` (`facts`: the input's fact row the
+/// certificate may cite); otherwise keep `f` and record the rejection (`REJECT_NO_CERT`
+/// without a certificate). Returns whether `g` was taken.
+pub fn take_cut(
+    f: &mut SsaFunction,
+    g: SsaFunction,
+    cert: Option<crate::opt_verify::cut::CutCert>,
+    facts: Option<Vec<ValFact>>,
+    pass: u8,
+    st: &mut super::OptStats,
+) -> bool {
+    let code = match cert {
+        Some(c) => {
+            let fx = crate::opt_verify::cut::facts_for(f, facts);
+            crate::opt_verify::cut::validate_cut(f, &g, &c, &fx, crate::opt_verify::cut::has_float_test(f))
+        }
+        None => crate::opt_verify::cut::REJECT_NO_CERT,
+    };
+    if code == crate::opt_verify::VALID {
+        *f = g;
+        st.opt_verify_validated += 1;
+        true
+    } else {
+        super::note_verify_reject(st, f.id.0, pass, code);
+        false
+    }
 }
 
 /// Route B: accept `g` (a changed output of `pass` on `f`) only when `opt_verify` validates it

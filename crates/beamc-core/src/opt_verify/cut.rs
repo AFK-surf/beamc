@@ -95,6 +95,8 @@ pub const REJECT_PENDING: u8 = 17;
 /// A `PathEnd::Infeasible` path's failure is not contradicted by the start cut's facts (or the
 /// check is not implemented yet: R4).
 pub const REJECT_INFEASIBLE: u8 = 25;
+/// The stage produced no certificate (`opt::rewrite::take_cut`).
+pub const REJECT_NO_CERT: u8 = 26;
 
 pub const NONE: u32 = u32::MAX;
 
@@ -812,6 +814,35 @@ pub fn identity_cert(f: &SsaFunction) -> CutCert {
 
 /// The certified path's validator (module docs, R4). `facts` is the `facts::check` result of
 /// the stage input (the program `f` belongs to); `f.id` indexes it.
+/// Does `f` have a `TypeTest Float` (`validate_cut`'s `input_has_float_test`)?
+pub fn has_float_test(f: &SsaFunction) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() && !found {
+        let mut k = 0;
+        while k < f.blocks[b].instrs.len() && !found {
+            if let SsaInstr::Prim { op: PrimOp::TypeTest(crate::ssa::TypeTest::Float), .. } = &f.blocks[b].instrs[k] {
+                found = true;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
+/// The facts table `validate_cut` reads for a stage input `f` whose facts are `vals` (one row
+/// per `f` value, `facts.vals[f.id]`); `None`: no facts, so a certificate listing any is
+/// rejected (`REJECT_FACT`).
+pub fn facts_for(f: &SsaFunction, vals: Option<Vec<ValFact>>) -> Facts {
+    let mut rows: Vec<Vec<ValFact>> = Vec::new();
+    if let Some(v) = vals {
+        rows.resize(f.id.0 as usize + 1, Vec::new());
+        rows[f.id.0 as usize] = v;
+    }
+    Facts { vals: rows, rets: Vec::new(), exec: Vec::new(), accepted: crate::opt::util::BitSet::new(0) }
+}
+
 pub fn validate_cut(f: &SsaFunction, g: &SsaFunction, cert: &CutCert, facts: &Facts, input_has_float_test: bool) -> u8 {
     if !size_ok(f) || !size_ok(g) || segment_list_len(g) > INDEX_LIMIT {
         return REJECT_SIZE;

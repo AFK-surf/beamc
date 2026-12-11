@@ -339,7 +339,7 @@ pub fn opt_inline(run: &mut OptRun) {
 pub fn tco_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     // Inlining is over: starts on values already known to be match contexts are identities.
     bsm::resume_known_starts(&mut p.functions[i]);
-    st.tco_loops += tco::tco(p, i, fx);
+    st.tco_loops += tco_validated(p, fx, i, st);
     let h = bsm::hoist_starts(&mut p.functions[i], fx, i);
     if h > 0 {
         st.bs_starts_hoisted += h;
@@ -486,9 +486,81 @@ pub fn scalar_post(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut
     fold::peephole(p, i, fx);
     st.gvn_removed += gvn::gvn(p, i);
     rewrite::cleanup_then_schedule(&mut p.functions[i], st);
-    st.licm_hoisted += licm::licm(p, i, fx);
+    st.licm_hoisted += licm_validated(p, fx, i, st);
     rewrite::cleanup_then_schedule(&mut p.functions[i], st);
-    st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);
+    st.boxes_sunk += sink_validated(&mut p.functions[i], st);
+}
+
+/// Route B: a CFG-changing stage on function `i` was run in place from `f0`; keep its output
+/// only when its cut-point certificate validates, else put `f0` back and drop the value facts
+/// the stage appended (stages only append to `fx.vals[i]`). Returns whether it was kept.
+fn keep_validated(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, f0: crate::ssa::SsaFunction, pass: u8, fv: Option<alloc::vec::Vec<crate::witness::ValFact>>, st: &mut OptStats) -> bool {
+    let g = core::mem::replace(&mut p.functions[i], f0);
+    let f = &p.functions[i];
+    let c = if pass == crate::opt_verify::PASS_TCO {
+        crate::opt_verify::cert::cert_tco(f, &g, &crate::opt_verify::derive::derive_tco(f, &g))
+    } else {
+        let h = crate::opt_verify::derive::derive_licm(f, &g);
+        match &fv {
+            Some(v) => crate::opt_verify::cert::cert_licm(f, &g, &h, &crate::opt_verify::cert::FactView { vals: v.clone() }),
+            None => None,
+        }
+    };
+    let kept = rewrite::take_cut(&mut p.functions[i], g, c, fv, pass, st);
+    if !kept && i < fx.vals.len() {
+        let n = p.functions[i].val_types.len();
+        fx.vals[i].resize(n, crate::witness::ValFact::Any);
+    }
+    kept
+}
+
+/// `tco::tco` as a validated step (`keep_validated`).
+fn tco_validated(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) -> u32 {
+    if !st.opt_verify_on {
+        return tco::tco(p, i, fx);
+    }
+    let f0 = p.functions[i].clone();
+    let n = tco::tco(p, i, fx);
+    if n > 0 && !keep_validated(p, fx, i, f0, crate::opt_verify::PASS_TCO, None, st) {
+        0
+    } else {
+        n
+    }
+}
+
+/// `licm::licm` as a validated step (`keep_validated`; the certificate cites the facts of the
+/// input it ran with).
+fn licm_validated(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) -> u32 {
+    if !st.opt_verify_on {
+        return licm::licm(p, i, fx);
+    }
+    let f0 = p.functions[i].clone();
+    let fv = crate::opt_verify::cert::FactView::of(fx, i, &f0);
+    let n = licm::licm(p, i, fx);
+    if n > 0 && !keep_validated(p, fx, i, f0, crate::opt_verify::PASS_LICM, Some(fv.vals), st) {
+        0
+    } else {
+        n
+    }
+}
+
+/// `sink::sink_boxes` as a validated step (see `rewrite::take_cut`).
+fn sink_validated(f: &mut crate::ssa::SsaFunction, st: &mut OptStats) -> u32 {
+    if !st.opt_verify_on {
+        return sink::sink_boxes(f);
+    }
+    let mut g = f.clone();
+    let n = sink::sink_boxes(&mut g);
+    if n == 0 {
+        return 0;
+    }
+    let h = crate::opt_verify::derive::derive_sink(f, &g);
+    let c = crate::opt_verify::cert::cert_sink(f, &g, &h);
+    if rewrite::take_cut(f, g, c, None, crate::opt_verify::PASS_SINK, st) {
+        n
+    } else {
+        0
+    }
 }
 
 /// Record a Route B rejection in `st`: the counter, and the least `(function, pass, reason)`
