@@ -31,40 +31,43 @@ theorem optionRel_imp {α β : Type} {r s : α → β → Prop} (h : ∀ a b, r 
   | _, _, .none => .none
   | _, _, .some related => .some (h _ _ related)
 
-theorem outRel_imp {rel rel' : Frame → Frame → Prop} {proc : Process World → Process World → Prop}
-    {cont cont' : Continuation → Continuation → Prop} (hrel : ∀ a b, rel a b → rel' a b)
+theorem outRel_imp {rel rel' : Frame → Process World → Frame → Process World → Prop}
+    {proc : Process World → Process World → Prop}
+    {cont cont' : Continuation → Continuation → Prop}
+    (hrel : ∀ a πa b πb, rel a πa b πb → rel' a πa b πb)
     (hcont : ∀ a b, cont a b → cont' a b) {og of : FrameOut World}
     (outs : OutRel rel proc cont og of) : OutRel rel' proc cont' og of := by
   cases og <;> cases of <;> simp only [OutRel] at outs ⊢
   all_goals first
     | exact outs
-    | (obtain ⟨frames, pushed, procs⟩ := outs
-       exact ⟨hrel _ _ frames, forall₂_imp hcont pushed, procs⟩)
+    | (obtain ⟨frames, pushed⟩ := outs
+       exact ⟨hrel _ _ _ _ frames, forall₂_imp hcont pushed⟩)
 
 /-- **The simulation of one function's frames** (those whose point `owner` maps to `i`). -/
 structure FunSim (runtime : Runtime World) (target source : FullSsa.Program) (owner : Point → Nat)
     (proc : Process World → Process World → Prop) (Entry : Frame → Frame → Prop) (i : Nat) where
-  rel : Frame → Frame → Prop
+  rel : Frame → Process World → Frame → Process World → Prop
   cont : Continuation → Continuation → Prop
   rank : Frame → Frame → Nat
-  owned : ∀ {fg ff : Frame}, rel fg ff → owner fg.point = i
+  owned : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg πg ff πf → owner fg.point = i
   contOwned : ∀ {cg cf : Continuation}, cont cg cf → owner cg.frame.point = i
   /-- As `FrameSim.step`; a call's new frames are callee entries (`Entry`). -/
-  step : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg ff → proc πg πf →
+  step : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg πg ff πf →
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       ((∃ tr fg' πg', frameStep runtime target fg πg = .next tr fg' [] πg' ∧
-          rel fg' ff' ∧ proc πg' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
+          rel fg' πg' ff' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
           (n = 0 → rank fg' ff' < rank fg ff)) ∨
-        (OutRel (fun a b => rel a b ∨ Entry a b) proc cont (frameStep runtime target fg πg)
+        (OutRel (fun a πa b πb => rel a πa b πb ∨ (Entry a b ∧ proc πa πb)) proc cont (frameStep runtime target fg πg)
             (frameStep runtime source ff' πf') ∧
           eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
             eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
-  returns : ∀ {cg cf : Continuation} (values : List FullVal), cont cg cf →
-    Option.Rel (fun rg rf => rel { cg.frame with regs := rg } { cf.frame with regs := rf })
+  returns : ∀ {cg cf : Continuation} {πg πf : Process World} (values : List FullVal),
+    cont cg cf → proc πg πf →
+    Option.Rel (fun rg rf => rel { cg.frame with regs := rg } πg { cf.frame with regs := rf } πf)
       (cg.frame.regs.writeMany (cg.workerDsts.getD [cg.dst]) values)
       (cf.frame.regs.writeMany (cf.workerDsts.getD [cf.dst]) values)
-  unwinds : ∀ {cg cf : Continuation} (exc : Exception), cont cg cf →
-    Option.Rel rel (catchIn exc cg) (catchIn exc cf)
+  unwinds : ∀ {cg cf : Continuation} {πg πf : Process World} (exc : Exception), cont cg cf →
+    proc πg πf → Option.Rel (fun a b => rel a πg b πf) (catchIn exc cg) (catchIn exc cf)
 
 namespace FrameSim
 
@@ -73,16 +76,18 @@ variable {runtime : Runtime World} {target source : FullSsa.Program} {owner : Po
 
 /-- **The union of function simulations** is a frame simulation of the programs. -/
 def ofFunctions (sims : ∀ i, FunSim runtime target source owner proc Entry i)
-    (entryIn : ∀ {fg ff : Frame}, Entry fg ff → (sims (owner fg.point)).rel fg ff) :
+    (entryIn : ∀ {fg ff : Frame} {πg πf : Process World}, Entry fg ff → proc πg πf →
+      (sims (owner fg.point)).rel fg πg ff πf) :
     FrameSim runtime target source where
-  rel fg ff := (sims (owner fg.point)).rel fg ff
+  rel fg πg ff πf := (sims (owner fg.point)).rel fg πg ff πf
   proc := proc
   cont cg cf := (sims (owner cg.frame.point)).cont cg cf
   rank fg ff := (sims (owner fg.point)).rank fg ff
   step := by
-    intro fg ff πg πf frames procs
-    have lift : ∀ {i : Nat} {a b : Frame}, (sims i).rel a b → (sims (owner a.point)).rel a b := by
-      intro i a b h
+    intro fg ff πg πf frames
+    have lift : ∀ {i : Nat} {a b : Frame} {πa πb : Process World}, (sims i).rel a πa b πb →
+        (sims (owner a.point)).rel a πa b πb := by
+      intro i a b πa πb h
       rw [(sims i).owned h]
       exact h
     have liftCont : ∀ {i : Nat} {a b : Continuation}, (sims i).cont a b →
@@ -91,25 +96,25 @@ def ofFunctions (sims : ∀ i, FunSim runtime target source owner proc Entry i)
       rw [(sims i).contOwned h]
       exact h
     generalize hi : owner fg.point = i at frames
-    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := (sims i).step frames procs
-    · obtain ⟨tr, fg', πg', stepped, frames', procs', erased, ranked⟩ := stays
-      refine ⟨n, trF, ff', πf', seg, .inl ⟨tr, fg', πg', stepped, lift frames', procs', erased, ?_⟩⟩
+    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := (sims i).step frames
+    · obtain ⟨tr, fg', πg', stepped, frames', erased, ranked⟩ := stays
+      refine ⟨n, trF, ff', πf', seg, .inl ⟨tr, fg', πg', stepped, lift frames', erased, ?_⟩⟩
       intro zero
       have own' := (sims i).owned frames'
       rw [own']
       exact ranked zero
     · refine ⟨n, trF, ff', πf', seg, .inr ⟨?_, traces⟩⟩
       refine outRel_imp ?_ (fun a b h => liftCont h) outs
-      intro a b h
-      rcases h with h | h
+      intro a πa b πb h
+      rcases h with h | ⟨h, p⟩
       · exact lift h
-      · exact entryIn h
+      · exact entryIn h p
   returns := by
-    intro cg cf values conts
-    exact (sims _).returns values conts
+    intro cg cf πg πf values conts procs
+    exact (sims _).returns values conts procs
   unwinds := by
-    intro cg cf exc conts
-    refine optionRel_imp ?_ ((sims _).unwinds exc conts)
+    intro cg cf πg πf exc conts procs
+    refine optionRel_imp ?_ ((sims _).unwinds exc conts procs)
     intro a b h
     rw [(sims _).owned h]
     exact h
@@ -158,8 +163,8 @@ theorem StageResumable.of_funwise {runtime : Runtime World} {external : Exports}
     (atoms : B.atomTable = A.atomTable) (sigs : funSignatures B.funs = funSignatures A.funs)
     (entries : ∀ call : ExportedCall, (call.entry B).isSome = (call.entry A).isSome)
     (sims : A.RuntimeLinked runtime → ∀ i, FunSim runtime B A owner proc Entry i)
-    (entryIn : ∀ (linked : A.RuntimeLinked runtime) {fg ff : Frame}, Entry fg ff →
-      (sims linked (owner fg.point)).rel fg ff)
+    (entryIn : ∀ (linked : A.RuntimeLinked runtime) {fg ff : Frame} {πg πf : Process World},
+      Entry fg ff → proc πg πf → (sims linked (owner fg.point)).rel fg πg ff πf)
     (procRefl : ∀ process : Process World, proc process process)
     (enters : ∀ (call : ExportedCall) (process : Process World) (s t : Point), call.ValidFor A →
       call.entry A = some s → call.entry B = some t →
@@ -168,6 +173,6 @@ theorem StageResumable.of_funwise {runtime : Runtime World} {external : Exports}
   refine StageResumable.ofFrameSim ha hb atoms sigs entries
     (fun linked => FrameSim.ofFunctions (sims linked) (entryIn linked)) ?_
   intro linked call process s t valid hs ht
-  exact ⟨entryIn linked (enters call process s t valid hs ht), procRefl process, .nil⟩
+  exact ⟨entryIn linked (enters call process s t valid hs ht) (procRefl process), .nil⟩
 
 end BeamcProofs.Top

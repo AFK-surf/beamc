@@ -82,10 +82,11 @@ def outTrace : FrameOut World → Trace
 
 /-- Two frame outcomes of the same shape: related frames, saved callers and processes, equal
 values, exceptions and final outcomes. Traces are compared by the caller. -/
-def OutRel (rel : Frame → Frame → Prop) (proc : Process World → Process World → Prop)
+def OutRel (rel : Frame → Process World → Frame → Process World → Prop)
+    (proc : Process World → Process World → Prop)
     (cont : Continuation → Continuation → Prop) : FrameOut World → FrameOut World → Prop
-  | .next _ fg pg πg, .next _ ff pf πf => rel fg ff ∧ List.Forall₂ cont pg pf ∧ proc πg πf
-  | .blocked _ fg pg πg, .blocked _ ff pf πf => rel fg ff ∧ List.Forall₂ cont pg pf ∧ proc πg πf
+  | .next _ fg pg πg, .next _ ff pf πf => rel fg πg ff πf ∧ List.Forall₂ cont pg pf
+  | .blocked _ fg pg πg, .blocked _ ff pf πf => rel fg πg ff πf ∧ List.Forall₂ cont pg pf
   | .ret _ vg πg, .ret _ vf πf => vg = vf ∧ proc πg πf
   | .raise _ eg πg, .raise _ ef πf => eg = ef ∧ proc πg πf
   | .final _ fg, .final _ ff => fg = ff
@@ -126,9 +127,10 @@ theorem unwindCallers_cons (process : Process World) (exc : Exception) (saved : 
 
 /-- **A frame simulation** of `target` by `source`. -/
 structure FrameSim (runtime : Runtime World) (target source : FullSsa.Program) where
-  /-- Related active (or resumed) frames: target first. -/
-  rel : Frame → Frame → Prop
-  /-- Related processes. -/
+  /-- Related active (or resumed) frames with their processes: target first. Inside a frame the
+  processes may differ in a way the frames account for (a pending match context). -/
+  rel : Frame → Process World → Frame → Process World → Prop
+  /-- Related processes where control crosses frames (calls, returns, exceptions). -/
   proc : Process World → Process World → Prop
   /-- Related saved callers. -/
   cont : Continuation → Continuation → Prop
@@ -136,22 +138,23 @@ structure FrameSim (runtime : Runtime World) (target source : FullSsa.Program) w
   /-- One target frame step is matched by source frame steps that stay in the frame, then either
   nothing more (the target step stays in the frame too, and the rank drops when the source took no
   step) or one source frame step of the same outcome. -/
-  step : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg ff → proc πg πf →
+  step : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg πg ff πf →
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       ((∃ tr fg' πg', frameStep runtime target fg πg = .next tr fg' [] πg' ∧
-          rel fg' ff' ∧ proc πg' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
+          rel fg' πg' ff' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
           (n = 0 → rank fg' ff' < rank fg ff)) ∨
         (OutRel rel proc cont (frameStep runtime target fg πg) (frameStep runtime source ff' πf') ∧
           eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
             eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
   /-- A return of the same values resumes related callers, or neither. -/
-  returns : ∀ {cg cf : Continuation} (values : List FullVal), cont cg cf →
-    Option.Rel (fun rg rf => rel { cg.frame with regs := rg } { cf.frame with regs := rf })
+  returns : ∀ {cg cf : Continuation} {πg πf : Process World} (values : List FullVal),
+    cont cg cf → proc πg πf →
+    Option.Rel (fun rg rf => rel { cg.frame with regs := rg } πg { cf.frame with regs := rf } πf)
       (cg.frame.regs.writeMany (cg.workerDsts.getD [cg.dst]) values)
       (cf.frame.regs.writeMany (cf.workerDsts.getD [cf.dst]) values)
   /-- An exception lands in related frames of related callers, or passes both. -/
-  unwinds : ∀ {cg cf : Continuation} (exc : Exception), cont cg cf →
-    Option.Rel rel (catchIn exc cg) (catchIn exc cf)
+  unwinds : ∀ {cg cf : Continuation} {πg πf : Process World} (exc : Exception), cont cg cf →
+    proc πg πf → Option.Rel (fun a b => rel a πg b πf) (catchIn exc cg) (catchIn exc cf)
 
 /-- One source frame step after frame steps that stay in the frame. -/
 theorem FSeg.then {runtime : Runtime World} {p : FullSsa.Program} {frame frame' : Frame} {process process' : Process World}
@@ -166,9 +169,9 @@ namespace FrameSim
 
 variable {runtime : Runtime World} {target source : FullSsa.Program}
 
-/-- Related states: active frames, processes and saved callers. -/
+/-- Related states: active frames with their processes, and saved callers. -/
 def related (sim : FrameSim runtime target source) (t s : State World) : Prop :=
-  sim.rel t.frame s.frame ∧ sim.proc t.process s.process ∧ List.Forall₂ sim.cont t.stack s.stack
+  sim.rel t.frame t.process s.frame s.process ∧ List.Forall₂ sim.cont t.stack s.stack
 
 /-- Matching whole steps, the source's trace after `pre`. -/
 def StepRel (sim : FrameSim runtime target source) (pre : Trace) :
@@ -207,14 +210,14 @@ theorem returnInto_rel (sim : FrameSim runtime target source) {πg πf : Process
   | nil =>
     rcases values with _ | ⟨value, _ | ⟨other, rest⟩⟩ <;> simp [returnInto, StepRel]
   | @cons cg cf _ _ head rest =>
-    have resumed := sim.returns values head
+    have resumed := sim.returns values head procs
     simp only [returnInto]
     revert resumed
     cases cg.frame.regs.writeMany (cg.workerDsts.getD [cg.dst]) values <;>
       cases cf.frame.regs.writeMany (cf.workerDsts.getD [cf.dst]) values <;>
       intro resumed <;> cases resumed
     · trivial
-    · exact ⟨rfl, by assumption, procs, rest⟩
+    · exact ⟨rfl, by assumption, rest⟩
 
 theorem unwindCallers_rel (sim : FrameSim runtime target source) {πg πf : Process World}
     {sg sf : List Continuation} (exc : Exception) (procs : sim.proc πg πf)
@@ -223,12 +226,12 @@ theorem unwindCallers_rel (sim : FrameSim runtime target source) {πg πf : Proc
   induction callers with
   | nil => simp [unwindCallers, StepRel]
   | @cons cg cf _ _ head rest ih =>
-    have landed := sim.unwinds exc head
+    have landed := sim.unwinds exc head procs
     rw [unwindCallers_cons, unwindCallers_cons]
     revert landed
     cases catchIn exc cg <;> cases catchIn exc cf <;> intro landed <;> cases landed
     · exact ih
-    · exact ⟨rfl, by assumption, procs, rest⟩
+    · exact ⟨rfl, by assumption, rest⟩
 
 /-- Matching frame outcomes resume matching steps under related callers. -/
 theorem resume_rel (sim : FrameSim runtime target source) {og of : FrameOut World}
@@ -238,11 +241,11 @@ theorem resume_rel (sim : FrameSim runtime target source) {og of : FrameOut Worl
     sim.StepRel pre (og.resume sg) (of.resume sf) := by
   cases og <;> cases of <;> simp only [OutRel] at outs
   case next.next =>
-    obtain ⟨frames, pushed, procs⟩ := outs
-    exact ⟨traces, frames, procs, forall₂_append pushed callers⟩
+    obtain ⟨frames, pushed⟩ := outs
+    exact ⟨traces, frames, forall₂_append pushed callers⟩
   case blocked.blocked =>
-    obtain ⟨frames, pushed, procs⟩ := outs
-    exact ⟨traces, frames, procs, forall₂_append pushed callers⟩
+    obtain ⟨frames, pushed⟩ := outs
+    exact ⟨traces, frames, forall₂_append pushed callers⟩
   case ret.ret =>
     obtain ⟨rfl, procs⟩ := outs
     simp only [FrameOut.resume, pre_eq]
@@ -262,12 +265,12 @@ def stuttering (sim : FrameSim runtime target source) :
   related := sim.related
   rank t s := sim.rank t.frame s.frame
   continuing := by
-    rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, procs, callers⟩ output t' executed
-    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames procs
-    · obtain ⟨tr, fg', πg', stepped, frames', procs', erased, ranked⟩ := stays
+    rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, callers⟩ output t' executed
+    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames
+    · obtain ⟨tr, fg', πg', stepped, frames', erased, ranked⟩ := stays
       rw [step_mk, stepped] at executed
       cases executed
-      exact ⟨n, trF, ⟨ff', sf, πf'⟩, seg.lift sf, ⟨frames', procs', callers⟩, erased, ranked⟩
+      exact ⟨n, trF, ⟨ff', sf, πf'⟩, seg.lift sf, ⟨frames', callers⟩, erased, ranked⟩
     · have matched := resume_rel sim outs traces callers
       rw [← step_mk, executed] at matched
       revert matched
@@ -277,8 +280,8 @@ def stuttering (sim : FrameSim runtime target source) :
       rw [← step_mk] at hsrc
       exact ⟨n + 1, _, _, seg.then hsrc, related', erased.symm, fun h => absurd h (by omega)⟩
   finished := by
-    rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, procs, callers⟩ output final executed
-    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames procs
+    rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, callers⟩ output final executed
+    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames
     · obtain ⟨tr, fg', πg', stepped, -⟩ := stays
       rw [step_mk, stepped] at executed
       cases executed
@@ -291,8 +294,8 @@ def stuttering (sim : FrameSim runtime target source) :
       rw [← step_mk] at hsrc
       exact ⟨n, trF, _, ⟨ff', sf, πf'⟩, seg.lift sf, hsrc, erased.symm⟩
   suspended := by
-    rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, procs, callers⟩ output t' executed
-    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames procs
+    rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, callers⟩ output t' executed
+    obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames
     · obtain ⟨tr, fg', πg', stepped, -⟩ := stays
       rw [step_mk, stepped] at executed
       cases executed
@@ -312,8 +315,8 @@ theorem stuckMatches (sim : FrameSim runtime target source) {t s : State World}
       FullSsa.step runtime source s' = .stuck := by
   rcases t with ⟨fg, sg, πg⟩
   rcases s with ⟨ff, sf, πf⟩
-  obtain ⟨frames, procs, callers⟩ := related
-  obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames procs
+  obtain ⟨frames, callers⟩ := related
+  obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames
   · obtain ⟨tr, fg', πg', stepped, -⟩ := stays
     rw [step_mk, stepped] at stuck
     cases stuck
