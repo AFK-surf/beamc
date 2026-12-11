@@ -27,6 +27,9 @@
 //! 19 `TupleGet(MakeTuple es, i) = es[i]` (`i < len`); 20 / 21 `ConsHead` / `ConsTail` of
 //!     `MakeCons h t`; 22 hash-consing (`Arena::intern`, already).
 
+// Aeneas-subset style (`AGENTS.md`): explicit comparisons instead of `Default` / `&&` chains.
+#![allow(clippy::new_without_default, clippy::collapsible_if)]
+
 use super::ssa::{
     list_items, OP_ADD_I64, OP_ADD_I64_WRAP, OP_ADD_TERM, OP_BOX_I64, OP_CMP, OP_CONS_HEAD,
     OP_CONS_TAIL, OP_EQ_I64, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_LT_I64, OP_MAKE_CONS, OP_MAKE_TUPLE, OP_MUL_I64,
@@ -496,7 +499,7 @@ mod bif_code_tests {
             B::Band, B::Bor, B::Bxor, B::Bnot, B::Bsl, B::Bsr, B::Div, B::Rem, B::Element,
             B::Hd, B::Tl, B::TupleSize, B::ByteSize, B::BitSize, B::Trunc, B::MathSqrt,
         ];
-        assert!(OP_CMP + 100 <= OP_BIF);
+        const _: () = assert!(OP_CMP + 100 <= OP_BIF);
         let mut i = 0;
         while i < all.len() {
             assert_eq!(bif_code(all[i]) as usize, i);
