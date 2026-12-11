@@ -1,5 +1,6 @@
 import BeamcProofs.Top.F0.RunData
 import BeamcProofs.Sim.MachToIsa.X86LocalCheck
+import BeamcProofs.Sim.MachEv
 
 /-!
 # The local layout of the F0 sample's x86-64 code
@@ -26,7 +27,12 @@ def funcStart (f : Nat) : Nat := (funcOffsetsF0[f]?).getD 0
 def funcEnd (f : Nat) : Nat := (funcOffsetsF0[f + 1]?).getD tablesF0.text.length
 
 /-- The address of op `k` of function `f`: the offset of the first step starting at or after
-`k` (the function's end past its last step). -/
+`k` (the function's end past its last step).
+
+It is the op's real code address only at an owned op (`ownF0`, a step of its own) and at a step's
+first op. At an op inside a site step (`siteF0`, `kind ≠ 0`, not the step's first) it is the `off`
+of the *next* step, not an address inside the site's bytes: `X86Match (addrF0 f) m s` must not be
+used at such a `m.pc` (the site's edge takes the whole step from its first op). -/
 def addrF0 (f k : Nat) : Nat :=
   funcStart f + (((stepsOf f).find? (fun st => decide (k ≤ st.first.val))).map (·.off.val)).getD
     (funcEnd f - funcStart f)
@@ -53,6 +59,15 @@ theorem f0_check_x86_2 : checkX86LocalLayout (opsF0 2) tablesF0.text (addrF0 2) 
   decide
 
 theorem f0_functions_x86 : stF0.mach.functions.val.length = 3 := by decide
+
+/-- **`opsF0` is the program's function list** (the bridge to the F0 hop's `progS`, #1155, whose
+`funcs` is `stF0.mach.functions.val.map (·.ops.val)` by definition, so `hP` is `rfl` there): op
+list `f` of such a `Prog` is `opsF0 f`, the `fn` premise of the local `machEv` edges (#1162). -/
+theorem funcs_opsF0 {P : MachEv.Prog} (hP : P.funcs = stF0.mach.functions.val.map (·.ops.val))
+    {f : Nat} (hf : f < stF0.mach.functions.val.length) : P.funcs[f]? = some (opsF0 f) := by
+  unfold opsF0
+  rw [hP, List.getElem?_map, List.getElem?_eq_getElem hf]
+  rfl
 
 /-- **The local layout of every F0 function on x86-64**, over the certified image's text. -/
 theorem f0_local_layout_x86 {f : Nat} (hf : f < stF0.mach.functions.val.length) :
