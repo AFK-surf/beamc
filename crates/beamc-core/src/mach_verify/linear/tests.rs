@@ -839,12 +839,25 @@ fn module_info0_selection_is_the_lean_witness() {
         modules: vec![module],
     })
     .expect("lift");
+    // The certified build's path: no optimizer, the `wf` check, `lower_rt`, then
+    // `select_and_validate_with_external` with the run's `extra_external` (empty for f0:
+    // tests/fixtures/f0/f0-trace.txt `EXTRA`).
+    crate::opt::wf::check_program(&core).expect("wf");
     let prog = crate::lower_rt::lower_program(&core, Target::LinuxX86_64).expect("lower");
     let f = &prog.functions[1].ssa;
     assert_eq!(prog.atom_table[f.mod_atom as usize], "f0");
     assert_eq!(prog.atom_table[f.fun_atom as usize], "module_info");
-    assert_eq!(f.arity, 0);
-    let mf = select(&prog, 1, Target::LinuxX86_64);
+    assert_eq!((f.mod_atom, f.fun_atom, f.arity), (31, 33, 0));
+    // Base row 4 of module `f0`: function 0 (`f/0`) has 4 rows (an instruction or terminator each).
+    let mut base = 0usize;
+    for b in &prog.functions[0].ssa.blocks {
+        base += b.instrs.len() + 1;
+    }
+    assert_eq!(base, 4);
+    let w = crate::witness::ProgramWitness::default();
+    let mach = crate::mach::select_and_validate_with_external(&prog, Target::LinuxX86_64, &w.regalloc, &[])
+        .expect("certified selection");
+    let mf = mach.functions[1].clone();
     let enc = crate::abi::encode_atom(31);
     assert_eq!(prog.atom_table[31], "f0");
     assert_eq!(enc, 1995);
