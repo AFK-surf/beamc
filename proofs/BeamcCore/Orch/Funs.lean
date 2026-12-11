@@ -490,71 +490,156 @@ def compile_program_with_loop.body
           BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError) residual
       ok (done (r1, ends))
   else
-    let r ← ssa.program.lift_program { modules }
+    let s := alloc.vec.Vec.deref modules
+    let i1 ← lift (mode &&& build_mode.CERTIFIED)
+    let r ← beam.check_fragment s (i1 != 0#u64)
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let core_atoms ←
-        alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
-          val.atom_table
-      let i1 ← lift (mode &&& build_mode.CERTIFIED)
-      if i1 != 0#u64
-      then
-        let r1 ← opt.wf.check_program val
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          let r2 ← lower_rt.lower_program_mode val target mode
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let r1 ← ssa.program.lift_program { modules }
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let core_atoms ←
+          alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
+            val.atom_table
+        let i2 ← lift (mode &&& build_mode.CERTIFIED)
+        if i2 != 0#u64
+        then
+          let r2 ← opt.wf.check_program val
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i2 ← lift (mode &&& build_mode.CERTIFIED)
-            if i2 != 0#u64
-            then
-              let r3 ← recheck_lowered val1
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r3 ← lower_rt.lower_program_mode val target mode
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let i3 ← lift (mode &&& build_mode.CERTIFIED)
+              if i3 != 0#u64
+              then
+                let r4 ← recheck_lowered val1
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let extra_external ←
+                    PipelineEndsInst.extra_external ends val1
+                  let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                  let s2 := alloc.vec.Vec.deref extra_external
+                  let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                  let r5 ←
+                    mach.select_and_validate_mode val1 target s1 s2 (i4 !=
+                      0#u64)
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue val2 =>
+                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                    if i5 != 0#u64
+                    then
+                      let s3 := alloc.vec.Vec.deref extra_external
+                      let mc ←
+                        mach.match_read.facts.compute_match_ctx_params_with_external
+                          val1 s3
+                      let s4 := alloc.vec.Vec.deref mc
+                      let r6 ←
+                        mach_verify.linear.check_program_strict val1 target
+                          val2 s4
+                      let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r6
+                      match cf6 with
+                      | core.ops.control_flow.ControlFlow.Continue _ =>
+                        let s5 := alloc.vec.Vec.deref val2.atom_table
+                        let s6 := alloc.vec.Vec.deref core_atoms
+                        let b ← same_strings s5 s6
+                        if b
+                        then
+                          let i6 ← lift (mode &&& build_mode.CERTIFIED)
+                          let (r7, ends1) ←
+                            finish_checked PipelineEndsInst ends val2 target
+                              (i6 != 0#u64)
+                          ok (done (r7, ends1))
+                        else
+                          let s7 ←
+                            alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                              (toStr
+                              "atom table differs from the lifted program\'s")
+                          let ce ← CompileError.new (toStr "select") s7
+                          ok (done (core.result.Result.Err ce, ends))
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r7 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                            BeamcCore.Opt.CompileError) residual
+                        ok (done (r7, ends))
+                    else
+                      let s3 := alloc.vec.Vec.deref val2.atom_table
+                      let s4 := alloc.vec.Vec.deref core_atoms
+                      let b ← same_strings s3 s4
+                      if b
+                      then
+                        let i6 ← lift (mode &&& build_mode.CERTIFIED)
+                        let (r6, ends1) ←
+                          finish_checked PipelineEndsInst ends val2 target (i6
+                            != 0#u64)
+                        ok (done (r6, ends1))
+                      else
+                        let s5 ←
+                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                            (toStr
+                            "atom table differs from the lifted program\'s")
+                        let ce ← CompileError.new (toStr "select") s5
+                        ok (done (core.result.Result.Err ce, ends))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                        BeamcCore.Opt.CompileError) residual
+                    ok (done (r6, ends))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                      BeamcCore.Opt.CompileError) residual
+                  ok (done (r5, ends))
+              else
                 let extra_external ←
                   PipelineEndsInst.extra_external ends val1
-                let s := alloc.vec.Vec.deref program_witness.regalloc
-                let s1 := alloc.vec.Vec.deref extra_external
-                let i3 ← lift (mode &&& build_mode.CERTIFIED)
+                let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                let s2 := alloc.vec.Vec.deref extra_external
+                let i4 ← lift (mode &&& build_mode.CERTIFIED)
                 let r4 ←
-                  mach.select_and_validate_mode val1 target s s1 (i3 != 0#u64)
+                  mach.select_and_validate_mode val1 target s1 s2 (i4 != 0#u64)
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let i4 ← lift (mode &&& build_mode.CERTIFIED)
-                  if i4 != 0#u64
+                  let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                  if i5 != 0#u64
                   then
-                    let s2 := alloc.vec.Vec.deref extra_external
+                    let s3 := alloc.vec.Vec.deref extra_external
                     let mc ←
                       mach.match_read.facts.compute_match_ctx_params_with_external
-                        val1 s2
-                    let s3 := alloc.vec.Vec.deref mc
+                        val1 s3
+                    let s4 := alloc.vec.Vec.deref mc
                     let r5 ←
                       mach_verify.linear.check_program_strict val1 target val2
-                        s3
+                        s4
                     let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
                     match cf5 with
                     | core.ops.control_flow.ControlFlow.Continue _ =>
-                      let s4 := alloc.vec.Vec.deref val2.atom_table
-                      let s5 := alloc.vec.Vec.deref core_atoms
-                      let b ← same_strings s4 s5
+                      let s5 := alloc.vec.Vec.deref val2.atom_table
+                      let s6 := alloc.vec.Vec.deref core_atoms
+                      let b ← same_strings s5 s6
                       if b
                       then
-                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                        let i6 ← lift (mode &&& build_mode.CERTIFIED)
                         let (r6, ends1) ←
-                          finish_checked PipelineEndsInst ends val2 target (i5
+                          finish_checked PipelineEndsInst ends val2 target (i6
                             != 0#u64)
                         ok (done (r6, ends1))
                       else
-                        let s6 ←
+                        let s7 ←
                           alloc.string.String.Insts.CoreConvertFromShared0Str.from
                             (toStr
                             "atom table differs from the lifted program\'s")
-                        let ce ← CompileError.new (toStr "select") s6
+                        let ce ← CompileError.new (toStr "select") s7
                         ok (done (core.result.Result.Err ce, ends))
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r6 ←
@@ -563,22 +648,22 @@ def compile_program_with_loop.body
                           BeamcCore.Opt.CompileError) residual
                       ok (done (r6, ends))
                   else
-                    let s2 := alloc.vec.Vec.deref val2.atom_table
-                    let s3 := alloc.vec.Vec.deref core_atoms
-                    let b ← same_strings s2 s3
+                    let s3 := alloc.vec.Vec.deref val2.atom_table
+                    let s4 := alloc.vec.Vec.deref core_atoms
+                    let b ← same_strings s3 s4
                     if b
                     then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                      let i6 ← lift (mode &&& build_mode.CERTIFIED)
                       let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val2 target (i5 !=
+                        finish_checked PipelineEndsInst ends val2 target (i6 !=
                           0#u64)
                       ok (done (r5, ends1))
                     else
-                      let s4 ←
+                      let s5 ←
                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
                           (toStr
                           "atom table differs from the lifted program\'s")
-                      let ce ← CompileError.new (toStr "select") s4
+                      let ce ← CompileError.new (toStr "select") s5
                       ok (done (core.result.Result.Err ce, ends))
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r5 ←
@@ -586,149 +671,153 @@ def compile_program_with_loop.body
                       BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
                       BeamcCore.Opt.CompileError) residual
                   ok (done (r5, ends))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-                    residual
-                ok (done (r4, ends))
-            else
-              let extra_external ← PipelineEndsInst.extra_external ends val1
-              let s := alloc.vec.Vec.deref program_witness.regalloc
-              let s1 := alloc.vec.Vec.deref extra_external
-              let i3 ← lift (mode &&& build_mode.CERTIFIED)
-              let r3 ←
-                mach.select_and_validate_mode val1 target s s1 (i3 != 0#u64)
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
-                let i4 ← lift (mode &&& build_mode.CERTIFIED)
-                if i4 != 0#u64
-                then
-                  let s2 := alloc.vec.Vec.deref extra_external
-                  let mc ←
-                    mach.match_read.facts.compute_match_ctx_params_with_external
-                      val1 s2
-                  let s3 := alloc.vec.Vec.deref mc
-                  let r4 ←
-                    mach_verify.linear.check_program_strict val1 target val2 s3
-                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                  match cf4 with
-                  | core.ops.control_flow.ControlFlow.Continue _ =>
-                    let s4 := alloc.vec.Vec.deref val2.atom_table
-                    let s5 := alloc.vec.Vec.deref core_atoms
-                    let b ← same_strings s4 s5
-                    if b
-                    then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                      let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val2 target (i5 !=
-                          0#u64)
-                      ok (done (r5, ends1))
-                    else
-                      let s6 ←
-                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                          (toStr
-                          "atom table differs from the lifted program\'s")
-                      let ce ← CompileError.new (toStr "select") s6
-                      ok (done (core.result.Result.Err ce, ends))
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r5 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
-                        BeamcCore.Opt.CompileError) residual
-                    ok (done (r5, ends))
-                else
-                  let s2 := alloc.vec.Vec.deref val2.atom_table
-                  let s3 := alloc.vec.Vec.deref core_atoms
-                  let b ← same_strings s2 s3
-                  if b
-                  then
-                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                    let (r4, ends1) ←
-                      finish_checked PipelineEndsInst ends val2 target (i5 !=
-                        0#u64)
-                    ok (done (r4, ends1))
-                  else
-                    let s4 ←
-                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                        (toStr "atom table differs from the lifted program\'s")
-                    let ce ← CompileError.new (toStr "select") s4
-                    ok (done (core.result.Result.Err ce, ends))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-                    residual
-                ok (done (r4, ends))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                  residual
+              ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
                 residual
             ok (done (r3, ends))
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-              residual
-          ok (done (r2, ends))
-      else
-        let r1 ← opt.optimize_program val program_witness
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val1 =>
-          let r2 ← lower_rt.lower_program_mode val1 target mode
+        else
+          let r2 ← opt.optimize_program val program_witness
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val2 =>
-            let i2 ← lift (mode &&& build_mode.CERTIFIED)
-            if i2 != 0#u64
-            then
-              let r3 ← recheck_lowered val2
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let r3 ← lower_rt.lower_program_mode val1 target mode
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let i3 ← lift (mode &&& build_mode.CERTIFIED)
+              if i3 != 0#u64
+              then
+                let r4 ← recheck_lowered val2
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let extra_external ←
+                    PipelineEndsInst.extra_external ends val2
+                  let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                  let s2 := alloc.vec.Vec.deref extra_external
+                  let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                  let r5 ←
+                    mach.select_and_validate_mode val2 target s1 s2 (i4 !=
+                      0#u64)
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                    if i5 != 0#u64
+                    then
+                      let s3 := alloc.vec.Vec.deref extra_external
+                      let mc ←
+                        mach.match_read.facts.compute_match_ctx_params_with_external
+                          val2 s3
+                      let s4 := alloc.vec.Vec.deref mc
+                      let r6 ←
+                        mach_verify.linear.check_program_strict val2 target
+                          val3 s4
+                      let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r6
+                      match cf6 with
+                      | core.ops.control_flow.ControlFlow.Continue _ =>
+                        let s5 := alloc.vec.Vec.deref val3.atom_table
+                        let s6 := alloc.vec.Vec.deref core_atoms
+                        let b ← same_strings s5 s6
+                        if b
+                        then
+                          let i6 ← lift (mode &&& build_mode.CERTIFIED)
+                          let (r7, ends1) ←
+                            finish_checked PipelineEndsInst ends val3 target
+                              (i6 != 0#u64)
+                          ok (done (r7, ends1))
+                        else
+                          let s7 ←
+                            alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                              (toStr
+                              "atom table differs from the lifted program\'s")
+                          let ce ← CompileError.new (toStr "select") s7
+                          ok (done (core.result.Result.Err ce, ends))
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r7 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                            BeamcCore.Opt.CompileError) residual
+                        ok (done (r7, ends))
+                    else
+                      let s3 := alloc.vec.Vec.deref val3.atom_table
+                      let s4 := alloc.vec.Vec.deref core_atoms
+                      let b ← same_strings s3 s4
+                      if b
+                      then
+                        let i6 ← lift (mode &&& build_mode.CERTIFIED)
+                        let (r6, ends1) ←
+                          finish_checked PipelineEndsInst ends val3 target (i6
+                            != 0#u64)
+                        ok (done (r6, ends1))
+                      else
+                        let s5 ←
+                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                            (toStr
+                            "atom table differs from the lifted program\'s")
+                        let ce ← CompileError.new (toStr "select") s5
+                        ok (done (core.result.Result.Err ce, ends))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                        BeamcCore.Opt.CompileError) residual
+                    ok (done (r6, ends))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                      BeamcCore.Opt.CompileError) residual
+                  ok (done (r5, ends))
+              else
                 let extra_external ←
                   PipelineEndsInst.extra_external ends val2
-                let s := alloc.vec.Vec.deref program_witness.regalloc
-                let s1 := alloc.vec.Vec.deref extra_external
-                let i3 ← lift (mode &&& build_mode.CERTIFIED)
+                let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                let s2 := alloc.vec.Vec.deref extra_external
+                let i4 ← lift (mode &&& build_mode.CERTIFIED)
                 let r4 ←
-                  mach.select_and_validate_mode val2 target s s1 (i3 != 0#u64)
+                  mach.select_and_validate_mode val2 target s1 s2 (i4 != 0#u64)
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val3 =>
-                  let i4 ← lift (mode &&& build_mode.CERTIFIED)
-                  if i4 != 0#u64
+                  let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                  if i5 != 0#u64
                   then
-                    let s2 := alloc.vec.Vec.deref extra_external
+                    let s3 := alloc.vec.Vec.deref extra_external
                     let mc ←
                       mach.match_read.facts.compute_match_ctx_params_with_external
-                        val2 s2
-                    let s3 := alloc.vec.Vec.deref mc
+                        val2 s3
+                    let s4 := alloc.vec.Vec.deref mc
                     let r5 ←
                       mach_verify.linear.check_program_strict val2 target val3
-                        s3
+                        s4
                     let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
                     match cf5 with
                     | core.ops.control_flow.ControlFlow.Continue _ =>
-                      let s4 := alloc.vec.Vec.deref val3.atom_table
-                      let s5 := alloc.vec.Vec.deref core_atoms
-                      let b ← same_strings s4 s5
+                      let s5 := alloc.vec.Vec.deref val3.atom_table
+                      let s6 := alloc.vec.Vec.deref core_atoms
+                      let b ← same_strings s5 s6
                       if b
                       then
-                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                        let i6 ← lift (mode &&& build_mode.CERTIFIED)
                         let (r6, ends1) ←
-                          finish_checked PipelineEndsInst ends val3 target (i5
+                          finish_checked PipelineEndsInst ends val3 target (i6
                             != 0#u64)
                         ok (done (r6, ends1))
                       else
-                        let s6 ←
+                        let s7 ←
                           alloc.string.String.Insts.CoreConvertFromShared0Str.from
                             (toStr
                             "atom table differs from the lifted program\'s")
-                        let ce ← CompileError.new (toStr "select") s6
+                        let ce ← CompileError.new (toStr "select") s7
                         ok (done (core.result.Result.Err ce, ends))
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r6 ←
@@ -737,22 +826,22 @@ def compile_program_with_loop.body
                           BeamcCore.Opt.CompileError) residual
                       ok (done (r6, ends))
                   else
-                    let s2 := alloc.vec.Vec.deref val3.atom_table
-                    let s3 := alloc.vec.Vec.deref core_atoms
-                    let b ← same_strings s2 s3
+                    let s3 := alloc.vec.Vec.deref val3.atom_table
+                    let s4 := alloc.vec.Vec.deref core_atoms
+                    let b ← same_strings s3 s4
                     if b
                     then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                      let i6 ← lift (mode &&& build_mode.CERTIFIED)
                       let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val3 target (i5 !=
+                        finish_checked PipelineEndsInst ends val3 target (i6 !=
                           0#u64)
                       ok (done (r5, ends1))
                     else
-                      let s4 ←
+                      let s5 ←
                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
                           (toStr
                           "atom table differs from the lifted program\'s")
-                      let ce ← CompileError.new (toStr "select") s4
+                      let ce ← CompileError.new (toStr "select") s5
                       ok (done (core.result.Result.Err ce, ends))
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r5 ←
@@ -760,93 +849,24 @@ def compile_program_with_loop.body
                       BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
                       BeamcCore.Opt.CompileError) residual
                   ok (done (r5, ends))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-                    residual
-                ok (done (r4, ends))
-            else
-              let extra_external ← PipelineEndsInst.extra_external ends val2
-              let s := alloc.vec.Vec.deref program_witness.regalloc
-              let s1 := alloc.vec.Vec.deref extra_external
-              let i3 ← lift (mode &&& build_mode.CERTIFIED)
-              let r3 ←
-                mach.select_and_validate_mode val2 target s s1 (i3 != 0#u64)
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val3 =>
-                let i4 ← lift (mode &&& build_mode.CERTIFIED)
-                if i4 != 0#u64
-                then
-                  let s2 := alloc.vec.Vec.deref extra_external
-                  let mc ←
-                    mach.match_read.facts.compute_match_ctx_params_with_external
-                      val2 s2
-                  let s3 := alloc.vec.Vec.deref mc
-                  let r4 ←
-                    mach_verify.linear.check_program_strict val2 target val3 s3
-                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                  match cf4 with
-                  | core.ops.control_flow.ControlFlow.Continue _ =>
-                    let s4 := alloc.vec.Vec.deref val3.atom_table
-                    let s5 := alloc.vec.Vec.deref core_atoms
-                    let b ← same_strings s4 s5
-                    if b
-                    then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                      let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val3 target (i5 !=
-                          0#u64)
-                      ok (done (r5, ends1))
-                    else
-                      let s6 ←
-                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                          (toStr
-                          "atom table differs from the lifted program\'s")
-                      let ce ← CompileError.new (toStr "select") s6
-                      ok (done (core.result.Result.Err ce, ends))
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r5 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
-                        BeamcCore.Opt.CompileError) residual
-                    ok (done (r5, ends))
-                else
-                  let s2 := alloc.vec.Vec.deref val3.atom_table
-                  let s3 := alloc.vec.Vec.deref core_atoms
-                  let b ← same_strings s2 s3
-                  if b
-                  then
-                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                    let (r4, ends1) ←
-                      finish_checked PipelineEndsInst ends val3 target (i5 !=
-                        0#u64)
-                    ok (done (r4, ends1))
-                  else
-                    let s4 ←
-                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                        (toStr "atom table differs from the lifted program\'s")
-                    let ce ← CompileError.new (toStr "select") s4
-                    ok (done (core.result.Result.Err ce, ends))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-                    residual
-                ok (done (r4, ends))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                  residual
+              ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
                 residual
             ok (done (r3, ends))
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-              residual
-          ok (done (r2, ends))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+            residual
+        ok (done (r2, ends))
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
