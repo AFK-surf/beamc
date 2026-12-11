@@ -80,7 +80,7 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
 /-- Where a collecting OSBODY thunk may write, seen from the call op's Mach state `ms`: the
 process stack below SP (`[stackLo, SP)`: x86-64's `call` pushes the return address there, and the
 suspend path stores its switch frame there, `beamrt_t2_suspend` writing 56 bytes at
-`[saved_sp - 56, saved_sp)` with `saved_sp` the site's SP, `asm_ctx.rs:3775-3800`; nothing of the
+`[saved_sp - 56, saved_sp)` with `saved_sp` the site's SP (x86-64 `asm_ctx.rs:3804`, writes `:3806-3817`; the AArch64 path, `:3857`, writes 160 bytes, `:3859-3872`); nothing of the
 compiled frames lies below SP), the `ctx` fields the row writes, the root locations (`machRoots`:
 StackMap slots and root `ctx` fields, which a collection relocates), and memory outside both the
 process stack and every `ctx` word (the scheduler's OS stack, the heap, the `ctx` words the model
