@@ -219,7 +219,14 @@ fn main() {
     let beam = BeamProgram { modules };
     let ssa = beamc_core::ssa::lift_program(&beam).expect("lift");
     let witness = beamc_oracle::analyze_program_for(&beam, &ssa, Target::LinuxX86_64);
-    let opt = beamc_core::opt::optimize_program(&ssa, &witness).expect("opt");
+    // `CERTIFIED=1`: the certified build's front half (`compile_program_with` in mode
+    // `CERTIFIED_BUILD`): the optimizer does not run, only its read-only IR check.
+    let opt = if std::env::var("CERTIFIED").as_deref() == Ok("1") {
+        beamc_core::opt::wf::check_program(&ssa).expect("wf");
+        ssa.clone()
+    } else {
+        beamc_core::opt::optimize_program(&ssa, &witness).expect("opt")
+    };
     for target in TARGETS {
         let regalloc: Vec<_> = if target == Target::LinuxX86_64 {
             witness.regalloc.clone()
@@ -647,16 +654,20 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
                 s.iter().cloned().collect::<Vec<_>>().join(";")
             }
         };
+        let tables: Vec<String> =
+            selected[i].jump_tables.iter().map(|t| format!("{:?}", t.kind).split(' ').next().unwrap_or("").trim_end_matches('{').to_string()).collect();
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             fn_name(low, i),
             i,
             (fun == "module_info") as u8,
             join(&fine),
             join(&coarse),
             tname(target),
-            verdict
+            verdict,
+            if tables.is_empty() { "-".to_string() } else { tables.join(";") },
+            selected[i].ops.len()
         );
     }
     print!("{}", out);
