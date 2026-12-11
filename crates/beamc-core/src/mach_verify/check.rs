@@ -4570,9 +4570,27 @@ impl<'a> Cx<'a> {
                     }
                 }
                 if !ok {
-                    return Err(
-                        self.err(st, "live GC value without a root holding it at a safepoint")
+                    // Spike diag: the value, its words, and what every mach root holds.
+                    let w = self.sem(st, x);
+                    let mut held = String::new();
+                    let mut r = 0;
+                    while r < got.len() {
+                        let hw = self.root_word(st, &got[r]);
+                        held.push_str(&alloc::format!(" {:?}#{}={}", got[r].loc_kind, got[r].reg_or_slot, if hw == NONE { String::from("NONE") } else { self.dbg_node(hw, 3) }));
+                        r += 1;
+                    }
+                    let mut regs = String::new();
+                    let mut q = 0;
+                    while q < 16 {
+                        regs.push_str(&alloc::format!(" r{}={}", q, self.dbg_node(st.regs[q], 2)));
+                        q += 1;
+                    }
+                    let d = alloc::format!(
+                        "live GC value without a root holding it at a safepoint [v{} ty {:?} val {} sem {} loc {:?} def {:?} | roots{} | regs{} | delta {}]",
+                        x.0, self.vtype(x), self.dbg_node(vx, 1), if w == NONE { String::from("NONE") } else { self.dbg_node(w, 3) },
+                        self.locs[x.0 as usize], self.def_of(x), held, regs, st.delta
                     );
+                    return Err(self.err(st, &d));
                 }
             }
             i += 1;
