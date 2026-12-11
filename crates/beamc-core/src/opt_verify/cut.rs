@@ -79,12 +79,31 @@ pub enum ValExpr {
     MatchCtx(u32),
 }
 
-/// A leaf of a `PureNode`: an `f` value, or an earlier node of `CutCert.pure`.
+/// A leaf of a `PureNode`: an `f` value, an earlier node of `CutCert.pure`, or an immediate
+/// operand (`ssa_sym`'s `Int(n)` node, as `instr_sym` gives `TupleGet`'s index). An `f` value
+/// defined by a constant instruction denotes that constant wherever it is referenced (as in
+/// `validate_same_cfg`), so a hoisted constant is referenced by its `f` value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Leaf {
     FVal(u32),
     Node(u32),
+    Int(i64),
     Absent,
+}
+
+/// `Fact.kind`: the value is a term holding a small integer (`facts::int_range` is known);
+/// `arg` unused (0).
+pub const FACT_FIXNUM: u32 = 1;
+/// `Fact.kind`: the value is a tuple of arity `arg` (`ValFact::Tuple { arity }`).
+pub const FACT_TUPLE_ARITY: u32 = 2;
+
+/// A fact of an `f` value the symbolic check may assume (G4): it must be one `facts::check`
+/// has verified for `f`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fact {
+    pub val: u32,
+    pub kind: u32,
+    pub arg: u64,
 }
 
 /// `op` is an `ssa_sym::ssa::OP_*` value operation of up to two operands.
@@ -97,14 +116,13 @@ pub struct PureNode {
 
 /// The relation at one cut pair: `g` value `eqs[i].0` holds `eqs[i].1`; a `g` value not
 /// listed whose id `f` also has stands for that `f` value (ids kept by the pass). `facts` are
-/// facts of `f` values the symbolic check may assume (G4: each must be one `facts::check` has
-/// verified; `kind` is its fact code).
+/// facts of `f` values the symbolic check may assume (G4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutInv {
     /// Ascending by `g` value id, no duplicates.
     pub eqs: Vec<(u32, ValExpr)>,
-    /// Ascending by `f` value id.
-    pub facts: Vec<(u32, u32)>,
+    /// Ascending by `(val, kind)`.
+    pub facts: Vec<Fact>,
 }
 
 /// Where a path's `f` walk ends.
@@ -452,7 +470,7 @@ fn leaf_ok(f: &SsaFunction, l: &Leaf, before: usize) -> bool {
     match l {
         Leaf::FVal(v) => fval_ok(f, *v),
         Leaf::Node(n) => (*n as usize) < before,
-        Leaf::Absent => true,
+        Leaf::Int(_) | Leaf::Absent => true,
     }
 }
 
@@ -492,8 +510,12 @@ fn inv_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
         }
         k = 0;
         while k < inv.facts.len() && code == VALID {
-            let fv = inv.facts[k].0;
-            if !fval_ok(f, fv) || (k > 0 && inv.facts[k - 1].0 > fv) {
+            let x = &inv.facts[k];
+            let kind_ok = x.kind == FACT_FIXNUM || x.kind == FACT_TUPLE_ARITY;
+            let sorted = k == 0
+                || inv.facts[k - 1].val < x.val
+                || (inv.facts[k - 1].val == x.val && inv.facts[k - 1].kind < x.kind);
+            if !fval_ok(f, x.val) || !kind_ok || !sorted {
                 code = REJECT_INV;
             }
             k += 1;
