@@ -58,3 +58,4 @@ encode	BeamcProofs.Top.General.imageAtoms_all	BeamcProofs.Top.General.Stmt.image
 compose	BeamcProofs.Top.General.compose_all	BeamcProofs.Top.General.Stmt.compose	(proof only: machSim + nativeMachEv + GcCovered)	BACKEND-COMPOSE
 link	BeamcProofs.Top.General.bootExported_all	BeamcProofs.Top.General.Stmt.bootExported	encode::verify::objtab::verify_object_tables (crates/beamc-core/src/encode/verify/objtab.rs:775) + loader	BOOT-EXPORT
 link	BeamcProofs.Top.General.exportsEntered_all	BeamcProofs.Top.General.Stmt.exportsEntered	encode::verify::objtab::verify_object_tables (crates/beamc-core/src/encode/verify/objtab.rs:775)	BOOT-ENTRY
+lift	BeamcProofs.Top.General.tryClauseAtom_all	BeamcProofs.Top.General.Stmt.tryClauseAtom	ssa::program lift_prepare XA_TRY_CLAUSE + beamrt try_clause atom (G4 TryOpen.TryClauseAtom)	TRY-CLAUSE-ATOM (G4 TryOpen.tryClause, antecedent RuntimeAtomsAgree from headline InternedAtomsAgree, V5 PR 12-12 06:00; + extraAtoms E1 12-12 22:00)
