@@ -4,10 +4,6 @@ public import BeamcCore.Lift.Types
 
 open Aeneas.Std Result
 
-/-- Rust's bool inequality. -/
-def Bool.Insts.CoreCmpPartialEqBool.ne (x y : Bool) : Result Bool :=
-  ok (x != y)
-
 /-- Negation modulo 2^64, including zero. -/
 def core.num.U64.wrapping_neg (x : U64) : Result U64 :=
   ok ⟨-x.bv⟩

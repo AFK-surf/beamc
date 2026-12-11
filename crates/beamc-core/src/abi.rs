@@ -38,6 +38,15 @@ pub const HDR_HEAP_BIN: u64 = 0x09 << 2;
 pub const HDR_SUB_BIN: u64 = 0x0A << 2;
 pub const HDR_MAP: u64 = 0x0B << 2;
 pub const HDR_NATIVE_RECORD: u64 = 0x0C << 2;
+/// Native record object (OTP 29, EEP 79), self-describing:
+/// `[hdr(HDR_NATIVE_RECORD, NATIVE_RECORD_FIXED_WORDS + 2n)][module][name][is_exported]
+/// [field atoms in definition order..][values..]`. `is_exported` is the atom `true` or `false`;
+/// a record's identity is (module, name, is_exported, field atoms in definition order).
+pub const NATIVE_RECORD_MODULE_WORD: u64 = 0;
+pub const NATIVE_RECORD_NAME_WORD: u64 = 1;
+pub const NATIVE_RECORD_EXPORTED_WORD: u64 = 2;
+/// Payload words before the field atoms (module, name, is_exported).
+pub const NATIVE_RECORD_FIXED_WORDS: u64 = 3;
 pub const HDR_EXT_PID: u64 = 0x0D << 2;
 pub const HDR_EXT_PORT: u64 = 0x0E << 2;
 pub const HDR_EXT_REF: u64 = 0x0F << 2;

@@ -126,7 +126,7 @@ inductive ResultRule where
 /-- `prim_results`, arm by arm. -/
 def primRule : ssa.PrimOp → ResultRule
   | .TypeTest _ | .IsFunctionArity | .TestArity _ | .IsTaggedTuple .. | .IsNativeRecord _
-  | .IsRecordAccessible | .Cmp _ | .HasMapFields | .FloatCmp _ | .BsTestTail _ | .BsTestUnit _
+  | .IsRecordAccessible _ | .Cmp _ | .HasMapFields | .FloatCmp _ | .BsTestTail _ | .BsTestUnit _
   | .BsEnsureAtLeast .. | .BsEnsureExactly _ | .BsMatchString .. | .BsEqual .. => .guard
   | .TupleSetElement _ | .UpdateRecord .. | .MapPutAssoc | .MapPutExact | .PutRecord ..
   | .GetRecordField .. | .CatchValue | .BuildStacktrace | .RawRaise | .FloatBox | .FloatTrunc ..

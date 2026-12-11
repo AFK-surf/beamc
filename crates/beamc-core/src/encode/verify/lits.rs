@@ -16,7 +16,8 @@ use super::{rd32, verr};
 use crate::abi::{
     self, encode_atom, encode_small, make_header, HDR_BIGNUM_NEG, HDR_BIGNUM_POS, HDR_EXPORT,
     HDR_FLOAT, HDR_HEAP_BIN, HDR_MAP, HDR_NATIVE_RECORD, HDR_TUPLE, TAG_PRIMARY_BOXED,
-    TAG_PRIMARY_LIST, TERM_NIL,
+    TAG_PRIMARY_LIST, TERM_NIL, ATOM_FALSE, ATOM_TRUE, NATIVE_RECORD_EXPORTED_WORD,
+    NATIVE_RECORD_FIXED_WORDS, NATIVE_RECORD_MODULE_WORD, NATIVE_RECORD_NAME_WORD,
 };
 use crate::abi_names::tables::PACKED_LITERAL_READONLY;
 use crate::mach::{MachOp, PhysMachProgram, SymRef};
@@ -332,20 +333,32 @@ fn object(lits: &[LitNode], c: &mut Check, n: u32) -> bool {
                     None => false,
                 }
         }
-        LitNode::NativeRecord { mod_atom, name_atom, field_atoms, values } => {
+        LitNode::NativeRecord { mod_atom, name_atom, exported, field_atoms, values } => {
+            let exported_atom = if exported { ATOM_TRUE } else { ATOM_FALSE };
             let mut ok = tag == TAG_PRIMARY_BOXED
                 && field_atoms.len() == values.len()
-                && imm(c, base, 0, make_header(HDR_NATIVE_RECORD, 2 + 2 * field_atoms.len() as u64))
-                && imm(c, base, 1, encode_atom(mod_atom))
-                && imm(c, base, 2, encode_atom(name_atom));
+                && imm(
+                    c,
+                    base,
+                    0,
+                    make_header(
+                        HDR_NATIVE_RECORD,
+                        NATIVE_RECORD_FIXED_WORDS + 2 * field_atoms.len() as u64,
+                    ),
+                )
+                && imm(c, base, 1 + NATIVE_RECORD_MODULE_WORD as usize, encode_atom(mod_atom))
+                && imm(c, base, 1 + NATIVE_RECORD_NAME_WORD as usize, encode_atom(name_atom))
+                && imm(c, base, 1 + NATIVE_RECORD_EXPORTED_WORD as usize, encode_atom(exported_atom));
+            // Word 0 is the header; the fields follow the fixed words, then the values.
+            let fields_at = 1 + NATIVE_RECORD_FIXED_WORDS as usize;
             let mut k = 0;
             while k < field_atoms.len() && ok {
-                ok = imm(c, base, 3 + k, encode_atom(field_atoms[k]));
+                ok = imm(c, base, fields_at + k, encode_atom(field_atoms[k]));
                 k += 1;
             }
             k = 0;
             while k < values.len() && ok {
-                ok = slot(lits, c, base, 3 + field_atoms.len() + k, values[k]);
+                ok = slot(lits, c, base, fields_at + field_atoms.len() + k, values[k]);
                 k += 1;
             }
             ok

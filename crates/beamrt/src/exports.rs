@@ -1900,8 +1900,7 @@ extern "C" fn record_get_impl(ctx: *mut ProcessCtx, r: u64, field: u64) -> u64 {
             fail(p, Exc::error(e))
         }
         Err(record::RecordError::BadField(f)) => {
-            let d = record::desc_of(rec);
-            let mn = heap::make_tuple(p, &[d.module, d.name]);
+            let mn = heap::make_tuple(p, &[record::module(rec), record::name(rec)]);
             let inner = heap::make_tuple(p, &[mn, f]);
             let e = heap::make_tuple(p, &[crate::atom!("badfield"), inner]);
             fail(p, Exc::error(e))
@@ -1935,16 +1934,17 @@ crate::os_thunk!(
 
 extern "C" fn record_make_impl(ctx: *mut ProcessCtx, desc_id: u64, values: *const u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let Some(d) = record::desc(desc_id as u32) else {
+    let Some(d) = record::declaration_at(desc_id as usize) else {
         return fail(p, Exc::badarg());
     };
     let vals: Vec<Eterm> = (0..d.fields.len())
         .map(|i| Eterm(unsafe { *values.add(i) }))
         .collect();
-    record::make(p, d, &vals).0
+    record::make_declared(p, d, &vals).0
 }
 crate::os_thunk!(
-    /// `#Name{...}` construction from a registered `RecordDesc` id (values in definition order).
+    /// `#Name{...}` construction from a program record declaration's table index (values in
+    /// definition order).
     beamrt_record_make => record_make_impl; (ctx: *mut ProcessCtx, desc_id: u64, values: *const u64)
 );
 

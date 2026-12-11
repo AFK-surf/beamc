@@ -813,7 +813,7 @@ pub fn erts_internal_ets_lookup_binary_info(p: &mut Process, x: &[Eterm]) -> Bif
                 stack.push(k);
             }
         } else if t.is_record() {
-            let n = crate::record::desc_of(t).fields.len();
+            let n = crate::record::field_count(t);
             for i in 0..n {
                 stack.push(crate::record::value(t, i));
             }

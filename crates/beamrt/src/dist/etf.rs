@@ -415,8 +415,8 @@ impl EncodeState {
                     record: value,
                     index,
                 } => {
-                    let fields = &record::desc_of(value).fields;
-                    if let Some(field) = fields.get(index) {
+                    if index < record::field_count(value) {
+                        let field = record::field(value, index);
                         encode_atom(atom::name(field.atom_id()).unwrap_or(""), out);
                         stack.push(EncodeOp::RecordFields {
                             record: value,
@@ -578,13 +578,12 @@ impl EncodeState {
                     stack.push(EncodeOp::Map);
                 }
                 BoxedView::Record => {
-                    let d = record::desc_of(cur);
                     let n = record::field_count(cur);
                     out.push(RECORD_EXT);
                     out.extend_from_slice(&(n as u32).to_be_bytes());
-                    out.push(u8::from(d.exported));
-                    encode_atom(atom::name(d.module.atom_id()).unwrap_or(""), out);
-                    encode_atom(atom::name(d.name.atom_id()).unwrap_or(""), out);
+                    out.push(u8::from(record::exported(cur)));
+                    encode_atom(atom::name(record::module(cur).atom_id()).unwrap_or(""), out);
+                    encode_atom(atom::name(record::name(cur).atom_id()).unwrap_or(""), out);
                     stack.push(EncodeOp::RecordValues {
                         record: cur,
                         index: 0,
@@ -1320,13 +1319,23 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     if n > (self.data.len() - self.pos) / 2 {
                         return Err(EtfError::Truncated);
                     }
-                    let flags = self.u8()?;
-                    let exported = (flags & 1) != 0;
+                    // OTP 29.1.2 `external.c` `dec_term`: flags bit 0 is `is_exported`, the
+                    // other bits are reserved and must be zero; duplicate field names are invalid.
+                    let exported = match self.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(EtfError::BadTag(RECORD_EXT)),
+                    };
                     let module = self.atom()?;
                     let name = self.atom()?;
                     let mut fields = Vec::with_capacity(n);
                     for _ in 0..n {
                         fields.push(self.atom()?);
+                    }
+                    let mut sorted: Vec<u64> = fields.clone();
+                    sorted.sort_unstable();
+                    if sorted.windows(2).any(|w| w[0] == w[1]) {
+                        return Err(EtfError::BadTag(RECORD_EXT));
                     }
                     if n == 0 {
                         self.heap.native_record(module, name, exported, &[], &[])

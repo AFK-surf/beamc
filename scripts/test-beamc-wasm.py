@@ -103,6 +103,8 @@ E2E_CASES = [
     e2e("e2e_native_records_eep79", "e2e_rec", (BEAMS / "native_rec.beam", "e2e_rec.beam")),
     e2e("e2e_bs_default_size_is_the_literal_operand_only", "e2e_bs_default_size"),
     e2e("e2e_bs_get_binary2_all_is_the_tail", "e2e_bs_get_all"),
+    e2e("e2e_native_record_identity_and_reference_forms", "e2e_nrec",
+        ("e2e_nrec_a.beam", "e2e_nrec.beam")),
     e2e("e2e_system_logger_receives_emulator_process_errors", "system_logger_flag"),
     e2e("e2e_message_queue_data_survives_storage_changes_and_gc", "message_queue_data"),
     e2e("e2e_spawn_opt_installs_tagged_monitors_and_aliases", "spawn_monitor_options"),

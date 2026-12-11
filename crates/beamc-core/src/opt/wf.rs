@@ -317,7 +317,7 @@ impl<'a> Ctx<'a> {
             | PrimOp::TestArity(_)
             | PrimOp::IsTaggedTuple { .. }
             | PrimOp::IsNativeRecord(_)
-            | PrimOp::IsRecordAccessible
+            | PrimOp::IsRecordAccessible(_)
             | PrimOp::Cmp(_)
             | PrimOp::HasMapFields
             | PrimOp::FloatCmp(_)
@@ -1000,7 +1000,7 @@ fn all_dominated(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssa::{BsKind, CmpOp, SsaBlock, TypeTest};
+    use crate::ssa::{BsKind, CmpOp, RecordRef, SsaBlock, TypeTest};
     use alloc::vec;
 
     #[test]
@@ -1134,7 +1134,7 @@ mod tests {
             (PrimOp::MapPutAssoc, vec![t, t, t], vec![vec![t]], vec![vec![b]]),
             (PrimOp::MapGetElements, vec![t, t, t], vec![vec![t, t]], vec![vec![t], vec![t, f]]),
             (PrimOp::GetRecordElements { keys: vec![1, 2] }, vec![t], vec![vec![t, t]], vec![vec![t]]),
-            (PrimOp::GetRecordField { record: None, field: 0 }, vec![t], vec![vec![t]], vec![vec![i]]),
+            (PrimOp::GetRecordField { record: RecordRef::Any, field: 0 }, vec![t], vec![vec![t]], vec![vec![i]]),
             (PrimOp::GetException, vec![], vec![vec![t, t, t]], vec![vec![t, t], vec![t, t, f]]),
             (PrimOp::CatchValue, vec![], vec![vec![t]], vec![vec![]]),
             (PrimOp::RawRaise, vec![t, t, t], vec![vec![t]], vec![vec![]]),

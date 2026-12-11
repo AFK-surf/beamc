@@ -18,6 +18,14 @@ private theorem unsigned_operand_eq (state moved : FnLift) {input shiftedInput :
     FnLift.uarg state input arg index = FnLift.uarg moved shiftedInput arg index := by
   cases arg <;> simp only [FnLift.uarg, FnLift.err, sameCode]
 
+/-- Whether a size operand is the literal `all` / `undefined` reads only the module's atom
+table: it does not depend on the lift state, and relocation keeps the module. -/
+private theorem default_size_flag_eq {input shiftedInput : LiftInput} (sameCode : input.m = shiftedInput.m)
+    (state moved : FnLift) (arg : beam.BeamArg) :
+    FnLift.bs_default_size_flag state input arg = FnLift.bs_default_size_flag moved shiftedInput arg := by
+  unfold FnLift.bs_default_size_flag FnLift.atom_name
+  rw [sameCode]
+
 private def offsetArg (args : Slice beam.BeamArg) (start offset : Usize) : Result beam.BeamArg := do
   let slot ← start + offset
   Slice.index_usize args slot
@@ -128,23 +136,36 @@ private theorem segment_bytes_relocated {base delta : U32} {state moved after mo
       cases Result.ok_injective movedRun
       exact ⟨rfl, rfl, paired⟩
 
+-- `sizeSlot` is the slot of operand 5: `ok slot` when the size flag already read it, else `k + 5`.
 private def readSegmentString (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
-    (k : Usize) (desc : ssa.BsSegment) (args : SegmentArgs) (index : Usize) : SegmentResult := do
+    (k : Usize) (desc : ssa.BsSegment) (sizeSlot : Result Usize) (args : SegmentArgs) (index : Usize) :
+    SegmentResult := do
   let offArg ← offsetArg entries k 4#usize
   continueSegment (checkedStep (FnLift.uarg state input offArg index) state) args fun off _ => do
-    let lenArg ← offsetArg entries k 5#usize
+    let lenSlot ← sizeSlot
+    let lenArg ← Slice.index_usize entries lenSlot
     continueSegment (checkedStep (FnLift.uarg state input lenArg index) state) args fun len _ =>
       segmentBytes state input desc (UScalar.cast .Usize off) (UScalar.cast .Usize len) args index
 
 private def readSegmentValues (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
-    (k : Usize) (desc : ssa.BsSegment) (args : SegmentArgs) (index : Usize) : SegmentResult := do
+    (k : Usize) (desc : ssa.BsSegment) (sizeSlot : Result Usize) (args : SegmentArgs) (index : Usize) :
+    SegmentResult := do
   let valueArg ← offsetArg entries k 4#usize
   continueSegment (FnLift.read state input valueArg index) args fun value ready => do
     let args ← alloc.vec.Vec.push args value
-    let sizeArg ← offsetArg entries k 5#usize
+    let slot ← sizeSlot
+    let sizeArg ← Slice.index_usize entries slot
     continueSegment (FnLift.read ready input sizeArg index) args fun size ready => do
       let args ← alloc.vec.Vec.push args size
       ok (.Ok desc, ready, args)
+
+private def readSegmentKind (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
+    (k : Usize) (kind : ssa.BsKind) (unit : U64) (flags : U32) (sizeSlot : Result Usize) (args : SegmentArgs)
+    (index : Usize) : SegmentResult := do
+  let desc : ssa.BsSegment := { kind, unit := UScalar.cast .U32 unit, flags, bytes := alloc.vec.Vec.new U8 }
+  let isString ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .String
+  if isString then readSegmentString state input entries k desc sizeSlot args index
+  else readSegmentValues state input entries k desc sizeSlot args index
 
 private def readSegment (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (k : Usize) (kind : ssa.BsKind) (args : SegmentArgs) (index : Usize) : SegmentResult := do
@@ -152,10 +173,23 @@ private def readSegment (state : FnLift) (input : LiftInput) (entries : Slice be
   continueSegment (checkedStep (FnLift.uarg state input unitArg index) state) args fun unit _ => do
     let flagArg ← offsetArg entries k 3#usize
     let flags ← FnLift.bs_flags state input flagArg
-    let desc : ssa.BsSegment := { kind, unit := UScalar.cast .U32 unit, flags, bytes := alloc.vec.Vec.new U8 }
-    let isString ← BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind.eq kind .String
-    if isString then readSegmentString state input entries k desc args index
-    else readSegmentValues state input entries k desc args index
+    -- Every kind but a string or an appended-to binary also takes the default-size flag of operand 5.
+    let notString ← core.cmp.PartialEq.ne.trait_default
+      BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .String
+    if notString then do
+      let notAppend ← core.cmp.PartialEq.ne.trait_default
+        BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .Append
+      if notAppend then do
+        let notPrivate ← core.cmp.PartialEq.ne.trait_default
+          BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .PrivateAppend
+        if notPrivate then do
+          let sizeSlot ← k + 5#usize
+          let sizeArg ← Slice.index_usize entries sizeSlot
+          let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
+          readSegmentKind state input entries k kind unit (flags ||| sizeFlag) (ok sizeSlot) args index
+        else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
+      else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
+    else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
 
 private def liftSegment (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (k : Usize) (args : SegmentArgs) (index : Usize) : SegmentResult := do
@@ -178,8 +212,8 @@ set_option maxHeartbeats 900000 in
 private theorem lift_segment_eq (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (k : Usize) (args : SegmentArgs) (index : Usize) :
     FnLift.lift_bs_segment state input entries k args index = liftSegment state input entries k args index := by
-  simp only [FnLift.lift_bs_segment, liftSegment, segmentKind, readSegment, offsetArg, readSegmentString,
-    readSegmentValues, segmentBytes, continueSegment, checkedStep, Std.bind_assoc, bind_if, lift, bind_ok, uncurry_apply_pair]
+  simp only [FnLift.lift_bs_segment, liftSegment, segmentKind, readSegment, offsetArg, readSegmentKind,
+    readSegmentString, readSegmentValues, segmentBytes, continueSegment, checkedStep, Std.bind_assoc, bind_if, lift, bind_ok, uncurry_apply_pair]
   repeat' first
     | rfl
     | (apply bind_cont_congr; intro value)
@@ -195,10 +229,11 @@ private theorem checked_step_value {status : Result (core.result.Result α Compi
 
 private theorem read_segment_string_relocated {base delta : U32} {state moved after movedAfter : FnLift}
     {input shiftedInput : LiftInput} {entries : Slice beam.BeamArg} {k index : Usize}
-    {desc left right : ssa.BsSegment} {args leftArgs rightArgs : SegmentArgs}
+    {desc left right : ssa.BsSegment} {sizeSlot : Result Usize} {args leftArgs rightArgs : SegmentArgs}
     (sameCode : input.m = shiftedInput.m) (paired : RelatedStates base delta state moved)
-    (run : readSegmentString state input entries k desc args index = ok (.Ok left, after, leftArgs))
-    (movedRun : readSegmentString moved shiftedInput entries k desc args index = ok (.Ok right, movedAfter, rightArgs)) :
+    (run : readSegmentString state input entries k desc sizeSlot args index = ok (.Ok left, after, leftArgs))
+    (movedRun : readSegmentString moved shiftedInput entries k desc sizeSlot args index =
+      ok (.Ok right, movedAfter, rightArgs)) :
     right = left ∧ rightArgs = leftArgs ∧ RelatedStates base delta after movedAfter := by
   unfold readSegmentString at run movedRun
   obtain ⟨_, offAt, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -210,6 +245,8 @@ private theorem read_segment_string_relocated {base delta : U32} {state moved af
   rw [← unsigned_operand_eq state moved sameCode] at other
   have offEq := core.result.Result.Ok.inj (Result.ok_injective (other.symm.trans first))
   subst movedOff
+  obtain ⟨_, slotAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [slotAt, bind_ok] at movedRun
   obtain ⟨_, lenAt, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [lenAt, bind_ok] at movedRun
   obtain ⟨len, _, loaded, run⟩ := continue_segment_success run
@@ -223,12 +260,13 @@ private theorem read_segment_string_relocated {base delta : U32} {state moved af
 
 private theorem read_segment_values_relocated {base delta : U32} {state moved after movedAfter : FnLift}
     {input shiftedInput : LiftInput} {entries : Slice beam.BeamArg} {k index : Usize}
-    {desc left right : ssa.BsSegment} {args leftArgs rightArgs : SegmentArgs}
+    {desc left right : ssa.BsSegment} {sizeSlot : Result Usize} {args leftArgs rightArgs : SegmentArgs}
     (sameContext : input.mc = shiftedInput.mc)
     (prepared : ∀ state key root, FnLift.lit_root state input key = ok root → root.val < base.val)
     (paired : RelatedStates base delta state moved)
-    (run : readSegmentValues state input entries k desc args index = ok (.Ok left, after, leftArgs))
-    (movedRun : readSegmentValues moved shiftedInput entries k desc args index = ok (.Ok right, movedAfter, rightArgs)) :
+    (run : readSegmentValues state input entries k desc sizeSlot args index = ok (.Ok left, after, leftArgs))
+    (movedRun : readSegmentValues moved shiftedInput entries k desc sizeSlot args index =
+      ok (.Ok right, movedAfter, rightArgs)) :
     right = left ∧ rightArgs = leftArgs ∧ RelatedStates base delta after movedAfter := by
   unfold readSegmentValues at run movedRun
   obtain ⟨_, valueAt, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -238,6 +276,8 @@ private theorem read_segment_values_relocated {base delta : U32} {state moved af
   obtain ⟨rfl, paired⟩ := read_relocated paired sameContext (prepared _) loaded movedLoaded
   obtain ⟨_, appended, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [appended, bind_ok] at movedRun
+  obtain ⟨_, slotAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [slotAt, bind_ok] at movedRun
   obtain ⟨_, sizeAt, run⟩ := (bind_eq_ok _ _ _).mp run
   rw [sizeAt, bind_ok] at movedRun
   obtain ⟨_, _, loaded, run⟩ := continue_segment_success run
@@ -251,6 +291,24 @@ private theorem read_segment_values_relocated {base delta : U32} {state moved af
   obtain ⟨leftEq, rfl, rfl⟩ := first
   obtain ⟨rightEq, rfl, rfl⟩ := other
   exact ⟨core.result.Result.Ok.inj (rightEq.symm.trans leftEq), rfl, paired⟩
+
+private theorem read_segment_kind_relocated {base delta : U32} {state moved after movedAfter : FnLift}
+    {input shiftedInput : LiftInput} {entries : Slice beam.BeamArg} {k index : Usize} {kind : ssa.BsKind}
+    {unit : U64} {flags : U32} {sizeSlot : Result Usize}
+    {left right : ssa.BsSegment} {args leftArgs rightArgs : SegmentArgs}
+    (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
+    (prepared : ∀ state key root, FnLift.lit_root state input key = ok root → root.val < base.val)
+    (paired : RelatedStates base delta state moved)
+    (run : readSegmentKind state input entries k kind unit flags sizeSlot args index = ok (.Ok left, after, leftArgs))
+    (movedRun : readSegmentKind moved shiftedInput entries k kind unit flags sizeSlot args index =
+      ok (.Ok right, movedAfter, rightArgs)) :
+    right = left ∧ rightArgs = leftArgs ∧ RelatedStates base delta after movedAfter := by
+  unfold readSegmentKind at run movedRun
+  obtain ⟨isString, checked, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [checked, bind_ok] at movedRun
+  cases isString
+  · exact read_segment_values_relocated sameContext prepared paired run movedRun
+  · exact read_segment_string_relocated sameCode paired run movedRun
 
 private theorem one_segment_relocated {base delta : U32} {state moved after movedAfter : FnLift}
     {input shiftedInput : LiftInput} {entries : Slice beam.BeamArg} {k index : Usize}
@@ -293,11 +351,34 @@ private theorem one_segment_relocated {base delta : U32} {state moved after move
     obtain ⟨movedFlags, movedDecoded, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
     have flagsEq := prepared_bs_flags_relocated sameContext sameAtoms pool (prepared _) decoded movedDecoded
     subst movedFlags
-    obtain ⟨isString, checked, run⟩ := (bind_eq_ok _ _ _).mp run
-    rw [checked, bind_ok] at movedRun
-    cases isString
-    · exact read_segment_values_relocated sameContext prepared paired run movedRun
-    · exact read_segment_string_relocated sameCode paired run movedRun
+    have plain := @read_segment_kind_relocated base delta state moved after movedAfter input shiftedInput
+      entries k index kind unit flags (k + 5#usize) left right args leftArgs rightArgs
+      sameCode sameContext prepared paired
+    obtain ⟨notString, c1, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [c1, bind_ok] at movedRun
+    cases notString
+    · rw [if_neg Bool.false_ne_true] at run movedRun
+      exact plain run movedRun
+    rw [if_pos rfl] at run movedRun
+    obtain ⟨notAppend, c2, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [c2, bind_ok] at movedRun
+    cases notAppend
+    · rw [if_neg Bool.false_ne_true] at run movedRun
+      exact plain run movedRun
+    rw [if_pos rfl] at run movedRun
+    obtain ⟨notPrivate, c3, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [c3, bind_ok] at movedRun
+    cases notPrivate
+    · rw [if_neg Bool.false_ne_true] at run movedRun
+      exact plain run movedRun
+    rw [if_pos rfl] at run movedRun
+    obtain ⟨sizeSlot, slotAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [slotAt, bind_ok] at movedRun
+    obtain ⟨sizeArg, sizeAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [sizeAt, bind_ok, ← default_size_flag_eq sameCode state moved sizeArg] at movedRun
+    obtain ⟨sizeFlag, flagged, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [flagged, bind_ok] at movedRun
+    exact read_segment_kind_relocated sameCode sameContext prepared paired run movedRun
 
 private abbrev SegmentList := alloc.vec.Vec ssa.BsSegment
 private abbrev SegmentCursor := FnLift × SegmentList × SegmentArgs × Usize
@@ -575,15 +656,31 @@ private theorem command_write_relocates {base delta : U32} {input shiftedInput :
   apply relocating_bind; intro dest
   exact relocating_continue (relocating_write dest dst index) (fun _ => rest)
 
+private theorem relocating_size_flag {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg)
+    {next movedNext : U32 → FnLift → LiftResult α}
+    (rest : ∀ flag, RelocatingStep base delta (next flag) (movedNext flag)) :
+    RelocatingStep base delta (fun s => do let flag ← FnLift.bs_default_size_flag s input arg; next flag s)
+      (fun s => do let flag ← FnLift.bs_default_size_flag s shiftedInput arg; movedNext flag s) := by
+  intro source shifted _ _ _ _ paired run movedRun
+  dsimp only at run movedRun
+  rw [← default_size_flag_eq sameCode source shifted arg] at movedRun
+  obtain ⟨flag, found, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [found, bind_ok] at movedRun
+  exact rest flag paired run movedRun
+
 private def runGet (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k : Usize)
     (kind : ssa.BsKind) (ctx : ssa.ValId) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α := do
   let flagArg ← offsetArg entries k 2#usize
   let flags ← FnLift.bs_flags state input flagArg
-  let sizeArg ← offsetArg entries k 3#usize
-  continueLift (FnLift.read state input sizeArg index) fun size ready => do
+  let sizeSlot ← k + 3#usize
+  let sizeArg ← Slice.index_usize entries sizeSlot
+  let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
+  let readArg ← Slice.index_usize entries sizeSlot
+  continueLift (FnLift.read state input readArg index) fun size ready => do
     let unitArg ← offsetArg entries k 4#usize
     continueLift (checkedStep (FnLift.uarg ready input unitArg index) ready) fun unit ready =>
-      commandWrite ready input entries k 5#usize (.BsGet kind (UScalar.cast .U32 unit) flags)
+      commandWrite ready input entries k 5#usize (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
         (twoValues ctx size) index next
 
 private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftInput}
@@ -601,12 +698,16 @@ private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftI
   obtain ⟨movedFlags, movedDecoded, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
   have flagsEq := prepared_bs_flags_relocated sameContext sameAtoms pool (prepared _) decoded movedDecoded
   subst movedFlags
-  exact (relocating_bind (offsetArg entries k 3#usize) fun sizeArg =>
-    relocating_continue (relocating_read sameContext prepared sizeArg index) fun size =>
-      relocating_bind (offsetArg entries k 4#usize) fun unitArg =>
-        relocating_continue (checked_unsigned_relocates sameCode unitArg index) fun unit =>
-          command_write_relocates entries k 5#usize (.BsGet kind (UScalar.cast .U32 unit) flags)
-            (twoValues ctx size) index rest) paired run movedRun
+  exact (relocating_bind (k + 3#usize) fun sizeSlot =>
+    relocating_bind (Slice.index_usize entries sizeSlot) fun sizeArg =>
+      relocating_size_flag sameCode sizeArg fun sizeFlag =>
+        relocating_bind (Slice.index_usize entries sizeSlot) fun readArg =>
+          relocating_continue (relocating_read sameContext prepared readArg index) fun size =>
+            relocating_bind (offsetArg entries k 4#usize) fun unitArg =>
+              relocating_continue (checked_unsigned_relocates sameCode unitArg index) fun unit =>
+                command_write_relocates entries k 5#usize
+                  (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
+                  (twoValues ctx size) index rest) paired run movedRun
 
 private def runEqual (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k : Usize)
     (ctx : ssa.ValId) (label : U32) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α := do
@@ -679,9 +780,12 @@ private def commandAction (kind : CommandKind) (state : FnLift) (input : LiftInp
   | .integer => runGet state input entries k .Integer ctx index next
   | .binary => runGet state input entries k .Binary ctx index next
   | .skip => do
-    let sizeArg ← offsetArg entries k 1#usize
+    let sizeSlot ← k + 1#usize
+    let sizeArg ← Slice.index_usize entries sizeSlot
     continueLift (FnLift.read state input sizeArg index) fun size ready => do
-      let after ← FnLift.prim0 ready (.BsSkip .Integer 1#u32 0#u32) (twoValues ctx size) none
+      let flagArg ← Slice.index_usize entries sizeSlot
+      let sizeFlag ← FnLift.bs_default_size_flag ready input flagArg
+      let after ← FnLift.prim0 ready (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none
       next after
   | .tail => commandWrite state input entries k 3#usize .BsGetTail (oneValue ctx) index next
   | .equal => runEqual state input entries k ctx label index next
@@ -700,10 +804,15 @@ private theorem command_action_relocates {base delta : U32} {input shiftedInput 
   | integer => exact run_get_relocates sameCode sameContext sameAtoms pool prepared entries k .Integer ctx index rest
   | binary => exact run_get_relocates sameCode sameContext sameAtoms pool prepared entries k .Binary ctx index rest
   | skip =>
+    apply relocating_bind; intro sizeSlot
     apply relocating_bind; intro sizeArg
     apply relocating_continue (relocating_read sameContext prepared sizeArg index); intro size
-    exact relocating_state (left := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 0#u32) (twoValues ctx size) none)
-      (right := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 0#u32) (twoValues ctx size) none) prim0_relocated rest
+    apply relocating_bind; intro flagArg
+    apply relocating_size_flag sameCode flagArg; intro sizeFlag
+    exact relocating_state
+      (left := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none)
+      (right := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none)
+      prim0_relocated rest
   | tail => exact command_write_relocates entries k 3#usize .BsGetTail (oneValue ctx) index rest
   | equal => exact run_equal_relocates sameCode entries k ctx label index rest
 

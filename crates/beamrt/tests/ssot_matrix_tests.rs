@@ -233,20 +233,16 @@ fn build_all_types<A: TermAlloc + ?Sized>(alloc: &mut A) -> Vec<(&'static str, E
     out.push(("hamt_map_64", hmap, true));
 
     // 15. Native record (0 fields & 3 fields)
-    let rec0_id = record::register(a("ssot_mod"), a("empty_rec"), false, &[]);
-    let rec0 = record::make(alloc, record::desc(rec0_id).unwrap(), &[]);
+    let rec0 = record::make(alloc, a("ssot_mod"), a("empty_rec"), false, &[], &[]);
     out.push(("native_record_0", rec0, true));
 
-    let rec3_id = record::register(
+    let lbl = heap::make_binary(alloc, b"origin");
+    let rec3 = record::make(
+        alloc,
         a("ssot_mod"),
         a("point3"),
         true,
         &[a("x"), a("y"), a("label")],
-    );
-    let lbl = heap::make_binary(alloc, b"origin");
-    let rec3 = record::make(
-        alloc,
-        record::desc(rec3_id).unwrap(),
         &[Eterm::small(10), Eterm::small(20), lbl],
     );
     out.push(("native_record_3", rec3, true));

@@ -1436,7 +1436,7 @@ def lower_rt.instr_may_collect (i : ssa.SsaInstr) : Result Bool := do
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -2121,9 +2121,9 @@ def lower_rt.split_put_record_loop0_loop0
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 @[rust_loop_body]
 def lower_rt.split_put_record_loop0.body
-  (final_dst : ssa.ValId) (record : Option ssa.RecordRef)
-  (keys : Slice Std.U32) (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId)
-  (max_up : Std.Usize) (n_up : Std.Usize) (n_chunks : Std.Usize)
+  (final_dst : ssa.ValId) (record : ssa.RecordRef) (keys : Slice Std.U32)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (max_up : Std.Usize)
+  (n_up : Std.Usize) (n_chunks : Std.Usize)
   (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
   (cur : ssa.ValId) (c : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec
@@ -2165,10 +2165,9 @@ def lower_rt.split_put_record_loop0.body
 @[rust_loop]
 def lower_rt.split_put_record_loop0
   (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
-  (final_dst : ssa.ValId) (record : Option ssa.RecordRef)
-  (keys : Slice Std.U32) (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId)
-  (max_up : Std.Usize) (n_up : Std.Usize) (n_chunks : Std.Usize)
-  (cur : ssa.ValId) (c : Std.Usize) :
+  (final_dst : ssa.ValId) (record : ssa.RecordRef) (keys : Slice Std.U32)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) (max_up : Std.Usize)
+  (n_up : Std.Usize) (n_chunks : Std.Usize) (cur : ssa.ValId) (c : Std.Usize) :
   Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaInstr))
   := do
   loop
@@ -2181,9 +2180,8 @@ def lower_rt.split_put_record_loop0
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
 def lower_rt.split_put_record
   (val_types : alloc.vec.Vec ssa.ValType) (out : alloc.vec.Vec ssa.SsaInstr)
-  (final_dst : ssa.ValId) (record : Option ssa.RecordRef)
-  (keys : Slice Std.U32) (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId)
-  :
+  (final_dst : ssa.ValId) (record : ssa.RecordRef) (keys : Slice Std.U32)
+  (args : Slice ssa.ValId) (fail1 : Option ssa.BlockId) :
   Result ((alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaInstr))
   := do
   let max_up ← beamc_core.abi.CTX_X_REG_COUNT - 1#usize
@@ -2851,7 +2849,7 @@ def lower_rt.map_get_unaliased
     | ssa.PrimOp.TestArity _ => ok (true, mark)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (true, mark)
     | ssa.PrimOp.IsNativeRecord _ => ok (true, mark)
-    | ssa.PrimOp.IsRecordAccessible => ok (true, mark)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (true, mark)
     | ssa.PrimOp.Cmp _ => ok (true, mark)
     | ssa.PrimOp.HasMapFields => ok (true, mark)
     | ssa.PrimOp.TupleSetElement _ => ok (true, mark)
@@ -3050,7 +3048,7 @@ def lower_rt.split_wide_instr
         | ssa.PrimOp.TestArity _ => ok (false, val_types, ni)
         | ssa.PrimOp.IsTaggedTuple _ _ => ok (false, val_types, ni)
         | ssa.PrimOp.IsNativeRecord _ => ok (false, val_types, ni)
-        | ssa.PrimOp.IsRecordAccessible => ok (false, val_types, ni)
+        | ssa.PrimOp.IsRecordAccessible _ => ok (false, val_types, ni)
         | ssa.PrimOp.Cmp _ => ok (false, val_types, ni)
         | ssa.PrimOp.HasMapFields => ok (false, val_types, ni)
         | ssa.PrimOp.TupleSetElement _ => ok (false, val_types, ni)
@@ -3198,7 +3196,7 @@ def lower_rt.split_wide_instr
           | ssa.PrimOp.TestArity _ => ok (false, val_types, ni)
           | ssa.PrimOp.IsTaggedTuple _ _ => ok (false, val_types, ni)
           | ssa.PrimOp.IsNativeRecord _ => ok (false, val_types, ni)
-          | ssa.PrimOp.IsRecordAccessible => ok (false, val_types, ni)
+          | ssa.PrimOp.IsRecordAccessible _ => ok (false, val_types, ni)
           | ssa.PrimOp.Cmp _ => ok (false, val_types, ni)
           | ssa.PrimOp.HasMapFields => ok (false, val_types, ni)
           | ssa.PrimOp.TupleSetElement _ => ok (false, val_types, ni)
@@ -3267,7 +3265,7 @@ def lower_rt.split_wide_instr
             | ssa.PrimOp.TestArity _ => ok (false, val_types, ni)
             | ssa.PrimOp.IsTaggedTuple _ _ => ok (false, val_types, ni)
             | ssa.PrimOp.IsNativeRecord _ => ok (false, val_types, ni)
-            | ssa.PrimOp.IsRecordAccessible => ok (false, val_types, ni)
+            | ssa.PrimOp.IsRecordAccessible _ => ok (false, val_types, ni)
             | ssa.PrimOp.Cmp _ => ok (false, val_types, ni)
             | ssa.PrimOp.HasMapFields => ok (false, val_types, ni)
             | ssa.PrimOp.TupleSetElement _ => ok (false, val_types, ni)
@@ -3337,7 +3335,7 @@ def lower_rt.split_wide_instr
         | ssa.PrimOp.TestArity _ => ok (false, val_types, ni)
         | ssa.PrimOp.IsTaggedTuple _ _ => ok (false, val_types, ni)
         | ssa.PrimOp.IsNativeRecord _ => ok (false, val_types, ni)
-        | ssa.PrimOp.IsRecordAccessible => ok (false, val_types, ni)
+        | ssa.PrimOp.IsRecordAccessible _ => ok (false, val_types, ni)
         | ssa.PrimOp.Cmp _ => ok (false, val_types, ni)
         | ssa.PrimOp.HasMapFields => ok (false, val_types, ni)
         | ssa.PrimOp.TupleSetElement _ => ok (false, val_types, ni)
@@ -3406,7 +3404,7 @@ def lower_rt.split_wide_instr
           | ssa.PrimOp.TestArity _ => ok (false, val_types, ni)
           | ssa.PrimOp.IsTaggedTuple _ _ => ok (false, val_types, ni)
           | ssa.PrimOp.IsNativeRecord _ => ok (false, val_types, ni)
-          | ssa.PrimOp.IsRecordAccessible => ok (false, val_types, ni)
+          | ssa.PrimOp.IsRecordAccessible _ => ok (false, val_types, ni)
           | ssa.PrimOp.Cmp _ => ok (false, val_types, ni)
           | ssa.PrimOp.HasMapFields => ok (false, val_types, ni)
           | ssa.PrimOp.TupleSetElement _ => ok (false, val_types, ni)

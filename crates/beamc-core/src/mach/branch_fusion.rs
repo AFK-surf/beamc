@@ -117,7 +117,7 @@ pub(super) fn prim_branch_candidate(f: &SsaFunction, ins: &SsaInstr, cond: ValId
         | PrimOp::BsMatchString { .. }
         | PrimOp::IsNativeRecord(_) => args.len() == 1,
         PrimOp::HasMapFields => !args.is_empty(),
-        PrimOp::IsRecordAccessible => args.len() == 2,
+        PrimOp::IsRecordAccessible(_) => args.len() == 1,
         PrimOp::IsFunctionArity => {
             args.len() == 2
                 && f.val_types[args[0].0 as usize] == ValType::Term

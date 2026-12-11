@@ -124,6 +124,30 @@ fn etf_atom_id(t: &EtfTerm, node: u32, atoms: &AtomTable) -> Result<u32, Compile
     }
 }
 
+/// Whether two literal nodes are the same atom.
+fn same_atom_node(t: &EtfTerm, a: u32, b: u32) -> bool {
+    match (&t.nodes[a as usize], &t.nodes[b as usize]) {
+        (EtfNode::Atom(x), EtfNode::Atom(y)) => x.as_str() == y.as_str(),
+        _ => false,
+    }
+}
+
+/// Whether the field names of a `RECORD_EXT` literal are pairwise distinct: OTP 29.1.2 rejects
+/// a repeated field name when it decodes one (`external.c` `dec_term`), as the runtime does.
+fn record_keys_distinct(t: &EtfTerm, keys: &[u32]) -> bool {
+    let mut distinct = true;
+    let mut i = 0;
+    while i < keys.len() && distinct {
+        let mut j = i + 1;
+        while j < keys.len() && distinct {
+            distinct = !same_atom_node(t, keys[i], keys[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    distinct
+}
+
 pub fn small_fits(v: i64) -> bool {
     crate::abi::encode_small(v).is_some()
 }
@@ -246,12 +270,15 @@ fn convert_node(
             arity: *arity,
         },
         EtfNode::NativeRecord {
-            flags: _,
+            flags,
             module,
             name,
             keys,
             values,
         } => {
+            if !record_keys_distinct(t, keys) {
+                return Err(lerr("native record literal with a repeated field name"));
+            }
             let mut fa = Vec::with_capacity(keys.len());
             let mut vs = Vec::with_capacity(values.len());
             let mut k = 0;
@@ -260,9 +287,17 @@ fn convert_node(
                 vs.push(base + values[k]);
                 k += 1;
             }
+            // `RECORD_EXT` flags: bit 0 is `is_exported`, the other bits are reserved and must be
+            // zero (OTP 29.1.2 `external.c` `dec_term`).
+            let exported = match *flags {
+                0 => false,
+                1 => true,
+                _ => return Err(lerr("native record literal with reserved flags")),
+            };
             LitNode::NativeRecord {
                 mod_atom: etf_atom_id(t, *module, atoms)?,
                 name_atom: etf_atom_id(t, *name, atoms)?,
+                exported,
                 field_atoms: fa,
                 values: vs,
             }
@@ -1143,4 +1178,23 @@ fn check_unique_modules(prog: &BeamProgram, mod_keys: &[(u64, u32)]) -> Result<(
         k += 1;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod record_literal_tests {
+    use super::*;
+    use alloc::string::String;
+
+    /// A `RECORD_EXT` literal must not repeat a field name (OTP 29.1.2 `dec_term`).
+    #[test]
+    fn repeated_record_field_names_are_rejected() {
+        let atom = |s: &str| EtfNode::Atom(String::from(s));
+        let t = EtfTerm {
+            nodes: alloc::vec![atom("x"), atom("y"), atom("x")],
+            root: 0,
+        };
+        assert!(record_keys_distinct(&t, &[0, 1]));
+        assert!(!record_keys_distinct(&t, &[0, 1, 2]));
+        assert!(record_keys_distinct(&t, &[]));
+    }
 }

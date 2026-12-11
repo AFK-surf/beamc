@@ -48,6 +48,13 @@ theorem lift_bs_match (self : FnLift) (input : LiftInput) (idx : Usize) :
   unfold FnLift.lift_bs_match
   emission_effects
 
+theorem lift_bs_get_binary_all (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) :
+    Preserves (FnLift.lift_bs_get_binary_all self input a idx) (fun out => effectTable out.2)
+      (effectTable self) := by
+  unfold FnLift.lift_bs_get_binary_all
+  emission_effects
+
 theorem lift_bitstring (self : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16) (idx : Usize) :
     Preserves (FnLift.lift_bitstring self input a op idx) (fun out => effectTable out.2) (effectTable
       self) := by

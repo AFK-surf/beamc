@@ -451,11 +451,13 @@ impl Hash {
     }
 
     fn record(&mut self, term: Eterm) {
-        let def = crate::record::desc_of(term);
-        let size = def.fields.len();
-        let definition = [def.module, def.name, Eterm::from_bool(def.exported)]
+        let size = crate::record::field_count(term);
+        let fields: Vec<Eterm> = (0..size).map(|i| crate::record::field(term, i)).collect();
+        let exported = Eterm::from_bool(crate::record::exported(term));
+        let (module, name) = (crate::record::module(term), crate::record::name(term));
+        let definition = [module, name, exported]
             .into_iter()
-            .chain(def.fields.iter().copied());
+            .chain(fields.iter().copied());
         let mut hash = Hash::new(Eterm::NIL, false);
         hash.stack.clear();
         let keys: Vec<_> = definition.collect();
@@ -464,35 +466,37 @@ impl Hash {
             hash.step(task);
         }
         if self.legacy {
-            // The descriptor keeps the fields in atom id order (ties in definition order).
-            let fields = def.indices_by_atom_id();
+            // OTP keeps the definition's keys in atom index order.
+            let mut by_atom: Vec<usize> = (0..size).collect();
+            by_atom.sort_by_key(|&i| fields[i].atom_id());
+            let fields_sorted = by_atom;
             self.stack
                 .push(Task::Finish(word(PRIMES[14]), word(size as u32 + 1)));
             self.stack.extend(
-                fields
-                    .clone()
+                fields_sorted
+                    .iter()
                     .rev()
-                    .map(|index| Task::Term(crate::record::value(term, index))),
+                    .map(|&index| Task::Term(crate::record::value(term, index))),
             );
             self.stack
                 .push(Task::Finish(word(PRIMES[8]), word(size as u32 + 5)));
             self.stack.extend(
-                fields
-                    .clone()
+                fields_sorted
+                    .iter()
                     .rev()
-                    .map(|index| Task::Term(def.fields[index])),
+                    .map(|&index| Task::Term(fields[index])),
             );
             self.stack.extend([
-                Task::Term(Eterm::from_bool(def.exported)),
-                Task::Term(def.name),
-                Task::Term(def.module),
+                Task::Term(exported),
+                Task::Term(name),
+                Task::Term(module),
                 Task::Term(Eterm::small(i64::from(hash.value.0))),
             ]);
             if size == 0 {
                 self.stack.push(Task::Term(Eterm::NIL));
             } else {
                 let mut order = vec![0; size];
-                for (index, field) in fields.into_iter().enumerate() {
+                for (index, &field) in fields_sorted.iter().enumerate() {
                     order[field] = index;
                 }
                 self.stack

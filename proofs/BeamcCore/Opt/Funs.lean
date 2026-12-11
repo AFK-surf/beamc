@@ -748,7 +748,7 @@ def lower_rt.prim_is_call (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.TestArity _ => ok false
   | ssa.PrimOp.IsTaggedTuple _ _ => ok false
   | ssa.PrimOp.IsNativeRecord _ => ok true
-  | ssa.PrimOp.IsRecordAccessible => ok true
+  | ssa.PrimOp.IsRecordAccessible _ => ok true
   | ssa.PrimOp.Cmp _ => ok false
   | ssa.PrimOp.HasMapFields => ok true
   | ssa.PrimOp.TupleSetElement _ => ok true
@@ -807,7 +807,7 @@ def lower_rt.is_bs_op (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.TestArity _ => ok false
   | ssa.PrimOp.IsTaggedTuple _ _ => ok false
   | ssa.PrimOp.IsNativeRecord _ => ok false
-  | ssa.PrimOp.IsRecordAccessible => ok false
+  | ssa.PrimOp.IsRecordAccessible _ => ok false
   | ssa.PrimOp.Cmp _ => ok false
   | ssa.PrimOp.HasMapFields => ok false
   | ssa.PrimOp.TupleSetElement _ => ok false
@@ -982,7 +982,7 @@ def lower_rt.bs_inline_class
             if i1 != lower_rt.BS_WEB_NONE
             then ok (some (lower_rt.PrimClass.Pure, 0#u32))
             else ok none
-        | ssa.PrimOp.IsRecordAccessible =>
+        | ssa.PrimOp.IsRecordAccessible _ =>
           let b1 ← alloc.vec.Vec.is_empty args
           if b1
           then ok none
@@ -1755,7 +1755,7 @@ def lower_rt.bs_const_bits
     | ssa.PrimOp.TestArity _ => ok 0#u64
     | ssa.PrimOp.IsTaggedTuple _ _ => ok 0#u64
     | ssa.PrimOp.IsNativeRecord _ => ok 0#u64
-    | ssa.PrimOp.IsRecordAccessible => ok 0#u64
+    | ssa.PrimOp.IsRecordAccessible _ => ok 0#u64
     | ssa.PrimOp.Cmp _ => ok 0#u64
     | ssa.PrimOp.HasMapFields => ok 0#u64
     | ssa.PrimOp.TupleSetElement _ => ok 0#u64
@@ -1844,7 +1844,7 @@ def lower_rt.bs_match_code (op : ssa.PrimOp) : Result Std.U32 := do
   | ssa.PrimOp.TestArity _ => ok core.num.U32.MAX
   | ssa.PrimOp.IsTaggedTuple _ _ => ok core.num.U32.MAX
   | ssa.PrimOp.IsNativeRecord _ => ok core.num.U32.MAX
-  | ssa.PrimOp.IsRecordAccessible => ok core.num.U32.MAX
+  | ssa.PrimOp.IsRecordAccessible _ => ok core.num.U32.MAX
   | ssa.PrimOp.Cmp _ => ok core.num.U32.MAX
   | ssa.PrimOp.HasMapFields => ok core.num.U32.MAX
   | ssa.PrimOp.TupleSetElement _ => ok core.num.U32.MAX
@@ -1920,7 +1920,7 @@ def lower_rt.bs_var_size_ok
     | ssa.PrimOp.TestArity _ => ok (0#u32, 0#u32, false)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (0#u32, 0#u32, false)
     | ssa.PrimOp.IsNativeRecord _ => ok (0#u32, 0#u32, false)
-    | ssa.PrimOp.IsRecordAccessible => ok (0#u32, 0#u32, false)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (0#u32, 0#u32, false)
     | ssa.PrimOp.Cmp _ => ok (0#u32, 0#u32, false)
     | ssa.PrimOp.HasMapFields => ok (0#u32, 0#u32, false)
     | ssa.PrimOp.TupleSetElement _ => ok (0#u32, 0#u32, false)
@@ -2025,7 +2025,7 @@ def lower_rt.bs_op_inline_ok
   | ssa.PrimOp.TestArity _ => ok false
   | ssa.PrimOp.IsTaggedTuple _ _ => ok false
   | ssa.PrimOp.IsNativeRecord _ => ok false
-  | ssa.PrimOp.IsRecordAccessible => ok false
+  | ssa.PrimOp.IsRecordAccessible _ => ok false
   | ssa.PrimOp.Cmp _ => ok false
   | ssa.PrimOp.HasMapFields => ok false
   | ssa.PrimOp.TupleSetElement _ => ok false
@@ -5413,7 +5413,7 @@ def lower_rt.reject_start_overlap
     | ssa.PrimOp.TestArity _ => ok (parent, bad)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (parent, bad)
     | ssa.PrimOp.IsNativeRecord _ => ok (parent, bad)
-    | ssa.PrimOp.IsRecordAccessible => ok (parent, bad)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (parent, bad)
     | ssa.PrimOp.Cmp _ => ok (parent, bad)
     | ssa.PrimOp.HasMapFields => ok (parent, bad)
     | ssa.PrimOp.TupleSetElement _ => ok (parent, bad)
@@ -5572,8 +5572,8 @@ def lower_rt.has_bs_start_loop.body
                                         ok (cont k1)
       | ssa.PrimOp.IsNativeRecord _ => let k1 ← k + 1#usize
                                        ok (cont k1)
-      | ssa.PrimOp.IsRecordAccessible => let k1 ← k + 1#usize
-                                         ok (cont k1)
+      | ssa.PrimOp.IsRecordAccessible _ => let k1 ← k + 1#usize
+                                           ok (cont k1)
       | ssa.PrimOp.Cmp _ => let k1 ← k + 1#usize
                             ok (cont k1)
       | ssa.PrimOp.HasMapFields => let k1 ← k + 1#usize
@@ -5842,7 +5842,7 @@ def lower_rt.union_resumed_start
     | ssa.PrimOp.TestArity _ => ok (parent, bad)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (parent, bad)
     | ssa.PrimOp.IsNativeRecord _ => ok (parent, bad)
-    | ssa.PrimOp.IsRecordAccessible => ok (parent, bad)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (parent, bad)
     | ssa.PrimOp.Cmp _ => ok (parent, bad)
     | ssa.PrimOp.HasMapFields => ok (parent, bad)
     | ssa.PrimOp.TupleSetElement _ => ok (parent, bad)
@@ -5956,7 +5956,7 @@ def lower_rt.mark_bs_start
     | ssa.PrimOp.TestArity _ => ok (false, cand)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (false, cand)
     | ssa.PrimOp.IsNativeRecord _ => ok (false, cand)
-    | ssa.PrimOp.IsRecordAccessible => ok (false, cand)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (false, cand)
     | ssa.PrimOp.Cmp _ => ok (false, cand)
     | ssa.PrimOp.HasMapFields => ok (false, cand)
     | ssa.PrimOp.TupleSetElement _ => ok (false, cand)
@@ -7355,7 +7355,7 @@ def mach.instr_nothrow
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -7678,7 +7678,7 @@ def mach.instr_nothrow_local
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -8517,7 +8517,7 @@ def opt.bsm.is_start (i : ssa.SsaInstr) : Result Bool := do
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -8617,7 +8617,7 @@ def opt.bsm.mark_start_destination
     | ssa.PrimOp.TestArity _ => ok is_ctx
     | ssa.PrimOp.IsTaggedTuple _ _ => ok is_ctx
     | ssa.PrimOp.IsNativeRecord _ => ok is_ctx
-    | ssa.PrimOp.IsRecordAccessible => ok is_ctx
+    | ssa.PrimOp.IsRecordAccessible _ => ok is_ctx
     | ssa.PrimOp.Cmp _ => ok is_ctx
     | ssa.PrimOp.HasMapFields => ok is_ctx
     | ssa.PrimOp.TupleSetElement _ => ok is_ctx
@@ -10295,7 +10295,7 @@ def opt.bsm.known_start
     | ssa.PrimOp.TestArity _ => ok none
     | ssa.PrimOp.IsTaggedTuple _ _ => ok none
     | ssa.PrimOp.IsNativeRecord _ => ok none
-    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
     | ssa.PrimOp.Cmp _ => ok none
     | ssa.PrimOp.HasMapFields => ok none
     | ssa.PrimOp.TupleSetElement _ => ok none
@@ -10369,6 +10369,13 @@ def opt.bsm.known_start
     | ssa.PrimOp.BsCreateBin _ _ => ok none
     | ssa.PrimOp.NifStart => ok none
 
+/-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordScope}::clone]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.RecordScope.Insts.CoreCloneClone.clone
+  (self : ssa.RecordScope) : Result ssa.RecordScope := do
+  ok self
+
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordRef}::clone]:
     Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
@@ -10376,12 +10383,12 @@ def ssa.RecordRef.Insts.CoreCloneClone.clone
   (self : ssa.RecordRef) : Result ssa.RecordRef := do
   ok self
 
-/-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordRef}]
-    Source: 'crates/beamc-core/src/ssa/mod.rs' -/
-@[reducible]
-def ssa.RecordRef.Insts.CoreCloneClone : core.clone.Clone ssa.RecordRef := {
-  clone := ssa.RecordRef.Insts.CoreCloneClone.clone
-}
+/-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::RecordName}::clone]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+def ssa.RecordName.Insts.CoreCloneClone.clone
+  (self : ssa.RecordName) : Result ssa.RecordName := do
+  ok self
 
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::BsKind}::clone]:
     Source: 'crates/beamc-core/src/ssa/mod.rs'
@@ -10461,9 +10468,11 @@ def ssa.PrimOp.Insts.CoreCloneClone.clone
     let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
     ok (ssa.PrimOp.IsTaggedTuple i i1)
   | ssa.PrimOp.IsNativeRecord __self_0 =>
-    let rr ← ssa.RecordRef.Insts.CoreCloneClone.clone __self_0
-    ok (ssa.PrimOp.IsNativeRecord rr)
-  | ssa.PrimOp.IsRecordAccessible => ok ssa.PrimOp.IsRecordAccessible
+    let rn ← ssa.RecordName.Insts.CoreCloneClone.clone __self_0
+    ok (ssa.PrimOp.IsNativeRecord rn)
+  | ssa.PrimOp.IsRecordAccessible __self_0 =>
+    let rs ← ssa.RecordScope.Insts.CoreCloneClone.clone __self_0
+    ok (ssa.PrimOp.IsRecordAccessible rs)
   | ssa.PrimOp.Cmp __self_0 =>
     let co ← ssa.CmpOp.Insts.CoreCloneClone.clone __self_0
     ok (ssa.PrimOp.Cmp co)
@@ -10480,21 +10489,17 @@ def ssa.PrimOp.Insts.CoreCloneClone.clone
   | ssa.PrimOp.MapPutAssoc => ok ssa.PrimOp.MapPutAssoc
   | ssa.PrimOp.MapPutExact => ok ssa.PrimOp.MapPutExact
   | ssa.PrimOp.PutRecord __self_0 __self_1 __self_2 =>
-    let o ←
-      core.option.Option.Insts.CoreCloneClone.clone
-        ssa.RecordRef.Insts.CoreCloneClone __self_0
+    let rr ← ssa.RecordRef.Insts.CoreCloneClone.clone __self_0
     let b ← lift (core.clone.impls.CloneBool.clone __self_1)
     let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 __self_2
-    ok (ssa.PrimOp.PutRecord o b v)
+    ok (ssa.PrimOp.PutRecord rr b v)
   | ssa.PrimOp.GetRecordElements __self_0 =>
     let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 __self_0
     ok (ssa.PrimOp.GetRecordElements v)
   | ssa.PrimOp.GetRecordField __self_0 __self_1 =>
-    let o ←
-      core.option.Option.Insts.CoreCloneClone.clone
-        ssa.RecordRef.Insts.CoreCloneClone __self_0
+    let rr ← ssa.RecordRef.Insts.CoreCloneClone.clone __self_0
     let i ← lift (core.clone.impls.CloneU32.clone __self_1)
-    ok (ssa.PrimOp.GetRecordField o i)
+    ok (ssa.PrimOp.GetRecordField rr i)
   | ssa.PrimOp.GetException => ok ssa.PrimOp.GetException
   | ssa.PrimOp.CatchValue => ok ssa.PrimOp.CatchValue
   | ssa.PrimOp.BuildStacktrace => ok ssa.PrimOp.BuildStacktrace
@@ -13006,7 +13011,7 @@ def opt.callgraph.is_nif_stub_loop0_loop0.body
         | ssa.PrimOp.TestArity _ => ok found
         | ssa.PrimOp.IsTaggedTuple _ _ => ok found
         | ssa.PrimOp.IsNativeRecord _ => ok found
-        | ssa.PrimOp.IsRecordAccessible => ok found
+        | ssa.PrimOp.IsRecordAccessible _ => ok found
         | ssa.PrimOp.Cmp _ => ok found
         | ssa.PrimOp.HasMapFields => ok found
         | ssa.PrimOp.TupleSetElement _ => ok found
@@ -16837,7 +16842,7 @@ def opt.unbox.float_kinds_loop0.body
                 | ssa.LitNode.Binary _ _ => ok opt.unbox.FKind.No
                 | ssa.LitNode.Map _ _ => ok opt.unbox.FKind.No
                 | ssa.LitNode.ExternalFun _ _ _ => ok opt.unbox.FKind.No
-                | ssa.LitNode.NativeRecord _ _ _ _ => ok opt.unbox.FKind.No
+                | ssa.LitNode.NativeRecord _ _ _ _ _ => ok opt.unbox.FKind.No
             | ssa.SsaInstr.MakeFun _ _ _ => ok opt.unbox.FKind.No
             | ssa.SsaInstr.CallFun _ _ _ _ => ok opt.unbox.FKind.No
             | ssa.SsaInstr.Prim dsts po args o =>
@@ -16847,7 +16852,7 @@ def opt.unbox.float_kinds_loop0.body
               | ssa.PrimOp.TestArity _ => ok opt.unbox.FKind.No
               | ssa.PrimOp.IsTaggedTuple _ _ => ok opt.unbox.FKind.No
               | ssa.PrimOp.IsNativeRecord _ => ok opt.unbox.FKind.No
-              | ssa.PrimOp.IsRecordAccessible => ok opt.unbox.FKind.No
+              | ssa.PrimOp.IsRecordAccessible _ => ok opt.unbox.FKind.No
               | ssa.PrimOp.Cmp _ => ok opt.unbox.FKind.No
               | ssa.PrimOp.HasMapFields => ok opt.unbox.FKind.No
               | ssa.PrimOp.TupleSetElement _ => ok opt.unbox.FKind.No
@@ -20231,7 +20236,7 @@ def opt.dualabi.float_box_destination
     | ssa.PrimOp.TestArity _ => ok none
     | ssa.PrimOp.IsTaggedTuple _ _ => ok none
     | ssa.PrimOp.IsNativeRecord _ => ok none
-    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
     | ssa.PrimOp.Cmp _ => ok none
     | ssa.PrimOp.HasMapFields => ok none
     | ssa.PrimOp.TupleSetElement _ => ok none
@@ -25931,7 +25936,7 @@ def opt.facts.lit_fact
     | ssa.LitNode.Binary _ _ => ok witness.ValFact.Any
     | ssa.LitNode.Map _ _ => ok witness.ValFact.Any
     | ssa.LitNode.ExternalFun _ _ _ => ok witness.ValFact.Any
-    | ssa.LitNode.NativeRecord _ _ _ _ => ok witness.ValFact.Any
+    | ssa.LitNode.NativeRecord _ _ _ _ _ => ok witness.ValFact.Any
 
 /-- [beamc_core::opt::facts::negate]:
     Source: 'crates/beamc-core/src/opt/facts.rs' -/
@@ -26166,7 +26171,7 @@ def opt.facts.prim_fact
   | ssa.PrimOp.TestArity _ => ok witness.ValFact.Any
   | ssa.PrimOp.IsTaggedTuple _ _ => ok witness.ValFact.Any
   | ssa.PrimOp.IsNativeRecord _ => ok witness.ValFact.Any
-  | ssa.PrimOp.IsRecordAccessible => ok witness.ValFact.Any
+  | ssa.PrimOp.IsRecordAccessible _ => ok witness.ValFact.Any
   | ssa.PrimOp.Cmp c =>
     let i := Slice.len args
     if i = 2#usize
@@ -26683,7 +26688,7 @@ def opt.facts.cond_relation
         | ssa.PrimOp.TestArity _ => ok opt.facts.Rel.None
         | ssa.PrimOp.IsTaggedTuple _ _ => ok opt.facts.Rel.None
         | ssa.PrimOp.IsNativeRecord _ => ok opt.facts.Rel.None
-        | ssa.PrimOp.IsRecordAccessible => ok opt.facts.Rel.None
+        | ssa.PrimOp.IsRecordAccessible _ => ok opt.facts.Rel.None
         | ssa.PrimOp.Cmp c =>
           let i3 := alloc.vec.Vec.len args
           if i3 != 2#usize
@@ -30892,7 +30897,7 @@ def opt.fold.peephole_instr
           | ssa.LitNode.Binary _ _ => ok state.origins
           | ssa.LitNode.Map _ _ => ok state.origins
           | ssa.LitNode.ExternalFun _ _ _ => ok state.origins
-          | ssa.LitNode.NativeRecord _ _ _ _ => ok state.origins
+          | ssa.LitNode.NativeRecord _ _ _ _ _ => ok state.origins
       ok (f, fx, ins1, out, state.subst, v, true)
     | ssa.SsaInstr.MakeFun _ _ _ =>
       ok (f, fx, ins1, out, state.subst, state.origins, true)
@@ -30910,7 +30915,7 @@ def opt.fold.peephole_instr
         ok (f, fx, ins1, out, state.subst, state.origins, true)
       | ssa.PrimOp.IsNativeRecord _ =>
         ok (f, fx, ins1, out, state.subst, state.origins, true)
-      | ssa.PrimOp.IsRecordAccessible =>
+      | ssa.PrimOp.IsRecordAccessible _ =>
         ok (f, fx, ins1, out, state.subst, state.origins, true)
       | ssa.PrimOp.Cmp c =>
         do
@@ -33118,8 +33123,7 @@ def opt.fold.canon_cmps_loop0_loop0.body
           | ssa.PrimOp.TestArity _ => ok (hit, po, o)
           | ssa.PrimOp.IsTaggedTuple _ _ => ok (hit, po, o)
           | ssa.PrimOp.IsNativeRecord _ => ok (hit, po, o)
-          | ssa.PrimOp.IsRecordAccessible =>
-            ok (hit, ssa.PrimOp.IsRecordAccessible, o)
+          | ssa.PrimOp.IsRecordAccessible _ => ok (hit, po, o)
           | ssa.PrimOp.Cmp c =>
             do
             let (b2, co) ←
@@ -37796,7 +37800,7 @@ def opt.ir.is_pure_prim (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.TestArity _ => ok true
   | ssa.PrimOp.IsTaggedTuple _ _ => ok true
   | ssa.PrimOp.IsNativeRecord _ => ok true
-  | ssa.PrimOp.IsRecordAccessible => ok false
+  | ssa.PrimOp.IsRecordAccessible _ => ok false
   | ssa.PrimOp.Cmp _ => ok true
   | ssa.PrimOp.HasMapFields => ok false
   | ssa.PrimOp.TupleSetElement _ => ok false
@@ -42785,7 +42789,7 @@ def opt.spec.unroll_one_loop2.body
           | ssa.PrimOp.TestArity _ => ok (f, hmap, h4i)
           | ssa.PrimOp.IsTaggedTuple _ _ => ok (f, hmap, h4i)
           | ssa.PrimOp.IsNativeRecord _ => ok (f, hmap, h4i)
-          | ssa.PrimOp.IsRecordAccessible => ok (f, hmap, h4i)
+          | ssa.PrimOp.IsRecordAccessible _ => ok (f, hmap, h4i)
           | ssa.PrimOp.Cmp _ => ok (f, hmap, h4i)
           | ssa.PrimOp.HasMapFields => ok (f, hmap, h4i)
           | ssa.PrimOp.TupleSetElement _ => ok (f, hmap, h4i)
@@ -44399,7 +44403,7 @@ def opt.spec.unroll_instr_ok
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -45564,7 +45568,7 @@ def opt.spec.bs_body_step
       if b
       then ok (some 0#u64)
       else ok none
-    | ssa.PrimOp.IsRecordAccessible =>
+    | ssa.PrimOp.IsRecordAccessible _ =>
       let b ← opt.spec.unroll_instr_ok f instr
       if b
       then ok (some 0#u64)
@@ -45927,7 +45931,7 @@ def opt.spec.reads_position
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -46070,7 +46074,7 @@ def opt.spec.rewinds_to_header_read
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -46343,7 +46347,7 @@ def opt.spec.allowed_header_instr
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -46639,7 +46643,7 @@ def opt.spec.bs_loop
       | ssa.PrimOp.TestArity _ => ok none
       | ssa.PrimOp.IsTaggedTuple _ _ => ok none
       | ssa.PrimOp.IsNativeRecord _ => ok none
-      | ssa.PrimOp.IsRecordAccessible => ok none
+      | ssa.PrimOp.IsRecordAccessible _ => ok none
       | ssa.PrimOp.Cmp _ => ok none
       | ssa.PrimOp.HasMapFields => ok none
       | ssa.PrimOp.TupleSetElement _ => ok none
@@ -53439,26 +53443,48 @@ def opt_verify.shape.int_bit_op
     | ssa.IntBitOp.Shl _ => ok false
     | ssa.IntBitOp.Sar y => ok (x = y)
 
-/-- [beamc_core::opt_verify::shape::record]:
+/-- [beamc_core::opt_verify::shape::record_name]:
     Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
-def opt_verify.shape.record
-  (a : ssa.RecordRef) (b : ssa.RecordRef) : Result Bool := do
+def opt_verify.shape.record_name
+  (a : ssa.RecordName) (b : ssa.RecordName) : Result Bool := do
   if a.mod_atom = b.mod_atom
   then ok (a.name_atom = b.name_atom)
   else ok false
 
-/-- [beamc_core::opt_verify::shape::orecord]:
+/-- [beamc_core::opt_verify::shape::record]:
     Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
-def opt_verify.shape.orecord
-  (a : Option ssa.RecordRef) (b : Option ssa.RecordRef) : Result Bool := do
+def opt_verify.shape.record
+  (a : ssa.RecordRef) (b : ssa.RecordRef) : Result Bool := do
   match a with
-  | none => match b with
-            | none => ok true
-            | some _ => ok false
-  | some x =>
+  | ssa.RecordRef.Any =>
     match b with
-    | none => ok false
-    | some y => opt_verify.shape.record x y
+    | ssa.RecordRef.Any => ok true
+    | ssa.RecordRef.Local _ => ok false
+    | ssa.RecordRef.External _ => ok false
+  | ssa.RecordRef.Local x =>
+    match b with
+    | ssa.RecordRef.Any => ok false
+    | ssa.RecordRef.Local y => opt_verify.shape.record_name x y
+    | ssa.RecordRef.External _ => ok false
+  | ssa.RecordRef.External x =>
+    match b with
+    | ssa.RecordRef.Any => ok false
+    | ssa.RecordRef.Local _ => ok false
+    | ssa.RecordRef.External y => opt_verify.shape.record_name x y
+
+/-- [beamc_core::opt_verify::shape::scope]:
+    Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
+def opt_verify.shape.scope
+  (a : ssa.RecordScope) (b : ssa.RecordScope) : Result Bool := do
+  match a with
+  | ssa.RecordScope.External =>
+    match b with
+    | ssa.RecordScope.External => ok true
+    | ssa.RecordScope.Module _ => ok false
+  | ssa.RecordScope.Module x =>
+    match b with
+    | ssa.RecordScope.External => ok false
+    | ssa.RecordScope.Module y => ok (x = y)
 
 /-- [beamc_core::opt_verify::shape::u32s]: loop body 0:
     Source: 'crates/beamc-core/src/opt_verify/shape.rs' -/
@@ -53517,7 +53543,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53572,7 +53598,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53627,7 +53653,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity b_x0 => ok (a_x0 = b_x0)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53685,7 +53711,7 @@ def opt_verify.shape.prim_op
       then ok (a_tag_atom = b_tag_atom)
       else ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53739,8 +53765,8 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.IsFunctionArity => ok false
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
-    | ssa.PrimOp.IsNativeRecord b_x0 => opt_verify.shape.record a_x0 b_x0
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsNativeRecord b_x0 => opt_verify.shape.record_name a_x0 b_x0
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53788,14 +53814,14 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.BsInitWritable => ok false
     | ssa.PrimOp.BsCreateBin _ _ => ok false
     | ssa.PrimOp.NifStart => ok false
-  | ssa.PrimOp.IsRecordAccessible =>
+  | ssa.PrimOp.IsRecordAccessible a_x0 =>
     match b with
     | ssa.PrimOp.TypeTest _ => ok false
     | ssa.PrimOp.IsFunctionArity => ok false
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok true
+    | ssa.PrimOp.IsRecordAccessible b_x0 => opt_verify.shape.scope a_x0 b_x0
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53850,7 +53876,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp b_x0 =>
       let i ← opt_verify.shape.cmp_op_code a_x0
       let i1 ← opt_verify.shape.cmp_op_code b_x0
@@ -53908,7 +53934,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok true
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -53963,7 +53989,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement b_idx => ok (a_idx = b_idx)
@@ -54018,7 +54044,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54082,7 +54108,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54137,7 +54163,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54192,7 +54218,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54247,7 +54273,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54256,7 +54282,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.MapPutAssoc => ok false
     | ssa.PrimOp.MapPutExact => ok false
     | ssa.PrimOp.PutRecord b_record b_create b_keys =>
-      let b1 ← opt_verify.shape.orecord a_record b_record
+      let b1 ← opt_verify.shape.record a_record b_record
       if b1
       then
         if a_create = b_create
@@ -54312,7 +54338,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54370,7 +54396,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54381,7 +54407,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.PutRecord _ _ _ => ok false
     | ssa.PrimOp.GetRecordElements _ => ok false
     | ssa.PrimOp.GetRecordField b_record b_field =>
-      let b1 ← opt_verify.shape.orecord a_record b_record
+      let b1 ← opt_verify.shape.record a_record b_record
       if b1
       then ok (a_field = b_field)
       else ok false
@@ -54429,7 +54455,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54484,7 +54510,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54539,7 +54565,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54594,7 +54620,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54649,7 +54675,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54704,7 +54730,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54759,7 +54785,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54814,7 +54840,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54869,7 +54895,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54924,7 +54950,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -54982,7 +55008,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55040,7 +55066,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55098,7 +55124,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55156,7 +55182,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55211,7 +55237,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55274,7 +55300,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55329,7 +55355,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55384,7 +55410,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55439,7 +55465,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55494,7 +55520,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55549,7 +55575,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55604,7 +55630,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55659,7 +55685,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55714,7 +55740,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55769,7 +55795,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55824,7 +55850,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55879,7 +55905,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55934,7 +55960,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -55989,7 +56015,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56047,7 +56073,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56102,7 +56128,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56163,7 +56189,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56221,7 +56247,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56283,7 +56309,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56345,7 +56371,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56400,7 +56426,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -56461,7 +56487,7 @@ def opt_verify.shape.prim_op
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -58975,7 +59001,7 @@ def ssa_sym.ssa.instr_sym
               | ssa.PrimOp.IsNativeRecord _ =>
                 let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                 ok (r, ar)
-              | ssa.PrimOp.IsRecordAccessible =>
+              | ssa.PrimOp.IsRecordAccessible _ =>
                 let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                 ok (r, ar)
               | ssa.PrimOp.Cmp c =>
@@ -59197,7 +59223,7 @@ def ssa_sym.ssa.instr_sym
             | ssa.PrimOp.IsNativeRecord _ =>
               let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
               ok (r, ar)
-            | ssa.PrimOp.IsRecordAccessible =>
+            | ssa.PrimOp.IsRecordAccessible _ =>
               let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
               ok (r, ar)
             | ssa.PrimOp.Cmp c =>
@@ -63407,7 +63433,7 @@ def opt.sink.keeps_position (instr : ssa.SsaInstr) : Result Bool := do
         | ssa.PrimOp.TestArity _ => ok false
         | ssa.PrimOp.IsTaggedTuple _ _ => ok false
         | ssa.PrimOp.IsNativeRecord _ => ok false
-        | ssa.PrimOp.IsRecordAccessible => ok false
+        | ssa.PrimOp.IsRecordAccessible _ => ok false
         | ssa.PrimOp.Cmp _ => ok false
         | ssa.PrimOp.HasMapFields => ok false
         | ssa.PrimOp.TupleSetElement _ => ok false
@@ -63542,7 +63568,7 @@ def opt.sink.sinkable_dst
       | ssa.PrimOp.TestArity _ => ok none
       | ssa.PrimOp.IsTaggedTuple _ _ => ok none
       | ssa.PrimOp.IsNativeRecord _ => ok none
-      | ssa.PrimOp.IsRecordAccessible => ok none
+      | ssa.PrimOp.IsRecordAccessible _ => ok none
       | ssa.PrimOp.Cmp _ => ok none
       | ssa.PrimOp.HasMapFields => ok none
       | ssa.PrimOp.TupleSetElement _ => ok none
@@ -63660,7 +63686,7 @@ def opt.sink.sink_target
         | ssa.PrimOp.TestArity _ => ok false
         | ssa.PrimOp.IsTaggedTuple _ _ => ok false
         | ssa.PrimOp.IsNativeRecord _ => ok false
-        | ssa.PrimOp.IsRecordAccessible => ok false
+        | ssa.PrimOp.IsRecordAccessible _ => ok false
         | ssa.PrimOp.Cmp _ => ok false
         | ssa.PrimOp.HasMapFields => ok false
         | ssa.PrimOp.TupleSetElement _ => ok false
@@ -64226,7 +64252,7 @@ def opt.spec.is_int_bit_bif (op : ssa.PrimOp) : Result Bool := do
   | ssa.PrimOp.TestArity _ => ok false
   | ssa.PrimOp.IsTaggedTuple _ _ => ok false
   | ssa.PrimOp.IsNativeRecord _ => ok false
-  | ssa.PrimOp.IsRecordAccessible => ok false
+  | ssa.PrimOp.IsRecordAccessible _ => ok false
   | ssa.PrimOp.Cmp _ => ok false
   | ssa.PrimOp.HasMapFields => ok false
   | ssa.PrimOp.TupleSetElement _ => ok false
@@ -64530,7 +64556,7 @@ def opt.spec.arith_kind
     | ssa.PrimOp.TestArity _ => ok opt.spec.Kind.No
     | ssa.PrimOp.IsTaggedTuple _ _ => ok opt.spec.Kind.No
     | ssa.PrimOp.IsNativeRecord _ => ok opt.spec.Kind.No
-    | ssa.PrimOp.IsRecordAccessible => ok opt.spec.Kind.No
+    | ssa.PrimOp.IsRecordAccessible _ => ok opt.spec.Kind.No
     | ssa.PrimOp.Cmp _ => ok opt.spec.Kind.No
     | ssa.PrimOp.HasMapFields => ok opt.spec.Kind.No
     | ssa.PrimOp.TupleSetElement _ => ok opt.spec.Kind.No
@@ -65715,7 +65741,7 @@ def opt.spec.bs_mutated_ctx
       | ssa.PrimOp.TestArity _ => ok none
       | ssa.PrimOp.IsTaggedTuple _ _ => ok none
       | ssa.PrimOp.IsNativeRecord _ => ok none
-      | ssa.PrimOp.IsRecordAccessible => ok none
+      | ssa.PrimOp.IsRecordAccessible _ => ok none
       | ssa.PrimOp.Cmp _ => ok none
       | ssa.PrimOp.HasMapFields => ok none
       | ssa.PrimOp.TupleSetElement _ => ok none
@@ -65991,7 +66017,7 @@ def opt.spec.bs_readonly (i : ssa.SsaInstr) : Result Bool := do
       | ssa.PrimOp.TestArity _ => ok false
       | ssa.PrimOp.IsTaggedTuple _ _ => ok false
       | ssa.PrimOp.IsNativeRecord _ => ok false
-      | ssa.PrimOp.IsRecordAccessible => ok false
+      | ssa.PrimOp.IsRecordAccessible _ => ok false
       | ssa.PrimOp.Cmp _ => ok false
       | ssa.PrimOp.HasMapFields => ok false
       | ssa.PrimOp.TupleSetElement _ => ok false
@@ -66125,7 +66151,7 @@ def opt.spec.position_result
     | ssa.PrimOp.TestArity _ => ok core.num.U32.MAX
     | ssa.PrimOp.IsTaggedTuple _ _ => ok core.num.U32.MAX
     | ssa.PrimOp.IsNativeRecord _ => ok core.num.U32.MAX
-    | ssa.PrimOp.IsRecordAccessible => ok core.num.U32.MAX
+    | ssa.PrimOp.IsRecordAccessible _ => ok core.num.U32.MAX
     | ssa.PrimOp.Cmp _ => ok core.num.U32.MAX
     | ssa.PrimOp.HasMapFields => ok core.num.U32.MAX
     | ssa.PrimOp.TupleSetElement _ => ok core.num.U32.MAX
@@ -66398,7 +66424,8 @@ def opt.spec.comparison_operands
     | ssa.PrimOp.TestArity _ => ok (core.num.U32.MAX, core.num.U32.MAX)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (core.num.U32.MAX, core.num.U32.MAX)
     | ssa.PrimOp.IsNativeRecord _ => ok (core.num.U32.MAX, core.num.U32.MAX)
-    | ssa.PrimOp.IsRecordAccessible => ok (core.num.U32.MAX, core.num.U32.MAX)
+    | ssa.PrimOp.IsRecordAccessible _ =>
+      ok (core.num.U32.MAX, core.num.U32.MAX)
     | ssa.PrimOp.Cmp _ =>
       let i := alloc.vec.Vec.len args
       if i = 2#usize
@@ -66564,7 +66591,7 @@ def opt.spec.rewrite_spec_cmp
     | ssa.PrimOp.TestArity _ => ok none
     | ssa.PrimOp.IsTaggedTuple _ _ => ok none
     | ssa.PrimOp.IsNativeRecord _ => ok none
-    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
     | ssa.PrimOp.Cmp c =>
       match o with
       | none =>
@@ -66797,7 +66824,7 @@ def opt.spec.used_as_prim_operand_loop0_loop0.body
         | ssa.PrimOp.TestArity _ => ok false
         | ssa.PrimOp.IsTaggedTuple _ _ => ok false
         | ssa.PrimOp.IsNativeRecord _ => ok false
-        | ssa.PrimOp.IsRecordAccessible => ok false
+        | ssa.PrimOp.IsRecordAccessible _ => ok false
         | ssa.PrimOp.Cmp _ => ok true
         | ssa.PrimOp.HasMapFields => ok false
         | ssa.PrimOp.TupleSetElement _ => ok false
@@ -77384,7 +77411,7 @@ def opt.unbox.is_leaf_fix_instr (ins : ssa.SsaInstr) : Result Bool := do
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -77490,7 +77517,7 @@ def opt.unbox.classify_bit_prim_loop.body
     | ssa.PrimOp.TestArity _ => ok (done opt.unbox.Kind.No)
     | ssa.PrimOp.IsTaggedTuple _ _ => ok (done opt.unbox.Kind.No)
     | ssa.PrimOp.IsNativeRecord _ => ok (done opt.unbox.Kind.No)
-    | ssa.PrimOp.IsRecordAccessible => ok (done opt.unbox.Kind.No)
+    | ssa.PrimOp.IsRecordAccessible _ => ok (done opt.unbox.Kind.No)
     | ssa.PrimOp.Cmp _ => ok (done opt.unbox.Kind.No)
     | ssa.PrimOp.HasMapFields => ok (done opt.unbox.Kind.No)
     | ssa.PrimOp.TupleSetElement _ => ok (done opt.unbox.Kind.No)
@@ -79208,7 +79235,7 @@ def opt.unbox.trunc_operand
     | ssa.PrimOp.TestArity _ => ok none
     | ssa.PrimOp.IsTaggedTuple _ _ => ok none
     | ssa.PrimOp.IsNativeRecord _ => ok none
-    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
     | ssa.PrimOp.Cmp _ => ok none
     | ssa.PrimOp.HasMapFields => ok none
     | ssa.PrimOp.TupleSetElement _ => ok none
@@ -79530,7 +79557,7 @@ def opt.unbox.sqrt_operand
     | ssa.PrimOp.TestArity _ => ok none
     | ssa.PrimOp.IsTaggedTuple _ _ => ok none
     | ssa.PrimOp.IsNativeRecord _ => ok none
-    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
     | ssa.PrimOp.Cmp _ => ok none
     | ssa.PrimOp.HasMapFields => ok none
     | ssa.PrimOp.TupleSetElement _ => ok none
@@ -80175,7 +80202,7 @@ def opt.unbox.float_cmp_operands
     | ssa.PrimOp.TestArity _ => ok none
     | ssa.PrimOp.IsTaggedTuple _ _ => ok none
     | ssa.PrimOp.IsNativeRecord _ => ok none
-    | ssa.PrimOp.IsRecordAccessible => ok none
+    | ssa.PrimOp.IsRecordAccessible _ => ok none
     | ssa.PrimOp.Cmp c =>
       match o with
       | none =>
@@ -81128,12 +81155,13 @@ def ssa.LitNode.Insts.CoreCloneClone.clone
     let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
     let i2 ← lift (core.clone.impls.CloneU32.clone __self_2)
     ok (ssa.LitNode.ExternalFun i i1 i2)
-  | ssa.LitNode.NativeRecord __self_0 __self_1 __self_2 __self_3 =>
+  | ssa.LitNode.NativeRecord __self_0 __self_1 __self_2 __self_3 __self_4 =>
     let i ← lift (core.clone.impls.CloneU32.clone __self_0)
     let i1 ← lift (core.clone.impls.CloneU32.clone __self_1)
-    let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 __self_2
-    let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 __self_3
-    ok (ssa.LitNode.NativeRecord i i1 v v1)
+    let b ← lift (core.clone.impls.CloneBool.clone __self_2)
+    let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 __self_3
+    let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 __self_4
+    ok (ssa.LitNode.NativeRecord i i1 b v v1)
 
 /-- [beamc_core::ssa::program::packed_mfa]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/

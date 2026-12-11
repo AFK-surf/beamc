@@ -288,16 +288,6 @@ inductive mach.match_segment.Size where
 | Rest : Std.U32 → mach.match_segment.Size
 | Variable : Std.U32 → mach.match_segment.Size
 
-/-- [beamc_core::mach::match_segment::{beamc_core::mach::match_segment::Size}::of::{closure}::{closure}]
-    Source: 'crates/beamc-core/src/mach/match_segment.rs' -/
-@[reducible]
-def mach.match_segment.Size.of.closure.closure := Unit
-
-/-- [beamc_core::mach::match_segment::{beamc_core::mach::match_segment::Size}::of::{closure}]
-    Source: 'crates/beamc-core/src/mach/match_segment.rs' -/
-@[reducible]
-def mach.match_segment.Size.of.closure := lower_rt.LowProgram
-
 /-- [beamc_core::mach::match_read::facts::Request]
     Source: 'crates/beamc-core/src/mach/match_facts.rs' -/
 structure mach.match_read.facts.Request where

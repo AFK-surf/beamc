@@ -535,9 +535,15 @@ impl<A: TermAlloc> TermHeap<A> {
         fields: &[Term],
         values: &[Term],
     ) -> Term {
-        let id = record::register(Eterm(module), Eterm(name), exported, as_eterms(fields));
-        let desc = record::desc(id).expect("record descriptor registered");
-        record::make(self, desc, as_eterms(values)).0
+        record::make(
+            self,
+            Eterm(module),
+            Eterm(name),
+            exported,
+            as_eterms(fields),
+            as_eterms(values),
+        )
+        .0
     }
 
     /// Builds a canonical map (flat `<= 32` keys, HAMT `> 32` keys); later duplicates win

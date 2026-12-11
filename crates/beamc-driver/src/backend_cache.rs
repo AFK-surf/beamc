@@ -48,7 +48,7 @@ use beamc_core::mach::{
     RegAllocSource, SwitchTableKind, SwitchValKind, SymRef,
 };
 use beamc_core::ssa::{
-    BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef,
+    BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordName, RecordRef, RecordScope,
     SsaFunction, SsaInstr, SsaProgram, SsaTerm, TypeTest, ValType,
 };
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
@@ -59,7 +59,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v19";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v20";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -677,32 +677,57 @@ fn get_bs_kind(r: &mut R) -> Option<BsKind> {
     })
 }
 
-fn put_record_ref(w: &mut W, r: &RecordRef) {
+fn put_record_name(w: &mut W, r: &RecordName) {
     w.u32(r.mod_atom);
     w.u32(r.name_atom);
 }
 
-fn get_record_ref(r: &mut R) -> Option<RecordRef> {
-    Some(RecordRef {
+fn get_record_name(r: &mut R) -> Option<RecordName> {
+    Some(RecordName {
         mod_atom: r.u32()?,
         name_atom: r.u32()?,
     })
 }
 
-fn put_opt_record(w: &mut W, r: &Option<RecordRef>) {
+fn put_record_ref(w: &mut W, r: &RecordRef) {
     match r {
-        None => w.u8(0),
-        Some(x) => {
+        RecordRef::Any => w.u8(0),
+        RecordRef::Local(x) => {
             w.u8(1);
-            put_record_ref(w, x);
+            put_record_name(w, x);
+        }
+        RecordRef::External(x) => {
+            w.u8(2);
+            put_record_name(w, x);
         }
     }
 }
 
-fn get_opt_record(r: &mut R) -> Option<Option<RecordRef>> {
+fn get_record_ref(r: &mut R) -> Option<RecordRef> {
     match r.u8()? {
-        0 => Some(None),
-        1 => Some(Some(get_record_ref(r)?)),
+        0 => Some(RecordRef::Any),
+        1 => Some(RecordRef::Local(get_record_name(r)?)),
+        2 => Some(RecordRef::External(get_record_name(r)?)),
+        _ => None,
+    }
+}
+
+fn put_record_scope(w: &mut W, s: &RecordScope) {
+    match s {
+        RecordScope::External => w.u8(0),
+        RecordScope::Module { mod_atom } => {
+            w.u8(1);
+            w.u32(*mod_atom);
+        }
+    }
+}
+
+fn get_record_scope(r: &mut R) -> Option<RecordScope> {
+    match r.u8()? {
+        0 => Some(RecordScope::External),
+        1 => Some(RecordScope::Module {
+            mod_atom: r.u32()?,
+        }),
         _ => None,
     }
 }
@@ -725,9 +750,12 @@ fn put_prim(w: &mut W, p: &PrimOp) {
         }
         PrimOp::IsNativeRecord(r) => {
             w.u8(4);
-            put_record_ref(w, r);
+            put_record_name(w, r);
         }
-        PrimOp::IsRecordAccessible => w.u8(5),
+        PrimOp::IsRecordAccessible(s) => {
+            w.u8(5);
+            put_record_scope(w, s);
+        }
         PrimOp::Cmp(c) => {
             w.u8(6);
             put_cmp(w, *c);
@@ -756,7 +784,7 @@ fn put_prim(w: &mut W, p: &PrimOp) {
             keys,
         } => {
             w.u8(13);
-            put_opt_record(w, record);
+            put_record_ref(w, record);
             w.bool(*create);
             w.u32s(keys);
         }
@@ -766,7 +794,7 @@ fn put_prim(w: &mut W, p: &PrimOp) {
         }
         PrimOp::GetRecordField { record, field } => {
             w.u8(15);
-            put_opt_record(w, record);
+            put_record_ref(w, record);
             w.u32(*field);
         }
         PrimOp::GetException => w.u8(16),
@@ -923,8 +951,8 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
             arity: r.u32()?,
             tag_atom: r.u32()?,
         },
-        4 => PrimOp::IsNativeRecord(get_record_ref(r)?),
-        5 => PrimOp::IsRecordAccessible,
+        4 => PrimOp::IsNativeRecord(get_record_name(r)?),
+        5 => PrimOp::IsRecordAccessible(get_record_scope(r)?),
         6 => PrimOp::Cmp(get_cmp(r)?),
         7 => PrimOp::HasMapFields,
         8 => PrimOp::TupleSetElement { idx: r.u32()? },
@@ -937,13 +965,13 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
         11 => PrimOp::MapPutAssoc,
         12 => PrimOp::MapPutExact,
         13 => PrimOp::PutRecord {
-            record: get_opt_record(r)?,
+            record: get_record_ref(r)?,
             create: r.bool()?,
             keys: r.u32s()?,
         },
         14 => PrimOp::GetRecordElements { keys: r.u32s()? },
         15 => PrimOp::GetRecordField {
-            record: get_opt_record(r)?,
+            record: get_record_ref(r)?,
             field: r.u32()?,
         },
         16 => PrimOp::GetException,
@@ -2297,7 +2325,7 @@ mod tests {
             prims: vec![
                 PrimOp::TypeTest(TypeTest::Map),
                 PrimOp::PutRecord {
-                    record: Some(RecordRef {
+                    record: RecordRef::External(RecordName {
                         mod_atom: 1,
                         name_atom: 2,
                     }),

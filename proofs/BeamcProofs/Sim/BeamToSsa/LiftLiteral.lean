@@ -7145,6 +7145,38 @@ def finishGuard (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
 private def twoGuardArgs (first second : ssa.ValId) : alloc.vec.Vec ssa.ValId :=
   alloc.slice.Slice.into_vec (Array.to_slice (Array.make 2#usize [first, second]))
 
+private def badRecordScope (state : FnLift) (input : LiftInput) (index : Usize) :
+    LiftResult Unit :=
+  Std.bind (FnLift.err state input (toStr "invalid record accessibility scope") index)
+    fun ce => ok (.Err ce, state)
+
+private def recordAccessibleGuard (state : FnLift) (input : LiftInput)
+    (args : Slice beam.BeamArg) (index : Usize) (first : ssa.ValId) :
+    beam.BeamArg → LiftResult Unit
+  | .LiteralInt _ => badRecordScope state input index
+  | .BigInt _ => badRecordScope state input index
+  | .Atom i =>
+    Std.bind (FnLift.atom_name state input (.Atom i)) fun atomName =>
+    Std.bind (Str.Insts.CoreCmpPartialEqStr.eq atomName (toStr "external")) fun external =>
+    if external then
+      finishGuard state input args index (.IsRecordAccessible .External)
+        (LiftGuard.singletonArgument first)
+    else
+      finishGuard state input args index (.IsRecordAccessible (.Module input.mc.mod_atom))
+        (LiftGuard.singletonArgument first)
+  | .XReg _ => badRecordScope state input index
+  | .YReg _ => badRecordScope state input index
+  | .FReg _ => badRecordScope state input index
+  | .Label _ => badRecordScope state input index
+  | .LiteralRef _ => badRecordScope state input index
+  | .FloatBits _ => badRecordScope state input index
+  | .List _ => badRecordScope state input index
+  | .AllocList _ => badRecordScope state input index
+  | .TypedReg _ _ _ => badRecordScope state input index
+  | .Unsigned _ => badRecordScope state input index
+  | .Nil => badRecordScope state input index
+  | .Char _ => badRecordScope state input index
+
 private def extendGuard (kind : ExtendedGuard) (state : FnLift) (input : LiftInput)
     (args : Slice beam.BeamArg) (index : Usize) (first : ssa.ValId) : LiftResult Unit :=
   match kind with
@@ -7152,8 +7184,10 @@ private def extendGuard (kind : ExtendedGuard) (state : FnLift) (input : LiftInp
     continueLift (readGuardArg state input args 2#usize index) fun second after =>
       finishGuard after input args index .IsFunctionArity (twoGuardArgs first second)
   | .recordAccessible =>
-    continueLift (readGuardArg state input args 2#usize index) fun second after =>
-      finishGuard after input args index .IsRecordAccessible (twoGuardArgs first second)
+    -- The scope is a static atom (`emu/ops.tab`, `erl_record.c:452-468`): `external` tests
+    -- for an exported record, any other atom for one of the current module.
+    Std.bind (Slice.index_usize args 2#usize) fun scopeArg =>
+      recordAccessibleGuard state input args index first scopeArg
   | .taggedTuple =>
     continueLift (readGuardAtom state input args 3#usize index) fun atom after => do
       let countArg ← Slice.index_usize args 2#usize
@@ -7191,7 +7225,8 @@ private theorem lift_extended_guard_eq (kind : ExtendedGuard) (state : FnLift) (
   cases kind <;> simp only [extendedGuardOpcode] <;> unfold FnLift.lift_guard <;>
     beamc_lift_reduce_head <;>
     simp only [extendGuard, continueLift, readGuardArg, readGuardAtom, readGuardKeys,
-      finishGuard, twoGuardArgs, LiftGuard.singletonArgument, Std.bind_assoc, bind_ok, lift,
+      finishGuard, twoGuardArgs, recordAccessibleGuard, badRecordScope, LiftGuard.singletonArgument,
+      Std.bind_assoc, bind_ok, lift,
       alloc.boxed.Box.new_uninit, alloc.boxed.BoxMaybeUninit.write, uncurry_apply_pair]
   all_goals repeat' first
     | rfl
@@ -7300,7 +7335,32 @@ theorem extended_guard_dispatch_relocated {base delta : U32} {source shifted aft
   case' functionArity =>
     change continueLift _ _ = _ at guard movedGuard
   case' recordAccessible =>
-    change continueLift _ _ = _ at guard movedGuard
+    change Std.bind (Slice.index_usize _ 2#usize) _ = _ at guard movedGuard
+    obtain ⟨scopeArg, scopeFound, guard⟩ := (bind_eq_ok _ _ _).mp guard
+    obtain ⟨movedScopeArg, movedScopeFound, movedGuard⟩ := (bind_eq_ok _ _ _).mp movedGuard
+    obtain rfl := Result.ok_injective (scopeFound.symm.trans movedScopeFound)
+    cases scopeArg
+    case' Atom atom =>
+      simp only [recordAccessibleGuard] at guard movedGuard
+      obtain ⟨atomName, named, guard⟩ := (bind_eq_ok _ _ _).mp guard
+      obtain ⟨movedAtomName, movedNamed, movedGuard⟩ := (bind_eq_ok _ _ _).mp movedGuard
+      -- `atom_name` reads only the module's atom table, which relocation leaves alone.
+      have sameName : readState.atom_name input (.Atom atom) =
+          movedReadState.atom_name shiftedInput (.Atom atom) := by
+        simp only [FnLift.atom_name, sameCode]
+      rw [sameName] at named
+      obtain rfl := Result.ok_injective (named.symm.trans movedNamed)
+      obtain ⟨external, compared, guard⟩ := (bind_eq_ok _ _ _).mp guard
+      obtain ⟨movedExternal, movedCompared, movedGuard⟩ := (bind_eq_ok _ _ _).mp movedGuard
+      obtain rfl := Result.ok_injective (compared.symm.trans movedCompared)
+      rw [sameContext] at guard
+      cases external <;>
+        simp only [Bool.false_eq_true, ↓reduceIte] at guard movedGuard <;>
+        exact finish_guard_relocated reads sameCode guard movedGuard
+    all_goals
+      simp only [recordAccessibleGuard, badRecordScope] at guard
+      obtain ⟨_, _, guard⟩ := (bind_eq_ok _ _ _).mp guard
+      cases Result.ok_injective guard
   case' taggedTuple =>
     obtain ⟨atom, _, tag, test⟩ := lift_continue_success guard
     obtain ⟨movedAtom, _, movedTag, movedTest⟩ := lift_continue_success movedGuard

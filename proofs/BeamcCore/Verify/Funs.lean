@@ -1506,19 +1506,49 @@ def encode.put_bytes_padded
   let out2 ← encode.put_bytes_padded_loop0 out1 bs 0#usize
   encode.put_bytes_padded_loop1 out2
 
+/-- [beamc_core::encode::RECORD_REF_ANY]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_REF_ANY : Std.U32 := 0#u32
+
+/-- [beamc_core::encode::RECORD_REF_LOCAL]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_REF_LOCAL : Std.U32 := 1#u32
+
+/-- [beamc_core::encode::RECORD_REF_EXTERNAL]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_REF_EXTERNAL : Std.U32 := 2#u32
+
+/-- [beamc_core::encode::RECORD_SCOPE_EXTERNAL]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def encode.RECORD_SCOPE_EXTERNAL : Std.U32 := 0#u32
+
+/-- [beamc_core::encode::RECORD_SCOPE_MODULE]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.RECORD_SCOPE_MODULE : Std.U32 := 1#u32
+
 /-- [beamc_core::encode::put_record_ref]:
     Source: 'crates/beamc-core/src/encode/mod.rs' -/
 def encode.put_record_ref
-  (out : alloc.vec.Vec Std.U8) (r : Option ssa.RecordRef) :
+  (out : alloc.vec.Vec Std.U8) (r : ssa.RecordRef) :
   Result (alloc.vec.Vec Std.U8)
   := do
   match r with
-  | none =>
-    let out1 ← encode.put_u32 out 0#u32
+  | ssa.RecordRef.Any =>
+    let out1 ← encode.put_u32 out encode.RECORD_REF_ANY
     let out2 ← encode.put_u32 out1 0#u32
     encode.put_u32 out2 0#u32
-  | some x =>
-    let out1 ← encode.put_u32 out 1#u32
+  | ssa.RecordRef.Local x =>
+    let out1 ← encode.put_u32 out encode.RECORD_REF_LOCAL
+    let out2 ← encode.put_u32 out1 x.mod_atom
+    encode.put_u32 out2 x.name_atom
+  | ssa.RecordRef.External x =>
+    let out1 ← encode.put_u32 out encode.RECORD_REF_EXTERNAL
     let out2 ← encode.put_u32 out1 x.mod_atom
     encode.put_u32 out2 x.name_atom
 
@@ -1639,7 +1669,16 @@ def encode.serialize_prim
     let out1 ← encode.put_u32 out r.mod_atom
     let out2 ← encode.put_u32 out1 r.name_atom
     ok (5#u32, out2)
-  | ssa.PrimOp.IsRecordAccessible => ok (6#u32, out)
+  | ssa.PrimOp.IsRecordAccessible scope =>
+    match scope with
+    | ssa.RecordScope.External =>
+      let out1 ← encode.put_u32 out encode.RECORD_SCOPE_EXTERNAL
+      let out2 ← encode.put_u32 out1 0#u32
+      ok (6#u32, out2)
+    | ssa.RecordScope.Module mod_atom =>
+      let out1 ← encode.put_u32 out encode.RECORD_SCOPE_MODULE
+      let out2 ← encode.put_u32 out1 mod_atom
+      ok (6#u32, out2)
   | ssa.PrimOp.Cmp c =>
     let code ←
       match c with
@@ -8929,7 +8968,7 @@ def encode.verify.lits.immediate
   | ssa.LitNode.Binary _ _ => ok none
   | ssa.LitNode.Map _ _ => ok none
   | ssa.LitNode.ExternalFun _ _ _ => ok none
-  | ssa.LitNode.NativeRecord _ _ _ _ => ok none
+  | ssa.LitNode.NativeRecord _ _ _ _ _ => ok none
 
 /-- [beamc_core::encode::verify::lits::bind]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -9227,7 +9266,8 @@ def encode.verify.lits.object_loop2
 def encode.verify.lits.object_loop3.body
   (a : encode.verify.lits.Areas) (v : alloc.vec.Vec encode.verify.lits.Place)
   (v1 : alloc.vec.Vec Std.U32) (b : Bool) (i : Std.U32)
-  (field_atoms : alloc.vec.Vec Std.U32) (ok1 : Bool) (k : Std.Usize) :
+  (field_atoms : alloc.vec.Vec Std.U32) (fields_at : Std.Usize) (ok1 : Bool)
+  (k : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let i1 := alloc.vec.Vec.len field_atoms
@@ -9235,7 +9275,7 @@ def encode.verify.lits.object_loop3.body
   then
     if ok1
     then
-      let i2 ← 3#usize + k
+      let i2 ← fields_at + k
       let i3 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
           field_atoms k
@@ -9254,12 +9294,13 @@ def encode.verify.lits.object_loop3.body
 def encode.verify.lits.object_loop3
   (a : encode.verify.lits.Areas) (v : alloc.vec.Vec encode.verify.lits.Place)
   (v1 : alloc.vec.Vec Std.U32) (b : Bool) (i : Std.U32)
-  (field_atoms : alloc.vec.Vec Std.U32) (ok1 : Bool) (k : Std.Usize) :
+  (field_atoms : alloc.vec.Vec Std.U32) (ok1 : Bool) (fields_at : Std.Usize)
+  (k : Std.Usize) :
   Result Bool
   := do
   loop
     (fun (ok2, k1) => encode.verify.lits.object_loop3.body a v v1 b i
-      field_atoms ok2 k1)
+      field_atoms fields_at ok2 k1)
     (ok1, k)
 
 /-- [beamc_core::encode::verify::lits::object]: loop body 4:
@@ -9268,7 +9309,8 @@ def encode.verify.lits.object_loop3
 def encode.verify.lits.object_loop4.body
   (lits : Slice ssa.LitNode) (b : Bool) (i : Std.U32)
   (field_atoms : alloc.vec.Vec Std.U32) (values : alloc.vec.Vec Std.U32)
-  (c : encode.verify.lits.Check) (ok1 : Bool) (k : Std.Usize) :
+  (fields_at : Std.Usize) (c : encode.verify.lits.Check) (ok1 : Bool)
+  (k : Std.Usize) :
   Result (ControlFlow (encode.verify.lits.Check × Bool × Std.Usize) (Bool ×
     encode.verify.lits.Check))
   := do
@@ -9278,7 +9320,7 @@ def encode.verify.lits.object_loop4.body
     if ok1
     then
       let i2 := alloc.vec.Vec.len field_atoms
-      let i3 ← 3#usize + i2
+      let i3 ← fields_at + i2
       let i4 ← i3 + k
       let i5 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
@@ -9296,12 +9338,13 @@ def encode.verify.lits.object_loop4.body
 def encode.verify.lits.object_loop4
   (lits : Slice ssa.LitNode) (c : encode.verify.lits.Check) (b : Bool)
   (i : Std.U32) (field_atoms : alloc.vec.Vec Std.U32)
-  (values : alloc.vec.Vec Std.U32) (ok1 : Bool) (k : Std.Usize) :
+  (values : alloc.vec.Vec Std.U32) (ok1 : Bool) (fields_at : Std.Usize)
+  (k : Std.Usize) :
   Result (Bool × encode.verify.lits.Check)
   := do
   loop
     (fun (c1, ok2, k1) => encode.verify.lits.object_loop4.body lits b i
-      field_atoms values c1 ok2 k1)
+      field_atoms values fields_at c1 ok2 k1)
     (c, ok1, k)
 
 /-- [beamc_core::encode::verify::lits::object]:
@@ -9476,7 +9519,11 @@ def encode.verify.lits.object
         else ok (false, c)
       else ok (false, c)
     else ok (false, c)
-  | ssa.LitNode.NativeRecord mod_atom name_atom field_atoms values =>
+  | ssa.LitNode.NativeRecord mod_atom name_atom exported field_atoms values =>
+    let exported_atom ←
+      if exported
+      then ok beamc_core.abi.ATOM_TRUE
+      else ok beamc_core.abi.ATOM_FALSE
     let ok1 ←
       if tag = beamc_core.abi.TAG_PRIMARY_BOXED
       then
@@ -9488,29 +9535,46 @@ def encode.verify.lits.object
           let i6 := alloc.vec.Vec.len field_atoms
           let i7 ← lift (UScalar.cast .U64 i6)
           let i8 ← 2#u64 * i7
-          let i9 ← 2#u64 + i8
+          let i9 ← beamc_core.abi.NATIVE_RECORD_FIXED_WORDS + i8
           let i10 ← beamc_core.abi.HDR_NATIVE_RECORD
           let i11 ← beamc_core.abi.make_header i10 i9
           let b ←
             encode.verify.lits.imm c { «at» with offset := i3 } 0#usize i11
           if b
           then
-            let i12 ← beamc_core.abi.encode_atom mod_atom
+            let i12 ←
+              lift (UScalar.cast .Usize beamc_core.abi.NATIVE_RECORD_MODULE_WORD)
+            let i13 ← 1#usize + i12
+            let i14 ← beamc_core.abi.encode_atom mod_atom
             let b1 ←
-              encode.verify.lits.imm c { «at» with offset := i3 } 1#usize i12
+              encode.verify.lits.imm c { «at» with offset := i3 } i13 i14
             if b1
             then
-              let i13 ← beamc_core.abi.encode_atom name_atom
-              encode.verify.lits.imm c { «at» with offset := i3 } 2#usize i13
+              let i15 ←
+                lift (UScalar.cast .Usize beamc_core.abi.NATIVE_RECORD_NAME_WORD)
+              let i16 ← 1#usize + i15
+              let i17 ← beamc_core.abi.encode_atom name_atom
+              let b2 ←
+                encode.verify.lits.imm c { «at» with offset := i3 } i16 i17
+              if b2
+              then
+                let i18 ←
+                  lift (UScalar.cast .Usize beamc_core.abi.NATIVE_RECORD_EXPORTED_WORD)
+                let i19 ← 1#usize + i18
+                let i20 ← beamc_core.abi.encode_atom exported_atom
+                encode.verify.lits.imm c { «at» with offset := i3 } i19 i20
+              else ok false
             else ok false
           else ok false
         else ok false
       else ok false
+    let i4 ← lift (UScalar.cast .Usize beamc_core.abi.NATIVE_RECORD_FIXED_WORDS)
+    let fields_at ← 1#usize + i4
     let ok2 ←
       encode.verify.lits.object_loop3 c.areas c.place c.work «at».readonly i3
-        field_atoms ok1 0#usize
+        field_atoms ok1 fields_at 0#usize
     encode.verify.lits.object_loop4 lits c «at».readonly i3 field_atoms
-      values ok2 0#usize
+      values ok2 fields_at 0#usize
 
 /-- [beamc_core::encode::verify::lits::has_prefix]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/

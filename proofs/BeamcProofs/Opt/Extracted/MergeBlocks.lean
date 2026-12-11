@@ -51,14 +51,14 @@ private theorem clone_prim (op : ssa.PrimOp) : ssa.PrimOp.Insts.CoreCloneClone.c
   have bytes := clone_vec core.clone.CloneU8 (fun _ => rfl)
   have segments := clone_vec ssa.BsSegment.Insts.CoreCloneClone clone_segment
   have indices := clone_vec core.clone.CloneU32 (fun _ => rfl)
-  have records := clone_opt ssa.RecordRef.Insts.CoreCloneClone (fun _ => rfl)
   cases op <;> simp [ssa.PrimOp.Insts.CoreCloneClone.clone,
     ssa.FloatOp.Insts.CoreCloneClone.clone, ssa.CmpOp.Insts.CoreCloneClone.clone,
     ssa.BsKind.Insts.CoreCloneClone.clone, ssa.IntBitOp.Insts.CoreCloneClone.clone,
     ssa.InlineBif.Insts.CoreCloneClone.clone,
     ssa.TypeTest.Insts.CoreCloneClone.clone, core.clone.impls.CloneU64.clone,
     core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone,
-    ssa.RecordRef.Insts.CoreCloneClone.clone, bytes, segments, indices, records, lift, bind_ok]
+    ssa.RecordRef.Insts.CoreCloneClone.clone, ssa.RecordName.Insts.CoreCloneClone.clone,
+    ssa.RecordScope.Insts.CoreCloneClone.clone, bytes, segments, indices, lift, bind_ok]
 
 /-- Production cloning preserves every SSA instruction, including the
 nested operands and metadata copied by code motion. -/

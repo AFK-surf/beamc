@@ -571,7 +571,7 @@ fn b_is_function2(_: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_is_record2(_: &mut Process, a: &[Eterm]) -> BifResult {
     let r = a[0];
     if r.is_record() {
-        return Ok(Eterm::from_bool(record::desc_of(r).name == a[1]));
+        return Ok(Eterm::from_bool(record::name(r) == a[1]));
     }
     // Classic tuple records.
     Ok(Eterm::from_bool(
@@ -581,8 +581,9 @@ fn b_is_record2(_: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_is_record3(_: &mut Process, a: &[Eterm]) -> BifResult {
     let r = a[0];
     if r.is_record() {
-        let d = record::desc_of(r);
-        return Ok(Eterm::from_bool(d.module == a[1] && d.name == a[2]));
+        return Ok(Eterm::from_bool(
+            record::module(r) == a[1] && record::name(r) == a[2],
+        ));
     }
     let n = as_usize(a[2]).unwrap_or(usize::MAX);
     Ok(Eterm::from_bool(
@@ -2388,8 +2389,7 @@ fn record_err(p: &mut Process, rec: Eterm, e: record::RecordError) -> Exc {
             Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), rec)
         }
         record::RecordError::BadField(f) => {
-            let d = record::desc_of(rec);
-            let mn = heap::make_tuple(p, &[d.module, d.name]);
+            let mn = heap::make_tuple(p, &[record::module(rec), record::name(rec)]);
             let inner = heap::make_tuple(p, &[mn, f]);
             Exc::error2(p, crate::atom!("badfield"), inner)
         }
@@ -2400,11 +2400,10 @@ fn record_err(p: &mut Process, rec: Eterm, e: record::RecordError) -> Exc {
 // `is_exported/1` raise `{badrecord, Arg}` on a non-record.
 fn b_records_get(_: &mut Process, a: &[Eterm]) -> BifResult {
     let (key, rec) = (a[0], a[1]);
-    if !rec.is_record() || !key.is_atom() {
+    if !rec.is_record() {
         return Err(Exc::badarg());
     }
-    record::desc_of(rec)
-        .field_index(key)
+    record::field_index(rec, key)
         .map(|i| record::value(rec, i))
         .ok_or_else(Exc::badarg)
 }
@@ -2412,25 +2411,27 @@ fn b_records_get_module(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
         return Err(Exc::badarg());
     }
-    Ok(record::desc_of(a[0]).module)
+    Ok(record::module(a[0]))
 }
 fn b_records_get_name(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
         return Err(Exc::badarg());
     }
-    Ok(record::desc_of(a[0]).name)
+    Ok(record::name(a[0]))
 }
 fn b_records_is_exported(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
         return Err(record_err(p, a[0], record::RecordError::BadRecord));
     }
-    Ok(Eterm::from_bool(record::desc_of(a[0]).exported))
+    Ok(Eterm::from_bool(record::exported(a[0])))
 }
 fn b_records_get_field_names(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_record() {
         return Err(record_err(p, a[0], record::RecordError::BadRecord));
     }
-    let f = record::desc_of(a[0]).fields.clone();
+    let f: Vec<Eterm> = (0..record::field_count(a[0]))
+        .map(|i| record::field(a[0], i))
+        .collect();
     Ok(heap::make_list(p, &f))
 }
 /// `records:update(Rec, Module, Name, #{Field => Value})`; `Name = '_'` skips the
@@ -2440,11 +2441,9 @@ fn b_records_update(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !rec.is_record() {
         return Err(record_err(p, rec, record::RecordError::BadRecord));
     }
-    if name != crate::atom!("_") {
-        let d = record::desc_of(rec);
-        if !module.is_atom() || !name.is_atom() || d.module != module || d.name != name {
-            return Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), name));
-        }
+    // Module and name atoms are compared with the record's (non-atoms never match).
+    if name != crate::atom!("_") && (record::module(rec) != module || record::name(rec) != name) {
+        return Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), name));
     }
     if !ups.is_map() {
         return Err(badmap(p, ups));
@@ -2496,9 +2495,7 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
     if ids.windows(2).any(|w| w[0] == w[1]) {
         return Err(Exc::badarg());
     }
-    let d = record::desc(record::register(module, name, exported, &keys))
-        .expect("record descriptor registered");
-    Ok(record::make(p, d, &vals))
+    Ok(record::make(p, module, name, exported, &keys, &vals))
 }
 
 // ---- processes ----
@@ -3032,21 +3029,24 @@ fn display_into(root: Eterm, out: &mut String) {
                         }
                     }
                 } else if t.is_record() {
-                    let d = record::desc_of(t);
+                    // `erl_printf_term.c` `RECORD_DEF`: `#M:N{K=V,...}` with the keys in the
+                    // definition's atom index order.
                     let _ = write!(out, "#");
                     stack.push(DisplayTask::Text("}"));
-                    for i in (0..d.fields.len()).rev() {
+                    let mut order: Vec<usize> = (0..record::field_count(t)).collect();
+                    order.sort_by_key(|&i| record::field(t, i).atom_id());
+                    for (k, &i) in order.iter().enumerate().rev() {
                         stack.push(DisplayTask::Term(record::value(t, i)));
-                        stack.push(DisplayTask::Text(" = "));
-                        stack.push(DisplayTask::Term(d.fields[i]));
-                        if i > 0 {
+                        stack.push(DisplayTask::Text("="));
+                        stack.push(DisplayTask::Term(record::field(t, i)));
+                        if k > 0 {
                             stack.push(DisplayTask::Text(","));
                         }
                     }
                     stack.push(DisplayTask::Text("{"));
-                    stack.push(DisplayTask::Term(d.name));
+                    stack.push(DisplayTask::Term(record::name(t)));
                     stack.push(DisplayTask::Text(":"));
-                    stack.push(DisplayTask::Term(d.module));
+                    stack.push(DisplayTask::Term(record::module(t)));
                 } else {
                     let _ = write!(out, "{t}");
                 }

@@ -519,7 +519,7 @@ fn instr_class(
                 | PrimOp::BsGet { .. }
                 | PrimOp::BsSkip { .. } => "BsMatch".into(),
                 PrimOp::IsNativeRecord(_)
-                | PrimOp::IsRecordAccessible
+                | PrimOp::IsRecordAccessible(_)
                 | PrimOp::UpdateRecord { .. }
                 | PrimOp::PutRecord { .. }
                 | PrimOp::GetRecordElements { .. }

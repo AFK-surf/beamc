@@ -5346,8 +5346,8 @@ def opt.wf.instr_escapes_ctx
         let s := alloc.vec.Vec.deref uses2
         let b1 ← opt.wf.any_ctx s is_ctx
         ok (b1, uses2)
-    | ssa.PrimOp.IsRecordAccessible =>
-      let b ← lower_rt.is_bs_op ssa.PrimOp.IsRecordAccessible
+    | ssa.PrimOp.IsRecordAccessible _ =>
+      let b ← lower_rt.is_bs_op po
       if b
       then
         let i := alloc.vec.Vec.len args
@@ -6759,7 +6759,7 @@ def opt.wf.has_bs_start_match_loop0_loop0.body
           | ssa.PrimOp.TestArity _ => ok false
           | ssa.PrimOp.IsTaggedTuple _ _ => ok false
           | ssa.PrimOp.IsNativeRecord _ => ok false
-          | ssa.PrimOp.IsRecordAccessible => ok false
+          | ssa.PrimOp.IsRecordAccessible _ => ok false
           | ssa.PrimOp.Cmp _ => ok false
           | ssa.PrimOp.HasMapFields => ok false
           | ssa.PrimOp.TupleSetElement _ => ok false
@@ -7104,7 +7104,7 @@ def opt.wf.Ctx.prim_results
   | ssa.PrimOp.TestArity _ => opt.wf.Ctx.guard_result self dsts
   | ssa.PrimOp.IsTaggedTuple _ _ => opt.wf.Ctx.guard_result self dsts
   | ssa.PrimOp.IsNativeRecord _ => opt.wf.Ctx.guard_result self dsts
-  | ssa.PrimOp.IsRecordAccessible => opt.wf.Ctx.guard_result self dsts
+  | ssa.PrimOp.IsRecordAccessible _ => opt.wf.Ctx.guard_result self dsts
   | ssa.PrimOp.Cmp _ => opt.wf.Ctx.guard_result self dsts
   | ssa.PrimOp.HasMapFields => opt.wf.Ctx.guard_result self dsts
   | ssa.PrimOp.TupleSetElement _ => opt.wf.Ctx.terms self dsts 1#usize
@@ -8189,11 +8189,10 @@ def opt.wf.Ctx.instr
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame CompileError) residual
-          | ssa.PrimOp.IsRecordAccessible =>
+          | ssa.PrimOp.IsRecordAccessible _ =>
             let s2 := alloc.vec.Vec.deref dsts
             let s3 := alloc.vec.Vec.deref args
-            let r2 ←
-              opt.wf.Ctx.prim_results self ssa.PrimOp.IsRecordAccessible s2 s3
+            let r2 ← opt.wf.Ctx.prim_results self op s2 s3
             let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
             match cf2 with
             | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -9976,12 +9975,10 @@ def opt.wf.Ctx.instr
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame CompileError) residual
-            | ssa.PrimOp.IsRecordAccessible =>
+            | ssa.PrimOp.IsRecordAccessible _ =>
               let s2 := alloc.vec.Vec.deref dsts
               let s3 := alloc.vec.Vec.deref args
-              let r3 ←
-                opt.wf.Ctx.prim_results self ssa.PrimOp.IsRecordAccessible s2
-                  s3
+              let r3 ← opt.wf.Ctx.prim_results self op s2 s3
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf3 with
               | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -11754,7 +11751,7 @@ def opt.wf.instr_atoms_below
     | ssa.PrimOp.TestArity _ => ok true
     | ssa.PrimOp.IsTaggedTuple _ _ => ok true
     | ssa.PrimOp.IsNativeRecord _ => ok true
-    | ssa.PrimOp.IsRecordAccessible => ok true
+    | ssa.PrimOp.IsRecordAccessible _ => ok true
     | ssa.PrimOp.Cmp _ => ok true
     | ssa.PrimOp.HasMapFields => ok true
     | ssa.PrimOp.TupleSetElement _ => ok true

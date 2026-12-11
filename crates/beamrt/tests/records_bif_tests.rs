@@ -211,3 +211,42 @@ fn records_accessors_and_update_match_otp() {
         );
     });
 }
+
+/// `is_exported` belongs to each record: creating the same shape with the other flag leaves
+/// earlier records alone, and the two are different terms.
+#[test]
+fn records_keep_their_own_is_exported() {
+    run(|p| {
+        let (m, q, x) = (atom("m"), atom("q"), atom("x"));
+        let x1 = pair(p, x, 1);
+        let fs = p.list(&[x1]);
+        let yes = exported(p, true);
+        let no = exported(p, false);
+        let t = p.call_bif("records", "create", &[m, q, fs, yes]).unwrap();
+        let f = p.call_bif("records", "create", &[m, q, fs, no]).unwrap();
+        let is_exp = |p: &mut Proc, r: E| p.call_bif("records", "is_exported", &[r]).unwrap();
+        assert_eq!(is_exp(p, t), E::TRUE);
+        assert_eq!(is_exp(p, f), E::FALSE);
+        assert!(!beamrt::term::eq_exact(t, f));
+    });
+}
+
+/// With several unknown fields `update/4` reports one of them (OTP takes the first in map key
+/// order, atom index order for atoms: `erl_record.c:836-915`).
+#[test]
+fn records_update_reports_one_unknown_field() {
+    run(|p| {
+        let (m, q, x) = (atom("m"), atom("q"), atom("x"));
+        let x1 = pair(p, x, 1);
+        let fs = p.list(&[x1]);
+        let yes = exported(p, true);
+        let r = p.call_bif("records", "create", &[m, q, fs, yes]).unwrap();
+        let (a, b) = (atom("zz_a"), atom("zz_b"));
+        let ups = map(p, &[(a, E::small(1)), (b, E::small(2))]);
+        let got = show(p.call_bif("records", "update", &[r, m, q, ups]));
+        assert!(
+            got == "{error,{badfield,{{m,q},zz_a}}}" || got == "{error,{badfield,{{m,q},zz_b}}}",
+            "{got}"
+        );
+    });
+}

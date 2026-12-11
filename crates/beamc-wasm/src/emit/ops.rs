@@ -1009,7 +1009,7 @@ impl Emitter<'_, '_> {
             }
             PrimOp::IsFunctionArity
             | PrimOp::IsNativeRecord(_)
-            | PrimOp::IsRecordAccessible
+            | PrimOp::IsRecordAccessible(_)
             | PrimOp::HasMapFields
             | PrimOp::TupleSetElement { .. }
             | PrimOp::UpdateRecord { .. }

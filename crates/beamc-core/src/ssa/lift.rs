@@ -16,7 +16,8 @@ use super::program::{
     XA_SEND, XA_TRY_CLAUSE,
 };
 use super::{
-    BlockId, BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, LitNode, PrimOp, RecordRef,
+    BlockId, BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, LitNode, PrimOp, RecordName, RecordRef,
+    RecordScope,
     SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId,
     ValType, BS_FLAG_DEFAULT_SIZE, BS_FLAG_LITTLE, BS_FLAG_NATIVE, BS_FLAG_SIGNED,
 };
@@ -2435,13 +2436,13 @@ impl FnLift {
         input: LiftInput<'_>,
         a: &BeamArg,
         at: usize,
-    ) -> Result<Option<RecordRef>, CompileError> {
+    ) -> Result<RecordRef, CompileError> {
         match a {
             BeamArg::Atom(i) => {
                 if input.m.atoms[*i as usize] == "_" {
-                    Ok(None)
+                    Ok(RecordRef::Any)
                 } else {
-                    Ok(Some(RecordRef {
+                    Ok(RecordRef::Local(RecordName {
                         mod_atom: input.mc.mod_atom,
                         name_atom: input.mc.atom_map[*i as usize],
                     }))
@@ -2452,10 +2453,12 @@ impl FnLift {
                 match self.lit(input, root) {
                     LitNode::Tuple(el) if el.len() == 2 => {
                         match (self.lit(input, el[0]), self.lit(input, el[1])) {
-                            (LitNode::Atom(mg), LitNode::Atom(ng)) => Ok(Some(RecordRef {
-                                mod_atom: *mg,
-                                name_atom: *ng,
-                            })),
+                            (LitNode::Atom(mg), LitNode::Atom(ng)) => {
+                                Ok(RecordRef::External(RecordName {
+                                    mod_atom: *mg,
+                                    name_atom: *ng,
+                                }))
+                            }
                             _ => Err(self.err(input, "invalid native record id literal", at)),
                         }
                     }
@@ -3131,7 +3134,7 @@ impl FnLift {
                 let name_atom = self.global_atom(input, &a[3], idx)?;
                 self.test(
                     input,
-                    PrimOp::IsNativeRecord(RecordRef {
+                    PrimOp::IsNativeRecord(RecordName {
                         mod_atom,
                         name_atom,
                     }),
@@ -3141,12 +3144,22 @@ impl FnLift {
                 )?;
             }
             OP_IS_RECORD_ACCESSIBLE => {
+                // OTP loads `external` as the exported-only test and any other scope atom as
+                // the current module (`$MODULE`), whatever its value.
                 let v = self.read(input, &a[1], idx)?;
-                let s = self.read(input, &a[2], idx)?;
+                let scope = match &a[2] {
+                    BeamArg::Atom(_) if self.atom_name(input, &a[2]) == "external" => {
+                        RecordScope::External
+                    }
+                    BeamArg::Atom(_) => RecordScope::Module {
+                        mod_atom: input.mc.mod_atom,
+                    },
+                    _ => return Err(self.err(input, "invalid record accessibility scope", idx)),
+                };
                 self.test(
                     input,
-                    PrimOp::IsRecordAccessible,
-                    alloc::vec![v, s],
+                    PrimOp::IsRecordAccessible(scope),
+                    alloc::vec![v],
                     label_of(&a[0]),
                     idx,
                 )?;
@@ -3809,6 +3822,12 @@ impl FnLift {
     ) -> Result<(), CompileError> {
         let record = self.record_ref(input, &a[1], idx)?;
         let create = matches!(a[2], BeamArg::Nil);
+        // OTP refuses to load a local creation (`#name{}`, or the anonymous `'_'`) of a record
+        // the module does not declare (`generators.tab` `create_local_record`): a compile
+        // error here, not a run-time `badrecord`. `{M, N}` creation is checked when it runs.
+        if create && !Self::creatable(input, &record, &a[1]) {
+            return Err(self.err(input, "native record creation of an undeclared local record", idx));
+        }
         let l = list_of(&a[5]);
         let mut args = Vec::new();
         if !create {
@@ -3828,6 +3847,24 @@ impl FnLift {
         );
         self.write(input, &a[3], d, idx)?;
         Ok(())
+    }
+
+    /// Whether `put_record` may create `record`: an external `{M, N}`, or a local name the
+    /// module declares in its `Recs` chunk.
+    fn creatable(input: LiftInput<'_>, record: &RecordRef, id: &BeamArg) -> bool {
+        match (record, id) {
+            (RecordRef::External(_), _) => true,
+            (RecordRef::Local(_), BeamArg::Atom(i)) => {
+                let mut r = 0;
+                let mut found = false;
+                while r < input.m.records.len() && !found {
+                    found = input.m.records[r].name_atom == *i;
+                    r += 1;
+                }
+                found
+            }
+            _ => false,
+        }
     }
 
     fn lift_update_record(

@@ -189,6 +189,29 @@ def abi.HDR_MAP : Result Std.U64 := 11#u64 <<< 2#i32
 @[global_simps, irreducible]
 def abi.HDR_NATIVE_RECORD : Result Std.U64 := 12#u64 <<< 2#i32
 
+/-- [beamc_core::abi::NATIVE_RECORD_MODULE_WORD]
+    Source: 'crates/beamc-core/src/abi.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi.NATIVE_RECORD_MODULE_WORD : Std.U64 := 0#u64
+
+/-- [beamc_core::abi::NATIVE_RECORD_NAME_WORD]
+    Source: 'crates/beamc-core/src/abi.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def abi.NATIVE_RECORD_NAME_WORD : Std.U64 := 1#u64
+
+/-- [beamc_core::abi::NATIVE_RECORD_EXPORTED_WORD]
+    Source: 'crates/beamc-core/src/abi.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi.NATIVE_RECORD_EXPORTED_WORD : Std.U64 := 2#u64
+
+/-- [beamc_core::abi::NATIVE_RECORD_FIXED_WORDS]
+    Source: 'crates/beamc-core/src/abi.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi.NATIVE_RECORD_FIXED_WORDS : Std.U64 := 3#u64
+
 /-- [beamc_core::abi::HDR_EXT_PID]
     Source: 'crates/beamc-core/src/abi.rs'
     Visibility: public -/

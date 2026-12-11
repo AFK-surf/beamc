@@ -161,7 +161,7 @@ private def literalNode (records : List ssa.SsaRecordDef) (earlier : Array (Opti
       return .map (← (keys.val.zip values.val).mapM fun (key, value) => do
         return (← child key, ← child value))
     | .ExternalFun m n arity => return .fn (.exported m.val n.val arity.val) []
-    | .NativeRecord m n names values =>
+    | .NativeRecord m n _ names values =>
       let layout ← records.find? fun r => r.mod_atom == m && r.name_atom == n
       if names.val.length ≠ values.val.length then
         none

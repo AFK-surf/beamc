@@ -214,7 +214,7 @@ fn reads(p: &SsaProgram, ins: &SsaInstr) -> Reads {
             | PrimOp::IsTaggedTuple { .. }
             | PrimOp::IsNativeRecord(_)
             | PrimOp::IsFunctionArity
-            | PrimOp::IsRecordAccessible
+            | PrimOp::IsRecordAccessible(_)
             | PrimOp::HasMapFields
             | PrimOp::MapGetElements
             | PrimOp::GetRecordElements { .. }

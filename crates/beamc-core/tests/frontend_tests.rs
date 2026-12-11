@@ -14,7 +14,7 @@ use beamc_core::beam::inflate::zlib_decompress;
 use beamc_core::beam::opcodes::{self, OPCODES};
 use beamc_core::beam::{decode_module, BeamArg, BeamInstr, BeamModule, BeamProgram};
 use beamc_core::ssa::{
-    lift_program, verify_function, BlockId, CallConv, FuncId, LitNode, PrimOp, RecordRef, SsaBlock,
+    lift_program, verify_function, BlockId, CallConv, FuncId, LitNode, PrimOp, RecordName, RecordRef, SsaBlock,
     SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType, WELL_KNOWN_ATOM_NAMES,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -619,21 +619,23 @@ fn proc_ring_semantics() {
 #[test]
 fn native_rec_semantics() {
     let p = lift(vec![load(&root_fixture("native_rec"))]);
-    let rec = RecordRef {
-        mod_atom: atom(&p, "native_rec"),
-        name_atom: atom(&p, "point"),
-    };
+    let (rec_mod, rec_name) = (atom(&p, "native_rec"), atom(&p, "point"));
+    // `#point{}` in its own module is the local form: matched by name only.
+    let rec = RecordRef::Local(RecordName {
+        mod_atom: rec_mod,
+        name_atom: rec_name,
+    });
     let (x, y) = (atom(&p, "x"), atom(&p, "y"));
     let np = func(&p, "native_rec", "new_point", 2);
     assert!(instrs(np).any(|i| matches!(i,
-        SsaInstr::Prim { op: PrimOp::PutRecord { record: Some(r), create: true, keys }, args, .. }
+        SsaInstr::Prim { op: PrimOp::PutRecord { record: r, create: true, keys }, args, .. }
             if *r == rec && keys == &vec![x, y] && args.len() == 2)));
     // Recs definitions survive lifting: #point{x = 0, y = 0}, not exported.
     assert_eq!(p.records.len(), 1);
     let rd = &p.records[0];
     assert_eq!(
         (rd.mod_atom, rd.name_atom, rd.exported),
-        (rec.mod_atom, rec.name_atom, false)
+        (rec_mod, rec_name, false)
     );
     assert_eq!(rd.field_atoms, vec![x, y]);
     assert_eq!(rd.field_defaults.len(), 2);
@@ -713,7 +715,7 @@ fn features_cover_all_lifted_constructs() {
     assert!(has_prim(anon, |o| matches!(
         o,
         PrimOp::PutRecord {
-            record: None,
+            record: RecordRef::Any,
             create: false,
             ..
         }
@@ -1193,4 +1195,23 @@ fn otp_corpus_decode_and_lift() {
         p.literals.len(),
         t.elapsed()
     );
+}
+
+/// A local native record creation (`#pt{...}`) needs the module's own declaration: OTP 29.1.2
+/// refuses to load the module otherwise (`generators.tab` `create_local_record`), so the lifter
+/// rejects it instead of compiling a run-time `badrecord`.
+#[test]
+fn local_record_creation_needs_a_declaration() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../beamc-driver/tests/e2e_fixtures/e2e_nrec_a.beam");
+    let declared = load(&path);
+    assert!(declared.code.iter().any(|i| i.opcode == opcodes::OP_PUT_RECORD));
+    lift_program(&BeamProgram { modules: vec![declared.clone()] }).expect("declared records lift");
+    let mut undeclared = declared;
+    undeclared.records.clear();
+    let Err(e) = lift_program(&BeamProgram { modules: vec![undeclared] }) else {
+        panic!("an undeclared local record is rejected");
+    };
+    assert_eq!(e.stage, "ssa_lift");
+    assert!(e.message.contains("undeclared local record"), "{}", e.message);
 }

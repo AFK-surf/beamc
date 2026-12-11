@@ -30,14 +30,14 @@ private theorem clone_primitive (op : ssa.PrimOp) :
     ssa.PrimOp.Insts.CoreCloneClone.clone op = ok op := by
   have cloneWords := clone_vector core.clone.CloneU32 (fun _ => rfl)
   have cloneBytes := clone_vector core.clone.CloneU8 (fun _ => rfl)
-  have cloneRecord := clone_option ssa.RecordRef.Insts.CoreCloneClone (fun _ => rfl)
   have cloneSegments := clone_vector ssa.BsSegment.Insts.CoreCloneClone (fun item => by
     cases item
     simp only [ssa.BsSegment.Insts.CoreCloneClone.clone, cloneBytes,
       ssa.BsKind.Insts.CoreCloneClone.clone, lift, bind_ok])
   cases op <;> simp only [ssa.PrimOp.Insts.CoreCloneClone.clone, cloneWords, cloneBytes,
-    cloneRecord, cloneSegments, ssa.TypeTest.Insts.CoreCloneClone.clone,
-    ssa.RecordRef.Insts.CoreCloneClone.clone, ssa.CmpOp.Insts.CoreCloneClone.clone,
+    cloneSegments, ssa.TypeTest.Insts.CoreCloneClone.clone,
+    ssa.RecordRef.Insts.CoreCloneClone.clone, ssa.RecordName.Insts.CoreCloneClone.clone,
+    ssa.RecordScope.Insts.CoreCloneClone.clone, ssa.CmpOp.Insts.CoreCloneClone.clone,
     ssa.FloatOp.Insts.CoreCloneClone.clone, ssa.IntBitOp.Insts.CoreCloneClone.clone,
     ssa.InlineBif.Insts.CoreCloneClone.clone,
     ssa.BsKind.Insts.CoreCloneClone.clone, lift, bind_ok]

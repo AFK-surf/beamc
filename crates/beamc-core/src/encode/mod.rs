@@ -51,10 +51,10 @@ use crate::abi::{self, PclnEntry, StackMapEntry};
 use crate::abi::{
     encode_atom, encode_small, make_header, HDR_BIGNUM_NEG, HDR_BIGNUM_POS, HDR_EXPORT, HDR_FLOAT,
     HDR_HEAP_BIN, HDR_MAP, HDR_NATIVE_RECORD, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST,
-    TERM_NIL, TERM_THE_NON_VALUE,
+    TERM_NIL, TERM_THE_NON_VALUE, ATOM_FALSE, ATOM_TRUE, NATIVE_RECORD_FIXED_WORDS,
 };
 use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram, SymRef, SYM_XRET};
-use crate::ssa::{BsKind, CmpOp, FloatOp, LitNode, PrimOp, RecordRef, TypeTest};
+use crate::ssa::{BsKind, CmpOp, FloatOp, LitNode, PrimOp, RecordRef, RecordScope, TypeTest};
 use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1414,8 +1414,8 @@ fn lit_obj_start(a: &mut LitArea, i: usize, tag: u64) {
 /// Float `[hdr(FLOAT,1), bits]`; bignum `[hdr(BIGNUM_POS|NEG, n), limb0..]` (little-endian u64
 /// limbs); tuple `[hdr(TUPLE,n), e..]`; cons `[head, tail]`; binary `[hdr(HEAP_BIN,1+w),
 /// bit_size, bytes..]`; flatmap `[hdr(MAP,1+2n), n, keys.., values..]`; external fun
-/// `[hdr(EXPORT,3), mod, fun, arity]`; native record `[hdr(NATIVE_RECORD,2+2n), mod, name,
-/// field atoms.., values..]`.
+/// `[hdr(EXPORT,3), mod, fun, arity]`; native record `[hdr(NATIVE_RECORD,3+2n), mod, name,
+/// is_exported, field atoms.., values..]` (`abi::NATIVE_RECORD_*`).
 pub fn build_literals(lits: &[LitNode]) -> Result<LitArea, CompileError> {
     let n = lits.len();
     let mut a = LitArea {
@@ -1535,16 +1535,18 @@ pub fn build_literals(lits: &[LitNode]) -> Result<LitArea, CompileError> {
             LitNode::NativeRecord {
                 mod_atom,
                 name_atom,
+                exported,
                 field_atoms,
                 values,
             } => {
                 lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
                 a.words.push(make_header(
                     HDR_NATIVE_RECORD,
-                    2 + 2 * field_atoms.len() as u64,
+                    NATIVE_RECORD_FIXED_WORDS + 2 * field_atoms.len() as u64,
                 ));
                 a.words.push(encode_atom(*mod_atom));
                 a.words.push(encode_atom(*name_atom));
+                a.words.push(encode_atom(if *exported { ATOM_TRUE } else { ATOM_FALSE }));
                 let mut k = 0;
                 while k < field_atoms.len() {
                     a.words.push(encode_atom(field_atoms[k]));
@@ -1587,17 +1589,30 @@ fn put_bytes_padded(out: &mut Vec<u8>, bs: &[u8]) {
     }
 }
 
-fn put_record_ref(out: &mut Vec<u8>, r: &Option<RecordRef>) {
+/// Kind word of an encoded `RecordRef` (`put_record_ref`): `{kind, mod_atom, name_atom}`.
+pub const RECORD_REF_ANY: u32 = 0;
+pub const RECORD_REF_LOCAL: u32 = 1;
+pub const RECORD_REF_EXTERNAL: u32 = 2;
+/// Kind word of an encoded `RecordScope` (`IsRecordAccessible`): `{kind, mod_atom}`.
+pub const RECORD_SCOPE_EXTERNAL: u32 = 0;
+pub const RECORD_SCOPE_MODULE: u32 = 1;
+
+fn put_record_ref(out: &mut Vec<u8>, r: &RecordRef) {
     match r {
-        Some(x) => {
-            put_u32(out, 1);
+        RecordRef::Any => {
+            put_u32(out, RECORD_REF_ANY);
+            put_u32(out, 0);
+            put_u32(out, 0);
+        }
+        RecordRef::Local(x) => {
+            put_u32(out, RECORD_REF_LOCAL);
             put_u32(out, x.mod_atom);
             put_u32(out, x.name_atom);
         }
-        None => {
-            put_u32(out, 0);
-            put_u32(out, 0);
-            put_u32(out, 0);
+        RecordRef::External(x) => {
+            put_u32(out, RECORD_REF_EXTERNAL);
+            put_u32(out, x.mod_atom);
+            put_u32(out, x.name_atom);
         }
     }
 }
@@ -1665,7 +1680,19 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
             put_u32(out, r.name_atom);
             5
         }
-        PrimOp::IsRecordAccessible => 6,
+        PrimOp::IsRecordAccessible(scope) => {
+            match scope {
+                RecordScope::External => {
+                    put_u32(out, RECORD_SCOPE_EXTERNAL);
+                    put_u32(out, 0);
+                }
+                RecordScope::Module { mod_atom } => {
+                    put_u32(out, RECORD_SCOPE_MODULE);
+                    put_u32(out, *mod_atom);
+                }
+            }
+            6
+        }
         PrimOp::Cmp(c) => {
             let code = match c {
                 CmpOp::EqExact => 0,

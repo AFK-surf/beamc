@@ -71,7 +71,7 @@ private theorem literal_node_not_raw {records : List ssa.SsaRecordDef}
     · obtain ⟨_, _, eqv⟩ := Option.bind_eq_some_iff.mp decoded
       cases Option.some.inj eqv
       exact id
-  | NativeRecord m n ns vs =>
+  | NativeRecord m n _ ns vs =>
     obtain ⟨_, _, rest1⟩ := Option.bind_eq_some_iff.mp decoded
     change (if ns.val.length ≠ vs.val.length then none else _) = some v at rest1
     split at rest1

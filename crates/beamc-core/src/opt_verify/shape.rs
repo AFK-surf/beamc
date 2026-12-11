@@ -4,7 +4,7 @@
 //! `ssa/mod.rs`; a new `SsaInstr` / `SsaTerm` / `PrimOp` field fails to compile here.
 
 use crate::ssa::{
-    BlockId, BsKind, BsSegment, CmpOp, FloatOp, FuncId, InlineBif, IntBitOp, PrimOp, RecordRef,
+    BlockId, BsKind, BsSegment, CmpOp, FloatOp, FuncId, InlineBif, IntBitOp, PrimOp, RecordName, RecordRef, RecordScope,
     SsaBlock, SsaInstr, SsaTerm, SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId,
 };
 use alloc::vec::Vec;
@@ -61,14 +61,23 @@ fn u8s(a: &[u8], b: &[u8]) -> bool {
     same
 }
 
-fn record(a: &RecordRef, b: &RecordRef) -> bool {
+fn record_name(a: &RecordName, b: &RecordName) -> bool {
     a.mod_atom == b.mod_atom && a.name_atom == b.name_atom
 }
 
-fn orecord(a: &Option<RecordRef>, b: &Option<RecordRef>) -> bool {
+fn scope(a: &RecordScope, b: &RecordScope) -> bool {
     match (a, b) {
-        (Some(x), Some(y)) => record(x, y),
-        (None, None) => true,
+        (RecordScope::External, RecordScope::External) => true,
+        (RecordScope::Module { mod_atom: x }, RecordScope::Module { mod_atom: y }) => *x == *y,
+        _ => false,
+    }
+}
+
+fn record(a: &RecordRef, b: &RecordRef) -> bool {
+    match (a, b) {
+        (RecordRef::Any, RecordRef::Any) => true,
+        (RecordRef::Local(x), RecordRef::Local(y)) => record_name(x, y),
+        (RecordRef::External(x), RecordRef::External(y)) => record_name(x, y),
         _ => false,
     }
 }
@@ -221,8 +230,8 @@ pub fn prim_op(a: &PrimOp, b: &PrimOp) -> bool {
         (PrimOp::IsFunctionArity, PrimOp::IsFunctionArity) => true,
         (PrimOp::TestArity(a_x0), PrimOp::TestArity(b_x0)) => *a_x0 == *b_x0,
         (PrimOp::IsTaggedTuple { arity: a_arity, tag_atom: a_tag_atom }, PrimOp::IsTaggedTuple { arity: b_arity, tag_atom: b_tag_atom }) => *a_arity == *b_arity && *a_tag_atom == *b_tag_atom,
-        (PrimOp::IsNativeRecord(a_x0), PrimOp::IsNativeRecord(b_x0)) => record(a_x0, b_x0),
-        (PrimOp::IsRecordAccessible, PrimOp::IsRecordAccessible) => true,
+        (PrimOp::IsNativeRecord(a_x0), PrimOp::IsNativeRecord(b_x0)) => record_name(a_x0, b_x0),
+        (PrimOp::IsRecordAccessible(a_x0), PrimOp::IsRecordAccessible(b_x0)) => scope(a_x0, b_x0),
         (PrimOp::Cmp(a_x0), PrimOp::Cmp(b_x0)) => cmp_op_code(a_x0) == cmp_op_code(b_x0),
         (PrimOp::HasMapFields, PrimOp::HasMapFields) => true,
         (PrimOp::TupleSetElement { idx: a_idx }, PrimOp::TupleSetElement { idx: b_idx }) => *a_idx == *b_idx,
@@ -230,9 +239,9 @@ pub fn prim_op(a: &PrimOp, b: &PrimOp) -> bool {
         (PrimOp::MapGetElements, PrimOp::MapGetElements) => true,
         (PrimOp::MapPutAssoc, PrimOp::MapPutAssoc) => true,
         (PrimOp::MapPutExact, PrimOp::MapPutExact) => true,
-        (PrimOp::PutRecord { record: a_record, create: a_create, keys: a_keys }, PrimOp::PutRecord { record: b_record, create: b_create, keys: b_keys }) => orecord(a_record, b_record) && *a_create == *b_create && u32s(a_keys, b_keys),
+        (PrimOp::PutRecord { record: a_record, create: a_create, keys: a_keys }, PrimOp::PutRecord { record: b_record, create: b_create, keys: b_keys }) => record(a_record, b_record) && *a_create == *b_create && u32s(a_keys, b_keys),
         (PrimOp::GetRecordElements { keys: a_keys }, PrimOp::GetRecordElements { keys: b_keys }) => u32s(a_keys, b_keys),
-        (PrimOp::GetRecordField { record: a_record, field: a_field }, PrimOp::GetRecordField { record: b_record, field: b_field }) => orecord(a_record, b_record) && *a_field == *b_field,
+        (PrimOp::GetRecordField { record: a_record, field: a_field }, PrimOp::GetRecordField { record: b_record, field: b_field }) => record(a_record, b_record) && *a_field == *b_field,
         (PrimOp::GetException, PrimOp::GetException) => true,
         (PrimOp::CatchValue, PrimOp::CatchValue) => true,
         (PrimOp::BuildStacktrace, PrimOp::BuildStacktrace) => true,

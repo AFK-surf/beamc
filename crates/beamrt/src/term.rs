@@ -1648,24 +1648,11 @@ fn cmp_impl<const EQUALITY: bool>(
                     }
                 }
                 TermClass::Record => {
-                    let da = crate::record::desc_of(a);
-                    let db = crate::record::desc_of(b);
-                    if da.id != db.id {
-                        let o = cmp_atoms(da.module, db.module)
-                            .then_with(|| cmp_atoms(da.name, db.name))
-                            .then(da.exported.cmp(&db.exported))
-                            .then(da.fields.len().cmp(&db.fields.len()));
-                        if o != Ordering::Equal {
-                            return o;
-                        }
-                        for (x, y) in da.fields.iter().zip(&db.fields) {
-                            let o = cmp_atoms(*x, *y);
-                            if o != Ordering::Equal {
-                                return o;
-                            }
-                        }
+                    let o = crate::record::cmp_definitions(a, b, cmp_atoms);
+                    if o != Ordering::Equal {
+                        return o;
                     }
-                    let n = crate::record::field_count(a).min(crate::record::field_count(b));
+                    let n = crate::record::field_count(a);
                     if n > 0 {
                         for i in (1..n).rev() {
                             stack.push_pair(
@@ -2057,11 +2044,14 @@ fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) 
                 }
             }
             abi::HDR_NATIVE_RECORD => {
-                let d = crate::record::desc_of(term);
                 let n = crate::record::field_count(term);
                 h = mix(h, st | ((n as u64) << 8));
-                h = hash_atom_into(h, d.module.atom_id());
-                h = hash_atom_into(h, d.name.atom_id());
+                h = hash_atom_into(h, crate::record::module(term).atom_id());
+                h = hash_atom_into(h, crate::record::name(term).atom_id());
+                h = mix(h, u64::from(crate::record::exported(term)));
+                for i in 0..n {
+                    h = hash_atom_into(h, crate::record::field(term, i).atom_id());
+                }
                 if n > 0 {
                     defer_hash_siblings(&mut stack, &mut siblings);
                     for i in (1..n).rev() {
@@ -2403,17 +2393,17 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
             f.write_str("}")
         }
         abi::HDR_NATIVE_RECORD => {
-            let d = crate::record::desc_of(t);
             write!(
                 f,
                 "#{}:{}{{",
-                format_atom(d.module.atom_id()),
-                format_atom(d.name.atom_id())
+                format_atom(crate::record::module(t).atom_id()),
+                format_atom(crate::record::name(t).atom_id())
             )?;
-            for (i, fld) in d.fields.iter().enumerate() {
+            for i in 0..crate::record::field_count(t) {
                 if i > 0 {
                     f.write_str(",")?;
                 }
+                let fld = crate::record::field(t, i);
                 write!(f, "{} = ", format_atom(fld.atom_id()))?;
                 fmt_term(crate::record::value(t, i), f, depth + 1, lim)?;
             }

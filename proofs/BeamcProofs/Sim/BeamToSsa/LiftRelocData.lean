@@ -182,7 +182,7 @@ private theorem record_ref_relocated (source shifted : FnLift) {input shiftedInp
     {base : U32} (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
     (pool : DataPoolRelocation input shiftedInput base)
     (prepared : ∀ k root, FnLift.lit_root source input k = ok root → root.val < base.val)
-    (arg : beam.BeamArg) (index : Usize) {reference movedReference : Option ssa.RecordRef}
+    (arg : beam.BeamArg) (index : Usize) {reference movedReference : ssa.RecordRef}
     (run : FnLift.record_ref source input arg index = ok (.Ok reference))
     (movedRun : FnLift.record_ref shifted shiftedInput arg index = ok (.Ok movedReference)) :
     movedReference = reference := by
@@ -949,7 +949,7 @@ private def isRecordCreation : beam.BeamArg → Bool
   | _ => false
 
 private def putRecordFields (state : FnLift) (input : LiftInput) (operands entries : Slice beam.BeamArg)
-    (reference : Option ssa.RecordRef) (create : Bool) (initial : alloc.vec.Vec ssa.ValId)
+    (reference : ssa.RecordRef) (create : Bool) (initial : alloc.vec.Vec ssa.ValId)
     (index : Usize) : LiftResult Unit :=
   bindFields (FnLift.read_record_fields state input entries none initial index) fun keys values ready => do
     let failure ← Slice.index_usize operands 0#usize
@@ -959,7 +959,7 @@ private def putRecordFields (state : FnLift) (input : LiftInput) (operands entri
 private theorem put_record_fields_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
     (prepared : ∀ state k root, FnLift.lit_root state input k = ok root → root.val < base.val)
-    (operands entries : Slice beam.BeamArg) (reference : Option ssa.RecordRef)
+    (operands entries : Slice beam.BeamArg) (reference : ssa.RecordRef)
     (create : Bool) (initial : alloc.vec.Vec ssa.ValId) (index : Usize) :
     RelocatingStep base delta (fun s => putRecordFields s input operands entries reference create initial index)
       (fun s => putRecordFields s shiftedInput operands entries reference create initial index) := by
@@ -975,11 +975,20 @@ private def putRecord (input : LiftInput) (operands : Slice beam.BeamArg)
   let recordArg ← Slice.index_usize operands 1#usize
   continueLift (checkedStep (FnLift.record_ref state input recordArg index) state) fun reference ready => do
     let container ← Slice.index_usize operands 2#usize
-    let entriesArg ← Slice.index_usize operands 5#usize
-    let entries ← BeamcCore.Lift.ssa.lift.list_of entriesArg
-    if isRecordCreation container then
-      putRecordFields ready input operands entries reference true (alloc.vec.Vec.new ssa.ValId) index
-    else
+    if isRecordCreation container then do
+      -- OTP rejects a local creation of a record the module does not declare at load time.
+      let allowed ← FnLift.creatable input reference recordArg
+      if allowed then do
+        let entriesArg ← Slice.index_usize operands 5#usize
+        let entries ← BeamcCore.Lift.ssa.lift.list_of entriesArg
+        putRecordFields ready input operands entries reference true (alloc.vec.Vec.new ssa.ValId) index
+      else do
+        let error ← FnLift.err ready input
+          (toStr "native record creation of an undeclared local record") index
+        ok (.Err error, ready)
+    else do
+      let entriesArg ← Slice.index_usize operands 5#usize
+      let entries ← BeamcCore.Lift.ssa.lift.list_of entriesArg
       continueLift (FnLift.read ready input container index) fun value ready => do
         let args ← alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) value
         putRecordFields ready input operands entries reference false args index
@@ -999,11 +1008,22 @@ private theorem put_record_relocates {base delta : U32} {input shiftedInput : Li
       exact record_ref_relocated a b sameCode sameContext pool (prepared a) operand index run movedRun))
   intro reference
   apply relocating_bind; intro container
-  apply relocating_bind; intro entriesArg
-  apply relocating_bind; intro entries
   apply relocating_if (isRecordCreation container = true)
-  · exact put_record_fields_relocates sameCode sameContext prepared operands entries reference true _ index
-  · apply relocating_continue (relocating_read sameContext prepared container index); intro value
+  · have sameCreatable : FnLift.creatable shiftedInput reference operand =
+        FnLift.creatable input reference operand := by
+      simp only [FnLift.creatable, sameCode]
+    rw [sameCreatable]
+    apply relocating_bind; intro allowed
+    apply relocating_if (allowed = true)
+    · apply relocating_bind; intro entriesArg
+      apply relocating_bind; intro entries
+      exact put_record_fields_relocates sameCode sameContext prepared operands entries reference true _ index
+    · intro _ _ _ _ _ _ _ run _
+      obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp run
+      cases (Prod.mk.inj (Result.ok_injective impossible)).1
+  · apply relocating_bind; intro entriesArg
+    apply relocating_bind; intro entries
+    apply relocating_continue (relocating_read sameContext prepared container index); intro value
     apply relocating_bind; intro args
     exact put_record_fields_relocates sameCode sameContext prepared operands entries reference false args index
 
@@ -1077,7 +1097,9 @@ private theorem lift_put_record_eq (input : LiftInput) (operands : Slice beam.Be
   simp only [FnLift.lift_put_record, putRecord, putRecordFields, bindFields, checkedStep, primitiveWrite,
     writeResult, continueLift, Std.bind_assoc, bind_ok]
   repeat' first
+    | rfl
     | (apply bind_cont_congr; intro value)
+    | (refine ite_congr rfl (fun _ => ?_) (fun _ => ?_))
     | (split <;> simp only [isRecordCreation, bind_ok, Bool.false_eq_true, ite_false, ite_true])
 
 private theorem lift_update_record_eq (input : LiftInput) (operands : Slice beam.BeamArg)

@@ -103,12 +103,29 @@ inductive ssa.SsaTerm where
 | TailCallFun : ssa.ValId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
 | TailCallBif : Std.U32 → Std.U32 → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
 
+/-- [beamc_core::ssa::RecordScope]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa.RecordScope where
+| External : ssa.RecordScope
+| Module : Std.U32 → ssa.RecordScope
+
+/-- [beamc_core::ssa::RecordName]
+    Source: 'crates/beamc-core/src/ssa/mod.rs'
+    Visibility: public -/
+structure ssa.RecordName where
+  mod_atom : Std.U32
+  name_atom : Std.U32
+
 /-- [beamc_core::ssa::RecordRef]
     Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
-structure ssa.RecordRef where
-  mod_atom : Std.U32
-  name_atom : Std.U32
+@[discriminant isize]
+inductive ssa.RecordRef where
+| Any : ssa.RecordRef
+| Local : ssa.RecordName → ssa.RecordRef
+| External : ssa.RecordName → ssa.RecordRef
 
 /-- [beamc_core::ssa::BsKind]
     Source: 'crates/beamc-core/src/ssa/mod.rs'
@@ -224,8 +241,8 @@ inductive ssa.PrimOp where
 | IsFunctionArity : ssa.PrimOp
 | TestArity : Std.U32 → ssa.PrimOp
 | IsTaggedTuple : Std.U32 → Std.U32 → ssa.PrimOp
-| IsNativeRecord : ssa.RecordRef → ssa.PrimOp
-| IsRecordAccessible : ssa.PrimOp
+| IsNativeRecord : ssa.RecordName → ssa.PrimOp
+| IsRecordAccessible : ssa.RecordScope → ssa.PrimOp
 | Cmp : ssa.CmpOp → ssa.PrimOp
 | HasMapFields : ssa.PrimOp
 | TupleSetElement : Std.U32 → ssa.PrimOp
@@ -233,13 +250,9 @@ inductive ssa.PrimOp where
 | MapGetElements : ssa.PrimOp
 | MapPutAssoc : ssa.PrimOp
 | MapPutExact : ssa.PrimOp
-| PutRecord :
-  Option ssa.RecordRef →
-  Bool →
-  alloc.vec.Vec Std.U32 →
-  ssa.PrimOp
+| PutRecord : ssa.RecordRef → Bool → alloc.vec.Vec Std.U32 → ssa.PrimOp
 | GetRecordElements : alloc.vec.Vec Std.U32 → ssa.PrimOp
-| GetRecordField : Option ssa.RecordRef → Std.U32 → ssa.PrimOp
+| GetRecordField : ssa.RecordRef → Std.U32 → ssa.PrimOp
 | GetException : ssa.PrimOp
 | CatchValue : ssa.PrimOp
 | BuildStacktrace : ssa.PrimOp
@@ -580,6 +593,7 @@ inductive ssa.LitNode where
 | NativeRecord :
   Std.U32 →
   Std.U32 →
+  Bool →
   alloc.vec.Vec Std.U32 →
   alloc.vec.Vec Std.U32 →
   ssa.LitNode

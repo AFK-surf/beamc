@@ -2842,7 +2842,7 @@ fn split_put_record(
     val_types: &mut Vec<ValType>,
     out: &mut Vec<SsaInstr>,
     final_dst: ValId,
-    record: Option<crate::ssa::RecordRef>,
+    record: crate::ssa::RecordRef,
     keys: &[u32],
     args: &[ValId],
     fail: Option<BlockId>,

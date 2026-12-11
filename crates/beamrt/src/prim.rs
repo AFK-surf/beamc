@@ -18,6 +18,7 @@ use crate::process::{from_ctx, Process, ProcessCtx};
 use crate::term::{self, Eterm};
 use crate::{gc, map, record};
 use beamc_core::abi;
+use beamc_core::encode::{RECORD_REF_ANY, RECORD_REF_EXTERNAL, RECORD_REF_LOCAL, RECORD_SCOPE_MODULE};
 use beamc_core::abi_names::tables::{
     PackedPrimHeader, PrimTableEntry, ReflectionBlock, TableHeader, PACKED_PRIM_BLOCK_BYTES,
     PACKED_PRIM_TABLE as PACKED_PRIM_FLAG, REFLECTION_RAW_BLOCK,
@@ -256,11 +257,18 @@ impl Rd {
         self.off += n.next_multiple_of(4);
         s
     }
-    fn record_ref(&mut self) -> Option<(Eterm, Eterm)> {
-        let has = self.u32();
-        let m = self.u32();
-        let n = self.u32();
-        (has != 0).then(|| (Eterm::from_atom(m), Eterm::from_atom(n)))
+    /// An encoded `RecordRef` (`beamc_core::encode::put_record_ref`).
+    fn record_ref(&mut self) -> RecordRef {
+        let kind = self.u32();
+        let m = Eterm::from_atom(self.u32());
+        let n = Eterm::from_atom(self.u32());
+        match kind {
+            RECORD_REF_ANY => RecordRef::Any,
+            RECORD_REF_LOCAL => RecordRef::Local(m, n),
+            RECORD_REF_EXTERNAL => RecordRef::External(m, n),
+            // The compiler writes only these kinds (`encode::put_record_ref`).
+            _ => unreachable!("record reference kind {kind}"),
+        }
     }
 }
 
@@ -908,11 +916,28 @@ fn bs_create_small_aligned(
 // Records
 // ------------------------------------------------------------------------------------------
 
-fn record_matches(rec: Eterm, r: Option<(Eterm, Eterm)>) -> bool {
+/// How an instruction names the record it expects (OTP 29.1.2 local and external forms).
+#[derive(Clone, Copy)]
+enum RecordRef {
+    /// `'_'`.
+    Any,
+    /// A bare name in its defining module: field access matches by name only, whatever the
+    /// module or `is_exported`; creation takes that module's declaration.
+    Local(Eterm, Eterm),
+    /// `{Module, Name}`: both must match and the record be exported.
+    External(Eterm, Eterm),
+}
+
+/// `get_record_field`'s record check: `erl_get_local_record_field` for `Any`/`Local`,
+/// `erl_get_record_field` for `External` (OTP 29.1.2 `erl_record.c`).
+fn record_field_access(rec: Eterm, r: RecordRef) -> bool {
     rec.is_record()
         && match r {
-            Some((m, n)) => rec.word_term(0) == m && rec.word_term(1) == n,
-            None => true,
+            RecordRef::Any => true,
+            RecordRef::Local(_, n) => record::name(rec) == n,
+            RecordRef::External(m, n) => {
+                record::module(rec) == m && record::name(rec) == n && record::exported(rec)
+            }
         }
 }
 
@@ -924,8 +949,8 @@ fn badfield(p: &mut Process, rec: Eterm, f: Eterm) -> u64 {
     record_field_error(
         p,
         crate::atom!("badfield"),
-        rec.word_term(0),
-        rec.word_term(1),
+        record::module(rec),
+        record::name(rec),
         f,
     )
 }
@@ -942,38 +967,48 @@ fn record_field_error(
     err_tag(p, reason, inner)
 }
 
+/// `put_record`: creation by a local name (`erl_create_local_native_record`, the defining
+/// module's own declaration, any `is_exported`) or by `{M, N}` (`erl_create_native_record`,
+/// exported declarations only, else `{badrecord, {M, N}}`); the update form ignores the id
+/// (`erl_update_native_record`).
 fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
     let r = rd.record_ref();
     let create = rd.u32() != 0;
     let keys = rd.vec_u32();
     if create {
-        let Some((m, n)) = r else {
-            return err(p, Exc::badarg());
+        let d = match r {
+            RecordRef::Local(m, n) => record::declaration(m, n),
+            RecordRef::External(m, n) => record::declaration(m, n).filter(|d| d.exported),
+            RecordRef::Any => None,
         };
-        let Some((d, defaults)) = crate::program::record_declaration(m, n) else {
-            let mn = heap::make_tuple(p, &[m, n]);
-            return badrecord(p, mn);
+        let Some(d) = d else {
+            let id = match r {
+                RecordRef::External(m, n) => heap::make_tuple(p, &[m, n]),
+                RecordRef::Local(_, n) => n,
+                RecordRef::Any => crate::atom!("_"),
+            };
+            return badrecord(p, id);
         };
-        let mut vals = defaults;
+        let mut vals = d.defaults.clone();
         for (&key, &value) in keys.iter().zip(args) {
             let field = Eterm::from_atom(key);
             let Some(index) = d.field_index(field) else {
-                return record_field_error(p, crate::atom!("badfield"), m, n, field);
+                return record_field_error(p, crate::atom!("badfield"), d.module, d.name, field);
             };
             vals[index] = Some(value);
         }
         let mut values = Vec::with_capacity(vals.len());
         for (&field, value) in d.fields.iter().zip(vals) {
             let Some(value) = value else {
-                return record_field_error(p, crate::atom!("novalue"), m, n, field);
+                return record_field_error(p, crate::atom!("novalue"), d.module, d.name, field);
             };
             values.push(value);
         }
-        let rec = record::make(p, d, &values);
+        let rec = record::make_declared(p, d, &values);
         return ok1(p, rec);
     }
     let src = args[0];
-    if !record_matches(src, r) {
+    if !src.is_record() {
         return badrecord(p, src);
     }
     let ups: Vec<(Eterm, Eterm)> = keys
@@ -1370,7 +1405,7 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
             let rr = rd.record_ref();
             let f = Eterm::from_atom(rd.u32());
             let r = x(p, 0);
-            if !record_matches(r, rr) {
+            if !record_field_access(r, rr) {
                 return badrecord(p, r);
             }
             return match record::get(r, f) {
@@ -1519,14 +1554,17 @@ fn dispatch_cold(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only
         OP_IS_NATIVE_RECORD => {
             let m = Eterm::from_atom(rd.u32());
             let n = Eterm::from_atom(rd.u32());
-            b(record_matches(a(0), Some((m, n))))
+            let r = a(0);
+            b(r.is_record() && record::module(r) == m && record::name(r) == n)
         }
         OP_IS_RECORD_ACCESSIBLE => {
+            // `external`: exported records only; otherwise also the instruction's own module's
+            // (OTP 29.1.2 `emu/ops.tab` `is_record_accessible`, `erl_record.c:452-468`).
+            let kind = rd.u32();
+            let m = Eterm::from_atom(rd.u32());
             let r = a(0);
-            b(r.is_record() && {
-                let d = record::desc_of(r);
-                d.exported || d.module == a(1)
-            })
+            b(r.is_record()
+                && (record::exported(r) || (kind == RECORD_SCOPE_MODULE && record::module(r) == m)))
         }
         OP_PUT_RECORD => put_record(p, &mut rd, args),
         OP_GET_RECORD_ELEMENTS => {

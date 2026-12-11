@@ -125,7 +125,7 @@ def literalChildren : ssa.LitNode → List U32
   | .Tuple el => el.val
   | .Cons hd tl => [hd, tl]
   | .Map keys values => keys.val ++ values.val
-  | .NativeRecord _ _ _ values => values.val
+  | .NativeRecord _ _ _ _ values => values.val
   | _ => []
 
 private def ChildrenBelow (pool : List ssa.LitNode) (limit : Nat) : Prop :=
@@ -898,10 +898,10 @@ private theorem converted_map_children {base : U32} {keys values outK outV : Ids
   · simp [RootsWithin, alloc.vec.Vec.with_capacity]
 
 private theorem converted_record_children {base module recordName root : U32} {keys values : Ids}
-    {width : Nat} {nodes : alloc.vec.Vec beam.etf.EtfNode}
+    {flags : U8} {width : Nat} {nodes : alloc.vec.Vec beam.etf.EtfNode}
     {atoms : BeamcCore.Lift.ssa.atoms.AtomTable} {out : ssa.LitNode}
     (bounds : RootsWithin values width)
-    (run : convert_node_loop2 nodes root atoms base module recordName keys values
+    (run : convert_node_loop2 nodes root atoms base flags module recordName keys values
       (alloc.vec.Vec.with_capacity U32 keys.len) (alloc.vec.Vec.with_capacity U32 values.len)
       0#usize = ok (.Ok out)) :
     ∀ child ∈ literalChildren out, child.val < base.val + width := by
@@ -928,16 +928,30 @@ private theorem converted_record_children {base module recordName root : U32} {k
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
         exact pushed_shifted_child bounds inv read add pushed
-    · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      cases status with
-      | Err err =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
-      | Ok value =>
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
-        obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
-        cases status <;>
-          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+    · -- The record's flags select its export (0 or 1); any other value is an error.
+      split at step
+      · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        | Ok value =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status <;>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+      · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        | Ok value =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status <;>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
   · rintro ⟨ks, vs, i⟩ result inv step node success
     simp only [convert_node_loop2.body] at step
     split at step
@@ -956,24 +970,46 @@ private theorem converted_record_children {base module recordName root : U32} {k
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
-    · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
-      cases status with
-      | Err err =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
-        cases step.trans success
-      | Ok value =>
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
-        obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    · split at step
+      · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
         cases status with
         | Err err =>
-          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
           cases step.trans success
         | Ok value =>
-          simp only [bind_ok] at step
-          obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-          obtain rfl := (core.result.Result.Ok.inj success).symm
-          exact inv
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status with
+          | Err err =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+            cases step.trans success
+          | Ok value =>
+            simp only [bind_ok] at step
+            obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+            obtain rfl := (core.result.Result.Ok.inj success).symm
+            exact inv
+      · obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases status with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+          cases step.trans success
+        | Ok value =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+          obtain ⟨status, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          cases status with
+          | Err err =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+            cases step.trans success
+          | Ok value =>
+            simp only [bind_ok] at step
+            obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+            obtain rfl := (core.result.Result.Ok.inj success).symm
+            exact inv
+      · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        cases success
   · simp [RootsWithin, alloc.vec.Vec.with_capacity]
 
 private theorem integer_node_leaf {value : I64} {node : ssa.LitNode}
@@ -1072,7 +1108,12 @@ theorem converted_literal_children {term : EtfTerm} {i : Usize}
         obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective run)).symm
         simp [literalChildren]
   | NativeRecord _ _ _ keys values =>
-    exact converted_record_children bounded run
+    -- A literal with a repeated field name is an error (`record_keys_distinct`).
+    obtain ⟨distinct, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · exact converted_record_children bounded run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
 
 /-- The real append loop preserves existing children and bounds new ones
 by the final arena size, which permits forward references within the term. -/

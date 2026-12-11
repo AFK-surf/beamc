@@ -47,7 +47,7 @@ use beamc_core::opt::OptStats;
 use beamc_core::opt::util::BitSet;
 use beamc_core::ssa::{
     BlockId, BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp,
-    RecordRef, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchCase, SwitchKey,
+    RecordName, RecordRef, RecordScope, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchCase, SwitchKey,
     SwitchKind, TypeTest, ValId, ValType,
 };
 use beamc_core::witness::ValFact;
@@ -488,18 +488,32 @@ impl Enc {
         });
     }
 
-    fn record(&mut self, r: RecordRef) {
-        let RecordRef { mod_atom, name_atom } = r;
+    fn record_name(&mut self, r: RecordName) {
+        let RecordName { mod_atom, name_atom } = r;
         self.atom(mod_atom);
         self.atom(name_atom);
     }
 
-    fn opt_record(&mut self, r: Option<RecordRef>) {
+    fn record_ref(&mut self, r: RecordRef) {
         match r {
-            None => self.u8(0),
-            Some(r) => {
+            RecordRef::Any => self.u8(0),
+            RecordRef::Local(r) => {
                 self.u8(1);
-                self.record(r);
+                self.record_name(r);
+            }
+            RecordRef::External(r) => {
+                self.u8(2);
+                self.record_name(r);
+            }
+        }
+    }
+
+    fn record_scope(&mut self, s: RecordScope) {
+        match s {
+            RecordScope::External => self.u8(0),
+            RecordScope::Module { mod_atom } => {
+                self.u8(1);
+                self.atom(mod_atom);
             }
         }
     }
@@ -555,9 +569,12 @@ impl Enc {
             }
             P::IsNativeRecord(r) => {
                 self.u8(4);
-                self.record(*r);
+                self.record_name(*r);
             }
-            P::IsRecordAccessible => self.u8(5),
+            P::IsRecordAccessible(s) => {
+                self.u8(5);
+                self.record_scope(*s);
+            }
             P::Cmp(c) => {
                 self.u8(6);
                 self.cmp(*c);
@@ -578,7 +595,7 @@ impl Enc {
             P::MapPutExact => self.u8(12),
             P::PutRecord { record, create, keys } => {
                 self.u8(13);
-                self.opt_record(*record);
+                self.record_ref(*record);
                 self.bool(*create);
                 self.atoms_list(keys);
             }
@@ -588,7 +605,7 @@ impl Enc {
             }
             P::GetRecordField { record, field } => {
                 self.u8(15);
-                self.opt_record(*record);
+                self.record_ref(*record);
                 self.atom(*field);
             }
             P::GetException => self.u8(16),
@@ -809,10 +826,11 @@ impl Enc {
                 self.atom(*fun_atom);
                 self.u32(*arity);
             }
-            LitNode::NativeRecord { mod_atom, name_atom, field_atoms, values } => {
+            LitNode::NativeRecord { mod_atom, name_atom, exported, field_atoms, values } => {
                 self.u8(10);
                 self.atom(*mod_atom);
                 self.atom(*name_atom);
+                self.bool(*exported);
                 self.atoms_list(field_atoms);
                 self.lit_list(values);
             }
@@ -1150,14 +1168,23 @@ impl<'a> Dec<'a> {
         })
     }
 
-    fn record(&mut self) -> Option<RecordRef> {
-        Some(RecordRef { mod_atom: self.u32()?, name_atom: self.u32()? })
+    fn record_name(&mut self) -> Option<RecordName> {
+        Some(RecordName { mod_atom: self.u32()?, name_atom: self.u32()? })
     }
 
-    fn opt_record(&mut self) -> Option<Option<RecordRef>> {
+    fn record_ref(&mut self) -> Option<RecordRef> {
         match self.u8()? {
-            0 => Some(None),
-            1 => Some(Some(self.record()?)),
+            0 => Some(RecordRef::Any),
+            1 => Some(RecordRef::Local(self.record_name()?)),
+            2 => Some(RecordRef::External(self.record_name()?)),
+            _ => None,
+        }
+    }
+
+    fn record_scope(&mut self) -> Option<RecordScope> {
+        match self.u8()? {
+            0 => Some(RecordScope::External),
+            1 => Some(RecordScope::Module { mod_atom: self.u32()? }),
             _ => None,
         }
     }
@@ -1203,8 +1230,8 @@ impl<'a> Dec<'a> {
             1 => P::IsFunctionArity,
             2 => P::TestArity(self.u32()?),
             3 => P::IsTaggedTuple { arity: self.u32()?, tag_atom: self.u32()? },
-            4 => P::IsNativeRecord(self.record()?),
-            5 => P::IsRecordAccessible,
+            4 => P::IsNativeRecord(self.record_name()?),
+            5 => P::IsRecordAccessible(self.record_scope()?),
             6 => P::Cmp(self.cmp()?),
             7 => P::HasMapFields,
             8 => P::TupleSetElement { idx: self.u32()? },
@@ -1217,12 +1244,12 @@ impl<'a> Dec<'a> {
             11 => P::MapPutAssoc,
             12 => P::MapPutExact,
             13 => P::PutRecord {
-                record: self.opt_record()?,
+                record: self.record_ref()?,
                 create: self.bool()?,
                 keys: self.u32s()?,
             },
             14 => P::GetRecordElements { keys: self.u32s()? },
-            15 => P::GetRecordField { record: self.opt_record()?, field: self.u32()? },
+            15 => P::GetRecordField { record: self.record_ref()?, field: self.u32()? },
             16 => P::GetException,
             17 => P::CatchValue,
             18 => P::BuildStacktrace,
@@ -1732,6 +1759,7 @@ impl Dec<'_> {
             10 => LitNode::NativeRecord {
                 mod_atom: self.u32()?,
                 name_atom: self.u32()?,
+                exported: self.bool()?,
                 field_atoms: self.u32s()?,
                 values: self.lit_list()?,
             },

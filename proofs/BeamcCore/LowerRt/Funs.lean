@@ -1406,7 +1406,7 @@ def lower_rt.float_badarith_only
     | ssa.PrimOp.TestArity _ => ok false
     | ssa.PrimOp.IsTaggedTuple _ _ => ok false
     | ssa.PrimOp.IsNativeRecord _ => ok false
-    | ssa.PrimOp.IsRecordAccessible => ok false
+    | ssa.PrimOp.IsRecordAccessible _ => ok false
     | ssa.PrimOp.Cmp _ => ok false
     | ssa.PrimOp.HasMapFields => ok false
     | ssa.PrimOp.TupleSetElement _ => ok false
@@ -1505,7 +1505,7 @@ def lower_rt.float_check_transparent (ins : ssa.SsaInstr) : Result Bool := do
       | ssa.PrimOp.TestArity _ => ok true
       | ssa.PrimOp.IsTaggedTuple _ _ => ok true
       | ssa.PrimOp.IsNativeRecord _ => ok false
-      | ssa.PrimOp.IsRecordAccessible => ok false
+      | ssa.PrimOp.IsRecordAccessible _ => ok false
       | ssa.PrimOp.Cmp _ => ok false
       | ssa.PrimOp.HasMapFields => ok false
       | ssa.PrimOp.TupleSetElement _ => ok false
@@ -2148,7 +2148,7 @@ def lower_rt.elide_float_checks_block_loop0.body
               then ok caught
               else ok (alloc.vec.Vec.new ssa.ValId)
         ok (cont (v, caught1, seg_fail, k1))
-      | ssa.PrimOp.IsRecordAccessible =>
+      | ssa.PrimOp.IsRecordAccessible _ =>
         let caught1 ←
           match fail1 with
           | none =>
@@ -3857,7 +3857,7 @@ def lower_rt.prim_class
     | ssa.PrimOp.TestArity _ => ok lower_rt.PrimClass.Pure
     | ssa.PrimOp.IsTaggedTuple _ _ => ok lower_rt.PrimClass.Pure
     | ssa.PrimOp.IsNativeRecord _ => ok lower_rt.PrimClass.Pure
-    | ssa.PrimOp.IsRecordAccessible => ok lower_rt.PrimClass.Pure
+    | ssa.PrimOp.IsRecordAccessible _ => ok lower_rt.PrimClass.Pure
     | ssa.PrimOp.Cmp c =>
       match c with
       | ssa.CmpOp.EqExact =>
@@ -4083,7 +4083,7 @@ def lower_rt.instr_safepoint_count_w
         | ssa.PrimOp.TestArity _ => ok 1#u32
         | ssa.PrimOp.IsTaggedTuple _ _ => ok 1#u32
         | ssa.PrimOp.IsNativeRecord _ => ok 1#u32
-        | ssa.PrimOp.IsRecordAccessible => ok 1#u32
+        | ssa.PrimOp.IsRecordAccessible _ => ok 1#u32
         | ssa.PrimOp.Cmp _ => ok 1#u32
         | ssa.PrimOp.HasMapFields => ok 1#u32
         | ssa.PrimOp.TupleSetElement _ => ok 1#u32
@@ -4138,7 +4138,7 @@ def lower_rt.instr_safepoint_count_w
         | ssa.PrimOp.TestArity _ => ok 1#u32
         | ssa.PrimOp.IsTaggedTuple _ _ => ok 1#u32
         | ssa.PrimOp.IsNativeRecord _ => ok 1#u32
-        | ssa.PrimOp.IsRecordAccessible => ok 1#u32
+        | ssa.PrimOp.IsRecordAccessible _ => ok 1#u32
         | ssa.PrimOp.Cmp _ => ok 1#u32
         | ssa.PrimOp.HasMapFields => ok 1#u32
         | ssa.PrimOp.TupleSetElement _ => ok 1#u32
@@ -4255,7 +4255,7 @@ def lower_rt.alloc_words
     | ssa.PrimOp.TestArity _ => ok 0#u32
     | ssa.PrimOp.IsTaggedTuple _ _ => ok 0#u32
     | ssa.PrimOp.IsNativeRecord _ => ok 0#u32
-    | ssa.PrimOp.IsRecordAccessible => ok 0#u32
+    | ssa.PrimOp.IsRecordAccessible _ => ok 0#u32
     | ssa.PrimOp.Cmp _ => ok 0#u32
     | ssa.PrimOp.HasMapFields => ok 0#u32
     | ssa.PrimOp.TupleSetElement _ => ok 0#u32

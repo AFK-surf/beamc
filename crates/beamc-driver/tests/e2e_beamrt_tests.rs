@@ -804,6 +804,39 @@ fn e2e_bs_get_binary2_all_is_the_tail() {
     );
 }
 
+/// Native record identity and the local / external reference forms. Expected lines are what
+/// OTP 29.1.2 prints for the same modules (`e2e_nrec.erl`, `e2e_nrec_a.erl`).
+#[test]
+fn e2e_native_record_identity_and_reference_forms() {
+    let beams = [e2e_fixture("e2e_nrec_a.beam"), e2e_fixture("e2e_nrec.beam")];
+    let exe = build_exe("e2e_nrec", &beams, "e2e_nrec", true);
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        [
+            "<<1>>",
+            "<<1>>",
+            "0",
+            "{error,{badfield,{{m,pt},y}}}",
+            "{error,{badrecord,#e2e_nrec_a:pub{a=1}}}",
+            "{error,{badrecord,#e2e_nrec_a:pt{x=1,y=2}}}",
+            "1",
+            "{error,{badrecord,#e2e_nrec_a:pub{a=7}}}",
+            "[]",
+            "#e2e_nrec_a:pub{a=3}",
+            "{error,{badrecord,{e2e_nrec_a,pt}}}",
+            "{error,{badrecord,#other:pt{x=[],y=<<1>>}}}",
+            "#e2e_nrec_a:pt{x=9,y=2}",
+            "[true,false,false,false]",
+            "[{x,1},{x,[]},nomatch,nomatch]",
+            "[nomatch,{a,1}]",
+            "{false,false,true,true,false}",
+            "{95257350,82498680,91200185}",
+            "false",
+            "{true,false}",
+        ]
+    );
+}
+
 #[test]
 fn e2e_system_logger_receives_emulator_process_errors() {
     let beam = e2e_fixture("system_logger_flag.beam");

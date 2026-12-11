@@ -162,6 +162,7 @@ pub enum LitNode {
     NativeRecord {
         mod_atom: u32,
         name_atom: u32,
+        exported: bool,
         field_atoms: Vec<u32>,
         values: Vec<u32>,
     },
@@ -594,11 +595,31 @@ pub struct BsSegment {
     pub bytes: Vec<u8>,
 }
 
-/// Identity of a native record (`module`/`name` atoms). `None` for the anonymous `'_'` form.
+/// `module`/`name` atoms of a native record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RecordRef {
+pub struct RecordName {
     pub mod_atom: u32,
     pub name_atom: u32,
+}
+
+/// How an instruction names the native record it expects (OTP 29 local / external forms).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordRef {
+    /// The anonymous `'_'` id: any record.
+    Any,
+    /// A bare name atom (`#name{}` in the module `mod_atom` defining it): field access matches
+    /// by name only; creation takes that module's own declaration.
+    Local(RecordName),
+    /// `{Module, Name}` (`#m:name{}`): module and name must match and the record be exported.
+    External(RecordName),
+}
+
+/// Scope of `is_record_accessible`: `external` (exported records only), or the module the
+/// instruction is in (exported records and that module's own).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordScope {
+    External,
+    Module { mod_atom: u32 },
 }
 
 /// Primitive operations carried by `SsaInstr::Prim`. Unless stated otherwise operands and
@@ -614,10 +635,10 @@ pub enum PrimOp {
     TestArity(u32),
     /// `[v]` → bool: `v` is a tuple of `arity` whose first element is atom `tag_atom`.
     IsTaggedTuple { arity: u32, tag_atom: u32 },
-    /// `[v]` → bool.
-    IsNativeRecord(RecordRef),
-    /// `[v, scope]` → bool.
-    IsRecordAccessible,
+    /// `[v]` → bool: a native record with exactly this module and name.
+    IsNativeRecord(RecordName),
+    /// `[v]` → bool: a native record accessible from the scope.
+    IsRecordAccessible(RecordScope),
     /// `[a, b]` → bool.
     Cmp(CmpOp),
     /// `[map, key1, ...]` → bool: `map` has all keys.
@@ -639,9 +660,9 @@ pub enum PrimOp {
     /// `[map, k1, v1, ...]` → map'; fails (`badmap`/`badkey`) on non-map or missing key.
     MapPutExact,
     /// Native record construction/update. `create`: `[v1, ...]`; else `[src, v1, ...]`.
-    /// `record: None` is the anonymous update `src#_{...}`. → record; may fail.
+    /// The update form ignores `record` (OTP `put_record` with a source). → record; may fail.
     PutRecord {
-        record: Option<RecordRef>,
+        record: RecordRef,
         create: bool,
         keys: Vec<u32>,
     },
@@ -649,7 +670,7 @@ pub enum PrimOp {
     GetRecordElements { keys: Vec<u32> },
     /// `[rec]` → value of `field`; fails on non-record / missing field.
     GetRecordField {
-        record: Option<RecordRef>,
+        record: RecordRef,
         field: u32,
     },
     // ---- Exceptions ----
