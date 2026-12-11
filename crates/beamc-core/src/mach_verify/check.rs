@@ -3933,7 +3933,8 @@ impl<'a> Cx<'a> {
                     }
                     None => String::new(),
                 };
-                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach {} ssa v{} -> {}{}]", i, args.len(), self.dbg_node(m, 4), args[i].0, ssa, ex);
+                let cp = if st.start != NONE && (st.start as usize) < self.copies.len() { alloc::format!("{:?}", self.copies[st.start as usize]) } else { String::from("-") };
+                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach {} ssa v{} -> {}{} loc {:?} start b{} copies {}]", i, args.len(), self.dbg_node(m, 4), args[i].0, ssa, ex, self.locs[args[i].0 as usize], st.start, cp);
                 return Err(self.err(st, &d));
             }
             i += 1;
