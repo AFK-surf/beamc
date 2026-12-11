@@ -1,4 +1,4 @@
-# 工作流 A：顶层通用定理 `certified Ok ⇒ EndToEndObligations`（V5，草稿 v0，13:40 UTC）
+# 工作流 A：顶层通用定理 `certified Ok ⇒ EndToEndObligations`（V5，草稿 v1，15:45 UTC）
 
 目标陈述（骨架里的主定理）：
 
@@ -26,7 +26,7 @@ theorem certified_obligations (fixed : FixedModel isa reds model block prod targ
 | `bootExported` | `boot obj call …` → `SourceBoot` | 加载器模型：boot 只在 `obj.entries` 起，entries 由编码器导出表来 | A（加载器模型）+ D／E1 | F0 | `BootsAtExports`、编码器导出表规格 |
 | `exportsEntered` | 源导出 → `obj.entries` 有入口 | 编码器导出表完整（`encode_program` 抽取侧的引理） | E1 + E | F0 | ENCODE 侧导出表引理 |
 | `liftLinks` | `lift_program` Ok → `LiftSsaExt.program … = some _` | lifter 输出的链接全性 | D／C3 | F0 | — |
-| `liftHop` | `lift_prepare` Ok ∧ 投影 ∧ boot → `SafeHop` | lifter 反向模拟（`LiftReverse.Coverage`） | D／Front C | F0 部分 | L1 |
+| `liftHop` | `Stmt.liftHop`（Front C G0 形状：`call.entry (project lifted) = some s` ∧ `SourceBoot` → `SafeHop` 自 `State.initial s …`，无 native 模型）；字段由 `liftHop_all` + `entries` + `liftProject` 推出（已证） | `Top/LiftHopGeneric.lean`：`liftHop_generic`（parts 组合，无 sorry）→ 闭合 `liftHop_all`；parts：`PlacementDecodes`（G3b）、`FamilySites` 各族（jump/arith/call/frame/try：Front C；receive：C2；binary：C3；map/select：F-A；record/bif：F-B）、`LinksAll`/`RepresentableAll`/`ProjectsAll`/`EntryAll`/`FoldedHopAll`/`StopsAll`/`ResumesAll` | D／Front C | G0 12-11 17:00 Ready；全部 12-14 04:00（G4/G7 换人则 12-13 12:00，C3 定） | `fragment` 行（`CertifiedRun → InFragment`，E1）；L1 保持 `blockPc` 布局（G1、G3b） |
 | `inputLinks` | `lift_program` Ok → `programExt` some | `CoreToFullSsa` 覆盖（D1） | D／Front C | F0 | D1 |
 | `liftProject` | → `project lifted = input` | `liftProject_of_program`（域内已通用）+ L1 | D／Front C | 通用（在 `CoreToFullSsa.program` 域内） | L1 等价 |
 | `entries` | boot → 有效导出调用 ∧ 初始状态 | 加载器模型 + lifter 入口表 | A + D | F0 | `bootExported` |
@@ -34,16 +34,23 @@ theorem certified_obligations (fixed : FixedModel isa reds model block prod targ
 | `backend.lowLinks` | `lower_program` Ok → `programExt` some | C2 | D／C2 | F0 | D1 |
 | `backend.lowHop` | `lower_program` Ok → `StageResumable` | C2 L1–L6 | D／C2 | F0（`f0_lowHop`，四个具名前提） | L1–L6 |
 | `backend.fns` / `spAt` / `place` / `frameRA` / `frames` / `retAddr` / `retained` / `opAddr`（[W]） | 由 `st.low` / `st.mach` / `img` 构造 | 骨架里直接定义 | A | — | 定义要和下面的 [G] 对上 |
-| `backend.fnsPipeline` | 由 `fns` 的定义直接成立 | 构造 | A | 无 | `fns` 定义 |
-| `backend.selectionRoots` | `select_and_validate` Ok → `SelectionRootsSound` | `verify_selection` 可靠性 | B／V2 | F0 | 共用符号执行引擎 |
-| `backend.encodedRows` | `finish` Ok → `P_B2 img.stackMap …` | `verify_encoded` V1.9（行表） | E／V1b | F0（`p_b2_of_fnOk` + decide） | V1.9 |
-| `backend.frameReturns` | reachable → 帧的返回地址＝其 safepoint 的 | V2 选择模拟 | B／V2 | F0 | — |
+| `backend.fnsPipeline` | `Stmt.fnsPipeline`：现字段类型，`fns` = 按下标配对 `st.low`/`st.mach` | `fnsPipeline_general` | B／V2（C2 给 `lower_program` 函数名唯一性） | 12-12 18:00 | `strictOk` |
+| `backend.selectionRoots` | `Stmt.selectionRoots`：`SelectionRootsSound`，`spAt`/`place` 由 FullSsa 状态 + 选择器数据算出（V2 `feat/v2-general-witness` 12-12 12:00） | `selectionRoots_general` | B／V2；P1 引擎可靠性（E6）、P2 线性模板行 | 线性 12-13 18:00；全部 12-16 12:00 | `strictOk`（R0 20:30） |
+| `backend.encodedRows` | E6 直接推出 `P_B2 img.stackMap (retAddr f) (retained f) …`；`retAddr` = 抽取输出 `sp_pcs`，`retained` = 行是否保留 | `verify_encoded` V1.9 | E／V1b | 陈述 12-11 20:00；抽取 12-12 16:00（B1a）；证明 12-12 20:00 | `out ↔ img` 桥（A） |
+| `backend.frameReturns` | **SHAPE-1**：`frameRA := retAddr ∘ spAt`，只证 `retained f i = true`；native 第 d 层 RA = `retAddr f i` 移入 `Stmt.machSim` 具名子条款 `machSim_raPhys`（OPEN `MACHSIM-RA-PHYS`，随 `machSim` 关） | `frameReturns_general` | B／V2 | 12-14 18:00（S4） | — |
 | `backend.collectorReads` | reachable → `frames s = stackMap` | 取 `frames` 为收集器读到的行，构造即成立；语义转移到 `compose`（R-GC-1） | A（构造）／B | 无 | — |
-| `backend.encodedOps` | `finish` Ok → 每个 effect op 的字节实现它 | `verify_encoded` V1.9 + 逐 op ISA 引理 | E／V1b、Front B | F0 部分 | **形状问题①** |
-| `backend.redsSites` | boot、可达 → `obj.redsSites` 处是检查序列 | Front B／B2 | E | F0 | **形状问题②** |
-| `compose` | `GcCovered ∧ DriverAgrees ∧ Coherent → BackendSim` | BACKEND-COMPOSE：MachEv + 第一跳 + GC 模拟 | B／V2（成员 P1、B3、P2、RC） | F0（`f0_backend_simulates` / `_progress`，多个具名前提） | MachEv 一般化、第一跳一般化 |
+| `backend.encodedOps` | **改为逐步**：`StepEncoded block run ops (stepAddr i j) step`（#1242 `Sim/MachToIsa/StepEncoded.lean`），`stepAddr` = E2 `step_addrs`，配 E1 `StepsCover` | `verify_encoded_sound : verify_encoded prog out w = ok ⇒ EncodedFacts`（E1–E5）+ Front B 规则引理 | E／V1b（Rust）、Front B（Lean） | x86 kind-0 12-12 06:00；a64 12-12 18:00；融合规则 12-13 18:00 / 12-14 06:00 / 12-14 22:00 | #1242 合入；`OPAQUE_RULES` 清零（B2 12-13 20:00） |
+| `backend.redsSites` | **改为取自 `img`**：E7（`out.reds_sites` = 检查步地址集，每处在 `out.text` 解码为检查序列）+ E8（对象 `.text` = `out.text`）+ A 的桥（`img.redsSites = out.reds_sites`、`img.text = out.text`）+ 模型前提「可达状态代码段不被改写」；`DriverAgrees` 不变（对象里没有 reds 表） | `verify_encoded`（#1230） | E／V1b；桥与前提 A | 随 E 批次 | — |
+| `compose` | **SHAPE-2**：拆成 `Stmt.machSim`（MachEv ⇒ lowered FullSsa 的 RankedSimulation，帧栈与根同步，只读 B 字段，含 `machSim_raPhys`）+ `Stmt.nativeMachEv`（native ⇒ MachEv，读 `img`、`StepEncoded`、`redsSites`）+ 组合引理（A：含 `GcCovered`、R-GC-1 接线） | `machSim_general`、`nativeMachEv_general` | `machSim`：B／V2（P1、B3、P2、RC）；`nativeMachEv`：E／K2；组合：A | `machSim` 12-16 12:00；`nativeMachEv` 待 E/K2 给 | S5 异常边另加 `machSim` 子条款（C1a/C1b 后） |
 
-## 今天的形状只能逐程序给出、必须先改定义的字段
+## 15:45 对齐结果
+
+- **头条判定**：`General.stages.tsv`（fail-closed）在 `40b6d564` 上：已证 `certOpt_all`、`optimizer_all`；其余带 `sorryAx` 或为保留名；头条 0。
+- **C（LV）**：certified build 不欠（优化器不跑），两行已证。
+- **`strictOk`**：R0（20:30 Ready）给 `compile_program_with` 认证分支加 `check_program_strict … = ok`；R0 合入并重抽后 A 在 `CompileSpec` 加 `strictOk`，B 四条只从它取前提。
+- **F（门禁）**：不提供引理；SF bench 按 tsv 判定。
+
+## 今天的形状只能逐程序给出、必须先改定义的字段（已定改法见上表）
 
 1. **`encodedOps`（ENCODE-FUSED-SHAPE）**：按 op 陈述，但编码器发的是融合步（AArch64 pair/setup、x86 sites），对真实程序为假。
    - 提案：改为按 `Step` 陈述 `StepEncoded`。kind 0 步按 op 陈述；融合步的直线前缀满足一个组块，丢弃 flag 写的前提是 `verify_encoded` 里 fail-closed 检查过的「flags 已死」。

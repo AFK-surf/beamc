@@ -5,6 +5,7 @@
 # A stage is proved iff every row of it is proved. A missing constant (reserved name) = not proved.
 # Dependency: `lift` (liftHop_all) needs CertifiedRun -> InFragment, i.e. the `fragment` row (E1 fail-closed check); it cannot be proved before that row.
 # Stage `headline` is the master theorem (certifiedObligations_all = certified_obligations closed): headline > 0 requires it proved.
+# Reserved (constant not yet present = not proved): fnsPipeline/selectionRoots/frameReturns/machSim (V2, feat/v2-general-witness 12-12 12:00), nativeMachEv (E/K2), inFragment (E1), reflectionAttach.
 headline	BeamcProofs.Top.General.certifiedObligations_all	BeamcProofs.Top.General.Stmt.certifiedObligations	lib::compile_program_with (crates/beamc-core/src/lib.rs:67)	END-TO-END
 decode	BeamcProofs.Top.General.literalsTotal_all	BeamcProofs.Top.General.Stmt.literalsTotal	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-LIT-TOTAL
 decode	BeamcProofs.Top.General.sourceProjects_all	BeamcProofs.Top.General.Stmt.sourceProjects	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-PROJ
@@ -19,9 +20,12 @@ wf	BeamcProofs.Top.General.certOpt_all	BeamcProofs.Top.General.Stmt.certOpt	opt:
 opt	BeamcProofs.Top.General.optimizer_all	BeamcProofs.Top.General.Stmt.optimizer	opt::optimize_program (crates/beamc-core/src/opt.rs:103)	OPT-PARTS
 lower_rt	BeamcProofs.Top.General.lowLinks_all	BeamcProofs.Top.General.Stmt.lowLinks	lower_rt::lower_program (crates/beamc-core/src/lower_rt.rs:3499)	P-LOWSEM-LINK
 lower_rt	BeamcProofs.Top.General.lowHop_all	BeamcProofs.Top.General.Stmt.lowHop	lower_rt::lower_program (crates/beamc-core/src/lower_rt.rs:3499)	P-LOWSEM
-selection	BeamcProofs.Top.General.backendParts_all	BeamcProofs.Top.General.Stmt.backendParts	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	BACKEND-PARTS
-selection	BeamcProofs.Top.General.compose_all	BeamcProofs.Top.General.Stmt.compose	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	BACKEND-COMPOSE
-encode	BeamcProofs.Top.General.backendParts_all	BeamcProofs.Top.General.Stmt.backendParts	encode::encode_program + encode::verify::verify_encoded (crates/beamc-core/src/encode/mod.rs:143, encode/verify.rs:1600)	BACKEND-PARTS
-encode	BeamcProofs.Top.General.compose_all	BeamcProofs.Top.General.Stmt.compose	encode::encode_program (crates/beamc-core/src/encode/mod.rs:143)	BACKEND-COMPOSE
+selection	BeamcProofs.Top.General.fnsPipeline_all	BeamcProofs.Top.General.Stmt.fnsPipeline	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	P-FNS
+selection	BeamcProofs.Top.General.selectionRoots_all	BeamcProofs.Top.General.Stmt.selectionRoots	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	SELECTION-ROOTS
+selection	BeamcProofs.Top.General.frameReturns_all	BeamcProofs.Top.General.Stmt.frameReturns	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	P-RA-FRAME
+selection	BeamcProofs.Top.General.machSim_all	BeamcProofs.Top.General.Stmt.machSim	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	BACKEND-COMPOSE/MACHSIM-RA-PHYS
+encode	BeamcProofs.Top.General.backendParts_all	BeamcProofs.Top.General.Stmt.backendParts	encode::encode_program + encode::verify::verify_encoded (crates/beamc-core/src/encode/mod.rs:143, encode/verify.rs:1600)	ENCODE/P-B2/REDS-SITE
+encode	BeamcProofs.Top.General.nativeMachEv_all	BeamcProofs.Top.General.Stmt.nativeMachEv	encode::encode_program + encode::verify::verify_encoded (crates/beamc-core/src/encode/mod.rs:143, encode/verify.rs:1600)	BACKEND-COMPOSE/FIRST-HOP
+compose	BeamcProofs.Top.General.compose_all	BeamcProofs.Top.General.Stmt.compose	(proof only: machSim + nativeMachEv + GcCovered)	BACKEND-COMPOSE
 link	BeamcProofs.Top.General.bootExported_all	BeamcProofs.Top.General.Stmt.bootExported	encode::verify::objtab::verify_object_tables (crates/beamc-core/src/encode/verify/objtab.rs:775) + loader	BOOT-EXPORT
 link	BeamcProofs.Top.General.exportsEntered_all	BeamcProofs.Top.General.Stmt.exportsEntered	encode::verify::objtab::verify_object_tables (crates/beamc-core/src/encode/verify/objtab.rs:775)	BOOT-ENTRY
