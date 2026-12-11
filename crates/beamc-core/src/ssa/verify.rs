@@ -1405,6 +1405,60 @@ pub fn verify_code(f: &SsaFunction) -> u8 {
     check_reductions(f)
 }
 
+/// Blocks reachable from the entry over every in-function edge: terminator successors and
+/// mid-block edges (failure, overflow, exception handler, receive timeout). Worklist, no recursion.
+pub fn reachable_blocks(f: &SsaFunction) -> Vec<bool> {
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(f.blocks.len(), false);
+    if f.blocks.is_empty() {
+        return seen;
+    }
+    let mut work: Vec<u32> = Vec::new();
+    work.push(0);
+    seen[0] = true;
+    let mut i = 0;
+    while i < work.len() {
+        let mut out: Vec<u32> = Vec::new();
+        block_succs(&f.blocks[work[i] as usize], &mut out);
+        let mut k = 0;
+        while k < out.len() {
+            let t = out[k] as usize;
+            if t < seen.len() && !seen[t] {
+                seen[t] = true;
+                work.push(out[k]);
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    seen
+}
+
+/// `f` with every block not in `reachable_blocks` emptied (parameters kept, no rows, an
+/// `Unreachable` terminator).
+pub fn prune_unreachable(f: &SsaFunction) -> SsaFunction {
+    let reach = reachable_blocks(f);
+    let mut g = f.clone();
+    let mut b = 0;
+    while b < g.blocks.len() {
+        if !reach[b] {
+            g.blocks[b].instrs = Vec::new();
+            g.blocks[b].term = SsaTerm::Unreachable;
+        }
+        b += 1;
+    }
+    g
+}
+
+/// `verify_code` over the blocks reachable from the entry only (`prune_unreachable`): a
+/// validator's stage input may still hold dead blocks no execution reaches.
+pub fn verify_code_reachable(f: &SsaFunction) -> u8 {
+    if f.blocks.is_empty() {
+        return VERIFY_NO_BLOCKS;
+    }
+    verify_code(&prune_unreachable(f))
+}
+
 /// Availability of values at block entries, for translation validators (`opt_verify::sim`):
 /// the segment-graph dominator information `verify_code` computes.
 pub struct AvailInfo {

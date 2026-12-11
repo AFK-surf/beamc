@@ -16,7 +16,9 @@
 //! * **Decisions of `f`** must follow from the `g` path: every `f` branch arm, fallible
 //!   outcome and switch arm of the walk is either decided by a `Bool` constant or is one of the
 //!   `g` path's literals (same node, same polarity; for a switch, same scrutinee node, same
-//!   kind and keys, same arm). So on every execution taking the `g` path, `f` takes the walk.
+//!   kind and keys, same arm), or the `g` literal of the complementary term comparison of the
+//!   same operands with the opposite polarity (`negated_cmp`, canon_cmps). So on every
+//!   execution taking the `g` path, `f` takes the walk.
 //! * **Barriers** (every other row except the markers `Line` / `RedsCheck` / `HeapCheck`,
 //!   which are stutters on both sides) are paired in order: same shape modulo block ids and
 //!   value ids (`shape::same_instr_shape` on edge-erased copies), equal operand symbols, the
@@ -36,9 +38,13 @@
 //!   definition dominates the block in the segment graph, `verify::avail_at_entry`), with the
 //!   same value type as the `g` value for `Val` / `Const` / unlisted entries.
 //!
-//! R2 denotes `ValExpr::Val`, `Const` and `Pure`; `UnboxI64` / `BoxI64` / `UnboxF64` /
-//! `BoxF64` / `TupleField` / `MatchCtx` need the representation lemmas and facts of R4 and are
-//! rejected (`REJECT_EXPR`).
+//! `ValExpr` (R2 + R4): `Val`, `Const`, `Pure`; `UnboxI64(u)` (`g` value `I64`, `f` value
+//! `Term` with a fixnum-range `SmallInt` fact at the cut), `BoxI64(u)` (`Term` of an `I64`),
+//! `TupleField(u, k)` (element `k`, 0-based as `TupleGet`, of `u` with a `Tuple` fact of
+//! arity `> k`), `UnboxF64(u)` (`F64` of `u` with a `Float` fact), `BoxF64(u)`, denoted by the
+//! `instr_sym` operation of the same name. `MatchCtx` is rejected (`REJECT_EXPR`).
+//! `PathEnd::Infeasible`: the failing row's source symbol is `f` value `u` at the start cut,
+//! with a fixnum `SmallInt` (`UnboxI64`) or `Float` (`FloatUnbox`) fact there.
 //!
 //! A `g` path is acyclic (every reachable cycle of `g` passes through a cut), so `g`'s
 //! environment is single-assignment along it; an `f` walk may repeat blocks (unroll), and a
@@ -51,15 +57,20 @@
     clippy::slow_vector_initialization,
     clippy::collapsible_else_if,
     clippy::collapsible_if,
-    clippy::collapsible_match
+    clippy::collapsible_match,
+    clippy::ptr_arg,
+    clippy::if_same_then_else
 )]
 
-use super::cut::{block_edges, find_cut, is_exit, CutCert, Leaf, PathCert, PathEnd, ValExpr};
+use super::cut::{block_edges, failure_row, find_cut, is_exit, CutCert, Leaf, PathCert, PathEnd, ValExpr, REJECT_INFEASIBLE};
 use super::shape::{same_instr_shape, same_term_shape};
 use super::{REJECT_SIZE, VALID};
 use crate::ssa::verify::{avail_at_entry, avail_info, instr_defs, instr_edge, instr_uses, term_uses, AvailInfo};
-use crate::ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm, SwitchKey, SwitchKind, ValId};
-use crate::ssa_sym::ssa::{instr_sym, Kind};
+use crate::ssa::{BlockId, PrimOp, SsaFunction, SsaInstr, SsaTerm, SwitchKey, SwitchKind, ValId};
+use crate::ssa_sym::ssa::{instr_sym, Kind, OP_BOX_I64, OP_CMP, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_TUPLE_GET, OP_UNBOX_I64};
+use crate::opt::facts::{FIX_MAX, FIX_MIN};
+use crate::ssa::ValType;
+use crate::witness::ValFact;
 use crate::ssa_sym::sym::{Arena, Node, NONE};
 use alloc::vec::Vec;
 
@@ -170,6 +181,27 @@ fn denote(ar: &mut Arena, f: &SsaFunction, sf: &Env, c: &CutCert, e: &ValExpr) -
             }
         }
         ValExpr::Pure(n) => denote_pure(ar, f, sf, c, *n as usize),
+        ValExpr::UnboxI64(u) => {
+            let x = f_sym(ar, f, sf, *u);
+            ar.intern(Node::Op(OP_UNBOX_I64, x, NONE))
+        }
+        ValExpr::BoxI64(u) => {
+            let x = f_sym(ar, f, sf, *u);
+            ar.intern(Node::Op(OP_BOX_I64, x, NONE))
+        }
+        ValExpr::TupleField(u, k) => {
+            let x = f_sym(ar, f, sf, *u);
+            let i = ar.intern(Node::Int(*k as i64));
+            ar.intern(Node::Op(OP_TUPLE_GET, x, i))
+        }
+        ValExpr::UnboxF64(u) => {
+            let x = f_sym(ar, f, sf, *u);
+            ar.intern(Node::Op(OP_FLOAT_UNBOX, x, NONE))
+        }
+        ValExpr::BoxF64(u) => {
+            let x = f_sym(ar, f, sf, *u);
+            ar.intern(Node::Op(OP_FLOAT_BOX, x, NONE))
+        }
         _ => NONE,
     }
 }
@@ -293,6 +325,8 @@ struct St {
     bars: Vec<Bar>,
     /// Next `g` barrier the `f` walk must pair with.
     next_bar: usize,
+    /// Where the last rejection arose: (block, row, on the `f` side); `NONE` rows for ends.
+    at: (u32, u32, bool),
 }
 
 /// How a block's run left it.
@@ -368,12 +402,27 @@ fn decided(ar: &Arena, st: &St, cond: u32, holds: bool) -> bool {
     let mut found = by_const;
     let mut i = 0;
     while i < st.lits.len() && !found {
-        if st.lits[i].0 == cond && st.lits[i].1 == holds {
+        let (n, h) = st.lits[i];
+        if n == cond && h == holds {
+            found = true;
+        } else if h != holds && negated_cmp(ar.get(n), ar.get(cond)) {
             found = true;
         }
         i += 1;
     }
     found
+}
+
+/// Are `a` and `b` complementary term comparisons of the same operands (`=:=` / `=/=`,
+/// `==` / `/=`, `<` / `>=`: `cmp_code` pairs `2k`, `2k + 1`)? Rule `cmp_negate`:
+/// `⟦Cmp(c, x, y)⟧ = ¬⟦Cmp(c ^ 1, x, y)⟧` (term order is total).
+fn negated_cmp(a: Node, b: Node) -> bool {
+    match (a, b) {
+        (Node::Op(p, x, y), Node::Op(q, u, w)) => {
+            p >= OP_CMP && q >= OP_CMP && p - OP_CMP < 6 && q - OP_CMP < 6 && (p - OP_CMP) ^ 1 == q - OP_CMP && x == u && y == w
+        }
+        _ => false,
+    }
 }
 
 /// A copy of `ins` with its failure / exception edge (if any) redirected to block 0, for shape
@@ -474,6 +523,76 @@ fn barrier(
     }
 }
 
+/// Run row `k` of block `b` (operand symbols `args`; `takes`: the path leaves through its
+/// failure edge). Returns the code and whether the block was left.
+fn run_row(
+    ar: &mut Arena,
+    f: &SsaFunction,
+    g: &SsaFunction,
+    st: &mut St,
+    role: Role,
+    b: usize,
+    k: usize,
+    args: Vec<u32>,
+    takes: bool,
+    has_edge: bool,
+) -> (u8, bool) {
+    let fun = match role {
+        Role::G => g,
+        Role::F => f,
+    };
+    let ins = &fun.blocks[b].instrs[k];
+    let s = instr_sym(ar, fun, ins, &args);
+    let one_def = s.defs.len() == 1 && s.defs[0].1 != NONE;
+    let floating = match s.kind {
+        Kind::Pure => s.exit.is_none() && s.fails == NONE && one_def,
+        Kind::Fallible => s.exit.is_some() && s.fails != NONE && one_def,
+        _ => false,
+    };
+    // A raising pure operation (exception propagates, no edge) whose failure predicate the `g`
+    // path already knows to be false (an identical operation ran without raising: gvn) cannot
+    // raise: it floats. Otherwise it is a barrier; once `g` passes it, its predicate is false.
+    let raising = s.kind == Kind::Raising && s.exit.is_none() && s.fails != NONE && one_def && !has_edge;
+    let guarded = raising
+        && match role {
+            Role::G => decided(ar, st, s.fails, false),
+            Role::F => !pairs_next(g, st, ins, &args) && decided(ar, st, s.fails, false),
+        };
+    if s.kind == Kind::Marker && !has_edge {
+        // Stutter on both sides.
+        (VALID, false)
+    } else if floating {
+        if s.fails != NONE && !literal(ar, st, role, s.fails, takes) {
+            (REJECT_DECIDE, false)
+        } else if takes {
+            (VALID, true)
+        } else {
+            set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
+            (VALID, false)
+        }
+    } else if guarded {
+        set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
+        (VALID, false)
+    } else {
+        let code = barrier(ar, f, g, st, role, b, k, args, takes);
+        if raising && role == Role::G && code == VALID {
+            st.lits.push((s.fails, false));
+        }
+        (code, takes)
+    }
+}
+
+/// Is `g`'s next unpaired barrier the same operation as `f`'s row `ins` with operands `args`?
+fn pairs_next(g: &SsaFunction, st: &St, ins: &SsaInstr, args: &[u32]) -> bool {
+    let i = st.next_bar;
+    if i >= st.bars.len() {
+        return false;
+    }
+    let gb = &st.bars[i];
+    let gins = &g.blocks[gb.block as usize].instrs[gb.row as usize];
+    gb.args == args && same_instr_shape(&erase_edge(ins), &erase_edge(gins))
+}
+
 /// Run block `b` of the current side, leaving through arm `arm`.
 fn run_block(
     ar: &mut Arena,
@@ -513,32 +632,11 @@ fn run_block(
         if any_none(&args) {
             code = REJECT_UNDEF;
         } else {
-            let s = instr_sym(ar, fun, ins, &args);
-            let floating = match s.kind {
-                Kind::Pure => s.exit.is_none() && s.fails == NONE && s.defs.len() == 1 && s.defs[0].1 != NONE,
-                Kind::Fallible => s.exit.is_some() && s.fails != NONE && s.defs.len() == 1 && s.defs[0].1 != NONE,
-                _ => false,
-            };
-            if s.kind == Kind::Marker && edge.is_none() {
-                // Stutter on both sides.
-            } else if floating {
-                if s.fails != NONE {
-                    if !literal(ar, st, role, s.fails, takes) {
-                        code = REJECT_DECIDE;
-                    }
-                }
-                if code == VALID {
-                    if takes {
-                        left = true;
-                    } else {
-                        set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
-                    }
-                }
-            } else {
-                code = barrier(ar, f, g, st, role, b, k, args, takes);
-                if takes {
-                    left = true;
-                }
+            let r = run_row(ar, f, g, st, role, b, k, args, takes, edge.is_some());
+            code = r.0;
+            left = r.1;
+            if code != VALID {
+                st.at = (b as u32, k as u32, role == Role::F);
             }
             if left && code == VALID {
                 out = match edge {
@@ -732,7 +830,17 @@ fn run_side(
 
 /// The `f` values `e` refers to are available at `f` block `fb` (and, for `Val` / `Const`, of
 /// `g` value `v`'s type).
-fn expr_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, sf: &Env, c: &CutCert, fb: usize, v: u32, e: &ValExpr) -> u8 {
+fn expr_avail(
+    f: &SsaFunction,
+    g: &SsaFunction,
+    av: &AvailInfo,
+    sf: &Env,
+    c: &CutCert,
+    facts: &[(u32, ValFact)],
+    fb: usize,
+    v: u32,
+    e: &ValExpr,
+) -> u8 {
     match e {
         ValExpr::Val(u) => {
             if f.val_types[*u as usize] != g.val_types[v as usize] {
@@ -762,7 +870,81 @@ fn expr_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, sf: &Env, c: &Cu
             }
             code
         }
+        ValExpr::UnboxI64(u) => {
+            let ok = g.val_types[v as usize] == ValType::I64
+                && f.val_types[*u as usize] == ValType::Term
+                && fixnum_fact(facts, *u);
+            avail_if(ok, f_avail(f, av, sf, fb, *u))
+        }
+        ValExpr::BoxI64(u) => {
+            let ok = g.val_types[v as usize] == ValType::Term && f.val_types[*u as usize] == ValType::I64;
+            avail_if(ok, f_avail(f, av, sf, fb, *u))
+        }
+        ValExpr::TupleField(u, k) => {
+            let ok = g.val_types[v as usize] == ValType::Term
+                && f.val_types[*u as usize] == ValType::Term
+                && tuple_fact(facts, *u, *k);
+            avail_if(ok, f_avail(f, av, sf, fb, *u))
+        }
+        ValExpr::UnboxF64(u) => {
+            let ok = g.val_types[v as usize] == ValType::F64
+                && f.val_types[*u as usize] == ValType::Term
+                && fact_of(facts, *u) == ValFact::Float;
+            avail_if(ok, f_avail(f, av, sf, fb, *u))
+        }
+        ValExpr::BoxF64(u) => {
+            let ok = g.val_types[v as usize] == ValType::Term && f.val_types[*u as usize] == ValType::F64;
+            avail_if(ok, f_avail(f, av, sf, fb, *u))
+        }
         _ => REJECT_EXPR,
+    }
+}
+
+/// `REJECT_EXPR` when the entry's typing or fact premise fails, `REJECT_AVAIL` when its `f`
+/// value is not available.
+fn avail_if(premise: bool, avail: bool) -> u8 {
+    if !premise {
+        REJECT_EXPR
+    } else if !avail {
+        REJECT_AVAIL
+    } else {
+        VALID
+    }
+}
+
+/// The fact of `f` value `u` at a cut (`Any` when not listed).
+fn fact_of(facts: &[(u32, ValFact)], u: u32) -> ValFact {
+    let mut lo = 0;
+    let mut hi = facts.len();
+    let mut r = ValFact::Any;
+    let mut found = false;
+    while lo < hi && !found {
+        let mid = lo + (hi - lo) / 2;
+        if facts[mid].0 == u {
+            r = facts[mid].1;
+            found = true;
+        } else if facts[mid].0 < u {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    r
+}
+
+/// `u` is an integer in the fixnum range at the cut (`UnboxI64` cannot fail on it).
+fn fixnum_fact(facts: &[(u32, ValFact)], u: u32) -> bool {
+    match fact_of(facts, u) {
+        ValFact::SmallInt { lo, hi } => FIX_MIN <= lo && lo <= hi && hi <= FIX_MAX,
+        _ => false,
+    }
+}
+
+/// `u` is a tuple with an element `k` at the cut.
+fn tuple_fact(facts: &[(u32, ValFact)], u: u32, k: u32) -> bool {
+    match fact_of(facts, u) {
+        ValFact::Tuple { arity } => k < arity,
+        _ => false,
     }
 }
 
@@ -795,6 +977,20 @@ fn f_avail(f: &SsaFunction, av: &AvailInfo, sf: &Env, fb: usize, u: u32) -> bool
     found || avail_at_entry(av, ValId(u), fb)
 }
 
+/// A live `g` value without an invariant entry stands for `f`'s value of the same id: it must
+/// exist, have the same type and be available at `f` block `fb`.
+fn live_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, sf: &Env, fb: usize, eqs: &[(u32, ValExpr)], v: u32) -> u8 {
+    if find_eq(eqs, v) != NONE {
+        VALID
+    } else if (v as usize) >= f.val_types.len() || f.val_types[v as usize] != g.val_types[v as usize] {
+        REJECT_AVAIL
+    } else if f_avail(f, av, sf, fb, v) {
+        VALID
+    } else {
+        REJECT_AVAIL
+    }
+}
+
 /// Static checks of every cut (module docs, Availability).
 fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &CutCert) -> u8 {
     let mut code = VALID;
@@ -804,21 +1000,13 @@ fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &Cut
         let eqs = &c.inv[i].eqs;
         let mut k = 0;
         while k < eqs.len() && code == VALID {
-            code = expr_avail(f, g, av, &st.sf, c, fb, eqs[k].0, &eqs[k].1);
+            code = expr_avail(f, g, av, &st.sf, c, &c.inv[i].facts, fb, eqs[k].0, &eqs[k].1);
             k += 1;
         }
         let live = &st.live[i];
         k = 0;
         while k < live.len() && code == VALID {
-            let v = live[k];
-            if find_eq(eqs, v) == NONE {
-                if (v as usize) >= f.val_types.len()
-                    || f.val_types[v as usize] != g.val_types[v as usize]
-                    || !f_avail(f, av, &st.sf, fb, v)
-                {
-                    code = REJECT_AVAIL;
-                }
-            }
+            code = live_avail(f, g, av, &st.sf, fb, eqs, live[k]);
             k += 1;
         }
         i += 1;
@@ -831,152 +1019,33 @@ fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &Cut
 fn live_at_cuts(g: &SsaFunction, sg: &Env, c: &CutCert) -> Vec<Vec<u32>> {
     let nb = g.blocks.len();
     let nv = g.val_types.len();
-    // Definition block of every value.
+    // Definition block of every value; block parameters are bound on entry, so they are live
+    // into their own block when used there.
     let mut defb: Vec<u32> = Vec::new();
     defb.resize(nv, NONE);
-    // Block parameters are bound on entry: live into their own block when used there.
     let mut param: Vec<bool> = Vec::new();
     param.resize(nv, false);
     let mut b = 0;
     while b < nb {
-        let blk = &g.blocks[b];
-        let mut i = 0;
-        while i < blk.params.len() {
-            if (blk.params[i].0 as usize) < nv {
-                defb[blk.params[i].0 as usize] = b as u32;
-                param[blk.params[i].0 as usize] = true;
-            }
-            i += 1;
-        }
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            let mut d: Vec<ValId> = Vec::new();
-            instr_defs(&blk.instrs[k], &mut d);
-            i = 0;
-            while i < d.len() {
-                if (d[i].0 as usize) < nv {
-                    defb[d[i].0 as usize] = b as u32;
-                }
-                i += 1;
-            }
-            k += 1;
-        }
+        def_params(&mut defb, &mut param, &g.blocks[b].params, b as u32);
+        def_rows(&mut defb, &g.blocks[b].instrs, b as u32);
         b += 1;
     }
-    // Reachability and predecessors.
     let mut edges: Vec<Vec<u32>> = Vec::with_capacity(nb);
     b = 0;
     while b < nb {
         edges.push(block_edges(&g.blocks[b]));
         b += 1;
     }
-    let mut reach: Vec<bool> = Vec::new();
-    reach.resize(nb, false);
-    let mut work: Vec<u32> = Vec::new();
-    if nb > 0 {
-        reach[0] = true;
-        work.push(0);
-    }
-    let mut w = 0;
-    while w < work.len() {
-        let x = work[w] as usize;
-        let mut e = 0;
-        while e < edges[x].len() {
-            let t = edges[x][e] as usize;
-            if t < nb && !reach[t] {
-                reach[t] = true;
-                work.push(t as u32);
-            }
-            e += 1;
-        }
-        w += 1;
-    }
-    let mut npred: Vec<u32> = Vec::new();
-    npred.resize(nb + 1, 0);
-    b = 0;
-    while b < nb {
-        if reach[b] {
-            let mut e = 0;
-            while e < edges[b].len() {
-                let t = edges[b][e] as usize;
-                if t < nb {
-                    npred[t + 1] += 1;
-                }
-                e += 1;
-            }
-        }
-        b += 1;
-    }
-    b = 0;
-    while b < nb {
-        npred[b + 1] += npred[b];
-        b += 1;
-    }
-    let mut fill: Vec<u32> = npred.clone();
-    let mut preds: Vec<u32> = Vec::new();
-    preds.resize(npred[nb] as usize, 0);
-    b = 0;
-    while b < nb {
-        if reach[b] {
-            let mut e = 0;
-            while e < edges[b].len() {
-                let t = edges[b][e] as usize;
-                if t < nb {
-                    preds[fill[t] as usize] = b as u32;
-                    fill[t] += 1;
-                }
-                e += 1;
-            }
-        }
-        b += 1;
-    }
-    // Uses outside the defining block, bucketed by value.
-    let mut ucount: Vec<u32> = Vec::new();
-    ucount.resize(nv + 1, 0);
-    let mut upairs: Vec<(u32, u32)> = Vec::new();
-    b = 0;
-    while b < nb {
-        if reach[b] {
-            let blk = &g.blocks[b];
-            let mut us: Vec<ValId> = Vec::new();
-            let mut k = 0;
-            while k < blk.instrs.len() {
-                instr_uses(&blk.instrs[k], &mut us);
-                k += 1;
-            }
-            term_uses(&blk.term, &mut us);
-            let mut i = 0;
-            while i < us.len() {
-                let v = us[i].0 as usize;
-                if v < nv && (defb[v] != b as u32 || param[v]) && !is_konst(sg, v as u32) {
-                    ucount[v + 1] += 1;
-                    upairs.push((v as u32, b as u32));
-                }
-                i += 1;
-            }
-        }
-        b += 1;
-    }
-    let mut v = 0;
-    while v < nv {
-        ucount[v + 1] += ucount[v];
-        v += 1;
-    }
-    let mut ufill: Vec<u32> = ucount.clone();
-    let mut ublocks: Vec<u32> = Vec::new();
-    ublocks.resize(upairs.len(), 0);
-    let mut i = 0;
-    while i < upairs.len() {
-        let (x, y) = upairs[i];
-        ublocks[ufill[x as usize] as usize] = y;
-        ufill[x as usize] += 1;
-        i += 1;
-    }
+    let reach = reachable(&edges);
+    let (npred, preds) = predecessors(&edges, &reach);
+    let (ucount, ublocks) = uses_by_value(g, sg, &reach, &defb, &param);
     let mut cut_of: Vec<u32> = Vec::new();
     cut_of.resize(nb, NONE);
-    i = 0;
+    let mut i = 0;
     while i < c.cuts.len() {
-        cut_of[c.cuts[i].0 as usize] = i as u32;
+        let gb = c.cuts[i].0 as usize;
+        cut_of[gb] = i as u32;
         i += 1;
     }
     let mut live: Vec<Vec<u32>> = Vec::with_capacity(c.cuts.len());
@@ -987,40 +1056,239 @@ fn live_at_cuts(g: &SsaFunction, sg: &Env, c: &CutCert) -> Vec<Vec<u32>> {
     }
     let mut stamp: Vec<u32> = Vec::new();
     stamp.resize(nb, NONE);
-    v = 0;
+    let mut v = 0;
     while v < nv {
-        let mut stack: Vec<u32> = Vec::new();
-        let mut j = ucount[v] as usize;
-        while j < ucount[v + 1] as usize {
-            stack.push(ublocks[j]);
-            j += 1;
-        }
-        let mut sp = stack.len();
-        while sp > 0 {
-            sp -= 1;
-            let x = stack[sp] as usize;
-            let at_def = x as u32 == defb[v];
-            if (!at_def || param[v]) && stamp[x] != v as u32 {
-                stamp[x] = v as u32;
-                if cut_of[x] != NONE {
-                    live[cut_of[x] as usize].push(v as u32);
-                }
-                // A parameter's defining block binds it: no further back.
-                let mut p = if at_def { npred[x + 1] as usize } else { npred[x] as usize };
-                while p < npred[x + 1] as usize {
-                    if sp < stack.len() {
-                        stack[sp] = preds[p];
-                    } else {
-                        stack.push(preds[p]);
-                    }
-                    sp += 1;
-                    p += 1;
-                }
-            }
-        }
+        let lo = ucount[v] as usize;
+        let hi = ucount[v + 1] as usize;
+        walk_back(&mut live, &mut stamp, &npred, &preds, &cut_of, &ublocks, lo, hi, defb[v], param[v], v as u32);
         v += 1;
     }
     live
+}
+
+fn def_params(defb: &mut Vec<u32>, param: &mut Vec<bool>, ps: &[ValId], b: u32) {
+    let mut i = 0;
+    while i < ps.len() {
+        let v = ps[i].0 as usize;
+        if v < defb.len() {
+            defb[v] = b;
+            param[v] = true;
+        }
+        i += 1;
+    }
+}
+
+fn def_rows(defb: &mut Vec<u32>, rows: &[SsaInstr], b: u32) {
+    let mut d: Vec<ValId> = Vec::new();
+    let mut k = 0;
+    while k < rows.len() {
+        instr_defs(&rows[k], &mut d);
+        k += 1;
+    }
+    let mut i = 0;
+    while i < d.len() {
+        let v = d[i].0 as usize;
+        if v < defb.len() {
+            defb[v] = b;
+        }
+        i += 1;
+    }
+}
+
+fn reachable(edges: &[Vec<u32>]) -> Vec<bool> {
+    let nb = edges.len();
+    let mut reach: Vec<bool> = Vec::new();
+    reach.resize(nb, false);
+    let mut work: Vec<u32> = Vec::new();
+    if nb > 0 {
+        reach[0] = true;
+        work.push(0);
+    }
+    let mut w = 0;
+    while w < work.len() {
+        let x = work[w] as usize;
+        push_new(&mut reach, &mut work, &edges[x]);
+        w += 1;
+    }
+    reach
+}
+
+fn push_new(seen: &mut Vec<bool>, work: &mut Vec<u32>, ts: &[u32]) {
+    let mut e = 0;
+    while e < ts.len() {
+        let t = ts[e] as usize;
+        if t < seen.len() && !seen[t] {
+            seen[t] = true;
+            work.push(t as u32);
+        }
+        e += 1;
+    }
+}
+
+/// Predecessor lists of reachable blocks' edges: `preds[npred[t]..npred[t + 1]]`.
+fn predecessors(edges: &[Vec<u32>], reach: &[bool]) -> (Vec<u32>, Vec<u32>) {
+    let nb = edges.len();
+    let mut npred: Vec<u32> = Vec::new();
+    npred.resize(nb + 1, 0);
+    let mut b = 0;
+    while b < nb {
+        if reach[b] {
+            count_targets(&mut npred, &edges[b]);
+        }
+        b += 1;
+    }
+    prefix_sums(&mut npred);
+    let mut fill: Vec<u32> = npred.clone();
+    let mut preds: Vec<u32> = Vec::new();
+    preds.resize(npred[nb] as usize, 0);
+    b = 0;
+    while b < nb {
+        if reach[b] {
+            place(&mut preds, &mut fill, &edges[b], b as u32);
+        }
+        b += 1;
+    }
+    (npred, preds)
+}
+
+fn count_targets(cnt: &mut Vec<u32>, ts: &[u32]) {
+    let mut e = 0;
+    while e < ts.len() {
+        let t = ts[e] as usize;
+        if t + 1 < cnt.len() {
+            cnt[t + 1] += 1;
+        }
+        e += 1;
+    }
+}
+
+fn prefix_sums(xs: &mut Vec<u32>) {
+    let mut i = 1;
+    while i < xs.len() {
+        xs[i] += xs[i - 1];
+        i += 1;
+    }
+}
+
+fn place(out: &mut Vec<u32>, fill: &mut Vec<u32>, ts: &[u32], x: u32) {
+    let mut e = 0;
+    while e < ts.len() {
+        let t = ts[e] as usize;
+        if t + 1 < fill.len() {
+            let at = fill[t] as usize;
+            out[at] = x;
+            fill[t] += 1;
+        }
+        e += 1;
+    }
+}
+
+/// Uses of non-constant values in reachable blocks other than their defining block (or of a
+/// parameter in its own block), bucketed by value: `ublocks[ucount[v]..ucount[v + 1]]`.
+fn uses_by_value(g: &SsaFunction, sg: &Env, reach: &[bool], defb: &[u32], param: &[bool]) -> (Vec<u32>, Vec<u32>) {
+    let nv = defb.len();
+    let mut uv: Vec<u32> = Vec::new();
+    let mut ub: Vec<u32> = Vec::new();
+    let mut b = 0;
+    while b < g.blocks.len() {
+        if reach[b] {
+            let us = block_uses(&g.blocks[b]);
+            keep_uses(&mut uv, &mut ub, &us, sg, defb, param, b as u32);
+        }
+        b += 1;
+    }
+    let mut ucount: Vec<u32> = Vec::new();
+    ucount.resize(nv + 1, 0);
+    count_targets(&mut ucount, &uv);
+    prefix_sums(&mut ucount);
+    let mut fill: Vec<u32> = ucount.clone();
+    let mut ublocks: Vec<u32> = Vec::new();
+    ublocks.resize(uv.len(), 0);
+    let mut i = 0;
+    while i < uv.len() {
+        let v = uv[i] as usize;
+        let at = fill[v] as usize;
+        ublocks[at] = ub[i];
+        fill[v] += 1;
+        i += 1;
+    }
+    (ucount, ublocks)
+}
+
+/// Operands of a block's rows and terminator, in order.
+fn block_uses(blk: &crate::ssa::SsaBlock) -> Vec<ValId> {
+    let mut us: Vec<ValId> = Vec::new();
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        instr_uses(&blk.instrs[k], &mut us);
+        k += 1;
+    }
+    term_uses(&blk.term, &mut us);
+    us
+}
+
+fn keep_uses(uv: &mut Vec<u32>, ub: &mut Vec<u32>, us: &[ValId], sg: &Env, defb: &[u32], param: &[bool], b: u32) {
+    let mut i = 0;
+    while i < us.len() {
+        let v = us[i].0 as usize;
+        if v < defb.len() && (defb[v] != b || param[v]) && !is_konst(sg, v as u32) {
+            uv.push(v as u32);
+            ub.push(b);
+        }
+        i += 1;
+    }
+}
+
+/// Mark value `v` live into every block on a backward path from its use blocks `starts` to
+/// its definition block `d` (included when `v` is a parameter of `d`); record it at cuts. The
+/// use blocks are `ublocks[lo..hi]`.
+fn walk_back(
+    live: &mut Vec<Vec<u32>>,
+    stamp: &mut Vec<u32>,
+    npred: &[u32],
+    preds: &[u32],
+    cut_of: &[u32],
+    ublocks: &[u32],
+    lo: usize,
+    hi: usize,
+    d: u32,
+    is_param: bool,
+    v: u32,
+) {
+    let mut stack: Vec<u32> = Vec::new();
+    let mut sp = push_at(&mut stack, 0, ublocks, lo, hi);
+    while sp > 0 {
+        sp -= 1;
+        let x = stack[sp] as usize;
+        let at_def = x as u32 == d;
+        if (!at_def || is_param) && stamp[x] != v {
+            stamp[x] = v;
+            if cut_of[x] != NONE {
+                let ci = cut_of[x] as usize;
+                live[ci].push(v);
+            }
+            // A parameter's defining block binds it: no further back.
+            if !at_def {
+                sp = push_at(&mut stack, sp, preds, npred[x] as usize, npred[x + 1] as usize);
+            }
+        }
+    }
+}
+
+/// Write `xs[lo..hi]` onto the stack at `sp` (reusing slots), returning the new top.
+fn push_at(stack: &mut Vec<u32>, sp: usize, xs: &[u32], lo: usize, hi: usize) -> usize {
+    let mut top = sp;
+    let mut i = lo;
+    while i < hi {
+        if top < stack.len() {
+            stack[top] = xs[i];
+        } else {
+            stack.push(xs[i]);
+        }
+        top += 1;
+        i += 1;
+    }
+    top
 }
 
 /// The entry cut maps `g`'s parameters to `f`'s, positionally.
@@ -1083,9 +1351,6 @@ fn f_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutC
 
 /// Check one path (module docs).
 fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCert, p: &PathCert) -> u8 {
-    if p.end == PathEnd::Infeasible {
-        return super::cut::REJECT_INFEASIBLE;
-    }
     let ci = find_cut(&c.cuts, p.g_blocks[0]) as usize;
     st.lits = Vec::new();
     st.sws = Vec::new();
@@ -1094,6 +1359,9 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCe
     let go = run_side(ar, f, g, st, c, ci, Role::G, &p.g_blocks, &p.g_arms);
     if let Out::Bad(x) = go {
         return x;
+    }
+    if p.end == PathEnd::Infeasible {
+        return infeasible(ar, f, g, st, c, ci, p);
     }
     // `g`'s end edge binds the end cut's parameters.
     let gl = p.g_blocks[p.g_blocks.len() - 1];
@@ -1137,6 +1405,57 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCe
             }
             inv_end(ar, f, g, st, c, ci, end_cut as usize)
         }
+    }
+}
+
+/// The source of an unbox row and whether it is `FloatUnbox` (`NONE` for any other row).
+fn unbox_src(ins: &SsaInstr) -> (u32, bool) {
+    match ins {
+        SsaInstr::UnboxI64 { src, .. } => (src.0, false),
+        SsaInstr::Prim { op: PrimOp::FloatUnbox, args, .. } => (single_arg(args), true),
+        _ => (NONE, false),
+    }
+}
+
+/// The only operand of a one-operand row (`NONE` otherwise).
+fn single_arg(args: &[ValId]) -> u32 {
+    if args.len() == 1 {
+        args[0].0
+    } else {
+        NONE
+    }
+}
+
+/// A `PathEnd::Infeasible` path (structure: `cut::infeasible_ok`): the failing row's source
+/// is `f`'s value `u` at the start cut, and the cut's facts make the row unable to fail
+/// (`UnboxI64`: an integer in the fixnum range; `FloatUnbox`: a float).
+fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCert, ci: usize, p: &PathCert) -> u8 {
+    let n = p.g_blocks.len();
+    let b = p.g_blocks[n - 1] as usize;
+    let row = failure_row(&g.blocks[b], p.g_arms[n - 1]);
+    if row == NONE {
+        return REJECT_INFEASIBLE;
+    }
+    let (src, float) = unbox_src(&g.blocks[b].instrs[row as usize]);
+    if src == NONE {
+        return REJECT_INFEASIBLE;
+    }
+    let sym = g_sym(ar, f, g, st, c, ci, src);
+    let facts = &c.inv[ci].facts;
+    let ok = match ar.get(sym) {
+        Node::Val(u) => {
+            if float {
+                fact_of(facts, u) == ValFact::Float
+            } else {
+                fixnum_fact(facts, u)
+            }
+        }
+        _ => false,
+    };
+    if ok {
+        VALID
+    } else {
+        REJECT_INFEASIBLE
     }
 }
 
@@ -1192,14 +1511,34 @@ fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &Cu
 /// The symbolic part (module docs) on a structurally valid certificate: `VALID` or a reject
 /// code.
 pub fn check_paths(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
+    check_paths_diag(f, g, c).code
+}
+
+/// Where `check_paths` rejected: the path (`NONE`: a per-cut or entry check), and the row
+/// (`block`, `row`, on the `f` side) when a row was at fault (`NONE` otherwise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Diag {
+    pub code: u8,
+    pub path: u32,
+    pub block: u32,
+    pub row: u32,
+    pub f_side: bool,
+}
+
+/// `check_paths` with the place of a rejection (reporting only; the code is the decision).
+pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
+    let mut d = Diag { code: VALID, path: NONE, block: NONE, row: NONE, f_side: false };
     let av = match avail_info(f) {
         Some(a) => a,
-        None => return super::REJECT_VERIFY,
+        None => {
+            d.code = super::REJECT_VERIFY;
+            return d;
+        }
     };
     let sf = env_new(f);
     let sg = env_new(g);
     let live = live_at_cuts(g, &sg, c);
-    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0 };
+    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false) };
     let mut code = cuts_avail(f, g, &av, &st, c);
     let mut ar = Arena::new();
     if code == VALID {
@@ -1209,7 +1548,14 @@ pub fn check_paths(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     while p < c.paths.len() && code == VALID {
         env_reset(&mut st.sf);
         env_reset(&mut st.sg);
+        st.at = (NONE, NONE, false);
         code = path(&mut ar, f, g, &mut st, c, &c.paths[p]);
+        if code != VALID {
+            d.path = p as u32;
+            d.block = st.at.0;
+            d.row = st.at.1;
+            d.f_side = st.at.2;
+        }
         // An overflowed arena answers 0 for every new node: never accept on it.
         if ar.overflow {
             code = REJECT_SIZE;
@@ -1222,5 +1568,6 @@ pub fn check_paths(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     if ar.overflow {
         code = REJECT_SIZE;
     }
-    code
+    d.code = code;
+    d
 }

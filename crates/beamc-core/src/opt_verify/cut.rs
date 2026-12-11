@@ -34,8 +34,9 @@
 //!
 //! `validate_cut` (the certified path's entry, R4) runs, in order: the size bounds of `f` and
 //! `g` (`opt_verify::size_ok`, and `ssa::verify::segment_list_len(g) < 2^32`, the bound the
-//! segment graph's `u32` indices need) and `verify_code` on both (`REJECT_SIZE`,
-//! `REJECT_VERIFY`); `check_structure`; the facts: every `inv.facts` entry `(v, fact)` must equal
+//! segment graph's `u32` indices need), `verify_code` on `g` and on the blocks of `f` reachable
+//! from its entry over every edge kind (`ssa::verify::verify_code_reachable`: a dead block is
+//! never entered) (`REJECT_SIZE`, `REJECT_VERIFY`); `check_structure`; the facts: every `inv.facts` entry `(v, fact)` must equal
 //! `facts.vals[f.id][v]` of the `facts::check` result of the stage input (`REJECT_FACT`; a
 //! function outside `facts.accepted` has only `Any` rows), and when the stage input has a
 //! `TypeTest Float` (`input_has_float_test`, computed once per stage) a certificate with any
@@ -69,7 +70,7 @@ use alloc::vec::Vec;
 
 use super::{size_ok, INDEX_LIMIT, REJECT_SIZE, REJECT_VERIFY, VALID};
 use crate::opt::facts::Facts;
-use crate::ssa::verify::{segment_list_len, verify_code, VERIFY_OK};
+use crate::ssa::verify::{segment_list_len, verify_code, verify_code_reachable, VERIFY_OK};
 
 /// The cut list is unsorted, out of range, or lacks the entry pair.
 pub const REJECT_CUTS: u8 = 9;
@@ -166,8 +167,10 @@ pub enum PathEnd {
     Exit,
     /// The `g` path cannot be taken (LV 15:07, unbox): its last arm is the failure arm of a `g`
     /// `UnboxI64` / `Prim FloatUnbox` row (the block and arm are the path's last entries, the
-    /// row is the one whose failure edge that arm is), into a block with no parameters, no
-    /// rows, an `Unreachable` terminator and no other incoming edge; the `f` walk is empty. The
+    /// row is the one whose failure edge that arm is), into a *dead* block: not the entry, no
+    /// parameters, no rows, an `Unreachable` terminator, and every reachable edge into it ends
+    /// an `Infeasible` path (LV 15:31: unbox shares one such block per function); a dead block
+    /// is never a cut nor required to be one. The `f` walk is empty. The
     /// symbolic part must show the failure predicate contradicts the start cut's `inv.facts`
     /// on the row's source: a fixnum `SmallInt` fact for `UnboxI64`, `Float` for `FloatUnbox`,
     /// with the source available at the start cut (R4; until then `REJECT_INFEASIBLE`).
@@ -395,12 +398,8 @@ fn path_ok(f: &SsaFunction, g: &SsaFunction, ef: &Edges, eg: &Edges, c: &CutCert
         return REJECT_PATH;
     }
     // Interior blocks are not cuts.
-    let mut i = 1;
-    while i < p.g_blocks.len() {
-        if find_cut(&c.cuts, p.g_blocks[i]) != NONE {
-            return REJECT_PATH;
-        }
-        i += 1;
+    if interior_cut(c, &p.g_blocks) {
+        return REJECT_PATH;
     }
     if p.end == PathEnd::Infeasible {
         return infeasible_ok(g, eg, p, gt);
@@ -450,6 +449,19 @@ fn path_ok(f: &SsaFunction, g: &SsaFunction, ef: &Edges, eg: &Edges, c: &CutCert
     }
 }
 
+/// Is some block after the first a cut?
+fn interior_cut(c: &CutCert, blocks: &[u32]) -> bool {
+    let mut found = false;
+    let mut i = 1;
+    while i < blocks.len() && !found {
+        if find_cut(&c.cuts, blocks[i]) != NONE {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
 /// Structure of a `PathEnd::Infeasible` path (`PathEnd` docs); `gt` is its last arm's target.
 fn infeasible_ok(g: &SsaFunction, eg: &Edges, p: &PathCert, gt: u32) -> u8 {
     if !p.f_blocks.is_empty() || !p.f_arms.is_empty() || gt == NONE {
@@ -461,29 +473,80 @@ fn infeasible_ok(g: &SsaFunction, eg: &Edges, p: &PathCert, gt: u32) -> u8 {
     if row == NONE || !unbox_row(&g.blocks[b].instrs[row as usize]) {
         return REJECT_PATH;
     }
-    let t = &g.blocks[gt as usize];
-    let dead = t.params.is_empty() && t.instrs.is_empty() && match t.term {
-        SsaTerm::Unreachable => true,
-        _ => false,
-    };
-    // No other incoming edge, from any block (reachable or not).
-    let mut ins = 0;
-    let mut x = 0;
-    while x < eg.edges.len() {
-        let mut k = 0;
-        while k < eg.edges[x].len() {
-            if eg.edges[x][k] == gt {
-                ins += 1;
-            }
-            k += 1;
-        }
-        x += 1;
-    }
-    if dead && ins == 1 {
+    // Every other reachable incoming edge must be certified `Infeasible` too (`dead_ok`).
+    if gt != 0 && dead_block(&g.blocks[gt as usize]) && (gt as usize) < eg.edges.len() {
         VALID
     } else {
         REJECT_PATH
     }
+}
+
+/// No parameters, no rows, an `Unreachable` terminator.
+fn dead_block(t: &SsaBlock) -> bool {
+    t.params.is_empty()
+        && t.instrs.is_empty()
+        && match t.term {
+            SsaTerm::Unreachable => true,
+            _ => false,
+        }
+}
+
+/// Targets of `Infeasible` paths (the blocks they declare dead), and the arm slots
+/// (`base[b] + arm`) those paths end with. Paths whose walk is invalid are skipped (`path_ok`
+/// rejects them).
+fn infeasible_targets(g: &SsaFunction, eg: &Edges, c: &CutCert) -> (Vec<bool>, Vec<bool>) {
+    let mut dead: Vec<bool> = Vec::new();
+    dead.resize(g.blocks.len(), false);
+    let mut slots: Vec<bool> = Vec::new();
+    slots.resize(eg.total, false);
+    let mut p = 0;
+    while p < c.paths.len() {
+        mark_dead(g, eg, &c.paths[p], &mut dead, &mut slots);
+        p += 1;
+    }
+    (dead, slots)
+}
+
+/// Marks the target and the final arm slot of `q` when it is a valid `Infeasible` path.
+fn mark_dead(g: &SsaFunction, eg: &Edges, q: &PathCert, dead: &mut [bool], slots: &mut [bool]) {
+    if q.end != PathEnd::Infeasible {
+        return;
+    }
+    let t = walk(g, eg, &q.g_blocks, &q.g_arms);
+    if t >= NONE - 1 || (t as usize) >= dead.len() {
+        return;
+    }
+    let n = q.g_blocks.len();
+    let lb = q.g_blocks[n - 1] as usize;
+    dead[t as usize] = true;
+    slots[eg.base[lb] + q.g_arms[n - 1] as usize] = true;
+}
+
+/// Every reachable edge into a declared-dead block ends an `Infeasible` path.
+fn dead_ok(g: &SsaFunction, eg: &Edges, reach: &[bool], dead: &[bool], slots: &[bool]) -> bool {
+    let mut ok = true;
+    let mut x = 0;
+    while x < g.blocks.len() && ok {
+        if reach[x] {
+            ok = dead_edges_ok(eg, dead, slots, x);
+        }
+        x += 1;
+    }
+    ok
+}
+
+fn dead_edges_ok(eg: &Edges, dead: &[bool], slots: &[bool], x: usize) -> bool {
+    let es = &eg.edges[x];
+    let mut ok = true;
+    let mut a = 0;
+    while a < es.len() && ok {
+        let t = es[a] as usize;
+        if t < dead.len() && dead[t] && !slots[eg.base[x] + a] {
+            ok = false;
+        }
+        a += 1;
+    }
+    ok
 }
 
 /// The row whose failure edge is arm `arm` of `b`, or `NONE` (a terminator arm).
@@ -636,9 +699,11 @@ pub fn check_structure(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     let ef = edges_of(f);
     let eg = edges_of(g);
     let (reach, indeg) = reach_and_indegree(g, &eg);
+    // Blocks declared dead by `Infeasible` paths are not joins (they are never entered).
+    let (dead, slots) = infeasible_targets(g, &eg, c);
     let mut b = 0;
     while b < g.blocks.len() && code == VALID {
-        if reach[b] && indeg[b] >= 2 && find_cut(&c.cuts, b as u32) == NONE {
+        if reach[b] && indeg[b] >= 2 && !dead[b] && find_cut(&c.cuts, b as u32) == NONE {
             code = REJECT_CUT_MISSING;
         }
         b += 1;
@@ -647,6 +712,9 @@ pub fn check_structure(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     while p < c.paths.len() && code == VALID {
         code = path_ok(f, g, &ef, &eg, c, &c.paths[p]);
         p += 1;
+    }
+    if code == VALID && !dead_ok(g, &eg, &reach, &dead, &slots) {
+        code = REJECT_PATH;
     }
     if code == VALID {
         code = cover_ok(g, &eg, c, &reach);
@@ -748,7 +816,8 @@ pub fn validate_cut(f: &SsaFunction, g: &SsaFunction, cert: &CutCert, facts: &Fa
     if !size_ok(f) || !size_ok(g) || segment_list_len(g) > INDEX_LIMIT {
         return REJECT_SIZE;
     }
-    if verify_code(f) != VERIFY_OK || verify_code(g) != VERIFY_OK {
+    // f: reachable blocks only (its dead blocks are never entered); g in full (next stage's input).
+    if verify_code_reachable(f) != VERIFY_OK || verify_code(g) != VERIFY_OK {
         return REJECT_VERIFY;
     }
     let mut code = check_structure(f, g, cert);

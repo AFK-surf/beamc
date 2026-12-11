@@ -71,6 +71,10 @@ pub const OP_LIST: u16 = 16;
 pub const OP_BOX_I64: u16 = 17;
 /// `UnboxI64`: the i64 of a fixnum-range integer (fails otherwise).
 pub const OP_UNBOX_I64: u16 = 18;
+/// `Prim FloatBox`: the boxed float term of an `F64` lane.
+pub const OP_FLOAT_BOX: u16 = 19;
+/// `Prim FloatUnbox` with a failure edge: the `F64` of a float term (fails otherwise).
+pub const OP_FLOAT_UNBOX: u16 = 20;
 
 /// Hash-consed operand list of `xs`.
 pub fn list(ar: &mut Arena, xs: &[u32]) -> u32 {
@@ -374,6 +378,29 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
             fail,
         } => {
             use crate::ssa::PrimOp as P;
+            if dsts.len() == 1 && pargs.len() == 1 {
+                match op {
+                    P::FloatBox => {
+                        if fail.is_none() && vt(f, &dsts[0]) == ValType::Term && vt(f, &pargs[0]) == ValType::F64 {
+                            let s = ar.intern(Node::Op(OP_FLOAT_BOX, arg(args, 0), NONE));
+                            return pure(dsts[0], s);
+                        }
+                        return other(Kind::Unsupported);
+                    }
+                    P::FloatUnbox => {
+                        if fail.is_some() && vt(f, &dsts[0]) == ValType::F64 && vt(f, &pargs[0]) == ValType::Term {
+                            let s = ar.intern(Node::Op(OP_FLOAT_UNBOX, arg(args, 0), NONE));
+                            let mut r = pure(dsts[0], s);
+                            r.kind = Kind::Fallible;
+                            r.fails = ar.intern(Node::Fails(OP_FLOAT_UNBOX, arg(args, 0), NONE));
+                            r.exit = *fail;
+                            return r;
+                        }
+                        return other(Kind::Unsupported);
+                    }
+                    _ => {}
+                }
+            }
             if fail.is_some() || dsts.len() != 1 {
                 return other(Kind::Unsupported);
             }
