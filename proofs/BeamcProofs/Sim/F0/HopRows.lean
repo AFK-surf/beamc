@@ -104,8 +104,8 @@ def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
   -- `return`
   (∃ vs v, fc.TermAt pc (.Return vs) ∧ vs.val = [v] ∧ ReturnRowOk arch abi prog g fc pc v) ∨
   -- `raise`
-  (∃ tag reason, fc.TermAt pc (.Raise tag reason) ∧
-    ∀ cls, exceptionClass tag = some cls → RaiseRowOk arch abi prog tbl g fc pc cls reason) ∨
+  (∃ tag reason cls, fc.TermAt pc (.Raise tag reason) ∧ exceptionClass tag = some cls ∧
+    RaiseRowOk arch abi prog tbl g fc pc cls reason) ∨
   -- `tail_mfa`
   (∃ m f args, fc.TermAt pc (.TailCallBif m f args) ∧
     TailMfaRowOk arch abi prog tbl g fc pc m.val f.val args.val unpack ∧
