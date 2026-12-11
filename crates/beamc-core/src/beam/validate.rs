@@ -348,7 +348,7 @@ fn check_instr_operands(
     check_spec(m, ins.opcode, info.spec.as_bytes(), &ins.args)?;
     check_args_ranges(m, defined, &ins.args, 0)?;
     check_bounds(ins)?;
-    check_loader_shape(ins)
+    check_loader_shape(m, ins)
 }
 
 fn check_instr(
@@ -472,9 +472,10 @@ fn is_type_test(op: u16) -> bool {
 /// * only OTP's `beam_validator` refuses it (the loader does not run it; listed in
 ///   `docs/OTP29_CONFORMANCE.md`, "Modules the OTP validator rejects"): one of the 16 type
 ///   tests of `is_type_test` without a fail label, a `trim` past the `y` window, an `init_yregs` entry that is not a `y` register,
-///   a `select_val` / `select_tuple_arity` choice list with an unpaired last entry
-///   (`beam_validator:assert_choices`).
-fn check_loader_shape(ins: &super::BeamInstr) -> Result<(), CompileError> {
+///   a list operand read in fixed-size groups (`grouped_list_operand`) whose length is not a
+///   multiple of the group size (`beam_validator:assert_choices`, `extract_keys`, ...), and a
+///   `put_record` the validator refuses (`put_record_ok`).
+fn check_loader_shape(m: &BeamModule, ins: &super::BeamInstr) -> Result<(), CompileError> {
     if !(tagged_tuple_arity_ok(ins)
         && native_record_source_ok(ins)
         && record_scope_ok(ins)
@@ -485,7 +486,12 @@ fn check_loader_shape(ins: &super::BeamInstr) -> Result<(), CompileError> {
             ins.opcode as u64,
         ));
     }
-    if !(type_test_fail_label_ok(ins) && trim_ok(ins) && init_yregs_ok(ins) && select_ok(ins)) {
+    if !(type_test_fail_label_ok(ins)
+        && trim_ok(ins)
+        && init_yregs_ok(ins)
+        && grouped_list_ok(ins)
+        && put_record_ok(m, ins))
+    {
         return Err(derr_n(
             "operand shape rejected by the OTP validator for opcode",
             ins.opcode as u64,
@@ -560,15 +566,101 @@ fn init_yregs_ok(ins: &super::BeamInstr) -> bool {
     }
 }
 
-/// The choice list of `select_val` / `select_tuple_arity` has no unpaired last entry.
-fn select_ok(ins: &super::BeamInstr) -> bool {
-    if ins.opcode != opcodes::OP_SELECT_VAL && ins.opcode != opcodes::OP_SELECT_TUPLE_ARITY {
+/// The list operands lowering reads in fixed-size groups, as `(operand index, group size)`;
+/// `(0, 0)` for an opcode without one. One row per `while k + 1 < l.len()` (pairs) or
+/// `k + 5 < l.len()` (`bs_create_bin` segments) loop of `ssa/lift.rs`, so a list with a
+/// partial last group is refused here instead of being cut short by lowering. OTP 29.1.2
+/// (`lib/compiler/src/beam_validator.erl`) refuses each with a `function_clause`:
+/// `select_val` / `select_tuple_arity` `assert_choices` (2112-2125); `put_map_assoc` /
+/// `put_map_exact` `extract_keys` (1347-1350, from `verify_put_map` 1377); `get_map_elements`
+/// `clobber_map_vals` (1311-1321, from `verify_get_map` 1287); `get_record_elements`
+/// `clobber_record_vals` (1323-1333) and `extract_keys`; `put_record` `extract_keys` (from
+/// `verify_put_record` 1415) and `record_field_types` (1467-1471); `update_record`
+/// `update_tuple_type_1` (1518-1521, from `verify_update_record` 1494); `bs_create_bin`
+/// `verify_create_bin_list` (1527-1544).
+fn grouped_list_operand(op: u16) -> (usize, usize) {
+    if op == opcodes::OP_SELECT_VAL || op == opcodes::OP_SELECT_TUPLE_ARITY {
+        (2, 2)
+    } else if op == opcodes::OP_PUT_MAP_ASSOC || op == opcodes::OP_PUT_MAP_EXACT {
+        (4, 2)
+    } else if op == opcodes::OP_GET_MAP_ELEMENTS || op == opcodes::OP_GET_RECORD_ELEMENTS {
+        (2, 2)
+    } else if op == opcodes::OP_UPDATE_RECORD {
+        (4, 2)
+    } else if op == opcodes::OP_PUT_RECORD {
+        (5, 2)
+    } else if op == opcodes::OP_BS_CREATE_BIN {
+        (5, 6)
+    } else {
+        (0, 0)
+    }
+}
+
+/// A list operand of `grouped_list_operand` has no partial last group.
+fn grouped_list_ok(ins: &super::BeamInstr) -> bool {
+    let (pos, group) = grouped_list_operand(ins.opcode);
+    if group == 0 {
+        return true;
+    }
+    match &ins.args[pos] {
+        BeamArg::List(l) => l.len() % group == 0,
+        _ => false,
+    }
+}
+
+/// `put_record Fail Id Src Dst Live Updates` (189) as OTP 29.1.2 accepts it, beyond its operand
+/// kinds (`LSSDUl`):
+/// * creating (`Src` is `[]`) a local record (`Id` an atom): the name is not `'_'`
+///   (`beam_validator:put_record_type/4` 1437-1446, `invalid_underscore_name`) and this module
+///   declares it in `Recs` (loader `create_local_record`, `erts/emulator/beam/generators.tab`
+///   255-297; `emu/ops.tab` 1641-1647);
+/// * updating (`Src` not `[]`): `Src` is an `x` / `y` register (`i_update_native_record`,
+///   `emu/ops.tab` 1646-1647).
+///
+/// A literal `Id` (`{Module, Name}`) is checked by `lift`'s `record_ref`.
+fn put_record_ok(m: &BeamModule, ins: &super::BeamInstr) -> bool {
+    if ins.opcode != opcodes::OP_PUT_RECORD {
         return true;
     }
     match &ins.args[2] {
-        BeamArg::List(choices) => choices.len() % 2 == 0,
-        _ => false,
+        BeamArg::Nil => match &ins.args[1] {
+            BeamArg::Atom(i) => local_record_declared(m, *i),
+            _ => true,
+        },
+        src => is_reg(src),
     }
+}
+
+/// The atom `i` is not `'_'` and names a record of this module's `Recs` chunk (by name, as the
+/// loader identifies atoms; `Recs` names are atom indices below `m.atoms.len()`).
+fn local_record_declared(m: &BeamModule, i: u32) -> bool {
+    if (i as usize) >= m.atoms.len() || atom_is_underscore(m, i as usize) {
+        return false;
+    }
+    let n = m.records.len();
+    let mut found = false;
+    let mut r = 0;
+    while r < n {
+        if record_named(m, r, i as usize) {
+            found = true;
+            r = n;
+        } else {
+            r += 1;
+        }
+    }
+    found
+}
+
+/// Atom `i` is `'_'`.
+fn atom_is_underscore(m: &BeamModule, i: usize) -> bool {
+    m.atoms[i] == "_"
+}
+
+/// Record `r` of `Recs` is named by the same atom text as atom `i` (a separate function so that
+/// the caller's loop holds no loan into `m.atoms`).
+fn record_named(m: &BeamModule, r: usize, i: usize) -> bool {
+    let name: &str = &m.atoms[i];
+    m.atoms[m.records[r].name_atom as usize] == name
 }
 
 /// The heap need of `allocate_heap` / `test_heap` is one the loader accepts.
@@ -1153,6 +1245,13 @@ mod tests {
         m.code[i] = super::super::BeamInstr { opcode, args };
     }
 
+    /// Inserts an instruction right after the entry label of the first function, so an
+    /// accepted instruction leaves a valid module.
+    fn insert_in_body(m: &mut BeamModule, opcode: u16, args: Vec<BeamArg>) {
+        let i = position(m, OP_FUNC_INFO) + 2;
+        m.code.insert(i, super::super::BeamInstr { opcode, args });
+    }
+
     const SHAPE: &str = "operand shape not loadable by OTP 29";
     const VALIDATOR: &str = "operand shape rejected by the OTP validator";
 
@@ -1255,5 +1354,183 @@ mod tests {
             ],
         );
         assert!(rejected_with(&m, VALIDATOR));
+    }
+
+    /// Each list operand of `grouped_list_operand`, with whole groups (accepted) and with one
+    /// more entry (refused).
+    #[test]
+    fn grouped_lists_with_a_partial_last_group_are_rejected() {
+        let base = shapes();
+        let fail = base.code[position(&base, 45)].args[0].clone();
+        let a = BeamArg::Atom(1);
+        let x0 = BeamArg::XReg(0);
+        let x1 = BeamArg::XReg(1);
+        let pair = || vec![a.clone(), x1.clone()];
+        let rows: Vec<(u16, Vec<BeamArg>, usize)> = vec![
+            (opcodes::OP_SELECT_VAL, vec![x0.clone(), fail.clone()], 2),
+            (
+                opcodes::OP_SELECT_TUPLE_ARITY,
+                vec![x0.clone(), fail.clone()],
+                2,
+            ),
+            (
+                opcodes::OP_PUT_MAP_ASSOC,
+                vec![
+                    BeamArg::Label(0),
+                    x0.clone(),
+                    x0.clone(),
+                    BeamArg::Unsigned(2),
+                ],
+                4,
+            ),
+            (
+                opcodes::OP_PUT_MAP_EXACT,
+                vec![fail.clone(), x0.clone(), x0.clone(), BeamArg::Unsigned(2)],
+                4,
+            ),
+            (
+                opcodes::OP_GET_MAP_ELEMENTS,
+                vec![fail.clone(), x0.clone()],
+                2,
+            ),
+            (
+                opcodes::OP_GET_RECORD_ELEMENTS,
+                vec![fail.clone(), x0.clone()],
+                2,
+            ),
+            (
+                opcodes::OP_UPDATE_RECORD,
+                vec![a.clone(), BeamArg::Unsigned(2), x0.clone(), x0.clone()],
+                4,
+            ),
+            (
+                opcodes::OP_PUT_RECORD,
+                vec![
+                    fail.clone(),
+                    a.clone(),
+                    x0.clone(),
+                    x0.clone(),
+                    BeamArg::Unsigned(2),
+                ],
+                5,
+            ),
+        ];
+        for (op, head, pos) in rows {
+            assert_eq!(head.len(), pos);
+            let choices = op == opcodes::OP_SELECT_VAL || op == opcodes::OP_SELECT_TUPLE_ARITY;
+            let mut list = if choices {
+                vec![BeamArg::Nil, fail.clone()]
+            } else {
+                pair()
+            };
+            let mut args = head.clone();
+            args.push(BeamArg::List(list.clone()));
+            let mut m = shapes();
+            insert_in_body(&mut m, op, args);
+            assert_eq!(
+                validate_module(&m).map_err(|e| e.message),
+                Ok(()),
+                "opcode {op} with whole groups"
+            );
+            list.push(a.clone());
+            let mut args = head;
+            args.push(BeamArg::List(list));
+            let mut m = shapes();
+            insert_in_body(&mut m, op, args);
+            assert!(
+                rejected_with(&m, VALIDATOR),
+                "opcode {op} with a partial last group"
+            );
+        }
+        let seg = || {
+            vec![
+                BeamArg::Atom(1),
+                BeamArg::Unsigned(1),
+                BeamArg::Unsigned(1),
+                BeamArg::Nil,
+                x0.clone(),
+                BeamArg::Atom(1),
+            ]
+        };
+        let bs = |list: Vec<BeamArg>| {
+            vec![
+                fail.clone(),
+                BeamArg::Unsigned(0),
+                BeamArg::Unsigned(1),
+                BeamArg::Unsigned(1),
+                x0.clone(),
+                BeamArg::List(list),
+            ]
+        };
+        let mut m = shapes();
+        insert_in_body(&mut m, opcodes::OP_BS_CREATE_BIN, bs(seg()));
+        assert!(
+            validate_module(&m).is_ok(),
+            "bs_create_bin with one segment"
+        );
+        let mut short = seg();
+        short.push(BeamArg::Nil);
+        let mut m = shapes();
+        insert_in_body(&mut m, opcodes::OP_BS_CREATE_BIN, bs(short));
+        assert!(
+            rejected_with(&m, VALIDATOR),
+            "bs_create_bin with a partial segment"
+        );
+    }
+
+    /// `records2` with a `put_record` of record `name` from `src`, one field.
+    fn put_record(name: &str, src: BeamArg) -> BeamModule {
+        let mut m =
+            decode_module(include_bytes!("../../tests/fixtures/records2.beam")).expect("decodes");
+        let id = match m.atoms.iter().position(|s| s == name) {
+            Some(i) => i as u32,
+            None => {
+                m.atoms.push(name.into());
+                (m.atoms.len() - 1) as u32
+            }
+        };
+        let field = m.records[0].field_atoms[0];
+        insert_in_body(
+            &mut m,
+            opcodes::OP_PUT_RECORD,
+            vec![
+                BeamArg::Label(0),
+                BeamArg::Atom(id),
+                src,
+                BeamArg::XReg(0),
+                BeamArg::Unsigned(1),
+                BeamArg::List(vec![BeamArg::Atom(field), BeamArg::XReg(0)]),
+            ],
+        );
+        m
+    }
+
+    #[test]
+    fn put_record_the_otp_validator_refuses_is_rejected() {
+        let m =
+            decode_module(include_bytes!("../../tests/fixtures/records2.beam")).expect("decodes");
+        let declared = m.atoms[m.records[0].name_atom as usize].clone();
+        // Creating a declared local record from `[]`, and updating a register: accepted.
+        assert_eq!(
+            validate_module(&put_record(&declared, BeamArg::Nil)).map_err(|e| e.message),
+            Ok(())
+        );
+        assert!(validate_module(&put_record(&declared, BeamArg::XReg(0))).is_ok());
+        // The name `'_'`, an undeclared name, an update of a non-register: refused.
+        assert!(rejected_with(&put_record("_", BeamArg::Nil), VALIDATOR));
+        assert!(rejected_with(
+            &put_record("no_such_record", BeamArg::Nil),
+            VALIDATOR
+        ));
+        assert!(rejected_with(
+            &put_record(&declared, BeamArg::Atom(1)),
+            VALIDATOR
+        ));
+        // A repeated atom name still names the declared record.
+        let mut m = put_record(&declared, BeamArg::Nil);
+        m.atoms.push(declared.clone());
+        let i = position(&m, opcodes::OP_PUT_RECORD);
+        m.code[i].args[1] = BeamArg::Atom((m.atoms.len() - 1) as u32);
+        assert!(validate_module(&m).is_ok());
     }
 }
