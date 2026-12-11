@@ -8,7 +8,9 @@ Field docstrings start with a tag that `proofs/scripts/top-obligations.sh` count
 * `[W]` a witness: data chosen by whoever discharges the obligations (placements, linked
   programs, per-function tables). Witnesses are not assumptions;
 * `[G]` a sub-goal: a proposition consumed only as an input of a composition obligation
-  (`BACKEND-COMPOSE`). Proving it does not lower what remains, so the census lists it apart;
+  (`BACKEND-COMPOSE`). OPEN TOTAL lists it apart (proving it does not close `BACKEND-COMPOSE`),
+  but the F0 headline (`f0_end_to_end`) counts it as an open field like `[O]`: the F0 instance is
+  done only when every `[O]` and `[G]` field is supplied;
 * `[S]` a sub-structure, `[D]` a deliverable of `BACKEND-COMPOSE`.
 
 Obligations are per compilation: a translation validator run by the compiler discharges such a
