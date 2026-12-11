@@ -119,6 +119,31 @@ pub fn list_items(ar: &Arena, mut l: u32, out: &mut Vec<u32>) -> bool {
 /// and its `Prim(Bif)` form denote the same node.
 pub const OP_BIF: u16 = 300;
 
+/// G3 table T, pairing key: a `CallBif mod:fun(args)` and its inline form `Prim Bif { mod,
+/// fun }` (`opt::fold`) call the same BIF (the inline fast path is the BIF's own result, its
+/// other inputs call the BIF on a cold path), so both give the key `(mod_atom, fun_atom, arity,
+/// exception edge)` and a checker pairs two barriers with equal keys and equal argument
+/// symbols. `None` for any other row.
+pub fn bif_call_key(ins: &crate::ssa::SsaInstr) -> Option<(u32, u32, usize, Option<crate::ssa::BlockId>)> {
+    use crate::ssa::{PrimOp, SsaInstr};
+    match ins {
+        SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => Some((*mod_atom, *fun_atom, args.len(), *exc)),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Bif { mod_atom, fun_atom, .. },
+            args,
+            fail,
+        } => {
+            if dsts.len() == 1 {
+                Some((*mod_atom, *fun_atom, args.len(), *fail))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Row of an inlinable BIF in G3 table T (order: band bor bxor bnot bsl bsr div rem element hd
 /// tl tuple_size byte_size bit_size trunc math:sqrt).
 pub fn bif_code(b: crate::ssa::InlineBif) -> u16 {

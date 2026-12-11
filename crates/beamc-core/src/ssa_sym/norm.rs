@@ -469,6 +469,28 @@ mod bif_code_tests {
     use crate::ssa::InlineBif as B;
 
     #[test]
+    fn bif_call_key_pairs_call_and_inline_form() {
+        use super::super::ssa::bif_call_key;
+        use crate::ssa::{BlockId, PrimOp, SsaInstr, ValId};
+        let call = SsaInstr::CallBif { dst: ValId(5), mod_atom: 1, fun_atom: 2, args: alloc::vec![ValId(3), ValId(4)], exc: Some(BlockId(7)) };
+        let prim = SsaInstr::Prim {
+            dsts: alloc::vec![ValId(6)],
+            op: PrimOp::Bif { bif: B::Band, mod_atom: 1, fun_atom: 2 },
+            args: alloc::vec![ValId(3), ValId(4)],
+            fail: Some(BlockId(7)),
+        };
+        assert_eq!(bif_call_key(&call), bif_call_key(&prim));
+        assert!(bif_call_key(&call).is_some());
+        let other = SsaInstr::Prim {
+            dsts: alloc::vec![ValId(6)],
+            op: PrimOp::Bif { bif: B::Band, mod_atom: 1, fun_atom: 2 },
+            args: alloc::vec![ValId(3), ValId(4)],
+            fail: None,
+        };
+        assert_ne!(bif_call_key(&call), bif_call_key(&other));
+    }
+
+    #[test]
     fn bif_codes_distinct_and_in_segment() {
         let all = [
             B::Band, B::Bor, B::Bxor, B::Bnot, B::Bsl, B::Bsr, B::Div, B::Rem, B::Element,
