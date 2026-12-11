@@ -864,7 +864,7 @@ pub use path_check::{barrier_key, check_mach, Abi};
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits, W_EXACT_EQ_IMM, W_I64_CMP, W_TERM_ORDER};
+    use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits, W_EXACT_EQ_IMM, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, PathEnd, ValExpr};
@@ -872,7 +872,7 @@ mod path_check {
     use crate::opt_verify::VALID;
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
     use crate::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
-    use crate::ssa_sym::ssa::{instr_sym, term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_UNBOX_I64};
+    use crate::ssa_sym::ssa::{instr_sym, term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64};
     use crate::ssa_sym::sym::cond_code;
 
     /// Barrier op codes of `barrier_key` (the E2 producer must emit exactly these).
@@ -1489,6 +1489,23 @@ mod path_check {
         }
     }
 
+    /// Immediate representation of type test `code` (`ssa_sym::ssa::type_test_code`, `term.rs`
+    /// layout): `(mask, imm, has boxed forms)`.
+    fn tag_rule(code: u16) -> Option<(u64, u64, bool)> {
+        use crate::abi::{TAG_ATOM, TAG_IMMED2_MASK, TAG_PID, TAG_PORT, TAG_PRIMARY_LIST, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK, TERM_NIL};
+        match code {
+            0 => Some((TAG_SMALL_MASK, TAG_SMALL, true)),
+            2 => Some((TAG_SMALL_MASK, TAG_SMALL, true)),
+            3 => Some((TAG_IMMED2_MASK, TAG_ATOM, false)),
+            4 => Some((TAG_IMMED2_MASK, TAG_PID, true)),
+            6 => Some((TAG_IMMED2_MASK, TAG_PORT, true)),
+            7 => Some((u64::MAX, TERM_NIL, false)),
+            11 => Some((TAG_PRIMARY_MASK, TAG_PRIMARY_LIST, false)),
+            15 => Some((!(1u64 << crate::abi::IMMED2_SHIFT), TAG_ATOM, false)),
+            _ => None,
+        }
+    }
+
     fn negate(c: u8) -> u8 {
         let pairs = [
             (Cond::Eq, Cond::Ne),
@@ -1572,6 +1589,22 @@ mod path_check {
             let b15 = ar.add(wb, fif, true);
             let _ = lit;
             no_ovf(ar, pre, wa, b15, is_sub)
+        } else if rule == W_TAG_BITS && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
+            // Immediate tag test: `x & mask == imm`. True when the tag matches; false only for
+            // types with no boxed representation (no header subtags).
+            match tag_rule(op - OP_TYPE_TEST) {
+                Some((mask, imm, boxed_too)) => {
+                    let lhs = if mask == u64::MAX {
+                        wa
+                    } else {
+                        let k = ar.imm(mask);
+                        ar.alu(crate::mach::AluOp::And, wa, k)
+                    };
+                    let iv = ar.imm(imm);
+                    (holds || !boxed_too) && lit_says(ar, lit, pol, cond_code(Cond::Eq), lhs, iv, holds)
+                }
+                None => false,
+            }
         } else if rule == crate::certcheck_word::W_UNBOX && !holds {
             op == (OP_UNBOX_I64 | 0x8000) && is_small(ar, pre, wa)
         } else if rule == crate::certcheck_word::W_I64_ARITH && !holds {
@@ -1972,6 +2005,67 @@ mod path_check {
             assert_eq!(check_mach(&mut ar, &f, &[seg.clone()], &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
             let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)] };
             assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
+        }
+
+        fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(1)], op: crate::ssa::PrimOp::TypeTest(test), args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(1), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable };
+            func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Bool])
+        }
+
+        /// `and t, r0, 63; cmp t, 0x0B; jne L; ret r0; L: ud2`.
+        fn atom_test_seg(ar: &mut Arena) -> Segment {
+            let r0 = ar.intern(Node::InReg(0));
+            let m = ar.imm(0x3F);
+            let t = ar.intern(Node::And(r0, m));
+            let tag = ar.imm(0x0B);
+            let cmp = ar.intern(Node::Sub(t, tag));
+            let fl = ar.intern(Node::InFlags);
+            let cond = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                    st(StepKind::Branch { cond, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Unreachable)],
+            }
+        }
+
+        fn atom_cert() -> Cert {
+            let d = Decision::FromTgtWord { step: 1, rule: W_TAG_BITS, first: 0, count: 0 };
+            let path = |arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path(0, 1), path(1, 2)],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn tag_bits_decide_immediate_type_tests_only() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let mut ar = Arena::new();
+            let seg = atom_test_seg(&mut ar);
+            let f = atom_test_fn(crate::ssa::TypeTest::Atom);
+            assert_eq!(check_mach(&mut ar, &f, &[seg.clone()], &atom_cert(), &one), VALID);
+            // `is_pid` has boxed forms (external pids): a failed tag test does not decide false.
+            let g = atom_test_fn(crate::ssa::TypeTest::Pid);
+            assert_eq!(check_mach(&mut ar, &g, &[seg], &atom_cert(), &one), CC_DECIDE);
         }
     }
 }
