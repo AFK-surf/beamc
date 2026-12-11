@@ -1495,7 +1495,7 @@ noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlai
       OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms) (noSite : costsF0 ret = none) :
     RankedSimulationRel (X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0)
       (EventFinal abi) (MachEvStep Arch.x86 mabi prog tbl runtime)
-      (MachEv.Ends Arch.x86 mabi prog tbl) (Guard Arch.x86 mabi prog tbl) :=
+      (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl)) (Guard Arch.x86 mabi prog tbl) :=
   x86FirstHop (invF0 prog) (fun ha e => invF0_closed P T ha e)
     (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land landOk pcOfF0 noSite (trapNoSiteF0 plain)
 

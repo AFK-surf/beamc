@@ -83,9 +83,10 @@ def Completes (s : S) (owed : Trace) (m' : M) : Prop :=
   ∃ n sourceTrace s', 0 < n ∧ Segment (resumeStep low) s n sourceTrace s' ∧
     eraseRuntimeEvents sourceTrace = eraseRuntimeEvents owed ∧ R m' s'
 
-/-- A middle end is matched by a source run ending in the same result. -/
+/-- A middle end is matched by a source run ending in the same result up to the stack traces of
+exits (`DoneUpTo`, `SCOPE-STACKTRACE`). -/
 def EndMatched (s : S) (owed output : Trace) (final : Final) : Prop :=
-  ∃ n before last s', Segment (resumeStep low) s n before s' ∧ resumeStep low s' = .done last final ∧
+  ∃ n before last s', Segment (resumeStep low) s n before s' ∧ DoneUpTo (resumeStep low) s' last final ∧
     eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ output)
 
 /-- **An instance in flight that finishes**, at rank `r`: every middle step completes the

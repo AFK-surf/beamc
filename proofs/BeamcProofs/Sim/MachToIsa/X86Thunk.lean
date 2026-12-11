@@ -367,7 +367,7 @@ theorem yield_tail
   · cases ended with
     | exited h =>
       obtain ⟨k, before, m', last, path, ends, same⟩ := kill ms₁ x₃ _ enter h
-      refine ⟨k + 1, [] ++ before, m', last, RelSeg.cons edge₁ path, ends, ?_⟩
+      refine ⟨k + 1, [] ++ before, m', last, RelSeg.cons edge₁ path, BeamcProofs.Top.EndsUpTo.exact ends, ?_⟩
       simpa using same
     | returned h => exact absurd h (noReturn _)
 

@@ -329,7 +329,7 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       change dep f 0 = true at h
       rw [flat0] at h; cases h
   refine ⟨1, ⟨x₁, world⟩, ?_⟩
-  exact exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+  exact exit_of_quiet (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.zero _)) qp₁ step₁ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
@@ -417,7 +417,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       simp [x₂, x₁, X86St.adv, X86St.write, X86St.addr]
     rw [this, ctx, regs.mem, ctxWord, xoff]; rfl
   refine ⟨2, ⟨x₂, world⟩, ?_⟩
-  refine exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+  refine exit_of_quiet (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
@@ -651,7 +651,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   have rax₃ : x₃.r 0 = 19 := by
     simp [x₃, x₂, x₁, X86St.adv, X86St.alu, X86St.write]
   refine ⟨3, ⟨x₃, world⟩, ?_⟩
-  refine exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+  refine exit_of_quiet (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.succ qp₂ step₂ (.zero _)))) qp₃ step₃ (k := 3) (by omega)
     (RelSeg.cons edge₁ (RelSeg.cons edge₂ (RelSeg.cons edge₃ (.nil _)))) rfl world
