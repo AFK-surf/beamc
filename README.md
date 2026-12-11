@@ -203,6 +203,10 @@ this.
 - It has no dead-function or literal pruning, and no function masks, so objects are larger.
 
 **Rejected with an error**
+- **Wide operations (stage 101).** `split_wide_ops` has no merged proof, so `lower_rt` rejects
+  a function with wide operations ("certified build: wide operations are not lowered (stage
+  101)") and the whole program fails. In OTP 29.1.2 that is 31 functions in 26 modules,
+  among them `gen_server`, `gen_statem` and the logger handlers (`proofs/F0.md`, coverage).
 - **`BEAMC_LINEAR_CHECK`.** The linear checker belongs to the driver's parallel pipeline,
   which a certified build does not run. Until it is hooked into the certified path, it is
   refused rather than silently skipped. `verify_encoded` always runs inside core.

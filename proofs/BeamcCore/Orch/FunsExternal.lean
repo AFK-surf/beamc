@@ -43,8 +43,31 @@ def opt.wf.check_program := BeamcCore.Opt.opt.wf.check_program
 /-- `opt::optimize_program` (Opt stages). -/
 def opt.optimize_program := BeamcCore.Opt.opt.optimize_program
 
-/-- `lower_rt::lower_program` (LowerRt slice). -/
-def lower_rt.lower_program := BeamcCore.LowerRt.lower_rt.lower_program
+/-- `lower_rt::lower_program_mode` (LowerRt slice). -/
+def lower_rt.lower_program_mode := BeamcCore.LowerRt.lower_rt.lower_program_mode
+
+/-- `opt::wf::check_function` (Opt stages). -/
+def opt.wf.check_function := BeamcCore.Opt.opt.wf.check_function
+
+/-- `String::clone` (the Opt stages' model). -/
+def alloc.string.String.Insts.CoreCloneClone.clone :=
+  BeamcCore.Opt.alloc.string.String.Insts.CoreCloneClone.clone
+
+/-- The derived `Clone` impls of the SSA types the certified re-check copies (the Opt slice's
+translations). -/
+def ssa.FuncId.Insts.CoreCloneClone.clone := BeamcCore.Opt.ssa.FuncId.Insts.CoreCloneClone.clone
+def ssa.LitNode.Insts.CoreCloneClone.clone := BeamcCore.Opt.ssa.LitNode.Insts.CoreCloneClone.clone
+def ssa.SsaFunction.Insts.CoreCloneClone.clone :=
+  BeamcCore.Opt.ssa.SsaFunction.Insts.CoreCloneClone.clone
+def ssa.SsaRecordDef.Insts.CoreCloneClone.clone :=
+  BeamcCore.Opt.ssa.SsaRecordDef.Insts.CoreCloneClone.clone
+
+/-- `String::from(&str)` (the Beam slice's model). -/
+def alloc.string.String.Insts.CoreConvertFromShared0Str.from :=
+  _root_.alloc.string.String.Insts.CoreConvertFromShared0Str.from
+
+/-- `ssa::verify::verify_code` (Opt slice). -/
+def ssa.verify.verify_code := BeamcCore.Opt.ssa.verify.verify_code
 
 /-- `mach::select_and_validate_with_external` (Mach slice). -/
 def mach.select_and_validate_with_external :=
