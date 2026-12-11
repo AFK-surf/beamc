@@ -37,11 +37,12 @@ EXTRA = [
     "lower_rt.low_program_from",
     "lower_rt.low_program_from_loop",
     "lower_rt.low_program_from_loop.body",
-    "lower_rt.lower_function_with_atom",
+    "lower_rt.lower_function_with_atom_mode",
     "lower_rt.lower_program",
-    "lower_rt.lower_program_loop",
-    "lower_rt.lower_program_loop.body",
-    "lower_rt.lower_split_function",
+    "lower_rt.lower_program_mode",
+    "lower_rt.lower_program_mode_loop",
+    "lower_rt.lower_program_mode_loop.body",
+    "lower_rt.lower_split_function_mode",
     "lower_rt.new_term_val",
     "lower_rt.program_all_atom_id",
     "lower_rt.rebuild_heap_checks",
@@ -117,7 +118,10 @@ def clean(chunk):
 
 
 def keep(name):
-    return name.startswith("lower_rt.stackmap_check.") or name in EXTRA
+    # `build_mode` (stage ids, `stage_proven`) is read by the `_mode` lowering functions and
+    # extracted by no earlier slice.
+    return (name.startswith("lower_rt.stackmap_check.") or name.startswith("build_mode.")
+            or name in EXTRA)
 
 
 def main():

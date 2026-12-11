@@ -1,6 +1,6 @@
 /-
-Every function lowered by the extracted `lower_rt::lower_split_function` (hence every function
-of `lower_program`) carries a sound safepoint table: `lower_split_function` runs
+Every function lowered by the extracted `lower_rt::lower_split_function_mode` (hence every function
+of `lower_program_mode`, in every build mode) carries a sound safepoint table: it runs
 `verify_lower_rt` on its own output with the production liveness and match-context webs.
 -/
 import BeamcProofs.Sim.SsaToMach.StackMapCheck.Sound
@@ -37,13 +37,13 @@ theorem residual_not_ok {T E : Type} {res : core.result.Result Never E} {x : T} 
     obtain ⟨v, _, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
 
-/-- The safepoints of a function lowered by `lower_split_function` are sound for the
+/-- The safepoints of a function lowered by `lower_split_function_mode` are sound for the
 liveness and webs that `mach` recomputes on the lowered SSA. -/
-theorem lower_split_function_stackmaps {split : ssa.SsaFunction} {low : lower_rt.LowFunction}
-    (run : lower_rt.lower_split_function split = ok (.Ok low)) :
+theorem lower_split_function_stackmaps {split : ssa.SsaFunction} {mode : U64} {low : lower_rt.LowFunction}
+    (run : lower_rt.lower_split_function_mode split mode = ok (.Ok low)) :
     ∃ lv webs, lower_rt.compute_liveness low.ssa = ok lv ∧ lower_rt.bs_webs_lv low.ssa lv = ok webs ∧
       StackMapSound low.ssa webs low.safepoints.deref := by
-  unfold lower_rt.lower_split_function at run
+  unfold lower_rt.lower_split_function_mode at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
   rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
@@ -60,6 +60,8 @@ theorem lower_split_function_stackmaps {split : ssa.SsaFunction} {low : lower_rt
   rcases try_branch_ok hcf with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
   swap
   · exact absurd run residual_not_ok
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨withHeap, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -114,31 +116,35 @@ def LoweredSound (low : lower_rt.LowFunction) : Prop :=
   ∃ lv webs, lower_rt.compute_liveness low.ssa = ok lv ∧ lower_rt.bs_webs_lv low.ssa lv = ok webs ∧
     StackMapSound low.ssa webs low.safepoints.deref
 
-theorem lower_function_with_atom_stackmaps {f : ssa.SsaFunction} {all : U32}
+theorem lower_function_with_atom_stackmaps {f : ssa.SsaFunction} {all : U32} {mode : U64}
     {low : lower_rt.LowFunction}
-    (run : lower_rt.lower_function_with_atom f all = ok (.Ok low)) : LoweredSound low := by
-  unfold lower_rt.lower_function_with_atom at run
+    (run : lower_rt.lower_function_with_atom_mode f all mode = ok (.Ok low)) : LoweredSound low := by
+  unfold lower_rt.lower_function_with_atom_mode at run
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   split at run
   · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     split at run
     · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      cases Result.ok_injective run
-    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       split at run
       · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-        exact lower_split_function_stackmaps run
-      · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
         cases Result.ok_injective run
+      · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        split at run
+        · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          exact lower_split_function_stackmaps run
+        · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases Result.ok_injective run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
   · exact lower_split_function_stackmaps run
 
 /-- Every function of a program lowered by the extracted `lower_program` carries a sound
 safepoint table. -/
-theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target}
+theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target} {mode : U64}
     {low : lower_rt.LowProgram}
-    (run : lower_rt.lower_program prog target = ok (.Ok low)) :
+    (run : lower_rt.lower_program_mode prog target mode = ok (.Ok low)) :
     ∀ i (h : i < low.functions.val.length), LoweredSound low.functions.val[i] := by
-  unfold lower_rt.lower_program lower_rt.lower_program_loop at run
+  unfold lower_rt.lower_program_mode lower_rt.lower_program_mode_loop at run
   obtain ⟨all, _, run⟩ := (bind_eq_ok _ _ _).mp run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (p : alloc.vec.Vec lower_rt.LowFunction × Usize) =>
@@ -148,7 +154,7 @@ theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target}
     ?_ ?_ _ _ ?_ run low rfl
   · rintro ⟨fs, k⟩ ⟨fs', k'⟩ inv step
     dsimp only at inv ⊢
-    simp only [lower_rt.lower_program_loop.body, lift, bind_ok] at step
+    simp only [lower_rt.lower_program_mode_loop.body, lift, bind_ok] at step
     split at step
     · obtain ⟨sf, _, step⟩ := (bind_eq_ok _ _ _).mp step
       split at step
@@ -183,7 +189,7 @@ theorem lower_program_stackmaps {prog : ssa.SsaProgram} {target : Target}
       simp at step
   · rintro ⟨fs, k⟩ r inv step
     dsimp only at inv ⊢
-    simp only [lower_rt.lower_program_loop.body, lift, bind_ok] at step
+    simp only [lower_rt.lower_program_mode_loop.body, lift, bind_ok] at step
     split at step
     · obtain ⟨sf, _, step⟩ := (bind_eq_ok _ _ _).mp step
       split at step

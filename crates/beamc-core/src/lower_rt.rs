@@ -3272,7 +3272,22 @@ pub fn lower_function_with_atom(
     f: &SsaFunction,
     all_atom_id: u32,
 ) -> Result<LowFunction, CompileError> {
+    lower_function_with_atom_mode(f, all_atom_id, 0)
+}
+
+/// `lower_function_with_atom` in build mode `mode` (`build_mode`). A certified build runs only
+/// the lowering stages with a merged proof: it rejects a function with wide operations
+/// (`split_wide_ops`, stage 101, cannot be skipped) and skips float-check elision (102) and
+/// literal placement (103). Production (`mode` without `CERTIFIED`) runs every stage.
+pub fn lower_function_with_atom_mode(
+    f: &SsaFunction,
+    all_atom_id: u32,
+    mode: u64,
+) -> Result<LowFunction, CompileError> {
     if has_wide_ops(f) {
+        if !crate::build_mode::stage_proven(mode, crate::build_mode::LOWER_SPLIT_WIDE_OPS) {
+            return Err(err("certified build: wide operations are not lowered (stage 101)"));
+        }
         // The proof of `split_wide_ops` reads SSA well-formedness off the verifier: every
         // `ValId` in range (so the new temporaries are fresh) and duplicate-free destinations;
         // and off `wide_map_gets_unaliased`, operands disjoint from their own destinations.
@@ -3283,9 +3298,9 @@ pub fn lower_function_with_atom(
             return Err(err("split_wide_ops: MapGetElements destination aliases an operand"));
         }
         let split = split_wide_ops(f, all_atom_id);
-        lower_split_function(&split)
+        lower_split_function_mode(&split, mode)
     } else {
-        lower_split_function(f)
+        lower_split_function_mode(f, mode)
     }
 }
 
@@ -3444,12 +3459,20 @@ fn elide_float_checks_block(blk: &mut SsaBlock) {
 }
 
 /// V4 lowering of a function whose wide `Prim`s are already split.
-fn lower_split_function(split: &SsaFunction) -> Result<LowFunction, CompileError> {
+fn lower_split_function_mode(split: &SsaFunction, mode: u64) -> Result<LowFunction, CompileError> {
     verify_function_shape(split)?;
     let with_reds = insert_cycle_reductions(split);
     verify_cycle_reductions(&with_reds)?;
-    let mut with_heap = elide_float_checks(&rebuild_heap_checks(&with_reds)?);
-    literal_placement::sink(&mut with_heap);
+    let rebuilt = rebuild_heap_checks(&with_reds)?;
+    let mut with_heap =
+        if crate::build_mode::stage_proven(mode, crate::build_mode::LOWER_ELIDE_FLOAT_CHECKS) {
+            elide_float_checks(&rebuilt)
+        } else {
+            rebuilt
+        };
+    if crate::build_mode::stage_proven(mode, crate::build_mode::LOWER_LARGE_POOL) {
+        literal_placement::sink(&mut with_heap);
+    }
     verify_cycle_reductions(&with_heap)?;
     let lv = compute_liveness(&with_heap);
     let webs = bs_webs_lv(&with_heap, &lv);
@@ -3496,7 +3519,16 @@ pub fn low_program_from(
     })
 }
 
-pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, CompileError> {
+pub fn lower_program(prog: &SsaProgram, target: Target) -> Result<LowProgram, CompileError> {
+    lower_program_mode(prog, target, 0)
+}
+
+/// `lower_program` in build mode `mode` (`lower_function_with_atom_mode`).
+pub fn lower_program_mode(
+    prog: &SsaProgram,
+    _target: Target,
+    mode: u64,
+) -> Result<LowProgram, CompileError> {
     let all_atom_id = program_all_atom_id(prog);
     let mut functions = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
@@ -3504,7 +3536,7 @@ pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, C
         if prog.functions[i].id.0 as usize != i {
             return Err(err("function id does not match its index"));
         }
-        functions.push(lower_function_with_atom(&prog.functions[i], all_atom_id)?);
+        functions.push(lower_function_with_atom_mode(&prog.functions[i], all_atom_id, mode)?);
         i += 1;
     }
     Ok(LowProgram {
@@ -3543,5 +3575,62 @@ mod tests {
         assert!(!map_get_unaliased(&map_get(&[0], &[0, 1]), &mut mark, 3));
         // A stale mark from an earlier instruction does not count.
         assert!(map_get_unaliased(&map_get(&[1], &[3, 6]), &mut mark, 4));
+    }
+
+    /// `m#{k1 => v1, …, k10 => v10}`: one `MapPutAssoc` with 21 operands, more than the
+    /// x registers (a wide operation).
+    fn wide_map_put() -> SsaFunction {
+        let n = 21u32;
+        SsaFunction {
+            id: crate::ssa::FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: n as u16,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: alloc::vec![ValType::Term; n as usize],
+            ret_types: alloc::vec![ValType::Term],
+            blocks: alloc::vec![SsaBlock {
+                id: crate::ssa::BlockId(0),
+                params: (0..n).map(ValId).collect(),
+                instrs: alloc::vec![SsaInstr::Prim {
+                    dsts: alloc::vec![ValId(n)],
+                    op: PrimOp::MapPutAssoc,
+                    args: (0..n).map(ValId).collect(),
+                    fail: None,
+                }],
+                term: SsaTerm::Return(alloc::vec![ValId(n)]),
+            }],
+            val_types: alloc::vec![ValType::Term; n as usize + 1],
+        }
+    }
+
+    #[test]
+    fn certified_lowering_rejects_wide_operations_and_production_splits_them() {
+        let f = wide_map_put();
+        assert!(has_wide_ops(&f));
+        let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED);
+        let message = certified.expect_err("certified build rejects a wide operation").message;
+        assert!(message.contains("stage 101"), "{message}");
+        let production = lower_function_with_atom(&f, 0).expect("production splits it");
+        assert!(!has_wide_ops(&production.ssa));
+    }
+
+    #[test]
+    fn certified_lowering_skips_elision_and_placement_only() {
+        // A function without wide operations lowers in both modes; a certified build runs the
+        // same stages minus float-check elision and literal placement, which leave a function
+        // without float arithmetic and with a small literal pool unchanged.
+        let mut f = wide_map_put();
+        f.blocks[0].instrs[0] = SsaInstr::Prim {
+            dsts: alloc::vec![ValId(21)],
+            op: PrimOp::MapPutAssoc,
+            args: (0..3).map(ValId).collect(),
+            fail: None,
+        };
+        let certified = lower_function_with_atom_mode(&f, 0, crate::build_mode::CERTIFIED)
+            .expect("certified lowering");
+        let production = lower_function_with_atom(&f, 0).expect("production lowering");
+        assert_eq!(certified.ssa, production.ssa);
+        assert_eq!(certified.safepoints, production.safepoints);
     }
 }

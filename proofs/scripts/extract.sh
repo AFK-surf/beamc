@@ -462,7 +462,7 @@ extract_reflect() {
 }
 
 # `compile_program_with` (the orchestration of `compile_program`) and `build_mode::CERTIFIED_BUILD`:
-# its seven stage calls are
+# its stage calls and the `Clone` impls of the SSA types the certified re-check copies are
 # `--opaque` and resolved by `BeamcCore/Orch/FunsExternal.lean` to the existing translations;
 # `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
 extract_orch() {
@@ -476,7 +476,13 @@ extract_orch() {
     --opaque crate::ssa::program::lift_program \
     --opaque crate::opt::wf::check_program \
     --opaque crate::opt::optimize_program \
-    --opaque crate::lower_rt::lower_program \
+    --opaque crate::lower_rt::lower_program_mode \
+    --opaque crate::opt::wf::check_function \
+    --opaque crate::ssa::verify::verify_code \
+    --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaFunction}' \
+    --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::LitNode}' \
+    --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
+    --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
     --opaque crate::mach::select_and_validate_with_external \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
