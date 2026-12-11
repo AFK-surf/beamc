@@ -3301,7 +3301,25 @@ impl<'a> Cx<'a> {
         // blocks without labels and effects); each must meet `E(l)` with its own arguments.
         let mut ends: Vec<(St, Vec<ValId>)> = Vec::new();
         let start = st.clone();
-        if !self.ssa_paths(start, l, 0, &mut ends) || ends.is_empty() {
+        // Spike rule (P1): the entry path reaching the entry block's own label (a loop header
+        // the selector places after the prologue, target of the self-tail-call loop) before any
+        // effect: the SSA has not left block 0, whatever the eager fall-through retired.
+        if l == 0 && st.start == NONE && st.hwrites.is_empty() && !st.must_yield {
+            let mut alt = st.clone();
+            alt.b = 0;
+            alt.k = 0;
+            alt.ek = 0;
+            alt.succ = NONE;
+            alt.alias = Vec::new();
+            let mut args: Vec<ValId> = Vec::new();
+            let params = &self.f.blocks[0].params;
+            let mut i = 0;
+            while i < params.len() {
+                args.push(params[i].0);
+                i += 1;
+            }
+            ends.push((alt, args));
+        } else if !self.ssa_paths(start, l, 0, &mut ends) || ends.is_empty() {
             let mut m = String::from("path enters a block the SSA cannot reach on this path: ");
             m.push_str(self.why);
             m.push_str(" at b");
