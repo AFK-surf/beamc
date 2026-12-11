@@ -4,6 +4,7 @@ import BeamcProofs.Top.F0.LinksWitness
 import BeamcProofs.Top.F0.LiftWitness
 import BeamcProofs.Top.F0.LinkAny
 import BeamcProofs.Top.F0.LiteralsWitness
+import BeamcProofs.Top.F0.SourceWitness
 import BeamcProofs.Top.F0.Compose
 import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.BootEntry
@@ -72,7 +73,7 @@ the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
-    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 CompiledData.tablesF0 img obj)
+    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
     -- the premises of the top theorems
     (coherent : model.Coherent)
     (inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m →
@@ -87,11 +88,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     -- CLOSED: liftLinks LinkAny.f0_liftLinks_at
     -- CLOSED: liftProject LinkAny.f0_liftProject_at
     -- CLOSED: literalsTotal LiteralsWitness.f0_literalsTotal
-    (sourceProjects : ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare stF0.beam = ok (.Ok plan) →
-      (∀ i m, stF0.beam.modules.val[i]? = some m →
-        Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)) →
-      ∃ raw names, LiftSourceNames.projectModules model.link plan
-        (moduleLiterals model.link stF0.beam.modules.val) = some (raw, names))
+    -- CLOSED: sourceProjects SourceWitness.f0_sourceProjects
     (bootExported : ∀ source, SourceProgramOf model.link stF0.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start)
@@ -191,7 +188,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
         encodedOps := encodedOps
         redsSites := redsSites }
     { literalsTotal := LiteralsWitness.f0_literalsTotal model.link
-      sourceProjects := sourceProjects
+      sourceProjects := SourceWitness.f0_sourceProjects linkTable trace.prepared
       bootExported := bootExported
       exportsEntered := exportsEntered
       lifted := LinkAny.f0LiftedAt model.link

@@ -508,7 +508,7 @@ def _binder_groups(text):
 # this list is updated with it in review.
 E2E_FIXED = {
     "World : Type", "img obj : Image", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
-    "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 CompiledData.tablesF0 img obj",
+    "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
