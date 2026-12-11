@@ -70,13 +70,11 @@ fn row(e: &StackMapEntry) -> String {
 fn exports(out: &encode::CompiledProgram) -> Vec<(u32, u32, u32, u32)> {
     let sym = out.symbols.iter().find(|d| d.name == beamc_core::abi::SYM_EXPORT_TABLE).expect("export table");
     let t = &out.rodata[sym.offset as usize..(sym.offset + sym.size) as usize];
-    let word = |at: usize| u32::from_le_bytes(t[at..at + 4].try_into().unwrap());
-    (0..word(0) as usize)
-        .map(|k| {
-            let r = 8 + 24 * k;
-            (word(r), word(r + 4), word(r + 8), word(r + 20))
-        })
-        .collect()
+    // The image holds the plain rows; only the writer packs them. So the two sides of the
+    // object-vs-image comparison never go through the same decoding branch.
+    let extra = u32::from_le_bytes(t[4..8].try_into().unwrap());
+    assert_eq!(extra & beamc_core::abi_names::tables::CODE_EXPORT_COMPACT_ENTRIES, 0, "the image's export table is packed");
+    export_rows(t).expect("the image's export table decodes")
 }
 
 /// A relocation as a Lean `Sim.Reloc` (`BeamcCore.Verify.encode.Relocation`) literal.
@@ -117,11 +115,47 @@ fn lean_string(s: &str) -> String {
 struct ObjTables {
     text: Vec<u8>,
     rows: Vec<StackMapEntry>,
-    /// `None`: the writer packed the export table (`CODE_EXPORT_COMPACT_ENTRIES`), not decoded
-    /// here yet (V1.7d-b checks the packed startup tables).
+    /// `None`: a block-deflated compact export table (`COMPACT_EXPORT_DEFLATED_ENTRIES`), not
+    /// decoded here.
     exports: Option<Vec<(u32, u32, u32, u32)>>,
     /// The `.rela.text` rows: offset, symbol name, ELF type read back as a `RelocKind`, addend.
     relocs: Vec<encode::Relocation>,
+}
+
+/// The rows `(module, function, arity, xentry)` of an export table as the runtime reads it: the
+/// plain rows (24-byte `m, f, arity, text_offset, cabi, xentry`) or the
+/// compact ones the writer packs them into (`CODE_EXPORT_COMPACT_ENTRIES`, `obj_startup::
+/// pack_exports`: `CompactExportHeader`, the module directory `(mod_atom, first)`, then 8-byte
+/// `(fun_atom << 8 | arity, xentry)` rows, module `i` owning rows `first_i..first_{i+1}`).
+fn export_rows(t: &[u8]) -> Option<Vec<(u32, u32, u32, u32)>> {
+    use beamc_core::abi_names::tables::CODE_EXPORT_COMPACT_ENTRIES;
+    let word = |at: usize| u32::from_le_bytes(t[at..at + 4].try_into().unwrap());
+    let (count, extra) = (word(0) as usize, word(4));
+    if extra & CODE_EXPORT_COMPACT_ENTRIES == 0 {
+        return Some(
+            (0..count)
+                .map(|k| {
+                    let r = 8 + 24 * k;
+                    (word(r), word(r + 4), word(r + 8), word(r + 20))
+                })
+                .collect(),
+        );
+    }
+    let (modules, reserved) = (word(8) as usize, word(12));
+    if reserved != 0 {
+        return None;
+    }
+    let dir: Vec<(u32, usize)> = (0..modules).map(|i| (word(16 + 8 * i), word(20 + 8 * i) as usize)).collect();
+    let base = 16 + 8 * modules;
+    Some(
+        (0..count)
+            .map(|k| {
+                let m = dir.iter().rev().find(|&&(_, first)| first <= k).expect("module of row").0;
+                let (key, xentry) = (word(base + 8 * k), word(base + 8 * k + 4));
+                (m, key >> 8, key & 0xff, xentry)
+            })
+            .collect(),
+    )
 }
 
 fn read_object(obj: &[u8], target: Target) -> ObjTables {
@@ -206,15 +240,7 @@ fn read_object(obj: &[u8], target: Target) -> ObjTables {
         .collect();
     let ex = found(beamc_core::abi::SYM_EXPORT_TABLE);
     let t = &ex.section[ex.offset..];
-    let word = |at: usize| u32::from_le_bytes(t[at..at + 4].try_into().unwrap());
-    let exports = (word(4) == beamc_core::abi_names::tables::CODE_OFFSET_TABLE).then(|| {
-        (0..word(0) as usize)
-            .map(|k| {
-                let r = 8 + 24 * k;
-                (word(r), word(r + 4), word(r + 8), word(r + 20))
-            })
-            .collect()
-    });
+    let exports = export_rows(t);
     ObjTables { text, rows, exports, relocs }
 }
 
@@ -260,6 +286,8 @@ fn lean(raw: &[u8]) -> String {
         // The object's `.text` relocations are the image's, row for row (`DriverAgrees`:
         // `obj.relocs = img.relocs ++ extra`, here with no extra rows).
         assert_eq!(back.relocs, out.relocs, "{target:?}: the object's .rela.text is the image's relocations");
+        // The object's export rows, decoded from its (packed) export table, are the image's.
+        assert_eq!(back.exports.as_ref(), Some(&exports(&out)), "{target:?}: the object's export rows are the image's");
         let otext: Vec<String> = back.text.iter().map(|b| format!("{b}#u8")).collect();
         let orows: Vec<String> = back.rows.iter().map(row).collect();
         let oexps = match &back.exports {
@@ -271,9 +299,9 @@ fn lean(raw: &[u8]) -> String {
         };
         writeln!(s, "/-- {target:?}: the object `write_object` writes for that image, read back from its bytes")
             .unwrap();
-        writeln!(s, "(the whole `.text` section, decoded stack-map rows). `none`: not read back. The reduction").unwrap();
-        writeln!(s, "sites are not object data (the validated layout's, a model annotation); the atoms, and the").unwrap();
-        writeln!(s, "export rows where the writer packed the export table, are open (F0 rows.md). -/").unwrap();
+        writeln!(s, "(the whole `.text` section, decoded stack-map rows, export rows decoded from the packed").unwrap();
+        writeln!(s, "export table). `none`: not read back. The reduction sites are not object data (the validated").unwrap();
+        writeln!(s, "layout's, a model annotation); the atoms are open (F0 rows.md, 5b). -/").unwrap();
         writeln!(s, "def tablesObj{suffix} : CompiledTables where").unwrap();
         writeln!(s, "  text := [{}]", otext.join(", ")).unwrap();
         writeln!(s, "  stackMaps := [\n    {}]", orows.join(",\n    ")).unwrap();
