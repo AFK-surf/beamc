@@ -27,6 +27,9 @@ struct Cov {
     /// `cut::validate_cut` result code -> count, over the structurally valid certificates.
     vcodes: std::collections::BTreeMap<u8, u64>,
     vmisses: Vec<String>,
+    /// Changes no certificate is built for by design (unroll groups with a deopt or a binary
+    /// match, LV 17:34 option B): the stage keeps its input there.
+    declined: u64,
 }
 
 /// The stage input's facts as `validate_cut` reads them: `vals[f.id]` is `fv` (all `Any`
@@ -564,7 +567,7 @@ fn same_edges(f: &SsaFunction, g: &SsaFunction) -> bool {
     f.blocks.len() == g.blocks.len() && (0..f.blocks.len()).all(|b| cut::block_edges(&f.blocks[b]) == cut::block_edges(&g.blocks[b]))
 }
 
-/// The certificate of pass `pass` (the six with one so far).
+/// The certificate of pass `pass` (the seven with one so far).
 fn cert_for(pass: usize, f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: Option<&cert::FactView>) -> Option<Option<cut::CutCert>> {
     match pass {
         0 => Some(cert::cert_remove_unreachable(f, g, h)),
@@ -573,6 +576,7 @@ fn cert_for(pass: usize, f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: Option
         3 => Some(cert::cert_bsm_hoist(f, g, h)),
         4 => Some(fv.and_then(|fv| cert::cert_licm(f, g, h, fv))),
         5 => Some(cert::cert_sink(f, g, h)),
+        6 => Some(cert::cert_unroll(f, g, h)),
         _ => None,
     }
 }
@@ -648,6 +652,13 @@ impl Ctx {
             no_panic(&format!("{} mutant {k} of {}", PASSES[pass], self.module), || derive(f, m));
         }
         let h = derive(f, g);
+        if let Ok(dir) = std::env::var("P4_DUMPU") {
+            if !h.unroll.is_empty() {
+                let _ = std::fs::create_dir_all(&dir);
+                let p = Path::new(&dir).join(format!("unroll_{}.txt", cov.changed));
+                let _ = std::fs::write(&p, format!("{} fun_atom {}\n== f ==\n{f:#?}\n== g ==\n{g:#?}\n", self.module, f.fun_atom));
+            }
+        }
         for u in &h.unroll {
             eprintln!(
                 "unroll group in {}: bs {} reductions {} resumes {}",
@@ -664,7 +675,10 @@ impl Ctx {
         }
         // Certificates are built from untrusted pairs too: never panic.
         let _ = cert_for(pass, g, f, &h, self.facts.as_ref());
-        if let Some(c) = cert_for(pass, f, g, &h, self.facts.as_ref()) {
+        let declined = pass == 6 && (!h.resumes.resumes.is_empty() || h.unroll.iter().any(|u| u.bs_ctx_param != u32::MAX));
+        if declined {
+            cov.declined += 1;
+        } else if let Some(c) = cert_for(pass, f, g, &h, self.facts.as_ref()) {
             cov.certs += 1;
             let code = match &c {
                 Some(c) => cut::check_structure(f, g, c),
@@ -908,7 +922,10 @@ fn report(name: &str, c: &Cov) -> bool {
         eprintln!("  miss: {m}");
     }
     if c.certs > 0 {
-        eprintln!("{name}: certificates {} structurally valid {} validate_cut {:?}", c.certs, c.cert_valid, c.vcodes);
+        eprintln!(
+            "{name}: certificates {} structurally valid {} validate_cut {:?} declined {}",
+            c.certs, c.cert_valid, c.vcodes, c.declined
+        );
         for m in &c.vmisses {
             eprintln!("  validate miss: {m}");
         }

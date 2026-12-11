@@ -66,6 +66,10 @@ pub enum Corr {
     /// `h`'s start failing (arm 0 of `h`: only edgeless markers precede the start); arm `k + 1`
     /// is `fb`'s `Jump`.
     Hoist(u32, u32, u32),
+    /// unroll's group body `B4` (integer loop without side exits): its one arm, the `Jump` back
+    /// to the guard `H4`, is `K` trips of `f`'s loop: `(h, arm into b)`, `(b, Jump)` repeated.
+    /// `(h, b, arm of h into b, K)`.
+    Unrolled(u32, u32, u32, u32),
     /// No counterpart (an unreachable or emptied block; never on a path).
     Absent,
 }
@@ -91,7 +95,7 @@ fn unbox_src(ins: &SsaInstr) -> u32 {
 /// `f` block a cut at `g` block `c` is paired with.
 fn pair_of(corr: &[Corr], c: usize) -> u32 {
     match &corr[c] {
-        Corr::Same(fb) | Corr::SelfTail(fb) | Corr::Forward(fb) | Corr::Arms(fb, _) | Corr::Hoist(fb, _, _) => *fb,
+        Corr::Same(fb) | Corr::SelfTail(fb) | Corr::Forward(fb) | Corr::Arms(fb, _) | Corr::Hoist(fb, _, _) | Corr::Unrolled(fb, _, _, _) => *fb,
         Corr::Chain(ch) => {
             if ch.is_empty() {
                 NONE
@@ -162,6 +166,21 @@ fn f_steps(f: &SsaFunction, corr: &[Corr], gb: usize, a: u32, fb: &mut Vec<u32>,
                 fa.push(0);
             } else {
                 fa.push(*k);
+            }
+            true
+        }
+        Corr::Unrolled(hb, bb, ha, k) => {
+            if a != 0 || (*hb as usize) >= f.blocks.len() || (*bb as usize) >= f.blocks.len() {
+                return false;
+            }
+            let ja = fail_count(f, *bb as usize);
+            let mut i = 0;
+            while i < *k {
+                fb.push(*hb);
+                fa.push(*ha);
+                fb.push(*bb);
+                fa.push(ja);
+                i += 1;
             }
             true
         }
@@ -577,6 +596,86 @@ pub fn cert_bsm_hoist(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<Cut
     while k < cert.inv.len() {
         sort_eqs(&mut cert.inv[k].eqs);
         k += 1;
+    }
+    Some(cert)
+}
+
+/// `unroll_counted` (LV 17:34, option B): certified only when every group is an integer loop
+/// without side exits; otherwise `None` (the stage keeps its input). Old blocks keep their ids
+/// (`Same`); the guard `H4` forwards to `f`'s header `H` (`Forward(H)`: its remainder arm is a
+/// stutter into `H`); the group body `B4` is `K` trips of `H`, `B` (`Unrolled`). At the cut on
+/// `H4`, its params are `H`'s by position.
+pub fn cert_unroll(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCert> {
+    let n = g.blocks.len();
+    let nf = f.blocks.len();
+    if h.unroll.is_empty() || h.blocks.source.len() != n || n < nf || !h.resumes.resumes.is_empty() {
+        return None;
+    }
+    let mut corr = absent_all(n);
+    let mut b = 0;
+    while b < nf {
+        corr[b] = Corr::Same(b as u32);
+        b += 1;
+    }
+    let mut i = 0;
+    while i < h.unroll.len() {
+        let u = &h.unroll[i];
+        let j = u.group_header as usize;
+        let hb = u.source_header as usize;
+        if u.bs_ctx_param != NONE || j < nf || j + 1 >= n || hb >= nf || corr[j] != Corr::Absent {
+            return None;
+        }
+        let bb = h.blocks.source[j + 1] as usize;
+        if bb >= nf || fail_count(g, j + 1) != 0 || fail_count(f, bb) != 0 || u.factor == 0 {
+            return None;
+        }
+        // `H`'s terminator arm into `B`.
+        let fe = block_edges(&f.blocks[hb]);
+        let mut ha = NONE;
+        let mut k = fail_count(f, hb) as usize;
+        while k < fe.len() {
+            if fe[k] as usize == bb && ha == NONE {
+                ha = k as u32;
+            }
+            k += 1;
+        }
+        if ha == NONE {
+            return None;
+        }
+        corr[j] = Corr::Forward(hb as u32);
+        corr[j + 1] = Corr::Unrolled(hb as u32, bb as u32, ha, u.factor);
+        i += 1;
+    }
+    b = nf;
+    while b < n {
+        if corr[b] == Corr::Absent {
+            return None;
+        }
+        b += 1;
+    }
+    let mut cert = build(f, g, &corr)?;
+    i = 0;
+    while i < h.unroll.len() {
+        let j = h.unroll[i].group_header;
+        let hb = h.unroll[i].source_header as usize;
+        let c = find_cut(&cert.cuts, j);
+        if c == NONE {
+            return None;
+        }
+        let gp = &g.blocks[j as usize].params;
+        let fp = &f.blocks[hb].params;
+        if gp.len() != fp.len() {
+            return None;
+        }
+        let mut eqs: Vec<(u32, ValExpr)> = Vec::new();
+        let mut k = 0;
+        while k < gp.len() {
+            eqs.push((gp[k].0, ValExpr::Val(fp[k].0)));
+            k += 1;
+        }
+        sort_eqs(&mut eqs);
+        cert.inv[c as usize].eqs = eqs;
+        i += 1;
     }
     Some(cert)
 }
