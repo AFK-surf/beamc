@@ -543,12 +543,19 @@ E2E_SPLITS = {
             "exportOf": "exportOf : Nat → Nat → Nat → Option (BitVec 64)",
         },
         "open": {
-            "hopOk": "hopOk : Sim.F0.HopOk World Sim.MachEv.Arch.x86 abi prog cert (loweredProgram stF0.optimized stF0.low) LinksWitness.f0Lowered thunkOf unpack exportOf",
-            "erased": "erased : Sim.F0.ExitStacktraceErased abi",
-            "traces": "traces : Sim.F0.TraceReprTotal abi",
+            # progS's er, the return word beamrt pushes at boot (F0-ENTRYRET; META-RT, R-RT-BOOT-RET): a
+            # counted open parameter until the wiring PR after #1200 ties it to BootsAtExports' bootRet
+            "entryRet": "entryRet : BitVec 64",
+            # hopOk is Sim.F0.WitnessStF0.hopOkS hv functional notNonValue: open are B3's three premises
+            "hv": "hv : Sim.F0.HeapViewWriteOutside",
+            "functional": "functional : Sim.F0.FullReprFunctional",
+            "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
+            "erased": "erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS",
+            "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
             "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
-            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj abi prog thunkOf unpack exportOf",
-            "bootStart": "bootStart : BootStart model obj abi prog cert LinksWitness.f0Lowered thunkOf unpack exportOf firstHop",
+            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
+            # BootStart is BootEntry.bootStart_of_native of its native side (F0-BOOT's lowered side is proved)
+            "bootNative": "bootNative : BootEntry.BootNative entryRet firstHop",
             "firstLocal": "firstLocal : FirstHopLocal firstHop",
         },
         # witness sub-parameter -> the definitions allowed to close it, with the source of their
