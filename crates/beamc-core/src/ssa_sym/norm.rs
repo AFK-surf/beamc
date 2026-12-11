@@ -22,12 +22,14 @@
 //! 7 `BoxI64(UnboxI64 t) = t`; 8 `UnboxI64(Int c) = I64C c`;
 //! 9–13 a term compare whose operands are boxed `I64` values or small-integer constants is the
 //!     `I64` compare of the unboxed operands (`=:=`, `==` on integers: `EqI64`; `<`: `LtI64`);
+//! 14 `FloatBox(FloatUnbox t) = t`; 15 `FloatUnbox(FloatBox x) = x`; 17 `FloatUnbox(FloatC b) =
+//!     F64C b` (16 / 18, `FloatFromTerm`, wait until `instr_sym` gives that prim a node);
 //! 19 `TupleGet(MakeTuple es, i) = es[i]` (`i < len`); 20 / 21 `ConsHead` / `ConsTail` of
 //!     `MakeCons h t`; 22 hash-consing (`Arena::intern`, already).
 
 use super::ssa::{
     list_items, OP_ADD_I64, OP_ADD_I64_WRAP, OP_ADD_TERM, OP_BOX_I64, OP_CMP, OP_CONS_HEAD,
-    OP_CONS_TAIL, OP_EQ_I64, OP_LT_I64, OP_MAKE_CONS, OP_MAKE_TUPLE, OP_MUL_I64,
+    OP_CONS_TAIL, OP_EQ_I64, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_LT_I64, OP_MAKE_CONS, OP_MAKE_TUPLE, OP_MUL_I64,
     OP_MUL_I64_WRAP, OP_MUL_TERM, OP_TUPLE_GET, OP_UNBOX_I64,
 };
 use super::sym::{Arena, Node, NONE};
@@ -41,7 +43,10 @@ pub const R_TUPLE_GET: usize = 4;
 pub const R_CONS_HEAD: usize = 5;
 pub const R_CONS_TAIL: usize = 6;
 pub const R_BRANCH_NEG: usize = 7;
-pub const N_RULES: usize = 8;
+pub const R_FLOAT_BOX_UNBOX: usize = 8;
+pub const R_FLOAT_UNBOX_BOX: usize = 9;
+pub const R_FLOAT_UNBOX_CONST: usize = 10;
+pub const N_RULES: usize = 11;
 
 /// `cmp_code` of `EqExact`, `Eq` and `Lt` (`ssa_sym::ssa::cmp_code`).
 const CMP_EQ_EXACT: u16 = 0;
@@ -130,6 +135,29 @@ fn norm_op(ar: &mut Arena, nm: &mut Norm, op: u16, a: u32, b: u32) -> u32 {
         if let Node::Int(c) = ar.get(a) {
             nm.hits[R_UNBOX_CONST] += 1;
             return ar.intern(Node::I64C(c));
+        }
+    }
+    if op == OP_FLOAT_BOX && b == NONE {
+        if let Node::Op(op2, t, b2) = ar.get(a) {
+            if op2 == OP_FLOAT_UNBOX && b2 == NONE {
+                nm.hits[R_FLOAT_BOX_UNBOX] += 1;
+                return t;
+            }
+        }
+    }
+    if op == OP_FLOAT_UNBOX && b == NONE {
+        match ar.get(a) {
+            Node::Op(op2, x, b2) => {
+                if op2 == OP_FLOAT_BOX && b2 == NONE {
+                    nm.hits[R_FLOAT_UNBOX_BOX] += 1;
+                    return x;
+                }
+            }
+            Node::FloatC(bits) => {
+                nm.hits[R_FLOAT_UNBOX_CONST] += 1;
+                return ar.intern(Node::F64C(bits));
+            }
+            _ => {}
         }
     }
     if op == OP_CMP + CMP_EQ_EXACT || op == OP_CMP + CMP_EQ || op == OP_CMP + CMP_LT {
@@ -411,6 +439,27 @@ mod tests {
         let s1 = op(&mut ar, OP_ADD_TERM, g, y);
         let s2 = op(&mut ar, OP_ADD_TERM, y, x);
         assert_eq!(normalize(&mut ar, &mut nm, s1), normalize(&mut ar, &mut nm, s2));
+    }
+
+    #[test]
+    fn r14_15_17_float_box_unbox() {
+        let mut ar = Arena::new();
+        let mut nm = Norm::new();
+        let t = ar.intern(Node::Val(1));
+        let x = ar.intern(Node::Val(2));
+        let u = op(&mut ar, OP_FLOAT_UNBOX, t, NONE);
+        let bx = op(&mut ar, OP_FLOAT_BOX, u, NONE);
+        assert_eq!(normalize(&mut ar, &mut nm, bx), t);
+        let b2 = op(&mut ar, OP_FLOAT_BOX, x, NONE);
+        let u2 = op(&mut ar, OP_FLOAT_UNBOX, b2, NONE);
+        assert_eq!(normalize(&mut ar, &mut nm, u2), x);
+        let c = ar.intern(Node::FloatC(0x4000_0000_0000_0000));
+        let u3 = op(&mut ar, OP_FLOAT_UNBOX, c, NONE);
+        let want = ar.intern(Node::F64C(0x4000_0000_0000_0000));
+        assert_eq!(normalize(&mut ar, &mut nm, u3), want);
+        assert_eq!(nm.hits[R_FLOAT_BOX_UNBOX], 1);
+        assert_eq!(nm.hits[R_FLOAT_UNBOX_BOX], 1);
+        assert_eq!(nm.hits[R_FLOAT_UNBOX_CONST], 1);
     }
 }
 
