@@ -26,7 +26,8 @@ return-address register exists (`raFrame`, `callerFrame`: no function has a retu
 **Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
 PR), parameters of `hopOkS`.
 **Modelled, not the run's:** as `WitnessStF0.lean`: `thunkOfS` / `exportOfS`, the `Prog` fields
-no op of these functions reads (`consts`, `entryRet`, `literals`, `funcAt`, `xret`, `bifOfKey`),
+`consts`, `literals`, `funcAt`, `bifOfKey` (constant, `F0-PROG-FUNCAT`); `entryRet` is a parameter
+(`er`, META-RT: `F0-ENTRYRET`) and `xret` is the run's (`RunData.xretOffF0A64`),
 `sigsS`, `rankS`, the certificate itself (`fcA` / `fcB` / `fcC`, a hand-written witness checked
 by the `*RowOk` proofs, not compared with Rust output) and `abiS`'s `traceRepr`. Read from the
 run: `progS`'s ops, `frameSize`, `savedCsrMask`, `modAtom` and `stackRoots` (`stackRootsS`, the
@@ -87,20 +88,30 @@ def stackRootsS (g k : Nat) : Option (List FLoc) := do
   let row ← f.safepoints.val[sp.val]?
   some (row.roots.val.filterMap flocOf)
 
-def progS : Prog where
+/- The boot return address `entryRet` is left a parameter: the native model does not fix it
+(`ExportBoot.entered`), META-RT supplies it (R-RT-BOOT-RET, `F0-ENTRYRET`), and no op of these
+functions reads it, so every witness below holds for every value. -/
+variable {er : BitVec 64}
+
+def progS (er : BitVec 64) : Prog where
   funcs := mfs.map (·.ops.val)
   consts _ := {}
   savedCsrMask g := ((mfs[g]?).map (·.saved_csr_mask.val)).getD 0
   frameSize g := ((mfs[g]?).map (·.frame_size.val)).getD 0
   funcAt _ := none
-  xret := 1
+  xret := BitVec.ofNat 64 BeamcProofs.Top.F0.RunData.xretOffF0A64
   retAddr := BeamcProofs.Sim.F0.RetAddr.retAddrA64
-  entryRet := 7
+  entryRet := er
   literals _ := none
   stackRoots := stackRootsS
   modAtom g := ((mfs[g]?).map (·.mod_atom.val)).getD 0
   bifOfKey _ := none
   atomName n := pS.atom_table.val.getD n ""
+
+/-- `decide`; where `er` occurs in the goal (which `decide` refuses), first unfold
+`progS er` (its fields but `entryRet` do not mention `er`, and no decided fact reads that one). -/
+local macro "er_decide" : tactic =>
+  `(tactic| first | decide | (simp only [progS]; decide))
 
 /-- The decoding of `mach_verify::linear`'s packed MFA (`matcher.rs:214`:
 `m | f << 16 | arity << 32`). -/
@@ -144,9 +155,9 @@ def opsC : List mach.MachOp :=
    .Store 0#u8 31#u8 0#i32, .MovRR 0#u8 28#u8, .CallRt .Yield 0#u32, .Load 0#u8 31#u8 0#i32,
    .Jmp 6#u32, .Label 2#u32, .MovRI 0#u8 19#u64, .FrameExit 32#u32, .Ret]
 
-theorem funcs_eq : progS.funcs = [opsA, opsB, opsC] := rfl
+theorem funcs_eq : (progS er).funcs = [opsA, opsB, opsC] := rfl
 
-theorem frameSize_eq : ∀ g, progS.frameSize g =
+theorem frameSize_eq : ∀ g, (progS er).frameSize g =
     if g = 0 then 0 else if g = 1 then 16 else if g = 2 then 32 else 0 := by
   intro g
   match g with
@@ -279,7 +290,7 @@ theorem labelsUnique_C : LabelsUnique opsC := by
   unfold LabelAt at h h'
   interval_cases k <;> simp [opsC] at h <;> subst h <;> interval_cases k' <;> simp_all [opsC]
 
-theorem progOkS : ProgOk progS where
+theorem progOkS : ProgOk (progS er) where
   labels g ops hops := by
     rw [funcs_eq] at hops
     match g, hops with
@@ -289,7 +300,7 @@ theorem progOkS : ProgOk progS where
     | g + 3, h => simp at h
   xret := rfl
 
-theorem frameFitsS : progS.FrameFits Arch.a64 := by
+theorem frameFitsS : (progS er).FrameFits Arch.a64 := by
   intro f
   match f with
   | 0 => left; rfl
@@ -298,7 +309,7 @@ theorem frameFitsS : progS.FrameFits Arch.a64 := by
     simp [progS, mfs, stF0A64, Prog.saved, savedCsrs, Arch.a64]
   | f + 3 => left; simp [progS, mfs, stF0A64]
 
-theorem bifOnlyS : F0ApplyBifOnly progS exportOfS := fun _ _ _ _ => rfl
+theorem bifOnlyS : F0ApplyBifOnly (progS er) exportOfS := fun _ _ _ _ => rfl
 
 
 /-- Every frame-slot root of every safepoint lies in its function's slot area (a check run on the
@@ -310,9 +321,9 @@ def slotsFit : Bool :=
         f.frame_size.val)
     | _ => true
 
-theorem slotsFit_true : slotsFit = true := by decide
+theorem slotsFit_true : slotsFit = true := by er_decide
 
-theorem rootsInFrameS (g : Nat) : RootsInFrame Arch.a64 progS g := by
+theorem rootsInFrameS (g : Nat) : RootsInFrame Arch.a64 (progS er) g := by
   intro p rs h fl hfl off hoff
   subst hoff
   simp only [progS, stackRootsS, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -467,7 +478,7 @@ theorem termC11 :
 
 /-! ## The certificates are well-formed -/
 
-theorem wfA : fcA.WellFormed Arch.a64 progS pS codeS 0 where
+theorem wfA : fcA.WellFormed Arch.a64 (progS er) pS codeS 0 where
   member := by rw [functions_eq]; exact List.mem_cons_self ..
   placed := by unfold ModuleFunctionAt; exact List.mem_cons_self ..
   modAtom := ⟨rfl, rfl⟩
@@ -523,7 +534,7 @@ theorem wfA : fcA.WellFormed Arch.a64 progS pS codeS 0 where
   parity := .inl rfl
   callerFrame _ h := by obtain ⟨_, _, h⟩ := h; simp [fcA] at h
 
-theorem wfB : fcB.WellFormed Arch.a64 progS pS codeS 1 where
+theorem wfB : fcB.WellFormed Arch.a64 (progS er) pS codeS 1 where
   member := by rw [functions_eq]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
   placed := by
     unfold ModuleFunctionAt; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)
@@ -576,10 +587,10 @@ theorem wfB : fcB.WellFormed Arch.a64 progS pS codeS 1 where
     split_ifs at h
     · cases h; trivial
   locsAcross pc id l h := by simp [fcB] at h
-  parity := .inr (by decide)
+  parity := .inr (by er_decide)
   callerFrame _ h := by obtain ⟨_, _, h⟩ := h; simp [fcB] at h
 
-theorem wfC : fcC.WellFormed Arch.a64 progS pS codeS 2 where
+theorem wfC : fcC.WellFormed Arch.a64 (progS er) pS codeS 2 where
   member := by
     rw [functions_eq]
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
@@ -637,10 +648,10 @@ theorem wfC : fcC.WellFormed Arch.a64 progS pS codeS 2 where
     simp only [fcC] at h
     split_ifs at h <;> cases h <;> simp [LocOk, Arch.a64]
   locsAcross pc id l h := by simp [fcC] at h
-  parity := .inr (by decide)
+  parity := .inr (by er_decide)
   callerFrame _ h := by obtain ⟨_, _, h⟩ := h; simp [fcC] at h
 
-theorem certWfS : Cert.WellFormed Arch.a64 progS pS codeS certS := by
+theorem certWfS : Cert.WellFormed Arch.a64 (progS er) pS codeS certS := by
   intro g fc h
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨by rw [funcs_eq]; decide, wfA⟩
@@ -657,39 +668,39 @@ theorem labelAt_C {l : Std.U32} {k k' : Nat} (h : LabelAt opsC l k) (h' : LabelA
 
 variable {W : Type}
 
-theorem callYieldB : CallCert Arch.a64 progS (tblS W) 1 14 (.rt .Yield) where
+theorem callYieldB : CallCert Arch.a64 (progS er) (tblS W) 1 14 (.rt .Yield) where
   align := .inr rfl
-  frameless h := absurd h (by decide)
+  frameless h := absurd h (by er_decide)
   roots _ := rfl
 
-theorem callMfaB : CallCert Arch.a64 progS (tblS W) 1 7 (.thunk .applyMfaPacked) where
+theorem callMfaB : CallCert Arch.a64 (progS er) (tblS W) 1 7 (.thunk .applyMfaPacked) where
   align := .inr rfl
-  frameless h := absurd h (by decide)
+  frameless h := absurd h (by er_decide)
   roots _ := rfl
 
-theorem callYieldC : CallCert Arch.a64 progS (tblS W) 2 16 (.rt .Yield) where
+theorem callYieldC : CallCert Arch.a64 (progS er) (tblS W) 2 16 (.rt .Yield) where
   align := .inr rfl
-  frameless h := absurd h (by decide)
+  frameless h := absurd h (by er_decide)
   roots _ := rfl
 
-theorem callMfaC : CallCert Arch.a64 progS (tblS W) 2 8 (.thunk .applyMfaPacked) where
+theorem callMfaC : CallCert Arch.a64 (progS er) (tblS W) 2 8 (.thunk .applyMfaPacked) where
   align := .inr rfl
-  frameless h := absurd h (by decide)
+  frameless h := absurd h (by er_decide)
   roots _ := rfl
 
 -- `f/0`
 
-theorem redsA : RedsRowOk Arch.a64 abiS progS 0 fcA 0 opsA [] 0 where
+theorem redsA : RedsRowOk Arch.a64 abiS (progS er) 0 fcA 0 opsA [] 0 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
   movesOk op h := absurd h List.not_mem_nil
   shape := .inl ⟨rfl, fun id l' h => by simp [fcA] at h⟩
 
-theorem jumpA : JumpRowOk Arch.a64 abiS progS 0 fcA 1 [] [] 2 true where
+theorem jumpA : JumpRowOk Arch.a64 abiS (progS er) 0 fcA 1 [] [] 2 true where
   ops := ⟨opsA, 0, [], 0, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
     fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
-    fun h => absurd h (by decide), fun id l' h => by simp [fcA] at h⟩
+    fun h => absurd h (by er_decide), fun id l' h => by simp [fcA] at h⟩
 
 theorem silentA : SilentRowOk fcA 2 (.ConstSmall 1#u32 42#i64) where
   form := trivial
@@ -703,31 +714,31 @@ theorem silentA : SilentRowOk fcA 2 (.ConstSmall 1#u32 42#i64) where
     simp only [fcA] at hl
     simp at hl
     subst hl
-    exact ⟨687, rfl, .inl ⟨rfl, by unfold IsFixnum fixMin fixMax; decide, by decide⟩⟩
+    exact ⟨687, rfl, .inl ⟨rfl, by unfold IsFixnum fixMin fixMax; decide, by er_decide⟩⟩
 
-theorem returnA : ReturnRowOk Arch.a64 abiS progS 0 fcA 3 1#u32 where
+theorem returnA : ReturnRowOk Arch.a64 abiS (progS er) 0 fcA 3 1#u32 where
   term := rfl
   ops := ⟨opsA, 0, [.MovRI 0#u8 687#u64], .imm 687, 1, rfl, rfl,
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
     by simp [MoveOk, IsGpr, pinned, Arch.a64],
-    rfl, by decide, .inl ⟨rfl, rfl⟩, rfl⟩
+    rfl, by er_decide, .inl ⟨rfl, rfl⟩, rfl⟩
 
 -- `module_info/0`
 
-theorem redsB : RedsRowOk Arch.a64 abiS progS 1 fcB 4 opsB [] 1 where
+theorem redsB : RedsRowOk Arch.a64 abiS (progS er) 1 fcB 4 opsB [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
   movesOk op h := absurd h List.not_mem_nil
-  shape := .inr ⟨27#u8, 1#i32, 5#u32, 6#u32, 12, by unfold IsGpr; decide, by decide, rfl, rfl, rfl,
+  shape := .inr ⟨27#u8, 1#i32, 5#u32, 6#u32, 12, by unfold IsGpr; decide, by er_decide, rfl, rfl, rfl,
     rfl, rfl, fun id l' h => by simp [fcB] at h⟩
 
 theorem coldB : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     opsB[1 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
     opsB[1 + ([] : List mach.MachOp).length + 1]? = some (.Jcc .Le cold) → LabelAt opsB cold kc →
-    RedsColdOk Arch.a64 abiS progS (tblS W) 1 fcB 4 [] reds.val kc
+    RedsColdOk Arch.a64 abiS (progS er) (tblS W) 1 fcB 4 [] reds.val kc
       (1 + ([] : List mach.MachOp).length + 2) := by
   intro reds imm cold kc h1 h2 h3
   simp [opsB] at h1 h2
@@ -744,12 +755,12 @@ theorem coldB : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
         fun i h => absurd h (Nat.not_lt_zero _), fun op h => absurd h List.not_mem_nil,
         rfl, rfl, rfl, rfl, fun id l' h => by simp [fcB] at h⟩
       roots := rootsInFrameS 1
-      raFrame := fun r _ => by decide }
+      raFrame := fun r _ => by er_decide }
 
-theorem jumpB : JumpRowOk Arch.a64 abiS progS 1 fcB 5 [] [] 6 true where
+theorem jumpB : JumpRowOk Arch.a64 abiS (progS er) 1 fcB 5 [] [] 6 true where
   ops := ⟨opsB, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
     fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
-    fun h => absurd h (by decide), fun id l' h => by simp [fcB] at h⟩
+    fun h => absurd h (by er_decide), fun id l' h => by simp [fcB] at h⟩
 
 theorem silentB : SilentRowOk fcB 6 (.ConstAtom 1#u32 31#u32) where
   form := trivial
@@ -763,12 +774,12 @@ theorem silentB : SilentRowOk fcB 6 (.ConstAtom 1#u32 31#u32) where
     simp only [fcB] at hl
     simp at hl
     subst hl
-    exact ⟨1995, rfl, by decide, by decide⟩
+    exact ⟨1995, rfl, by er_decide, by er_decide⟩
 
 def movesB : List mach.MachOp :=
   [.MovRI 0#u8 1995#u64, .Store 0#u8 28#u8 104#i32, .MovRI 1#u8 4297195545#u64]
 
-theorem tailB : TailMfaRowOk Arch.a64 abiS progS (tblS W) 1 fcB 7 25 34 [1#u32] unpackS where
+theorem tailB : TailMfaRowOk Arch.a64 abiS (progS er) (tblS W) 1 fcB 7 25 34 [1#u32] unpackS where
   ops := ⟨opsB, 4, movesB, 4294967292#u32, 1#u32, 0#u8, 0#i32, 2#u32, 16, 11, 1,
     (4297195545#u64).bv, [.MovRI 0#u8 19#u64], 19,
     rfl, rfl,
@@ -776,31 +787,31 @@ theorem tailB : TailMfaRowOk Arch.a64 abiS progS (tblS W) 1 fcB 7 25 34 [1#u32] 
       have : i < 3 := by simpa [movesB] using h
       interval_cases i <;> rfl,
     by simp [movesB, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal],
-    rfl, rfl, rfl, by decide, by unfold IsGpr; decide, rfl, rfl, rfl,
-    .inr ⟨by decide, 16#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, by decide,
+    rfl, rfl, rfl, by er_decide, by unfold IsGpr; decide, rfl, rfl, rfl,
+    .inr ⟨by er_decide, 16#u32, rfl, rfl, rfl⟩, rfl, rfl, by er_decide, by er_decide,
     fun i a h => by
       match i, h with
       | 0, h =>
         simp at h
         subst h
-        exact ⟨by decide, rfl, .imm 1995, rfl, by decide⟩,
+        exact ⟨by er_decide, rfl, .imm 1995, rfl, by er_decide⟩,
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
     by simp [MoveOk, IsGpr, pinned, Arch.a64],
-    by decide,
-    .inr ⟨by decide, 16#u32, rfl, rfl, rfl⟩, rfl, callMfaB⟩
+    by er_decide,
+    .inr ⟨by er_decide, 16#u32, rfl, rfl, rfl⟩, rfl, callMfaB⟩
   roots := rootsInFrameS 1
-  raFrame r _ := by decide
+  raFrame r _ := by er_decide
 
 -- `module_info/1`
 
-theorem redsC : RedsRowOk Arch.a64 abiS progS 2 fcC 8 opsC [] 1 where
+theorem redsC : RedsRowOk Arch.a64 abiS (progS er) 2 fcC 8 opsC [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
   movesOk op h := absurd h List.not_mem_nil
-  shape := .inr ⟨27#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by decide, rfl, rfl, rfl,
+  shape := .inr ⟨27#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by er_decide, rfl, rfl, rfl,
     rfl, rfl, fun id l' h => by
       simp only [fcC] at h
       split_ifs at h with h1 h2 h3
@@ -813,7 +824,7 @@ theorem redsC : RedsRowOk Arch.a64 abiS progS 2 fcC 8 opsC [] 1 where
 theorem coldC : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     opsC[1 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
     opsC[1 + ([] : List mach.MachOp).length + 1]? = some (.Jcc .Le cold) → LabelAt opsC cold kc →
-    RedsColdOk Arch.a64 abiS progS (tblS W) 2 fcC 8 [] reds.val kc
+    RedsColdOk Arch.a64 abiS (progS er) (tblS W) 2 fcC 8 [] reds.val kc
       (1 + ([] : List mach.MachOp).length + 2) := by
   intro reds imm cold kc h1 h2 h3
   simp [opsC] at h1 h2
@@ -827,33 +838,33 @@ theorem coldC : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
           have : i < 2 := by simpa using h
           interval_cases i <;> rfl,
         by simp [MoveOk, IsGpr, pinned, Arch.a64, AddrOk, SlotIn, saveBytes, Prog.saved,
-          savedCsrs]; decide,
+          savedCsrs, progS]; decide,
         rfl, rfl, callYieldC,
         fun i h => by
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
         by simp [MoveOk, IsGpr, pinned, Arch.a64, AddrOk, SlotIn, saveBytes, Prog.saved,
-          savedCsrs]; decide,
+          savedCsrs, progS]; decide,
         rfl, rfl, rfl, rfl, fun id l' h => by
           simp only [fcC] at h
           split_ifs at h with h1 h2 h3
           · cases h
             obtain ⟨-, rfl⟩ := h1
             have back : movesSrc Arch.a64 [.Store 0#u8 31#u8 0#i32, .MovRR 0#u8 28#u8] (.slot 0) =
-                .reg 0 := by decide
-            refine ⟨.at (.reg 0), .slot 0, rfl, trivial, by decide, ?_, ?_, trivial,
-              fun r hr => by rw [back] at hr; cases hr; decide, by decide⟩
-            · exact ⟨by decide, fun _ => by simp, fun h => absurd rfl h⟩
-            · simp [SrcOk, SlotIn, saveBytes, Prog.saved, savedCsrs, Arch.a64]; decide
+                .reg 0 := by er_decide
+            refine ⟨.at (.reg 0), .slot 0, rfl, trivial, by er_decide, ?_, ?_, trivial,
+              fun r hr => by rw [back] at hr; cases hr; decide, by er_decide⟩
+            · exact ⟨by er_decide, fun _ => by simp, fun h => absurd rfl h⟩
+            · simp [SrcOk, SlotIn, saveBytes, Prog.saved, savedCsrs, Arch.a64, progS]; decide
           · simp at h2
           · simp at h3⟩
       roots := rootsInFrameS 2
-      raFrame := fun r _ => by decide }
+      raFrame := fun r _ => by er_decide }
 
-theorem jumpC : JumpRowOk Arch.a64 abiS progS 2 fcC 9 [1#u32] [0#u32] 10 true where
+theorem jumpC : JumpRowOk Arch.a64 abiS (progS er) 2 fcC 9 [1#u32] [0#u32] 10 true where
   ops := ⟨opsC, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
     fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
-    fun h => absurd h (by decide), fun id l' h => by
+    fun h => absurd h (by er_decide), fun id l' h => by
       simp only [fcC] at h
       split_ifs at h with h1 h2 h3
       · simp at h1
@@ -874,42 +885,42 @@ theorem silentC : SilentRowOk fcC 10 (.ConstAtom 3#u32 31#u32) where
     simp only [fcC] at hl
     simp at hl
     subst hl
-    exact ⟨1995, rfl, by decide, by decide⟩
+    exact ⟨1995, rfl, by er_decide, by er_decide⟩
 
 def movesC : List mach.MachOp :=
   [.MovRI 1#u8 1995#u64, .Store 1#u8 28#u8 104#i32, .Store 0#u8 28#u8 112#i32,
    .MovRI 1#u8 8592162841#u64]
 
-theorem tailC : TailMfaRowOk Arch.a64 abiS progS (tblS W) 2 fcC 11 25 34 [3#u32, 1#u32] unpackS where
+theorem tailC : TailMfaRowOk Arch.a64 abiS (progS er) (tblS W) 2 fcC 11 25 34 [3#u32, 1#u32] unpackS where
   ops := ⟨opsC, 4, movesC, 4294967292#u32, 1#u32, 0#u8, 0#i32, 2#u32, 19, 12, 1,
     (8592162841#u64).bv, [.MovRI 0#u8 19#u64], 22,
     rfl, rfl,
     fun i h => by
       have : i < 4 := by simpa [movesC] using h
       interval_cases i <;> rfl,
-    by simp [movesC, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal]; decide,
-    rfl, rfl, rfl, by decide, by unfold IsGpr; decide, rfl, rfl, rfl,
-    .inr ⟨by decide, 32#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, by decide,
+    by simp [movesC, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal, progS]; decide,
+    rfl, rfl, rfl, by er_decide, by unfold IsGpr; decide, rfl, rfl, rfl,
+    .inr ⟨by er_decide, 32#u32, rfl, rfl, rfl⟩, rfl, rfl, by er_decide, by er_decide,
     fun i a h => by
       match i, h with
       | 0, h =>
         simp at h
         subst h
-        exact ⟨by decide, rfl, .imm 1995, rfl, by decide⟩
+        exact ⟨by er_decide, rfl, .imm 1995, rfl, by er_decide⟩
       | 1, h =>
         simp at h
         subst h
-        exact ⟨by decide, rfl, .at (.reg 0), rfl, by decide⟩,
+        exact ⟨by er_decide, rfl, .at (.reg 0), rfl, by er_decide⟩,
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
     by simp [MoveOk, IsGpr, pinned, Arch.a64],
-    by decide,
-    .inr ⟨by decide, 32#u32, rfl, rfl, rfl⟩, rfl, callMfaC⟩
+    by er_decide,
+    .inr ⟨by er_decide, 32#u32, rfl, rfl, rfl⟩, rfl, callMfaC⟩
   roots := rootsInFrameS 2
-  raFrame r _ := by decide
+  raFrame r _ := by er_decide
 
-theorem rowsS : F0Rows Arch.a64 abiS progS (tblS W) unpackS codeS certS := by
+theorem rowsS : F0Rows Arch.a64 abiS (progS er) (tblS W) unpackS codeS certS := by
   intro g fc h
   refine ⟨rankS, fun pc k hk => ?_⟩
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -918,11 +929,11 @@ theorem rowsS : F0Rows Arch.a64 abiS progS (tblS W) unpackS codeS certS := by
     have : pc = 0 ∨ pc = 1 ∨ pc = 2 ∨ pc = 3 := by omega
     rcases this with rfl | rfl | rfl | rfl
     · exact .inr (.inr (.inl ⟨1#u32, opsA, [], 0, instrA0, redsA,
-        fun reds imm cold kc h1 => by simp [opsA] at h1, fun _ => by decide⟩))
+        fun reds imm cold kc h1 => by simp [opsA] at h1, fun _ => by er_decide⟩))
     · exact .inr (.inr (.inr (.inl ⟨1#u32, alloc.vec.Vec.new _, blkA1, true, termA1, rfl,
-        jumpA, List.nodup_nil, List.Forall₂.nil, fun _ => by decide⟩)))
+        jumpA, List.nodup_nil, List.Forall₂.nil, fun _ => by er_decide⟩)))
     · exact .inr (.inl ⟨1#u32, .ConstSmall 1#u32 42#i64, sigsS, .inl ⟨42#i64, rfl⟩,
-        ⟨.Term, .inl rfl, rfl⟩, instrA2, silentA, by decide⟩)
+        ⟨.Term, .inl rfl, rfl⟩, instrA2, silentA, by er_decide⟩)
     · exact .inr (.inr (.inr (.inr (.inl ⟨_, 1#u32, termA3, rfl, returnA⟩))))
   · simp only [fcB] at hk
     split_ifs at hk with h4 h5
@@ -931,10 +942,10 @@ theorem rowsS : F0Rows Arch.a64 abiS progS (tblS W) unpackS codeS certS := by
         fun h => by simp [fcB] at h⟩))
     · rcases h5 with rfl | rfl | rfl
       · exact .inr (.inr (.inr (.inl ⟨1#u32, alloc.vec.Vec.new _, blkB1, true, termB5, rfl,
-          jumpB, List.nodup_nil, List.Forall₂.nil, fun _ => by decide⟩)))
+          jumpB, List.nodup_nil, List.Forall₂.nil, fun _ => by er_decide⟩)))
       · exact .inr (.inl ⟨1#u32, .ConstAtom 1#u32 31#u32, sigsS, .inr (.inl ⟨31#u32, rfl⟩), rfl,
-          instrB6, silentB, by decide⟩)
-      · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termB7, tailB, by decide,
+          instrB6, silentB, by er_decide⟩)
+      · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termB7, tailB, by er_decide,
           rfl⟩)))))
   · simp only [fcC] at hk
     split_ifs at hk with h8 h9
@@ -944,30 +955,30 @@ theorem rowsS : F0Rows Arch.a64 abiS progS (tblS W) unpackS codeS certS := by
     · rcases h9 with rfl | rfl | rfl
       · exact .inr (.inr (.inr (.inl ⟨1#u32, argsC, blkC1,
           true, termC9, rfl, jumpC, by simp [blkC1],
-          List.Forall₂.cons ⟨.Term, rfl, rfl⟩ List.Forall₂.nil, fun _ => by decide⟩)))
+          List.Forall₂.cons ⟨.Term, rfl, rfl⟩ List.Forall₂.nil, fun _ => by er_decide⟩)))
       · exact .inr (.inl ⟨3#u32, .ConstAtom 3#u32 31#u32, sigsS, .inr (.inl ⟨31#u32, rfl⟩), rfl,
-          instrC10, silentC, by decide⟩)
-      · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termC11, tailC, by decide,
+          instrC10, silentC, by er_decide⟩)
+      · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termC11, tailC, by er_decide,
           rfl⟩)))))
 
 /-! ## The entries -/
 
-theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS progS (tblS W) g fc := by
+theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS (progS er) (tblS W) g fc := by
   intro g fc h
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact ⟨opsA, [], rfl, .inl ⟨by simp [abiS, abiReal]; decide,
+  · exact ⟨opsA, [], rfl, .inl ⟨by simp [abiS, abiReal, progS]; decide,
       { funcs := rfl
         frame := .inl ⟨rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
         movesOk := fun op h => absurd h List.not_mem_nil
         locs := fun j id l h => by simp [fcA] at h }⟩⟩
-  · exact ⟨opsB, [], rfl, .inl ⟨by simp [abiS, abiReal]; decide,
+  · exact ⟨opsB, [], rfl, .inl ⟨by simp [abiS, abiReal, progS]; decide,
       { funcs := rfl
-        frame := .inr ⟨by decide, ⟨16#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
+        frame := .inr ⟨by er_decide, ⟨16#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
         movesOk := fun op h => absurd h List.not_mem_nil
         locs := fun j id l h => by simp [fcB] at h }⟩⟩
-  · exact ⟨opsC, [], rfl, .inl ⟨by simp [abiS, abiReal]; decide,
+  · exact ⟨opsC, [], rfl, .inl ⟨by simp [abiS, abiReal, progS]; decide,
       { funcs := rfl
-        frame := .inr ⟨by decide, ⟨32#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
+        frame := .inr ⟨by er_decide, ⟨32#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
         movesOk := fun op h => absurd h List.not_mem_nil
         locs := fun j id l hj hl => by
           match j, hj with
@@ -976,13 +987,13 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS
             subst hj
             simp [fcC] at hl
             subst hl
-            exact ⟨0, rfl, trivial, by decide⟩
+            exact ⟨0, rfl, trivial, by er_decide⟩
           | j + 1, hj => simp [fcC] at hj }⟩⟩
 
 /-- **The premises of the hop hold for the whole F0 run** (AArch64), but for B3's three. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk W Arch.a64 abiS progS certS pS codeS thunkOfS unpackS exportOfS where
+    HopOk W Arch.a64 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where
   archOk := archOk_a64
   abiOk := abiOk_real
   hv := hv
@@ -994,6 +1005,6 @@ theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
   rows := rowsS
   entries := entriesS
   bifOnly := bifOnlyS
-  xretNe := by decide
+  xretNe := by er_decide
 
 end BeamcProofs.Sim.F0.WitnessStF0A64

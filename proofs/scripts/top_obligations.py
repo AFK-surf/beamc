@@ -555,8 +555,11 @@ E2E_SPLITS = {
         # constants. Each must be defined in E2E_WITNESS_FILE (pinned whole by its hash). A definition
         # without a source cannot close (lead ruling on #1157).
         "defs": {
-            "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "the run's selected functions (stF0.mach); "
-                     "xret, retAddr, entryRet, funcAt, bifOfKey, literals, consts are the model's own choices"},
+            "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "progS er, for every er (not some er): the run's selected "
+                     "functions (stF0.mach); xret the run's beamc_xret offset (RunData xretOffF0); entryRet the "
+                     "parameter er, supplied by META-RT (F0-ENTRYRET, R-RT-BOOT-RET); retAddr from the run's steps "
+                     "(RetAddr.lean, F0-RETADDR-BYTES); funcAt, bifOfKey, literals, consts are the model's own "
+                     "choices (F0-PROG-FUNCAT)"},
             "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low)"},
             "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs:214-227 "
                        "(mid | fid << 16 | arity << 32, each <= 0xFFFF)"},
@@ -584,7 +587,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "34f99c9ed56071944d47c687d43a3e9426c7f7acaa78b0b35635f13cfaf8fcca",
+    "sha256": "f2449dd666cb09c7a9dd1684b7185c6e0a7e3578087ad3394255ad0971ec98f6",
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
