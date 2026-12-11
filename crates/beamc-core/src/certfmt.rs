@@ -102,6 +102,10 @@ pub struct ContractExt {
     /// SSA → SSA: src values available at the cut's src block (sorted), checked by one linear
     /// pass over the segment graph.
     pub avail: Vec<u32>,
+    /// SSA → SSA: non-constant tgt values live into the cut's tgt block (sorted). The checker
+    /// rejects a path that reads a tgt value neither defined on the path nor listed here, and
+    /// checks every listed value at the end of every path into the cut.
+    pub live: Vec<u32>,
     pub mach: MachCarry,
 }
 
