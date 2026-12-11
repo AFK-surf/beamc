@@ -2051,10 +2051,11 @@ pub(crate) fn assemble_verified(
     t.mark("V6.verify.walk");
     let checked = finish_walk_sites(prog, &out, &witness, chunks);
     crate::drop_in_background((pre, witness));
-    let (_, _, sites, steps) = checked?;
+    let (_, _, sites, steps, rets) = checked?;
     let mut out = out;
     out.reds_sites = sites;
     out.step_addrs = steps;
+    out.safepoint_rets = rets;
     VERIFIED_OUTPUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     t.mark("V6.verify.finish");
     Ok(out)

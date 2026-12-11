@@ -496,6 +496,58 @@ fn expect_rows(
     }
 }
 
+/// Every safepoint's return address and whether its StackMap row is kept, per function:
+/// `(pc, keep)` exactly as `expect_rows` builds the rows (`safepoint_rets`). Fails closed when a
+/// safepoint whose row is not kept returns to a pc that has a row anyway (another safepoint's,
+/// e.g. through a shared stub): the runtime would find that row for it. Run after `check`, so
+/// `out.stack_maps` is the kept rows in strictly increasing pc order.
+pub(super) fn safepoint_rows(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    sp_pcs: &[u32],
+    sp_bases: &[usize],
+) -> Result<Vec<Vec<(u32, bool)>>, CompileError> {
+    let mut rows: Vec<Vec<(u32, bool)>> = Vec::with_capacity(prog.functions.len());
+    let mut clash = false;
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        let f = &prog.functions[fi];
+        let (any, needed) = safepoint_refs(&f.ops, f.safepoints.len());
+        let mut row: Vec<(u32, bool)> = Vec::with_capacity(f.safepoints.len());
+        let mut si = 0;
+        while si < f.safepoints.len() {
+            let pc = sp_pcs[sp_bases[fi] + si];
+            let keep = !any[si] | needed[si];
+            let hit = has_row_at(out, pc);
+            clash = clash | (!keep & hit);
+            row.push((pc, keep));
+            si += 1;
+        }
+        rows.push(row);
+        fi += 1;
+    }
+    if clash {
+        Err(verr("a safepoint without a StackMap row returns where another has one"))
+    } else {
+        Ok(rows)
+    }
+}
+
+/// Whether `out.stack_maps` (strictly increasing `pc_offset`) has a row at `pc`.
+fn has_row_at(out: &CompiledProgram, pc: u32) -> bool {
+    let mut lo = 0;
+    let mut hi = out.stack_maps.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if out.stack_maps[mid].pc_offset < pc {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo < out.stack_maps.len()) && (out.stack_maps[lo].pc_offset == pc)
+}
+
 /// The StackMap and line rows of safepoint `si` at `pc` (if `keep`).
 fn push_sp_rows(f: &crate::mach::PhysMachFunction, si: usize, pc: u32, keep: bool, sm: &mut Vec<SmRow>, ln: &mut Vec<LnRow>) {
     if !keep {

@@ -10,10 +10,54 @@ The production encoder items the validator still calls are `opaque` constants in
 scoreboard (`OPAQUE_RULES` in `scripts/check-verify-extractable.sh`).
 -/
 import BeamcCore.Verify.Funs
+import BeamcProofs.Sim.SsaToMach.GCBridge
 
 namespace BeamcProofs.EncodeVerify
 
 /-- The extracted `beamc_core::encode::verify::verify_encoded`. -/
 abbrev verifyEncoded := @BeamcCore.Verify.encode.verify.verify_encoded
+
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Mach BeamcCore.Verify
+
+/-- The row of `out.stack_maps` at `pc` (code-start-relative), the first one as the runtime's
+lookup finds it. -/
+def stackMapOf (out : encode.CompiledProgram) (pc : Nat) : Option abi.StackMapEntry :=
+  out.stack_maps.val.find? (fun e => e.pc_offset.val == pc)
+
+/-- Safepoint `j`'s return address in one function's row of `safepoint_rets`. -/
+def retOf (rets : List (Std.U32 × Bool)) (j : Nat) : Option Nat := (rets[j]?).map (·.1.val)
+
+/-- Whether safepoint `j`'s stack-map row is kept, in one function's row of `safepoint_rets`. -/
+def keptOf (rets : List (Std.U32 × Bool)) (j : Nat) : Bool := ((rets[j]?).map (·.2)).getD false
+
+/-- Step `j` of function `i`'s address as the validator walked it (`step_addrs[i][j]`, #1231): in
+the function body, or in the stub of an outlined step (0 past the end). -/
+def stepAddr (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (i j : Nat) : Nat :=
+  ((((addrs.val.map (·.val))[i]?).getD [])[j]?).map (·.val) |>.getD 0
+
+/-- Function `i`'s row of `safepoint_rets` (empty past the end). -/
+def retsRow (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))) (i : Nat) : List (Std.U32 × Bool) :=
+  match rets.val[i]? with
+  | some v => v.val
+  | none => []
+
+/-- **乙: `P-B2` for every program the validator accepts** (the general form of F0 row 17,
+`Top/F0/EncodedRowsParam.lean`; V1b; statement 12-11, proof 12-12 20:00). When
+`verify_encoded_layout` accepts `out` for `prog` and returns the safepoints `rets` it
+walked, `(return address, kept)` (`CompiledProgram.safepoint_rets` on the compile path,
+`encode_program` / `assemble_verified`), every kept safepoint of every function of `prog` has, at
+its return address, a row of `out.stack_maps` with the function's frame size and the safepoint's
+roots, and a safepoint not kept has no row there. `retAddr` / `retained` of
+`BackendParts.encodedRows` are `retOf rets[i]` / `keptOf rets[i]`; `img.stackMap = stackMapOf out` is the bridge of workflow A
+(`Image.ofCompiled`). For every witness `w`: the encoder is not trusted. -/
+def EncodedRowsSound : Prop :=
+  ∀ (prog : mach.PhysMachProgram) (out : encode.CompiledProgram) (w : encode.EncodeWitness)
+    (reds : alloc.vec.Vec (Std.U32 × Std.U32)) (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+    (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))),
+    encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, steps, rets)) →
+    ∀ i (g : mach.PhysMachFunction), prog.functions.val[i]? = some g →
+      BeamcProofs.Sim.SsaToMach.P_B2 (stackMapOf out) (retOf (retsRow rets i))
+        (keptOf (retsRow rets i))
+        g.safepoints.val g.frame_size.val
 
 end BeamcProofs.EncodeVerify

@@ -703,6 +703,7 @@ mod tests {
             reflection_atoms: Vec::new(),
             reds_sites: Vec::new(),
             step_addrs: Vec::new(),
+            safepoint_rets: Vec::new(),
             literal_bss_size: 0,
         };
         let seq =
@@ -814,6 +815,7 @@ mod tests {
                 reflection_atoms: Vec::new(),
                 reds_sites: Vec::new(),
                 step_addrs: Vec::new(),
+                safepoint_rets: Vec::new(),
                 literal_bss_size: 0,
             };
             prune_executable_symbols(&mut prog);

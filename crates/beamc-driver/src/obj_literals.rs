@@ -374,6 +374,7 @@ mod tests {
             reflection_atoms: Vec::new(),
             reds_sites: Vec::new(),
             step_addrs: Vec::new(),
+            safepoint_rets: Vec::new(),
             relro_relocs: vec![Relocation {
                 offset: 0,
                 symbol: "leaves".into(),
