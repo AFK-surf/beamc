@@ -83,11 +83,11 @@ variable {W : Type} {relocs : List Reloc} {abi : EventABI X86St W} {runtime : Ru
 
 /-- **The relocation fact the plans use** (`ENC-EXTERN-RELOC`, on the object's relocation table):
 no instruction in the functions' code `[0, 117)`, in `beamc_xret` and the cold copy and yield
-tail before its `jmp` `[336, 349)`, or in the return stub `[356, 366)` is an external branch or
-relocated. -/
+tail before its `jmp` `[336, 349)`, in the return stub `[356, 366)` or in the x-entries
+`[310, 329)` is an external branch or relocated; and the code is the certified text, padded. -/
 def BodyPlain (code : List Std.U8) (relocs : List Reloc) : Prop :=
   (∃ pad, code = imgF0.text ++ pad) ∧
-  ∀ p, (p < 117 ∨ (336 ≤ p ∧ p < 349) ∨ (356 ≤ p ∧ p < 366)) →
+  ∀ p, (p < 117 ∨ (336 ≤ p ∧ p < 349) ∨ (356 ≤ p ∧ p < 366) ∨ (310 ≤ p ∧ p < 329)) →
     ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p
 
 /-- Bytes of the certified text stand at the same place in a padded code. -/
@@ -1385,10 +1385,26 @@ noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlai
 theorem boot_tables : ∀ f, f < 3 → depF0 f 0 = false ∧ startF0 f 0 = true ∧ critF0 f 0 = false := by
   decide
 
-/-- **A boot state is a block start of `firstHopF0`** (F0-BOOT, for B3's `BootNative`): a `MachEv`
-initial state of an F0 function (`MachEv.Init`: op 0, no frames, running, the boot return address
-on top of the stack, the stack bounds and `stack_limit`, `Separated`) related to the native state by
-`IsaMachEvRelX86` is related to it by the first hop, with nothing owed. -/
+/-- The block start at a `MachEv` initial state of an F0 function. -/
+theorem boot_block {f : Nat} (f3 : f < 3) {t : EventState X86St W} {s0 : State W}
+    (init : MachEv.Init Arch.x86 mabi prog f s0) (rel : IsaMachEvRelX86 mabi prog s0 t.cpu) :
+    X86Block codeF0 mabi prog ret depF0 startF0 t s0 [] ∧ invF0 prog s0 := by
+  obtain ⟨hf, hpc, hfr, hrun, -, hra, henv, -, hpend, -, -, hhi, hal, hlim1, hlim2, -⟩ := init
+  obtain ⟨d0, s0', c0⟩ := boot_tables f f3
+  simp only [Arch.x86] at hra hhi hal hlim1 hlim2
+  have top : TopRet mabi depF0 prog s0 :=
+    ⟨s0.m.regs 4, by simpa [raOf, Arch.x86] using hra, by omega, hhi, by rw [hf, hpc, d0]; rfl⟩
+  have facts : TopFacts depF0 prog s0 := by
+    unfold TopFacts
+    refine ⟨by rw [hf]; exact henv, fun h => ?_, by omega⟩
+    rw [hf, hpc, d0] at h; cases h
+  have inv : invF0 prog s0 :=
+    invF0_of_out (fun x hx => by rw [hfr] at hx; cases hx) (by rw [hf, hpc]; exact c0)
+  exact ⟨⟨rfl, Or.inl ⟨hrun, hpend, hfr, rel, top, facts, by rw [hf, hpc]; exact s0'⟩⟩, inv⟩
+
+/-- **A boot state is a block start of `firstHopF0`** (F0-BOOT): a `MachEv` initial state of an
+F0 function (`MachEv.Init`) related to the native state by `IsaMachEvRelX86` is related to it by
+the first hop, with nothing owed. -/
 theorem firstHopF0_related_init (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
     (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -1403,20 +1419,110 @@ theorem firstHopF0_related_init (quiet : CodeQuietX86 codeF0 abi) (plain : BodyP
     (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {t : EventState X86St W} {s0 : State W}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (rel : IsaMachEvRelX86 mabi prog s0 t.cpu) :
-    (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t s0 [] := by
-  obtain ⟨hf, hpc, hfr, hrun, -, hra, henv, -, hpend, -, -, hhi, hal, hlim1, hlim2, -⟩ := init
-  obtain ⟨d0, s0', c0⟩ := boot_tables f f3
-  simp only [Arch.x86] at hra hhi hal hlim1 hlim2
-  have top : TopRet mabi depF0 prog s0 :=
-    ⟨s0.m.regs 4, by simpa [raOf, Arch.x86] using hra, by omega, hhi, by rw [hf, hpc, d0]; rfl⟩
-  have facts : TopFacts depF0 prog s0 := by
-    unfold TopFacts
-    refine ⟨by rw [hf]; exact henv, fun h => ?_, by omega⟩
-    rw [hf, hpc, d0] at h; cases h
-  have inv : invF0 prog s0 :=
-    invF0_of_out (fun x hx => by rw [hfr] at hx; cases hx) (by rw [hf, hpc]; exact c0)
-  exact BlockCover.related_of_block _
-    ⟨⟨rfl, Or.inl ⟨hrun, hpend, hfr, rel, top, facts, by rw [hf, hpc]; exact s0'⟩⟩, inv⟩
+    (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t s0 [] :=
+  BlockCover.related_of_block _ (boot_block f3 init rel)
+
+/-- The x-entry of F0 function `f` (`encode_xentry`, the address `beamrt_call_xentry` jumps to):
+`jmp` to op 0 for `f/0` (310) and `module_info/0` (315); `mov rdi, [r15 + 0x68]` (the argument
+from `ctx.x_regs[0]`) then `jmp` for `module_info/1` (320). -/
+def xentryAddrF0 (f : Nat) : Nat := if f = 0 then 310 else if f = 1 then 315 else 320
+
+/-- The native state after the x-entry of `f`: at op 0, with the argument loaded for
+`module_info/1`; flags and the rest unchanged. -/
+def xentryPostF0 (f : Nat) (x : X86St) : X86St :=
+  if f = 2 then { ((x.write 7 (x.mem.read64 (x.addr 15 104#32))).adv 4) with pc := addrF0 2 0 }
+  else { x with pc := addrF0 f 0 }
+
+theorem zoneXentry (plain : BodyPlain codeF0 relocs) {lo hi : Nat}
+    (hr : 310 ≤ lo ∧ hi ≤ 329) (sites : noSiteIn lo hi = true) :
+    X86PlainZone codeF0 relocs costsF0 lo hi := by
+  refine ⟨by have := plain.len; omega, fun p hlo hp => ?_⟩
+  obtain ⟨a, b⟩ := plain.2 p (Or.inr (Or.inr (Or.inr (by omega))))
+  exact ⟨noSiteIn_spec sites p hlo hp, a, b⟩
+
+theorem jmpStep_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
+    {x : X86St} {d : BitVec 32} {a : Nat}
+    (hr : 310 ≤ x.pc ∧ x.pc + 1 ≤ 329) (sites : noSiteIn x.pc (x.pc + 1) = true)
+    (hb : X86BytesAt codeF0 x.pc (jmp32Bytes d)) (ht : x86Target x.pc 5 d = some a) :
+    (x86LTSR codeF0 relocs).step x none { x with pc := a } ∧
+      QuietPoint (x86LTSR codeF0 relocs) abi (x86RedsBackend codeF0) costsF0 x := by
+  have zone := zoneXentry plain hr sites
+  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  refine ⟨?_, quietPoint_of quiet pcOfF0 zone (Nat.le_refl _) (Nat.lt_succ_self _) hb
+    (decode_jmp32 d) ?_⟩
+  · refine x86LTSR_step_of notExtern noReloc (x86_step hb (decode_jmp32 d) ?_)
+    rw [jmp32Bytes_length]
+    simp only [le32, List.map_cons, List.map_nil]
+    apply ExecX86.jmp
+    convert ht using 2
+    exact le32val_le32 d
+  · rintro ⟨d', r', heq, -⟩
+    simp only [Inst.mk.injEq] at heq
+    exact absurd heq.1 (by decide)
+
+/-- `mov rdi, [r15 + 0x68]` -/
+def movRdiCtx0Bytes : List Std.U8 := [73#u8, 139#u8, 127#u8, 104#u8]
+
+/-- **A booted native state is related to the `MachEv` boot state** (F0-BOOT, B3's
+`BootNative`): at the x-entry of `f`, with the state after the x-entry (`xentryPostF0`) related
+to a `MachEv` initial state `s0` by `IsaMachEvRelX86`, the booted state is on the lane of the
+block of `s0` (the x-entry's instructions are a quiet prefix of it), with nothing owed. -/
+theorem firstHopF0_related_boot (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (T : TblF0 (W := W) tbl thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
+      depF0 startF0)
+    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none)
+    {f : Nat} (f3 : f < 3) {native : EventState X86St W} {s0 : State W}
+    (init : MachEv.Init Arch.x86 mabi prog f s0) (entry : native.cpu.pc = xentryAddrF0 f)
+    (rel : IsaMachEvRelX86 mabi prog s0 (xentryPostF0 f native.cpu)) :
+    (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related native s0 [] := by
+  obtain ⟨x, w⟩ := native
+  simp only at entry rel
+  let t0 : EventState X86St W := ⟨xentryPostF0 f x, w⟩
+  have blk := boot_block (codeF0 := codeF0) (ret := ret) (t := t0) f3 init rel
+  refine ⟨t0, blk, fun g => ?_⟩
+  obtain ⟨n, u, lane, exit⟩ := (x86Cover (invF0 prog) (fun ha e => invF0_closed P T ha e)
+    (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite
+    (trapNoSiteF0 plain)).plan blk g
+  have : f = 0 ∨ f = 1 ∨ f = 2 := by omega
+  rcases this with rfl | rfl | rfl
+  · obtain ⟨st, qp⟩ := jmpStep_f0 quiet plain (x := x) (d := 0xfffffec5#32) (a := addrF0 0 0) (by rw [entry]; decide)
+      (by rw [entry]; decide) (by rw [entry]; exact plain.bytes (bytesAt_of (by decide)))
+      (by rw [entry]; decide)
+    exact ⟨n + 1, u, Lane.quietCons qp st lane, exit⟩
+  · obtain ⟨st, qp⟩ := jmpStep_f0 quiet plain (x := x) (d := 0xfffffec8#32) (a := addrF0 1 0) (by rw [entry]; decide)
+      (by rw [entry]; decide) (by rw [entry]; exact plain.bytes (bytesAt_of (by decide)))
+      (by rw [entry]; decide)
+    exact ⟨n + 1, u, Lane.quietCons qp st lane, exit⟩
+  · -- `mov rdi, [r15 + 0x68]`
+    have zone := zoneXentry plain (lo := 320) (hi := 324) ⟨by decide, by decide⟩ (by decide)
+    have hb : X86BytesAt codeF0 x.pc movRdiCtx0Bytes := by
+      rw [entry]; exact plain.bytes (bytesAt_of (by decide))
+    have dl : decodeX86 (movRdiCtx0Bytes.map (·.bv)) =
+        some ⟨0, true, [0x8B], 7, some (.mem 15 104#32), []⟩ := by decide
+    obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (by rw [entry]; decide) (by rw [entry]; decide)
+    have st₀ : (x86LTSR codeF0 relocs).step x none
+        ((x.write 7 (x.mem.read64 (x.addr 15 104#32))).adv movRdiCtx0Bytes.length) :=
+      x86LTSR_step_of notExtern noReloc (x86_step hb dl ExecX86.load64)
+    have qp₀ : QuietPoint (x86LTSR codeF0 relocs) abi (x86RedsBackend codeF0) costsF0 x :=
+      quietPoint_of quiet pcOfF0 zone (by rw [entry]; decide) (by rw [entry]; decide) hb dl (by
+        rintro ⟨d', r', heq, -⟩
+        simp only [Inst.mk.injEq] at heq
+        exact absurd heq.1 (by decide))
+    let x₁ := (x.write 7 (x.mem.read64 (x.addr 15 104#32))).adv 4
+    have pc₁ : x₁.pc = 324 := by
+      show x.pc + 4 = 324; rw [entry]; rfl
+    obtain ⟨st₁, qp₁⟩ := jmpStep_f0 quiet plain (x := x₁) (d := 0xfffffef0#32) (a := addrF0 2 0)
+      (by rw [pc₁]; decide) (by rw [pc₁]; decide)
+      (by rw [pc₁]; exact plain.bytes (bytesAt_of (by decide))) (by rw [pc₁]; decide)
+    exact ⟨n + 2, u, Lane.quietCons qp₀ st₀ (Lane.quietCons qp₁ st₁ lane), exit⟩
 
 end
 
