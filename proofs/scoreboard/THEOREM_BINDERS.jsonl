@@ -9,5 +9,5 @@
 ["coherent", ["premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"]]
 ["linked", ["premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"]]
 ["booting", ["premise", "NativeModel.BootsAtExports at the ISA's pc: the model's boot is an ExportBoot (Top/Boot.lean): processes start only at the image's export entries with the pc there, and every entry can be started; what stays trusted is ExportBoot.entered (META-LOAD)"]]
-["fragment", ["premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"]]
+["fragment", ["premise", "InFragmentAll: every module a certified-build run decodes satisfies InFragmentRest, the InFragment fields the certified build does not decide (Top/FragmentDecide.lean; with CompileSpec.inFragment_of_rest this is InFragment; what remains to widen it is the SCOPE-FRAGMENT layer)"]]
 ["interned", ["premise", "NativeModel.InternedAtomsAgree: beamrt interns the caller-sensitive atoms erlang / load_nif after the loader's table: at their index in model.link.names when the program has them, past the table otherwise (META-RT class: guaranteed by the runtime loader, not proved)"]]
