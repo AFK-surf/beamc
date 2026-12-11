@@ -101,14 +101,62 @@ pub struct Site {
     pub k: u32,
 }
 
-pub struct Mx<'a> {
-    pub low: &'a LowFunction,
-    pub f: &'a SsaFunction,
-    pub mf: &'a PhysMachFunction,
-    pub atoms: &'a [alloc::string::String],
+/// The register conventions of `mach::RegInfo` the matcher reads, owned (a `RegInfo` holds
+/// `&'static` slices; a borrow inside the matcher state does not extract with Aeneas).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Regs {
+    pub alloc: Vec<u8>,
+    pub args: Vec<u8>,
+    pub rets: Vec<u8>,
+    pub s0: u8,
+    pub s1: u8,
+    pub sp: u8,
+    pub ctx: u8,
+    pub reds: u8,
+    pub heap: u8,
+    pub cret: u8,
+    pub stack_slack: i32,
+}
+
+fn copy_regs(rs: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rs.len() {
+        out.push(rs[i]);
+        i += 1;
+    }
+    out
+}
+
+impl Regs {
+    pub fn of(ri: &RegInfo) -> Regs {
+        Regs {
+            alloc: copy_regs(ri.alloc),
+            args: copy_regs(ri.args),
+            rets: copy_regs(ri.rets),
+            s0: ri.s0,
+            s1: ri.s1,
+            sp: ri.sp,
+            ctx: ri.ctx,
+            reds: ri.reds,
+            heap: ri.heap,
+            cret: ri.cret,
+            stack_slack: ri.stack_slack,
+        }
+    }
+}
+
+pub struct Mx {
+    /// `mf.saved_csr_mask`, `mf.frame_size` and `low.ssa.blocks.len()` of the checked
+    /// function (the inputs themselves are passed to every method that reads them, so the
+    /// matcher state holds no borrow and extracts with Aeneas).
+    pub csr_mask: u8,
+    pub frame_size: u32,
+    pub nblocks: usize,
     pub target: Target,
-    pub ri: RegInfo,
-    pub csrs: &'static [u8],
+    pub ri: Regs,
+    /// `mach::csr_regs(target)`, owned.
+    pub csrs: Vec<u8>,
     pub locs: LocTable,
     pub lv: Liveness,
     pub label_at: Vec<u32>,
@@ -285,29 +333,29 @@ pub fn const_word(f: &SsaFunction, ins: &SsaInstr) -> Option<(ValId, u64)> {
     }
 }
 
-impl<'a> Mx<'a> {
+impl Mx {
     pub fn new(
-        low: &'a LowFunction,
-        mf: &'a PhysMachFunction,
-        atoms: &'a [alloc::string::String],
+        low: &LowFunction,
+        mf: &PhysMachFunction,
         target: Target,
         locs: LocTable,
         lv: Liveness,
-    ) -> Mx<'a> {
+    ) -> Mx {
         let ri = crate::mach::reg_info(target);
         let n = mf.saved_csr_mask.count_ones() as i32
             + match target {
                 Target::LinuxX86_64 => 0,
                 _ => 1,
             };
+        let slot_limit = mf.frame_size as i32 - 8 * n;
+        let nslots = if slot_limit > 0 { (slot_limit / 8) as usize } else { 0 };
         let mut mx = Mx {
-            low,
-            f: &low.ssa,
-            mf,
-            atoms,
+            csr_mask: mf.saved_csr_mask,
+            frame_size: mf.frame_size,
+            nblocks: low.ssa.blocks.len(),
             target,
-            ri,
-            csrs: csr_regs(target),
+            ri: Regs::of(&ri),
+            csrs: copy_regs(csr_regs(target)),
             locs,
             lv,
             label_at: Vec::new(),
@@ -318,8 +366,8 @@ impl<'a> Mx<'a> {
             walked: Vec::new(),
             sp_base: Vec::new(),
             sp_pairs: Vec::new(),
-            slot_limit: mf.frame_size as i32 - 8 * n,
-            nslots: 0,
+            slot_limit,
+            nslots,
             elided_reds_ok: false,
             leaf_ok: false,
             steps: 0,
@@ -331,28 +379,26 @@ impl<'a> Mx<'a> {
             seen: Vec::new(),
             root_slot: Vec::new(),
         };
-        if mx.slot_limit > 0 {
-            mx.nslots = (mx.slot_limit / 8) as usize;
-        }
-        mx.root_slot.resize(mx.nslots, false);
+        mx.root_slot.resize(nslots, false);
         mx.covered.resize(mf.ops.len(), false);
-        mx.walked.resize(mx.f.blocks.len(), false);
-        mx.konst.resize(mx.f.val_types.len(), 0);
-        mx.konst_ok.resize(mx.f.val_types.len(), false);
-        mx.alias.resize(mx.f.val_types.len(), NONE);
-        mx.scratch.resize(mx.f.val_types.len(), false);
-        mx.seen.resize(mx.f.val_types.len(), false);
+        mx.walked.resize(low.ssa.blocks.len(), false);
+        mx.konst.resize(low.ssa.val_types.len(), 0);
+        mx.konst_ok.resize(low.ssa.val_types.len(), false);
+        mx.alias.resize(low.ssa.val_types.len(), NONE);
+        mx.scratch.resize(low.ssa.val_types.len(), false);
+        mx.seen.resize(low.ssa.val_types.len(), false);
         mx
     }
 
     /// Labels (each bound at most once), constants, safepoint table offsets, elision fact.
-    pub fn prepare(&mut self) -> Result<(), Fail> {
-        let nl = self.mf.num_labels as usize;
+    pub fn prepare(&mut self, low: &LowFunction, mf: &PhysMachFunction) -> Result<(), Fail> {
+        let f = &low.ssa;
+        let nl = mf.num_labels as usize;
         self.label_at.resize(nl, NONE);
         let mut i = 0;
         let mut bad = NONE;
-        while i < self.mf.ops.len() {
-            if let MachOp::Label(l) = self.mf.ops[i] {
+        while i < mf.ops.len() {
+            if let MachOp::Label(l) = mf.ops[i] {
                 let l = l as usize;
                 if l >= nl || self.label_at[l] != NONE {
                     bad = i as u32;
@@ -365,7 +411,6 @@ impl<'a> Mx<'a> {
         if bad != NONE {
             return Err(fail_at("label out of range or bound twice", bad as usize, 0, 0));
         }
-        let f = self.f;
         let mut b = 0;
         while b < f.blocks.len() {
             let mut k = 0;
@@ -379,7 +424,7 @@ impl<'a> Mx<'a> {
             b += 1;
         }
         self.sp_base.resize(f.blocks.len() + 1, 0);
-        let sps = &self.low.safepoints;
+        let sps = &low.safepoints;
         let mut i = 0;
         while i < sps.len() {
             let blk = sps[i].block as usize;
@@ -395,7 +440,7 @@ impl<'a> Mx<'a> {
         }
         self.elided_reds_ok = elidable_entry_reds(f);
         self.leaf_ok =
-            self.mf.frame_size <= LEAF_MAX_FRAME_NO_GROW && !has_beam_call(&self.mf.ops);
+            self.frame_size <= LEAF_MAX_FRAME_NO_GROW && !has_beam_call(&mf.ops);
         Ok(())
     }
 
@@ -408,7 +453,7 @@ impl<'a> Mx<'a> {
         regs[self.ri.ctx as usize & 63] = Av::Ctx;
         let mut i = 0;
         while i < self.csrs.len() {
-            if self.mf.saved_csr_mask & (1u8 << i) == 0 {
+            if self.csr_mask & (1u8 << i) == 0 {
                 regs[self.csrs[i] as usize & 63] = Av::Csr(i as u8);
             }
             i += 1;
@@ -423,14 +468,15 @@ impl<'a> Mx<'a> {
     }
 
     /// State at function entry: parameters in the BEAM argument registers.
-    pub fn entry_state(&self) -> AState {
+    pub fn entry_state(&self, low: &LowFunction) -> AState {
+        let f = &low.ssa;
         let mut st = self.blank();
         let mut i = 0;
         while i < self.csrs.len() {
             st.regs[self.csrs[i] as usize & 63] = Av::Csr(i as u8);
             i += 1;
         }
-        let ps = &self.f.blocks[0].params;
+        let ps = &f.blocks[0].params;
         let mut i = 0;
         while i < ps.len() && i < self.ri.args.len() {
             st.regs[self.ri.args[i] as usize & 63] = Av::Val(ps[i].0);
@@ -463,9 +509,10 @@ impl<'a> Mx<'a> {
     }
 
     /// The block-entry contract `E(b)`.
-    pub fn block_state(&self, b: usize) -> AState {
+    pub fn block_state(&self, low: &LowFunction, b: usize) -> AState {
+        let f = &low.ssa;
         let mut st = self.blank();
-        st.framed = self.mf.frame_size != 0;
+        st.framed = self.frame_size != 0;
         if st.framed {
             st.slots.resize(self.nslots, Av::Unknown);
         }
@@ -475,7 +522,7 @@ impl<'a> Mx<'a> {
             self.put_loc(&mut st, li[i]);
             i += 1;
         }
-        let ps = &self.f.blocks[b].params;
+        let ps = &f.blocks[b].params;
         let mut i = 0;
         while i < ps.len() {
             self.put_loc(&mut st, ps[i]);
@@ -511,7 +558,7 @@ impl<'a> Mx<'a> {
         let mut ok = true;
         let mut i = 0;
         while i < self.csrs.len() {
-            if self.mf.saved_csr_mask & (1u8 << i) == 0
+            if self.csr_mask & (1u8 << i) == 0
                 && st.regs[self.csrs[i] as usize & 63] != Av::Csr(i as u8)
             {
                 ok = false;
@@ -531,15 +578,15 @@ impl<'a> Mx<'a> {
         let mut csr_ok = true;
         let mut i = 0;
         while i < self.csrs.len() {
-            if self.csrs[i] == r && self.mf.saved_csr_mask & (1u8 << i) == 0 {
+            if self.csrs[i] == r && self.csr_mask & (1u8 << i) == 0 {
                 csr_ok = false;
             }
             i += 1;
         }
         csr_ok
-            && (contains_reg(self.ri.alloc, r)
-                || contains_reg(self.ri.args, r)
-                || contains_reg(self.ri.rets, r)
+            && (contains_reg(&self.ri.alloc, r)
+                || contains_reg(&self.ri.args, r)
+                || contains_reg(&self.ri.rets, r)
                 || r == self.ri.s0
                 || r == self.ri.s1)
     }
@@ -668,12 +715,12 @@ impl<'a> Mx<'a> {
 
     /// After a call: caller-saved registers are clobbered; a collection may move every
     /// object, so a `Term` value survives only in a root location of the call's map.
-    fn clobber(&mut self, st: &mut AState, sp: u32, keep_x: bool, keep_args: bool) {
+    fn clobber(&mut self, low: &LowFunction, mf: &PhysMachFunction, st: &mut AState, sp: u32, keep_x: bool, keep_args: bool) {
         let mut r = 0;
         while r < 64 {
             let keep = r == self.ri.ctx as usize
-                || contains_reg(self.csrs, r as u8)
-                || (keep_args && contains_reg(self.ri.args, r as u8));
+                || contains_reg(&self.csrs, r as u8)
+                || (keep_args && contains_reg(&self.ri.args, r as u8));
             if !keep {
                 st.regs[r] = Av::Unknown;
             }
@@ -691,13 +738,12 @@ impl<'a> Mx<'a> {
             return;
         }
         // Moved objects: Term values outside the map's roots are stale.
-        let mf: &'a PhysMachFunction = self.mf;
         let roots = &mf.safepoints[sp as usize].roots;
         self.mark_root_slots(roots, true);
         let mut i = 0;
         while i < st.slots.len() {
-            let root = i < self.root_slot.len() && self.root_slot[i];
-            if self.is_term_val(st.slots[i]) && !root {
+            let a = st.slots[i];
+            if self.stale_slot(low, a, i) {
                 st.slots[i] = Av::Unknown;
             }
             i += 1;
@@ -707,7 +753,8 @@ impl<'a> Mx<'a> {
         let mut c = 0;
         while c < self.csrs.len() {
             let r = self.csrs[c] as usize & 63;
-            if self.is_term_val(st.regs[r]) && !csr_is_root(roots, c as i16) {
+            let a = st.regs[r];
+            if self.stale_csr(low, roots, a, c) {
                 st.regs[r] = Av::Unknown;
             }
             c += 1;
@@ -716,48 +763,57 @@ impl<'a> Mx<'a> {
         // known to survive a collection (it may be a caller's root the collector moves).
         let mut r = 0;
         while r < 64 {
-            if let Av::Csr(i) = st.regs[r] {
-                if (i as usize) >= self.csrs.len() || self.csrs[i as usize] as usize != r {
-                    st.regs[r] = Av::Unknown;
-                }
+            let a = st.regs[r];
+            if csr_misplaced(&self.csrs, a, r) {
+                st.regs[r] = Av::Unknown;
             }
             r += 1;
         }
         let mut i = 0;
         while i < st.slots.len() {
-            if let Av::Csr(_) = st.slots[i] {
+            let a = st.slots[i];
+            if is_csr_word(a) {
                 st.slots[i] = Av::Unknown;
             }
             i += 1;
         }
         let mut x = 0;
         while x < CTX_X_REG_COUNT {
-            if let Av::Csr(_) = st.xregs[x] {
+            let a = st.xregs[x];
+            if is_csr_word(a) {
                 st.xregs[x] = Av::Unknown;
             }
             x += 1;
         }
     }
 
+    /// A `Term` word in slot `i` that is not a root of the current map (stale after a GC).
+    fn stale_slot(&self, low: &LowFunction, a: Av, i: usize) -> bool {
+        let root = i < self.root_slot.len() && self.root_slot[i];
+        self.is_term_val(low, a) && !root
+    }
+
+    /// A `Term` word in callee-saved register `c` that is not a root of the map.
+    fn stale_csr(&self, low: &LowFunction, roots: &[crate::abi::StackMapRoot], a: Av, c: usize) -> bool {
+        self.is_term_val(low, a) && !csr_is_root(roots, c as i16)
+    }
+
     fn mark_root_slots(&mut self, roots: &[crate::abi::StackMapRoot], on: bool) {
+        let n = self.root_slot.len();
         let mut r = 0;
         while r < roots.len() {
-            let o = roots[r].reg_or_slot as i32;
-            if roots[r].loc_kind == GcLocKind::StackSlot
-                && roots[r].root_kind == GcRootKind::TaggedTerm
-                && o >= 0
-                && o % 8 == 0
-                && ((o / 8) as usize) < self.root_slot.len()
-            {
-                self.root_slot[(o / 8) as usize] = on;
+            let s = root_slot_index(roots[r], n);
+            if s < n {
+                self.root_slot[s] = on;
             }
             r += 1;
         }
     }
 
-    fn is_term_val(&self, a: Av) -> bool {
+    fn is_term_val(&self, low: &LowFunction, a: Av) -> bool {
+        let f = &low.ssa;
         match a {
-            Av::Val(x) => self.f.val_types[x as usize] == ValType::Term,
+            Av::Val(x) => f.val_types[x as usize] == ValType::Term,
             _ => false,
         }
     }
@@ -769,8 +825,9 @@ impl<'a> Mx<'a> {
     /// The call at `w.pc` with machine safepoint `sp` serves instruction `j` of block `b`:
     /// the LowerRt entry exists, lines agree, every live GC value is held by a root and every
     /// root holds a term word.
-    fn safepoint(&mut self, w: &Walk, b: u32, j: u32, sp: u32) -> Result<(), Fail> {
-        if sp == NO_SAFEPOINT || sp as usize >= self.mf.safepoints.len() {
+    fn safepoint(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &Walk, b: u32, j: u32, sp: u32) -> Result<(), Fail> {
+        let f = &low.ssa;
+        if sp == NO_SAFEPOINT || sp as usize >= mf.safepoints.len() {
             return Err(fail("call without a valid safepoint", w));
         }
         // LowerRt entries are sorted by (block, instr): binary search inside the block.
@@ -778,19 +835,17 @@ impl<'a> Mx<'a> {
         let mut hi = self.sp_base[b as usize + 1] as usize;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if self.low.safepoints[mid].instr < j {
+            if low.safepoints[mid].instr < j {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
         let end = self.sp_base[b as usize + 1] as usize;
-        if lo >= end || self.low.safepoints[lo].instr != j {
+        if lo >= end || low.safepoints[lo].instr != j {
             return Err(fail("call has a safepoint but its instruction has none", w));
         }
         let found = lo;
-        let mf: &'a PhysMachFunction = self.mf;
-        let low: &'a LowFunction = self.low;
         let msp = &mf.safepoints[sp as usize];
         let lsp = &low.safepoints[found];
         if msp.line != lsp.line {
@@ -800,54 +855,10 @@ impl<'a> Mx<'a> {
         self.steps += (lsp.roots.len() + 2 * msp.roots.len()) as u64;
         let st = &w.st;
         // Every root holds a term word; mark the (canonical) values the roots hold.
-        let mut terms_ok = true;
-        let mut r = 0;
-        while r < msp.roots.len() {
-            let root = msp.roots[r];
-            if root.root_kind != GcRootKind::TaggedTerm {
-                terms_ok = false;
-            } else {
-                let h = self.root_word(st, root.loc_kind, root.reg_or_slot);
-                match h {
-                    Av::Val(y) => {
-                        if self.f.val_types[y as usize] != ValType::Term {
-                            terms_ok = false;
-                        }
-                        let c = self.canon(y) as usize;
-                        self.seen[c] = true;
-                    }
-                    Av::Imm(c) => {
-                        if c & 3 != 3 {
-                            terms_ok = false;
-                        }
-                    }
-                    _ => terms_ok = false,
-                }
-            }
-            r += 1;
-        }
+        let terms_ok = self.mark_roots(f, st, &msp.roots);
         // Every live GC value (not a constant) is held by a root.
-        let mut held_ok = true;
-        let mut i = 0;
-        while i < lsp.roots.len() {
-            let (x, kind) = lsp.roots[i];
-            let cx = self.canon(x.0) as usize;
-            if kind != GcRootKind::TaggedTerm {
-                held_ok = false;
-            } else if !self.konst_ok[x.0 as usize] && !self.konst_ok[cx] && !self.seen[cx] {
-                held_ok = false;
-            }
-            i += 1;
-        }
-        let mut r = 0;
-        while r < msp.roots.len() {
-            let root = msp.roots[r];
-            if let Av::Val(y) = self.root_word(st, root.loc_kind, root.reg_or_slot) {
-                let c = self.canon(y) as usize;
-                self.seen[c] = false;
-            }
-            r += 1;
-        }
+        let held_ok = self.all_held(&lsp.roots);
+        self.unmark_roots(st, &msp.roots);
         if !terms_ok {
             return Err(fail("GC root location does not hold a term", w));
         }
@@ -855,6 +866,69 @@ impl<'a> Mx<'a> {
             return Err(fail("live GC value without a root holding it at a safepoint", w));
         }
         Ok(())
+    }
+
+    /// Marks the value a safepoint root holds as seen; false when the root does not hold a
+    /// term word.
+    fn mark_root(&mut self, f: &SsaFunction, st: &AState, root: crate::abi::StackMapRoot) -> bool {
+        if root.root_kind != GcRootKind::TaggedTerm {
+            return false;
+        }
+        let h = self.root_word(st, root.loc_kind, root.reg_or_slot);
+        match h {
+            Av::Val(y) => {
+                let c = self.canon(y) as usize;
+                self.seen[c] = true;
+                f.val_types[y as usize] == ValType::Term
+            }
+            Av::Imm(c) => c & 3 == 3,
+            _ => false,
+        }
+    }
+
+    fn mark_roots(&mut self, f: &SsaFunction, st: &AState, roots: &[crate::abi::StackMapRoot]) -> bool {
+        let mut ok = true;
+        let mut r = 0;
+        while r < roots.len() {
+            ok &= self.mark_root(f, st, roots[r]);
+            r += 1;
+        }
+        ok
+    }
+
+    fn unmark_roots(&mut self, st: &AState, roots: &[crate::abi::StackMapRoot]) {
+        let mut r = 0;
+        while r < roots.len() {
+            self.unmark_root(st, roots[r]);
+            r += 1;
+        }
+    }
+
+    fn all_held(&self, roots: &[(ValId, GcRootKind)]) -> bool {
+        let mut ok = true;
+        let mut i = 0;
+        while i < roots.len() {
+            let (x, kind) = roots[i];
+            ok &= self.held(x, kind);
+            i += 1;
+        }
+        ok
+    }
+
+    fn held(&self, x: ValId, kind: GcRootKind) -> bool {
+        let cx = self.canon(x.0) as usize;
+        kind == GcRootKind::TaggedTerm && (self.konst_ok[x.0 as usize] || self.konst_ok[cx] || self.seen[cx])
+    }
+
+    fn unmark_root(&mut self, st: &AState, root: crate::abi::StackMapRoot) {
+        let h = self.root_word(st, root.loc_kind, root.reg_or_slot);
+        match h {
+            Av::Val(y) => {
+                let c = self.canon(y) as usize;
+                self.seen[c] = false;
+            }
+            _ => {}
+        }
     }
 
     fn root_word(&self, st: &AState, kind: GcLocKind, at: i16) -> Av {
@@ -879,8 +953,8 @@ impl<'a> Mx<'a> {
 
     /// Machine safepoint indices map onto the LowerRt entries of matched calls as a
     /// strictly increasing function (every machine safepoint is used).
-    pub fn check_sp_pairs(&self) -> Result<(), Fail> {
-        let n = self.mf.safepoints.len();
+    pub fn check_sp_pairs(&self, mf: &PhysMachFunction) -> Result<(), Fail> {
+        let n = mf.safepoints.len();
         let mut low_of: Vec<u32> = Vec::new();
         low_of.resize(n, NONE);
         let mut i = 0;
@@ -922,21 +996,21 @@ impl<'a> Mx<'a> {
     // -----------------------------------------------------------------------------------
 
     fn nb(&self) -> u32 {
-        self.f.blocks.len() as u32
+        self.nblocks as u32
     }
 
     /// Skip internal labels and follow `Jmp` to internal labels (shared tails), except to
     /// the open rejoin label.
-    fn settle(&mut self, w: &mut Walk) -> Result<(), Fail> {
+    fn settle(&mut self, mf: &PhysMachFunction, w: &mut Walk) -> Result<(), Fail> {
         let nb = self.nb();
         let mut going = true;
         let mut res = Ok(());
         while going {
-            if w.pc >= self.mf.ops.len() {
+            if w.pc >= mf.ops.len() {
                 res = Err(fail("control falls off the end of the function", w));
                 going = false;
             } else {
-                match self.mf.ops[w.pc] {
+                match mf.ops[w.pc] {
                     MachOp::Label(l) if l >= nb && l != w.rejoin => {
                         // Another path may join here: scratch registers are not trusted.
                         self.covered[w.pc] = true;
@@ -957,7 +1031,7 @@ impl<'a> Mx<'a> {
                         } else {
                             // `Trap`s right after the `Jmp` are dead barriers of this transfer.
                             let mut t = w.pc + 1;
-                            while t < self.mf.ops.len() && self.mf.ops[t] == MachOp::Trap {
+                            while t < mf.ops.len() && mf.ops[t] == MachOp::Trap {
                                 self.covered[t] = true;
                                 t += 1;
                             }
@@ -976,10 +1050,10 @@ impl<'a> Mx<'a> {
     }
 
     /// Consume the op at the cursor.
-    fn take(&mut self, w: &mut Walk) -> MachOp {
+    fn take(&mut self, mf: &PhysMachFunction, w: &mut Walk) -> MachOp {
         self.covered[w.pc] = true;
         self.steps += 1;
-        let op = self.mf.ops[w.pc].clone();
+        let op = mf.ops[w.pc].clone();
         w.pc += 1;
         op
     }
@@ -988,54 +1062,76 @@ impl<'a> Mx<'a> {
     // Templates.
     // -----------------------------------------------------------------------------------
 
-    pub fn run_template(&mut self, w: &mut Walk, form: Form, site: Site) -> Result<(), Fail> {
+    pub fn run_template(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, form: Form, site: Site) -> Result<(), Fail> {
         if self.steps > self.budget {
             return Err(fail("work budget exceeded", w));
         }
         self.templates += 1;
         self.uses[form_index(form)] += 1;
-        let elems = TABLE[form_index(form)].elems;
+        self.run_elems(low, mf, atoms, w, TABLE[form_index(form)].elems, site)
+    }
+
+    fn run_elems(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, elems: &[super::table::Elem], site: Site) -> Result<(), Fail> {
+        let ne = elems.len();
         let mut i = 0;
-        let mut res = Ok(());
+        let mut res: Result<(), Fail> = Ok(());
         // The open optional group: its side condition and whether it is present.
         let mut group: Option<Side> = None;
         let mut present = true;
-        while i < elems.len() && res.is_ok() && !w.done {
-            let e = elems[i];
-            match e.when {
-                When::Always => {
-                    group = None;
-                    res = self.match_pat(w, e.pat, site);
-                }
-                When::Framed => {
-                    group = None;
-                    if self.mf.frame_size != 0 {
-                        res = self.match_pat(w, e.pat, site);
-                    }
-                }
-                When::Opt(side) => {
-                    if group != Some(side) {
-                        group = Some(side);
-                        match self.group_present(w, e.pat, side, site) {
-                            Ok(p) => present = p,
-                            Err(x) => res = Err(x),
-                        }
-                    }
-                    if res.is_ok() && present {
-                        res = self.match_pat(w, e.pat, site);
-                    }
-                }
+        if w.done {
+            i = ne;
+        }
+        // The loop stops by moving the index to the end (Aeneas: no `break`, no borrow
+        // held in the loop condition).
+        while i < ne {
+            let (g, p, r) = self.run_elem(low, mf, atoms, w, elems[i], site, group, present);
+            group = g;
+            present = p;
+            if let Err(e) = r {
+                res = Err(e);
+                i = ne;
+            } else if w.done {
+                i = ne;
+            } else {
+                i += 1;
             }
-            i += 1;
         }
         res
     }
 
+    /// One template element (the body of `run_elems`' loop): the new open group, whether
+    /// it is present, and the element's result.
+    fn run_elem(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, e: super::table::Elem, site: Site, group: Option<Side>, present: bool) -> (Option<Side>, bool, Result<(), Fail>) {
+        match e.when {
+            When::Always => (None, present, self.match_pat(low, mf, atoms, w, e.pat, site)),
+            When::Framed => {
+                if self.frame_size != 0 {
+                    (None, present, self.match_pat(low, mf, atoms, w, e.pat, site))
+                } else {
+                    (None, present, Ok(()))
+                }
+            }
+            When::Opt(side) => {
+                if group != Some(side) {
+                    match self.group_present(mf, w, e.pat, side, site) {
+                        Ok(true) => (Some(side), true, self.match_pat(low, mf, atoms, w, e.pat, site)),
+                        Ok(false) => (Some(side), false, Ok(())),
+                        Err(x) => (Some(side), present, Err(x)),
+                    }
+                } else if present {
+                    (group, present, self.match_pat(low, mf, atoms, w, e.pat, site))
+                } else {
+                    (group, present, Ok(()))
+                }
+            }
+        }
+    }
+
     /// An optional group is present iff the op at the cursor has the kind of its first
     /// pattern; it may be absent only under its side condition.
-    fn group_present(&mut self, w: &mut Walk, head: Pat, side: Side, site: Site) -> Result<bool, Fail> {
-        self.settle(w)?;
-        if head_kind_matches(head, &self.mf.ops[w.pc]) {
+    fn group_present(&mut self, mf: &PhysMachFunction, w: &mut Walk, head: Pat, side: Side, site: Site) -> Result<bool, Fail> {
+        self.settle(mf, w)?;
+        if head_kind_matches(head, &mf.ops[w.pc]) {
             return Ok(true);
         }
         let allowed = match side {
@@ -1053,13 +1149,13 @@ impl<'a> Mx<'a> {
         Ok(false)
     }
 
-    fn match_pat(&mut self, w: &mut Walk, p: Pat, site: Site) -> Result<(), Fail> {
+    fn match_pat(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, p: Pat, site: Site) -> Result<(), Fail> {
         match p {
-            Pat::Moves => self.moves(w),
+            Pat::Moves => self.moves(mf, w),
             Pat::Barrier => {
                 let mut going = true;
                 while going {
-                    if w.pc < self.mf.ops.len() && self.mf.ops[w.pc] == MachOp::Trap {
+                    if w.pc < mf.ops.len() && mf.ops[w.pc] == MachOp::Trap {
                         self.covered[w.pc] = true;
                         w.pc += 1;
                     } else {
@@ -1071,13 +1167,13 @@ impl<'a> Mx<'a> {
             }
             Pat::Rejoin => {
                 // The rejoin label must follow directly (no settling past it).
-                if w.pc >= self.mf.ops.len() || w.rejoin == NONE {
+                if w.pc >= mf.ops.len() || w.rejoin == NONE {
                     return Err(fail("missing rejoin", w));
                 }
-                if self.mf.ops[w.pc] != MachOp::Label(w.rejoin) {
+                if mf.ops[w.pc] != MachOp::Label(w.rejoin) {
                     return Err(fail("cold fragment does not rejoin after its branch", w));
                 }
-                self.take(w);
+                self.take(mf, w);
                 let cold = match &w.join_state {
                     Some(s) => s.clone(),
                     None => return Err(fail("missing rejoin state", w)),
@@ -1091,14 +1187,13 @@ impl<'a> Mx<'a> {
                 w.join_state = None;
                 Ok(())
             }
-            Pat::Edge => self.edge(w, site),
+            Pat::Edge => self.edge(low, mf, w, site),
             _ => {
-                self.settle(w)?;
+                self.settle(mf, w)?;
                 let at = w.pc;
-                let op = self.mf.ops[at].clone();
+                let op = mf.ops[at].clone();
                 self.covered[at] = true;
                 self.steps += 1;
-                let ri = self.ri;
                 // Flags live from one fixed op to the next only: every fixed op clobbers them
                 // unless it sets them (`RedsSub`, `ProbeCmp`, `CmpCretZero`).
                 let flags_in = w.st.flags;
@@ -1109,28 +1204,28 @@ impl<'a> Mx<'a> {
                 }
                 // Encoder expansions of fixed ops may use the scratch registers.
                 self.drop_scratch(&mut w.st);
-                let r = self.fixed(w, p, &op, site, ri, flags_in);
+                let r = self.fixed(low, mf, atoms, w, p, &op, site, flags_in);
                 w.pc = at + 1;
                 r
             }
         }
     }
 
-    fn moves(&mut self, w: &mut Walk) -> Result<(), Fail> {
+    fn moves(&mut self, mf: &PhysMachFunction, w: &mut Walk) -> Result<(), Fail> {
         let mut going = true;
         let mut res = Ok(());
         let mut any = false;
         while going {
-            match self.settle(w) {
+            match self.settle(mf, w) {
                 Err(e) => {
                     res = Err(e);
                     going = false;
                 }
                 Ok(()) => {
-                    let op = self.mf.ops[w.pc].clone();
+                    let op = mf.ops[w.pc].clone();
                     match self.try_move(&mut w.st, &op) {
                         Ok(true) => {
-                            self.take(w);
+                            self.take(mf, w);
                             any = true;
                         }
                         Ok(false) => going = false,
@@ -1150,37 +1245,37 @@ impl<'a> Mx<'a> {
 
     /// One fixed op (the cursor stays on it while it is checked).
     fn fixed(
-        &mut self,
+        &mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String],
         w: &mut Walk,
         p: Pat,
         op: &MachOp,
         site: Site,
-        ri: RegInfo,
         flags_in: Flags,
     ) -> Result<(), Fail> {
-        let frame = self.mf.frame_size;
+        let f = &low.ssa;
+        let frame = self.frame_size;
         match (p, op) {
             (Pat::ProbeLea, MachOp::Lea { dst, base, off }) => {
-                if *dst != ri.s0
-                    || *base != ri.sp
+                if *dst != self.ri.s0
+                    || *base != self.ri.sp
                     || w.st.framed
-                    || (*off as i64) > -((frame as i64) + (ri.stack_slack as i64))
+                    || (*off as i64) > -((frame as i64) + (self.ri.stack_slack as i64))
                 {
                     return Err(fail("stack probe does not cover the frame", w));
                 }
-                w.st.regs[ri.s0 as usize] = Av::Unknown;
+                w.st.regs[self.ri.s0 as usize] = Av::Unknown;
                 w.st.flags = Flags::None;
                 Ok(())
             }
             (Pat::ProbeLimit, MachOp::Load { dst, base, off }) => {
-                if *dst != ri.s1 || *base != ri.ctx || *off != CTX_OFF_STACK_LIMIT {
+                if *dst != self.ri.s1 || *base != self.ri.ctx || *off != CTX_OFF_STACK_LIMIT {
                     return Err(fail("stack probe without the stack limit", w));
                 }
-                w.st.regs[ri.s1 as usize] = Av::Unknown;
+                w.st.regs[self.ri.s1 as usize] = Av::Unknown;
                 Ok(())
             }
             (Pat::ProbeCmp, MachOp::CmpRR { a, b }) => {
-                if *a != ri.s0 || *b != ri.s1 {
+                if *a != self.ri.s0 || *b != self.ri.s1 {
                     return Err(fail("stack probe without its comparison", w));
                 }
                 w.st.flags = Flags::Probe;
@@ -1196,7 +1291,7 @@ impl<'a> Mx<'a> {
                     return Err(fail("conditional branch with a wrong condition", w));
                 }
                 let l = *label as usize;
-                if l < self.f.blocks.len() || l >= self.label_at.len() || self.label_at[l] == NONE {
+                if l < f.blocks.len() || l >= self.label_at.len() || self.label_at[l] == NONE {
                     return Err(fail("cold branch to a block or unbound label", w));
                 }
                 let mut cw = Walk {
@@ -1217,9 +1312,9 @@ impl<'a> Mx<'a> {
                 cw.pc += 1;
                 if cold == Cold::Propagate {
                     // Taken: `CRET == 0`, the exception is recorded.
-                    cw.st.regs[ri.cret as usize] = Av::Imm(0);
+                    cw.st.regs[self.ri.cret as usize] = Av::Imm(0);
                 }
-                self.run_template(&mut cw, cold_form(cold), site)?;
+                self.run_template(low, mf, atoms, &mut cw, cold_form(cold), site)?;
                 w.st.flags = Flags::None;
                 if cold != Cold::Propagate {
                     if cw.rejoin == NONE {
@@ -1236,11 +1331,11 @@ impl<'a> Mx<'a> {
                 if *g < frame || w.st.framed {
                     return Err(fail("stack growth for a smaller frame", w));
                 }
-                self.clobber(&mut w.st, NO_SAFEPOINT, true, true);
+                self.clobber(low, mf, &mut w.st, NO_SAFEPOINT, true, true);
                 Ok(())
             }
             (Pat::JmpRejoin, MachOp::Jmp { label }) => {
-                if (*label as usize) < self.f.blocks.len() {
+                if (*label as usize) < f.blocks.len() {
                     return Err(fail("cold fragment jumps to a block", w));
                 }
                 w.rejoin = *label;
@@ -1265,7 +1360,7 @@ impl<'a> Mx<'a> {
                 w.st.slots = Vec::new();
                 let mut i = 0;
                 while i < self.csrs.len() {
-                    if self.mf.saved_csr_mask & (1u8 << i) != 0 {
+                    if self.csr_mask & (1u8 << i) != 0 {
                         w.st.regs[self.csrs[i] as usize & 63] = Av::Csr(i as u8);
                     }
                     i += 1;
@@ -1273,12 +1368,12 @@ impl<'a> Mx<'a> {
                 Ok(())
             }
             (Pat::RedsSub, MachOp::AluRI { op: AluOp::Sub, dst, imm }) => {
-                let cost = match self.f.blocks[site.b as usize].instrs[site.k as usize] {
+                let cost = match f.blocks[site.b as usize].instrs[site.k as usize] {
                     SsaInstr::RedsCheck { cost } => cost,
                     _ => return Err(fail("reduction decrement for a non-RedsCheck", w)),
                 };
                 // `classify_instr` leaves `cost > 4095` uncovered (the selector clamps it).
-                if cost > 4095 || *dst != ri.reds || *imm != cost as i32 {
+                if cost > 4095 || *dst != self.ri.reds || *imm != cost as i32 {
                     return Err(fail("reduction decrement with a wrong amount", w));
                 }
                 w.st.flags = Flags::Reds;
@@ -1289,10 +1384,10 @@ impl<'a> Mx<'a> {
                     return Err(fail("runtime call to the wrong helper", w));
                 }
                 self.call_frame_ok(w, false)?;
-                self.sync(w, sync, site, *safepoint)?;
-                self.clobber(&mut w.st, *safepoint, false, false);
+                self.sync(low, mf, atoms, w, sync, site, *safepoint)?;
+                self.clobber(low, mf, &mut w.st, *safepoint, false, false);
                 if sym == RtSym::Raise {
-                    w.st.regs[ri.cret as usize] = Av::Unknown;
+                    w.st.regs[self.ri.cret as usize] = Av::Unknown;
                 }
                 Ok(())
             }
@@ -1305,28 +1400,28 @@ impl<'a> Mx<'a> {
                     return Err(fail("call to the wrong runtime thunk", w));
                 }
                 self.call_frame_ok(w, true)?;
-                self.sync(w, sync, site, *safepoint)?;
+                self.sync(low, mf, atoms, w, sync, site, *safepoint)?;
                 // No X register is kept across a thunk. `ApplyMfaPacked` leaves the arguments
                 // in place on the x-entry path, but on its BIF path it writes `X(0)` and
                 // returns `beamc_xret`; the template reads no `X(i)` after the call either way
                 // (the arguments were checked at the call; the target consumes them).
-                self.clobber(&mut w.st, *safepoint, false, false);
+                self.clobber(low, mf, &mut w.st, *safepoint, false, false);
                 let r = match t {
-                    Thunk::CallBifDirect => ri.rets[0],
-                    Thunk::ApplyMfaPacked => ri.cret,
+                    Thunk::CallBifDirect => self.ri.rets[0],
+                    Thunk::ApplyMfaPacked => self.ri.cret,
                 };
                 w.st.regs[r as usize] = Av::Res;
                 Ok(())
             }
             (Pat::CmpCretZero, MachOp::CmpRI { a, imm }) => {
-                if *a != ri.cret || *imm != 0 || w.st.regs[ri.cret as usize] != Av::Res {
+                if *a != self.ri.cret || *imm != 0 || w.st.regs[self.ri.cret as usize] != Av::Res {
                     return Err(fail("result test on the wrong register", w));
                 }
                 w.st.flags = Flags::CretZero;
                 Ok(())
             }
             (Pat::RetOperand, MachOp::Ret) => {
-                let v = match &self.f.blocks[site.b as usize].term {
+                let v = match &f.blocks[site.b as usize].term {
                     SsaTerm::Return(vs) => {
                         if vs.len() != 1 {
                             return Err(fail("multi-value return", w));
@@ -1336,28 +1431,28 @@ impl<'a> Mx<'a> {
                     _ => return Err(fail("return for a non-return terminator", w)),
                 };
                 self.exit_ok(w)?;
-                if !self.holds(w.st.regs[ri.rets[0] as usize], v) {
+                if !self.holds(w.st.regs[self.ri.rets[0] as usize], v) {
                     return Err(fail("returned value not in the return register", w));
                 }
                 Ok(())
             }
             (Pat::RetResult, MachOp::Ret) => {
                 self.exit_ok(w)?;
-                if w.st.regs[ri.rets[0] as usize] != Av::Res {
+                if w.st.regs[self.ri.rets[0] as usize] != Av::Res {
                     return Err(fail("call result not returned", w));
                 }
                 Ok(())
             }
             (Pat::RetNonValue, MachOp::Ret) => {
                 self.exit_ok(w)?;
-                if w.st.regs[ri.rets[0] as usize] != Av::Imm(TERM_THE_NON_VALUE) {
+                if w.st.regs[self.ri.rets[0] as usize] != Av::Imm(TERM_THE_NON_VALUE) {
                     return Err(fail("exception propagated without THE_NON_VALUE", w));
                 }
                 Ok(())
             }
             (Pat::TailJmpIndResult, MachOp::TailJmpInd { reg }) => {
                 self.exit_ok(w)?;
-                if *reg != ri.cret || w.st.regs[ri.cret as usize] != Av::Res {
+                if *reg != self.ri.cret || w.st.regs[self.ri.cret as usize] != Av::Res {
                     return Err(fail("indirect tail jump to an unresolved target", w));
                 }
                 // No `X(i)` is read here: they were checked at the `ApplyMfaPacked` call, and
@@ -1370,10 +1465,10 @@ impl<'a> Mx<'a> {
 
     /// Calls run inside the frame (x86-64 runtime helpers may run from a zero frame).
     fn call_frame_ok(&self, w: &Walk, thunk: bool) -> Result<(), Fail> {
-        let need = self.mf.frame_size != 0
+        let need = self.frame_size != 0
             || thunk
             || self.target != Target::LinuxX86_64;
-        if need && !(w.st.framed && self.mf.frame_size != 0) {
+        if need && !(w.st.framed && self.frame_size != 0) {
             return Err(fail("call outside the frame", w));
         }
         Ok(())
@@ -1390,16 +1485,15 @@ impl<'a> Mx<'a> {
         Ok(())
     }
 
-    fn term_args(&self, b: u32) -> Option<&'a [ValId]> {
-        let f: &'a SsaFunction = self.f;
-        match &f.blocks[b as usize].term {
+    fn term_args(low: &LowFunction, b: u32) -> Option<&[ValId]> {
+        match &low.ssa.blocks[b as usize].term {
             SsaTerm::TailCallBif { args, .. } => Some(args),
             _ => None,
         }
     }
 
-    fn xargs_ok(&self, w: &Walk, site: Site) -> Result<(), Fail> {
-        let args = match self.term_args(site.b) {
+    fn xargs_ok(&self, low: &LowFunction, w: &Walk, site: Site) -> Result<(), Fail> {
+        let args = match Self::term_args(low, site.b) {
             Some(a) => a,
             None => return Err(fail("x-register arguments for a non-call", w)),
         };
@@ -1421,18 +1515,17 @@ impl<'a> Mx<'a> {
     }
 
     /// The runtime contract's precondition at a call.
-    fn sync(&mut self, w: &Walk, s: Sync, site: Site, sp: u32) -> Result<(), Fail> {
-        let ri = self.ri;
-        let f: &'a SsaFunction = self.f;
+    fn sync(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &Walk, s: Sync, site: Site, sp: u32) -> Result<(), Fail> {
+        let f = &low.ssa;
         let st = &w.st;
-        let ctx_ok = st.regs[ri.args[0] as usize] == Av::Ctx;
+        let ctx_ok = st.regs[self.ri.args[0] as usize] == Av::Ctx;
         let nk = f.blocks[site.b as usize].instrs.len() as u32;
         match s {
             Sync::Yield => {
                 if !ctx_ok {
                     return Err(fail("runtime helper without its ctx argument", w));
                 }
-                self.safepoint(w, site.b, site.k, sp)
+                self.safepoint(low, mf, w, site.b, site.k, sp)
             }
             Sync::Raise => {
                 let (class, reason) = match &f.blocks[site.b as usize].term {
@@ -1440,12 +1533,12 @@ impl<'a> Mx<'a> {
                     _ => return Err(fail("raise helper for a non-raise terminator", w)),
                 };
                 if !ctx_ok
-                    || st.regs[ri.args[1] as usize] != Av::Imm(class)
-                    || !self.holds(st.regs[ri.args[2] as usize], reason)
+                    || st.regs[self.ri.args[1] as usize] != Av::Imm(class)
+                    || !self.holds(st.regs[self.ri.args[2] as usize], reason)
                 {
                     return Err(fail("raise helper arguments do not match", w));
                 }
-                self.safepoint(w, site.b, nk, sp)
+                self.safepoint(low, mf, w, site.b, nk, sp)
             }
             Sync::BifDirect => {
                 let (m, fu, args) = match &f.blocks[site.b as usize].term {
@@ -1456,28 +1549,20 @@ impl<'a> Mx<'a> {
                     } => (*mod_atom, *fun_atom, args),
                     _ => return Err(fail("BIF call for a non-BIF terminator", w)),
                 };
-                let key = match direct_key(self.atoms, m, fu, args.len()) {
+                let key = match direct_key(atoms, m, fu, args.len()) {
                     Some(k) => k,
                     None => return Err(fail("direct BIF call without a key", w)),
                 };
                 if self.target != Target::LinuxX86_64 && !ctx_ok {
                     return Err(fail("runtime helper without its ctx argument", w));
                 }
-                if st.regs[ri.args[1] as usize] != Av::Imm(key as u64) {
+                if st.regs[self.ri.args[1] as usize] != Av::Imm(key as u64) {
                     return Err(fail("direct BIF call with a wrong key", w));
                 }
-                let mut i = 0;
-                let mut ok = 2 + args.len() <= ri.args.len();
-                while ok && i < args.len() {
-                    if !self.holds(st.regs[ri.args[2 + i] as usize], args[i]) {
-                        ok = false;
-                    }
-                    i += 1;
-                }
-                if !ok {
+                if !self.args_in_regs(st, args, 2) {
                     return Err(fail("BIF argument not in its register", w));
                 }
-                self.safepoint(w, site.b, nk, sp)
+                self.safepoint(low, mf, w, site.b, nk, sp)
             }
             Sync::Mfa => {
                 let (m, fu, n) = match &f.blocks[site.b as usize].term {
@@ -1492,11 +1577,11 @@ impl<'a> Mx<'a> {
                     Some(p) => p,
                     None => return Err(fail("apply without a packed MFA", w)),
                 };
-                if st.regs[ri.args[1] as usize] != Av::Imm(packed) {
+                if st.regs[self.ri.args[1] as usize] != Av::Imm(packed) {
                     return Err(fail("apply of the wrong MFA", w));
                 }
-                self.xargs_ok(w, site)?;
-                self.safepoint(w, site.b, nk, sp)
+                self.xargs_ok(low, w, site)?;
+                self.safepoint(low, mf, w, site.b, nk, sp)
             }
         }
     }
@@ -1506,10 +1591,10 @@ impl<'a> Mx<'a> {
     // -----------------------------------------------------------------------------------
 
     /// `state` satisfies `E(c)` with `c`'s parameters bound to `args`.
-    pub fn contract_holds(&mut self, st: &AState, c: usize, args: &[ValId]) -> bool {
-        let f: &'a SsaFunction = self.f;
+    pub fn contract_holds(&mut self, low: &LowFunction, st: &AState, c: usize, args: &[ValId]) -> bool {
+        let f = &low.ssa;
         let ps = &f.blocks[c].params;
-        if ps.len() != args.len() || st.framed != (self.mf.frame_size != 0) {
+        if ps.len() != args.len() || st.framed != (self.frame_size != 0) {
             return false;
         }
         let mut ok = self.csrs_intact(st);
@@ -1550,38 +1635,35 @@ impl<'a> Mx<'a> {
         ok
     }
 
-    fn edge(&mut self, w: &mut Walk, site: Site) -> Result<(), Fail> {
-        let f: &'a SsaFunction = self.f;
-        let (target, args) = match &f.blocks[site.b as usize].term {
-            SsaTerm::Jump { target, args } => (target.0 as usize, args),
-            _ => return Err(fail("edge for a non-jump terminator", w)),
-        };
+    fn edge(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &mut Walk, site: Site) -> Result<(), Fail> {
+        match &low.ssa.blocks[site.b as usize].term {
+            SsaTerm::Jump { target, args } => self.edge_to(low, mf, w, target.0 as usize, args),
+            _ => Err(fail("edge for a non-jump terminator", w)),
+        }
+    }
+
+    fn edge_to(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &mut Walk, target: usize, args: &[ValId]) -> Result<(), Fail> {
+        let f = &low.ssa;
         if target >= f.blocks.len() {
             return Err(fail("jump to an unknown block", w));
         }
-        self.settle(w)?;
-        let op = self.mf.ops[w.pc].clone();
-        let labelled = target < self.label_at.len() && self.label_at[target] != NONE;
-        let into_label = match op {
-            MachOp::Jmp { label } => label as usize == target,
-            MachOp::Label(l) => l as usize == target,
-            _ => false,
-        };
-        if into_label && !self.contract_holds(&w.st, target, args) {
+        self.settle(mf, w)?;
+        let labelled = self.is_labelled(target);
+        let jmp_to = jmp_label(&mf.ops[w.pc]) as usize == target;
+        let label_here = bound_label(&mf.ops[w.pc]) as usize == target;
+        if (jmp_to || label_here) && !self.contract_holds(low, &w.st, target, args) {
             return Err(fail("block-entry contract does not hold on an edge", w));
         }
-        match op {
-            MachOp::Jmp { label } if label as usize == target => {
-                // `Barrier` (next element) ends the path.
-                self.take(w);
-                Ok(())
-            }
-            MachOp::Label(l) if l as usize == target => {
-                // Fall-through into a labelled block: matched from its label.
-                w.done = true;
-                Ok(())
-            }
-            _ => {
+        if jmp_to {
+            // `Barrier` (next element) ends the path.
+            self.take(mf, w);
+            Ok(())
+        } else if label_here {
+            // Fall-through into a labelled block: matched from its label.
+            w.done = true;
+            Ok(())
+        } else {
+            {
                 if labelled || self.walked[target] {
                     return Err(fail("jump target code not found", w));
                 }
@@ -1589,16 +1671,10 @@ impl<'a> Mx<'a> {
                 // path continues there (the preceding `Moves` may already be the target's). This
                 // edge is the block's only entry, so each parameter equals its argument.
                 self.walked[target] = true;
-                let ps = &f.blocks[target].params;
-                if ps.len() != args.len() {
+                if f.blocks[target].params.len() != args.len() {
                     return Err(fail("jump argument count mismatch", w));
                 }
-                let mut i = 0;
-                while i < ps.len() {
-                    let c = self.canon(args[i].0);
-                    self.alias[ps[i].0 as usize] = c;
-                    i += 1;
-                }
+                self.alias_params(&f.blocks[target].params, args);
                 w.fall = target as u32;
                 w.done = true;
                 Ok(())
@@ -1607,49 +1683,55 @@ impl<'a> Mx<'a> {
     }
 
     /// Match block `w.b` and the unlabelled blocks it falls into.
-    pub fn walk_chain(&mut self, w: &mut Walk) -> Result<(), Fail> {
-        let mut res = self.walk_body(w);
-        while res.is_ok() && w.fall != NONE {
-            w.b = w.fall;
-            w.k = 0;
-            w.fall = NONE;
-            w.done = false;
-            res = self.walk_body(w);
+    pub fn walk_chain(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk) -> Result<(), Fail> {
+        let mut res = self.walk_body(low, mf, atoms, w);
+        let mut go = res.is_ok() & (w.fall != NONE);
+        while go {
+            fall_into(w);
+            let r = self.walk_body(low, mf, atoms, w);
+            if let Err(e) = r {
+                res = Err(e);
+                go = false;
+            } else {
+                go = w.fall != NONE;
+            }
         }
         res
     }
 
+    /// Match instruction `k` of block `b` at the cursor.
+    fn walk_instr(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, b: usize, k: usize) -> Result<(), Fail> {
+        w.k = k as u32;
+        let form = match classify_instr(&low.ssa, &low.ssa.blocks[b].instrs[k]) {
+            Some(fm) => fm,
+            None => return Err(fail("instruction outside the table", w)),
+        };
+        self.run_template(low, mf, atoms, w, form, Site { form, b: b as u32, k: k as u32 })
+    }
+
     /// Match block `w.b` from instruction 0 at the cursor.
-    pub fn walk_body(&mut self, w: &mut Walk) -> Result<(), Fail> {
+    pub fn walk_body(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk) -> Result<(), Fail> {
         let b = w.b as usize;
-        let n = self.f.blocks[b].instrs.len();
+        let n = low.ssa.blocks[b].instrs.len();
         let mut k = 0;
-        let mut res = Ok(());
-        while k < n && res.is_ok() {
-            w.k = k as u32;
-            match classify_instr(self.f, &self.f.blocks[b].instrs[k]) {
-                Some(form) => {
-                    res = self.run_template(
-                        w,
-                        form,
-                        Site {
-                            form,
-                            b: b as u32,
-                            k: k as u32,
-                        },
-                    );
-                }
-                None => res = Err(fail("instruction outside the table", w)),
+        let mut res: Result<(), Fail> = Ok(());
+        while k < n {
+            let r = self.walk_instr(low, mf, atoms, w, b, k);
+            if let Err(e) = r {
+                res = Err(e);
+                k = n;
+            } else {
+                k += 1;
             }
-            k += 1;
         }
         res?;
         w.k = n as u32;
-        let form = match classify_term(self.f, self.atoms, &self.f.blocks[b].term) {
+        let f = &low.ssa;
+        let form = match classify_term(f, atoms, &f.blocks[b].term) {
             Some(fm) => fm,
             None => return Err(fail("terminator outside the table", w)),
         };
-        let r = self.run_template(
+        let r = self.run_template(low, mf, atoms, 
             w,
             form,
             Site {
@@ -1663,6 +1745,36 @@ impl<'a> Mx<'a> {
             return Err(fail("terminator template did not end the path", w));
         }
         Ok(())
+    }
+
+    /// Each parameter of an unlabelled block equals its (canonical) edge argument.
+    fn alias_params(&mut self, ps: &[ValId], args: &[ValId]) {
+        let mut i = 0;
+        while i < ps.len() && i < args.len() {
+            let c = self.canon(args[i].0);
+            self.alias[ps[i].0 as usize] = c;
+            i += 1;
+        }
+    }
+
+    /// Block `b` has a label in the final Mach.
+    pub fn is_labelled(&self, b: usize) -> bool {
+        b < self.label_at.len() && self.label_at[b] != NONE
+    }
+
+    /// `args[i]` is held in argument register `base + i`, for every `i`.
+    fn args_in_regs(&self, st: &AState, args: &[ValId], base: usize) -> bool {
+        let mut ok = base + args.len() <= self.ri.args.len();
+        let mut i = 0;
+        while ok && i < args.len() {
+            let reg = self.ri.args[base + i] as usize & 63;
+            let a = st.regs[reg];
+            if !self.holds(a, args[i]) {
+                ok = false;
+            }
+            i += 1;
+        }
+        ok
     }
 
     pub fn new_walk(&self, pc: usize, st: AState, b: u32) -> Walk {
@@ -1697,19 +1809,66 @@ impl<'a> Mx<'a> {
     }
 }
 
+/// Slot index of a tagged stack-slot root (`n` when it is not one or is outside `0..n`).
+fn root_slot_index(root: crate::abi::StackMapRoot, n: usize) -> usize {
+    let o = root.reg_or_slot as i32;
+    if root.loc_kind == GcLocKind::StackSlot
+        && root.root_kind == GcRootKind::TaggedTerm
+        && o >= 0
+        && o % 8 == 0
+        && ((o / 8) as usize) < n
+    {
+        (o / 8) as usize
+    } else {
+        n
+    }
+}
+
+fn is_reg_root(root: crate::abi::StackMapRoot, idx: i16) -> bool {
+    root.loc_kind == GcLocKind::PhysReg && root.root_kind == GcRootKind::TaggedTerm && root.reg_or_slot == idx
+}
+
 fn csr_is_root(roots: &[crate::abi::StackMapRoot], idx: i16) -> bool {
     let mut r = 0;
     let mut found = false;
     while r < roots.len() {
-        if roots[r].loc_kind == GcLocKind::PhysReg
-            && roots[r].root_kind == GcRootKind::TaggedTerm
-            && roots[r].reg_or_slot == idx
-        {
+        if is_reg_root(roots[r], idx) {
             found = true;
         }
         r += 1;
     }
     found
+}
+
+fn is_csr_word(a: Av) -> bool {
+    match a {
+        Av::Csr(_) => true,
+        _ => false,
+    }
+}
+
+/// An entry CSR word held anywhere but its own register `r`.
+fn csr_misplaced(csrs: &[u8], a: Av, r: usize) -> bool {
+    match a {
+        Av::Csr(i) => (i as usize) >= csrs.len() || csrs[i as usize] as usize != r,
+        _ => false,
+    }
+}
+
+/// Label of a `Jmp` (`NONE` for any other op).
+fn jmp_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jmp { label } => *label,
+        _ => NONE,
+    }
+}
+
+/// Label bound by a `Label` op (`NONE` for any other op).
+fn bound_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Label(l) => *l,
+        _ => NONE,
+    }
 }
 
 /// Some op is a non-tail BEAM call (`CallInd`, or `CallFunc` to a non-thunk).
@@ -1766,34 +1925,70 @@ pub fn elidable_entry_reds(f: &SsaFunction) -> bool {
     let mut ok = matches!(f.blocks[0].instrs[0], SsaInstr::RedsCheck { cost: 1 });
     let mut b = 0;
     while ok && b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            match blk.instrs[k] {
-                SsaInstr::ConstSmall { .. }
-                | SsaInstr::ConstAtom { .. }
-                | SsaInstr::ConstNil { .. }
-                | SsaInstr::Line { .. }
-                | SsaInstr::RedsCheck { .. } => {}
-                _ => ok = false,
-            }
-            k += 1;
-        }
-        match &blk.term {
-            SsaTerm::Return(_) | SsaTerm::Raise { .. } => {}
-            SsaTerm::Jump { target, .. } => {
-                if (target.0 as usize) <= b {
-                    ok = false;
-                }
-            }
-            _ => ok = false,
+        if !forward_straight_block(f, b) {
+            ok = false;
         }
         b += 1;
     }
     ok
 }
 
+fn straight_instr(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::Line { .. }
+        | SsaInstr::RedsCheck { .. } => true,
+        _ => false,
+    }
+}
+
+fn all_straight(instrs: &[SsaInstr]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < instrs.len() {
+        ok &= straight_instr(&instrs[k]);
+        k += 1;
+    }
+    ok
+}
+
+/// First instruction outside the table (`instrs.len()` when none).
+fn first_unclassified(f: &SsaFunction, instrs: &[SsaInstr]) -> usize {
+    let n = instrs.len();
+    let mut bad = n;
+    let mut k = 0;
+    while k < n {
+        let none = classify_instr(f, &instrs[k]).is_none();
+        if none & (bad == n) {
+            bad = k;
+        }
+        k += 1;
+    }
+    bad
+}
+
+/// Block `b` is call-free and leaves by a return, a raise or a forward jump.
+fn forward_straight_block(f: &SsaFunction, b: usize) -> bool {
+    let ok = all_straight(&f.blocks[b].instrs);
+    let fwd = match &f.blocks[b].term {
+        SsaTerm::Return(_) | SsaTerm::Raise { .. } => true,
+        SsaTerm::Jump { target, .. } => (target.0 as usize) > b,
+        _ => false,
+    };
+    ok && fwd
+}
+
 /// The F0 form of an instruction (`None`: outside the table).
+/// Continue the walk into the unlabelled block it falls into.
+fn fall_into(w: &mut Walk) {
+    w.b = w.fall;
+    w.k = 0;
+    w.fall = NONE;
+    w.done = false;
+}
+
 pub fn classify_instr(f: &SsaFunction, ins: &SsaInstr) -> Option<Form> {
     match ins {
         SsaInstr::Line { .. } => Some(Form::Line),
@@ -1882,7 +2077,7 @@ pub fn classify_term(f: &SsaFunction, atoms: &[alloc::string::String], t: &SsaTe
 pub fn uncovered_reason(
     f: &SsaFunction,
     atoms: &[alloc::string::String],
-    ri: &RegInfo,
+    nargs: usize,
 ) -> Option<&'static str> {
     if f.blocks.is_empty() {
         return Some("no blocks");
@@ -1890,43 +2085,51 @@ pub fn uncovered_reason(
     if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term {
         return Some("non-Term or multi-value return type");
     }
-    if f.blocks[0].params.len() > ri.args.len() {
+    if f.blocks[0].params.len() > nargs {
         return Some("parameters beyond the argument registers");
     }
     let mut b = 0;
-    let mut why: Option<&'static str> = None;
-    while b < f.blocks.len() && why.is_none() {
-        why = block_uncovered(f, atoms, b);
+    let mut bad = f.blocks.len();
+    while b < f.blocks.len() {
+        if bad == f.blocks.len() && !block_covered(f, atoms, b) {
+            bad = b;
+        }
         b += 1;
     }
-    if why.is_some() {
-        return why;
+    if bad < f.blocks.len() {
+        return block_uncovered(f, atoms, bad);
     }
     let mut v = 0;
+    let mut types_ok = true;
     while v < f.val_types.len() {
         let t = f.val_types[v];
-        if why.is_none() && t != ValType::Term && t != ValType::I64 {
-            why = Some("value type outside Term/I64");
+        if t != ValType::Term && t != ValType::I64 {
+            types_ok = false;
         }
         v += 1;
     }
-    why
+    if types_ok {
+        None
+    } else {
+        Some("value type outside Term/I64")
+    }
+}
+
+fn block_covered(f: &SsaFunction, atoms: &[alloc::string::String], b: usize) -> bool {
+    first_unclassified(f, &f.blocks[b].instrs) == f.blocks[b].instrs.len()
+        && classify_term(f, atoms, &f.blocks[b].term).is_some()
 }
 
 fn block_uncovered(f: &SsaFunction, atoms: &[alloc::string::String], b: usize) -> Option<&'static str> {
-    let blk = &f.blocks[b];
-    let mut k = 0;
-    let mut why: Option<&'static str> = None;
-    while k < blk.instrs.len() {
-        if why.is_none() && classify_instr(f, &blk.instrs[k]).is_none() {
-            why = Some(instr_name(&blk.instrs[k]));
-        }
-        k += 1;
+    let n = f.blocks[b].instrs.len();
+    let bad = first_unclassified(f, &f.blocks[b].instrs);
+    if bad < n {
+        Some(instr_name(&f.blocks[b].instrs[bad]))
+    } else if classify_term(f, atoms, &f.blocks[b].term).is_none() {
+        Some(term_name(&f.blocks[b].term))
+    } else {
+        None
     }
-    if why.is_none() && classify_term(f, atoms, &blk.term).is_none() {
-        why = Some(term_name(&blk.term));
-    }
-    why
 }
 
 pub fn instr_name(ins: &SsaInstr) -> &'static str {
