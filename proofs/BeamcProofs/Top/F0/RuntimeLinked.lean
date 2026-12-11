@@ -7,7 +7,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 The optimizer's soundness needs the runtime's ids of the caller-sensitive atoms (`erlang`,
 `load_nif`) to agree with the program's atom table (`FullSsa.Program.RuntimeLinked`). The
 program's table is the compiler's (`programExt_atomTable`), which is the linked table
-(`LinkAgrees`), and the runtime interns those atoms consistently with it
+(the loader premise `loadsAtoms` with `ATOMS-ENCODED`), and the runtime interns those atoms consistently with it
 (`NativeModel.InternedAtomsAgree`). A program need not mention `load_nif`: the lifter does not
 seed it, and the driver keeps the NIF API only for programs that mention it, so the runtime's id
 for it may lie past the table (`FullSsa.AtomIdAgrees`).

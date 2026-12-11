@@ -194,7 +194,7 @@ structure Prog where
   modAtom : Nat → Nat
   bifOfKey : Nat → Option (Nat × Nat × Nat)
   /-- The linked atom table: the name of each atom id. Its agreement with the runtime's atom
-  table is the existing link premise `LinkAgrees`, not a new trusted item. -/
+  table is the loader premise `loadsAtoms` with `ATOMS-ENCODED`, not a new trusted item. -/
   atomName : Nat → String
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=

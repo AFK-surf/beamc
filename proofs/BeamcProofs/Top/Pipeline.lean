@@ -154,6 +154,13 @@ structure Image where
   linker's placeholder bytes, and any other relocated instruction is stuck (fail-closed). Read
   from the object, never chosen by a proof (`DriverAgrees` ties it to the compiled image). -/
   relocs : List BeamcProofs.Sim.Reloc
+  /-- The atom table as loaded (`beamc_atom_table`): beamrt's `register_program` registers these
+  names at ids from 0 before anything else, on both load paths (the plain table,
+  `crates/beamrt/src/program.rs:413`; the packed one, `program.rs:408` →
+  `program/packed_atoms.rs:25`), through `atom::register_static_program_atoms`
+  (`crates/beamrt/src/atom.rs:402`); so atom immediates in the code mean these names. The second
+  data section `Image` carries (`IMAGE-DATA`). -/
+  atoms : List String
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`

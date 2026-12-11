@@ -75,6 +75,8 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (linkF0 : model.link = f0Link)
     (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
     -- OPEN-FIELDS-BEGIN
+    -- ATOMS-ENCODED (B2): the image's atom table is the lifter's (`check_atoms`' soundness)
+    (atomsEncoded : img.atoms = stF0.core.atom_table.val)
     -- CLOSED: inputLinks LinksWitness.f0_inputLinks
     -- CLOSED: lowLinks LinksWitness.f0_lowLinks
     -- CLOSED: liftLinks LiftWitness.f0_liftLinks
@@ -183,7 +185,8 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
         opAddr := opAddr
         encodedOps := encodedOps
         redsSites := redsSites }
-    { literalsTotal := LiteralsWitness.f0_literalsTotal model.link
+    { atomsEncoded := atomsEncoded
+      literalsTotal := LiteralsWitness.f0_literalsTotal model.link
       sourceProjects := sourceProjects
       bootExported := bootExported
       exportsEntered := exportsEntered

@@ -22,7 +22,7 @@ arguments and `FullRepr` is functional (`FullReprFunctional`, B3's `FullRepr.fun
 
 **Named premises** (see `Moves.lean`): `FullReprFunctional`, `HeapViewWriteOutside`, `AbiOk`;
 `modAgree` and `builtin` (assembly, from `Cert.WellFormed` and the `programExt` link), `f0`
-(the certificate), `bifOnly` (`R-RT-ApplyMfaPacked` with `LinkAgrees`), `xretNe` (the layout
+(the certificate), `bifOnly` (`R-RT-ApplyMfaPacked` with `loadsAtoms`), `xretNe` (the layout
 witness, B2).
 -/
 import BeamcProofs.Sim.F0.Shared

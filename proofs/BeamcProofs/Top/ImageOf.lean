@@ -58,5 +58,6 @@ def Image.ofCompiled (t : CompiledTables) : Image where
     ((t.exports.getD []).find? (fun e => e.1 == m && e.2.1 == f && e.2.2.1 == a)).bind
       (fun e => if e.2.2.2 = 0 then none else some e.2.2.2)
   relocs := t.relocs
+  atoms := t.atoms.getD []
 
 end BeamcProofs.Top
