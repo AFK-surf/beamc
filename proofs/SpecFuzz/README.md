@@ -47,6 +47,24 @@ compares unequal; malformed maps, bitstrings and floats are rejected).
 The station gate runs the spec side and the comparison against `otp.txt` with `--known`.
 It does not run in GitHub Actions.
 
+## Inline-BIF outcomes
+
+`scripts/specfuzz/inlinebif.sh <OTP root>` checks `inlineBifOutcome`
+(`BeamcProofs/Opt/FullPassSound/Fold/InlineBifOutcome.lean`), the reference outcome of the 16
+BIFs beamc inlines, success and error alike, against OTP. `inlinebif_gen.py` takes every
+`bif_answers.txt` answer of those BIFs and adds edge cases (`element` out of range or with a
+non-integer index, `hd` / `tl` of `[]` and non-lists, the size BIFs on the wrong type, `trunc` of
+integers and non-numbers, `math:sqrt` of negatives, non-numbers and integers too big for a
+double, the bitwise BIFs, `div` and `rem` on non-integers and by zero, `bsl` / `bsr` by bignum and
+negative amounts including `0 bsl` a bignum, and by 4194239, the last amount below the bound, where
+`±1` fit and `±2` raise `system_limit`), all evaluated by OTP (`ibev.erl`; the generator refuses an
+OTP whose `OTP_VERSION` is not 29.1.2). `spec_fuzz` evaluates `inlineBif <name>` cases with
+`inlineBifOutcome`, and `inlinebif_compare.py` compares the two byte for byte. Both sides render a
+returned integer of more than 100000 bits as `I~[-]<bits>:<low 64 bits>:<top 64 bits>` instead of
+decimal. The check fails (exit 1) on any MISMATCH, counting a missing or unevaluated result as one,
+and (exit 2) on malformed input or when one of the 16 BIFs lacks an agreeing success case or an
+agreeing error case.
+
 ## Module level
 
 `tools/diff-fuzz/diff_beam.py` compiles generated modules with OTP, runs them on OTP and as
