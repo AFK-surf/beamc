@@ -28,12 +28,6 @@ That evidence rests on two trusted links: the extraction is faithful (the Lean f
 Rust ones, `META-EXTRACT-*`), and Lean's compiled code computes what the definitions say (the
 interpreter and code generator, as for any `#eval`).
 
-Steps of `F0-RUN-TRACE` stated next to `RunTrace` (same evidence, same ASSUMED level):
-* `lift_prepare stF0.beam = ok (.Ok RunData.planF0)`: the lift plan of the run, the hypothesis
-  `prepared` of `F0.SourceWitness.f0_source` / `f0_sourceProgramOf` (F0 row 4). `--check`
-  re-evaluates the extracted `lift_prepare` on `stF0.beam` and compares the result with
-  `planF0`.
-
 ## Field register
 
 Each field of `RunTrace` and the `--check` lines (`DiffFuzzMain/F0RunDataCheck.lean`, printed as
@@ -46,6 +40,12 @@ no line is not checked by `--check`; the reason is given. A PR that adds a field
 | `compiled` | `rawF0`, `witnessF0`, `extraF0`, `stF0` (each `CompileSpec` stage is the extracted function's result on `rawF0`) | `finish`'s output `img`: see `image` |
 | `agrees` | none | a proof obligation (`agreesF0`), not data: waits for the read-back of the object's export table |
 | `image` | `CompiledData.tablesF0.text = rust TEXT`, `.stackMaps = rust STACKMAP rows (pc, frame size, roots)`, `.redsSites = rust REDS x86`, `.relocs = rust RELOC rows`, `.exports = rust FUNC (module, function, arity, xentry)`, `.atoms = stF0.mach.atom_table` | every part of `enc` that `Image.ofCompiled` reads |
+
+Steps of `F0-RUN-TRACE` stated next to `RunTrace` (same evidence, same ASSUMED level):
+* `lift_prepare stF0.beam = ok (.Ok RunData.planF0)`: the lift plan of the run, the hypothesis
+  `prepared` of `F0.SourceWitness.f0_source` / `f0_sourceProgramOf` (F0 row 4). `--check`
+  re-evaluates the extracted `lift_prepare` on `stF0.beam` and compares the result with
+  `planF0`.
 
 A non-zero headline obtained through `RunTrace.sound` holds **under `F0-RUN-TRACE`**. G0a (running
 the build in the kernel, or a stepwise equation proof) stays open.
