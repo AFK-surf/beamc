@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::mach::{AluOp, Cond, MachOp, ShiftOp, A64_REGS, FPR_BASE};
+use crate::mach::{tail_jump_reads, AluOp, Cond, MachOp, ShiftOp, A64_REGS, FPR_BASE};
 
 use super::super::aarch64::{
     A64Emitter, LR, OpsState, SP, XZR, addsub_imm, encode_bitmask, ldp_off, ldp_post,
@@ -28,7 +28,9 @@ fn tbz_op(ne: bool, rt: u8, bit: u32) -> u32 {
 }
 
 /// Returns `true` when `reg` is a non-allocatable scratch register (`s0`/`s1`) and is
-/// provably overwritten or hits a control/label boundary before any read on the fallthrough path.
+/// provably overwritten or hits a control boundary before any read on the fallthrough path.
+/// A label is not a boundary: the fallthrough path continues through it, and a dense
+/// jump-table dispatch label is followed by a `TailJmpInd` that reads `s0`.
 fn is_scratch_dead_after(reg: u8, rest: &[MachOp]) -> bool {
     if reg != A64_REGS.s0 && reg != A64_REGS.s1 {
         return false;
@@ -36,8 +38,8 @@ fn is_scratch_dead_after(reg: u8, rest: &[MachOp]) -> bool {
     let mut steps = 0usize;
     while steps < rest.len() && steps < 16 {
         match &rest[steps] {
-            MachOp::Label(_)
-            | MachOp::Ret
+            MachOp::Label(_) => {}
+            MachOp::Ret
             | MachOp::Jmp { .. }
             | MachOp::TailJmpFunc { .. }
             | MachOp::CallFunc { .. }
@@ -45,9 +47,10 @@ fn is_scratch_dead_after(reg: u8, rest: &[MachOp]) -> bool {
             | MachOp::Trap
             | MachOp::FrameExit { .. }
             | MachOp::GrowStack { .. } => return true,
-            MachOp::CallInd { reg: target, .. } | MachOp::TailJmpInd { reg: target, .. }
-                if *target != reg =>
-            {
+            MachOp::TailJmpInd { reg: target } if !tail_jump_reads(*target, A64_REGS.s0, reg) => {
+                return true;
+            }
+            MachOp::CallInd { reg: target, .. } if *target != reg => {
                 return true;
             }
             MachOp::MovRI { dst, .. }

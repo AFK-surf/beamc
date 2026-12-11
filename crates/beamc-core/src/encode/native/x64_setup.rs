@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 
 use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::{NativeThunk, X86_GROW_FRAME};
-use crate::mach::{AluOp, Cond, MachOp, FPR_BASE, X86_REGS};
+use crate::mach::{tail_jump_reads, AluOp, Cond, MachOp, FPR_BASE, X86_REGS};
 use crate::CompileError;
 
 use super::super::x86_64::{emit_primitive_id, X86Emitter};
@@ -217,9 +217,8 @@ fn is_x64_scratch_dead_depth(
             | MachOp::CallFunc { .. }
             | MachOp::CallRt { .. }
             | MachOp::GrowStack { .. } => return true,
-            MachOp::CallInd { reg: target, .. } | MachOp::TailJmpInd { reg: target, .. } => {
-                return *target != reg;
-            }
+            MachOp::TailJmpInd { reg: target } => return !tail_jump_reads(*target, X86_REGS.s0, reg),
+            MachOp::CallInd { reg: target, .. } => return *target != reg,
             MachOp::Jmp { label } => {
                 if depth == 0 {
                     return false;

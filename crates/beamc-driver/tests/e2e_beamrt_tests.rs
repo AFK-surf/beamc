@@ -365,6 +365,50 @@ fn e2e_wide_bitstring_match_sizes_take_the_failure_edge() {
     }
 }
 
+/// A dense switch whose lowest key is 0 (`select_val` on an untagged `bs_match` integer,
+/// `select_tuple_arity`) dispatches through a jump table that reads its index from `s0`; the
+/// peepholes must not fold away the copy of the key into `s0` (it took the default or a stale
+/// case, e.g. pgo's SCRAM-SHA-256 authentication request fell to the catch-all clause).
+/// Expected lines are OTP 29.1.2's.
+#[test]
+fn e2e_raw_dense_switch_keeps_the_jump_table_index() {
+    let expected = [
+        "{decode,{ok,authentication_ok}}",
+        "{decode,{ok,cleartext_password}}",
+        "{decode,{ok,{md5_password,<<\"salt\">>}}}",
+        "{decode,{ok,gss}}",
+        "{decode,{ok,{gss_continue,<<\"gss\">>}}}",
+        "{decode,{ok,{sasl,<<83,67,82,65,77,45,83,72,65,45,50,53,54,0,0>>}}}",
+        "{decode,{ok,{sasl_final,<<\"v=final\">>}}}",
+        "{decode,{error,<<0,0,0,13>>}}",
+        "{decode,{error,<<0,0,0,4>>}}",
+        "{sparse,a7}",
+        "{sparse,a3}",
+        "{sparse,a0}",
+        "{sparse,{b,<<\"rest\">>}}",
+        "{sparse,{error,<<0,0,0,1>>}}",
+        "{sparse,{error,<<0,0,0,11>>}}",
+        "{arity,t5}",
+        "{arity,t0}",
+        "{arity,t3}",
+        "{arity,t6}",
+        "{arity,t1}",
+        "{arity,other}",
+        "{arity,t2}",
+        "{arity,t4}",
+        "{arity,other}",
+    ];
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("raw_dense_switch_{oracle}"),
+            &[e2e_fixture("e2e_raw_dense_switch.beam")],
+            "e2e_raw_dense_switch",
+            oracle,
+        );
+        assert_eq!(lines(&run_exe(&exe, &[])), expected);
+    }
+}
+
 #[test]
 fn e2e_bs_ensure_at_least_subtracts_bits_before_unit_check() {
     let expected = [

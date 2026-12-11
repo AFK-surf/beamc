@@ -144,6 +144,7 @@ E2E_CASES = [
 for test, module, inputs in [
     ("e2e_wide_bitstring_match_sizes_take_the_failure_edge", "e2e_wide_bs", ()),
     ("e2e_bs_ensure_at_least_subtracts_bits_before_unit_check", "e2e_bs_ensure_at_least", ()),
+    ("e2e_raw_dense_switch_keeps_the_jump_table_index", "e2e_raw_dense_switch", ()),
     ("e2e_clauseless_receive_sleep_ignores_messages", "e2e_recv_sleep", ()),
     ("e2e_f2_more_than_16_x_registers_match_erl", "e2e_f2", ("e2e_f2.beam", "otp29_lists.beam")),
 ]:
