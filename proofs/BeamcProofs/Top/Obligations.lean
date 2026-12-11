@@ -362,9 +362,8 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   ISA meaning of control, call and runtime ops, relating the witnesses `spAt` / `place` / `frames`
   to native states, and the use of `gc_preserves_full` (C2) with the coverage it is handed
   (`GcCovered`, proved from the GC fields by `covers_full_of_selection`). -/
-  compose : (parts : BackendParts isa reds model block st img obj (linkExternal model.link)) →
-    parts.GcCovered → DriverAgrees obj img → model.Coherent →
-    BackendSim isa reds model obj parts.lowered
+  compose : backend.GcCovered → DriverAgrees obj img → model.Coherent →
+    BackendSim isa reds model obj backend.lowered
 
 /-- The stages chain into one resumable refinement of the optimizer's input by its output. -/
 theorem OptimizerParts.refines {runtime : Runtime World} {p q : ssa.SsaProgram}
