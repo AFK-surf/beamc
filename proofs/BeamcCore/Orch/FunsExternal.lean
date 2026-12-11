@@ -10,7 +10,7 @@ public import BeamcCore.Beam.Funs
 
 open Aeneas Aeneas.Std Result
 
-/-! The seven stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
+/-! The eight stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
 are the stage slices' translations of the same Rust functions. Hand-written, axiom-free. -/
 
 namespace BeamcCore.Orch
@@ -22,6 +22,15 @@ def beam.decode_module (raw : Slice Std.U8) :
   let r ← beamc_core.beam.decode_module raw
   match r with
   | .Ok m => ok (.Ok m)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
+/-- `beam::check_fragment` (Beam slice), the certified build's fragment check; `CompileError`
+converted as for `decode_module`. -/
+def beam.check_fragment (modules : Slice beamc_core.beam.BeamModule) (certified : Bool) :
+    Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
+  let r ← beamc_core.beam.check_fragment modules certified
+  match r with
+  | .Ok u => ok (.Ok u)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
 /-- `beam::take_reflection_chunks` (Reflect slice; `Top.take_reflection_chunks_strip`). -/

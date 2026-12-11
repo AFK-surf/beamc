@@ -111,6 +111,11 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
       ok mc ∧
     BeamcCore.Orch.mach_verify.linear.check_program_strict st.low target st.mach
       (alloc.vec.Vec.deref mc) = ok (.Ok ())
+  /-- The fragment check (`beam::check_fragment`, before lifting): in the certified build every
+  module passed `validate::check_fragment` (`Frontend.FragmentCheck`); otherwise it checks
+  nothing. -/
+  fragment : beamc_core.beam.check_fragment (alloc.vec.Vec.deref st.beam.modules) (certified mode) =
+    ok (.Ok ())
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
