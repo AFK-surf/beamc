@@ -67,4 +67,30 @@ theorem lane_of_silent {n : Nat} {s t : I.St} (run : SilentN I n s t)
     subst sameWorld same
     exact ih fun x reach j more => quiet x (by simpa using Star.step first reach) j more
 
+open BeamcProofs.Top (BlockExit RelSeg) in
+/-- **A block from a quiet run.** `n + 1` silent native steps from `x` to `x'`, every state before
+`x'` a quiet point, matched by `k ≥ 1` middle steps from `m` to `m'` with nothing owed, and `x'` a
+block start of `m'`: the first `n` steps are the lane, the state before `x'` is the exit. -/
+theorem exit_of_run {M : Type} {midEdge : M → Trace → M → Prop}
+    {midEnds : M → Trace → Final → Prop} {Block : EventState I.St World → M → Trace → Prop}
+    {n k : Nat} {x x' : I.St} {m m' : M} {trace : Trace} (run : SilentN I (n + 1) x x')
+    (quiet : ∀ u, Star I x [] u → ∀ j, SilentN I (j + 1) u x' → QuietPoint I abi reds costs u)
+    (pos : 0 < k) (path : RelSeg midEdge m k trace m')
+    (erased : BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents trace = [])
+    (world : World) (block : Block ⟨x', world⟩ m' []) :
+    ∃ u, Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
+      BlockExit (EventEdge I abi runtime reds costs) (EventFinal abi) midEdge midEnds Block m [] u := by
+  obtain ⟨u, init, last⟩ := run.split_last
+  have here : QuietPoint I abi reds costs u := quiet u init.star 0 (.succ last (.zero x'))
+  refine ⟨⟨u, world⟩, lane_of_silent init (fun v reach j more => quiet v reach (j + 1)
+    (more.snoc last)) world, ⟨fun {out v} stepped => ?_, fun ended => absurd ended here.not_final⟩⟩
+  obtain ⟨silent, sameWorld, step⟩ := here.edge stepped
+  have same : v.cpu = x' := here.det _ _ _ _ step last
+  obtain ⟨cpu, w⟩ := v
+  simp only at sameWorld same
+  subst sameWorld same silent
+  exact ⟨k, trace, m', [], pos, path, block, by
+    simp only [List.append_nil, erased]
+    rfl⟩
+
 end BeamcProofs.Sim

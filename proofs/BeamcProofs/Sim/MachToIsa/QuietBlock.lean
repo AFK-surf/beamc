@@ -55,6 +55,26 @@ theorem eq_of_zero {s t : L.St} (run : SilentN L 0 s t) : s = t := by
   cases run
   rfl
 
+/-- The last step of a run of `n + 1` silent steps. -/
+theorem split_last {n : Nat} {s t : L.St} (run : SilentN L (n + 1) s t) :
+    ∃ u, SilentN L n s u ∧ L.step u none t := by
+  induction n generalizing s with
+  | zero =>
+    cases run with
+    | @succ _ _ mid _ first rest => exact ⟨s, .zero s, (eq_of_zero rest) ▸ first⟩
+  | succ k ih =>
+    cases run with
+    | @succ _ _ mid _ first rest =>
+      obtain ⟨u, init, last⟩ := ih rest
+      exact ⟨u, .succ first init, last⟩
+
+/-- One more silent step at the end. -/
+theorem snoc {n : Nat} {s u t : L.St} (run : SilentN L n s u) (last : L.step u none t) :
+    SilentN L (n + 1) s t := by
+  induction run with
+  | zero v => exact .succ last (.zero t)
+  | succ first _ ih => exact .succ first (ih last)
+
 end SilentN
 
 end BeamcProofs.Sim
