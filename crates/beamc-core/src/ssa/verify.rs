@@ -504,6 +504,38 @@ fn edge_count(ins: &SsaInstr) -> u32 {
     }
 }
 
+/// The length `build_segments(f).slist` would have, counted without building it (as `u64`, so
+/// callers can bound it before the `u32`-indexed graph is built).
+pub fn segment_list_len(f: &SsaFunction) -> u64 {
+    let nb = f.blocks.len();
+    let mut n: u64 = 0;
+    let mut b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let Some(t) = instr_edge(&blk.instrs[k]) {
+                if (t.0 as usize) < nb {
+                    n += 1;
+                }
+                n += 1;
+            }
+            k += 1;
+        }
+        let mut ts = Vec::new();
+        term_succs(&blk.term, &mut ts);
+        k = 0;
+        while k < ts.len() {
+            if (ts[k].0 .0 as usize) < nb {
+                n += 1;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    n
+}
+
 fn build_segments(f: &SsaFunction) -> SegGraph {
     let nb = f.blocks.len();
     let mut base = Vec::with_capacity(nb);

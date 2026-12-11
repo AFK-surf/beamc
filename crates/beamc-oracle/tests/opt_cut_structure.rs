@@ -66,6 +66,20 @@ fn one(c: &mut Count, f: &SsaFunction) {
         x.paths[0].g_arms[0] = u32::MAX - 2;
         expect(c, "bad arm", f, &x, cut::REJECT_PATH);
     }
+    // A self-loop of one block turned into a stutter path (`f` never moves): a cycle of
+    // stutter paths, rejected even though each path is valid on its own.
+    let mut k = 0;
+    while k < id.paths.len() {
+        let q = &id.paths[k];
+        if q.end == PathEnd::Block(q.g_blocks[0]) {
+            let mut x = id.clone();
+            x.paths[k].f_blocks = Vec::new();
+            x.paths[k].f_arms = Vec::new();
+            expect(c, "stutter cycle", f, &x, cut::REJECT_STUTTER_CYCLE);
+            break;
+        }
+        k += 1;
+    }
     // Only the entry cut: wrong whenever some reachable block has two incoming edges, else the
     // paths now run through former cuts (still rejected).
     if f.blocks.len() > 1 {
@@ -143,4 +157,29 @@ fn identity_certificates_are_structurally_valid() {
     }
     assert!(c.misses.is_empty());
     assert!(c.funcs > 0);
+}
+
+#[test]
+fn segment_steps_must_move_forward() {
+    use beamc_core::opt_verify::seg::{check_segment, SegEnd, Segment, StepKind, SymStep, NONE};
+    let step = |kind: StepKind, next: u32| SymStep { kind, writes: Vec::new(), fails: NONE, exit: NONE, next };
+    let ok = Segment {
+        steps: vec![
+            step(StepKind::Branch { cond: 0, then_step: 1, else_step: 2 }, NONE),
+            step(StepKind::Float, 2),
+            step(StepKind::Join, 3),
+            step(StepKind::End, NONE),
+        ],
+        ends: vec![(3, SegEnd::Unreachable)],
+    };
+    assert!(check_segment(&ok));
+    let mut back = ok.clone();
+    back.steps[2].next = 1;
+    assert!(!check_segment(&back));
+    let mut self_branch = ok.clone();
+    self_branch.steps[0].kind = StepKind::Branch { cond: 0, then_step: 0, else_step: 2 };
+    assert!(!check_segment(&self_branch));
+    let mut unlisted = ok.clone();
+    unlisted.ends = Vec::new();
+    assert!(!check_segment(&unlisted));
 }

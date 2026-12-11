@@ -103,6 +103,13 @@ pub enum Node {
     PrimDesc(u32),
     /// Any other operation of a word (float ops, byte swaps, loads by index, division).
     Opaque(u32, u32, u32),
+    /// Read leaves of a segment (`opt_verify::seg`): the content of register `r` / the flags /
+    /// `width` bytes of memory at address node `addr`, in the state just before the step whose
+    /// node it is. Producers translate in advance and build values on these; the segment
+    /// engine substitutes the current state for them.
+    InReg(u32),
+    InFlags,
+    InMem(u32, u8),
 }
 
 pub struct Arena {
@@ -184,6 +191,9 @@ fn hash_node(n: &Node) -> u64 {
         Node::XRet => 20,
         Node::PrimDesc(n) => mix(21, n as u64),
         Node::Opaque(k, a, b) => mix(mix(mix(22, k as u64), a as u64), b as u64),
+        Node::InReg(r) => mix(33, r as u64),
+        Node::InFlags => 34,
+        Node::InMem(a, w) => mix(mix(35, a as u64), w as u64),
     }
 }
 

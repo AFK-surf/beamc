@@ -24,7 +24,12 @@
 //! The checks against this file's spec, never a re-run of the pass.
 
 // Aeneas-subset style (explicit `match`, plain argument lists) over clippy's idioms, as in `opt`.
-#![allow(clippy::match_like_matches_macro, clippy::single_match, clippy::too_many_arguments)]
+#![allow(
+    clippy::match_like_matches_macro,
+    clippy::single_match,
+    clippy::too_many_arguments,
+    clippy::slow_vector_initialization
+)]
 
 pub mod cut;
 pub mod derive;
@@ -59,7 +64,7 @@ pub const REJECT_VERIFY: u8 = 7;
 /// `g` exceeds the `u32` index bounds.
 pub const REJECT_SIZE: u8 = 8;
 
-const INDEX_LIMIT: u64 = 4294967295;
+pub(crate) const INDEX_LIMIT: u64 = 4294967295;
 
 fn is_const(ins: &SsaInstr) -> bool {
     matches!(
@@ -248,7 +253,7 @@ fn float_one(ar: &mut Arena, f: &SsaFunction, s: &mut Side, ins: &SsaInstr) -> O
     r
 }
 
-fn size_ok(g: &SsaFunction) -> bool {
+pub(crate) fn size_ok(g: &SsaFunction) -> bool {
     if g.blocks.len() as u64 >= INDEX_LIMIT || g.val_types.len() as u64 >= INDEX_LIMIT {
         return false;
     }

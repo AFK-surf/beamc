@@ -17,7 +17,30 @@
 //!   repeat: unroll), starting at the start cut's `f` block and ending as `end` says;
 //! * the paths cover every edge of every block they visit exactly where it ends a path, and
 //!   no path is listed twice;
-//! * invariant entries are sorted, in range and acyclic.
+//! * invariant entries are sorted, in range and acyclic;
+//! * no cycle of cuts consists only of paths with an empty `f` walk (stutter paths), so the
+//!   simulation's rank can decrease on `g` alone between two moves of `f`.
+//!
+//! Obligations of the symbolic part (R2), stated here because the certificate's meaning rests
+//! on them:
+//! * a `g` value read at a cut and not listed in its `eqs` stands for the `f` value of the same
+//!   id only if that `f` value is available at the cut's `f` block (its definition dominates
+//!   the block, or it is one of the block's parameters, or it is defined by a constant
+//!   instruction); otherwise the path is rejected (the certificate must list it);
+//! * every `f` value an `eqs` entry references is available at the cut's `f` block in the same
+//!   sense;
+//! * a path ending in `PathEnd::Exit` ends with exit terminators of the same kind on both sides
+//!   (return / raise / tail call / unreachable) whose operand symbols are equal.
+//!
+//! `validate_cut` (the certified path's entry, R4) runs, in order: the size bounds of `f` and
+//! `g` (`opt_verify::size_ok`, and `ssa::verify::segment_list_len(g) < 2^32`, the bound the
+//! segment graph's `u32` indices need) and `verify_code` on both (`REJECT_SIZE`,
+//! `REJECT_VERIFY`); `check_structure`; the facts: every `inv.facts` entry `(v, fact)` must equal
+//! `facts.vals[f.id][v]` of the `facts::check` result of the stage input (`REJECT_FACT`; a
+//! function outside `facts.accepted` has only `Any` rows), and when the stage input has a
+//! `TypeTest Float` (`input_has_float_test`, computed once per stage) a certificate with any
+//! fact entry is rejected (`REJECT_FLOAT_GATE`: a `Float` fact does not tell a boxed float from
+//! a raw `f64`, so the checker's soundness premise holds vacuously); then the symbolic part.
 //!
 //! The symbolic part (R2: barriers in order, floating instructions by symbol, the invariants at
 //! both ends of a path) runs only on a structurally valid certificate.
@@ -40,9 +63,12 @@
 
 use crate::ssa::verify::{instr_edge, term_succs};
 use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaTerm};
+use crate::witness::ValFact;
 use alloc::vec::Vec;
 
-use super::VALID;
+use super::{size_ok, INDEX_LIMIT, REJECT_SIZE, REJECT_VERIFY, VALID};
+use crate::opt::facts::Facts;
+use crate::ssa::verify::{segment_list_len, verify_code, VERIFY_OK};
 
 /// The cut list is unsorted, out of range, or lacks the entry pair.
 pub const REJECT_CUTS: u8 = 9;
@@ -54,6 +80,16 @@ pub const REJECT_PATH: u8 = 11;
 pub const REJECT_COVER: u8 = 12;
 /// An invariant entry is unsorted, out of range or cyclic.
 pub const REJECT_INV: u8 = 13;
+/// Some cycle of cuts consists only of paths with an empty `f` walk (`g` could loop while `f`
+/// never moves: no rank for the simulation).
+pub const REJECT_STUTTER_CYCLE: u8 = 14;
+/// A fact entry is not exactly `f`'s row of the verified facts table (G4).
+pub const REJECT_FACT: u8 = 15;
+/// The stage input has a `TypeTest Float` and the certificate states facts (Float gate).
+pub const REJECT_FLOAT_GATE: u8 = 16;
+/// The symbolic part (R2) is not implemented yet: nothing beyond the structure is checked, so
+/// nothing is accepted.
+pub const REJECT_PENDING: u8 = 17;
 
 pub const NONE: u32 = u32::MAX;
 
@@ -63,12 +99,14 @@ pub const NONE: u32 = u32::MAX;
 pub enum ValExpr {
     /// The value itself.
     Val(u32),
-    /// The unboxed `I64` of a fixnum term (ReprMap kind 1).
-    Unbox(u32),
-    /// The term of an unboxed `I64` value.
-    Box(u32),
-    /// The unboxed `F64` of a float term (ReprMap kind 2).
-    UnboxF(u32),
+    /// The unboxed `I64` of a fixnum term (ReprMap kind 1; `Prim.eval` `unboxI64`).
+    UnboxI64(u32),
+    /// The term of an unboxed `I64` value (`Prim.eval` `boxI64`).
+    BoxI64(u32),
+    /// The unboxed `F64` of a float term (ReprMap kind 2; `Prim.eval` `floatUnbox`).
+    UnboxF64(u32),
+    /// The float term of an unboxed `F64` value (`Prim.eval` `floatBox`).
+    BoxF64(u32),
     /// The value `f`'s constant instruction defining this value denotes.
     Const(u32),
     /// Element `k` of a tuple (ReprMap kind 3, sroa_phis).
@@ -91,21 +129,6 @@ pub enum Leaf {
     Absent,
 }
 
-/// `Fact.kind`: the value is a term holding a small integer (`facts::int_range` is known);
-/// `arg` unused (0).
-pub const FACT_FIXNUM: u32 = 1;
-/// `Fact.kind`: the value is a tuple of arity `arg` (`ValFact::Tuple { arity }`).
-pub const FACT_TUPLE_ARITY: u32 = 2;
-
-/// A fact of an `f` value the symbolic check may assume (G4): it must be one `facts::check`
-/// has verified for `f`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fact {
-    pub val: u32,
-    pub kind: u32,
-    pub arg: u64,
-}
-
 /// `op` is an `ssa_sym::ssa::OP_*` value operation of up to two operands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PureNode {
@@ -116,13 +139,15 @@ pub struct PureNode {
 
 /// The relation at one cut pair: `g` value `eqs[i].0` holds `eqs[i].1`; a `g` value not
 /// listed whose id `f` also has stands for that `f` value (ids kept by the pass). `facts` are
-/// facts of `f` values the symbolic check may assume (G4).
+/// facts of `f` values the symbolic check may assume (G4): entry `(v, fact)` is accepted only
+/// if `fact` is exactly `f`'s row `facts.vals[f][v]` of the `facts::check` result passed to
+/// `validate_cut` (no numbering of its own).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutInv {
     /// Ascending by `g` value id, no duplicates.
     pub eqs: Vec<(u32, ValExpr)>,
-    /// Ascending by `(val, kind)`.
-    pub facts: Vec<Fact>,
+    /// Ascending by `f` value id, no duplicates.
+    pub facts: Vec<(u32, ValFact)>,
 }
 
 /// Where a path's `f` walk ends.
@@ -477,9 +502,10 @@ fn leaf_ok(f: &SsaFunction, l: &Leaf, before: usize) -> bool {
 fn expr_ok(f: &SsaFunction, c: &CutCert, e: &ValExpr) -> bool {
     match e {
         ValExpr::Val(v)
-        | ValExpr::Unbox(v)
-        | ValExpr::Box(v)
-        | ValExpr::UnboxF(v)
+        | ValExpr::UnboxI64(v)
+        | ValExpr::BoxI64(v)
+        | ValExpr::UnboxF64(v)
+        | ValExpr::BoxF64(v)
         | ValExpr::Const(v)
         | ValExpr::TupleField(v, _)
         | ValExpr::MatchCtx(v) => fval_ok(f, *v),
@@ -510,12 +536,8 @@ fn inv_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
         }
         k = 0;
         while k < inv.facts.len() && code == VALID {
-            let x = &inv.facts[k];
-            let kind_ok = x.kind == FACT_FIXNUM || x.kind == FACT_TUPLE_ARITY;
-            let sorted = k == 0
-                || inv.facts[k - 1].val < x.val
-                || (inv.facts[k - 1].val == x.val && inv.facts[k - 1].kind < x.kind);
-            if !fval_ok(f, x.val) || !kind_ok || !sorted {
+            let v = inv.facts[k].0;
+            if !fval_ok(f, v) || (k > 0 && inv.facts[k - 1].0 >= v) {
                 code = REJECT_INV;
             }
             k += 1;
@@ -552,7 +574,63 @@ pub fn check_structure(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     if code == VALID {
         code = inv_ok(f, g, c);
     }
+    if code == VALID && stutter_cycle(g, &eg, c) {
+        code = REJECT_STUTTER_CYCLE;
+    }
     code
+}
+
+/// Is there a cycle of cuts made only of paths with an empty `f` walk? (Kahn's algorithm on
+/// the graph of such paths, start cut -> end cut: a cycle leaves nodes never freed.)
+fn stutter_cycle(g: &SsaFunction, eg: &Edges, c: &CutCert) -> bool {
+    let n = c.cuts.len();
+    let mut indeg: Vec<u32> = Vec::new();
+    indeg.resize(n, 0);
+    let mut from: Vec<u32> = Vec::new();
+    let mut to: Vec<u32> = Vec::new();
+    let mut p = 0;
+    while p < c.paths.len() {
+        let path = &c.paths[p];
+        if path.f_blocks.is_empty() {
+            // A structurally valid stutter path ends at a cut (`PathEnd::Block`).
+            let a = find_cut(&c.cuts, path.g_blocks[0]);
+            let tgt = walk(g, eg, &path.g_blocks, &path.g_arms);
+            let b = if tgt >= NONE - 1 { NONE } else { find_cut(&c.cuts, tgt) };
+            if a != NONE && b != NONE {
+                from.push(a);
+                to.push(b);
+                indeg[b as usize] += 1;
+            }
+        }
+        p += 1;
+    }
+    let mut work: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if indeg[i] == 0 {
+            work.push(i as u32);
+        }
+        i += 1;
+    }
+    let mut freed = 0;
+    let mut w = 0;
+    while w < work.len() {
+        let x = work[w];
+        freed += 1;
+        let mut e = 0;
+        while e < from.len() {
+            if from[e] == x {
+                let y = to[e] as usize;
+                indeg[y] -= 1;
+                if indeg[y] == 0 {
+                    work.push(y as u32);
+                }
+            }
+            e += 1;
+        }
+        w += 1;
+    }
+    freed < n
 }
 
 /// The certificate of a CFG-preserving pass: every block is a cut paired with itself, one
@@ -582,4 +660,45 @@ pub fn identity_cert(f: &SsaFunction) -> CutCert {
         b += 1;
     }
     CutCert { cuts, paths, inv, pure: Vec::new() }
+}
+
+/// The certified path's validator (module docs, R4). `facts` is the `facts::check` result of
+/// the stage input (the program `f` belongs to); `f.id` indexes it.
+pub fn validate_cut(f: &SsaFunction, g: &SsaFunction, cert: &CutCert, facts: &Facts, input_has_float_test: bool) -> u8 {
+    if !size_ok(f) || !size_ok(g) || segment_list_len(g) > INDEX_LIMIT {
+        return REJECT_SIZE;
+    }
+    if verify_code(f) != VERIFY_OK || verify_code(g) != VERIFY_OK {
+        return REJECT_VERIFY;
+    }
+    let mut code = check_structure(f, g, cert);
+    if code == VALID {
+        code = facts_ok(f, cert, facts, input_has_float_test);
+    }
+    if code == VALID {
+        code = REJECT_PENDING;
+    }
+    code
+}
+
+fn facts_ok(f: &SsaFunction, c: &CutCert, facts: &Facts, float_gate: bool) -> u8 {
+    let fi = f.id.0 as usize;
+    let mut code = VALID;
+    let mut i = 0;
+    while i < c.inv.len() && code == VALID {
+        let fs = &c.inv[i].facts;
+        if float_gate && !fs.is_empty() {
+            code = REJECT_FLOAT_GATE;
+        }
+        let mut k = 0;
+        while k < fs.len() && code == VALID {
+            let v = fs[k].0 as usize;
+            if fi >= facts.vals.len() || v >= facts.vals[fi].len() || facts.vals[fi][v] != fs[k].1 {
+                code = REJECT_FACT;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    code
 }
