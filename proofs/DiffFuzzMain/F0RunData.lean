@@ -3,18 +3,20 @@
 (`DiffFuzz/F0Stages.lean`) on x86-64 and AArch64, outside the kernel (the interpreter runs the
 compiled extracted functions; no `native_decide`), and print the values as the Lean source of
 `Top/F0/RunData.lean` / `RunDataA64.lean` (`proofs/scripts/f0-rundata.sh` assembles them).
-Inputs: `F0_BEAM` (path of `f0.beam`), `F0_EXTRA` (the function ids of `extra_external`,
-comma-separated, may be empty).
+Inputs: `F0_BEAM` (path of `f0.beam`), `F0_TRACE` (the Rust run, `tests/fixtures/f0/f0-trace.txt`:
+`extra_external`, the encoder's steps and function offsets, which are not extracted).
 -/
 import BeamcProofs.DiffFuzz.F0Stages
 
 open Lean Meta Aeneas Aeneas.Std
 open BeamcProofs.DiffFuzz.LeanSource
 
-open BeamcProofs.DiffFuzz.F0Stages in
-#eval show MetaM Unit from do
+open BeamcProofs.DiffFuzz.F0Stages
+
+def run : MetaM Unit := do
   let path := (← IO.getEnv "F0_BEAM").getD "../tests/fixtures/f0/f0.beam"
-  let extra := ((← IO.getEnv "F0_EXTRA").getD "").splitOn "," |>.filter (· ≠ "") |>.map String.toNat!
+  let trace ← readTrace
+  let extra := traceExtra trace
   let raw ← readRaw path
   let t0 ← IO.monoMsNow
   match stages .LinuxX86_64 [raw] extra, stages .LinuxAArch64 [raw] extra with
@@ -43,7 +45,25 @@ open BeamcProofs.DiffFuzz.F0Stages in
     IO.println s!"/-- `extra_external` of the Rust run (not extracted). -/\ndef extraF0 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId :=\n  {exSrc}\n"
     IO.println s!"/-- The stages on x86-64. -/\ndef stF0 : Stages :=\n  {stSrc}\n"
     IO.println s!"/-- The functions `f0` imports (`ImpT`), as atom ids of `stF0.core.atom_table`. -/\ndef f0Imports : List (Nat × Nat × Nat) :=\n  {impSrc}\n"
+    let stepsTy := mkApp (mkConst ``alloc.vec.Vec [Level.zero])
+      (mkApp (mkConst ``alloc.vec.Vec [Level.zero]) (mkConst ``BeamcCore.Verify.encode.verify.Step))
+    let steps := traceSteps trace "x86" st.mach.functions.val.length
+    let stepsA64 := traceSteps trace "a64" a64.mach.functions.val.length
+    unless stepsCover st.mach steps && stepsCover a64.mach stepsA64 do
+      IO.println "STAGE-ERROR the encoder steps do not cover the selected functions' ops"
+      return
+    let natList := mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)
+    IO.println s!"/-- The encoder's steps of each selected function (`encode_program_witness`, not extracted;\nthe Rust run's `STEP x86` lines). `off` is producer bookkeeping that `verify_encoded` does not\nread. -/\ndef stepsF0 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=\n  {← source stepsTy (toJson steps)}\n"
+    IO.println s!"/-- Each selected function's `text_offset` in the x86-64 text (the Rust run's `FUNCOFF x86`). -/\ndef funcOffsetsF0 : List Nat :=\n  {← source natList (toJson (traceFuncOffsets trace "x86"))}\n"
     IO.println "END"
     IO.println "BEGIN-A64"
     IO.println s!"/-- The stages on AArch64: those of x86-64 up to `lower_rt` (target-independent, checked\nwhen generated), then AArch64 selection. -/\ndef stF0A64 : Stages :=\n  \{ stF0 with mach := {a64Src} }\n"
+    IO.println s!"/-- The encoder's steps on AArch64 (the Rust run's `STEP a64` lines). -/\ndef stepsF0A64 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=\n  {← source stepsTy (toJson stepsA64)}\n"
+    IO.println s!"/-- Each selected function's `text_offset` in the AArch64 text (`FUNCOFF a64`). -/\ndef funcOffsetsF0A64 : List Nat :=\n  {← source natList (toJson (traceFuncOffsets trace "a64"))}\n"
     IO.println "END-A64"
+
+/-- `lake env lean --run DiffFuzzMain/F0RunData.lean` (no `#eval`, as `audit.sh` asks of runners). -/
+def main : IO Unit := do
+  initSearchPath (← findSysroot)
+  let env ← importModules #[{ module := `BeamcProofs.DiffFuzz.F0Stages }] {}
+  let _ ← run.run' {} |>.toIO { fileName := "F0RunData", fileMap := default } { env }

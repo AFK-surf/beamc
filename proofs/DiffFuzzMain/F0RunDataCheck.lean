@@ -14,9 +14,12 @@ open Lean Meta Aeneas Aeneas.Std
 open BeamcProofs.DiffFuzz.F0Stages
 open BeamcProofs.Top.F0.RunData
 
-#eval show IO Unit from do
+/-- `lake env lean --run DiffFuzzMain/F0RunDataCheck.lean` (no `#eval`, as `audit.sh` asks of
+runners). -/
+def main : IO Unit := do
   let path := (← IO.getEnv "F0_BEAM").getD "../tests/fixtures/f0/f0.beam"
-  let extra := ((← IO.getEnv "F0_EXTRA").getD "").splitOn "," |>.filter (· ≠ "") |>.map String.toNat!
+  let trace ← readTrace
+  let extra := traceExtra trace
   let raw ← readRaw path
   match stages .LinuxX86_64 [raw] extra, stages .LinuxAArch64 [raw] extra with
   | .error e, _ | _, .error e => throw (IO.userError s!"STAGE-ERROR {e}")
@@ -30,7 +33,14 @@ open BeamcProofs.Top.F0.RunData
       ("f0Imports", f0Imports == imports st),
       ("f0Link.names", f0Link.names == st.core.atom_table.val)]
     -- Against the Rust run of the same input.
-    let trace ← IO.FS.lines ((← IO.getEnv "F0_TRACE").getD "../tests/fixtures/f0/f0-trace.txt")
+    let checks := checks ++ [
+      ("stepsF0", toJson stepsF0 == toJson (traceSteps trace "x86" st.mach.functions.val.length)),
+      ("stepsF0A64", toJson stepsF0A64 == toJson (traceSteps trace "a64" a64.mach.functions.val.length)),
+      ("funcOffsetsF0", funcOffsetsF0 == traceFuncOffsets trace "x86"),
+      ("funcOffsetsF0A64", funcOffsetsF0A64 == traceFuncOffsets trace "a64"),
+      ("rust STEP covers stF0.mach ops", stepsCover stF0.mach stepsF0),
+      ("rust STEP covers stF0A64.mach ops", stepsCover stF0A64.mach stepsF0A64)]
+    let trace := trace.toArray
     let atoms : List String := match trace.toList.find? (·.startsWith "ATOMS ") with
       | some l => match Json.parse ("[" ++ (l.drop 6).toString ++ "]") >>= fromJson? with
         | .ok (xs : Array String) => xs.toList

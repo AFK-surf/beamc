@@ -13,11 +13,13 @@ Rust run).
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.DiffFuzz.LeanSource
+import BeamcCore.Verify.Types
 
 open Lean Meta Aeneas Aeneas.Std
 open BeamcProofs.DiffFuzz.LeanSource
 
 derive_json_closure BeamcProofs.Top.Stages BeamcCore.Opt.witness.ProgramWitness
+  BeamcCore.Verify.encode.verify.Step
 
 namespace BeamcProofs.DiffFuzz.F0Stages
 
@@ -75,5 +77,44 @@ def imports (st : BeamcProofs.Top.Stages) : List (Nat × Nat × Nat) :=
 def readRaw (path : String) : IO (Slice Std.U8) := do
   let b ← IO.FS.readBinFile path
   return slice (b.toList.map fun x => (⟨BitVec.ofNat _ x.toNat⟩ : Std.U8))
+
+/-! ## The Rust run (`tests/fixtures/f0/f0-trace.txt`): the parts that are not extracted -/
+
+abbrev Step := BeamcCore.Verify.encode.verify.Step
+
+def readTrace : IO (List String) := do
+  return (← IO.FS.lines ((← IO.getEnv "F0_TRACE").getD "../tests/fixtures/f0/f0-trace.txt")).toList
+
+/-- `EXTRA`: `extra_external`. -/
+def traceExtra (trace : List String) : List Nat :=
+  match trace.find? (·.startsWith "EXTRA") with
+  | some l => ((l.drop 6).toString.splitOn ",").filter (· ≠ "") |>.map String.toNat!
+  | none => []
+
+/-- `STEP <target> …`: the encoder's steps of each of the `n` selected functions. -/
+def traceSteps (trace : List String) (target : String) (n : Nat) : alloc.vec.Vec (alloc.vec.Vec Step) :=
+  let rows := trace.filterMap fun l => match l.splitOn " " with
+    | ["STEP", t, i, first, count, kind, out, phase, aux, off] =>
+      if t == target then
+        some (i.toNat!, (BeamcCore.Verify.encode.verify.Step.mk ⟨BitVec.ofNat _ first.toNat!⟩
+          ⟨BitVec.ofNat _ count.toNat!⟩ ⟨BitVec.ofNat _ kind.toNat!⟩ ⟨BitVec.ofNat _ out.toNat!⟩
+          ⟨BitVec.ofNat _ phase.toNat!⟩ ⟨BitVec.ofNat _ aux.toNat!⟩ ⟨BitVec.ofNat _ off.toNat!⟩ : Step))
+      else none
+    | _ => none
+  vec ((List.range n).map fun i => vec (rows.filterMap fun (j, st) => if j == i then some st else none))
+
+/-- `FUNCOFF <target> …`: each function's `text_offset`. -/
+def traceFuncOffsets (trace : List String) (target : String) : List Nat :=
+  match trace.find? (·.startsWith s!"FUNCOFF {target} ") with
+  | some l => ((l.drop (9 + target.length)).toString.splitOn ",").filter (· ≠ "") |>.map String.toNat!
+  | none => []
+
+/-- The steps of each function cover its Mach ops exactly, in order. -/
+def stepsCover (mach : BeamcCore.Mach.mach.PhysMachProgram) (steps : alloc.vec.Vec (alloc.vec.Vec Step)) :
+    Bool :=
+  mach.functions.val.length == steps.val.length &&
+  (mach.functions.val.zip steps.val).all fun (f, ss) =>
+    let (next, ok) := ss.val.foldl (fun (k, ok) st => (k + st.count.val, ok && st.first.val == k)) (0, true)
+    ok && next == f.ops.val.length
 
 end BeamcProofs.DiffFuzz.F0Stages
