@@ -1904,7 +1904,8 @@ pub fn certified_selection_gate() -> Result<(), crate::CompileError> {
 /// Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the program is compiled
 /// by core `compile_program_certified` (the function the top theorems are stated over) instead of
 /// this parallel pipeline; see `compile_certified` in `lib.rs`. In the build mode it fixes
-/// (`build_mode::CERTIFIED_BUILD`) the certified build does not run the optimizer.
+/// (`build_mode::CERTIFIED_BUILD`) the certified build runs only the proven optimizer stages,
+/// every change validated (`opt::optimize_certified`).
 pub fn set_certified_build(on: bool) {
     CERTIFIED_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
 }

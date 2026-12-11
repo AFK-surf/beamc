@@ -102,7 +102,7 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --certified                  certified build: for an object (-o x.o), the code and tables are
                                exactly what core compile_program_certified returns (the function
                                the top theorems are stated over: decode, lift, lower, select,
-                               encode; the certified build does not run the optimizer;
+                               encode; the certified build runs only proven optimizer stages;
                                verify_encoded always runs inside core); an
                                executable also gets the driver's entry glue, bundle tables and
                                symbol pruning. Core compiles sequentially; no build cache (an
@@ -467,9 +467,8 @@ fn main() {
         if beamc_driver::pipeline::gate_report_requested() {
             fail("--certified does not write the per-function gate report yet; unset BEAMC_GATE_REPORT");
         }
-        if beamc_driver::opt_verify_enabled() {
-            fail("--certified does not run the opt_verify wrappers (core's optimizer runs them off); drop --opt-verify / BEAMC_OPT_VERIFY");
-        }
+        // `--opt-verify` / `BEAMC_OPT_VERIFY` are allowed and redundant: the certified build's
+        // optimizer (`opt::optimize_certified`) always validates every change it takes.
         if let Err(e) = beamc_driver::pipeline::certified_selection_gate() {
             fail(e.message);
         }

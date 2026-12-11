@@ -15,7 +15,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 /// What the certified build computes for `raw`, stage by stage, as `compile_program_with` does
-/// in `CERTIFIED` mode at the production ends (`crates/beamc-core/src/lib.rs`: no optimizer).
+/// in `CERTIFIED` mode at the production ends (`crates/beamc-core/src/lib.rs`).
 /// The selected program, the image, each function's safepoint return addresses and the
 /// reduction sites.
 type Stages = (PhysMachProgram, encode::CompiledProgram, Vec<Vec<u32>>, Vec<(u32, u32)>);
@@ -27,8 +27,9 @@ fn stages(raw: &[u8], target: Target) -> Stages {
     let reflection = vec![module_reflection::ModuleReflection::from_parts(&module, attributes, compile, raw)];
     let program = beam::BeamProgram { modules: vec![module] };
     let core = ssa::lift_program(&program).expect("lift");
-    // Certified build: the optimizer does not run, only its IR contract check.
+    // Certified build: the IR contract check, then the certified optimizer.
     opt::wf::check_program(&core).expect("wf");
+    let core = opt::optimize_certified(&core, &w).expect("optimize_certified");
     let low = lower_rt::lower_program(&core, target).expect("lower");
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
     let machp = mach::select_and_validate_with_external(&low, target, &w.regalloc, &extra).expect("select");

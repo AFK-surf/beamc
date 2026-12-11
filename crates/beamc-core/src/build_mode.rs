@@ -20,6 +20,22 @@ pub const OPT_INLINE: u32 = 5;
 pub const OPT_DUAL_ABI: u32 = 6;
 pub const OPT_REDIRECT: u32 = 7;
 pub const OPT_SPEC_RETURN: u32 = 8;
+// Intraprocedural stages (one function at a time, same function count and signatures): the
+// ones `opt::optimize_certified` can run once they are proven (workflow C, C1–C4).
+pub const OPT_CLEANUP: u32 = 9;
+pub const OPT_FORWARD: u32 = 10;
+pub const OPT_FOLD: u32 = 11;
+pub const OPT_CANON_CMPS: u32 = 12;
+pub const OPT_PEEPHOLE: u32 = 13;
+pub const OPT_GVN: u32 = 14;
+pub const OPT_LICM: u32 = 15;
+pub const OPT_SINK: u32 = 16;
+pub const OPT_TCO: u32 = 17;
+pub const OPT_BSM_HOIST: u32 = 18;
+pub const OPT_SROA_PHIS: u32 = 19;
+pub const OPT_UNBOX: u32 = 20;
+/// One past the largest optimizer stage id (per-stage counter tables are this long).
+pub const OPT_STAGE_END: u32 = 21;
 
 // lower_rt stage ids (101–199, C2).
 pub const LOWER_SPLIT_WIDE_OPS: u32 = 101;
@@ -51,5 +67,10 @@ mod tests {
         assert!(stage_proven(CERTIFIED | OPT_VERIFY, OPT_SCHEDULE));
         assert!(stage_proven(CERTIFIED | OPT_VERIFY, OPT_REMAT));
         assert!(!stage_proven(CERTIFIED | OPT_VERIFY, OPT_SPEC_LOOPS));
+        let mut s = OPT_CLEANUP;
+        while s < OPT_STAGE_END {
+            assert!(!stage_proven(CERTIFIED_BUILD, s) && stage_proven(0, s));
+            s += 1;
+        }
     }
 }

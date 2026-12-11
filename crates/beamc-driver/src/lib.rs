@@ -619,7 +619,7 @@ impl<T> Drop for JoinOnDrop<T> {
 
 /// Certified build (`--certified`, lead ruling DRIVER-PIPELINE 2026-12-10): the image is exactly
 /// what core `compile_program_certified` returns, the function the top theorems are stated over
-/// (decode, lift, lower, select, encode, attach; the certified build does not run the optimizer).
+/// (decode, lift, certified optimizer, lower, select, encode, attach).
 /// The driver only inflates gzip inputs, puts the modules in [`canonical_module_order`] and
 /// computes the oracle witness, which core validates (untrusted, as everywhere). None of the
 /// driver's own parallel pipeline runs: no function masks (tree-shake keeps whole modules), no

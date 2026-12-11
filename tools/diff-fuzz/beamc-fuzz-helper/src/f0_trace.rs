@@ -40,11 +40,12 @@ pub fn f0_trace(path: &str) {
     })
     .expect("lift");
     opt::wf::check_program(&core).expect("wf");
+    let core = opt::optimize_certified(&core, &witness).expect("optimize_certified");
     let low = lower_rt::lower_program(&core, target).expect("lower");
     // `extra_external` as `ProductionEnds::extra_external` computes it inside
     // `compile_program_certified` (crates/beamc-core/src/lib.rs). The ends are crate-private, so
     // this replays the certified pipeline up to `lower_rt`; it has to follow
-    // `compile_program_with` (no optimizer in the certified build) if that changes.
+    // `compile_program_with` (wf check, then `opt::optimize_certified`) if that changes.
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
     println!("EXTRA {}", join(extra.iter().map(|f| f.0)));
     let out = beamc_core::compile_program_certified(&[&bytes], target, &witness).expect("compile");
