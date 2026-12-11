@@ -143,7 +143,7 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     simp [m', rspMState, aluVal, hsp]
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true }
       ((t.cpu.alu .Sub 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 236#u8 frame.val).length) :=
-    IsaMachEvRelX86.moveSp (ms := { ms with entered := true }) (W := W)
+    IsaMachEvRelX86.moveSp (ms := { ms with entered := true })
       (show IsaMachEvRelX86 mabi prog { ms with entered := true } t.cpu from rel) frames
       ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
         rspMState_regsRel rel.match_.2 .Sub _ _⟩
