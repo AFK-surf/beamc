@@ -185,10 +185,19 @@ theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
 `backend_cache` caches, and repacks stack maps, `pcln`, literals and boot tables in `obj_*`
 (about 9k lines, not extracted). Removed by B2's `verify_object_tables` (V1.7d), which decodes
 the final section bytes and compares them with the `compile_program` image. The caches are
-outside the certified build (`SCOPE-NOCACHE`), so no cache-key argument is needed. -/
+outside the certified build (`SCOPE-NOCACHE`), so no cache-key argument is needed.
+
+The loaded text is the image's text followed by padding (`img.text ++ pad`): the object writer pads
+`.text` with nops to 64 bytes and records no unpadded length, so equality is false on every real
+object (B2, #1145). The padding is left arbitrary: the ISA semantics read code only through
+`X86BytesAt` / `fetch32`, which are stable under appending bytes (an instruction of `img.text`
+decodes the same in `img.text ++ pad`); a native run that reaches the padding is a run the
+backend obligations must exclude or simulate either way. `redsSites` is the model's view of the
+image's reduction-check sites, not a section the loader reads: the object stores no such table, so
+an `obj` built from the written object takes the image's sites (B2's F0 readback does). -/
 def DriverAgrees (obj img : Image) : Prop :=
-  obj.text = img.text ∧ obj.stackMap = img.stackMap ∧ obj.redsSites = img.redsSites ∧
-    obj.entries = img.entries
+  (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧
+    obj.redsSites = img.redsSites ∧ obj.entries = img.entries
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
