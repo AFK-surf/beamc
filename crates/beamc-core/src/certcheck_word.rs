@@ -12,7 +12,7 @@
 //!
 //! | row | node | word | premises |
 //! |---|---|---|---|
-//! | `W_CONST` (7) | `Int c` (fixnum) / `AtomC a` / `NilC` / `I64C` / `BoolC` / `F64C` / `LitC l` | `(c << 4) \| 15` / `(a << 6) \| 0x0B` / `0x1B` / bits / 0, 1 / bits / `Literal l` | `Int`: `-2^59 <= c < 2^59` |
+//! | `W_CONST` (7) | `Int c` (fixnum) / `AtomC a` / `NilC` / `I64C` / `BoolC` / `F64C` | `(c << 4) \| 15` / `(a << 6) \| 0x0B` / `0x1B` / bits / 0, 1 / bits | `Int`: `-2^59 <= c < 2^59`; `LitC` has no row in v0 (fails closed until R14) |
 //! | `W_I64_ARITH` | `ADD_I64[_WRAP]`, `SUB_I64[_WRAP]` | `a ± b` | checked forms: their no-failure literal (the row ran) |
 //! | `W_TERM_ADD` (1) | `ADD_TERM a b` | `a + b - 15` | `small a`, `small b`, `¬ovf(a + (b - 15))` |
 //! | `W_TERM_SUB` (2) | `SUB_TERM a b` | `a - (b - 15)` | `small a`, `small b`, `¬ovf(a - (b - 15))` |
@@ -227,7 +227,8 @@ fn row(ar: &mut Arena, lits: &Lits, memo: &[(u32, u32)], n: u32, epoch: u32) -> 
         Node::I64C(c) => ar.imm(c as u64),
         Node::BoolC(b) => ar.imm(if b { 1 } else { 0 }),
         Node::F64C(b) => ar.imm(b),
-        Node::LitC(l) => ar.intern(Node::Literal(l)),
+        // Boxed literal words need DenoteW's constant area (L2 batch R14): fail closed in v0.
+        Node::LitC(_) => NONE,
         Node::Op(op, a0, b0) => {
             let a = if a0 == NONE { NONE } else { memo_get(memo, a0) };
             let b = if b0 == NONE || op == OP_TUPLE_GET { NONE } else { memo_get(memo, b0) };
@@ -412,6 +413,8 @@ mod tests {
         assert_eq!(wexpand(&mut ar, &lits, x, 0, &mut w), NONE);
         let big = ar.intern(Node::Int(1i64 << 60));
         assert_eq!(wexpand(&mut ar, &lits, big, 0, &mut w), NONE);
+        let lit = ar.intern(Node::LitC(0));
+        assert_eq!(wexpand(&mut ar, &lits, lit, 0, &mut w), NONE);
     }
 
     #[test]
