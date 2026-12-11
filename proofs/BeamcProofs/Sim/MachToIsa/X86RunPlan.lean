@@ -359,7 +359,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (Block := X86Block code mabi prog ret dep)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inr (Or.inl ⟨_, rfl, pending, ?_, ?_, ?_⟩)⟩
+    ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, ?_, ?_, ?_⟩)⟩
   · show (x₂.mem.read64 (x₂.r 4)).toNat = ret
     rw [mem₂, sp₂, hsp, hb', landing]
   · show (x₂.ret.r 0) = _
