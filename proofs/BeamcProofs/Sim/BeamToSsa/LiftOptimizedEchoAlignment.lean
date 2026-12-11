@@ -4,6 +4,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftEchoCompile
 import BeamcProofs.Sim.BeamToSsa.LiftEchoFixtureEmission
 import BeamcProofs.Sim.BeamToSsa.LiftParallel
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
+import BeamcProofs.Sim.BeamToSsa.LiftResumable
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
 
@@ -107,7 +108,7 @@ theorem echoSourceCovered {raw : SourceProgram} (rows : EchoSourceRows raw)
     obtain rfl := Option.some.inj fetched
     exact ⟨by simp [LiftRename.sourceOperands, LiftRename.referenceOperands, LiftRename.LiteralFixed], trivial⟩
 
-private def echoFolded (raw : SourceProgram) (ids : LiftSourceNames.ModuleNames) : SourceProgram :=
+def echoFolded (raw : SourceProgram) (ids : LiftSourceNames.ModuleNames) : SourceProgram :=
   LiftIndirect.foldClosureTails (fun _ => false) (LiftSourceNames.canonicalModules ids raw)
 
 private theorem echoFoldedRows {raw : SourceProgram} (rows : EchoSourceRows raw)
@@ -335,5 +336,51 @@ theorem echoSequential {plan : LiftPlan}
     change i < 1 at inside
     obtain rfl : i = 0 := by omega
     simp [LiftAssembly.poolPrefix]
+
+/-- **The lift hop from the echo entries** (R10 witness of `LiftResumable.ResumableCoverage`,
+under the rows and the body site that `production_echo_resumableHop` discharges on the real lift):
+the echo fixture's coupled coverage (`echoAlignment`, from the lifter's production rows) has no
+suspension, so it is a resumable coverage. From the source entry `echoSourceStart` and the target
+entry `echoSSAStart`, quiet prefixes reach an aligned pair from which the lifted echo function
+refines its BEAM source as a `ResumableHop`. -/
+theorem echoResumableHop (atoms : alloc.vec.Vec String) (raw : SourceProgram)
+    (ids : LiftSourceNames.ModuleNames) (rows : EchoSourceRows raw)
+    (site : LiftMixed.FrameSite (echoCore atoms) echoSourceBody.frame echoSSABody.frame) :
+    ∃ s t ns nt sourceEvents targetEvents,
+      Segment (sourceStep echoRuntime (echoFolded raw ids)) echoSourceStart ns sourceEvents s ∧
+      eraseRuntimeEvents sourceEvents = [] ∧
+      Segment (LiftSsaExt.step echoRuntime (echoTarget atoms)) echoSSAStart nt targetEvents t ∧
+      eraseRuntimeEvents targetEvents = [] ∧
+      Nonempty (BeamcProofs.Top.ResumableHop (LiftSsaExt.step echoRuntime (echoTarget atoms))
+        (sourceStep echoRuntime (echoFolded raw ids)) t s) := by
+  obtain ⟨s, t, ns, nt, sourceEvents, targetEvents, path, sourceQuiet, targetPath, targetQuiet,
+    ⟨coverage⟩⟩ := echoAlignment atoms raw ids rows site
+  rw [echoRenamedStart] at path
+  obtain ⟨first, last⟩ := echoSourceSteps (echoFoldedRows rows ids)
+  -- Every state reached from the start is the start or the body: neither suspends.
+  have quiet : ∀ u, Reachable (sourceStep echoRuntime (echoFolded raw ids)) echoSourceStart u →
+      ∀ events u', sourceStep echoRuntime (echoFolded raw ids) u ≠ .blocked events u' := by
+    intro u reached events u' blocked
+    obtain ⟨_, steps⟩ := reached
+    cases steps with
+    | refl => rw [first] at blocked; cases blocked
+    | next step rest =>
+      rw [first] at step
+      obtain ⟨rfl, rfl⟩ := TracedStep.next.inj step
+      obtain rfl := reachable_done last ⟨_, rest⟩
+      rw [last] at blocked; cases blocked
+  have segSteps : ∀ {a b : State Unit} {n : Nat} {tr : Trace},
+      Segment (sourceStep echoRuntime (echoFolded raw ids)) a n tr b →
+      Steps (sourceStep echoRuntime (echoFolded raw ids)) a tr b := by
+    intro a b n tr seg
+    induction seg with
+    | nil => exact .refl _
+    | cons first' _ ih => exact .next first' ih
+  have toS := segSteps path
+  refine ⟨s, t, ns, nt, sourceEvents, targetEvents, path, sourceQuiet, targetPath, targetQuiet,
+    ⟨(LiftResumable.ResumableCoverage.ofNoSuspension coverage ?_).hop ⟨rfl, rfl⟩⟩⟩
+  intro u reached
+  obtain ⟨_, su⟩ := reached
+  exact quiet u ⟨_, toS.append su⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho
