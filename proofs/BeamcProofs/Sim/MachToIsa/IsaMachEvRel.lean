@@ -37,10 +37,12 @@ computed from P3's `stepsF0` / `stepsF0A64` and `text_offset` (V2 makes `progS.r
 function in B5), so no separate agreement proof is needed; the model value B5's witnesses carry
 today is replaced, not related.
 
-**The boot frame (V2, G1).** `ret` / `retSaved` quantify over every ghost frame, so the boot frame
-is covered by a G1 clause: the return address the spawn trampoline leaves for the entry function
-(x86-64: at the entry SP; AArch64: in x30) equals `prog.retAddr fr.func fr.retOp` of the boot frame
-`fr` that `MachEv.Init` creates, with `fr.sp` the entry SP.
+**The boot frame (G1).** The boot frame is not a ghost frame: `MachEv.Init` has `frames = []`, and
+its return word is `MachEv`'s own `raOf = prog.entryRet` (`Init`), carried afterwards by
+`retAddrAt … getD prog.entryRet` (`MachRel.lean`). `match_`'s `RegsRel*` (memory word for word,
+`x30` tracked) makes it the ISA's return word too, so no relation clause is needed for it. The boot
+lemmas are `isaMachEvRel_boot_x86` / `isaMachEvRel_boot_a64` (`Sim/MachToIsa/BootRel.lean`), from
+G1 (`BootEnteredCore`, `Sim/MachToIsa/BootEntered.lean`, `ExportBoot.entered_isa`).
 
 Not in the relation (per-edge premises, as now): the bytes of the op or site at the pc
 (`ENCODE`, `ENC-STUB-BYTES`), the call targets (`hra` / `hent` / `htgt`, B2's layout witness),
@@ -77,16 +79,12 @@ over the pre-link text, so the ISA side of the first hop is `x86LTSR code relocs
   guarded by `f0-rundata.sh --check`); that the linker resolves `S` to the runtime function is
   `TCB-LINK`.
 
-**Boot (P2's G2)**: `isaMachEvRel_boot`, to be stated with G1 (the ISA-level `ExportBoot.entered`
-clauses, drafted alongside: SP in `[stackLo + guard, stackTop]` and 16-aligned at entry,
-`stack_limit` in `[stackLo + stackGuard, SP]`, the return address `entryRet` (x86: at SP;
-AArch64: in x30), ctx register = `ctxAddr`, arguments in `cArgs` with `FullRepr`, `Separated`):
-from them the relation holds of the entry state with `MachEv.Init` and an empty frame list.
-Against P2's `BootNative` (`Top/F0/BootEntry.lean`): `outer.related native s0 []` and `Init` are
-proved from G1 through this relation; that native enters function `g` is the relation's pc clause
-at op 0 (entry pc = `prog.retAddr g 0`, from `img.entries` and the layout: B2 / P3's
-`stepsF0` + `text_offset`); `LaneRepr` of the argument registers, `world` and `mailbox` are G1
-clauses restated (the trampoline's contract, R-RT-BOOT-RET / META-LOAD), not proved here.
+**Boot (G2)**: `isaMachEvRel_boot_x86` / `_a64` (`Sim/MachToIsa/BootRel.lean`): from G1 on an ISA
+state at op 0 of `g` (the image's entry is the x-entry stub, `encode_xentry`, which loads the
+arguments from `ctx.x_regs`; B4's first hop runs it), the relation holds of `bootState` with
+`MachEv.Init`. Against P2's `BootNative` (`Top/F0/BootEntry.lean`): `outer.related native s0 []`
+comes from B4's boot lemma for the first hop; `LaneRepr` of the argument registers, `world` and
+`mailbox` from G1's `args` / `world` / `mailbox` through the stub.
 -/
 import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
 import BeamcProofs.Sim.MachToIsa.A64GrowMachEv
