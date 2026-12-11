@@ -919,7 +919,7 @@ private theorem intBranchUnbox_check_blocks :
     opt.wf.Ctx.want, opt.wf.Ctx.want_type, hty2, hty0, hty1, htryOk, hvalNeBoolBool, hvalNeI64I64,
     hvalEqI64Raw, hvalEqI64, hintLikeI64, Bool.false_eq_true, k_usize_add 2#usize 1#usize 3#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (3#usize < 3#usize) by decide, ↓reduceIte, bind_ok, htryOk,
-    opt.wf.Ctx.term, hty2, hvalNeBoolBool, Bool.false_eq_true, k_vec_deref, opt.wf.Ctx.edge, lift,
+    opt.wf.Ctx.term, opt.wf.Ctx.want_type, hty2, hvalEqBool, hvalNeBoolBool, Bool.false_eq_true, k_vec_deref, opt.wf.Ctx.edge, lift,
     k_cast_u32_usize 1#u32 1#usize rfl, hblksLen, show ¬ (1#usize ≥ 3#usize) by decide,
     hblks1, intBranchUnboxBlk1, k_slice_len1, k_vec_len1,
     show ((1#usize : Usize) != 1#usize) = false by decide, opt.wf.Ctx.edge_loop]
@@ -1061,11 +1061,92 @@ private theorem intBranchUnbox_address_taken :
     have hmem : bmem bs1 0 = true := by rw [hbs1m]; simp
     simpa using congrArg Result.ok hmem
 
-/-- The atom-bound sweep of `check_program_globals` (every BIF atom below the table size):
-the fixture has no BIF call, so every row passes. -/
+/-- `ctx_params.has_start_match`: the fixture has no `BsStartMatch`. -/
+private theorem intBranchUnbox_ctx_has_start :
+    opt.ctx_params.has_start_match intBranchUnboxFn = ok false := by
+  unfold opt.ctx_params.has_start_match opt.ctx_params.has_start_match_loop0
+  simp only [opt.ctx_params.has_start_match_loop0.body, opt.ctx_params.has_start_match_loop0_loop0,
+    opt.ctx_params.has_start_match_loop0_loop0.body, intBranchUnboxFn]
+  repeat (rw [loop.eq_1]; simp only [↓reduceIte, Bool.false_eq_true, bind_ok, k_vec_len0,
+    k_vec_len3, k_vec_len4, k_vec_idx0, k_vec_idx1, k_vec_idx2, k_vec_idx3, intBranchUnboxBlk0,
+    intBranchUnboxBlk1, intBranchUnboxBlk2, show (0#usize < 3#usize) by decide,
+    show (1#usize < 3#usize) by decide, show (2#usize < 3#usize) by decide,
+    show (0#usize < 4#usize) by decide, show (1#usize < 4#usize) by decide,
+    show (2#usize < 4#usize) by decide, show (3#usize < 4#usize) by decide,
+    show ¬ (0#usize < 0#usize) by decide, show ¬ (1#usize < 1#usize) by decide,
+    show ¬ (3#usize < 3#usize) by decide, show ¬ (4#usize < 4#usize) by decide,
+    show (0#usize < 1#usize) by decide, k_usize_add 0#usize 1#usize 1#usize rfl,
+    k_usize_add 1#usize 1#usize 2#usize rfl, k_usize_add 2#usize 1#usize 3#usize rfl,
+    k_usize_add 3#usize 1#usize 4#usize rfl])
+
+private theorem intBranchUnbox_ctx_queue (p : ssa.SsaProgram) (acc : opt.ctx_params.Acceptance) :
+    opt.ctx_params.queue_sites p acc intBranchUnboxFn = ok acc := by
+  unfold opt.ctx_params.queue_sites
+  rw [intBranchUnbox_ctx_has_start]
+  simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+
+private theorem intBranchUnbox_ctx_accepted (p : ssa.SsaProgram) (acc : opt.ctx_params.Acceptance) :
+    opt.ctx_params.sites_accepted p acc intBranchUnboxFn = ok (true, acc) := by
+  unfold opt.ctx_params.sites_accepted
+  rw [intBranchUnbox_ctx_has_start]
+  simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]
+
+/-- The cross-procedural match-context sweep of `check_program_globals`
+(`ctx_params::first_bad_ctx_call`): the fixture has no `BsStartMatch`, so no call site is
+queued and every function's call sites are accepted. -/
+private theorem intBranchUnbox_ctx_none :
+    opt.ctx_params.first_bad_ctx_call intBranchUnboxProg = ok none := by
+  obtain ⟨s0, hs0, -⟩ := BeamcCore.Opt.InterfProofs.new_spec 0#usize
+  have hempty : alloc.vec.Vec.is_empty intBranchUnboxFn.blocks = ok false := by
+    simp [intBranchUnboxFn, alloc.vec.Vec.is_empty]
+  have hblk0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      intBranchUnboxFn.blocks 0#usize = ok intBranchUnboxBlk0 := rfl
+  have hparams : intBranchUnboxBlk0.params.len = 0#usize := rfl
+  obtain ⟨base, hslots⟩ : ∃ base,
+      opt.ctx_params.param_slots intBranchUnboxProg = ok (base, 0#usize) := by
+    unfold opt.ctx_params.param_slots opt.ctx_params.param_slots_loop
+    simp only [intBranchUnboxProg, opt.ctx_params.param_slots_loop.body]
+    rw [loop.eq_1]; simp only [↓reduceIte, bind_ok, k_vec_len1, k_vec_with_capacity, k_vec_push0,
+      k_vec_idx0, show (0#usize < 1#usize) by decide, hempty, Bool.false_eq_true, hblk0, hparams,
+      k_usize_add 0#usize 0#usize 0#usize rfl,
+      k_usize_add 0#usize 1#usize 1#usize rfl]
+    rw [loop.eq_1]; simp only [↓reduceIte, bind_ok, k_vec_len1, show ¬ (1#usize < 1#usize) by decide]
+    exact ⟨_, rfl⟩
+  unfold opt.ctx_params.first_bad_ctx_call
+  -- `accepted` starts with every slot set (there are none)
+  simp only [hslots, hs0, bind_ok, k_prod_cases]
+  unfold opt.ctx_params.first_bad_ctx_call_loop0
+  rw [loop.eq_1]; simp only [opt.ctx_params.first_bad_ctx_call_loop0.body, ↓reduceIte, bind_ok,
+    show ¬ (0#usize < 0#usize) by decide]
+  -- queue every call site: nothing is queued
+  unfold opt.ctx_params.first_bad_ctx_call_loop1
+  rw [loop.eq_1]; simp only [opt.ctx_params.first_bad_ctx_call_loop1.body, ↓reduceIte, bind_ok,
+    intBranchUnboxProg, k_vec_len1, show (0#usize < 1#usize) by decide, k_vec_idx0, intBranchUnbox_ctx_queue,
+    k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]; simp only [↓reduceIte, bind_ok, k_vec_len1, show ¬ (1#usize < 1#usize) by decide,
+    k_prod_cases]
+  -- one round over the empty queue, then no change
+  unfold opt.ctx_params.first_bad_ctx_call_loop2
+  rw [loop.eq_1]; simp only [opt.ctx_params.first_bad_ctx_call_loop2.body, ↓reduceIte, bind_ok,
+    show (0#usize ≤ 0#usize) by decide, k_usize_add 0#usize 1#usize 1#usize rfl,
+    opt.ctx_params.first_bad_ctx_call_loop2_loop0]
+  rw [loop.eq_1]; simp only [opt.ctx_params.first_bad_ctx_call_loop2_loop0.body, ↓reduceIte,
+    bind_ok, k_vec_new, k_vec_len0, show ¬ (0#usize < 0#usize) by decide, k_prod_cases]
+  rw [loop.eq_1]; simp only [↓reduceIte, bind_ok, Bool.false_eq_true]
+  -- every function's call sites are accepted
+  unfold opt.ctx_params.first_bad_ctx_call_loop3
+  rw [loop.eq_1]; simp only [opt.ctx_params.first_bad_ctx_call_loop3.body, ↓reduceIte, bind_ok,
+    k_vec_len1, show (0#usize < 1#usize) by decide, k_vec_idx0, intBranchUnbox_ctx_accepted,
+    k_usize_add 0#usize 1#usize 1#usize rfl, k_prod_cases]
+  rw [loop.eq_1]; simp only [↓reduceIte, bind_ok, k_vec_len1, show ¬ (1#usize < 1#usize) by decide]
+
+/-- The atom-bound and match-context sweeps of `check_program_globals` (every BIF atom below
+the table size; no match context reaches a parameter that does not accept one): the fixture
+has no BIF call and no `BsStartMatch`, so both pass. -/
 private theorem intBranchUnbox_atoms_below :
-    opt.wf.check_program_globals_loop2 intBranchUnboxProg.functions
-      intBranchUnboxProg.atom_table.len 0#usize = ok (.Ok ()) := by
+    opt.wf.check_program_globals_loop3 intBranchUnboxProg.atom_table intBranchUnboxProg.functions
+      intBranchUnboxProg.exports intBranchUnboxProg.literals intBranchUnboxProg.on_load
+      intBranchUnboxProg.records intBranchUnboxProg.atom_table.len 0#usize = ok (.Ok ()) := by
   have h0 : opt.wf.block_atoms_below intBranchUnboxBlk0 3#usize = ok true := by
     simp only [opt.wf.block_atoms_below, intBranchUnboxBlk0, opt.wf.term_atoms_below, bind_ok,
       opt.wf.block_atoms_below_loop]
@@ -1114,8 +1195,8 @@ private theorem intBranchUnbox_atoms_below :
   have hblk2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
       intBranchUnboxFn.blocks 2#usize = ok intBranchUnboxBlk2 := rfl
   rw [hatoms]
-  unfold opt.wf.check_program_globals_loop2
-  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop2.body, hfns,
+  unfold opt.wf.check_program_globals_loop3
+  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop3.body, hfns,
     show (0#usize < 1#usize) by decide, ↓reduceIte, hfn0, bind_ok, opt.wf.function_atoms_below,
     opt.wf.function_atoms_below_loop]
   rw [loop.eq_1]; simp only [opt.wf.function_atoms_below_loop.body, ↓reduceIte, hblks,
@@ -1126,7 +1207,56 @@ private theorem intBranchUnbox_atoms_below :
     show (2#usize < 3#usize) by decide, hblk2, h2, bind_ok, k_usize_add 2#usize 1#usize 3#usize rfl]
   rw [loop.eq_1]; simp only [opt.wf.function_atoms_below_loop.body, ↓reduceIte, hblks,
     show ¬ (3#usize < 3#usize) by decide, bind_ok, k_usize_add 0#usize 1#usize 1#usize rfl]
-  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop2.body, hfns,
+  have hrec : (⟨intBranchUnboxProg.atom_table, intBranchUnboxProg.functions, intBranchUnboxProg.exports, intBranchUnboxProg.literals, intBranchUnboxProg.on_load,
+        intBranchUnboxProg.records⟩ : ssa.SsaProgram) = intBranchUnboxProg := rfl
+  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop3.body, hfns,
+    show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
+  rw [hrec, intBranchUnbox_ctx_none]
+  simp only [bind_ok]
+
+/-- `boxed_signature_ok`: the fixture is Boxed with no parameters and one `Term` result. -/
+private theorem intBranchUnbox_boxed_signature :
+    opt.wf.boxed_signature_ok intBranchUnboxFn = ok true := by
+  have hccBoxed : ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq .Boxed .Boxed = ok true := by
+    unfold ssa.CallConv.Insts.CoreCmpPartialEqCallConv.eq ssa.CallConv.read_discriminant; simp
+  have hccNe : core.cmp.PartialEq.ne.trait_default
+      ssa.CallConv.Insts.CoreCmpPartialEqCallConv .Boxed .Boxed = ok false := by
+    unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default
+      ssa.CallConv.Insts.CoreCmpPartialEqCallConv; simp [hccBoxed]
+  have hvalEqTerm : ssa.ValType.Insts.CoreCmpPartialEqValType.eq .Term .Term = ok true := by
+    unfold ssa.ValType.Insts.CoreCmpPartialEqValType.eq ssa.ValType.read_discriminant; simp
+  have hparams : intBranchUnboxFn.param_types.deref = Slice.from ([] : List ssa.ValType) (by scalar_tac) := rfl
+  have hrets : intBranchUnboxFn.ret_types.deref = Slice.from [.Term] (by scalar_tac) := rfl
+  unfold opt.wf.boxed_signature_ok opt.wf.all_term opt.wf.all_term_loop
+  simp only [show intBranchUnboxFn.conv = .Boxed from rfl, hccNe, Bool.false_eq_true, ↓reduceIte,
+    bind_ok, hparams, hrets]
+  rw [loop.eq_1]
+  simp only [opt.wf.all_term_loop.body, k_slice_len0, show ¬ (0#usize < 0#usize) by decide,
+    ↓reduceIte, bind_ok]
+  rw [loop.eq_1]
+  simp only [opt.wf.all_term_loop.body, k_slice_len1, show (0#usize < 1#usize) by decide,
+    ↓reduceIte, k_slice_idx0, hvalEqTerm, bind_ok, k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]
+  simp only [opt.wf.all_term_loop.body, k_slice_len1, show ¬ (1#usize < 1#usize) by decide,
+    ↓reduceIte, bind_ok, decide_true, Slice.len]
+
+/-- The export-arity sweep of `check_program_globals`: the one export has arity 0, the
+function's parameter count. -/
+private theorem intBranchUnbox_export_arity :
+    opt.wf.check_program_globals_loop2 intBranchUnboxProg.functions intBranchUnboxProg.exports
+      0#usize = ok 1#usize := by
+  have hexpLen : intBranchUnboxProg.exports.len = 1#usize := rfl
+  have hexp0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (U32 × U32 × U32 × U32))
+      intBranchUnboxProg.exports 0#usize = ok (1#u32, 2#u32, 0#u32, 0#u32) := rfl
+  have hfn0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      intBranchUnboxProg.functions 0#usize = ok intBranchUnboxFn := rfl
+  have hparamsLen : intBranchUnboxFn.param_types.len = 0#usize := rfl
+  unfold opt.wf.check_program_globals_loop2
+  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop2.body, hexpLen,
+    show (0#usize < 1#usize) by decide, ↓reduceIte, hexp0, bind_ok, k_prod_cases, lift,
+    k_cast_u32_usize 0#u32 0#usize rfl, hfn0, hparamsLen, eq_self_iff_true,
+    k_usize_add 0#usize 1#usize 1#usize rfl]
+  rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop2.body, hexpLen,
     show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok]
 
 set_option maxHeartbeats 800000 in
@@ -1468,6 +1598,7 @@ theorem intBranchUnbox_wf :
   simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, htryOk, k_usize_add 0#usize 1#usize 1#usize rfl]
   -- loop end -> check_program_globals
   have hfnConv : intBranchUnboxFn.conv = .Boxed := rfl
+  simp only [intBranchUnbox_boxed_signature, ↓reduceIte, bind_ok, htryOk]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok,
     opt.wf.check_program_globals, hbsAt, opt.wf.check_program_globals_loop0]
   rw [loop.eq_1]; simp only [opt.wf.check_program_globals_loop0.body, hprogFnsLen,
@@ -1483,7 +1614,7 @@ theorem intBranchUnbox_wf :
     opt.wf.boxed_export, lift, k_cast_u32_usize 0#u32 0#usize rfl, hprogFnsLen,
     hprogFns0, hfnConv, hccBoxed, k_usize_add 0#usize 1#usize 1#usize rfl]
   rw [loop.eq_1]; simp only [show ¬ (1#usize < 1#usize) by decide, ↓reduceIte, bind_ok,
-    intBranchUnbox_atoms_below]
+    intBranchUnbox_export_arity, intBranchUnbox_atoms_below]
 
 /-! ### 3. `FactReadScope.IndexBounds intBranchUnboxProg` -/
 

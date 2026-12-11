@@ -47081,6 +47081,11 @@ def opt.rewrite.has_remat_const_loop0
 def opt.rewrite.has_remat_const (f : ssa.SsaFunction) : Result Bool := do
   opt.rewrite.has_remat_const_loop0 f false 0#usize
 
+/-- [beamc_core::ssa_sym::sym::INITIAL_TABLE]
+    Source: 'crates/beamc-core/src/ssa_sym/sym.rs' -/
+@[global_simps, irreducible]
+def ssa_sym.sym.INITIAL_TABLE : Std.Usize := 1024#usize
+
 /-- [beamc_core::ssa_sym::sym::NONE]
     Source: 'crates/beamc-core/src/ssa_sym/sym.rs'
     Visibility: public -/
@@ -47091,10 +47096,9 @@ def opt.rewrite.has_remat_const (f : ssa.SsaFunction) : Result Bool := do
     Visibility: public -/
 def ssa_sym.sym.Arena.clear
   (self : ssa_sym.sym.Arena) : Result ssa_sym.sym.Arena := do
-  let n := alloc.vec.Vec.len self.table
   let v ←
-    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
-      ssa_sym.sym.NONE
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+      ssa_sym.sym.INITIAL_TABLE ssa_sym.sym.NONE
   ok
     {
       nodes := (alloc.vec.Vec.new ssa_sym.sym.Node),
@@ -47109,7 +47113,7 @@ def ssa_sym.sym.Arena.clear
 def ssa_sym.sym.Arena.new : Result ssa_sym.sym.Arena := do
   let table ←
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
-      1024#usize ssa_sym.sym.NONE
+      ssa_sym.sym.INITIAL_TABLE ssa_sym.sym.NONE
   ok
     {
       nodes := (alloc.vec.Vec.new ssa_sym.sym.Node),

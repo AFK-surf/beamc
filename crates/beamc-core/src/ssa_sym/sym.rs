@@ -187,10 +187,13 @@ fn hash_node(n: &Node) -> u64 {
     }
 }
 
+/// Initial size of the hash-cons table (`new` and `clear`).
+const INITIAL_TABLE: usize = 1024;
+
 impl Arena {
     pub fn new() -> Arena {
         let mut table = Vec::new();
-        table.resize(1024, NONE);
+        table.resize(INITIAL_TABLE, NONE);
         Arena {
             nodes: Vec::new(),
             table,
@@ -199,11 +202,12 @@ impl Arena {
         }
     }
 
+    /// Back to the empty arena of `new`: the table returns to its initial size, so clearing
+    /// after one large block does not make every later (small) clear pay for that size.
     pub fn clear(&mut self) {
         self.nodes = Vec::new();
-        let n = self.table.len();
         self.table = Vec::new();
-        self.table.resize(n, NONE);
+        self.table.resize(INITIAL_TABLE, NONE);
         self.fresh = 0;
         self.overflow = false;
     }

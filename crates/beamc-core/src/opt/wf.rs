@@ -56,6 +56,16 @@ pub fn check_program_globals(p: &SsaProgram) -> Result<(), CompileError> {
         }
         return Err(err("exported function must use the Boxed ABI", fid.0));
     }
+    // An export's arity is its function's parameter count (`entryShapes.exports`).
+    let mut x = 0;
+    while x < p.exports.len()
+        && p.functions[p.exports[x].3 .0 as usize].param_types.len() == p.exports[x].2 as usize
+    {
+        x += 1;
+    }
+    if x < p.exports.len() {
+        return Err(err("export arity differs from its function's parameter count", p.exports[x].3 .0));
+    }
     // Every BIF call names its module / function by an index into the atom table.
     let n = p.atom_table.len();
     let mut g = 0;
@@ -65,7 +75,11 @@ pub fn check_program_globals(p: &SsaProgram) -> Result<(), CompileError> {
         }
         g += 1;
     }
-    Ok(())
+    // A match context may be passed only to a parameter that accepts one (`ctx_params`).
+    match super::ctx_params::first_bad_ctx_call(p) {
+        Some(caller) => Err(err("binary match context passed to a parameter that does not accept one", caller as u32)),
+        None => Ok(()),
+    }
 }
 
 fn atoms_below(mod_atom: u32, fun_atom: u32, n: usize) -> bool {
@@ -141,6 +155,15 @@ impl<'a> Ctx<'a> {
         } else {
             Err(err(message, self.fid))
         }
+    }
+
+    /// A dynamic tail call (apply / fun / BIF) returns one Term to this function's caller,
+    /// so this function must return exactly `[Term]`.
+    fn dynamic_tail(&self) -> Result<(), CompileError> {
+        if !one_term(&self.f.ret_types) {
+            return Err(err("dynamic tail call in a function that does not return one Term", self.fid));
+        }
+        Ok(())
     }
 
     fn want_types(
@@ -301,6 +324,29 @@ impl<'a> Ctx<'a> {
             return Err(err("Prim result count mismatch", self.fid));
         }
         self.want_all(dsts, ValType::Term)
+    }
+
+    /// Operands a `Prim` stores into a term, an exception or a map, and the containers it
+    /// reads from, are `Term`s: an unboxed value stored there would come back as a `Term`
+    /// destination holding a raw `I64` / `F64`.
+    fn term_operands(self, op: &PrimOp, args: &[ValId]) -> Result<(), CompileError> {
+        match op {
+            PrimOp::TypeTest(_)
+            | PrimOp::TupleSetElement { .. }
+            | PrimOp::UpdateRecord { .. }
+            | PrimOp::MapPutAssoc
+            | PrimOp::MapPutExact
+            | PrimOp::PutRecord { .. }
+            | PrimOp::RawRaise
+            | PrimOp::ReRaise
+            | PrimOp::Raise { .. }
+            | PrimOp::MapGetElements
+            | PrimOp::HasMapFields
+            | PrimOp::GetRecordElements { .. }
+            | PrimOp::GetRecordField { .. }
+            | PrimOp::BuildStacktrace => self.want_all(args, ValType::Term),
+            _ => Ok(()),
+        }
     }
 
     /// The result count and types of every `PrimOp` not handled by the arity-checking arms of
@@ -589,7 +635,10 @@ impl<'a> Ctx<'a> {
                         }
                         self.want_all(args, ValType::I64)?;
                     }
-                    _ => self.prim_results(op, dsts, args)?,
+                    _ => {
+                        self.term_operands(op, args)?;
+                        self.prim_results(op, dsts, args)?
+                    }
                 }
             }
         }
@@ -612,10 +661,8 @@ impl<'a> Ctx<'a> {
                 else_bb,
                 else_args,
             } => {
-                let ct = self.ty(*cond)?;
-                if ct != ValType::Bool && ct != ValType::Term {
-                    return Err(err("branch condition must be Bool or Term", self.fid));
-                }
+                // A branch condition is a raw truth value (`Bool`), never a boxed term.
+                self.want_type(*cond, ValType::Bool, "branch condition must be Bool")?;
                 self.edge(*then_bb, then_args)?;
                 self.edge(*else_bb, else_args)?;
             }
@@ -641,12 +688,17 @@ impl<'a> Ctx<'a> {
                 self.want(*mod_val, ValType::Term)?;
                 self.want(*fun_val, ValType::Term)?;
                 self.want_all(args, ValType::Term)?;
+                self.dynamic_tail()?;
             }
             SsaTerm::TailCallFun { fun_val, args } => {
                 self.want(*fun_val, ValType::Term)?;
                 self.want_all(args, ValType::Term)?;
+                self.dynamic_tail()?;
             }
-            SsaTerm::TailCallBif { args, .. } => self.want_all(args, ValType::Term)?,
+            SsaTerm::TailCallBif { args, .. } => {
+                self.want_all(args, ValType::Term)?;
+                self.dynamic_tail()?;
+            }
         }
         Ok(())
     }
@@ -728,6 +780,26 @@ pub fn check_term_row(p: &SsaProgram, f: &SsaFunction, fid: u32, t: &SsaTerm) ->
     (Ctx { p, f, fid }).term(t)
 }
 
+fn all_term(types: &[ValType]) -> bool {
+    let mut i = 0;
+    while i < types.len() && types[i] == ValType::Term {
+        i += 1;
+    }
+    i == types.len()
+}
+
+/// The Boxed ABI passes and returns Terms only (`ssa::SsaFunction::conv`).
+fn boxed_signature_ok(f: &SsaFunction) -> bool {
+    if f.conv != CallConv::Boxed {
+        return true;
+    }
+    all_term(&f.param_types) && all_term(&f.ret_types)
+}
+
+fn one_term(types: &[ValType]) -> bool {
+    types.len() == 1 && types[0] == ValType::Term
+}
+
 pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
     let f = &p.functions[idx];
     let fid = idx as u32;
@@ -742,6 +814,9 @@ pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
         return Err(err("entry block params do not match param_types", fid));
     }
     (Ctx { p, f, fid }).want_types(&entry.params, &f.param_types, "entry param type mismatch")?;
+    if !boxed_signature_ok(f) {
+        return Err(err("Boxed function with a non-Term parameter or result", fid));
+    }
     check_blocks(p, f, fid)?;
     // Single definition + dominance of every use.
     let defs = cfg::def_sites(f);
@@ -1020,7 +1095,8 @@ mod tests {
             mod_atom: 0,
             fun_atom: 0,
             arity: args.len() as u16,
-            conv: CallConv::Boxed,
+            // Not exported or address-taken: the worker ABI admits unboxed parameters.
+            conv: CallConv::UnboxedWorker,
             param_types: args.to_vec(),
             ret_types: vec![],
             blocks: vec![SsaBlock {
@@ -1437,5 +1513,89 @@ mod tests {
             ..SsaProgram::default()
         })
         .is_err());
+    }
+
+    #[test]
+    fn boxed_signatures_and_dynamic_tails_are_term_only() {
+        let func = |conv, params: Vec<ValType>, rets: Vec<ValType>, term| SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: params.len() as u16,
+            conv,
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: (0..params.len()).map(|i| ValId(i as u32)).collect(),
+                instrs: vec![],
+                term,
+            }],
+            val_types: params.clone(),
+            param_types: params,
+            ret_types: rets,
+        };
+        let prog = |f| SsaProgram {
+            functions: vec![f],
+            atom_table: vec![String::from("erlang")],
+            ..SsaProgram::default()
+        };
+        let ret = |n: u32| SsaTerm::Return((0..n).map(ValId).collect());
+        // Boxed: every parameter and result is a Term.
+        let ok = func(CallConv::Boxed, vec![ValType::Term], vec![ValType::Term], ret(1));
+        assert!(check_program(&prog(ok)).is_ok());
+        let bad = func(CallConv::Boxed, vec![ValType::I64], vec![ValType::I64], ret(1));
+        assert!(check_program(&prog(bad)).is_err());
+        let worker = func(CallConv::UnboxedWorker, vec![ValType::I64], vec![ValType::I64], ret(1));
+        assert!(check_program(&prog(worker)).is_ok());
+        // A dynamic tail call returns one Term to the caller.
+        let tail = || SsaTerm::TailCallFun { fun_val: ValId(0), args: vec![] };
+        let ok = func(CallConv::UnboxedWorker, vec![ValType::Term], vec![ValType::Term], tail());
+        assert!(check_program(&prog(ok)).is_ok());
+        let bad = func(CallConv::UnboxedWorker, vec![ValType::Term], vec![ValType::I64], tail());
+        assert!(check_program(&prog(bad)).is_err());
+        let bad = func(CallConv::UnboxedWorker, vec![ValType::Term], vec![], tail());
+        assert!(check_program(&prog(bad)).is_err());
+    }
+
+    #[test]
+    fn stored_and_container_operands_are_terms() {
+        let t = ValType::Term;
+        let i = ValType::I64;
+        // A value put into a map, a tuple or an exception is a Term.
+        assert!(check_prim(PrimOp::MapPutAssoc, &[t, t, t], &[t]).is_ok());
+        assert!(check_prim(PrimOp::MapPutAssoc, &[t, t, i], &[t]).is_err());
+        assert!(check_prim(PrimOp::TupleSetElement { idx: 0 }, &[t, i], &[t]).is_err());
+        assert!(check_prim(PrimOp::Raise { class: 0 }, &[i], &[]).is_err());
+        // A type test reads a Term.
+        assert!(check_prim(PrimOp::TypeTest(TypeTest::Float), &[ValType::F64], &[t]).is_err());
+        // A container read from is a Term.
+        assert!(check_prim(PrimOp::MapGetElements, &[i, t], &[t]).is_err());
+    }
+
+    #[test]
+    fn export_arity_is_the_parameter_count() {
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![],
+                term: SsaTerm::Return(vec![ValId(0)]),
+            }],
+            val_types: vec![ValType::Term],
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+        };
+        let prog = |arity| SsaProgram {
+            functions: vec![f.clone()],
+            exports: vec![(0, 0, arity, FuncId(0))],
+            atom_table: vec![String::from("erlang")],
+            ..SsaProgram::default()
+        };
+        assert!(check_program(&prog(1)).is_ok());
+        assert!(check_program(&prog(2)).is_err());
     }
 }
