@@ -1,5 +1,5 @@
-<!-- The closure table of F0 on one program (proofs/F0.md, "Closing F0 on one program"). One table row per line; .gitattributes merges this file with `union`, and
-proofs/scripts/top_obligations.py fails if a row number repeats (two edits of one row). -->
+<!-- The closure table of F0 on one program (proofs/F0.md, "Closing F0 on one program"). One table row per line, edited in place
+(ordinary merges, no `union`); proofs/scripts/top_obligations.py fails if a row number repeats. -->
 
 | # | Field / premise | proved | wit. | path | For this program | Owner, time | depends |
 |---|---|---|---|---|---|---|---|

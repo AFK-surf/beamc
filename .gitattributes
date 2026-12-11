@@ -1,4 +1,7 @@
-# Scoreboard data and the F0 tables: one entry per line, so additions from two branches are both
-# kept (proofs/scripts/top_obligations.py fails closed on a repeated entry).
+# Scoreboard data: one entry per line, mostly appended, so additions from two branches are both
+# kept (proofs/scripts/top_obligations.py fails closed on a repeated id or line, so two edits of
+# one entry fail the census instead of merging silently).
 proofs/scoreboard/*.jsonl merge=union
-proofs/F0/*.md merge=union
+# The F0 tables (proofs/F0/*.md) are not merged with `union`: their rows are edited in place, and a
+# union merge of two edits of one row (or of neighbouring rows) keeps the old line too (#1142 /
+# #1105: row 20 twice, red only after the merge). An ordinary merge reports the conflict instead.

@@ -1,5 +1,5 @@
-<!-- The rows of F0 (proofs/F0.md, "Rows"). One table row per line; .gitattributes merges this file with `union`, and
-proofs/scripts/top_obligations.py fails if a row number repeats (two edits of one row). -->
+<!-- The rows of F0 (proofs/F0.md, "Rows"). One table row per line, edited in place
+(ordinary merges, no `union`); proofs/scripts/top_obligations.py fails if a row number repeats. -->
 
 | # | Field | Spine | Needed for F0 (∀ program of the fragment) | Available | Missing (class) | Owner | Status |
 |---|---|---|---|---|---|---|---|

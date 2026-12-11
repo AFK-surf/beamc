@@ -114,8 +114,8 @@ def load_scoreboard():
             data[name] = d
         else:
             _sb_fail("%s: unknown kind %r" % (where, " ".join(kind)))
-    # The F0 tables (proofs/F0/*.md, one row per line, also merged with `union`): a row number
-    # may appear once per table.
+    # The F0 tables (proofs/F0/*.md, one row per line, edited in place and merged without `union`):
+    # a row number may appear once per table.
     f0dir = os.path.join(os.path.dirname(SCOREBOARD), "F0")
     tables = sorted(fn for fn in os.listdir(f0dir) if fn.endswith(".md")) if os.path.isdir(f0dir) else []
     if tables != ["closure.md", "rows.md"]:
