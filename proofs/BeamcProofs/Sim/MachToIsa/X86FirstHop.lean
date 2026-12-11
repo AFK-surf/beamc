@@ -15,6 +15,7 @@ group, Front B's frame / ret / trap edges and the runtime-call edges.
 -/
 import BeamcProofs.Sim.MachToIsa.NativeLane
 import BeamcProofs.Sim.MachToIsa.F0EdgesX86
+import BeamcProofs.Sim.MachToIsa.X86Reds
 
 open Aeneas Aeneas.Std
 
@@ -268,6 +269,45 @@ theorem local_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
   single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
     (RelSeg.cons (MachEvStep.localOp running fn mstep) (.nil _))
     ⟨rfl, Or.inl ⟨running, pending, frames, rel.keep frames matched keep heapLimit⟩⟩
+
+/-- **A reduction group is one native edge** (the reduction check at a site): the check's two
+ISA steps from `x` are the group's two runs `x → x₁ → x₂` (determinism), matched by the group's
+`k ≥ 1` quiet middle steps; the yield the check may emit is a runtime event, erased. -/
+theorem reds_exit (quiet : CodeQuietX86 code abi)
+    {x x₁ x₂ : X86St} {ms ms' : State W} {k c : Nat} {world : W}
+    (inText : x.pc < code.length) (site : costs x.pc = some c)
+    (step₁ : (x86LTS code).step x none x₁) (step₂ : (x86LTS code).step x₁ none x₂)
+    (det₀ : ¬ X86NanSelfAt code x) (det₁ : ¬ X86NanSelfAt code x₁) (pos : 0 < k)
+    (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
+    (block : X86Block code mabi prog ret ⟨x₂, world⟩ ms' []) :
+    X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret ms ⟨x, world⟩ := by
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  · have stepped : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs
+        ⟨x, world⟩ out v := stepped
+    cases stepped with
+    | instruction noCost _ =>
+      change costs x.pc = Option.none at noCost
+      rw [site] at noCost; cases noCost
+    | @reduction _ t _ cost taken site' check =>
+      have hc : cost = c := by
+        change costs x.pc = some cost at site'
+        rw [site] at site'; exact (Option.some.inj site').symm
+      subst hc
+      obtain ⟨mid, h₁, h₂⟩ := x86_reduction_steps check
+      have e₁ : mid = x₁ := x86_step_det h₁ step₁ det₀
+      subst e₁
+      have e₂ : t = x₂ := x86_step_det h₂ step₂ det₁
+      subst e₂
+      refine ⟨k, [], ms', [], pos, path, block, ?_⟩
+      cases taken <;> rfl
+    | «bif» at_ _ _ _ => rw [noBif] at at_; cases at_
+    | gc at_ => exact absurd at_ (noGc _ _)
+    | observable _ at_ => exact absurd at_ (noOther _ _ _ _)
+  · exfalso
+    cases ended with
+    | exited at_ => exact noExit _ at_
+    | returned at_ => exact noReturn _ at_
 
 variable (code relocs abi runtime reds costs mabi prog tbl ret) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
