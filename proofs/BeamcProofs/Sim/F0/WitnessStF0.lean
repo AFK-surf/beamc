@@ -25,19 +25,23 @@ The certificate (boundaries, locations) is a hand-written witness, checked by th
 PR), parameters of `hopOkS`.
 **Modelled, not the run's:** `thunkOfS` /
 `exportOfS` (the thunk id the code uses, no compiled exports), the `Prog` fields no op of these
-functions reads (`consts`, `retAddr`, `entryRet`, `literals`, `funcAt`, `xret`; `bifOfKey`:
+functions reads (`consts`, `entryRet`, `literals`, `funcAt`, `xret`; `bifOfKey`:
 none, no direct BIF call), `sigsS` (empty: the rows call no SSA function), `rankS`, the
 certificate itself (`fcA` / `fcB` / `fcC`, the hand-written witness above), and `abiS`'s
 `traceRepr` (`abiS` is `abiReal`, `Sim/F0/AbiWitness.lean`, #1103: the real `ProcessCtx` layout,
 with the trace decoding modelled). Read from the run: `progS`'s ops, `frameSize`,
 `savedCsrMask`, `modAtom`, `atomName` (`pS`'s atom table) and `stackRoots` (`stackRootsS`, the
-safepoints the calls name), the lowered functions, and `codeS` (`LinksWitness.f0Lowered`, the lowered program with the run's
+safepoints the calls name), `retAddr` (`RetAddr.retAddrX86`: function offset plus the `off` of the
+encoder step holding the op; `off` is not checked by `f0-rundata.sh --check`, the bytes at these
+addresses are checked by Front B's `decide` on `imgF0`, #1158, scoreboard `F0-RETADDR-BYTES`), the
+lowered functions, and `codeS` (`LinksWitness.f0Lowered`, the lowered program with the run's
 link). `unpackS` is the decoding of `mach_verify::linear`'s packing
 (`matcher.rs:214`).
 -/
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Sim.F0.RetAddr
 import BeamcProofs.Top.F0.LinksWitness
 
 open Aeneas Aeneas.Std
@@ -90,7 +94,7 @@ def progS : Prog where
   frameSize g := ((mfs[g]?).map (·.frame_size.val)).getD 0
   funcAt _ := none
   xret := 1
-  retAddr _ _ := 0
+  retAddr := BeamcProofs.Sim.F0.RetAddr.retAddrX86
   entryRet := 7
   literals _ := none
   stackRoots := stackRootsS

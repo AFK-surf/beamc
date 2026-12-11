@@ -36,7 +36,9 @@ The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `
 `xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8`).
 **Read from the run** (definitions over `stF0`, no transcription): `prog0.funcs`
 (`[mf0.ops]`), `frameSize` / `savedCsrMask` / `modAtom` (`mf0`'s fields), `stackRoots`
-(`rootsAt mf0`: the roots of the safepoint each `CallFunc` / `CallRt` names), the SSA program
+(`rootsAt mf0`: the roots of the safepoint each `CallFunc` / `CallRt` names), `retAddr`
+(`RetAddr.retAddrX86` of function 1: the encoder steps' `off`, not checked by `--check`; the bytes
+are Front B's `decide` on `imgF0`, #1158, scoreboard `F0-RETADDR-BYTES`), the SSA program
 `p0`, and `code0` (`LinksWitness.f0Lowered`, the run's lowered program with its link). The
 transcriptions `ops0` / `fn0` the proofs case on are equal to the data by `rfl` (`mf0_ops`,
 `fn0_shared`).
@@ -45,7 +47,7 @@ transcriptions `ops0` / `fn0` the proofs case on are equal to the data by `rfl` 
 * `thunkOf0` / `unpack0` / `exportOf0`: the thunk id and packed MFA the selected code uses, no
   compiled exports (F0: the builtin has none);
 * `prog0` holds `module_info/0`'s code alone (as function 0); `bifOfKey` is `none` (the code
-  makes no direct BIF call); `consts`, `retAddr`, `entryRet`, `literals`, `funcAt` and `xret`
+  makes no direct BIF call); `consts`, `entryRet`, `literals`, `funcAt` and `xret`
   are unused by this function's code and chosen freely (`xret = 1 ≠ 0`, `funcAt` empty so `ProgOk.xret` holds);
 * `sigs0`, the callee signatures of `SsaSym.RowTyped`: empty (modelled; the rows call no SSA
   function);
@@ -57,6 +59,7 @@ transcriptions `ops0` / `fn0` the proofs case on are equal to the data by `rfl` 
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Sim.F0.RetAddr
 import BeamcProofs.Top.F0.LinksWitness
 
 open Aeneas Aeneas.Std
@@ -192,7 +195,7 @@ def prog0 : Prog where
   frameSize g := if g = 0 then mf0.frame_size.val else 0
   funcAt _ := none
   xret := 1
-  retAddr _ _ := 0
+  retAddr g k := if g = 0 then BeamcProofs.Sim.F0.RetAddr.retAddrX86 1 k else 0
   entryRet := 7
   literals _ := none
   stackRoots g k := if g = 0 then rootsAt mf0 k else none
