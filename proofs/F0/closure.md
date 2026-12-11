@@ -27,7 +27,7 @@ proofs/scripts/top_obligations.py fails if a row number repeats (two edits of on
 | 18 | `frameReturns`, `collectorReads` | no | no | yes | vacuous on the fragment (no non-tail call); lemma missing | P1, after #1028 / #1086 | — |
 | 19 | ENCODE `encodedOps` (spine) | per-op lemmas, 40 + 8 rows | **no: 0 / 67** | yes (67 / 67) | witness the `Encoded*` premises on the ops of the program's own compiled code (`decide`). **Fastest route to headline > 0** | Front B (lead), P4 (assist), B3 (`divDefined`) | — |
 | 19' | MachEv byte facts (G1) | 18 rows + GrowStack | frame premises only (`*FrameOk_production`) | yes | `hapart`, `hslot`, `A64GrowStub` | Front B | — |
-| 20 | REDS-SITE `redsSites` | no | no | yes | the reduction-check sequence at the program's sites | Front B, B2 | 19 |
+| 20 | REDS-SITE `redsSites` | no | no | yes | a non-empty annotation `obj.redsSites` of f0's reduction-check sites, each decoding as the check sequence (the empty annotation does not count) | Front B, B2 | 19 |
 | 21 | `simulates` (spine) | template lemmas | yes (`f0_hop_module_info0_safe`, F0 hop PR, with #1070) | no today; yes after V2's `check_program_strict` wiring | merge the F0 hop PR; `linear_check` strict wiring plus "accepted ⇒ `Cert.WellFormed`"; `TailBifDirect` template | V2, 12-11 18:00 | #1070, 14 |
 | 21a | `simulates`: typed registers | optimizer side (`wfTyped_of_check_*`) | no | yes | `WfTyped` of the `lower_rt` output (second check after lowering) | K2, C2 | 14 |
 | 21b | `simulates`: fragment bridge | no | no | yes | `InFragment` → `F0Row` on the program | Front C, C2 | 8, 21a |
