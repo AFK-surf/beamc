@@ -210,8 +210,7 @@ private theorem jle32_pc {n s s' d0 d1 d2 d3}
     obtain ⟨rfl, rfl, rfl, rfl, -⟩ := himm
     exact Or.inr ht
   | jccNot => exact Or.inl rfl
-  | movRI hm => rw [← hi] at hm; simp [movImm] at hm
-  | _ => simp at hi
+  | _ => first | exact Or.inl rfl | simp at hi
 
 /-- Where the check's `jle rel8` goes: the next instruction or the branch target. -/
 private theorem jle8_pc {n s s' d0}
@@ -225,8 +224,7 @@ private theorem jle8_pc {n s s' d0}
     obtain ⟨rfl, -⟩ := himm
     exact Or.inr ht
   | jcc8Not => exact Or.inl rfl
-  | movRI hm => rw [← hi] at hm; simp [movImm] at hm
-  | _ => simp at hi
+  | _ => first | exact Or.inl rfl | simp at hi
 
 /-- **The shape of a reduction check**: the debit is one decoded instruction at `s.pc` that ends
 at `mid.pc`, the branch one at `mid.pc`, and the check ends at the next instruction or at the
