@@ -23,6 +23,7 @@ import BeamcProofs.Top.General
 namespace BeamcProofs.Top.General
 
 open Aeneas Aeneas.Std Result
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.EndToEnd
@@ -33,7 +34,7 @@ open BeamcProofs.Top
 theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
-    {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
+    {raw : List (Slice Std.U8)} {target : Target} {witness : BeamcCore.Opt.witness.ProgramWitness} {obj : Image}
     (fixed : FixedModel prod target) (coherent : model.Coherent)
     (interned : model.InternedAtomsAgree) (loads : model.link.names = obj.atoms)
     (ran : prod.driver raw target witness = some obj) :
