@@ -24,7 +24,7 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftBranchSites (LinkedCase)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
-open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Ssa (bind_eq_ok push_ok spec_iff_ok)
 
 variable {World : Type}
 
@@ -223,5 +223,224 @@ theorem select_register_dispatch {core : ssa.SsaProgram} {s t : State World}
   obtain ⟨rfl, _, selector⟩ := LiftReadPrefix.register_read site (LiftReadPrefix.ReadDone.start site below)
     register read decoded subject inRange
   exact ⟨id, entries, defaultTarget, defaultArgs, cases, allKeys, selector, switched, finish⟩
+
+/-! ### The case keys (`SELECT-KEYS`) -/
+
+/-- `LiftGuard.selectCases` (private), restated: the production scanner consumes pairs and ignores
+a trailing unpaired entry. **Open (`SELECT-KEYS`):** `LiftGuard.decodeSelect` builds its cases with
+the private copy, so a family proof cannot yet name them; making `LiftGuard.selectCases` public (or
+adding this equation there) closes it. -/
+def selectCases (ctx : Frontend.Context) : List beam.BeamArg → Option (List (FullBeam.Src × Nat))
+  | key :: label :: tail => do
+    return ((← ctx.src key), (← ctx.jumpTarget label)) :: (← selectCases ctx tail)
+  | _ => some []
+
+/-- The keys `switch_cases` collects when every key is a switch key, pair by pair. -/
+inductive KeysSpec (atoms : Slice U32) : List beam.BeamArg → List ssa.SwitchCase → Prop
+  | nil : KeysSpec atoms [] []
+  | single (a : beam.BeamArg) : KeysSpec atoms [a] []
+  | cons {key label : beam.BeamArg} {tail : List beam.BeamArg} {c : ssa.SwitchCase} {cs : List ssa.SwitchCase} :
+      FnLift.switch_key atoms key = ok (some c.key) → KeysSpec atoms tail cs →
+      KeysSpec atoms (key :: label :: tail) (c :: cs)
+
+private theorem drop_pair {α : Type} {l : List α} {k : Nat} (inside : k + 1 < l.length) :
+    l.drop k = l[k] :: l[k + 1] :: l.drop (k + 2) := by
+  rw [List.drop_eq_getElem_cons (by omega), List.drop_eq_getElem_cons (by omega)]
+
+theorem switch_cases_loop_keys (st : FnLift) (s : Slice String) (a : Array U32 7#usize) (bm : beam.BeamModule)
+    (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (entries : Slice beam.BeamArg) (idx : Usize)
+    {cases : alloc.vec.Vec ssa.SwitchCase} :
+    ∀ (m : Nat) (acc : alloc.vec.Vec ssa.SwitchCase) (allKeys : Bool) (k : Usize),
+      entries.val.length - k.val = m →
+      FnLift.switch_cases_loop st s a bm mc s1 entries idx acc allKeys k = ok (.Ok (cases, true)) →
+      allKeys = true ∧ ∃ rest, cases.val = acc.val ++ rest ∧
+        KeysSpec (alloc.vec.Vec.deref mc.atom_map) (entries.val.drop k.val) rest := by
+  intro m
+  induction m using Nat.strong_induction_on with
+  | _ m ih =>
+  intro acc allKeys k remaining run
+  unfold FnLift.switch_cases_loop at run
+  rw [loop] at run
+  obtain ⟨step, bodyRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [FnLift.switch_cases_loop.body] at bodyRun
+  obtain ⟨k1, bumped, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+  have k1Val : k1.val = k.val + 1 := by
+    have := UScalar.add_equiv k 1#usize
+    rw [bumped] at this
+    simpa using this.2.1
+  split at bodyRun
+  · rename_i inside
+    have inside' : k.val + 1 < entries.val.length := by
+      have : k1.val < (Slice.len entries).val := inside
+      simpa [k1Val] using this
+    obtain ⟨keyArg, keyAt, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨key, keyRun, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨labelArg, labelAt, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨_, _, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨r, _, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨cf, branched, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    cases cf with
+    | Break residual =>
+      obtain ⟨r1, r1Run, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      rw [← Result.ok_injective bodyRun] at run
+      simp only at run
+      obtain rfl := Result.ok_injective run
+      cases residual with
+      | Ok never => cases never
+      | Err e =>
+        simp only [Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at r1Run
+        obtain ⟨_, _, r1Run⟩ := (bind_eq_ok _ _ _).mp r1Run
+        cases Result.ok_injective r1Run
+    | Continue val =>
+      obtain ⟨target, args⟩ := val
+      obtain ⟨⟨acc1, allKeys1⟩, collected, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      obtain ⟨k2, bumped2, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      rw [← Result.ok_injective bodyRun] at run
+      have k2Val : k2.val = k.val + 2 := by
+        have := UScalar.add_equiv k 2#usize
+        rw [bumped2] at this
+        simpa using this.2.1
+      have rest : FnLift.switch_cases_loop st s a bm mc s1 entries idx acc1 allKeys1 k2 = ok (.Ok (cases, true)) := by
+        unfold FnLift.switch_cases_loop
+        exact run
+      obtain ⟨keysOk, more, shape, spec⟩ := ih (entries.val.length - k2.val) (by omega) acc1 allKeys1 k2 rfl rest
+      have keyIs : entries.val[k.val] = keyArg := by
+        obtain ⟨_, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ keyAt
+        exact equal.symm
+      have labelIs : entries.val[k.val + 1] = labelArg := by
+        obtain ⟨_, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ labelAt
+        simpa [k1Val] using equal.symm
+      rw [drop_pair inside', keyIs, labelIs]
+      cases key with
+      | none =>
+        simp only at collected
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective collected)
+        cases keysOk
+      | some sk =>
+        simp only at collected
+        obtain ⟨pushed, pushRun, collected⟩ := (bind_eq_ok _ _ _).mp collected
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective collected)
+        refine ⟨keysOk, { key := sk, target, args } :: more, ?_, ?_⟩
+        · rw [shape, push_ok _ _ _ pushRun]
+          simp
+        · rw [k2Val] at spec
+          exact .cons keyRun spec
+  · rename_i over
+    have over' : entries.val.length ≤ k.val + 1 := by
+      have : ¬ k1.val < (Slice.len entries).val := over
+      simp [k1Val] at this
+      omega
+    rw [← Result.ok_injective bodyRun] at run
+    simp only at run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Aeneas.Std.core.result.Result.Ok.inj (Result.ok_injective run))
+    refine ⟨rfl, [], by simp, ?_⟩
+    rcases Nat.lt_or_ge k.val entries.val.length with lt | ge
+    · have one : entries.val.drop k.val = [entries.val[k.val]] := by
+        rw [List.drop_eq_getElem_cons lt, List.drop_of_length_le (by omega)]
+      rw [one]
+      exact .single _
+    · rw [List.drop_of_length_le ge]
+      exact .nil
+
+/-- A switch key denotes the value of its decoded source operand. -/
+theorem switch_key_value {atoms : alloc.vec.Vec U32} {ctx : Frontend.Context}
+    (linked : ∀ (i : Nat) (g : U32), atoms.val[i]? = some g → Frontend.atomId ctx.link ctx.module i = some g.val)
+    {key : beam.BeamArg} {sk : ssa.SwitchKey} {src : FullBeam.Src} {regs : RegFile} {v : FullVal}
+    (run : FnLift.switch_key (alloc.vec.Vec.deref atoms) key = ok (some sk))
+    (decoded : ctx.src key = some src) (read : src.read regs = some v) :
+    v = LiftSsaExt.switchKey sk := by
+  cases key with
+  | LiteralInt x =>
+    simp only [FnLift.switch_key] at run
+    obtain ⟨b, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · obtain rfl := Option.some.inj (Result.ok_injective run).symm
+      simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at decoded
+      subst decoded
+      simp [FullBeam.Src.read] at read
+      subst read
+      rfl
+    · cases Result.ok_injective run
+  | Atom i =>
+    simp only [FnLift.switch_key, lift, bind_ok] at run
+    obtain ⟨g, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Option.some.inj (Result.ok_injective run).symm
+    obtain ⟨bound, gAt⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ indexed
+    have mapped : atoms.val[i.val]? = some g := by
+      simp only [BeamcProofs.Ssa.deref_val, BeamcProofs.Ssa.cast_usize] at bound gAt
+      rw [List.getElem?_eq_getElem bound, gAt]
+    simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate,
+      linked _ _ mapped] at decoded
+    subst decoded
+    simp [FullBeam.Src.read] at read
+    subst read
+    rfl
+  | Unsigned x =>
+    simp only [FnLift.switch_key] at run
+    obtain ⟨bound, shifted, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨z, zRun, zVal, _⟩ := (spec_iff_ok _ _).1
+      (U64.ShiftLeft_IScalar_spec 1#u64 59#i32 (by simp) (by simp))
+    rw [zRun] at shifted
+    obtain rfl := Result.ok_injective shifted
+    have zSmall : z.val < 2 ^ 63 := by
+      rw [zVal]
+      simp [U64.size, Nat.shiftLeft_eq]
+    split at run
+    · rename_i small
+      simp only [lift, bind_ok] at run
+      obtain rfl := Option.some.inj (Result.ok_injective run).symm
+      have xSmall : x.val < z.val := small
+      have imm : Frontend.immediate ctx.link ctx.module ctx.literals (.Unsigned x) = some (.int x.val) := by
+        simp only [Frontend.immediate]
+        rw [if_pos (by omega)]
+      simp [Frontend.Context.src, Frontend.source, Frontend.register, imm] at decoded
+      subst decoded
+      simp [FullBeam.Src.read] at read
+      subst read
+      simp only [LiftSsaExt.switchKey]
+      rw [UScalar.hcast_val_eq]
+      congr 1
+      apply (Int.bmod_eq_of_le _ _).symm <;> simp <;> omega
+    · cases Result.ok_injective run
+  | _ => cases Result.ok_injective run
+
+/-- The source cases read the switch keys, pair by pair. -/
+theorem keys_paired {atoms : alloc.vec.Vec U32} {ctx : Frontend.Context}
+    (linked : ∀ (i : Nat) (g : U32), atoms.val[i]? = some g → Frontend.atomId ctx.link ctx.module i = some g.val)
+    {regs : RegFile} :
+    ∀ {entries : List beam.BeamArg} {cs : List ssa.SwitchCase} {srcCases : List (FullBeam.Src × Nat)}
+      {sourceCases : List (FullVal × Nat)},
+      KeysSpec (alloc.vec.Vec.deref atoms) entries cs →
+      selectCases ctx entries = some srcCases →
+      srcCases.mapM (fun (key, pc) => (key.read regs).map (·, pc)) = some sourceCases →
+      List.Forall₂ (fun (b : FullVal × Nat) (c : ssa.SwitchCase) => b.1 = LiftSsaExt.switchKey c.key)
+        sourceCases cs := by
+  intro entries cs srcCases sourceCases spec
+  induction spec generalizing srcCases sourceCases with
+  | nil =>
+    intro decoded read
+    simp [selectCases] at decoded
+    subst decoded
+    simp at read
+    subst read
+    exact .nil
+  | single a =>
+    intro decoded read
+    simp [selectCases] at decoded
+    subst decoded
+    simp at read
+    subst read
+    exact .nil
+  | @cons key label tail c cs keyRun _ ih =>
+    intro decoded read
+    simp only [selectCases, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at decoded
+    obtain ⟨src, srcAt, pc, pcAt, rest, restAt, rfl⟩ := decoded
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Option.map_eq_some_iff] at read
+    obtain ⟨⟨v, pc'⟩, ⟨v', vRead, same⟩, more, moreRead, rfl⟩ := read
+    simp only [Prod.mk.injEq] at same
+    obtain ⟨rfl, rfl⟩ := same
+    exact .cons (switch_key_value linked keyRun srcAt vRead) (ih restAt moreRead)
 
 end BeamcProofs.Top.LiftSelectSites
