@@ -61,6 +61,7 @@ pub const PROGRAM_DESC_FLAG_BIF_FAMILIES: u64 = 1 << 50;
 pub mod bif_family;
 pub mod tables;
 pub mod desc_mode;
+pub mod reloc_types;
 pub mod term_layout;
 pub mod native_thunk;
 pub mod direct_bif;

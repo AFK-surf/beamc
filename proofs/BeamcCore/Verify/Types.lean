@@ -45,6 +45,18 @@ inductive abi_names.desc_mode.PclnForm where
 | Compact : Bool → abi_names.desc_mode.PclnForm
 | Flat : abi_names.desc_mode.PclnForm
 
+/-- [beamc_core::encode::RelocKind]
+    Source: 'crates/beamc-core/src/encode/mod.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive encode.RelocKind where
+| X86PcRel32 : encode.RelocKind
+| X86Pc32 : encode.RelocKind
+| AArch64Call26 : encode.RelocKind
+| AArch64AdrpPage21 : encode.RelocKind
+| AArch64AddLo12 : encode.RelocKind
+| Abs64 : encode.RelocKind
+
 /-- [beamc_core::abi_names::tables::StackMapDescriptor]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/tables.rs', lines 160:0-164:2
     Visibility: public -/
@@ -67,18 +79,6 @@ structure abi_names.tables.PrimTableEntry where
   payload_offset : Std.U32
   payload_len : Std.U32
   reserved : Std.U32
-
-/-- [beamc_core::encode::RelocKind]
-    Source: 'crates/beamc-core/src/encode/mod.rs'
-    Visibility: public -/
-@[discriminant isize]
-inductive encode.RelocKind where
-| X86PcRel32 : encode.RelocKind
-| X86Pc32 : encode.RelocKind
-| AArch64Call26 : encode.RelocKind
-| AArch64AdrpPage21 : encode.RelocKind
-| AArch64AddLo12 : encode.RelocKind
-| Abs64 : encode.RelocKind
 
 /-- [beamc_core::encode::Relocation]
     Source: 'crates/beamc-core/src/encode/mod.rs'
@@ -349,6 +349,69 @@ structure encode.verify.meta.LnLayout where
   funs : Std.Usize
   nmods : Std.Usize
   mods : Std.Usize
+
+/-- [beamc_core::encode::verify::objcode::CodeMismatch]
+    Source: 'crates/beamc-core/src/encode/verify/objcode.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive encode.verify.objcode.CodeMismatch where
+| Malformed : encode.verify.objcode.CodeMismatch
+| AddendOutside : Std.Usize → encode.verify.objcode.CodeMismatch
+| Short : encode.verify.objcode.CodeMismatch
+| Byte : Std.Usize → encode.verify.objcode.CodeMismatch
+| Length : encode.verify.objcode.CodeMismatch
+| Padding : Std.Usize → encode.verify.objcode.CodeMismatch
+| RelocCount : encode.verify.objcode.CodeMismatch
+| Reloc : Std.Usize → encode.verify.objcode.CodeMismatch
+| Symbol : Std.Usize → encode.verify.objcode.CodeMismatch
+
+/-- [beamc_core::encode::verify::objcode::ObjReloc]
+    Source: 'crates/beamc-core/src/encode/verify/objcode.rs'
+    Visibility: public -/
+structure encode.verify.objcode.ObjReloc where
+  offset : Std.Usize
+  «name» : alloc.vec.Vec Std.U8
+  ty : Std.Usize
+  addend : Std.I64
+
+/-- [beamc_core::encode::verify::objcode::ObjSym]
+    Source: 'crates/beamc-core/src/encode/verify/objcode.rs'
+    Visibility: public -/
+structure encode.verify.objcode.ObjSym where
+  «name» : alloc.vec.Vec Std.U8
+  value : Std.Usize
+  global : Bool
+
+/-- [beamc_core::encode::verify::objcode::ObjCode]
+    Source: 'crates/beamc-core/src/encode/verify/objcode.rs'
+    Visibility: public -/
+structure encode.verify.objcode.ObjCode where
+  text : alloc.vec.Vec Std.U8
+  relocs : alloc.vec.Vec encode.verify.objcode.ObjReloc
+  syms : alloc.vec.Vec encode.verify.objcode.ObjSym
+
+/-- [beamc_core::encode::verify::objdata::DataMismatch]
+    Source: 'crates/beamc-core/src/encode/verify/objdata.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive encode.verify.objdata.DataMismatch where
+| Malformed : encode.verify.objdata.DataMismatch
+| Missing : Std.Usize → encode.verify.objdata.DataMismatch
+| Table : Std.Usize → Std.Usize → encode.verify.objdata.DataMismatch
+| Header : Std.Usize → encode.verify.objdata.DataMismatch
+| Packed : Std.Usize → encode.verify.objdata.DataMismatch
+| LiteralStream : encode.verify.objdata.DataMismatch
+| Literal : Std.Usize → encode.verify.objdata.DataMismatch
+| Relro : Std.Usize → encode.verify.objdata.DataMismatch
+| RelroReloc : Option Std.Usize → encode.verify.objdata.DataMismatch
+
+/-- [beamc_core::encode::verify::objdata::Special]
+    Source: 'crates/beamc-core/src/encode/verify/objdata.rs' -/
+structure encode.verify.objdata.Special where
+  record : Option Std.Usize
+  «export» : Option Std.Usize
+  atoms : Option Std.Usize
+  prims : Option Std.Usize
 
 /-- [beamc_core::encode::verify::objfile::Located]
     Source: 'crates/beamc-core/src/encode/verify/objfile.rs'

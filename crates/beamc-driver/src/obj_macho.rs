@@ -21,10 +21,9 @@ pub const LC_SEGMENT_64: u32 = 0x19;
 pub const LC_SYMTAB: u32 = 0x2;
 pub const LC_DYSYMTAB: u32 = 0xB;
 pub const LC_BUILD_VERSION: u32 = 0x32;
-pub const ARM64_RELOC_UNSIGNED: u32 = 0;
-pub const ARM64_RELOC_BRANCH26: u32 = 2;
-pub const ARM64_RELOC_PAGE21: u32 = 3;
-pub const ARM64_RELOC_PAGEOFF12: u32 = 4;
+pub use beamc_core::abi_names::reloc_types::{
+    ARM64_RELOC_BRANCH26, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_UNSIGNED,
+};
 const N_EXT: u8 = 0x01;
 const N_SECT: u8 = 0x0E;
 const S_ZEROFILL: u32 = 1;
@@ -164,19 +163,11 @@ pub(crate) fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let mut text_relocs = Vec::new();
     for r in &p.relocs {
         let si = sym_index(&r.symbol).ok_or("unknown relocation symbol")?;
-        let (ty, pcrel, len) = match r.kind {
-            RelocKind::AArch64Call26 => (ARM64_RELOC_BRANCH26, true, 2),
-            RelocKind::AArch64AdrpPage21 => (ARM64_RELOC_PAGE21, true, 2),
-            RelocKind::AArch64AddLo12 => (ARM64_RELOC_PAGEOFF12, false, 2),
-            RelocKind::Abs64 => {
-                text[r.offset as usize..r.offset as usize + 8]
-                    .copy_from_slice(&(r.addend as u64).to_le_bytes());
-                (ARM64_RELOC_UNSIGNED, false, 3)
-            }
-            RelocKind::X86PcRel32 | RelocKind::X86Pc32 => {
-                return Err("x86 relocation in Mach-O arm64 object".into())
-            }
-        };
+        let (ty, pcrel, len) = beamc_core::abi_names::reloc_types::macho_type(r.kind)
+            .ok_or("x86 relocation in Mach-O arm64 object")?;
+        if r.kind == RelocKind::Abs64 {
+            text[r.offset as usize..r.offset as usize + 8].copy_from_slice(&(r.addend as u64).to_le_bytes());
+        }
         if r.addend != 0 && r.kind != RelocKind::Abs64 {
             return Err("non-zero addend on arm64 branch/page relocation is not supported".into());
         }

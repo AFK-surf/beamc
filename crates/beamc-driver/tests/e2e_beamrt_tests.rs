@@ -1358,6 +1358,17 @@ fn e2e_beamc_cli_emits_standalone_executable() {
     assert!(!exe.with_extension("beamc.o").exists());
 }
 
+/// `beamc --certified --emit exe` (V1.7d-b): core's validated program plus the entry glue; the
+/// written object passes the table, code and data checks, the code also against the pre-glue
+/// program (the glue only appends), and the executable runs.
+#[test]
+fn e2e_beamc_cli_certified_executable() {
+    let dir = TempDir::new("e2e-cli-certified");
+    let exe = dir.join("cli_arith_certified");
+    link_cli_arithmetic(&exe, &["--certified"]);
+    assert_eq!(lines(&run_exe(&exe, &[])), ARITH_EXPECTED);
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn e2e_beamc_cli_native_lld_packs_relative_relocations() {

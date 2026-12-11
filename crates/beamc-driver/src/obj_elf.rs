@@ -12,16 +12,13 @@ use beamc_core::Target;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 
-pub(crate) const TEXT_ALIGN_LOG2: u32 = 6;
+pub(crate) const TEXT_ALIGN_LOG2: u32 = beamc_core::abi_names::reloc_types::TEXT_ALIGN_LOG2;
 pub(crate) const TEXT_ALIGN: usize = 1 << TEXT_ALIGN_LOG2;
 
-pub const R_X86_64_64: u32 = 1;
-pub const R_X86_64_PC32: u32 = 2;
-pub const R_X86_64_PLT32: u32 = 4;
-pub const R_AARCH64_ABS64: u32 = 257;
-pub const R_AARCH64_ADR_PREL_PG_HI21: u32 = 275;
-pub const R_AARCH64_ADD_ABS_LO12_NC: u32 = 277;
-pub const R_AARCH64_CALL26: u32 = 283;
+pub use beamc_core::abi_names::reloc_types::{
+    R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_CALL26, R_X86_64_64,
+    R_X86_64_PC32, R_X86_64_PLT32,
+};
 
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
@@ -87,18 +84,8 @@ fn sec_index(s: SymSection) -> u16 {
 }
 
 fn reloc_type(target: Target, k: RelocKind) -> Result<u32, String> {
-    match (target, k) {
-        (Target::LinuxX86_64, RelocKind::X86PcRel32) => Ok(R_X86_64_PLT32),
-        (Target::LinuxX86_64, RelocKind::Abs64) => Ok(R_X86_64_64),
-        (Target::LinuxX86_64, RelocKind::X86Pc32) => Ok(R_X86_64_PC32),
-        (Target::LinuxAArch64, RelocKind::AArch64Call26) => Ok(R_AARCH64_CALL26),
-        (Target::LinuxAArch64, RelocKind::AArch64AdrpPage21) => Ok(R_AARCH64_ADR_PREL_PG_HI21),
-        (Target::LinuxAArch64, RelocKind::AArch64AddLo12) => Ok(R_AARCH64_ADD_ABS_LO12_NC),
-        (Target::LinuxAArch64, RelocKind::Abs64) => Ok(R_AARCH64_ABS64),
-        _ => Err(format!(
-            "relocation {k:?} not valid for ELF target {target:?}"
-        )),
-    }
+    beamc_core::abi_names::reloc_types::elf_type(target, k)
+        .ok_or_else(|| format!("relocation {k:?} not valid for ELF target {target:?}"))
 }
 
 fn align(buf: &mut Vec<u8>, a: usize) {
