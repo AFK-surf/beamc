@@ -21,6 +21,7 @@ instance {ty : UScalarTy} : ToJson (UScalar ty) := ⟨fun x => toJson x.val⟩
 instance {ty : IScalarTy} : ToJson (IScalar ty) := ⟨fun x => toJson x.val⟩
 instance {α : Type} [ToJson α] : ToJson (alloc.vec.Vec α) := ⟨fun v => toJson v.val.toArray⟩
 instance {α : Type} [ToJson α] : ToJson (Slice α) := ⟨fun v => toJson v.val.toArray⟩
+instance {α : Type} {n : Usize} [ToJson α] : ToJson (Aeneas.Std.Array α n) := ⟨fun v => toJson v.val.toArray⟩
 
 /-- A constant of the extracted namespaces. -/
 def extracted (n : Name) : Bool :=
@@ -120,6 +121,9 @@ partial def source (ty : Expr) (j : Json) : MetaM String := do
     return paren s!"vec {← list α j}"
   | some ``Slice, #[α] =>
     return paren s!"slice {← list α j}"
+  | some ``Aeneas.Std.Array, #[α, _] =>
+    -- The length is the expected type's; `Array.make`'s default proof checks it.
+    return paren s!"{ref ``Aeneas.Std.Array.make} _ {← list α j}"
   | some ``List, #[α] => list α j
   | some ``_root_.Array, #[α] => return "#" ++ (← list α j)
   | some ``Option, #[α] =>

@@ -44,6 +44,9 @@ def run : MetaM Unit := do
     IO.println s!"/-- The default witness (no oracle). -/\ndef witnessF0 : BeamcCore.Opt.witness.ProgramWitness :=\n  {wSrc}\n"
     IO.println s!"/-- `extra_external` of the Rust run (not extracted). -/\ndef extraF0 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId :=\n  {exSrc}\n"
     IO.println s!"/-- The stages on x86-64. -/\ndef stF0 : Stages :=\n  {stSrc}\n"
+    let some planF0 := (plan st).toOption
+      | IO.println "STAGE-ERROR lift_prepare"; return
+    IO.println s!"/-- `lift_prepare stF0.beam`: the plan `lift_program` lifts `stF0.core` from (the extracted\n`BeamcCore.Lift.ssa.program.lift_prepare`, evaluated outside the kernel). -/\ndef planF0 : BeamcCore.Lift.ssa.program.LiftPlan :=\n  {← source (mkConst ``BeamcCore.Lift.ssa.program.LiftPlan) (toJson planF0)}\n"
     IO.println s!"/-- The functions `f0` imports (`ImpT`), as atom ids of `stF0.core.atom_table`. -/\ndef f0Imports : List (Nat × Nat × Nat) :=\n  {impSrc}\n"
     let stepsTy := mkApp (mkConst ``alloc.vec.Vec [Level.zero])
       (mkApp (mkConst ``alloc.vec.Vec [Level.zero]) (mkConst ``BeamcCore.Verify.encode.verify.Step))
