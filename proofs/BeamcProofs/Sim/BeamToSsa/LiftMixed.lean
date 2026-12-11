@@ -3383,6 +3383,29 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
         (t.advance.withRegs (t.frame.regs.write targetDst value)).frame →
       LocalStepSite runtime source program s t site
+  /-- G4 bif family: a source `bif` / `gc_bif` with a fail label whose lifted row is its
+  `bifFailure` row (`matched_bif_failure`), for either outcome. -/
+  | bifFailure {m f sourceDst targetDst fail trampoline : Nat} {srcs : List FullBeam.Src}
+      {operands : List FullSsa.Operand} {args : List FullVal} {edge : FullSsa.Edge}
+      {writes : List (Nat × FullVal)} {outcome : BifOutcome} {world : World} :
+      source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [sourceDst] (some fail))) →
+      program.fetch t.frame.point =
+        some (.reference (.prim ⟨.callBif m f, operands, [targetDst], some trampoline⟩)) →
+      srcs.mapM (FullBeam.Src.read s.frame.regs) = some args →
+      operands.mapM (FullSsa.Operand.read t.frame.regs) = some args →
+      s.currentModule = t.currentModule →
+      runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
+        (outcome, world) →
+      (∀ value, outcome = .returned value →
+        FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
+          (t.advance.withRegs (t.frame.regs.write targetDst value)).frame) →
+      program.fetch { t.frame.point with pc := trampoline } =
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
+      edge.arguments.mapM (fun (slot, value) => (value.read t.frame.regs).map (slot, ·)) = some writes →
+      (∀ exc, outcome = .raised exc → FrameSite core (s.atPc fail).frame
+        ((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
+          edge.target).frame) →
+      LocalStepSite runtime source program s t site
 
 theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
@@ -3507,6 +3530,13 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
+  | bifFailure sourceAt targetAt sourceArgs targetArgs sameModule invoked resume jumpAt arguments
+      destination =>
+    obtain ⟨_, raw, _, next, ran, observed, span, agrees⟩ := matched_bif_failure sourceAt targetAt
+      sourceArgs targetArgs agreement sameModule invoked resume jumpAt arguments destination
+    rw [ran] at step
+    cases step
+    exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
 
 
 /-- A raise can first materialize its reason, then use a current
