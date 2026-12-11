@@ -119,4 +119,13 @@ theorem barrier_values (runtime : Runtime World) (s : State World) (b : PrimBloc
         (((dsts.map (slot entry)).zip defs).foldl (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2) s.frame.regs)) := by
   simp only [primStep, bindResults, repl, List.length_map, len, if_true]
 
+/-- **A barrier that fails** takes, on each side, that side's own failure edge, or raises the
+common exception in that side's frame, after the common trace and with the common process. -/
+theorem barrier_failed (runtime : Runtime World) (s : State World) (b : PrimBlock)
+    {exception : Exception} {process : Process World} {tr : Trace} :
+    primStep runtime s b (some (.failed exception process tr)) =
+      (match b.failBlock with
+        | some target => jump runtime { s with process } target
+        | none => ({ s with process } : State World).raise exception).prepend tr := rfl
+
 end BeamcProofs.RouteB.Cut
