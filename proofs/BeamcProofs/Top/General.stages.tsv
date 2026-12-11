@@ -5,7 +5,7 @@
 # A stage is proved iff every row of it is proved. A missing constant (reserved name) = not proved.
 # Dependency: `lift` (liftHop_all) needs CertifiedRun -> InFragment, i.e. the `fragment` row (E1 fail-closed check); it cannot be proved before that row.
 # Stage `headline` is the master theorem (certifiedObligations_all = certified_obligations closed): headline > 0 requires it proved.
-# Reserved (constant not yet present = not proved): fnsPipeline/selectionRoots/frameReturns/machSim (V2, feat/v2-general-witness 12-12 12:00), nativeMachEv (E/K2), inFragment (E1), reflectionAttach.
+# Reserved (constant not yet present = not proved): fnsPipeline/selectionRoots/frameReturns/machSim (V2, feat/v2-general-witness 12-12 12:00), nativeMachEv (K2: statement 12-12 08:00, proof 12-15 12:00; lead 12-11 17:20), inFragment (E1), reflectionAttach.
 # Lift parts (workstream D, #1254 `Top/LiftHopGeneric.lean`): one row per closed Prop of `liftHop_generic`'s parts; reserved lemma = lowerCamel of the Prop (FamilySites .f -> familySites_f) in the same namespace. Until #1254 is on main the statement constants are missing too: not proved. `nif` family row (familySites_nif, F-B) comes with NifStart #1248. RealOutput is V5 glue (CertifiedRun + fragment row), not a row.
 headline	BeamcProofs.Top.General.certifiedObligations_all	BeamcProofs.Top.General.Stmt.certifiedObligations	lib::compile_program_with (crates/beamc-core/src/lib.rs:67)	END-TO-END
 decode	BeamcProofs.Top.General.literalsTotal_all	BeamcProofs.Top.General.Stmt.literalsTotal	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-LIT-TOTAL
