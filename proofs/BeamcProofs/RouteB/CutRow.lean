@@ -203,4 +203,30 @@ theorem guarded_row (runtime : Runtime World) (code : Program) (s : State World)
   rw [sound, dsy, dfl, noFail]
   cases denote ar E sy <;> rfl
 
+/-- **A marker** (`Line` / `RedsCheck` / `HeapCheck`) steps to the next row with the registers
+unchanged, so the invariant holds after it unchanged; only the process (reduction budget) and the
+trace (runtime events) may change. -/
+theorem marker_row (runtime : Runtime World) (code : Program) (s : State World)
+    {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {r : InstrSym}
+    {base : Nat} {entry : List ssa.ValId} {link : Link} {E : Env}
+    (wf : ar.WF) (bound : ar.length < NONE) (call : SymCall ar f ins args r)
+    (kind : r.kind = .marker)
+    {row : Block} (lowered : instr f base entry ins link = some row)
+    (placed : (code.blocks s.currentModule)[s.frame.point.pc]? = some row)
+    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) args)
+    (literals : E.literal = link.literal) :
+    ∃ tr process, step runtime code s = .next tr { s.advance with process } := by
+  obtain ⟨pre, hpre, hin, -, hres⟩ := call
+  have wfpre := wf_of_prefix hpre wf
+  have boundpre : pre.length < NONE := lt_of_le_of_lt hpre.length_le bound
+  have sound := instrSym_sound runtime code s wfpre boundpre hin lowered
+    (argsDenote_prefix hpre hin operands) literals
+  rw [hres] at sound
+  have stepEq : step runtime code s = exec runtime code s row := by
+    simp [step, placed]
+  rw [stepEq]
+  simp only [InstrSound, kind] at sound
+  obtain ⟨tr, process, h⟩ := sound
+  exact ⟨tr, process, h s rfl⟩
+
 end BeamcProofs.RouteB.Cut

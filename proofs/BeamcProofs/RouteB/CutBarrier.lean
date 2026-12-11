@@ -106,4 +106,17 @@ theorem lowered_prim_same {fg ff : ssa.SsaFunction} {baseG baseF : Nat}
   -- `resultRep` reads the function only through `boxedFor`
   cases t <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep, boxed]
 
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot) in
+/-- **A barrier that succeeds** writes the common results into its own destinations, in order,
+with the common trace and process; with the results bound to fresh symbols that denote them, the
+side's invariant holds after it (`EnvInv.writeMany`). -/
+theorem barrier_values (runtime : Runtime World) (s : State World) (b : PrimBlock)
+    {entry : List ssa.ValId} {dsts : List ssa.ValId} {defs : List FullVal}
+    {process : Process World} {tr : Trace}
+    (repl : b.replacements = dsts.map (slot entry)) (len : dsts.length = defs.length) :
+    primStep runtime s b (some (.values defs process tr)) =
+      .next tr ({ s with process }.advance.withRegs
+        (((dsts.map (slot entry)).zip defs).foldl (fun (r : RegFile) (p : Nat × FullVal) => r.write p.1 p.2) s.frame.regs)) := by
+  simp only [primStep, bindResults, repl, List.length_map, len, if_true]
+
 end BeamcProofs.RouteB.Cut
