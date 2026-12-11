@@ -245,46 +245,78 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
   exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', startNext⟩⟩
 
-/-- **`TailJmpInd r` to a function** (`jmp r64`): one native step to the callee's entry, the
-`tailInd` edge. The entry activation stays the entry activation: SP is the boot SP here (depth
-flat) and at the callee's op 0 (`flat0`). -/
+/-- A state at a decoded, non-NaN instruction inside a plain zone is a quiet point. -/
+theorem quietPoint_of (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {s : X86St} {bs : List Std.U8}
+    {i : Inst} (hlo : lo ≤ s.pc) (hhi : s.pc < hi) (hb : X86BytesAt code s.pc bs)
+    (hd : decodeX86 (bs.map (·.bv)) = some i) (notNan : ¬ X86NanSelf s i) :
+    QuietPoint (x86LTSR code relocs) abi reds costs s := by
+  obtain ⟨noSite, -, -⟩ := zone.2 _ hlo hhi
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (Nat.lt_of_lt_of_le hhi zone.1)
+  exact ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
+    x86LTSR_det_at hb hd notNan⟩
+
+/-- **`TailJmpInd r` to a function** (`jmp r64`): to the callee's x-entry, an arity-0 x-entry
+(`encode_xentry`: `jmp rel32` to the callee's op 0, no argument loads; arity ≥ 1 entries load
+arguments from `ctx.x_regs`, which `tailInd` does not model: OPEN `MACHEV-XENTRY-ARGS`), then to
+op 0; the `tailInd` edge. The entry activation stays the entry activation: SP is the boot SP here
+(depth flat) and at the callee's op 0 (`flat0`). -/
 theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {r : Std.U8} {f : Nat} {bs : List Std.U8}
+    {de : BitVec 32}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))
     (hr16 : r.val < 16) (hfun : prog.funcAt (ms.m.regs r.val) = some f)
-    (hlt : f < prog.funcs.length) (entry : opAddrOf prog f 0 = (ms.m.regs r.val).toNat)
+    (hlt : f < prog.funcs.length)
+    (xentry : X86BytesAt code (ms.m.regs r.val).toNat (jmp32Bytes de))
+    (xentryT : x86Target (ms.m.regs r.val).toNat 5 de = some (opAddrOf prog f 0))
+    (ezone : X86PlainZone code relocs costs (ms.m.regs r.val).toNat ((ms.m.regs r.val).toNat + 1))
     (flat : dep ms.func ms.m.pc = false) (flat0 : dep f 0 = false) (start0 : start f 0 = true)
     (facts : TopFacts dep prog ms) (hb : X86BytesAt code t.cpu.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
-    (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
-    (noSite : costs t.cpu.pc = none) :
+    (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1)) :
     ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨b, hb', lo, hi, hsp⟩ := top
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
   obtain ⟨x, world⟩ := t
-  simp only at rel hb notExtern noReloc noSite
+  simp only at rel hb zone
   have regs := rel.match_.2
   have hv : x.r (r.bv.setWidth 4).toNat = ms.m.regs r.val := by
     rw [x86_reg4 r hr16]; exact regs.regs r.val hr16
-  have step := x86LTSR_step_of notExtern noReloc (x86_step hb hd (ExecX86.jmpReg (s := x)))
-  have det := x86LTSR_det_at (relocs := relocs) hb hd (by
-    rintro ⟨d, r', heq, -⟩
-    simp only [Inst.mk.injEq] at heq
-    exact absurd heq.1 (by decide))
-  have inText : x.pc < code.length := by
-    obtain ⟨c, cs, rfl⟩ := List.exists_cons_of_ne_nil (decodeX86_ne_nil hd)
-    exact hb.lt_length
+  have notNan : ∀ {s : X86St} {i : Inst}, i.pfx = 0 → ¬ X86NanSelf s i := by
+    rintro s i hp ⟨d', r', heq, -⟩
+    rw [heq] at hp; simp at hp
+  -- `jmp r64` to the x-entry
+  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  let x₁ : X86St := { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat }
+  have pc₁ : x₁.pc = (ms.m.regs r.val).toNat := by show (x.r _).toNat = _; rw [hv]
+  have step₀ : (x86LTSR code relocs).step x none x₁ :=
+    x86LTSR_step_of notExtern noReloc (x86_step hb hd (ExecX86.jmpReg (s := x)))
+  have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
+    (Nat.lt_succ_self _) hb hd (notNan rfl)
+  -- the x-entry's `jmp rel32` to op 0
+  have hs₁ : X86BytesAt code x₁.pc (jmp32Bytes de) := by rw [pc₁]; exact xentry
+  obtain ⟨-, notExtern₁, noReloc₁⟩ := ezone.2 x₁.pc (by rw [pc₁]) (by rw [pc₁]; omega)
+  let x₂ : X86St := { x₁ with pc := opAddrOf prog f 0 }
+  have step₁ : (x86LTSR code relocs).step x₁ none x₂ := by
+    refine x86LTSR_step_of notExtern₁ noReloc₁ (x86_step hs₁ (decode_jmp32 de) ?_)
+    rw [jmp32Bytes_length]
+    simp only [le32, List.map_cons, List.map_nil]
+    apply ExecX86.jmp
+    convert (show x86Target x₁.pc 5 de = some (opAddrOf prog f 0) by rw [pc₁]; exact xentryT)
+      using 2
+    exact le32val_le32 de
+  have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf ezone (by rw [pc₁])
+    (by rw [pc₁]; omega) hs₁ (decode_jmp32 de) (notNan rfl)
   let m' := x86TailState ms.m (prog.consts f)
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
       { ms with m := m', func := f, entered := false } :=
     MachEvStep.tailInd running hop hfun hlt (x86TailState_post ms.m (prog.consts f))
-  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false }
-      { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat } :=
-    { match_ := ⟨by show _ = opAddrOf prog f 0; rw [hv, entry], x86TailState_rel regs _ _⟩
+  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false } x₂ :=
+    { match_ := ⟨rfl, x86TailState_rel (s := x) regs _ _⟩
       ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop, sep := rel.sep
       ret := fun fr member => by simp [frames] at member }
   have top' : TopRet mabi dep prog { ms with m := m', func := f, entered := false } :=
@@ -296,19 +328,12 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       refine ⟨rfl, fun h => ?_, facts.2.2⟩
       change dep f 0 = true at h
       rw [flat0] at h; cases h
-  exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
-    (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', start0⟩⟩⟩
-
-/-- A state at a decoded, non-NaN instruction inside a plain zone is a quiet point. -/
-theorem quietPoint_of (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
-    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {s : X86St} {bs : List Std.U8}
-    {i : Inst} (hlo : lo ≤ s.pc) (hhi : s.pc < hi) (hb : X86BytesAt code s.pc bs)
-    (hd : decodeX86 (bs.map (·.bv)) = some i) (notNan : ¬ X86NanSelf s i) :
-    QuietPoint (x86LTSR code relocs) abi reds costs s := by
-  obtain ⟨noSite, -, -⟩ := zone.2 _ hlo hhi
-  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (Nat.lt_of_lt_of_le hhi zone.1)
-  exact ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
-    x86LTSR_det_at hb hd notNan⟩
+  refine ⟨1, ⟨x₁, world⟩, ?_⟩
+  exact exit_of_quiet (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+    (Block := X86Block code mabi prog ret dep start)
+    (.succ qp₀ step₀ (.zero _)) qp₁ step₁ (k := 1) (by omega)
+    (RelSeg.cons edge (.nil _)) rfl world
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', start0⟩⟩
 
 /-- The bytes of `beamc_xret` on x86-64 (`encode_xret`): `mov rax, [r15 + 0x68]` (`CTX_OFF_X_REGS`). -/
 def xretLoadBytes : List Std.U8 := [73#u8, 139#u8, 71#u8, 104#u8]
@@ -651,7 +676,10 @@ theorem tailJmpInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (hr16 : r.val < 16)
     (target : (∃ f, prog.funcAt (ms.m.regs r.val) = some f) ∨ ms.m.regs r.val = prog.xret)
     (funcAtOk : ∀ a f, prog.funcAt a = some f →
-      f < prog.funcs.length ∧ opAddrOf prog f 0 = a.toNat ∧ dep f 0 = false ∧ start f 0 = true)
+      f < prog.funcs.length ∧ (∃ de, X86BytesAt code a.toNat (jmp32Bytes de) ∧
+        x86Target a.toNat 5 de = some (opAddrOf prog f 0) ∧
+        X86PlainZone code relocs costs a.toNat (a.toNat + 1)) ∧ dep f 0 = false ∧
+      start f 0 = true)
     (flat : dep ms.func ms.m.pc = false) (landing : prog.entryRet.toNat = ret)
     (hb : X86BytesAt code t.cpu.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
@@ -663,10 +691,9 @@ theorem tailJmpInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   rcases target with ⟨f, hfun⟩ | hx
-  · obtain ⟨hlt, entry, flat0, start0⟩ := funcAtOk _ _ hfun
-    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 t.cpu.pc (Nat.le_refl _) (Nat.lt_succ_self _)
-    exact tailInd_plan quiet pcOf running pending frames rel top hop hr16 hfun hlt entry flat flat0 start0 facts
-      hb hd notExtern noReloc noSite
+  · obtain ⟨hlt, ⟨de, xentry, xentryT, ezone⟩, flat0, start0⟩ := funcAtOk _ _ hfun
+    exact tailInd_plan quiet pcOf running pending frames rel top hop hr16 hfun hlt xentry xentryT
+      ezone flat flat0 start0 facts hb hd zone
   · exact xretTop_plan quiet pcOf running pending frames rel top hop hr16 hx flat landing hb hd zone
       xload xret xzone xoff
 
