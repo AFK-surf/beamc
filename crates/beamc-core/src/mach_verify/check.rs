@@ -2117,6 +2117,16 @@ impl<'a> Cx<'a> {
             }
             i += 1;
         }
+        // Spike (P1): copies every incoming edge agrees on (before the homes: a register that
+        // is some live value's home holds that value's name).
+        if let Some(cs) = self.copies[b as usize].clone() {
+            let mut i = 0;
+            while i < cs.len() {
+                let (r, v) = cs[i];
+                st.regs[r as usize] = self.ar.val(v);
+                i += 1;
+            }
+        }
         let blk = &self.f.blocks[b as usize];
         let mut i = 0;
         while i < blk.params.len() {
@@ -2130,15 +2140,6 @@ impl<'a> Cx<'a> {
             let v = live[i];
             self.place(&mut st, v);
             i += 1;
-        }
-        // Spike (P1): copies every incoming edge agrees on.
-        if let Some(cs) = self.copies[b as usize].clone() {
-            let mut i = 0;
-            while i < cs.len() {
-                let (r, v) = cs[i];
-                st.regs[r as usize] = self.ar.val(v);
-                i += 1;
-            }
         }
         st
     }
