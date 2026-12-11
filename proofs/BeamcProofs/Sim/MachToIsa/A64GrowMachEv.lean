@@ -9,6 +9,10 @@ body is `mov x9, frame` (`A64_GROW_FRAME`, a `mov_imm` sequence) and `b` to
 `expected_stub`); the stub's *effect* (`mov_imm x9, frame; b thunk`) is assumed as `A64GrowStub`,
 not derived from its bytes (on x86-64 the stub run is proved from `X86GrowBytes`).
 
+The machine is the pre-link one (`a64LTSR`, `ExternReloc.lean`, B0a): the stub's `b` is a
+relocation to `beamrt_grow_stack_thunk` (`RelocAtA64`), so the thunk entry is `externPc` of it;
+the site's two words hold no relocation (`A64GrowSite.hlocal`).
+
 The thunk (`asm_ctx.rs:3762-3786`, `naked_asm`) saves `x0..x7`, `x30` and `x10` on the OS stack,
 calls `beamrt_grow_stack`, reloads them (the return address into `x17`, the original link into
 `x30`), restores SP from `ctx.saved_sp` and returns with `br x17`. `A64GrowThunk` states that
@@ -46,14 +50,15 @@ structure A64GrowThunk (ctx : BitVec 64) (offLimit offSaved frame lo : Nat)
     (t.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat
   guard : lo ≤ (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat
 
-/-- The shared stub (`ENC-STUB-BYTES`): from its entry, `mov x9, frame` then `b thunk`; only
-`x9` and the pc change. -/
-def A64GrowStub (code : List Std.U8) (stub frame thunk : Nat) : Prop :=
-  ∀ u : A64St, u.pc = stub → ∃ u', Star (a64LTS code) u [] u' ∧ u'.pc = thunk ∧
+/-- The shared stub (`ENC-STUB-BYTES`): from its entry, `mov x9, frame` then `b` at `off`, a
+relocation to `beamrt_grow_stack_thunk`; only `x9` and the pc change. -/
+def A64GrowStub (code : List Std.U8) (relocs : List Reloc) (stub frame off : Nat) : Prop :=
+  RelocAtA64 relocs off "beamrt_grow_stack_thunk" ∧
+  ∀ u : A64St, u.pc = stub → ∃ u', Star (a64LTSR code relocs) u [] u' ∧ u'.pc = externPc off ∧
     u'.x = Function.update u.x 9 (BitVec.ofNat 64 frame) ∧ u'.sp = u.sp ∧ u'.mem = u.mem
 
 /-- The site words (`ENC-STUB-BYTES`): `mov x10, x30` (`orr x10, xzr, x30`) and `bl stub`. -/
-structure A64GrowSite (code : List Std.U8) (site stub : Nat) where
+structure A64GrowSite (code : List Std.U8) (relocs : List Reloc) (site stub : Nat) where
   w1 : BitVec 32
   w2 : BitVec 32
   imm : BitVec 26
@@ -61,19 +66,50 @@ structure A64GrowSite (code : List Std.U8) (site stub : Nat) where
   hd1 : decodeA64 w1 = some (.logicReg 1 0 10 31 30 0)
   hd2 : decodeA64 w2 = some (.branch true imm)
   ht : brTarget (site + 4) imm.toInt = some stub
+  hlocal : NoRelocIn relocs site 8
 
 theorem a64_mov_x10_x30 {code : List Std.U8} {s : A64St} {w : BitVec 32}
     (hc : CodeAt code s.pc [w]) (hd : decodeA64 w = some (.logicReg 1 0 10 31 30 0)) :
     Star (a64LTS code) s [] { s with pc := s.pc + 4, x := Function.update s.x 10 (s.x 30) } :=
   star_eq (star_one (a64_step (codeAt_head hc) hd ExecA64.logicReg)) (by
-    simp [A64St.wz, A64St.adv, A64St.rz, logicOp, shiftReg] <;> rfl)
+    simp [A64St.wz, A64St.adv, A64St.rz, logicOp, shiftReg]; rfl)
 
-/-- Site → stub → thunk entry → resume (AArch64). -/
-theorem a64_grow_resume {code : List Std.U8} {s : A64St} {frame stub thunk : Nat}
+/-- A word with no relocation in it is not an external branch. -/
+theorem not_a64ExternAt_of_noReloc {code : List Std.U8} {relocs : List Reloc} {pc : Nat}
+    (h : NoRelocIn relocs pc 4) : ¬ A64ExternAt code relocs pc := by
+  rintro ⟨⟨S, r, hr, ho, -⟩, -⟩
+  have := relocWidth_pos r.kind
+  rcases h r hr with h1 | h1 <;> omega
+
+/-- `mov x10, x30` on `a64LTSR` (no relocation in it). -/
+theorem a64R_mov_x10_x30 {code : List Std.U8} {relocs : List Reloc} {s : A64St} {w : BitVec 32}
+    (hn : NoRelocIn relocs s.pc 4)
+    (hc : CodeAt code s.pc [w]) (hd : decodeA64 w = some (.logicReg 1 0 10 31 30 0)) :
+    Star (a64LTSR code relocs) s []
+      { s with pc := s.pc + 4, x := Function.update s.x 10 (s.x 30) } :=
+  star_eq (star_one (a64LTSR_step_of (not_a64ExternAt_of_noReloc hn) hn
+    (a64_step (codeAt_head hc) hd ExecA64.logicReg))) (by
+    simp [A64St.wz, A64St.adv, A64St.rz, logicOp, shiftReg]; rfl)
+
+/-- A `bl` the encoder resolved (to `t`, no relocation at it), on `a64LTSR`. -/
+theorem a64R_bl_run {code : List Std.U8} {relocs : List Reloc} {s : A64St} {w : BitVec 32}
+    {imm26 : BitVec 26} {t : Nat} (hn : NoRelocIn relocs s.pc 4)
+    (hc : CodeAt code s.pc [w]) (hd : decodeA64 w = some (.branch true imm26))
+    (ht : brTarget s.pc imm26.toInt = some t) :
+    Star (a64LTSR code relocs) s []
+      { s with pc := t, x := Function.update s.x 30 (BitVec.ofNat 64 (s.pc + 4)) } :=
+  star_eq (star_one (a64LTSR_step_of (not_a64ExternAt_of_noReloc hn) hn
+    (a64_step (codeAt_head hc) hd (ExecA64.branchLink ht)))) (by
+    simp only [A64St.wz, if_neg (show (30 : Reg) ≠ 31 by decide)]; rfl)
+
+/-- Site → stub → thunk entry (`externPc off`) → resume (AArch64). -/
+theorem a64_grow_resume {code : List Std.U8} {relocs : List Reloc} {s : A64St}
+    {frame stub off : Nat}
     {ctx : BitVec 64} {offLimit offSaved lo : Nat} {owned : BitVec 64 → Prop}
-    (b : A64GrowSite code s.pc stub) (hstub : A64GrowStub code stub frame thunk)
+    (b : A64GrowSite code relocs s.pc stub) (hstub : A64GrowStub code relocs stub frame off)
     (hpc : s.pc + 8 < 2 ^ 64) :
-    ∃ t, Star (a64LTS code) s [] t ∧ t.pc = thunk ∧ t.mem = s.mem ∧
+    ∃ t, Star (a64LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+      RelocAtA64 relocs off "beamrt_grow_stack_thunk" ∧ t.mem = s.mem ∧
       ∀ t', A64GrowThunk ctx offLimit offSaved frame lo owned t t' →
         t'.pc = s.pc + 8 ∧ t'.sp = s.sp ∧ t'.x 30 = s.x 30 ∧
         (∀ r ∈ a64GrowKept, t'.x r = s.x r) ∧
@@ -83,15 +119,18 @@ theorem a64_grow_resume {code : List Std.U8} {s : A64St} {frame stub thunk : Nat
         (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat + (frame + 15) / 16 * 16 ≤
           (s.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat ∧
         lo ≤ (t'.mem.read64 (ctx + BitVec.ofNat 64 offLimit)).toNat := by
-  have h1 := a64_mov_x10_x30 (codeAt_head1 b.hc) b.hd1
+  have h1 := a64R_mov_x10_x30 (fun r hr => by rcases b.hlocal r hr with h | h <;> omega)
+    (codeAt_head1 b.hc) b.hd1
   set u1 : A64St := { s with pc := s.pc + 4, x := Function.update s.x 10 (s.x 30) } with hu1
   have hc2 : CodeAt code u1.pc [b.w2] := by
     have := (codeAt_append (ws1 := [b.w1]) (ws2 := [b.w2]) b.hc).2
     simpa [hu1] using this
-  have h2 := a64_bl_run hc2 b.hd2 (t := stub) (by simpa [hu1] using b.ht)
+  have h2 := a64R_bl_run (relocs := relocs) (fun r hr => by
+    rcases b.hlocal r hr with h | h <;> simp [hu1] <;> omega) hc2 b.hd2
+    (t := stub) (by simpa [hu1] using b.ht)
   obtain ⟨u3, h3, u3pc, u3x, u3sp, u3mem⟩ :=
-    hstub { u1 with pc := stub, x := Function.update u1.x 30 (BitVec.ofNat 64 (u1.pc + 4)) } rfl
-  refine ⟨u3, star_trans0 h1 (star_trans0 h2 h3), u3pc, by rw [u3mem], fun t' c => ?_⟩
+    hstub.2 { u1 with pc := stub, x := Function.update u1.x 30 (BitVec.ofNat 64 (u1.pc + 4)) } rfl
+  refine ⟨u3, star_trans0 h1 (star_trans0 h2 h3), u3pc, hstub.1, by rw [u3mem], fun t' c => ?_⟩
   have x30 : u3.x 30 = BitVec.ofNat 64 (s.pc + 8) := by
     rw [u3x]; simp [hu1, Function.update]
   have x10 : u3.x 10 = s.x 30 := by rw [u3x]; simp [hu1, Function.update]
@@ -294,9 +333,9 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
 theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    {code : List Std.U8} (ms : State W) (s : A64St) (frame : Std.U32) {stub thunk : Nat}
-    (owned : BitVec 64 → Prop) (b : A64GrowSite code s.pc stub)
-    (hstub : A64GrowStub code stub frame.val thunk) (hpc : s.pc + 8 < 2 ^ 64)
+    {code : List Std.U8} {relocs : List Reloc} (ms : State W) (s : A64St) (frame : Std.U32)
+    {stub off : Nat} (owned : BitVec 64 → Prop) (b : A64GrowSite code relocs s.pc stub)
+    (hstub : A64GrowStub code relocs stub frame.val off) (hpc : s.pc + 8 < 2 ^ 64)
     (hrun : ms.outcome = .running) (hop : prog.opAt ms.func ms.m.pc = some (.GrowStack frame))
     (hr : RegsRel ms.m s) (henv : ms.m.env = prog.consts ms.func)
     (hsep : Separated Arch.a64 abi ms)
@@ -310,17 +349,18 @@ theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hown : ∀ a, owned a → ¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
       ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 26).toNat) ∧
       ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a) :
-    ∃ t, Star (a64LTS code) s [] t ∧ t.pc = thunk ∧
+    ∃ t, Star (a64LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+      RelocAtA64 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', A64GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
           (ms.stackLo.toNat + abi.stackGuard) owned t t' →
         t'.pc = s.pc + 8 ∧
         MachEvStep Arch.a64 abi prog (abiTable (W := W) Arch.a64 thunkOf unpack exportOf) runtime ms []
           { ms with m := a64GrowM ms.m t' } ∧
         RegsRel (a64GrowM ms.m t') t' := by
-  obtain ⟨t, ht, tpc, -, hres⟩ := a64_grow_resume (ctx := ms.proc.ctxAddr)
+  obtain ⟨t, ht, tpc, hrel, -, hres⟩ := a64_grow_resume (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
     (lo := ms.stackLo.toNat + abi.stackGuard) (owned := owned) b hstub hpc
-  refine ⟨t, ht, tpc, fun t' c => ?_⟩
+  refine ⟨t, ht, tpc, hrel, fun t' c => ?_⟩
   obtain ⟨rpc, rsp, rlr, rkeep, rmem, rlower, rguard⟩ := hres t' c
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
     (a64_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hapart hown hlo rsp rlr rkeep

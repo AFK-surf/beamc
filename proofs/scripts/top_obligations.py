@@ -21,17 +21,18 @@ import sys
 
 # The scoreboard's data (every list, table and text the layers below count or print) lives in
 # proofs/scoreboard/<NAME>.jsonl, one entry per line, so that two PRs adding entries touch
-# different lines: .gitattributes merges these files with `union` (local git only: GitHub's merge
-# and conflict check ignore it, so rebase locally and never use the web "Update branch").
+# different lines: .gitattributes merges these files by entry id with the `jsonl-id` driver
+# (proofs/scripts/jsonl-id-merge.py; local git only: GitHub's merge and conflict check ignore it,
+# so rebase locally and never use the web "Update branch").
 # A file starts with comment lines ('#') and a '#kind' line:
 #   `scalar`       one JSON value;
 #   `list`         one token per line (no spaces): the token is the entry's id;
 #   `list keyed`   one [id, text] per line: the value is the text;
 #   `list tuple`   one array per line, read as a tuple: its first element is the id;
 #   `dict` / `dict tuple`   one [key, value] per line (value read as a tuple with `tuple`).
-# Every entry has an id. The loader fails closed on what a union merge of two edits of one entry
-# leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
-# (SCOREBOARD_FILES). A union merge can also bring back a line one side deleted; that is caught
+# Every entry has an id. The loader fails closed on what a line-wise merge of two edits of one
+# entry leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
+# (SCOREBOARD_FILES). A line-wise merge can also bring back a line one side deleted; that is caught
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
@@ -511,7 +512,8 @@ E2E_FIXED = {
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
-    "linkF0 : model.link = f0Link",
+    "linkTable : model.link.names = stF0.core.atom_table.val",
+    "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
     "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
@@ -519,29 +521,224 @@ E2E_FIXED = {
 # stronger premise added to E2E_FIXED alone fails instead of leaving the headline unchanged.
 E2E_STRUCTURAL = {"World", "img", "obj", "bootRet", "model", "prod", "trace"}
 E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned": "interned",
-                   "_booting": "booting"}
+                   "linkTable": "linked", "_booting": "booting"}
+# Sub-parameters that no CLOSED line may close (lead ruling on #1157): they stay open whatever is
+# written, until the named work lands.
+E2E_UNCLOSABLE = {
+    "compose.erased": "ExitStacktraceErased abiS is false of the real runtime (F0-STACKTRACE); it goes with V5's stripFinal, not by modelling traceRepr as erased",
+    "compose.traces": "TraceReprTotal abiS holds only once abiS's traceRepr has a source",
+}
 # Fields that F0 splits into sub-parameters (`-- SPLIT: <field> <theorem>...` in the block): the
 # theorems build the field from them, and each sub-parameter is then a parameter of its own, open
 # unless closed by `-- CLOSED: <field>.<sub> <theorem>`. Reviewed registry: "witness" sub-parameters
 # are data ([W], not counted), "open" ones count in the headline instead of the field.
 E2E_SPLITS = {
     "compose": {
-        "witness": ["abi", "prog", "cert", "thunkOf", "unpack", "exportOf"],
-        "open": ["hopOk", "erased", "traces", "progFuncs", "firstHop", "bootStart", "firstLocal"],
+        # name -> the parameter's exact text (whitespace normalized), compared like E2E_FIXED
+        "witness": {
+            "abi": "abi : Sim.MachEv.Abi",
+            "prog": "prog : Sim.MachEv.Prog",
+            "cert": "cert : Sim.MachRel.Cert",
+            "thunkOf": "thunkOf : Nat → Option Sim.MachEv.ThunkKind",
+            "unpack": "unpack : BitVec 64 → Option (Nat × Nat × Nat)",
+            "exportOf": "exportOf : Nat → Nat → Nat → Option (BitVec 64)",
+        },
+        "open": {
+            # progS's er, the return word beamrt pushes at boot (F0-ENTRYRET; META-RT, R-RT-BOOT-RET): a
+            # counted open parameter until the wiring PR after #1200 ties it to BootsAtExports' bootRet
+            "entryRet": "entryRet : BitVec 64",
+            # hopOk is Sim.F0.WitnessStF0.hopOkS hv functional notNonValue: open are B3's three premises
+            "hv": "hv : Sim.F0.HeapViewWriteOutside",
+            "functional": "functional : Sim.F0.FullReprFunctional",
+            "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
+            "erased": "erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS",
+            "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
+            "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
+            "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
+            # BootStart is BootEntry.bootStart_of_native of its native side (F0-BOOT's lowered side is proved)
+            "bootNative": "bootNative : BootEntry.BootNative entryRet firstHop",
+            "firstLocal": "firstLocal : FirstHopLocal firstHop",
+        },
+        # witness sub-parameter -> the definitions allowed to close it, with the source of their
+        # constants. Each must be defined in E2E_WITNESS_FILE (pinned whole by its hash). A definition
+        # without a source cannot close (lead ruling on #1157).
+        "defs": {
+            "prog": {"BeamcProofs.Sim.F0.WitnessStF0.progS": "progS er, for every er (not some er): the run's selected "
+                     "functions (stF0.mach); xret the run's beamc_xret offset (RunData xretOffF0); entryRet the "
+                     "parameter er, supplied by META-RT (F0-ENTRYRET, R-RT-BOOT-RET); retAddr from the run's steps "
+                     "(RetAddr.lean, F0-RETADDR-BYTES); funcAt, bifOfKey, literals, consts are the model's own "
+                     "choices (F0-PROG-FUNCAT)"},
+            "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low)"},
+            "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs:214-227 "
+                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF)"},
+            # sources given by V2 (main bcc17ed5) and checked by V5
+            "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
+                    "crates/beamc-core/src/abi.rs:95-109 (locked by offset_of! in crates/beamrt/src/process.rs), EXC_* "
+                    "abi.rs:122-125, stackGuard exports.rs:875 + abi.rs:118, growExit atom 17 abi.rs:63; traceRepr is "
+                    "modelled (no runtime source), which is why erased / traces stay unclosable"},
+            "thunkOf": {"BeamcProofs.Sim.F0.WitnessStF0.thunkOfS": "4294967292 = u32::MAX - 3 = ApplyMfaPacked's func_id: "
+                        "crates/beamc-core/src/abi_names/native_thunk.rs:30-33,51,64-66 (three thunks after it); emitted "
+                        "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475"},
+            "exportOf": {"BeamcProofs.Sim.F0.WitnessStF0.exportOfS": "none: the runtime resolves a BIF before a "
+                         "compiled export (crates/beamrt/src/exports.rs:665-677 lookup_target_miss::<true>), F0's "
+                         "external calls are BIFs (bif.rs:4353) and F0 links no NIF (a NIF export is looked up "
+                         "first, exports.rs ~1440)"},
+        },
     },
 }
-# Fields whose closing on F0 also needs a non-emptiness theorem (review of #1151): an empty
-# witness would meet them trivially.
-E2E_NONEMPTY = {"redsSites": "the F0 annotation obj.redsSites names at least one site, as f0 has reduction checks"}
+# The one file whose definitions may close witness sub-parameters (lead ruling on #1157), pinned
+# whole by its SHA-256 so everything its closing definitions reach inside it (mfs, pS, stackRootsS,
+# fcOf, ...) is pinned too, and the only modules it may import. An imported module that holds data
+# the closing definitions reach (abiS := abiReal) is pinned the same way (E2E_PINNED). Any change
+# to a pinned file fails the census until its hash is re-registered, which is an interface change:
+# lead + independent review, reading the whole file.
+E2E_WITNESS_FILE = {
+    "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
+    "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
+    "sha256": "f6cf84efbd297220cef47670e92882ea28f97e13d8bf7b5ddb76d588f6d8db33",
+    "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
+                "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
+                "BeamcProofs.Sim.F0.RetAddr"},
+}
+E2E_PINNED = [
+    {"path": "BeamcProofs/Sim/F0/AbiWitness.lean",
+     "sha256": "7fb9ff8a893dcdf5f1180cac31fe1d8491fcd848fcce66d08bd13917d7c8d557",
+     "imports": {"BeamcProofs.Sim.F0.Moves"}},
+    # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
+    # become constant 0 without touching the witness file).
+    {"path": "BeamcProofs/Sim/F0/RetAddr.lean",
+     "sha256": "7ae0109516e9a7ae5aa0c532bd87c8a09059ede45a0e047c5ac41c1f9e3a4b2f",
+     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.RunDataA64"}},
+    # f0Lowered (codeS).
+    {"path": "BeamcProofs/Top/F0/LinksWitness.lean",
+     "sha256": "e47d5ff222baa65eedde4b5dacf34bb8052ccbc7af2260472b37bac7f4e1868a",
+     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.External",
+                 "BeamcProofs.Opt.Extracted.CoreToFullSsaExt"}},
+]
+# Rule (lead, review of #1155): every project module (`BeamcProofs.*`) a pinned file imports is
+# pinned itself (E2E_WITNESS_FILE / E2E_PINNED) or registered here with why its content cannot
+# change a witness unseen; anything else fails. Library imports (Aeneas, Mathlib, the extracted
+# `BeamcCore`) are not project modules. Kinds:
+# * "generated": written by `scripts/f0-rundata.sh` from the Rust run and compared by its
+#   `--check` (every health check);
+# * "proofs": imported for theorems and properties only: the script checks that no def / abbrev /
+#   structure / inductive / instance the module declares is named in a pinned file's def / abbrev
+#   bodies;
+# * "model": the semantics and pipeline definitions the top theorems are stated with; changing
+#   them changes the statement, reviewed as such.
+E2E_IMPORT_BASIS = {
+    "BeamcProofs.Top.F0.RunData": ("generated", "scripts/f0-rundata.sh --check"),
+    "BeamcProofs.Top.F0.RunDataA64": ("generated", "scripts/f0-rundata.sh --check"),
+    "BeamcProofs.Sim.F0.Hop": ("proofs", "f0_hop / f0_simulates; brings the MachEv model types"),
+    "BeamcProofs.Sim.F0.Moves": ("proofs", "AbiOk, proved of abiReal (abiOk_real)"),
+    "BeamcProofs.Top.F0.External": ("model", "linkExternal: the link's imports, as the fields "
+                                    "inputLinks / lowLinks state them"),
+    "BeamcProofs.Opt.Extracted.CoreToFullSsaExt": ("model", "programExt: the SSA -> FullSsa "
+                                                   "translation the fields inputLinks / lowLinks state"),
+}
+# Fields whose closing on F0 also needs non-emptiness (review of #1151; an empty annotation meets
+# them trivially), stated in the proof as this exact `have`, which Lean checks.
+E2E_NONEMPTY = {"redsSites": "have redsSitesNonempty : ∃ pc c, obj.redsSites pc = some c :="}
+# The conclusion of f0_end_to_end (whitespace normalized) and the head of its proof.
+E2E_CONCLUSION = ("∃ source, SourceProgramOf model.link stF0.beam source ∧ "
+                  "EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source")
+E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace"
 # Instance premises stronger than the top theorems' and not yet weakened to what holds for the real
 # runtime: each counts as one open item of the headline until it is replaced.
 E2E_OPEN_PREMISES = {
-    "linkF0": "linkF0 : model.link = f0Link pins the runtime's builtin table to the run's imports; the "
-              "real one (LIFT-HOP's extracted CallBif table) differs, so it is to be weakened to "
-              "names = f0Link.names and builtin agreeing on the MFAs f0 calls, with the link witnesses "
-              "restated for such a link",
+    "linkBuiltins": "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true: "
+                    "the runtime registers erlang:get_module_info/1 and /2 (atoms 25 / 34), which F0's "
+                    "tail_mfa rows need as .builtin exports of f0LoweredAt model.link (HopRows RowCert); "
+                    "an F0 instance premise beyond the top theorems' (replaced linkF0, lead 06:44), the "
+                    "same binder as #1191's SourceWitness",
 }
 
+
+def e2e_pinned(root, entry):
+    """The pinned file `entry`, if present, has its registered hash and imports only the listed
+    modules. Returns its source (None when absent)."""
+    import hashlib
+    path = os.path.join(root, entry["path"])
+    if not os.path.exists(path):
+        return None
+    raw = open(path, "rb").read()
+    if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+        fail("f0_end_to_end: %s differs from its registered hash (E2E_WITNESS_FILE / E2E_PINNED): "
+             "re-registering it is an interface change (lead + independent review of the whole file)"
+             % entry["path"])
+    src = raw.decode()
+    extra = set(re.findall(r"^import\s+(\S+)", src, re.M)) - (entry["imports"] or set())
+    if entry["imports"] is not None and extra:
+        fail("f0_end_to_end: %s imports unregistered modules: %s" % (entry["path"], sorted(extra)))
+    return src
+
+
+def e2e_decl_names(src):
+    """Names of the defs / abbrevs / structures / inductives / instances `src` declares (last
+    component)."""
+    return set(n.split(".")[-1] for n in re.findall(
+        r"^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe)\s+)*"
+        r"(?:def|abbrev|structure|inductive|class|instance)\s+([A-Za-z_][A-Za-z0-9_.'!?]*)",
+        src, re.M))
+
+
+def e2e_def_bodies(src):
+    """The text of `src`'s def / abbrev declarations (up to the next top-level declaration)."""
+    starts = [m.start() for m in re.finditer(
+        r"^(?:@\[|/--|(?:private |protected |noncomputable )*(?:def|abbrev|theorem|lemma|"
+        r"structure|inductive|instance|class|example|namespace|end|section|open|set_option|#)\b)",
+        src, re.M)] + [len(src)]
+    out = []
+    for a, b in zip(starts, starts[1:]):
+        chunk = src[a:b]
+        if re.match(r"(?:(?:private|protected|noncomputable)\s+)*(?:def|abbrev)\b", chunk):
+            out.append(re.sub(r"--[^\n]*", "", chunk))
+    return "\n".join(out)
+
+
+def e2e_witness_file(root):
+    """E2E_WITNESS_FILE's source (None when absent, before it lands), every pinned file checked,
+    and every project import of a pinned file pinned or registered in E2E_IMPORT_BASIS."""
+    src = e2e_pinned(root, E2E_WITNESS_FILE)
+    pinned_src = {E2E_WITNESS_FILE["path"]: src} if src is not None else {}
+    for entry in E2E_PINNED:
+        s = e2e_pinned(root, entry)
+        if s is None:
+            fail("f0_end_to_end: pinned %s not found" % entry["path"])
+        pinned_src[entry["path"]] = s
+    pinned_mods = {e["path"][:-len(".lean")].replace("/", ".")
+                   for e in [E2E_WITNESS_FILE] + E2E_PINNED}
+    for path, s in pinned_src.items():
+        bodies = e2e_def_bodies(s)
+        for mod in re.findall(r"^import\s+(\S+)", s, re.M):
+            if not mod.startswith("BeamcProofs.") or mod in pinned_mods:
+                continue
+            if mod not in E2E_IMPORT_BASIS:
+                fail("f0_end_to_end: pinned %s imports %s, a project module neither pinned "
+                     "(E2E_PINNED) nor registered in E2E_IMPORT_BASIS" % (path, mod))
+            kind, _ = E2E_IMPORT_BASIS[mod]
+            if kind == "proofs":
+                mpath = os.path.join(root, mod.replace(".", "/") + ".lean")
+                if not os.path.exists(mpath):
+                    fail("f0_end_to_end: E2E_IMPORT_BASIS module %s not found" % mod)
+                used = sorted(n for n in e2e_decl_names(open(mpath).read())
+                              if re.search(r"(?<![A-Za-z0-9_.'])(?:[A-Za-z0-9_]+\.)*%s(?![A-Za-z0-9_'])"
+                                           % re.escape(n), bodies))
+                if used:
+                    fail("f0_end_to_end: pinned %s's definitions use %s from %s, registered as "
+                         "proofs only: pin %s instead" % (path, used, mod, mod))
+    return src
+
+
+def e2e_witness_def(root, qualified):
+    """The closing definition `qualified` is a def / abbrev of E2E_WITNESS_FILE."""
+    src = e2e_witness_file(root)
+    ns, short = qualified.rsplit(".", 1)
+    if src is None or ns != E2E_WITNESS_FILE["namespace"]:
+        fail("f0_end_to_end: %s is not in %s" % (qualified, E2E_WITNESS_FILE["path"]))
+    if not re.search(r"^namespace %s\s*$" % re.escape(ns), src, re.M) or \
+       not re.search(r"^(?:noncomputable )?(?:def|abbrev) %s\b" % re.escape(short), src, re.M):
+        fail("f0_end_to_end: definition %s not found in %s" % (qualified, E2E_WITNESS_FILE["path"]))
 
 def f0_end_to_end(root, census):
     """The headline (lead ruling of the 12-hour review): the [O] / [G] fields of OpenObligations
@@ -554,6 +751,7 @@ def f0_end_to_end(root, census):
     path = root + "/BeamcProofs/Top/F0/EndToEnd.lean"
     if not os.path.exists(path):
         fail("Top/F0/EndToEnd.lean (f0_end_to_end) not found")
+    e2e_witness_file(root)  # pinned files are checked whether or not a witness is closed
     src = open(path).read()
     if re.search(r"^\s*variable\b", src, re.M):
         fail("Top/F0/EndToEnd.lean: no `variable` (every parameter must be a binder of f0_end_to_end)")
@@ -578,7 +776,11 @@ def f0_end_to_end(root, census):
             n = names[0]
             sub = [(f, k) for f, d in E2E_SPLITS.items() for k in ("witness", "open") if n in d[k]]
             if sub:
-                split_params.append((sub[0][0], n, sub[0][1]))
+                f, k = sub[0]
+                if " ".join(body.split()) != E2E_SPLITS[f][k][n]:
+                    fail("f0_end_to_end: split sub-parameter `%s` differs from its registered text in E2E_SPLITS"
+                         % " ".join(body.split())[:90])
+                split_params.append((f, n, k))
                 continue
             if n not in tags:
                 fail("f0_end_to_end: parameter %s is not a field of OpenObligations / BackendParts"
@@ -600,19 +802,40 @@ def f0_end_to_end(root, census):
         fail("f0_end_to_end: fixed binders missing: %s" % sorted(E2E_FIXED - fixed_seen))
     code = re.sub(r"/-.*?-/", " ", rest, flags=re.S)
     code = re.sub(r"--[^\n]*", " ", code)
+    # names the theorem itself uses: its binders' types and its proof, comments stripped
+    used = re.sub(r"--[^\n]*", " ", re.sub(r"/-.*?-/", " ", binders, flags=re.S)) + " " + code
+    # The conclusion is the registered one, and the proof is RunTrace.sound on the run (optionally
+    # after the non-emptiness `have` of E2E_NONEMPTY, which the proof must then use).
+    concl, sep, proof = code.partition(":=")
+    if not sep or " ".join(concl.split()) != E2E_CONCLUSION:
+        fail("f0_end_to_end: the conclusion differs from E2E_CONCLUSION")
+    pnorm = " ".join(proof.split())
+    have = " ".join(E2E_NONEMPTY["redsSites"].split())
+    has_have = pnorm.startswith(have)
+    if has_have:
+        call = pnorm.find(E2E_PROOF_HEAD)
+        if call < 0 or "redsSitesNonempty" not in pnorm[call:]:
+            fail("f0_end_to_end: the non-emptiness `have` must be followed by %s ... using redsSitesNonempty" % E2E_PROOF_HEAD)
+    elif not pnorm.startswith(E2E_PROOF_HEAD):
+        fail("f0_end_to_end: the proof must be `%s ...`" % E2E_PROOF_HEAD)
     closed = {}
-    for c in re.finditer(r"^\s*-- CLOSED: (\S+) (\S+)(?: nonempty:(\S+))?\s*$", blk.group(1), re.M):
-        field, thm, nonempty = c.group(1), c.group(2), c.group(3)
+    for c in re.finditer(r"^\s*-- CLOSED: (\S+) (\S+)\s*$", blk.group(1), re.M):
+        field, thm = c.group(1), c.group(2)
         # redsSites is stated on the model's annotation obj.redsSites, which the empty annotation
         # meets trivially: closing it also needs a theorem that the F0 annotation is non-empty.
-        if field in E2E_NONEMPTY:
-            if not nonempty or not re.search(r"(?<![\w.])%s(?![\w'])" % re.escape(nonempty), code):
-                fail("f0_end_to_end: CLOSED %s needs `nonempty:<theorem>` (%s), used in the proof" % (field, E2E_NONEMPTY[field]))
+        if field in E2E_NONEMPTY and not has_have:
+            fail("f0_end_to_end: CLOSED %s needs the proof to start with the Lean `have` `%s`"
+                 % (field, E2E_NONEMPTY[field]))
+        # a field closed by a theorem: the field's value in the structure is it applied (`field := (?thm ...`),
+        # or a one-line tactic block whose last tactic is `exact thm ...`
+        if "." not in field and not re.search(r"(?<![\w.])%s := (?:by [^\n]*?(?:^|; )exact )?\(?%s(?![\w.'])[^;\n]*$"
+                                               % (re.escape(field), re.escape(thm)), proof, re.M):
+            fail("f0_end_to_end: CLOSED %s: the proof does not fill `%s :=` with %s" % (field, field, thm))
         base_field = field.split(".")[0]
         if field not in owed and not ("." in field and base_field in E2E_SPLITS
-                                      and field.split(".", 1)[1] in sum(E2E_SPLITS[base_field].values(), [])):
+                                      and field.split(".", 1)[1] in list(E2E_SPLITS[base_field]["witness"]) + list(E2E_SPLITS[base_field]["open"])):
             fail("f0_end_to_end: CLOSED %s is not an [O] / [G] field or a registered split sub-parameter" % field)
-        if not re.search(r"(?<![\w.])%s(?![\w'])" % re.escape(thm), code) or thm in open_ + wit:
+        if not re.search(r"(?<![\w.])%s(?![\w'])" % re.escape(thm), used) or thm in open_ + wit:
             fail("f0_end_to_end: CLOSED %s names %s, which the proof does not use" % (field, thm))
         closed[field] = thm
     split = {}
@@ -640,8 +863,18 @@ def f0_end_to_end(root, census):
     if stray:
         fail("f0_end_to_end: split sub-parameters %s without their SPLIT line" % stray)
     for key in [k for k in closed if "." in k]:
-        if key.split(".")[0] not in split:
+        field, sub_name = key.split(".", 1)
+        if field not in split:
             fail("f0_end_to_end: CLOSED %s without its SPLIT line" % key)
+        if sub_name in E2E_SPLITS[field]["witness"]:
+            allowed = E2E_SPLITS[field]["defs"].get(sub_name, {})
+            full = [q for q in allowed if q.endswith("." + closed[key]) or q == closed[key]]
+            if len(full) != 1:
+                fail("f0_end_to_end: CLOSED %s names %s, not a definition registered for it in E2E_SPLITS"
+                     % (key, closed[key]))
+            e2e_witness_def(root, full[0])
+        if key in E2E_UNCLOSABLE:
+            fail("f0_end_to_end: %s cannot be closed: %s" % (key, E2E_UNCLOSABLE[key]))
     open_ = open_ + sub_open
     split_open = sorted(f for f in split if any(k.startswith(f + ".") for k in sub_open))
     dup = (set(open_) & set(closed)) | {n for n in open_ if open_.count(n) > 1}
@@ -738,7 +971,7 @@ def main(obligations_file):
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
-        ("F0-HOP: named premises of the F0 MachEv -> FullSsa hop", len(F0_HOP_PREMISES), "non-mechanical"),
+        ("F0-HOP: named premises of the F0 hops (native -> MachEv, MachEv -> FullSsa)", len(F0_HOP_PREMISES), "non-mechanical"),
         ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known*.tsv, %d cases)" % sum(n for _, n in known),
          len(known) + len(SPEC_OTP_PENDING),
          "mechanical (classes of known*.tsv) + %d pending (by hand)" % len(SPEC_OTP_PENDING)),

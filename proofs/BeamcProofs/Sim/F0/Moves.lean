@@ -158,8 +158,8 @@ theorem toNat_add_small (base o : BitVec 64) (h : base.toNat + o.toNat < 2 ^ 64)
 
 /-! ## The heap view under stores (B3, named premise) -/
 
-/-- **Named premise (B3, `MachEv.heapView_write_outside`, branch `feat/b3-value-abi`):** a store
-outside the young generation keeps the heap view. -/
+/-- **Named premise:** a store outside the young generation keeps the heap view. Proved as
+`f0_hv` (`Sim/F0/HeapFacts.lean`, from `MachEv.heapView_write_outside`). -/
 def HeapViewWriteOutside : Prop :=
   ∀ {W : Type} (arch : Arch) (prog : Prog) (s s' : MachEv.State W) (a w : BitVec 64),
     s'.m.mem = s.m.mem.write64 a w → s'.proc = s.proc →
