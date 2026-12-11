@@ -6,6 +6,10 @@
 * `trap_plan`: `Trap` at a `ud2`: the fault edge into the fault block (no native step).
 * `retTop_plan`: `Ret` of the entry activation (`frames = []`, depth flat): `TopRet` puts the boot
   return address at SP, the `retTop` edge, the return landing.
+* `frameEnter_plan` / `frameExit_plan`: `sub rsp, n` / `add rsp, n` with no CSR; the depth table
+  moves between the boot SP and the boot SP less the frame.
+* `tailInd_plan`: `TailJmpInd` to a function, `jmp r64` to its entry, the `tailInd` edge.
+* `X86XretTopPlan`: OPEN named premise for `TailJmpInd` to `beamc_xret` at top level.
 -/
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 
@@ -205,6 +209,68 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       rw [hpc, down]; exact sp'⟩
   exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
+
+/-- **`TailJmpInd r` to a function** (`jmp r64`): one native step to the callee's entry, the
+`tailInd` edge. The entry activation stays the entry activation: SP is the boot SP here (depth
+flat) and at the callee's op 0 (`flat0`). -/
+theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {r : Std.U8} {f : Nat} {bs : List Std.U8}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (top : TopRet mabi dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))
+    (hr16 : r.val < 16) (hfun : prog.funcAt (ms.m.regs r.val) = some f)
+    (hlt : f < prog.funcs.length) (entry : opAddrOf prog f 0 = (ms.m.regs r.val).toNat)
+    (flat : dep ms.func ms.m.pc = false) (flat0 : dep f 0 = false)
+    (hb : X86BytesAt code t.cpu.pc bs)
+    (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
+    (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
+    (noSite : costs t.cpu.pc = none) :
+    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  obtain ⟨b, hb', lo, hi, hsp⟩ := top
+  rw [flat] at hsp
+  simp only [Bool.false_eq_true, ↓reduceIte] at hsp
+  obtain ⟨x, world⟩ := t
+  simp only at rel hb notExtern noReloc noSite
+  have regs := rel.match_.2
+  have hv : x.r (r.bv.setWidth 4).toNat = ms.m.regs r.val := by
+    rw [x86_reg4 r hr16]; exact regs.regs r.val hr16
+  have step := x86LTSR_step_of notExtern noReloc (x86_step hb hd (ExecX86.jmpReg (s := x)))
+  have det := x86LTSR_det_at (relocs := relocs) hb hd (by
+    rintro ⟨d, r', heq, -⟩
+    simp only [Inst.mk.injEq] at heq
+    exact absurd heq.1 (by decide))
+  have inText : x.pc < code.length := by
+    obtain ⟨c, cs, rfl⟩ := List.exists_cons_of_ne_nil (decodeX86_ne_nil hd)
+    exact hb.lt_length
+  let m' := x86TailState ms.m (prog.consts f)
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
+      { ms with m := m', func := f, entered := false } :=
+    MachEvStep.tailInd running hop hfun hlt (x86TailState_post ms.m (prog.consts f))
+  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false }
+      { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat } :=
+    { match_ := ⟨by show _ = opAddrOf prog f 0; rw [hv, entry], x86TailState_rel regs _ _⟩
+      ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop, sep := rel.sep
+      ret := fun fr member => by simp [frames] at member }
+  have top' : TopRet mabi dep prog { ms with m := m', func := f, entered := false } :=
+    ⟨b, hb', lo, hi, by
+      show ms.m.regs 4 = if dep f 0 then _ else _
+      rw [flat0]; exact hsp⟩
+  exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
+    (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩⟩
+
+variable (code relocs abi runtime reds costs mabi prog tbl ret dep) in
+/-- **OPEN (B4, to be closed by 22:00): the entry activation's tail jump to `beamc_xret`.**
+`beamc_xret` is compiled code in the same text (`encode_xret`: `mov rax, [r15 + X_REGS]; ret`),
+so this is provable: `x86_xret_machEv` to `beamc_xret`, its two instructions, the return landing.
+Until then it is a named premise of the first hop (scoreboard OPEN, not TCB). -/
+def X86XretTopPlan : Prop :=
+  ∀ {t : EventState X86St W} {ms : State W} {r : Std.U8}, ms.outcome = .running →
+    ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
+    TopRet mabi dep prog ms → prog.opAt ms.func ms.m.pc = some (.TailJmpInd r) →
+    ms.m.regs r.val = prog.xret →
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
 
 /-- **The running blocks from the ops**: labels are merged into the next op's block; every other
 op gives its plan (`other`). -/
