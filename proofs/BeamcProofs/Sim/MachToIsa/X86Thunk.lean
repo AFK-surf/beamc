@@ -324,7 +324,65 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
       (thunkOf := thunkOf) (unpack := unpack) (exportOf := exportOf) ms x running hfn hcall regs
       tr_ tmem hpc henv rel.sep hlo rel.stackTop halign rel.ctx hentered hmap hroots hdisj
       v.cpu proc' tr rt sem
-    sorry
+    let ms₂ : State W := { ms₁ with m := x86GrowM ms₁.m v.cpu, proc := proc' }
+    have h4₃ : x₃.r 4 = x.r 4 - 8 := by rw [tr_]; simp [Function.update]
+    have sp₂ : v.cpu.r 4 = ms.m.regs 4 := by
+      rw [rt.sp, h4₃, sub_add_cancel, hreg 4 (by decide)]
+    have hk : (15 : Nat) ∈ rtKept Arch.x86 mabi prog yieldRow ms₁ := List.mem_cons_self ..
+    have ctx₀ : ms.m.regs 15 = ms.proc.ctxAddr := rel.ctx
+    have ctx₂ : v.cpu.r 15 = ms.proc.ctxAddr := by
+      rw [rt.keep 15 hk, tr_]; simp [Function.update]; rw [hreg 15 (by decide)]; exact ctx₀
+    obtain ⟨w₁, hrow, hsig⟩ := sem.sem
+    have htr : tr = [.evYield] := hrow.1
+    simp only [yieldRow, osBodyRow, ↓reduceIte] at hsig
+    obtain ⟨msgs, exit, hs', -, -, hpe⟩ := hsig
+    have hs'' : msgs = [] ∧ exit = none ∧ proc'.world = w₁ := hs'
+    have pending₂ : ms₂.proc.pendingExit = none := by
+      show proc'.pendingExit = none
+      rw [hpe, hs''.2.1, show ms₁.proc.pendingExit = none from pending]; rfl
+    have sep₁ : Separated Arch.x86 mabi ms₁ := rel.sep
+    have rel₂ : IsaMachEvRelX86 mabi prog ms₂ v.cpu :=
+      { match_ := ⟨by
+          show v.cpu.pc = opAddrOf prog ms.func (ms.m.pc + 1 + 1)
+          rw [pc', ← next], regs'⟩
+        ctx := by
+          show v.cpu.r 15 = proc'.ctxAddr
+          rw [sem.ctxAddr]; exact ctx₂
+        stackLo := by
+          show ms.stackLo.toNat ≤ (v.cpu.r 4).toNat
+          rw [sp₂]; exact rel.stackLo
+        stackTop := by
+          show (v.cpu.r 4).toNat ≤ ms.stackTop.toNat
+          rw [sp₂]; exact rel.stackTop
+        sep := sem.sep sep₁
+        ret := fun fr member => by simp [ms₂, ms₁, frames] at member }
+    have top₂ : TopRet mabi dep prog ms₂ := by
+      obtain ⟨b, hb', lo, hi, hsp⟩ := top
+      refine ⟨b, ?_, lo, hi, ?_⟩
+      · show v.cpu.mem.read64 b = _
+        have hp : b.toNat + 8 ≤ 2 ^ 64 := by have := ms.stackTop.isLt; omega
+        have h8 : 8 ≤ (ms.m.regs 4).toNat := by omega
+        have hsl : (ms.m.regs 4 - 8).toNat = (ms.m.regs 4).toNat - 8 := by
+          rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simpa using h8)]; rfl
+        rw [read64_keep (m := x.mem) hp ?_, regs.mem]
+        · exact hb'
+        intro a lo' hi'
+        obtain ⟨notPush, notW⟩ := bootSafe b hsp a ⟨lo', hi'⟩
+        have keep₃ : x₃.mem a = x.mem a := by
+          rw [tmem]
+          refine write64_byte_outside _ _ _ _ (fun k hk8 hka => notPush ?_)
+          have e := slot_toNat (x.r 4) k hk8 (by rw [hreg 4 (by decide)]; exact h8)
+          unfold InWord
+          rw [hka, e, hreg 4 (by decide), hsl]
+          omega
+        by_contra hne
+        exact notW (rt.mem a (by rw [keep₃]; exact hne))
+      · show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
+        rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
+    refine ⟨2, [] ++ (tr ++ []), ms₂, [], by omega, RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _)),
+      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂⟩⟩, ?_⟩
+    simp only [List.nil_append, List.append_nil]
+    rw [erased, htr]; rfl
   · cases ended with
     | exited h =>
       obtain ⟨k, before, m', last, path, ends, same⟩ := kill ms₁ x₃ _ enter h
