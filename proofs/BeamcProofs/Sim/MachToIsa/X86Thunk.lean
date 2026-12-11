@@ -254,7 +254,7 @@ theorem yield_tail
         (ctxAt mabi ms g).toNat + 8 ≤ (ctxAt mabi ms f).toNat)
     (next : opAddrOf prog ms.func (ms.m.pc + 2) = s.pc + 5)
     (depth : dep ms.func (ms.m.pc + 2) = dep ms.func ms.m.pc)
-    (startNext : start ms.func (ms.m.pc + 2) = true)
+    (startNext : start ms.func (ms.m.pc + 2) = true) (facts : TopFacts dep prog ms)
     (bootSafe : ∀ b : BitVec 64, ms.m.regs 4 =
       (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
       ∀ a, InWord b a → ¬ InWord (ms.m.regs 4 - 8) a ∧
@@ -349,8 +349,15 @@ theorem yield_tail
         exact notW (rt.mem a (by rw [keep₃]; exact hne))
       · show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
         rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
+    have facts₂ : TopFacts dep prog ms₂ := by
+      obtain ⟨henv', hent, hal⟩ := facts
+      refine ⟨henv', fun h => hent ?_, ?_⟩
+      · have h' : dep ms.func (ms.m.pc + 1 + 1) = true := h
+        rw [show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth] at h'; exact h'
+      · show (v.cpu.r 4).toNat % 8 = 0
+        rw [sp₂]; exact hal
     refine ⟨2, [] ++ (tr ++ []), ms₂, [], by omega, RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _)),
-      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂, startNext⟩⟩, ?_⟩
+      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂, facts₂, startNext⟩⟩, ?_⟩
     simp only [List.nil_append, List.append_nil]
     rw [erased, htr]; rfl
   · cases ended with
@@ -399,7 +406,7 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
         (ctxAt mabi ms g).toNat + 8 ≤ (ctxAt mabi ms f).toNat)
     (next : opAddrOf prog ms.func (ms.m.pc + 2) = t.cpu.pc + 5)
     (depth : dep ms.func (ms.m.pc + 2) = dep ms.func ms.m.pc)
-    (startNext : start ms.func (ms.m.pc + 2) = true)
+    (startNext : start ms.func (ms.m.pc + 2) = true) (facts : TopFacts dep prog ms)
     (bootSafe : ∀ b : BitVec 64, ms.m.regs 4 =
       (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
       ∀ a, InWord b a → ¬ InWord (ms.m.regs 4 - 8) a ∧
@@ -447,7 +454,7 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     simp [x₃, x₂, x₁, X86St.adv, X86St.write, X86St.call]
   exact yield_tail (htbl := rfl) run running pending frames regs rel.sep rel.ctx rel.stackLo
     rel.stackTop top hfn hi hcall hrel rfl tr_ tmem hpc thunk kill henv hlo halign hentered hmap
-    hroots hdisj next depth startNext bootSafe
+    hroots hdisj next depth startNext facts bootSafe
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
   (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
@@ -461,7 +468,7 @@ def ApplyPlanX86 : Prop :=
   ∀ (t : EventState X86St W) (ms : State W) (d : Std.U8) (v : Std.U64) (g sp : Std.U32)
     (k : ThunkKind),
     ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
-    IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → start ms.func ms.m.pc = true →
+    IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
     Guard Arch.x86 mabi prog tbl ms →
     prog.opAt ms.func ms.m.pc = some (.MovRI d v) →
     prog.opAt ms.func (ms.m.pc + 1) = some (.CallFunc g sp) → tbl.thunkOf g.val = some k →

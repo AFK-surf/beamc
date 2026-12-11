@@ -52,7 +52,7 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (fn : prog.funcs[ms.func]? = some ops)
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own) (owned : own ms.m.pc)
     (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
-    (start' : start ms.func m'.pc = true)
+    (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
     (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
@@ -62,7 +62,7 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   rcases local_plan (tbl := tbl) (runtime := runtime) (ret := ret) (world := world) quiet pcOf
-      running pending frames rel fn layout owned mstep top' start' zone keep heapLimit with
+      running pending frames rel fn layout owned mstep top' facts' start' zone keep heapLimit with
     h | ⟨⟨-, runs | ⟨w, returned, -⟩ | ⟨faulted, -⟩⟩, -⟩
   · exact h
   · exact absurd (runs.2.2.2.1.match_.1.symm.trans rel.match_.1) moves
@@ -94,6 +94,7 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {imm : Std.I32}
     (running : ms.outcome = .running) (frames : ms.frames = [])
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
+    (facts : TopFacts dep prog ms)
     (fn : prog.funcs[ms.func]? = some ops) (hop : ops[ms.m.pc]? = some (.CmpRI 0#u8 imm))
     (himm : imm.bv.signExtend 64 = 0)
     (hb : X86BytesAt code t.cpu.pc F0SiteWitness.testRaxBytes)
@@ -103,6 +104,7 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc)
     (next : ∀ y, IsaMachEvRelX86 mabi prog { ms with m := cmpRIM ms.m 0#u8 imm } y →
       TopRet mabi dep prog { ms with m := cmpRIM ms.m 0#u8 imm } →
+      TopFacts dep prog { ms with m := cmpRIM ms.m 0#u8 imm } →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨y, t.world⟩ u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start
           { ms with m := cmpRIM ms.m 0#u8 imm } u) :
@@ -141,6 +143,8 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have rel' := rel.keep frames matched (fun _ _ => rfl) rfl
   have top' : TopRet mabi dep prog { ms with m := cmpRIM ms.m 0#u8 imm } :=
     top.keep rfl rfl (by simp only [MState.adv, MState.setFlags]; exact depth)
-  exact plan_quietStep (t := ⟨x, world⟩) here stepR edge (next y rel' top')
+  have facts' : TopFacts dep prog { ms with m := cmpRIM ms.m 0#u8 imm } :=
+    facts.keep rfl rfl (by simp only [MState.adv, MState.setFlags]; exact depth)
+  exact plan_quietStep (t := ⟨x, world⟩) here stepR edge (next y rel' top' facts')
 
 end BeamcProofs.Sim

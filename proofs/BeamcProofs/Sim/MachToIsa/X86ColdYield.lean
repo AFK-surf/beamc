@@ -266,7 +266,7 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
         (ctxAt mabi msn g).toNat + 8 ≤ (ctxAt mabi msn f).toNat)
     (next : opAddrOf prog ms.func (msn.m.pc + 2) = t.cpu.pc + 5)
     (depth : dep ms.func (msn.m.pc + 2) = dep ms.func msn.m.pc)
-    (startNext : start ms.func (msn.m.pc + 2) = true)
+    (startNext : start ms.func (msn.m.pc + 2) = true) (facts : TopFacts dep prog ms)
     (bootSafe : ∀ b : BitVec 64, msn.m.regs 4 =
       (if dep msn.func msn.m.pc then b - BitVec.ofNat 64 (prog.frameSize msn.func) else b) →
       ∀ a, InWord b a → ¬ InWord (msn.m.regs 4 - 8) a ∧
@@ -378,6 +378,8 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     simp only [regsN] at *
     rw [limit]; exact sep
   have kept : ∀ (r : Nat), (storesM ms.m cs).regs r = ms.m.regs r := fun r => by rw [regsN]
+  have factsN : TopFacts dep prog { ms with m := storesM ms.m cs } :=
+    facts.keep (storesM_flags ms.m cs).2.2.2 (by rw [storesM_regs]) depthIn
   have tail := yield_tail (code := code) (relocs := relocs) (abi := abi) (runtime := runtime)
     (reds := reds) (costs := costs) (ret := ret) (dep := dep) (start := start) htbl
     (ms := { ms with m := storesM ms.m cs }) (s := s) (x := x) (x₃ := x₃) (world := world)
@@ -385,7 +387,7 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     (by rw [kept]; exact rel.stackLo) (by rw [kept]; exact rel.stackTop) topN hfn hi hcall hrel
     (by show externPc (y₂.pc + 1) = _; rw [pc₂]) tr_ tmem hpc thunk kill (by show (storesM ms.m cs).env = _; rw [envN]; exact henv)
     (by rw [kept]; exact hlo) (by rw [kept]; exact halign) hentered hmap hroots hdisj next depth
-    startNext bootSafe
+    startNext factsN bootSafe
   obtain ⟨n, u, lane, exit⟩ := tail
   exact ⟨n, u, lane, BlockExit.prefix cpath rfl exit⟩
 

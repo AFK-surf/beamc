@@ -110,7 +110,7 @@ theorem owned_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
     {t : EventState X86St W} {ms : State W} {m' : MState} {f : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
-    (top : TopRet mabi depF0 prog ms) (hf : ms.func = f) (f3 : f < 3)
+    (top : TopRet mabi depF0 prog ms) (facts : TopFacts depF0 prog ms) (hf : ms.func = f) (f3 : f < 3)
     (mstep : MachStep (opsF0 f) ms.m m')
     (owned : ownF0 f ms.m.pc = true)
     (start' : startF0 f m'.pc = true)
@@ -131,7 +131,9 @@ theorem owned_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
   have zone' : X86PlainZone codeF0 relocs costsF0 (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc) := by
     rw [addr _ f3]; exact zoneF0 plain body zone
-  exact owned_plan quiet pcOfF0 running pending frames rel fn layout owned mstep top' start' zone'
+  have facts' : TopFacts depF0 prog { ms with m := m' } :=
+    facts.keep mstep.env_eq (keep 4 (Or.inl rfl)) depth
+  exact owned_plan quiet pcOfF0 running pending frames rel fn layout owned mstep top' facts' start' zone'
     keep (by rw [mem]) (by rw [addr _ f3]; exact moves)
 
 /-- Op `k` of function `f` of a program with F0's functions. -/
@@ -165,7 +167,8 @@ theorem plan_fn0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
     {t : EventState X86St W} {ms : State W}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
-    (top : TopRet mabi depF0 prog ms) (hf : ms.func = 0) (starts : startF0 0 ms.m.pc = true) :
+    (top : TopRet mabi depF0 prog ms) (facts : TopFacts depF0 prog ms) (hf : ms.func = 0)
+    (starts : startF0 0 ms.m.pc = true) :
     PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
   have hpc := pc_f0 addr (by decide) hf rel
   have hop : ∀ k, prog.opAt ms.func k = (opsF0 0)[k]? := fun k => by rw [hf]; exact opAt_f0 hP (by decide) k
@@ -176,7 +179,7 @@ theorem plan_fn0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
   rcases this with h0 | h1 | h2
   · have hi : (opsF0 0)[ms.m.pc]? = some (.MovRI 0#u8 687#u64) := by rw [h0]; rfl
     have gpr : IsGpr (0#u8) := by unfold IsGpr; decide
-    refine owned_f0 quiet plain hP addr running pending frames rel top hf (by decide)
+    refine owned_f0 quiet plain hP addr running pending frames rel top facts hf (by decide)
       (MachStep.movRI hi gpr) (by rw [h0]; decide) (by show startF0 0 (ms.m.pc + 1) = true; rw [h0]; decide)
       (by rw [h0]; decide) (by rw [h0]; decide) (by show addrF0 0 (ms.m.pc + 1) ≠ _; rw [h0]; decide)
       (by show depF0 0 (ms.m.pc + 1) = _; rw [h0]; decide) ?_ rfl

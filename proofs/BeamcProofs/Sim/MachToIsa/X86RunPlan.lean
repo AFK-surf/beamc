@@ -128,7 +128,8 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (hf : frame.val < 2 ^ 31) (noCsr : prog.saved Arch.x86 ms.func = [])
     (hsize : prog.frameSize ms.func = frame.val) (room : frame.val ≤ mabi.stackGuard)
     (flat : dep ms.func ms.m.pc = false) (up : dep ms.func (ms.m.pc + 1) = true)
-    (startNext : start ms.func (ms.m.pc + 1) = true)
+    (startNext : start ms.func (ms.m.pc + 1) = true) (facts : TopFacts dep prog ms)
+    (h8 : frame.val % 8 = 0)
     (hb : X86BytesAt code t.cpu.pc (rspImmBytes 236#u8 frame.val))
     (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
     (noSite : costs t.cpu.pc = none)
@@ -166,8 +167,20 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
       have hpc : m'.pc = ms.m.pc + 1 := rfl
       rw [hpc, up, hsize]; exact sp'⟩
+  have facts' : TopFacts dep prog { ms with m := m', entered := true } := by
+    obtain ⟨henv, -, hal⟩ := facts
+    refine ⟨henv, fun _ => rfl, ?_⟩
+    show (m'.regs 4).toNat % 8 = 0
+    rw [sp']
+    rw [hsp] at hal
+    have hf2 : frame.val < 2147483648 := hf
+    have hfr : frame.val ≤ b.toNat := by have := lo; omega
+    have hv : (BitVec.ofNat 64 frame.val).toNat = frame.val :=
+      Nat.mod_eq_of_lt (Nat.lt_trans hf2 (by norm_num))
+    rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv]
+    omega
   exact rspImm_plan quiet pcOf (.inl ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', startNext⟩⟩
 
 /-- **`FrameExit frame`** with no CSR to restore (`add rsp, frame`): the frame goes down back to
 the boot SP. -/
@@ -179,7 +192,8 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     (hf : frame.val < 2 ^ 31) (noCsr : prog.saved Arch.x86 ms.func = [])
     (hsize : prog.frameSize ms.func = frame.val)
     (upHere : dep ms.func ms.m.pc = true) (down : dep ms.func (ms.m.pc + 1) = false)
-    (startNext : start ms.func (ms.m.pc + 1) = true)
+    (startNext : start ms.func (ms.m.pc + 1) = true) (facts : TopFacts dep prog ms)
+    (h8 : frame.val % 8 = 0) (room : frame.val ≤ mabi.stackGuard)
     (hb : X86BytesAt code t.cpu.pc (rspImmBytes 196#u8 frame.val))
     (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
     (noSite : costs t.cpu.pc = none)
@@ -214,8 +228,22 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
       have hpc : m'.pc = ms.m.pc + 1 := rfl
       rw [hpc, down]; exact sp'⟩
+  have facts' : TopFacts dep prog { ms with m := m' } := by
+    obtain ⟨henv, -, hal⟩ := facts
+    refine ⟨henv, fun h => ?_, ?_⟩
+    · have hpc : m'.pc = ms.m.pc + 1 := rfl
+      simp only at h; rw [hpc, down] at h; cases h
+    · show (m'.regs 4).toNat % 8 = 0
+      rw [sp']
+      rw [hsp] at hal
+      have hf2 : frame.val < 2147483648 := hf
+      have hfr : frame.val ≤ b.toNat := by have := lo; omega
+      have hv : (BitVec.ofNat 64 frame.val).toNat = frame.val :=
+        Nat.mod_eq_of_lt (Nat.lt_trans hf2 (by norm_num))
+      rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv] at hal
+      omega
   exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', startNext⟩⟩
 
 /-- **`TailJmpInd r` to a function** (`jmp r64`): one native step to the callee's entry, the
 `tailInd` edge. The entry activation stays the entry activation: SP is the boot SP here (depth
@@ -228,7 +256,7 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (hr16 : r.val < 16) (hfun : prog.funcAt (ms.m.regs r.val) = some f)
     (hlt : f < prog.funcs.length) (entry : opAddrOf prog f 0 = (ms.m.regs r.val).toNat)
     (flat : dep ms.func ms.m.pc = false) (flat0 : dep f 0 = false) (start0 : start f 0 = true)
-    (hb : X86BytesAt code t.cpu.pc bs)
+    (facts : TopFacts dep prog ms) (hb : X86BytesAt code t.cpu.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
     (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
     (noSite : costs t.cpu.pc = none) :
@@ -263,8 +291,13 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     ⟨b, hb', lo, hi, by
       show ms.m.regs 4 = if dep f 0 then _ else _
       rw [flat0]; exact hsp⟩
+  have facts' : TopFacts dep prog { ms with m := m', func := f, entered := false } :=
+    by
+      refine ⟨rfl, fun h => ?_, facts.2.2⟩
+      change dep f 0 = true at h
+      rw [flat0] at h; cases h
   exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
-    (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', start0⟩⟩⟩
+    (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', start0⟩⟩⟩
 
 /-- A state at a decoded, non-NaN instruction inside a plain zone is a quiet point. -/
 theorem quietPoint_of (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -384,29 +417,29 @@ theorem runningPlan_of {inv : State W → Prop}
       start f (pc + 1) = true)
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
-      TopRet mabi dep prog ms → start ms.func ms.m.pc = true → inv ms → Guard Arch.x86 mabi prog tbl ms →
+      TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true → inv ms → Guard Arch.x86 mabi prog tbl ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) :
     RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv := by
-  intro t ms running pending frames rel top starts hinv guard
+  intro t ms running pending frames rel top facts starts hinv guard
   suffices main : ∀ N (ms : State W), ((prog.funcs[ms.func]?).map List.length).getD 0 ≤ ms.m.pc + N →
       ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
-      IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → start ms.func ms.m.pc = true → inv ms →
+      IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true → inv ms →
       Guard Arch.x86 mabi prog tbl ms → ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u from
-    main _ ms (Nat.le_add_left _ _) running pending frames rel top starts hinv guard
+    main _ ms (Nat.le_add_left _ _) running pending frames rel top facts starts hinv guard
   intro N
   induction N with
   | zero =>
-    intro ms bound running pending frames rel top starts hinv guard
-    refine other running pending frames rel top starts hinv guard fun l hl => ?_
+    intro ms bound running pending frames rel top facts starts hinv guard
+    refine other running pending frames rel top facts starts hinv guard fun l hl => ?_
     obtain ⟨ops, hf, -, lt⟩ := Prog.opAt_lt hl
     rw [hf] at bound
     simp only [Option.map_some, Option.getD_some] at bound
     omega
   | succ N ih =>
-    intro ms bound running pending frames rel top starts hinv guard
+    intro ms bound running pending frames rel top facts starts hinv guard
     by_cases isLabel : ∃ l, prog.opAt ms.func ms.m.pc = some (.Label l)
     · obtain ⟨l, hl⟩ := isLabel
       obtain ⟨ops, hf, hop, -⟩ := Prog.opAt_lt hl
@@ -423,9 +456,10 @@ theorem runningPlan_of {inv : State W → Prop}
         simp only [MState.adv] at hc
         rw [none] at hc; cases hc
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
-        (by simp only [MState.adv]; omega) running pending frames rel' top' (labelStart _ _ _ hl starts)
+        (by simp only [MState.adv]; omega) running pending frames rel' top'
+        (facts.keep rfl rfl (labelDep _ _ _ hl)) (labelStart _ _ _ hl starts)
         (closed hinv edge) guard')
-    · exact other running pending frames rel top starts hinv guard fun l hl => isLabel ⟨l, hl⟩
+    · exact other running pending frames rel top facts starts hinv guard fun l hl => isLabel ⟨l, hl⟩
 
 /-- **A store apart from the boot return slot keeps `TopRet`** (SP and the depth kept). -/
 theorem TopRet.store {ms : State W} {r b : Nat} {off : Std.I32} (top : TopRet mabi dep prog ms)
@@ -612,7 +646,8 @@ theorem tailJmpInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     {t : EventState X86St W} {ms : State W} {r : Std.U8} {bs : List Std.U8}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
-    (top : TopRet mabi dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))
+    (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
+    (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))
     (hr16 : r.val < 16)
     (target : (∃ f, prog.funcAt (ms.m.regs r.val) = some f) ∨ ms.m.regs r.val = prog.xret)
     (funcAtOk : ∀ a f, prog.funcAt a = some f →
@@ -630,7 +665,7 @@ theorem tailJmpInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   rcases target with ⟨f, hfun⟩ | hx
   · obtain ⟨hlt, entry, flat0, start0⟩ := funcAtOk _ _ hfun
     obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 t.cpu.pc (Nat.le_refl _) (Nat.lt_succ_self _)
-    exact tailInd_plan quiet pcOf running pending frames rel top hop hr16 hfun hlt entry flat flat0 start0
+    exact tailInd_plan quiet pcOf running pending frames rel top hop hr16 hfun hlt entry flat flat0 start0 facts
       hb hd notExtern noReloc noSite
   · exact xretTop_plan quiet pcOf running pending frames rel top hop hr16 hx flat landing hb hd zone
       xload xret xzone xoff
