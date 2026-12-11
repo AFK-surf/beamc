@@ -134,8 +134,10 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   reaches a fail-stop state (`FAILSTOP-SCOPE`);
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
-* the runtime's ids of `erlang` / `load_nif` name other atoms of the program: caller-sensitive
-  dispatch would then see the wrong call; hence the premise `InternedAtomsAgree`.
+* the runtime's ids of its well-known atoms name other atoms of the program: caller-sensitive
+  dispatch (`erlang` / `load_nif`) would then see the wrong call, and the terms the runtime builds
+  (`try_clause`, `EXIT`, `timeout_value`, `badfield`, `novalue` tags, `infinity`, `all`) the wrong
+  atom; hence the premise `InternedAtomsAgree` (`Spec.RuntimeAtomsAgree` at `link.names`).
 `META-LOAD` therefore requires `ExportBoot.entered` to be the state every spawn of `beamrt` at an
 export builds, and `META-RT`
 requires `abi` to mark exactly the runtime's exits, returns and runtime-call sites, and nothing
