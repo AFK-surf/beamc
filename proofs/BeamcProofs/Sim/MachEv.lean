@@ -411,6 +411,29 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
       s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
 
+/-- **The heap outside the young generation is in memory** (README `R-RT-OSBODY`,
+`R-RT-CallBifDirect`, `R-GROW`, `R-RT-SEPARATED`): every word of `proc.off` (else the constant
+area) is the machine word at its address. The old generation, `HeapFrag` and the message fragments
+live in the process's memory; `MachEv` keeps them as ghost state, and this ties them to it. Taken
+at boot by `Init` and kept by every runtime row through `RowSat`. -/
+def OffInMem (prog : Prog) (s : State W) : Prop :=
+  ∀ a x, ((s.proc.off a).orElse fun _ => prog.literals a) = some x →
+    Memory.words s.m.mem a = some x
+
+/-- **The heap outside the young generation is separated** from the young generation
+`[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word, and does
+not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). Taken at boot by `Init`
+and kept by every runtime row through `RowSat` (README `R-RT-SEPARATED`): a collection moves and
+grows `off`, so only the runtime contract gives it. -/
+def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  ∀ a, ((s.proc.off a).orElse fun _ => prog.literals a).isSome →
+    a + 8 ≤ 2 ^ 64 ∧
+    (a + 8 ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
+    (a + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
+    ∀ f, CtxReal abi f →
+      a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+
 /-- What a term representation may read (design §1): the words of the young generation
 `[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
 from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
@@ -658,7 +681,10 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
         s'.proc.pendingExit = s.proc.pendingExit) ∧
     s'.proc.cursor = s.proc.cursor ∧
     -- The runtime never places the young generation over the stack or `ctx`.
-    (Separated arch abi s → Separated arch abi s')
+    (Separated arch abi s → Separated arch abi s') ∧
+    -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
+    -- Taken together: a row keeps the old words in memory because they lie apart from what it writes.
+    (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s')
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -772,7 +798,7 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
   s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
-  Separated arch abi s
+  Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s
 
 end MachEv
 
