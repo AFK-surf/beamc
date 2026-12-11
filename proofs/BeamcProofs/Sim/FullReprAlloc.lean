@@ -28,16 +28,6 @@ namespace BeamcProofs.Sim
 
 open BeamcProofs BeamcProofs.Spec
 
-/-- The words `ws` are stored in consecutive 8-byte words of `m` from address `a`. -/
-def WordsAt (m : Mem) : Nat → List UInt64 → Prop
-  | _, [] => True
-  | a, w :: ws => m a = some w ∧ WordsAt m (a + 8) ws
-
-theorem WordsAt.mono {m m' : Mem} (sub : ∀ a x, m a = some x → m' a = some x) :
-    ∀ {a : Nat} {ws : List UInt64}, WordsAt m a ws → WordsAt m' a ws
-  | _, [], _ => trivial
-  | _, _ :: _, ⟨h, t⟩ => ⟨sub _ _ h, WordsAt.mono sub t⟩
-
 /-- Stored words that each represent a value represent the list of values. -/
 theorem RefinesElems.of_wordsAt {m : Mem} :
     ∀ {a : Nat} {ws : List UInt64} {es : List Val}, WordsAt m a ws →
@@ -191,7 +181,7 @@ theorem heapView_le_bump {arch : Arch} {prog : Prog} {s s' : State W}
     (fresh : ∀ a, (s.m.regs arch.heapReg).toNat < a + 8 → a + 8 ≤ (s'.m.regs arch.heapReg).toNat →
       s.proc.youngLo.toNat ≤ a → (s.proc.off a).orElse (fun _ => prog.literals a) = none) :
     (heapView arch prog s).Le (heapView arch prog s') := by
-  refine ⟨fun a x hx => ?_, fun a bs hb => by simpa [heapView, proc] using hb⟩
+  refine ⟨fun a x hx => ?_, fun a bs hb => ⟨bs, by simpa [heapView, proc] using hb, List.prefix_refl bs⟩⟩
   unfold heapView at hx ⊢
   simp only at hx ⊢
   rw [mem, proc]

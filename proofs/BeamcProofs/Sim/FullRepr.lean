@@ -44,16 +44,75 @@ structure HeapView where
   stable : Mem
   bins : Nat → Option (List UInt8)
 
-/-- `h ≤ h'`: every stable word and every binary payload of `h` is still there in `h'`. -/
+/-- `h ≤ h'`: every stable word of `h` is still there in `h'`, and every binary payload of `h`
+is a prefix of the payload at the same address in `h'` (an in-place append publishes more bytes
+of a payload; the published ones never change, `binary.rs` `RcBinary::used`). -/
 def HeapView.Le (h h' : HeapView) : Prop :=
   (∀ a x, h.stable a = some x → h'.stable a = some x) ∧
-  (∀ a bs, h.bins a = some bs → h'.bins a = some bs)
+  (∀ a bs, h.bins a = some bs → ∃ bs', h'.bins a = some bs' ∧ bs <+: bs')
+
+/-- The words `ws` are stored in consecutive 8-byte words of `m` from address `a`. -/
+def WordsAt (m : Mem) : Nat → List UInt64 → Prop
+  | _, [] => True
+  | a, w :: ws => m a = some w ∧ WordsAt m (a + 8) ws
+
+theorem WordsAt.mono {m m' : Mem} (sub : ∀ a x, m a = some x → m' a = some x) :
+    ∀ {a : Nat} {ws : List UInt64}, WordsAt m a ws → WordsAt m' a ws
+  | _, [], _ => trivial
+  | _, _ :: _, ⟨h, t⟩ => ⟨sub _ _ h, WordsAt.mono sub t⟩
+
+/-- The little-endian bytes of a word. -/
+def wordBytes (w : UInt64) : List UInt8 :=
+  (List.range 8).map fun i => UInt8.ofNat (w.toNat / 2 ^ (8 * i))
+
+/-- The bytes of consecutive words, in address order. -/
+def wordsBytes (ws : List UInt64) : List UInt8 := ws.flatMap wordBytes
+
+/-- `BinRoot h p s`: an 8-aligned root binary object at `p` holds the bitstring `s`
+(`beamrt::binary::parts`, the layouts of `beamc_core::abi_names::term_layout`):
+* `heap`: `[hdr(HDR_HEAP_BIN, 1 + n)][bit size][n data words]`, the bits the first `bit size`
+  bits of the data bytes (`alloc_heap_binary`, `HEAP_BIN_DATA = 2`);
+* `refc` (ProcBin): `[hdr(HDR_REFC_BIN, 2)][byte size][RcBinary address]`, the bytes the first
+  `byte size` bytes of the off-heap payload published at that address (`make_refc_binary`,
+  `REFC_BIN_BLOB = 2`). The term's own size is at most the published length: an append that
+  publishes more bytes leaves the bytes this term covers unchanged. -/
+inductive BinRoot (h : HeapView) (p : Nat) : BitSlice → Prop where
+  | heap {bits : Nat} {ws : List UInt64} :
+      ws.length < 2 ^ 57 → bits ≤ 64 * ws.length →
+      h.stable p = some (makeHeader hdrHeapBin (ws.length + 1)) →
+      h.stable (p + 8) = some (UInt64.ofNat bits) →
+      WordsAt h.stable (p + 16) ws →
+      BinRoot h p ⟨(BitSlice.ofBytes (wordsBytes ws)).bits.take bits⟩
+  | refc {len rc : Nat} {bs : List UInt8} :
+      len < 2 ^ 61 → rc < 2 ^ 64 →
+      h.stable p = some (makeHeader hdrRefcBin 2) →
+      h.stable (p + 8) = some (UInt64.ofNat len) →
+      h.stable (p + 16) = some (UInt64.ofNat rc) →
+      h.bins rc = some bs → len ≤ bs.length →
+      BinRoot h p (BitSlice.ofBytes (bs.take len))
+
 
 /-- `FullRepr h w v`: word `w` represents the term `v` in heap view `h`. -/
 inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
   /-- The tagged-term encoding of the legacy refinement (immediates, cons, tuples, boxed floats,
   bignums), read from the stable words. -/
   | legacy {w : BitVec 64} {v : FullVal} : RefinesLegacyWord h.stable (wordU w) v → FullRepr h w v
+  /-- A root binary (heap binary or ProcBin) at the boxed pointer `p + 2`. -/
+  | binary {p : Nat} {s : BitSlice} : p % 8 = 0 → p < 2 ^ 64 → BinRoot h p s →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.bitstring s)
+  /-- A sub-binary `[hdr(HDR_SUB_BIN, 3)][bit size][bit offset][orig]` over a root binary
+  (`make_sub_binary`, `SUB_BIN_SIZE = 1`, `SUB_BIN_OFFSET = 2`, `SUB_BIN_ORIG = 3`): the `size`
+  bits of the root from bit `off`. The offset word has `MATCH_CTX_FLAG` (bit 62) clear: a word
+  with it set is a match context, whose position the process moves in place, not an immutable
+  bitstring. -/
+  | subBinary {p q size off : Nat} {root s : BitSlice} :
+      p % 8 = 0 → p < 2 ^ 64 → q % 8 = 0 → q < 2 ^ 64 → size < 2 ^ 64 → off < 2 ^ 62 →
+      h.stable p = some (makeHeader hdrSubBin 3) →
+      h.stable (p + 8) = some (UInt64.ofNat size) →
+      h.stable (p + 16) = some (UInt64.ofNat off) →
+      h.stable (p + 24) = some (UInt64.ofNat (q + 2)) →
+      BinRoot h q root → root.extract off size = some s →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.bitstring s)
 
 /-- The representation of a value of lane type `t` (`ssa::ValType`). -/
 def LaneRepr (h : HeapView) : BeamcCore.Opt.ssa.ValType → BitVec 64 → FullVal → Prop
@@ -90,6 +149,23 @@ theorem RefinesLimbs.mono {m m' : Mem} (sub : ∀ a x, m a = some x → m' a = s
   | _, _, .cons hw rs => .cons (sub _ _ hw) (RefinesLimbs.mono sub rs)
 end
 
+theorem take_of_prefix {bs bs' : List UInt8} (pre : bs <+: bs') {n : Nat} (hn : n ≤ bs.length) :
+    bs'.take n = bs.take n := by
+  obtain ⟨t, rfl⟩ := pre
+  exact List.take_append_of_le_length hn
+
+/-- A root binary survives view growth: its words stay, and a refc payload only grows past the
+bytes the term covers. -/
+theorem BinRoot.mono {h h' : HeapView} (le : h.Le h') {p : Nat} {s : BitSlice}
+    (b : BinRoot h p s) : BinRoot h' p s := by
+  cases b with
+  | heap ln bl hd hb ws => exact .heap ln bl (le.1 _ _ hd) (le.1 _ _ hb) (WordsAt.mono le.1 ws)
+  | refc ln rl hd hl hr hp hle =>
+    obtain ⟨bs', hp', pre⟩ := le.2 _ _ hp
+    rw [← take_of_prefix pre hle]
+    exact .refc ln rl (le.1 _ _ hd) (le.1 _ _ hl) (le.1 _ _ hr) hp'
+      (Nat.le_trans hle pre.length_le)
+
 /-- **Monotonicity.** A representation survives any growth of the view: the non-collecting
 runtime rows only add stable words and binaries, so every live value keeps its representation. -/
 theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') {w : BitVec 64} {v : FullVal}
@@ -98,6 +174,10 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') {w : BitVec 64} {v : Full
   | legacy r =>
     obtain ⟨old, rv, eq⟩ := r
     exact .legacy ⟨old, RefinesVal.mono le.1 rv, eq⟩
+  | binary al lt b => exact .binary al lt (b.mono le)
+  | subBinary al lt ql qt sz of hd hs ho hq b ex =>
+    exact .subBinary al lt ql qt sz of (le.1 _ _ hd) (le.1 _ _ hs) (le.1 _ _ ho) (le.1 _ _ hq)
+      (b.mono le) ex
 
 /-! ## No raw boolean in the `Term` lane -/
 

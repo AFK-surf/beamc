@@ -16,27 +16,195 @@ namespace BeamcProofs.Sim
 
 open BeamcProofs.Spec
 
+/-! ## Functionality -/
+
+theorem bv_ptr_toNat {p k : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64) (hk : k < 8) :
+    (BitVec.ofNat 64 (p + k)).toNat = p + k := by
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+
+theorem bv_ptr_inj {p q k : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64) (ql : q % 8 = 0)
+    (qt : q < 2 ^ 64) (hk : k < 8) (e : BitVec.ofNat 64 (p + k) = BitVec.ofNat 64 (q + k)) :
+    p = q := by
+  have := congrArg BitVec.toNat e
+  rw [bv_ptr_toNat al lt hk, bv_ptr_toNat ql qt hk] at this
+  omega
+
+theorem wordU_ptr {p k : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64) (hk : k < 8) :
+    wordU (BitVec.ofNat 64 (p + k)) = UInt64.ofNat (p + k) := by
+  unfold wordU; rw [bv_ptr_toNat al lt hk]
+
+theorem uint64_ofNat_inj {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64)
+    (e : UInt64.ofNat a = UInt64.ofNat b) : a = b := by
+  have := congrArg UInt64.toNat e
+  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this
+  exact this
+
+theorem some_eq_of {a b : UInt64} {x : Option UInt64} (ha : x = some a) (hb : x = some b) :
+    a = b := by
+  rw [ha] at hb; exact Option.some.inj hb
+
+/-- A legacy boxed word points at a tuple, float or bignum header. -/
+theorem _root_.BeamcProofs.Spec.RefinesVal.boxed_hdr {m : Mem} {w : UInt64} {v : Val} (r : RefinesVal m w v) {p : Nat}
+    (al : p % 8 = 0) (lt : p < 2 ^ 64) (e : w = UInt64.ofNat (p + 2)) :
+    ∃ st ar, (st = hdrTuple ∨ st = hdrFloat ∨ st = hdrBignumPos ∨ st = hdrBignumNeg) ∧
+      ar < 2 ^ 58 ∧ m p = some (makeHeader st ar) := by
+  have c := congrArg wordClass e
+  rw [wordClass_boxed al lt] at c
+  cases r with
+  | small => rw [wordClass_small] at c; omega
+  | atom ha => rw [wordClass_atom ha] at c; omega
+  | nil => rw [wordClass_nil] at c; omega
+  | pid hn => rw [wordClass_pid hn] at c; omega
+  | cons al' lt' => rw [wordClass_list al' lt'] at c; omega
+  | tuple al' lt' ln hd =>
+    obtain rfl := ptr_inj al' lt' al lt (by decide) e
+    exact ⟨_, _, .inl rfl, ln, hd⟩
+  | float al' lt' hd =>
+    obtain rfl := ptr_inj al' lt' al lt (by decide) e
+    exact ⟨_, _, .inr (.inl rfl), by decide, hd⟩
+  | bignum al' lt' _ ln hd =>
+    obtain rfl := ptr_inj al' lt' al lt (by decide) e
+    refine ⟨_, _, ?_, ln, hd⟩
+    split <;> simp
+
+/-- A root binary has a heap-binary or ProcBin header. -/
+theorem BinRoot.hdr {h : HeapView} {p : Nat} {s : BitSlice} (b : BinRoot h p s) :
+    ∃ st ar, (st = hdrHeapBin ∨ st = hdrRefcBin) ∧ ar < 2 ^ 58 ∧
+      h.stable p = some (makeHeader st ar) := by
+  cases b with
+  | heap ln _ hd => exact ⟨_, _, .inl rfl, by omega, hd⟩
+  | refc _ _ hd => exact ⟨_, _, .inr rfl, by decide, hd⟩
+
+theorem WordsAt.functional {m : Mem} :
+    ∀ {a : Nat} {ws ws' : List UInt64}, ws.length = ws'.length → WordsAt m a ws →
+      WordsAt m a ws' → ws = ws'
+  | _, [], [], _, _, _ => rfl
+  | _, _ :: _, _ :: _, hl, ⟨h1, t1⟩, ⟨h2, t2⟩ => by
+    rw [some_eq_of h1 h2, WordsAt.functional (by simpa using hl) t1 t2]
+
+/-- A root binary object holds one bitstring. -/
+theorem BinRoot.functional {h : HeapView} {p : Nat} {s s' : BitSlice} (b : BinRoot h p s)
+    (b' : BinRoot h p s') : s = s' := by
+  cases b with
+  | heap ln bl hd hb ws =>
+    cases b' with
+    | heap ln' bl' hd' hb' ws' =>
+      have hh := makeHeader_injective (by decide) (by decide) (by omega) (by omega)
+        (some_eq_of hd hd')
+      have hl := Nat.add_right_cancel hh.2
+      obtain rfl := WordsAt.functional hl ws ws'
+      obtain rfl := uint64_ofNat_inj (by omega) (by omega) (some_eq_of hb hb')
+      rfl
+    | refc _ _ hd2 =>
+      have := (makeHeader_injective (by decide) (by decide) (by omega) (by decide)
+        (some_eq_of hd hd2)).1
+      simp [hdrHeapBin, hdrRefcBin] at this
+  | refc ln rl hd hl hr hp hle =>
+    cases b' with
+    | heap ln' _ hd2 =>
+      have := (makeHeader_injective (by decide) (by decide) (by decide) (by omega)
+        (some_eq_of hd hd2)).1
+      simp [hdrHeapBin, hdrRefcBin] at this
+    | refc ln' rl' hd' hl' hr' hp' hle' =>
+      obtain rfl := uint64_ofNat_inj (by omega) (by omega) (some_eq_of hl hl')
+      obtain rfl := uint64_ofNat_inj rl rl' (some_eq_of hr hr')
+      rw [hp] at hp'
+      cases hp'
+      rfl
+
+theorem hdr_legacy_ne_bin {st ar st' ar' : Nat}
+    (hs : st = hdrTuple ∨ st = hdrFloat ∨ st = hdrBignumPos ∨ st = hdrBignumNeg)
+    (hs' : st' = hdrHeapBin ∨ st' = hdrRefcBin ∨ st' = hdrSubBin) (ha : ar < 2 ^ 58)
+    (ha' : ar' < 2 ^ 58) : makeHeader st ar ≠ makeHeader st' ar' := by
+  intro e
+  have := (makeHeader_injective (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+    (by rcases hs' with rfl | rfl | rfl <;> decide) ha ha' e).1
+  rcases hs with rfl | rfl | rfl | rfl <;> rcases hs' with rfl | rfl | rfl <;>
+    simp [hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg, hdrHeapBin, hdrRefcBin, hdrSubBin] at this
+
+theorem hdr_root_ne_sub {st ar : Nat} (hs : st = hdrHeapBin ∨ st = hdrRefcBin)
+    (ha : ar < 2 ^ 58) : makeHeader st ar ≠ makeHeader hdrSubBin 3 := by
+  intro e
+  have := (makeHeader_injective (by rcases hs with rfl | rfl <;> decide) (by decide) ha
+    (by decide) e).1
+  rcases hs with rfl | rfl <;> simp [hdrHeapBin, hdrRefcBin, hdrSubBin] at this
+
+theorem FullRepr.functional' {h : HeapView} :
+    ∀ {w w' : BitVec 64} {v v' : FullVal}, FullRepr h w v → FullRepr h w' v' → w = w' → v = v'
+  | _, _, _, _, .legacy r, .legacy r', e => by
+    subst e
+    obtain ⟨o, ro, rfl⟩ := r
+    obtain ⟨o', ro', rfl⟩ := r'
+    rw [RefinesVal.functional ro ro' rfl]
+  | _, _, _, _, .legacy r, .binary al lt b, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_legacy_ne_bin hs (hs'.elim .inl (.inr ∘ .inl)) ha ha')
+  | _, _, _, _, .legacy r, .subBinary al lt _ _ _ _ hd' .., e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin hs (.inr (.inr rfl)) ha (by decide))
+  | _, _, _, _, .binary al lt b, .legacy r, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_legacy_ne_bin hs (hs'.elim .inl (.inr ∘ .inl)) ha ha')
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .legacy r, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin hs (.inr (.inr rfl)) ha (by decide))
+  | _, _, _, _, .binary al lt b, .binary al' lt' b', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    rw [b.functional b']
+  | _, _, _, _, .binary al lt b, .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_root_ne_sub hs ha)
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd .., .binary al' lt' b', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b'.hdr
+    exact absurd (some_eq_of hd' hd) (hdr_root_ne_sub hs ha)
+  | _, _, _, _, .subBinary al lt ql qt sz of _ hs ho hq b ex,
+      .subBinary al' lt' ql' qt' sz' of' _ hs' ho' hq' b' ex', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain rfl := uint64_ofNat_inj sz sz' (some_eq_of hs hs')
+    obtain rfl := uint64_ofNat_inj (by omega) (by omega) (some_eq_of ho ho')
+    have hqq := Nat.add_right_cancel
+      (uint64_ofNat_inj (by omega) (by omega) (some_eq_of hq hq'))
+    subst hqq
+    have hr := b.functional b'
+    subst hr
+    rw [ex] at ex'
+    cases ex'
+    rfl
+
 /-- **Functionality.** A word represents at most one value in a given heap view. -/
 theorem FullRepr.functional {h : HeapView} {w : BitVec 64} {v v' : FullVal}
-    (r : FullRepr h w v) (r' : FullRepr h w v') : v = v' := by
-  cases r with
-  | legacy r =>
-    cases r' with
-    | legacy r' =>
-      obtain ⟨o, ro, rfl⟩ := r
-      obtain ⟨o', ro', rfl⟩ := r'
-      rw [RefinesVal.functional ro ro' rfl]
+    (r : FullRepr h w v) (r' : FullRepr h w v') : v = v' :=
+  FullRepr.functional' r r' rfl
 
 theorem wordU_theNonValue : wordU (BitVec.ofNat 64 0x13) = termTheNonValue := by decide
 
 /-- `THE_NON_VALUE` represents no value. -/
 theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     ¬ FullRepr h (BitVec.ofNat 64 0x13) v := by
-  intro r
+  suffices ∀ w, FullRepr h w v → w ≠ BitVec.ofNat 64 0x13 from fun r => this _ r rfl
+  intro w r e
   cases r with
   | legacy r =>
     obtain ⟨o, ro, -⟩ := r
-    exact ro.ne_theNonValue wordU_theNonValue
+    exact ro.ne_theNonValue (by rw [e]; exact wordU_theNonValue)
+  | binary al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | subBinary al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
 
 theorem FullRepr.not_theNonValue {h : HeapView} {v : FullVal} :
     ¬ FullRepr h MachEv.theNonValue v :=

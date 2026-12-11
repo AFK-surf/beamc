@@ -105,6 +105,16 @@ theorem value_headers_match_abi :
     hdrHeapBin, hdrMap]
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- The binary header subtags `FullRepr` uses (`binary`, `subBinary`) are the extracted
+`HDR_REFC_BIN` / `HDR_HEAP_BIN` / `HDR_SUB_BIN`. -/
+theorem binary_headers_match_abi :
+    abi.HDR_REFC_BIN = ok ⟨BitVec.ofNat 64 hdrRefcBin⟩ ∧
+    abi.HDR_HEAP_BIN = ok ⟨BitVec.ofNat 64 hdrHeapBin⟩ ∧
+    abi.HDR_SUB_BIN = ok ⟨BitVec.ofNat 64 hdrSubBin⟩ := by
+  simp only [abi.HDR_REFC_BIN, abi.HDR_HEAP_BIN, abi.HDR_SUB_BIN, hdrRefcBin, hdrHeapBin,
+    hdrSubBin]
+  refine ⟨rfl, rfl, rfl⟩
+
 /-- `makeHeader` is `abi::make_header` for every `HDR_*` subtag (`k << 2`, `k < 16`) and every
 arity the refinement admits. -/
 theorem makeHeader_eq_abi (k : Nat) (hk : k < 16) (arity : Std.U64) (ha : arity.val < 2 ^ 58) :
