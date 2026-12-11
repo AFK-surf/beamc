@@ -815,6 +815,9 @@ fn main() {
                             continue;
                         }
                     }
+                    if !rej {
+                        println!("     GC-UNDET {} {} {} op={} orig={:?}", tname(target), what, fn_name(&low, fi), at, selected[fi].ops.get(at));
+                    }
                     if !rej && shown < 12 {
                         shown += 1;
                         println!("     GC-ACCEPTED {} {} op={} orig={:?} mut={:?}", what, fn_name(&low, fi), at, selected[fi].ops.get(at), g.ops.get(at));
