@@ -31,6 +31,7 @@ def main : IO Unit := do
       ("stF0", toJson stF0 == toJson st),
       ("stF0A64", toJson stF0A64 == toJson a64),
       ("f0Imports", f0Imports == imports st),
+      ("planF0", match plan st with | .ok p => toJson planF0 == toJson p | .error _ => false),
       ("f0Link.names", f0Link.names == st.core.atom_table.val)]
     -- Against the Rust run of the same input.
     let checks := checks ++ [

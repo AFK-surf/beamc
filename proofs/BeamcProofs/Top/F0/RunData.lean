@@ -286,6 +286,66 @@ def stF0 : Stages :=
     (31#u32, (33#u32, (1#u32, 2#u32))), (31#u32, (33#u32, (0#u32, 1#u32))),
     (31#u32, (32#u32, (0#u32, 0#u32)))]) (vec []) (vec []) (vec [])))
 
+/-- `lift_prepare stF0.beam`: the plan `lift_program` lifts `stF0.core` from (the extracted
+`BeamcCore.Lift.ssa.program.lift_prepare`, evaluated outside the kernel). -/
+def planF0 : BeamcCore.Lift.ssa.program.LiftPlan :=
+  (_root_.BeamcCore.Lift.ssa.program.LiftPlan.mk (_root_.BeamcCore.Lift.beam.BeamProgram.mk (vec [
+    (_root_.beamc_core.beam.BeamModule.mk "f0" (vec ["f0", "f", "module_info", "erlang", "get_module_info"]) (vec [
+    (_root_.beamc_core.beam.ExportEntry.mk 2#u32 1#u32 6#u32),
+    (_root_.beamc_core.beam.ExportEntry.mk 2#u32 0#u32 4#u32),
+    (_root_.beamc_core.beam.ExportEntry.mk 1#u32 0#u32 2#u32)]) (vec [
+    (_root_.beamc_core.beam.ImportEntry.mk 3#u32 4#u32 1#u32),
+    (_root_.beamc_core.beam.ImportEntry.mk 3#u32 4#u32 2#u32)]) (vec []) (vec []) (vec []) (vec [
+    (_root_.beamc_core.beam.LineEntry.mk 0#u32 0#u32),
+    (_root_.beamc_core.beam.LineEntry.mk 0#u32 3#u32)]) (vec [0#u8, 0#u8, 0#u8, 4#u8, 0#u8, 0#u8, 0#u8, 1#u8, 31#u8, 255#u8]) (vec [
+    (_root_.beamc_core.beam.BeamInstr.mk 1#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 1#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 153#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 1#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 2#u16 (vec [
+    (_root_.beamc_core.beam.BeamArg.Atom 0#u32), (_root_.beamc_core.beam.BeamArg.Atom 1#u32),
+    (_root_.beamc_core.beam.BeamArg.Unsigned 0#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 1#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 2#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 64#u16 (vec [(_root_.beamc_core.beam.BeamArg.LiteralInt 42#i64), (_root_.beamc_core.beam.BeamArg.XReg 0#u32)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 19#u16 (vec [])),
+    (_root_.beamc_core.beam.BeamInstr.mk 1#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 3#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 153#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 0#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 2#u16 (vec [
+    (_root_.beamc_core.beam.BeamArg.Atom 0#u32), (_root_.beamc_core.beam.BeamArg.Atom 2#u32),
+    (_root_.beamc_core.beam.BeamArg.Unsigned 0#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 1#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 4#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 64#u16 (vec [(_root_.beamc_core.beam.BeamArg.Atom 0#u32), (_root_.beamc_core.beam.BeamArg.XReg 0#u32)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 78#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 1#u64), (_root_.beamc_core.beam.BeamArg.Unsigned 0#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 1#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 5#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 153#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 0#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 2#u16 (vec [
+    (_root_.beamc_core.beam.BeamArg.Atom 0#u32), (_root_.beamc_core.beam.BeamArg.Atom 2#u32),
+    (_root_.beamc_core.beam.BeamArg.Unsigned 1#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 1#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 6#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 64#u16 (vec [(_root_.beamc_core.beam.BeamArg.XReg 0#u32), (_root_.beamc_core.beam.BeamArg.XReg 1#u32)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 64#u16 (vec [(_root_.beamc_core.beam.BeamArg.Atom 0#u32), (_root_.beamc_core.beam.BeamArg.XReg 0#u32)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 78#u16 (vec [(_root_.beamc_core.beam.BeamArg.Unsigned 2#u64), (_root_.beamc_core.beam.BeamArg.Unsigned 1#u64)])),
+    (_root_.beamc_core.beam.BeamInstr.mk 3#u16 (vec []))]) 181#u32 7#u32 3#u32 (vec []) (vec []) (vec ["f0.erl"]) (vec [
+    131#u8, 108#u8, 0#u8, 0#u8, 0#u8, 1#u8, 104#u8, 2#u8, 119#u8, 16#u8, 101#u8, 110#u8, 97#u8,
+    98#u8, 108#u8, 101#u8, 100#u8, 95#u8, 102#u8, 101#u8, 97#u8, 116#u8, 117#u8, 114#u8, 101#u8,
+    115#u8, 108#u8, 0#u8, 0#u8, 0#u8, 1#u8, 119#u8, 10#u8, 109#u8, 97#u8, 121#u8, 98#u8, 101#u8,
+    95#u8, 101#u8, 120#u8, 112#u8, 114#u8, 106#u8, 106#u8]) (vec []) (vec []) none (vec []) 0#u32)])) (_root_.BeamcCore.Lift.ssa.program.ProgCtx.mk (_root_.BeamcCore.Lift.ssa.atoms.AtomTable.mk (vec [
+    "false", "true", "ok", "error", "undefined", "badarg", "badarith", "badmatch", "function_clause",
+    "case_clause", "if_clause", "undef", "badarity", "badfun", "badmap", "badkey", "badrecord",
+    "system_limit", "normal", "kill", "killed", "exit", "throw", "nil",
+    "dynamic_code_loading_disabled", "erlang", "!", "try_clause", "all", "error_handler",
+    "undefined_function", "f0", "f", "module_info", "get_module_info"]) (vec [
+    26#u32, 28#u32, 5#u32, 6#u32, 12#u32, 13#u32, 15#u32, 14#u32, 7#u32, 16#u32, 9#u32, 24#u32,
+    25#u32, 3#u32, 29#u32, 21#u32, 32#u32, 31#u32, 0#u32, 8#u32, 34#u32, 10#u32, 19#u32, 20#u32,
+    33#u32, 23#u32, 18#u32, 2#u32, 17#u32, 22#u32, 1#u32, 27#u32, 11#u32, 4#u32, 30#u32]) (vec [
+    0#u32, 1#u32, 2#u32, 3#u32, 4#u32, 5#u32, 6#u32, 7#u32, 8#u32, 9#u32, 10#u32, 11#u32, 12#u32,
+    13#u32, 14#u32, 15#u32, 16#u32, 17#u32, 18#u32, 19#u32, 20#u32, 21#u32, 22#u32, 23#u32, 24#u32,
+    25#u32, 26#u32, 27#u32, 28#u32, 4#u32, 29#u32, 30#u32, 31#u32, 32#u32, 33#u32, 25#u32, 34#u32])) (_root_.Aeneas.Std.Array.make _ [25#u32, 26#u32, 27#u32, 28#u32, 4#u32, 29#u32, 30#u32]) (vec [
+    (_root_.BeamcCore.Opt.ssa.program.FuncInfo.mk 0#u32 0#usize 2#usize 6#usize 32#u32 0#u32),
+    (_root_.BeamcCore.Opt.ssa.program.FuncInfo.mk 0#u32 6#usize 8#usize 12#usize 33#u32 0#u32),
+    (_root_.BeamcCore.Opt.ssa.program.FuncInfo.mk 0#u32 12#usize 14#usize 19#usize 33#u32 1#u32)]) (vec [
+    (_root_.BeamcCore.Opt.ssa.program.ModCtx.mk 31#u32 (vec [31#u32, 32#u32, 33#u32, 25#u32, 34#u32]) (vec []) (vec [4294967295#u32, 4294967295#u32, 0#u32, 4294967295#u32, 1#u32, 4294967295#u32, 2#u32]) (vec [
+    (_root_.BeamcCore.Opt.ssa.program.Callee.Bif 25#u32 34#u32),
+    (_root_.BeamcCore.Opt.ssa.program.Callee.Bif 25#u32 34#u32)]))])) (vec []) (vec [(2130303787265#u64, 2#u32), (2130303787264#u64, 1#u32), (2130303787008#u64, 0#u32)]) (vec [(2130303787008#u64, 0#u32), (2130303787264#u64, 1#u32), (2130303787265#u64, 2#u32)]) (vec []))
+
 /-- The functions `f0` imports (`ImpT`), as atom ids of `stF0.core.atom_table`. -/
 def f0Imports : List (Nat × Nat × Nat) :=
   [(25, (34, 1)), (25, (34, 2))]
