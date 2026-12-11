@@ -606,6 +606,28 @@ theorem retGroup_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
   · exact retGroup_f0_at (d := 0xef#32) quiet plain P (by decide) (Or.inr rfl) h rfl rfl rfl
       (by decide) (bytesAt_of (by decide)) (by decide) (by decide) (by decide)
 
+/-- **`TailJmpInd r0` to `beamc_xret`** (`jmp rax`) at op `k` of `f`, given `r0` holds `beamc_xret`
+(the block-start invariant `invF0`). -/
+theorem xretTail_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 11) ∨ (f = 2 ∧ k = 13)) (h : AtF0 prog mabi t ms f k)
+    (hx : ms.m.regs 0 = prog.xret) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have f3 : f < 3 := by omega
+  have hpc := h.pc P f3
+  have hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd 0#u8) := by
+    have := h.op P f3 0; simp only [Nat.add_zero] at this; rw [this]
+    rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+  have xr := P.xret
+  refine xretTop_plan quiet pcOfF0 h.running h.pending h.frames h.rel h.top hop (by decide) hx
+    (by rw [h.hf, h.hk]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide) P.entryRet
+    (bs := [0xFF#u8, 0xE0#u8])
+    (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact bytesAt_of (by decide))
+    (by decide)
+    (by rw [hpc]; rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact zoneF0 plain (by decide) (by decide))
+    (by rw [xr]; exact bytesAt_of (by decide)) (by rw [xr]; exact bytesAt_of (by decide))
+    (by rw [xr]; exact zoneStub plain (Or.inl ⟨le_refl _, by decide⟩) (by decide)) P.xoff
+
 end
 
 end BeamcProofs.Top.F0.FirstHopX86
