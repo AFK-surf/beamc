@@ -35,7 +35,7 @@ import sys
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
-SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'THEOREM_BINDERS', 'WEIGHTS']
+SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
 TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -776,6 +776,13 @@ def main(obligations_file):
     premises_list = [b for b in binders if THEOREM_BINDERS[b][0] == "premise"]
     print("ASSUMED-DRIVER (driver assertions argued and tested, not proved in Lean): %d   TCB (trusted, permanent): %d"
           % (len(ASSUMED_DRIVER), len(TCB)))
+    trusted_ids = {i for i, _ in TCB} | {i for i, _ in META_REMOVABLE}
+    for row in TCB_UNTESTED:
+        if len(row) != 3 or row[1] not in trusted_ids:
+            fail("TCB_UNTESTED %s: rows are [id, the TCB / META row it is part of, what checks nothing and "
+                 "what closes it]; %r is not a TCB or META_REMOVABLE id" % (row[0], row[1] if len(row) > 1 else None))
+    print("TCB-UNTESTED (trusted clauses no executable differential checks; not in OPEN TOTAL): %d"
+          % len(TCB_UNTESTED))
     print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
     evidence_check(root)
@@ -916,6 +923,9 @@ def main(obligations_file):
     print("\n== TCB (trusted, permanent, not counted) ==")
     for i, d in TCB:
         print("  %-20s %s" % (i, d))
+    print("\n== TCB-UNTESTED (trusted, and no executable differential behind it) ==")
+    for i, part, d in TCB_UNTESTED:
+        print("  %-20s [%s] %s" % (i, part, d))
 
     print("\nreference only: OptimizerStaticRoute.refines (proved) is the default optimizer chain; its"
           " premises are false whenever one of eight passes changes reachable code.")
