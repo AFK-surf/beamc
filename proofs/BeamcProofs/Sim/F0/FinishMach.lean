@@ -1,0 +1,349 @@
+/-
+# F0 templates: `MachEv` instances that finish
+
+The `MachEv` side of `Flight` (`Refine/TemplateFlight.lean`), from what the template lemmas give:
+
+* `MFlight.ofRun`: a determined run (`Run`, every step the only one, `Sim/F0/Det.lean`) without
+  events before an in-flight state;
+* `MFlight.ofRunDone`: a nonempty determined run whose last step completes the instance;
+* `MFlight.atCall`: a runtime call, for every post-state its row allows (`step_call`: at a runtime
+  call site every step satisfies the row), at a higher rank in the first component;
+* `MFlight.atEnter`: a nonzero `FrameEnter`, for every post-state (`step_enter`);
+* `MFlight.terminal`: a state that has stopped running, whose ends the source matches;
+* `pendingExit` is kept by every step of the concrete table (`step_pendingExit`): the table admits
+  no exit signal, so no runtime call ends in `Ends.exited` from a boundary.
+-/
+import BeamcProofs.Refine.TemplateFlight
+import BeamcProofs.Sim.F0.Moves
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim.F0
+
+open beamc_core BeamcProofs.Spec FullMachine BeamcProofs.Top MachEv
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+
+variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+  {runtime : Runtime W} {S : Type} {low : StepFn S} {R : MachEv.State W → S → Prop}
+  {stop : MachEv.State W → Prop}
+
+/-- `Flight` over `MachEv`, with the call-site guard as the invariant of in-flight states. -/
+abbrev MFlight (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
+    (low : StepFn S) (R : MachEv.State W → S → Prop) (stop : MachEv.State W → Prop) :
+    Nat × Nat → MachEv.State W → S → Trace → Prop :=
+  Flight (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl) low R stop
+    (MachEv.Guard arch abi prog tbl)
+
+/-! ## Facts about single steps -/
+
+/-- Every step starts from a running state. -/
+theorem _root_.BeamcProofs.Sim.MachEvStep.running' {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') : s.outcome = .running := by
+  cases e <;> assumption
+
+/-- A running state with no pending exit does not end where no runtime call may exit. -/
+theorem noEnd_running {s : MachEv.State W} (running : s.outcome = .running)
+    (noExit : s.proc.pendingExit = none) {out : Trace} {fin : Final} :
+    ¬ MachEv.Ends arch abi prog tbl s out fin := by
+  intro e
+  cases e with
+  | pendingAtReturn ho => rw [running] at ho; cases ho
+  | returned ho => rw [running] at ho; cases ho
+  | uncaught ho => rw [running] at ho; cases ho
+  | exited _ _ _ _ hex =>
+    obtain ⟨r, hr, -⟩ := hex
+    rw [noExit] at hr; cases hr
+
+theorem calleeAt_of_op {s : MachEv.State W} {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op)
+    (notCall : ∀ sym x, op ≠ .CallRt sym x) (notGrow : ∀ x, op ≠ .GrowStack x)
+    (notFunc : ∀ g x, op ≠ .CallFunc g x) : tbl.calleeAt prog s.func s.m.pc = none := by
+  unfold AbiTable.calleeAt
+  rw [hop]
+  cases op with
+  | CallRt sym x => exact absurd rfl (notCall sym x)
+  | GrowStack x => exact absurd rfl (notGrow x)
+  | CallFunc g x => exact absurd rfl (notFunc g x)
+  | _ => rfl
+
+/-- **At a runtime call site every step is the call**: under `CallSiteOk`, satisfying the row. -/
+theorem step_call' {s : MachEv.State W} {c : Callee}
+    (hc : tbl.calleeAt prog s.func s.m.pc = some c) {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') :
+    CallSiteOk arch abi prog (tbl.row c) c s ∧
+      RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' := by
+  have noneOf : ∀ {op : mach.MachOp}, prog.opAt s.func s.m.pc = some op →
+      (∀ sym x, op ≠ .CallRt sym x) → (∀ x, op ≠ .GrowStack x) → (∀ g x, op ≠ .CallFunc g x) →
+      False := fun hop a b d => by
+    rw [calleeAt_of_op hop a b d] at hc; cases hc
+  cases e with
+  | localOp _ hops h =>
+    exfalso
+    unfold AbiTable.calleeAt at hc
+    split at hc
+    · rename_i hop; exact opAt_nonLocal hops h hop trivial
+    · rename_i hop; exact opAt_nonLocal hops h hop trivial
+    · rename_i hop; exact opAt_nonLocal hops h hop trivial
+    · cases hc
+  | rtCall _ hc' site sat => rw [hc] at hc'; cases hc'; exact ⟨site, sat⟩
+  | callFunc _ hop hth =>
+    unfold AbiTable.calleeAt at hc
+    rw [hop] at hc
+    simp [hth] at hc
+  | callInd _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | ret _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | retTop _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | tailFunc _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | tailInd _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | xret _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | xretTop _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | frameNop _ hop =>
+    rcases hop with hop | hop <;> exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | frameEnter _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | frameExit _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+  | trap _ hop => exact (noneOf hop (by simp) (by simp) (by simp)).elim
+
+theorem step_call {s : MachEv.State W} {c : Callee}
+    (hc : tbl.calleeAt prog s.func s.m.pc = some c) {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') :
+    RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' :=
+  (step_call' hc e).2
+
+/-- A state that steps satisfies the call-site guard. -/
+theorem guard_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') : MachEv.Guard arch abi prog tbl s :=
+  fun _ hc => (step_call' hc e).1
+
+/-- A state some step stops running at is at no runtime call (it is at a `Ret`, a tail jump to
+`beamc_xret` or a `Trap`). -/
+theorem calleeAt_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') (stopped : s'.outcome ≠ .running) :
+    tbl.calleeAt prog s'.func s'.m.pc = none := by
+  cases e with
+  | localOp running => exact (stopped running).elim
+  | rtCall _ _ _ sat => exact (stopped sat.2.1).elim
+  | callFunc running => exact (stopped running).elim
+  | callInd running => exact (stopped running).elim
+  | ret running => exact (stopped running).elim
+  | retTop _ hop => exact calleeAt_of_op hop (by simp) (by simp) (by simp)
+  | tailFunc running => exact (stopped running).elim
+  | tailInd running => exact (stopped running).elim
+  | xret running => exact (stopped running).elim
+  | xretTop _ hop => exact calleeAt_of_op hop (by simp) (by simp) (by simp)
+  | frameNop running => exact (stopped running).elim
+  | frameEnter running => exact (stopped running).elim
+  | frameExit running => exact (stopped running).elim
+  | trap _ hop => exact calleeAt_of_op hop (by simp) (by simp) (by simp)
+
+/-- The state a run stops running at is at no runtime call. -/
+theorem Run.calleeAt_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
+    (run : Run arch abi prog tbl runtime s tr se) :
+    s.outcome = .running → se.outcome ≠ .running → tbl.calleeAt prog se.func se.m.pc = none := by
+  induction run with
+  | refl => intro h1 h2; exact absurd h1 h2
+  | @step s₁ tr₁ s₂ tr₂ s₃ e _ rest ih =>
+    intro _ h2
+    by_cases hm : s₂.outcome = .running
+    · exact ih hm h2
+    · cases rest with
+      | refl => exact calleeAt_of_stopped e h2
+      | step e' => exact absurd e'.running' hm
+
+/-- The state a run stops running at satisfies the call-site guard. -/
+theorem Run.guard_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
+    (run : Run arch abi prog tbl runtime s tr se) (running : s.outcome = .running)
+    (stopped : se.outcome ≠ .running) : MachEv.Guard arch abi prog tbl se := by
+  intro c hc
+  rw [Run.calleeAt_end run running stopped] at hc
+  cases hc
+
+/-- A run from a running state to a runtime call site ends running. -/
+theorem Run.running_of_callee {s : MachEv.State W} {tr : Trace} {sc : MachEv.State W}
+    (run : Run arch abi prog tbl runtime s tr sc) (running : s.outcome = .running) {c : Callee}
+    (callee : tbl.calleeAt prog sc.func sc.m.pc = some c) : sc.outcome = .running := by
+  by_contra h
+  rw [Run.calleeAt_end run running h] at callee
+  cases callee
+
+/-- **At a nonzero `FrameEnter` every step is the frame entry**, to some post-state. -/
+theorem step_enter {s : MachEv.State W} {fr : Std.U32}
+    (hop : prog.opAt s.func s.m.pc = some (.FrameEnter fr)) (nz : fr.val ≠ 0) {tr : Trace}
+    {s' : MachEv.State W} (e : MachEvStep arch abi prog tbl runtime s tr s') :
+    tr = [] ∧ ∃ m', FrameEnterPost arch (prog.saved arch s.func) fr.val s.m m' ∧
+      s' = { s with m := m', entered := true } := by
+  have none : tbl.calleeAt prog s.func s.m.pc = none :=
+    calleeAt_of_op hop (by simp) (by simp) (by simp)
+  cases e with
+  | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
+  | rtCall _ hc => rw [none] at hc; cases hc
+  | frameNop _ hop' z =>
+    rcases hop' with hop' | hop' <;> rw [hop] at hop' <;> cases hop'
+    exact absurd z nz
+  | frameEnter _ hop' _ post =>
+    rw [hop] at hop'; cases hop'
+    exact ⟨rfl, _, post, rfl⟩
+  | _ => simp_all
+
+/-- The concrete table keeps the pending exit: it admits no exit signal. -/
+theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
+    {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
+    s'.proc.pendingExit = s.proc.pendingExit := by
+  cases e with
+  | rtCall _ _ _ sat =>
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
+    split at sig
+    · obtain ⟨msgs, exit, hs, -, -, hp⟩ := sig
+      obtain ⟨-, rfl, -⟩ := hs
+      rw [hp]
+      cases s.proc.pendingExit <;> rfl
+    · exact sig.2.2
+  | _ => rfl
+
+/-- A row post-state of the concrete table keeps the pending exit. -/
+theorem rowSat_pendingExit {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {row : AbiRow} {s : MachEv.State W}
+    {tr : Trace} {s' : MachEv.State W}
+    (sat : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
+      row s tr s') :
+    s'.proc.pendingExit = s.proc.pendingExit := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
+  split at sig
+  · obtain ⟨msgs, exit, hs, -, -, hp⟩ := sig
+    obtain ⟨-, rfl, -⟩ := hs
+    rw [hp]
+    cases s.proc.pendingExit <;> rfl
+  · exact sig.2.2
+
+theorem Run.pendingExit {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
+    {s' : MachEv.State W}
+    (run : Run arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
+    s'.proc.pendingExit = s.proc.pendingExit := by
+  induction run with
+  | refl => rfl
+  | step e _ _ ih => rw [ih, step_pendingExit e]
+
+/-! ## Building `MFlight` -/
+
+variable {s : S} {owed : Trace}
+
+/-- **A determined run without events before an in-flight state**, at the same first rank
+component. -/
+theorem MFlight.ofRun
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed) :
+    ∀ {m m' : MachEv.State W} {tr : Trace}, Run arch abi prog tbl runtime m tr m' → tr = [] →
+      ∀ {a b : Nat}, MFlight arch abi prog tbl runtime low R stop (a, b) m' s owed →
+        ∃ b', MFlight arch abi prog tbl runtime low R stop (a, b') m s owed
+  | _, _, _, .refl _, _, _, b, h => ⟨b, h⟩
+  | _, _, _, .step e d rest, empty, a, b, h => by
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp empty
+    subst h1
+    obtain ⟨b', h'⟩ := MFlight.ofRun re rest h2 h
+    exact ⟨b' + 1, Flight.cons (r₁ := (a, b')) e d.1 d.2 re (by rw [List.append_nil]; exact h')
+      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e)⟩
+
+/-- **A determined run whose last step completes the instance.** -/
+theorem MFlight.ofRunDone
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
+    (a : Nat) :
+    ∀ {m₁ m' : MachEv.State W} {tr : Trace}, Run arch abi prog tbl runtime m₁ tr m' → tr = [] →
+      ∀ {m : MachEv.State W}, MachEvStep arch abi prog tbl runtime m [] m₁ →
+        Det arch abi prog tbl runtime m [] m₁ → Completes low R s owed m' →
+        ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) m s owed
+  | _, _, _, .refl _, _, _, e, d, done =>
+    ⟨0, Flight.last e d.1 d.2 re (by rw [List.append_nil]; exact done) (guard_of_step e)⟩
+  | _, _, _, .step e' d' rest, empty, _, e, d, done => by
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp empty
+    subst h1
+    obtain ⟨b, h⟩ := MFlight.ofRunDone re a rest h2 e' d' done
+    exact ⟨b + 1, Flight.cons (r₁ := (a, b)) e d.1 d.2 re (by rw [List.append_nil]; exact h)
+      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e)⟩
+
+/-- **A determined run without events to a boundary**: it completes the instance when it is not
+empty; when it is, the boundary is the start (`ifEmpty`). -/
+theorem MFlight.ofRunTo
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
+    (a : Nat) :
+    ∀ {m m' : MachEv.State W} {tr : Trace}, Run arch abi prog tbl runtime m tr m' → tr = [] →
+      Completes low R s owed m' →
+      (m' = m → ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) m s owed) →
+      ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) m s owed
+  | _, _, _, .refl _, _, _, ifEmpty => ifEmpty rfl
+  | _, _, _, .step e d rest, empty, done, _ => by
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp empty
+    subst h1
+    exact MFlight.ofRunDone re a rest h2 e d done
+
+/-- **After a runtime call**: a determined run without events from the post-state to a
+boundary; the call itself completes the instance when the run is empty. -/
+theorem MFlight.postRun
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
+    (a : Nat) :
+    ∀ {sr sf : MachEv.State W} {tr : Trace}, Run arch abi prog tbl runtime sr tr sf → tr = [] →
+      Completes low R s owed sf →
+      Completes low R s owed sr ∨ ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) sr s owed
+  | _, _, _, .refl _, _, done => .inl done
+  | _, _, _, .step e d rest, empty, done => by
+    obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp empty
+    subst h1
+    exact .inr (MFlight.ofRunDone re a rest h2 e d done)
+
+/-- **A runtime call**: every post-state its row allows completes the instance or is in flight
+with first rank component `a`. -/
+theorem MFlight.atCall {sc : MachEv.State W} (running : sc.outcome = .running) {c : Callee}
+    (callee : tbl.calleeAt prog sc.func sc.m.pc = some c)
+    (site : CallSiteOk arch abi prog (tbl.row c) c sc)
+    (noExit : sc.proc.pendingExit = none)
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
+    (live : (∃ tr s', MachEvStep arch abi prog tbl runtime sc tr s') ∨ stop sc) {a : Nat}
+    (post : ∀ tr sr, RowSat arch abi prog runtime tbl.signals (tbl.row c) sc tr sr →
+      Completes low R s (owed ++ tr) sr ∨
+        ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) sr s (owed ++ tr)) :
+    MFlight arch abi prog tbl runtime low R stop (a + 1, 0) sc s owed := by
+  refine Flight.mk' (fun tr sr e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
+    re ?_ (fun c' hc => by rw [callee] at hc; cases hc; exact site)
+  · rcases post tr sr (step_call callee e) with done | ⟨b, h⟩
+    · exact .inl done
+    · exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), h⟩
+  · rcases live with st | sp
+    · exact .inl st
+    · exact .inr (.inr sp)
+
+/-- **A nonzero `FrameEnter`**: every post-state is in flight with first rank component `a`. -/
+theorem MFlight.atEnter {u : MachEv.State W} (running : u.outcome = .running) {fr : Std.U32}
+    (hop : prog.opAt u.func u.m.pc = some (.FrameEnter fr)) (nz : fr.val ≠ 0)
+    (noExit : u.proc.pendingExit = none)
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
+    (live : (∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m') ∨ stop u) {a : Nat}
+    (post : ∀ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m' →
+      ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) { u with m := m', entered := true }
+        s owed) :
+    MFlight arch abi prog tbl runtime low R stop (a + 1, 0) u s owed := by
+  refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
+    re ?_ (fun c hc => by
+      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc)
+  · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
+    obtain ⟨b, h⟩ := post m' hpost
+    exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), by rw [List.append_nil]; exact h⟩
+  · rcases live with ⟨m', hpost⟩ | sp
+    · exact .inl ⟨[], _, .frameEnter running hop nz hpost⟩
+    · exact .inr (.inr sp)
+
+/-- **A state that has stopped running**, whose every end the source matches. -/
+theorem MFlight.terminal {se : MachEv.State W} (stopped : se.outcome ≠ .running)
+    (ends : ∀ out fin, MachEv.Ends arch abi prog tbl se out fin → EndMatched low s owed out fin)
+    (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
+    (live : (∃ out fin, MachEv.Ends arch abi prog tbl se out fin) ∨ stop se)
+    (guard : MachEv.Guard arch abi prog tbl se) (r : Nat × Nat) :
+    MFlight arch abi prog tbl runtime low R stop r se s owed := by
+  refine Flight.mk' (fun tr m' e => (stopped e.running').elim) ends re ?_ guard
+  rcases live with en | sp
+  · exact .inr (.inl en)
+  · exact .inr (.inr sp)
+
+end BeamcProofs.Sim.F0

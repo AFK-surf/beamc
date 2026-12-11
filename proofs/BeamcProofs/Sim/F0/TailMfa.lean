@@ -120,7 +120,7 @@ through `beamc_xret`, or `[.evExit e]` through `cold_propagate`. -/
 theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (functional : FullReprFunctional)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
@@ -172,7 +172,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
   have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
   obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv moves s rel.running hops laid
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running hops laid
       movesOk (machRel_moveEnv rel)
   let sc : MachEv.State W := { s with m := m1 }
   have callAt : prog.opAt s.func m1.pc = some (.CallFunc thunk sym) :=
@@ -301,6 +301,11 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       (s := sr) cr.running (by rw [funcR]; exact hops)
       (MachStep.cmpRI (by rw [pcR]; exact hcmp) hcretGpr)
     exact this
+  have deCmp : Det arch abi prog tbl runtime sr [] { sr with m := m4 } := by
+    have := step_local' pok (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
+      (s := sr) cr.running (by rw [funcR]; exact hops)
+      (MachStep.cmpRI (by rw [pcR]; exact hcmp) hcretGpr)
+    exact this
   have cond4 : m4.condition .Eq = some (decide (sr.m.regs arch.retReg = 0)) := by
     simp [m4, MState.condition, MState.setFlags, MState.adv, cmpCond, hcmp0, hcret]
   cases hcase : outcome with
@@ -312,6 +317,9 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     let m5 := m4.adv
     have eJcc : MachEvStep arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
       .localOp cr.running (by rw [funcR]; exact hops)
+        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
+    have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
+      step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
         (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
     have pc5 : m5.pc = s.m.pc + moves.length + 3 := by
       show sr.m.pc + 1 + 1 = _; rw [pcR]
@@ -336,9 +344,9 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     have x0 : ctxWord abi u6 (.xReg 0) = ctxWord abi sr (.xReg 0) := by
       show m6.mem.read64 _ = sr.m.mem.read64 _; rw [mem6]; rfl
     refine ⟨{ u6 with outcome := .returned (ctxWord abi u6 (.xReg 0)) }, ?_, ?_⟩
-    · have run := (Run.single eCmp).trans ((Run.single eJcc).trans
+    · have run := (Run.single eCmp deCmp).trans ((Run.single eJcc deJcc).trans
         ((by rw [eta]; exact run6 : Run arch abi prog tbl runtime { sr with m := m5 } [] u6).trans
-          (Run.single eX)))
+          (Run.single eX (step_xretTop pok rel.running (opAt_of hops (by show ops[m6.pc]? = _; rw [pc6]; exact htail)) ret6 top))))
       simpa only [List.nil_append] using run
     · show MachEv.Ends arch abi prog tbl _ [.evReturn v] (.returned v)
       exact .returned rfl (by show sr.proc.pendingExit = none; rw [cr.pending]; exact rel.noExit)
@@ -352,9 +360,16 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         { sr with m := m4.goto kCold } :=
       .localOp cr.running (by rw [funcR]; exact hops)
         (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold)
+    have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } []
+        { sr with m := m4.goto kCold } :=
+      step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
+        (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold)
     have eLab : MachEvStep arch abi prog tbl runtime { sr with m := m4.goto kCold } []
         { sr with m := m5 } :=
       .localOp cr.running (by rw [funcR]; exact hops) (.label hcold)
+    have deLab : Det arch abi prog tbl runtime { sr with m := m4.goto kCold } []
+        { sr with m := m5 } :=
+      step_local' (s := { sr with m := m4.goto kCold }) pok cr.running (by rw [funcR]; exact hops) (.label hcold)
     -- The moves of `cold_propagate`.
     have sepR : Separated arch abi sr := cr.sep (sep_after abiOk rel keep1 untouched1)
     have regs5 : m5.regs = sr.m.regs := rfl
@@ -373,7 +388,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     have hopsR : prog.funcs[sr.func]? = some ops := by rw [funcR]; exact hops
     have cmOkR : ∀ op ∈ cm, MoveOk arch abi prog sr.func op := by rw [funcR]; exact cmOk
     obtain ⟨m6, run6, pc6, -, keep6, view6, untouched6, words6⟩ :=
-      moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv cm { sr with m := m5 }
+      moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm { sr with m := m5 }
         cr.running hopsR laidCm cmOkR envR
     have pc6' : m6.pc = kCold + 1 + cm.length := by rw [pc6]; rfl
     rw [← pc6'] at exitCold
@@ -424,9 +439,9 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       rw [h0, abiOk.noClassZero] at this
       cases this
     refine ⟨se, ?_, ?_⟩
-    · have run := (Run.single eCmp).trans ((Run.single eJcc).trans ((Run.single eLab).trans
+    · have run := (Run.single eCmp deCmp).trans ((Run.single eJcc deJcc).trans ((Run.single eLab deLab).trans
         (run6.trans ((by rw [eta]; exact run7 : Run arch abi prog tbl runtime { sr with m := m6 } []
-          u7).trans (Run.single eRet)))))
+          u7).trans (Run.single eRet (step_retTop rel.running (opAt_of hops (by show ops[m7.pc]? = _; rw [pc7]; exact hret)) top))))))
       simpa only [List.nil_append] using run
     · show MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e)
       exact .uncaught (by show MachEv.Outcome.returned (m7.regs arch.retReg) = _; rw [ret7])
