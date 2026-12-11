@@ -11,8 +11,10 @@ cd "$(git rev-parse --show-toplevel)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 ids() {
   local rev=$1 out=$2
+  git rev-parse --verify -q "$rev^{commit}" >/dev/null || { echo "scoreboard-removed: no commit $rev" >&2; exit 2; }
+  git cat-file -e "$rev:proofs/scoreboard" 2>/dev/null || return 0   # before the data existed
   mkdir -p "$out/proofs/scripts"
-  git archive "$rev" proofs/scoreboard proofs/F0 2>/dev/null | tar -x -C "$out" || return 0
+  git archive "$rev" proofs/scoreboard proofs/F0 | tar -x -C "$out"
   git show "$rev:proofs/scripts/top_obligations.py" > "$out/proofs/scripts/top_obligations.py"
   python3 "$out/proofs/scripts/top_obligations.py" --ids
 }

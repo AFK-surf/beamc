@@ -21,91 +21,122 @@ import sys
 
 # The scoreboard's data (every list, table and text the layers below count or print) lives in
 # proofs/scoreboard/<NAME>.jsonl, one entry per line, so that two PRs adding entries touch
-# different lines: .gitattributes merges these files with `union`. A file starts with comment
-# lines ('#') and a '#kind' line: `list`, `dict` (each line [key, value]) or `scalar` (one
-# line), with `tuple` when entries are tuples. The loader fails closed on what a union merge of two
-# edits of one entry leaves behind: a repeated dict key, a repeated line, or two entries of one
-# list with the same row id (the first element of a tuple, or, for a text starting with an
-# upper-case id such as `SCOPE-NOCACHE`, the text before its first ' (', ':' or ' ['). `--ids` prints every entry id, for the health check's list of removed entries.
+# different lines: .gitattributes merges these files with `union` (local git only: GitHub's merge
+# and conflict check ignore it, so rebase locally and never use the web "Update branch").
+# A file starts with comment lines ('#') and a '#kind' line:
+#   `scalar`       one JSON value;
+#   `list`         one token per line (no spaces): the token is the entry's id;
+#   `list keyed`   one [id, text] per line: the value is the text;
+#   `list tuple`   one array per line, read as a tuple: its first element is the id;
+#   `dict` / `dict tuple`   one [key, value] per line (value read as a tuple with `tuple`).
+# Every entry has an id. The loader fails closed on what a union merge of two edits of one entry
+# leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
+# (SCOREBOARD_FILES). A union merge can also bring back a line one side deleted; that is caught
+# by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
+# + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
-ROW_ID = re.compile(r"^([A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+)\b")
+SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'THEOREM_BINDERS', 'WEIGHTS']
+TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def _tuples(v):
     return tuple(_tuples(x) for x in v) if isinstance(v, list) else v
 
 
+def _sb_fail(msg):
+    sys.exit("top-obligations: " + msg)
+
+
 def load_scoreboard():
     data, ids = {}, []
-    for fn in sorted(os.listdir(SCOREBOARD)):
-        if not fn.endswith(".jsonl"):
-            continue
-        name = fn[:-len(".jsonl")]
-        where = "scoreboard/" + fn
+    present = sorted(fn[:-len(".jsonl")] for fn in os.listdir(SCOREBOARD) if fn.endswith(".jsonl"))
+    if present != sorted(SCOREBOARD_FILES):
+        _sb_fail("proofs/scoreboard holds %s; expected exactly %s" % (
+            sorted(set(present) ^ set(SCOREBOARD_FILES)), "SCOREBOARD_FILES"))
+    for name in SCOREBOARD_FILES:
+        where = "scoreboard/%s.jsonl" % name
         kind, entries, seen = None, [], set()
-        for n, line in enumerate(open(os.path.join(SCOREBOARD, fn), encoding="utf-8").read().splitlines(), 1):
+        for n, line in enumerate(open(os.path.join(SCOREBOARD, name + ".jsonl"), encoding="utf-8").read().splitlines(), 1):
             if line.startswith("#kind "):
                 kind = line.split()[1:]
                 continue
             if not line.strip() or line.startswith("#"):
                 continue
             if line in seen:
-                sys.exit("top-obligations: %s:%d repeats a line (a union merge of one entry?)" % (where, n))
+                _sb_fail("%s:%d repeats a line (a union merge of one entry?)" % (where, n))
             seen.add(line)
-            entries.append((n, json.loads(line)))
+            try:
+                entries.append((n, json.loads(line)))
+            except ValueError as e:
+                _sb_fail("%s:%d is not JSON: %s" % (where, n, e))
         if kind is None:
-            sys.exit("top-obligations: %s has no '#kind' line" % where)
-        tup = "tuple" in kind[1:]
-        if kind[0] == "scalar":
+            _sb_fail("%s has no '#kind' line" % where)
+        byid = {}
+
+        def entry_id(n, eid):
+            if not isinstance(eid, str) or not eid:
+                _sb_fail("%s:%d: the entry id must be a non-empty string, got %r" % (where, n, eid))
+            if eid in byid:
+                _sb_fail("%s:%d repeats id %r of line %d (two edits of one entry?)" % (where, n, eid, byid[eid]))
+            byid[eid] = n
+            ids.append("%s:%s" % (name, eid))
+
+        if kind == ["scalar"]:
             if len(entries) != 1:
-                sys.exit("top-obligations: %s must hold one value, has %d" % (where, len(entries)))
+                _sb_fail("%s must hold one value, has %d" % (where, len(entries)))
             data[name] = entries[0][1]
             ids.append(name)
-        elif kind[0] == "list":
-            vals, rowids = [], {}
+        elif kind == ["list"]:
             for n, v in entries:
-                v = _tuples(v) if tup else v
-                rid = v[0] if tup else (re.split(r" \(|:| \[", v, maxsplit=1)[0]
-                                        if isinstance(v, str) and ROW_ID.match(v) else None)
-                if rid is not None:
-                    if rid in rowids:
-                        sys.exit("top-obligations: %s:%d repeats row %r of line %d" % (where, n, rid, rowids[rid]))
-                    rowids[rid] = n
-                vals.append(v)
-                ids.append("%s:%s" % (name, rid if rid is not None else json.dumps(v, ensure_ascii=False)))
-            data[name] = vals
-        elif kind[0] == "dict":
+                if not (isinstance(v, str) and TOKEN.match(v)):
+                    _sb_fail("%s:%d: a `list` entry is one token without spaces, got %r" % (where, n, v))
+                entry_id(n, v)
+            data[name] = [v for _, v in entries]
+        elif kind == ["list", "keyed"]:
+            for n, v in entries:
+                if not (isinstance(v, list) and len(v) == 2 and isinstance(v[1], str)):
+                    _sb_fail("%s:%d: a `list keyed` entry is [id, text]" % (where, n))
+                entry_id(n, v[0])
+            data[name] = [v[1] for _, v in entries]
+        elif kind == ["list", "tuple"]:
+            for n, v in entries:
+                if not (isinstance(v, list) and v):
+                    _sb_fail("%s:%d: a `list tuple` entry is a non-empty array" % (where, n))
+                entry_id(n, v[0])
+            data[name] = [_tuples(v) for _, v in entries]
+        elif kind in (["dict"], ["dict", "tuple"]):
             d = {}
             for n, kv in entries:
                 if not (isinstance(kv, list) and len(kv) == 2):
-                    sys.exit("top-obligations: %s:%d is not [key, value]" % (where, n))
-                k, v = kv
-                if k in d:
-                    sys.exit("top-obligations: %s:%d repeats key %r" % (where, n, k))
-                d[k] = _tuples(v) if tup and isinstance(v, list) else v
-                ids.append("%s:%s" % (name, k))
+                    _sb_fail("%s:%d is not [key, value]" % (where, n))
+                entry_id(n, kv[0])
+                d[kv[0]] = _tuples(kv[1]) if kind == ["dict", "tuple"] and isinstance(kv[1], list) else kv[1]
             data[name] = d
         else:
-            sys.exit("top-obligations: %s: unknown kind %r" % (where, kind))
+            _sb_fail("%s: unknown kind %r" % (where, " ".join(kind)))
     # The F0 tables (proofs/F0/*.md, one row per line, also merged with `union`): a row number
     # may appear once per table.
     f0dir = os.path.join(os.path.dirname(SCOREBOARD), "F0")
-    for fn in sorted(os.listdir(f0dir)) if os.path.isdir(f0dir) else []:
-        if fn.endswith(".md"):
-            rows = {}
-            for n, line in enumerate(open(os.path.join(f0dir, fn), encoding="utf-8").read().splitlines(), 1):
-                m = re.match(r"^\| *([^|]*?) *\|", line)
-                if not m or m.group(1) in ("#", "") or set(m.group(1)) <= set("-"):
-                    continue
-                if m.group(1) in rows:
-                    sys.exit("top-obligations: F0/%s:%d repeats row %r of line %d" % (fn, n, m.group(1), rows[m.group(1)]))
-                rows[m.group(1)] = n
-                ids.append("F0/%s:%s" % (fn, m.group(1)))
+    tables = sorted(fn for fn in os.listdir(f0dir) if fn.endswith(".md")) if os.path.isdir(f0dir) else []
+    if tables != ["closure.md", "rows.md"]:
+        _sb_fail("proofs/F0 must hold closure.md and rows.md, holds %s" % tables)
+    for fn in tables:
+        rows = {}
+        for n, line in enumerate(open(os.path.join(f0dir, fn), encoding="utf-8").read().splitlines(), 1):
+            m = re.match(r"^\| *([^|]*?) *\|", line)
+            if not m or m.group(1) in ("#", "") or set(m.group(1)) <= set("-"):
+                continue
+            if m.group(1) in rows:
+                _sb_fail("F0/%s:%d repeats row %r of line %d" % (fn, n, m.group(1), rows[m.group(1)]))
+            rows[m.group(1)] = n
+            ids.append("F0/%s:%s" % (fn, m.group(1)))
     # WEIGHTS entries {"count_of": L, "prefix", "suffix"} weigh one per entry of list L.
     for k, v in data["WEIGHTS"].items():
         if isinstance(v, dict):
+            if v.get("count_of") not in data or not isinstance(data[v["count_of"]], list):
+                _sb_fail("scoreboard/WEIGHTS.jsonl: %r counts %r, which is not a list" % (k, v.get("count_of")))
             items = data[v["count_of"]]
-            data["WEIGHTS"][k] = (len(items), v["prefix"] + "; ".join(items) + v["suffix"])
+            data["WEIGHTS"][k] = (len(items), v.get("prefix", "") + "; ".join(items) + v.get("suffix", ""))
     return data, ids
 
 

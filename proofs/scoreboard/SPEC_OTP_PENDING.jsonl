@@ -3,4 +3,4 @@
 # each class is one SPEC-OTP row, labelled with its file.
 # Classes found by a differential whose known file has not landed yet (one row each, by hand; a
 # row moves to its file's mechanical count when the file lands).
-#kind list
+#kind list keyed
