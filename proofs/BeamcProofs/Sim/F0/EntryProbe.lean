@@ -31,7 +31,7 @@ theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi p
     (fit : s0.stackLo.toNat + prog.frameSize s0.func ≤ (s0.m.regs arch.spReg).toNat) :
     PreFrame arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
-    limHi, sep⟩ := init
+    limHi, sep, -, -⟩ := init
   exact
     { func := rfl, frames := frames, running := running, notEntered := entered,
       stackTop := rfl, stackLo := rfl,
@@ -121,7 +121,7 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
 theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) :
     PreCheck arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
-    limHi, sep⟩ := init
+    limHi, sep, -, -⟩ := init
   exact
     { func := rfl, frames := frames, running := running, notEntered := entered,
       stackTop := rfl, stackLo := rfl,
