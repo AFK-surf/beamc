@@ -346,16 +346,6 @@ theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
   exact ⟨[], init_flight ok hHalt hTrace
     (fun u fr hf hfr => .inr (by rw [hfr]; exact enters _ _ hf)) init hfc boot safe, rfl⟩
 
-/-- A path stripped (`Sim.EventPath.strip` in `Top/Resumable.lean`, which this file does not
-import). -/
-private theorem eventPath_strip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
-    (path : EventPath edge a trace b) : EventPath (stripEdge edge) a (trace.map Event.strip) b := by
-  induction path with
-  | refl => exact .refl _
-  | step first _ ih =>
-    rw [List.map_append]
-    exact .step ⟨_, first, rfl⟩ ih
-
 /-- A `fault` state (after a `Trap`: `ud2` / `brk #0`) is dead: every `MachEvStep` and every
 `Ends` constructor needs `outcome = .running` or `.returned`, and so do `Halts` and `StackExit`
 (`progress_of_hops_avoid`'s `badDead`). -/
@@ -437,7 +427,7 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
       · exact .inr (.inr stop))
     deadEnd ⟨[], startOuter, rfl⟩ start (SafeFrom.stripStep safe)
   intro trace t path
-  rcases stripped _ t (eventPath_strip path) with ⟨_, t', raw, e, -⟩ | ⟨_, _, raw, f, e, -, -⟩ | stop
+  rcases stripped _ t path.strip with ⟨_, t', raw, e, -⟩ | ⟨_, _, raw, f, e, -, -⟩ | stop
   · exact .inl ⟨raw, t', e⟩
   · exact .inr (.inl ⟨raw, f, e⟩)
   · exact .inr (.inr stop)

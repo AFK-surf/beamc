@@ -355,7 +355,6 @@ theorem resumable_refines_safe {middle source : StepFn (State W)}
 
 end Refines
 
-
 /-! ## The conclusion up to exit stack traces (`SCOPE-STACKTRACE`)
 
 The native exit carries the stack trace beamrt captured; the source's is the raise operand
@@ -380,24 +379,6 @@ theorem eventFinal_strip {St W : Type} (abi : EventABI St W) :
   · rintro ⟨raw, f, (⟨exits⟩ | ⟨returns⟩), rfl, rfl⟩
     · exact .exited ⟨_, exits, rfl⟩
     · exact .returned returns
-
-theorem _root_.BeamcProofs.Sim.EventPath.strip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
-    (path : EventPath edge a trace b) : EventPath (stripEdge edge) a (trace.map Event.strip) b := by
-  induction path with
-  | refl => exact .refl _
-  | step first _ ih =>
-    rw [List.map_append]
-    exact .step ⟨_, first, rfl⟩ ih
-
-theorem _root_.BeamcProofs.Sim.EventPath.unstrip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
-    (path : EventPath (stripEdge edge) a trace b) :
-    ∃ raw, EventPath edge a raw b ∧ trace = raw.map Event.strip := by
-  induction path with
-  | refl => exact ⟨[], .refl _, rfl⟩
-  | step first _ ih =>
-    obtain ⟨head, step, rfl⟩ := first
-    obtain ⟨tail, rest, rfl⟩ := ih
-    exact ⟨head ++ tail, .step step rest, by simp⟩
 
 /-- **The conclusion, up to exit stack traces**: `NativeRefines` with every native and source
 exit compared without its stack trace (`SCOPE-STACKTRACE`). -/
@@ -464,7 +445,6 @@ theorem resumable_refines_safe_obs {St W : Type}
     rw [eventFinal_strip]
     exact ⟨last, final, ended, rfl, rfl⟩
   · exact .inr (.inr stop)
-
 
 /-! ## The new conclusion is weaker than the old one -/
 

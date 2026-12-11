@@ -24,8 +24,11 @@ This file is the generic part, over any semantics:
   commutes with scheduler resumption (`resumeStep_stripStep`) and keeps safety
   (`SafeFrom.stripStep`). The whole chain is composed on the stripped semantics; only a hop that
   cannot match stack traces (the native hop's exits) is built on them directly.
+* Paths: `Sim.EventPath.strip` / `unstrip` move a native event path to and from the stripped
+  edge.
 -/
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Sim.MachToIsa.EventTrace
 
 namespace BeamcProofs.Top
 
@@ -387,5 +390,25 @@ def ResumableHop.strip {S T : Type} {target : StepFn T} {source : StepFn S} {tar
     refine ⟨n, trace.map Event.strip, s', ?_, stripStep_stuck.mpr sourceStuck⟩
     rw [resumeStep_stripStep]
     exact segment.strip
+
+/-! ## Event paths -/
+
+theorem _root_.BeamcProofs.Sim.EventPath.strip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
+    (path : Sim.EventPath edge a trace b) : Sim.EventPath (stripEdge edge) a (trace.map Event.strip) b := by
+  induction path with
+  | refl => exact .refl _
+  | step first _ ih =>
+    rw [List.map_append]
+    exact .step ⟨_, first, rfl⟩ ih
+
+theorem _root_.BeamcProofs.Sim.EventPath.unstrip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
+    (path : Sim.EventPath (stripEdge edge) a trace b) :
+    ∃ raw, Sim.EventPath edge a raw b ∧ trace = raw.map Event.strip := by
+  induction path with
+  | refl => exact ⟨[], .refl _, rfl⟩
+  | step first _ ih =>
+    obtain ⟨head, step, rfl⟩ := first
+    obtain ⟨tail, rest, rfl⟩ := ih
+    exact ⟨head ++ tail, .step step rest, by simp⟩
 
 end BeamcProofs.Top
