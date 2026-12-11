@@ -205,6 +205,14 @@ structure ArchOk (arch : Arch) : Prop where
     ∃ r slot, arch.raReg = some r ∧ arch.lr = some (r, slot) ∧ r ∉ arch.csrs ∧
       r ≠ arch.spReg ∧ r ≠ arch.heapReg ∧ r ≠ arch.retReg ∧ r ≠ arch.ctxReg ∧
       (∀ fr, slot fr = fr - 8) ∧ arch.raPush = 0
+  /-- A tail jump (`TailPost`) keeps SP, `ctx`, the heap top, the return-address register and the
+  argument registers: none is a veneer scratch register (`havoc`). -/
+  havoc_keep : arch.spReg ∉ arch.havoc ∧ arch.ctxReg ∉ arch.havoc ∧ arch.heapReg ∉ arch.havoc
+  args_havoc : ∀ r ∈ arch.cArgs, r ∉ arch.havoc
+  ra_havoc : ∀ r, arch.raReg = some r → r ∉ arch.havoc
+  /-- The argument registers are neither callee-saved nor the return-address register. -/
+  args_csr : ∀ r ∈ arch.cArgs, r ∉ arch.csrs
+  args_ra : ∀ r ∈ arch.cArgs, ∀ x, arch.raReg = some x → r ≠ x
 
 theorem archOk_x86 : ArchOk Arch.x86 where
   heap_sp := by decide
@@ -220,6 +228,11 @@ theorem archOk_x86 : ArchOk Arch.x86 where
   ra_grow := by intro r h; cases h
   grow_align := by decide
   ra := .inl ⟨rfl, rfl, rfl⟩
+  havoc_keep := by decide
+  args_havoc := by decide
+  ra_havoc := by intro r h; cases h
+  args_csr := by decide
+  args_ra := by intro r _ x h; cases h
 
 theorem archOk_a64 : ArchOk Arch.a64 where
   heap_sp := by decide
@@ -236,6 +249,15 @@ theorem archOk_a64 : ArchOk Arch.a64 where
   grow_align := by decide
   ra := .inr ⟨30, fun frame => frame - 8, rfl, rfl, by decide, by decide, by decide, by decide,
     by decide, fun _ => rfl, rfl⟩
+  havoc_keep := by decide
+  args_havoc := by decide
+  ra_havoc := by intro r h; cases h; decide
+  args_csr := by decide
+  args_ra := by
+    intro r hr x h
+    cases h
+    have key : ∀ r ∈ Arch.a64.cArgs, r ≠ 30 := by decide
+    exact key r hr
 
 /-! ## Sources -/
 

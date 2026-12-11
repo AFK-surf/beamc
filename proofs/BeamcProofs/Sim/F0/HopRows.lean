@@ -128,8 +128,9 @@ def EntryCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (g : Na
     ((prog.frameSize g ≤ abi.stackGuard ∧ EntryBodyOk arch abi prog g fc ops moves 0) ∨
       (ProbeOk arch abi prog tbl g ops ∧ EntryBodyOk arch abi prog g fc ops moves 5))
 
-/-- **The premises of the hop** (besides `ExitStacktraceErased`). -/
-structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
+/-- **The premises of the hop but its rows** (`HopOk` without `rows`; the template lemmas take
+these, the row case split takes `HopOk.rows` or `HopOkT.rows`). -/
+structure HopCore (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
     (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
@@ -141,11 +142,18 @@ structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
   pok : ProgOk prog
   fits : prog.FrameFits arch
   certWf : Cert.WellFormed arch prog p code cert
-  rows : F0Rows arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert
   entries : ∀ g fc, cert.funcs g = some fc →
     EntryCert arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc
   bifOnly : F0ApplyBifOnly prog exportOf
   xretNe : prog.xret ≠ 0
+
+/-- **The premises of the hop** (besides `ExitStacktraceErased`): `HopCore` and the F0 rows. -/
+structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
+    (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop
+    extends HopCore W arch abi prog cert p code thunkOf unpack exportOf where
+  rows : F0Rows arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert
 
 /-- **The boundary relation of the hop.** -/
 def HopR (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
@@ -419,7 +427,7 @@ def IH (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64
     (t : FullMachine.State W) (rank : Nat → Nat) : Prop :=
   ∀ t', HopR arch abi prog cert bootSp runtime code s t' →
     rank t'.frame.point.pc < rank t.frame.point.pc →
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t'
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t'
       []
 
 /-- **A source step without language-level events to the next boundary**, with a determined run
@@ -434,7 +442,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (rel' : MachRel arch abi prog cert bootSp s' t')
     (rk : fc.opAt t'.frame.point.pc = fc.opAt t.frame.point.pc →
       rank t'.frame.point.pc < rank t.frame.point.pc) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 (tr ++ []) t' :=
     .cons (resumeStep_next step) (.nil t')
@@ -442,7 +450,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
   have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
       t [] s' :=
     ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
-  refine MFlight.ofRunTo (fun h => (h rfl).elim) 1 run rfl done (fun heq => ?_)
+  refine MFlight.ofRunTo (fun h => (h rfl).elim) 4 run rfl done (fun heq => ?_)
   rw [heq] at rel'
   have sameOp : fc.opAt t'.frame.point.pc = fc.opAt t.frame.point.pc := by
     rw [(here_fc rel' at_.hfc).2, at_.op]
@@ -458,7 +466,7 @@ theorem flight_line (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (lowered : instrExt names fc.fn fc.base fc.entry (.Line n) link resume = some blk)
     (ok : SilentRowOk fc t.frame.point.pc (.Line n))
     (rk : rank (t.frame.point.pc + 1) < rank t.frame.point.pc) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   obtain ⟨step, rel'⟩ := silent_line runtime code at_.rel at_.hfc
     (by rw [at_.mod]; exact row) lowered ok
@@ -479,7 +487,7 @@ theorem flight_const (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (lowered : instrExt names fc.fn fc.base fc.entry ins link resume = some blk)
     (ok : SilentRowOk fc t.frame.point.pc ins)
     (rk : rank (t.frame.point.pc + 1) < rank t.frame.point.pc) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   obtain ⟨v, step, rel'⟩ := silent_const runtime code at_.rel at_.hfc kind typedRow
     (by rw [at_.mod]; exact row) lowered ok
@@ -507,7 +515,7 @@ theorem realized_yield (t : FullMachine.State W) :
   ⟨0, [], t, .nil t, .inl (by simp [eraseRuntimeEvents])⟩
 
 /-- **`reds_check`.** -/
-theorem flight_reds (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
@@ -521,7 +529,7 @@ theorem flight_reds (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
         t.frame.point.pc moves reds.val kc (k + moves.length + 2))
     (rk : fc.opAt (t.frame.point.pc + 1) = fc.opAt t.frame.point.pc →
       rank (t.frame.point.pc + 1) < rank t.frame.point.pc) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   have row' : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.checkReductions cost)) := by rw [at_.mod]; exact row
@@ -553,19 +561,19 @@ theorem flight_reds (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
       have callAt := MFlight.atCall (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
         running callee site noExit (fun h => (h rfl).elim)
-        (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 0) (fun trY sy sat => by
+        (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun trY sy sat => by
           obtain ⟨rfl, sf, run3, rel3⟩ := post trY sy sat
           have done : Completes (FullSsa.step runtime code)
               (HopR arch abi prog cert bootSp runtime code) t ([] ++ [.evYield]) sf :=
             ⟨1, tr' ++ [], t'', Nat.one_pos, seg, by rw [List.append_nil, htr']; rfl, rel3, stk'',
               safe'⟩
-          exact MFlight.postRun (fun _ => realized_yield t) 0 run3 rfl done)
+          exact MFlight.postRun (fun _ => realized_yield t) 3 run3 rfl done)
       obtain ⟨b, h⟩ := MFlight.ofRun (fun h => (h rfl).elim) runC (by simp) callAt
       exact ⟨b, h⟩
 
 /-- **`jump`.** An empty instance is followed by the target row's (of smaller rank); a nonempty
 one completes with the source step. -/
-theorem flight_jump (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_jump (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
     {params args : List ssa.ValId} {tpc : Nat} {empty : Bool}
@@ -578,7 +586,7 @@ theorem flight_jump (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
     (typedEdge : List.Forall₂ (fun a p => ∃ ty, SsaSym.TyIs fc.fn a ty ∧ SsaSym.TyIs fc.fn p ty)
       args params)
     (rk : empty = true → rank tpc < rank t.frame.point.pc) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   have row' := row
   rw [← at_.mod] at row'
@@ -602,15 +610,15 @@ theorem flight_jump (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
     have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
         t [] s' :=
       ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
-    exact MFlight.ofRunDone (fun h => (h rfl).elim) 1 run rfl e d done
+    exact MFlight.ofRunDone (fun h => (h rfl).elim) 4 run rfl e d done
 
 /-- The ends of a top-level return. -/
-theorem flight_return (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_return (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (at_ : At arch abi prog cert bootSp runtime code s t fc) {v : ssa.ValId}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? =
       some (.control (.retMany [operand fc.entry v])))
     (rok : ReturnRowOk arch abi prog s.func fc t.frame.point.pc v) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   have row' := row
   rw [← at_.mod] at row'
@@ -626,7 +634,7 @@ theorem flight_return (ok : HopOk W arch abi prog cert p code thunkOf unpack exp
     stopped (fun out' fin' e => by
       obtain ⟨rfl, rfl⟩ := ends_returned_unique ok.functional ok.notNonValue out noExit repr e
       exact ⟨0, [], [.evReturn x], t, .nil t, resumeStep_done step, rfl⟩)
-    (fun h => (h rfl).elim) (.inl ⟨_, _, ends⟩) (Run.guard_end run at_.rel.running stopped) (1, 0)
+    (fun h => (h rfl).elim) (.inl ⟨_, _, ends⟩) (Run.guard_end run at_.rel.running stopped) (4, 0)
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl term
 
 /-- Under `ExitStacktraceErased`, an exit end of a returned state carries the erased trace. -/
@@ -666,7 +674,7 @@ theorem raise_ends (noClassZero : abi.excClassOf 0 = none) (erased : ExitStacktr
   exact ⟨rfl, rfl⟩
 
 /-- **`raise`.** -/
-theorem flight_raise (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_raise (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (erased : ExitStacktraceErased abi)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
@@ -676,7 +684,7 @@ theorem flight_raise (ok : HopOk W arch abi prog cert p code thunkOf unpack expo
       some (.control (.throwException cls (operand fc.entry reason) (.constant .nil))))
     (rok : RaiseRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc cls reason) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   have row' := row
   rw [← at_.mod] at row'
@@ -690,7 +698,7 @@ theorem flight_raise (ok : HopOk W arch abi prog cert p code thunkOf unpack expo
   have callAt := MFlight.atCall (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site noExit (fun h => (h rfl).elim)
-    (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 0) (fun tr sr sat => by
+    (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨rfl, se, run2, out, noExit2, hcls0, hcls, repr, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
       have stopped : se.outcome ≠ .running := by rw [out]; simp
@@ -704,7 +712,7 @@ theorem flight_raise (ok : HopOk W arch abi prog cert p code thunkOf unpack expo
           rcases hTrace se with sp | ⟨st, hst⟩
           · exact .inr sp
           · exact .inl ⟨_, _, ends st hst⟩)
-        (Run.guard_end run2 srRun stopped) (0, 0)
+        (Run.guard_end run2 srRun stopped) (3, 0)
       exact .inr (MFlight.ofRun (fun h => (h rfl).elim) run2 rfl term))
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt
 
@@ -768,7 +776,7 @@ theorem owed_ends {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (ev ret : E
     erase_pair, eraseRuntimeEvents_append]
 
 /-- **`tail_mfa`.** -/
-theorem flight_tail (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
+theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (erased : ExitStacktraceErased abi)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (at_ : At arch abi prog cert bootSp runtime code s t fc) {m f : Nat} {args : List ssa.ValId}
@@ -778,7 +786,7 @@ theorem flight_tail (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
       t.frame.point.pc m f args unpack)
     (f0 : F0Builtin (prog.atomName m) (prog.atomName f) args.length)
     (builtin : code.exports m f args.length = .builtin) :
-    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (1, b) s t
+    ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t
       [] := by
   have row' := row
   rw [← at_.mod] at row'
@@ -795,7 +803,7 @@ theorem flight_tail (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
   have callAt := MFlight.atCall (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site noExit (fun h => (h rfl).elim)
-    (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 0) (fun tr sr sat => by
+    (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
       have noExit2 : se.proc.pendingExit = none := by
@@ -816,7 +824,7 @@ theorem flight_tail (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
           (fun out fin e => by
             obtain ⟨rfl, rfl⟩ := returned_ends ok.functional ok.notNonValue ends e
             exact ⟨0, [], _, t, .nil t, resumeStep_done step, owed_ends htrc _ _⟩)
-          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (0, 0)))
+          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (3, 0)))
       | raised e =>
         simp only [hout] at step htr ends
         subst htr
@@ -832,7 +840,7 @@ theorem flight_tail (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
             obtain ⟨rfl, rfl⟩ :=
               tail_raised_ends ok.abiOk.noClassZero erased ok.functional ok.notNonValue noExit2 stopped ends e'
             exact ⟨0, [], _, t, .nil t, resumeStep_done step, owed_ends htrc _ _⟩)
-          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (0, 0))))
+          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (3, 0))))
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt
 
 end Rows
