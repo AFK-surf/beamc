@@ -117,20 +117,25 @@ async function waitReady(base) {
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-e2e-'));
+// The step running, named in the report when one fails.
+let step = 'start';
 let server;
 let sampler;
 const results = {};
 try {
+  step = 'start the server';
   server = await startServer(scratch);
   const { base } = server;
   await waitReady(base);
   const rss = (sampler = rssSampler(server.child.pid));
 
+  step = 'hello and set-cookie';
   const hello = await fetch(`${base}/hello`);
   check(hello.status === 200 && (await hello.text()) === 'hello', 'hello');
   check(JSON.stringify(hello.headers.getSetCookie()) === '["a=1","b=2"]', `set-cookie ${hello.headers.getSetCookie()}`);
   results.set_cookie = hello.headers.getSetCookie();
 
+  step = '100 concurrent requests';
   const pids = await Promise.all(Array.from({ length: 100 }, () => fetch(`${base}/pid`).then(r => r.text())));
   check(new Set(pids).size === 100, `${new Set(pids).size} distinct handler processes for 100 concurrent requests`);
   results.concurrent_distinct_processes = new Set(pids).size;
@@ -187,6 +192,7 @@ try {
   // Both bounds are set for the default 100 MB (E2E_BYTES): with less, they catch less.
   const memory = async query => (kind === 'workerd' ? undefined : (await fetch(`${base}/__memory${query}`)).json());
   const mib = bytes => +(bytes / 2 ** 20).toFixed(1);
+  step = 'live memory positive control';
   if (kind !== 'workerd') {
     const hold = async mb => (await fetch(`${base}/__hold?mb=${mb}`)).json();
     const before = await hold(0);
@@ -223,8 +229,10 @@ try {
     const held = record.live_peak_mib - record.live_baseline_mib;
     check(held < 192, `700 MB raised the live memory peak by ${held.toFixed(1)} MiB`);
   };
+  step = 'warm-up transfers';
   await upload(20e6);
   await download(20e6);
+  step = '100 MB upload and bounded memory';
   const uploadBaseline = await measure();
   let started = performance.now();
   await upload(HUNDRED_MB);
@@ -235,6 +243,7 @@ try {
   };
   await bounded('upload', results.upload, uploadBaseline, () => upload(3 * HUNDRED_MB));
 
+  step = '100 MB download, Range and bounded memory';
   // 100 MB download, then a Range request into it.
   const downloadBaseline = await measure();
   started = performance.now();
@@ -271,6 +280,7 @@ try {
     const [wheel, stale] = (await (await fetch(`${base}/timers`)).text()).split(':').map(Number);
     return { wheel, stale };
   };
+  step = 'upload scaling and timers';
   const timersBefore = await timers();
   const timedUpload = async bytes => {
     const started = performance.now();
@@ -300,8 +310,18 @@ try {
     `${timersAfter.stale - timersBefore.stale} dead receive timers were found during the uploads`);
   check(perMibRatio <= 4, `90 MiB took ${perMibRatio} times the time per MiB of 8 MiB: worse than linear`);
 
-  // A handler that answers before reading a 1 MiB body: the client gets the answer.
-  const rejected = await fetch(`${base}/reject`, { method: 'POST', body: new Uint8Array(1 << 20) });
+  step = 'early 413 before the body';
+  // A handler that answers before reading the body: the client gets the answer. 1 MiB on Node
+  // and Bun, whose listeners read and discard the rest after answering. workerd's HTTP server
+  // (kj-http) discards at most canceledUploadGraceBytes (64 KiB) for at most
+  // canceledUploadGracePeriod (1 s) after a response that left the body unread, then closes
+  // the socket (README, Serving): a client still writing can fail with EPIPE or ECONNRESET
+  // instead of reading the 413. There the body is 16 KiB, well inside that. It still takes the
+  // streamed path and is never read: ingressDriver's dispatch streams any body, the acceptor
+  // grants a window of 0 (beamc_wasm_ingress accept/3's ACCEPT frame), and only
+  // beamc_wasm_ingress:read_chunk/2 grants one, which /reject never calls.
+  const rejectBytes = kind === 'workerd' ? 16 << 10 : 1 << 20;
+  const rejected = await fetch(`${base}/reject`, { method: 'POST', body: new Uint8Array(rejectBytes) });
   check(rejected.status === 413 && (await rejected.text()) === 'too large', `early 413: ${rejected.status}`);
   results.early_413 = 'ok';
 
@@ -313,6 +333,7 @@ try {
   // At 20 ms between events this shows only that the handler ends; at 2 s it shows when:
   // within 500 ms on Node and Bun; on workerd by the next event, within 3 s. Only the bound
   // is asserted: how much sooner workerd notices is the platform's, and recorded.
+  step = 'SSE disconnect';
   const sseExit = async every => {
     const before = await (await fetch(`${base}/sse-stats`)).text();
     const want = `econnreset:${Number(before.split(':')[1]) + 1}`;
@@ -338,6 +359,7 @@ try {
   console.error(`${kind} SSE handler ended ${results.sse_handler_exit.observed_within_ms} ms after the disconnect `
     + `with an event every 20 ms, ${results.sse_handler_exit.every_2s_observed_within_ms} ms with one every 2 s`);
 
+  step = 'Node request targets';
   if (kind === 'node') {
     // toNodeListener: the guest's URL comes from the request target on the Host header's
     // origin, and a Host header that is not a plain host[:port] is refused.
@@ -373,6 +395,7 @@ try {
     results.node_request_target = 'ok';
   }
 
+  step = 'workerd handleRequest and VM restart';
   if (kind === 'workerd') {
     const stateless = await fetch(`${base}/stateless/hello`);
     check(stateless.status === 200 && (await stateless.text()) === 'hello', 'handleRequest');
@@ -389,7 +412,12 @@ try {
 
   console.log(JSON.stringify({ server: kind, ok: true, results }));
 } catch (error) {
-  console.log(JSON.stringify({ server: kind, ok: false, error: String(error?.stack ?? error), results }));
+  // fetch failed and the like say why only in error.cause (ECONNRESET, EPIPE, UND_ERR_...).
+  const cause = error?.cause;
+  const why = cause ? [cause.code, cause.name, cause.message].filter(Boolean).join(' ') : undefined;
+  const line = `not ok ${kind} end to end: ${step}: ${error?.message ?? error}${why ? ` (cause: ${why})` : ''}`;
+  console.error(line);
+  console.log(JSON.stringify({ server: kind, ok: false, step, error: String(error?.stack ?? error), cause: why, line, results }));
   process.exitCode = 1;
 } finally {
   sampler?.stop();

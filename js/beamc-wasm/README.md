@@ -590,6 +590,32 @@ of acceptors. A request is `#{port, method, url, headers, body}`, where `body` i
 | Node | `http.createServer(toNodeListener(req => ingress.handle(req)))`: request bodies stream as the guest grants credit, responses as the socket drains. A handler that answers before reading the whole body still reaches the client: the rest is read and discarded. `CONNECT` and `TRACE` answer 405. The guest's URL is the Host header's origin with the target's path and query (`requestUrl`): a Host that is not host[:port], a target that is not origin-form or `http(s)://` absolute-form (`OPTIONS *` is not supported), a character outside visible ASCII, a `\` or `#`, or a `.` or `..` segment answer 400. |
 | Bun | `Bun.serve({ fetch: req => ingress.handle(req), maxRequestBodySize })`: Bun refuses request bodies over 128 MB unless `maxRequestBodySize` is raised. |
 
+### Answering before the request body is read
+
+On Node and Bun, a handler that answers without reading the whole request body still gets
+its answer to the client: our listeners read and discard the rest. On Workers they cannot.
+workerd's HTTP server (kj-http, `HttpServerSettings`) discards at most
+`canceledUploadGraceBytes` (65,536 bytes) of an unread body, for at most
+`canceledUploadGracePeriod` (1 s), after a response that left it unread, then closes the
+socket. A client still writing the body can then fail with `EPIPE` or `ECONNRESET` instead of
+reading the answer, and the Worker cannot read the body after answering (`Can't read from
+request stream after response has been sent.`). Those are kj's defaults; whether Cloudflare's
+network uses others we do not know. What we observed with a local workerd 2026-12-07 and
+Node's `fetch`, out of 300 sequential POSTs each:
+
+| Worker | 1 MiB body: answers read |
+| --- | --- |
+| answers 413 at once (no beamc) | 249 |
+| `await request.body.cancel()`, then 413 | 226 |
+| forwards to a Durable Object that answers 413 | 257 |
+| reads the whole body, then 413 | 300 |
+| answers 413, then reads the body in `waitUntil` | 264 |
+| beamc ingress, guest answers 413 without reading | 277 |
+
+With the Worker that answers 413 at once, bodies of 1, 16 and 64 KiB gave 300, 256 KiB 299,
+and 1 MiB 211. A client gets an early refusal reliably only when the body is within 64 KiB
+and sent within 1 s; otherwise read the body before answering.
+
 ### The request URL the guest sees
 
 On Bun and Workers the platform builds `request.url`; on Node, `node:http` gives only the raw
