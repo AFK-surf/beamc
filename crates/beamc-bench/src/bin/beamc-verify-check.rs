@@ -660,6 +660,21 @@ mod tests {
             let (text, _, meta, n_meta) = mutation_escapes(&mach, &out, &wit, &cov, 200, 0x9E37_79B9 ^ target as u64);
             assert!(n_meta > 0, "{}: no metadata mutants", label(target));
             assert!(text.is_empty() && meta.is_empty(), "{}: escapes: {text:?} {meta:?}", label(target));
+            // Every primitive-table row's payload offset is pinned, an empty payload's too and one
+            // pointing at another copy of the same bytes (random metadata mutants hit these rarely).
+            let ps = out.symbols.iter().find(|s| s.name == beamc_core::abi::SYM_PRIM_TABLE).expect("prim table");
+            let base = ps.offset as usize;
+            let rows = u32::from_le_bytes(out.rodata[base..base + 4].try_into().unwrap()) as usize;
+            assert!(rows > 0, "{}: empty primitive table", label(target));
+            for r in 0..rows {
+                let at = base + 8 + 16 * r + 4;
+                for bit in [0u32, 2] {
+                    let mut m = out.clone();
+                    let o = u32::from_le_bytes(m.rodata[at..at + 4].try_into().unwrap()) ^ (1 << bit);
+                    m.rodata[at..at + 4].copy_from_slice(&o.to_le_bytes());
+                    assert!(rejects(&mach, &m, &wit), "{}: primitive row {r} offset ^ {} accepted", label(target), 1u32 << bit);
+                }
+            }
             let rb = robustness(&mach, &out, &wit, target, 100, 0x51_7CC1 ^ target as u64);
             assert!(rb.mach > 0 && rb.witness > 0 && rb.malformed > 0, "{}: no mutants: {rb:?}", label(target));
             assert!(rb.mach_escapes.is_empty(), "{}: Mach mutations accepted: {:?}", label(target), rb.mach_escapes);

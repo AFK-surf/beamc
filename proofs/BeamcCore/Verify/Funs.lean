@@ -9826,6 +9826,57 @@ def encode.verify.lits.check_data_symbols
     let ce ← encode.verify.verr (toStr "unknown data symbol")
     ok (core.result.Result.Err ce)
 
+/-- [beamc_core::encode::verify::lits::bytes_cmp]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop_body]
+def encode.verify.lits.bytes_cmp_loop.body
+  (p : Slice Std.U8) (q : Slice Std.U8) (r : Std.I32) (k : Std.Usize) :
+  Result (ControlFlow (Std.I32 × Std.Usize) Std.I32)
+  := do
+  let i := Slice.len p
+  if k < i
+  then
+    if r = 0#i32
+    then
+      let i1 ← Slice.index_usize p k
+      let i2 ← Slice.index_usize q k
+      let r1 ←
+        if i1 != i2
+        then if i1 < i2
+             then ok (-1)#i32
+             else ok 1#i32
+        else ok r
+      let k1 ← k + 1#usize
+      ok (cont (r1, k1))
+    else ok (done r)
+  else ok (done r)
+
+/-- [beamc_core::encode::verify::lits::bytes_cmp]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop]
+def encode.verify.lits.bytes_cmp_loop
+  (p : Slice Std.U8) (q : Slice Std.U8) (r : Std.I32) (k : Std.Usize) :
+  Result Std.I32
+  := do
+  loop
+    (fun (r1, k1) => encode.verify.lits.bytes_cmp_loop.body p q r1 k1)
+    (r, k)
+
+/-- [beamc_core::encode::verify::lits::bytes_cmp]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.bytes_cmp
+  (p : Slice Std.U8) (q : Slice Std.U8) : Result Std.I32 := do
+  let i := Slice.len p
+  let i1 := Slice.len q
+  if i != i1
+  then
+    let i2 := Slice.len p
+    let i3 := Slice.len q
+    if i2 < i3
+    then ok (-1)#i32
+    else ok 1#i32
+  else encode.verify.lits.bytes_cmp_loop p q 0#i32 0#usize
+
 /-- [beamc_core::encode::verify::lits::desc_cmp]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 @[rust_loop_body]
@@ -9908,7 +9959,7 @@ def encode.verify.lits.desc_cmp
 @[rust_loop_body]
 def encode.verify.lits.desc_merge_loop.body
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
-  (a : Slice Std.Usize) (mid : Std.Usize) (hi : Std.Usize)
+  (a : Slice Std.Usize) (by_payload : Bool) (mid : Std.Usize) (hi : Std.Usize)
   (b : Slice Std.Usize) (x : Std.Usize) (y : Std.Usize) (o : Std.Usize) :
   Result (ControlFlow ((Slice Std.Usize) × Std.Usize × Std.Usize ×
     Std.Usize) (Slice Std.Usize))
@@ -9921,10 +9972,23 @@ def encode.verify.lits.desc_merge_loop.body
         if y < hi
         then
           do
-          let i ← Slice.index_usize a x
-          let i1 ← Slice.index_usize a y
-          let i2 ← encode.verify.lits.desc_cmp ops payloads i i1
-          if i2 <= 0#i32
+          let c ←
+            if by_payload
+            then
+              do
+              let i ← Slice.index_usize a x
+              let v ← Slice.index_usize payloads i
+              let s := alloc.vec.Vec.deref v
+              let i1 ← Slice.index_usize a y
+              let v1 ← Slice.index_usize payloads i1
+              let s1 := alloc.vec.Vec.deref v1
+              encode.verify.lits.bytes_cmp s s1
+            else
+              do
+              let i ← Slice.index_usize a x
+              let i1 ← Slice.index_usize a y
+              encode.verify.lits.desc_cmp ops payloads i i1
+          if c <= 0#i32
           then ok true
           else ok false
         else if x < mid
@@ -9956,13 +10020,14 @@ def encode.verify.lits.desc_merge_loop.body
 @[rust_loop]
 def encode.verify.lits.desc_merge_loop
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
-  (a : Slice Std.Usize) (b : Slice Std.Usize) (mid : Std.Usize)
-  (hi : Std.Usize) (x : Std.Usize) (y : Std.Usize) (o : Std.Usize) :
+  (a : Slice Std.Usize) (b : Slice Std.Usize) (by_payload : Bool)
+  (mid : Std.Usize) (hi : Std.Usize) (x : Std.Usize) (y : Std.Usize)
+  (o : Std.Usize) :
   Result (Slice Std.Usize)
   := do
   loop
     (fun (b1, x1, y1, o1) => encode.verify.lits.desc_merge_loop.body ops
-      payloads a mid hi b1 x1 y1 o1)
+      payloads a by_payload mid hi b1 x1 y1 o1)
     (b, x, y, o)
 
 /-- [beamc_core::encode::verify::lits::desc_merge]:
@@ -9970,7 +10035,7 @@ def encode.verify.lits.desc_merge_loop
 def encode.verify.lits.desc_merge
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
   (a : Slice Std.Usize) (b : Slice Std.Usize) (lo : Std.Usize)
-  (width : Std.Usize) (n : Std.Usize) :
+  (width : Std.Usize) (n : Std.Usize) (by_payload : Bool) :
   Result (Slice Std.Usize)
   := do
   let i ← lo + width
@@ -9982,7 +10047,8 @@ def encode.verify.lits.desc_merge
   let hi ← if i2 < n
              then lo + i1
              else ok n
-  encode.verify.lits.desc_merge_loop ops payloads a b mid hi lo mid lo
+  encode.verify.lits.desc_merge_loop ops payloads a b by_payload mid hi lo mid
+    lo
 
 /-- [beamc_core::encode::verify::lits::sort_desc]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -10015,8 +10081,8 @@ def encode.verify.lits.sort_desc_loop0
 @[rust_loop_body]
 def encode.verify.lits.sort_desc_loop1_loop0.body
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
-  (n : Std.Usize) (a : alloc.vec.Vec Std.Usize) (width : Std.Usize)
-  (b : alloc.vec.Vec Std.Usize) (lo : Std.Usize) :
+  (by_payload : Bool) (n : Std.Usize) (a : alloc.vec.Vec Std.Usize)
+  (width : Std.Usize) (b : alloc.vec.Vec Std.Usize) (lo : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (alloc.vec.Vec
     Std.Usize))
   := do
@@ -10024,7 +10090,8 @@ def encode.verify.lits.sort_desc_loop1_loop0.body
   then
     let s := alloc.vec.Vec.deref a
     let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut b)
-    let s2 ← encode.verify.lits.desc_merge ops payloads s s1 lo width n
+    let s2 ←
+      encode.verify.lits.desc_merge ops payloads s s1 lo width n by_payload
     let i ← 2#usize * width
     let lo1 ← lo + i
     let b1 := deref_mut_back s2
@@ -10036,13 +10103,13 @@ def encode.verify.lits.sort_desc_loop1_loop0.body
 @[rust_loop]
 def encode.verify.lits.sort_desc_loop1_loop0
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
-  (n : Std.Usize) (a : alloc.vec.Vec Std.Usize) (b : alloc.vec.Vec Std.Usize)
-  (width : Std.Usize) (lo : Std.Usize) :
+  (by_payload : Bool) (n : Std.Usize) (a : alloc.vec.Vec Std.Usize)
+  (b : alloc.vec.Vec Std.Usize) (width : Std.Usize) (lo : Std.Usize) :
   Result (alloc.vec.Vec Std.Usize)
   := do
   loop
     (fun (b1, lo1) => encode.verify.lits.sort_desc_loop1_loop0.body ops
-      payloads n a width b1 lo1)
+      payloads by_payload n a width b1 lo1)
     (b, lo)
 
 /-- [beamc_core::encode::verify::lits::sort_desc]: loop body 1:
@@ -10050,15 +10117,16 @@ def encode.verify.lits.sort_desc_loop1_loop0
 @[rust_loop_body]
 def encode.verify.lits.sort_desc_loop1.body
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
-  (n : Std.Usize) (a : alloc.vec.Vec Std.Usize) (b : alloc.vec.Vec Std.Usize)
-  (width : Std.Usize) :
+  (by_payload : Bool) (n : Std.Usize) (a : alloc.vec.Vec Std.Usize)
+  (b : alloc.vec.Vec Std.Usize) (width : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.Usize) × (alloc.vec.Vec Std.Usize)
     × Std.Usize) (alloc.vec.Vec Std.Usize))
   := do
   if width < n
   then
     let b1 ←
-      encode.verify.lits.sort_desc_loop1_loop0 ops payloads n a b width 0#usize
+      encode.verify.lits.sort_desc_loop1_loop0 ops payloads by_payload n a b
+        width 0#usize
     let width1 ← width * 2#usize
     ok (cont (b1, a, width1))
   else ok (done a)
@@ -10068,19 +10136,20 @@ def encode.verify.lits.sort_desc_loop1.body
 @[rust_loop]
 def encode.verify.lits.sort_desc_loop1
   (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
-  (n : Std.Usize) (a : alloc.vec.Vec Std.Usize) (b : alloc.vec.Vec Std.Usize)
-  (width : Std.Usize) :
+  (by_payload : Bool) (n : Std.Usize) (a : alloc.vec.Vec Std.Usize)
+  (b : alloc.vec.Vec Std.Usize) (width : Std.Usize) :
   Result (alloc.vec.Vec Std.Usize)
   := do
   loop
     (fun (a1, b1, width1) => encode.verify.lits.sort_desc_loop1.body ops
-      payloads n a1 b1 width1)
+      payloads by_payload n a1 b1 width1)
     (a, b, width)
 
 /-- [beamc_core::encode::verify::lits::sort_desc]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 def encode.verify.lits.sort_desc
-  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8)) :
+  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
+  (by_payload : Bool) :
   Result (alloc.vec.Vec Std.Usize)
   := do
   let n := Slice.len ops
@@ -10089,7 +10158,141 @@ def encode.verify.lits.sort_desc
   let b ←
     alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Std.Usize) n
       0#usize
-  encode.verify.lits.sort_desc_loop1 ops payloads n a1 b 1#usize
+  encode.verify.lits.sort_desc_loop1 ops payloads by_payload n a1 b 1#usize
+
+/-- [beamc_core::encode::verify::lits::payload_firsts]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop_body]
+def encode.verify.lits.payload_firsts_loop.body
+  (payloads : Slice (alloc.vec.Vec Std.U8)) (porder : Slice Std.Usize)
+  (opens : alloc.vec.Vec Bool) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
+  := do
+  let i := Slice.len porder
+  if g < i
+  then
+    let new_payload ←
+      if g = 0#usize
+      then ok true
+      else
+        do
+        let i1 ← g - 1#usize
+        let i2 ← Slice.index_usize porder i1
+        let v ← Slice.index_usize payloads i2
+        let s := alloc.vec.Vec.deref v
+        let i3 ← Slice.index_usize porder g
+        let v1 ← Slice.index_usize payloads i3
+        let s1 := alloc.vec.Vec.deref v1
+        let i4 ← encode.verify.lits.bytes_cmp s s1
+        ok (i4 != 0#i32)
+    let opens1 ←
+      if new_payload
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            opens g
+        ok (index_mut_back true)
+      else ok opens
+    let g1 ← g + 1#usize
+    ok (cont (opens1, g1))
+  else ok (done opens)
+
+/-- [beamc_core::encode::verify::lits::payload_firsts]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop]
+def encode.verify.lits.payload_firsts_loop
+  (payloads : Slice (alloc.vec.Vec Std.U8)) (porder : Slice Std.Usize)
+  (opens : alloc.vec.Vec Bool) (g : Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  loop
+    (fun (opens1, g1) => encode.verify.lits.payload_firsts_loop.body payloads
+      porder opens1 g1)
+    (opens, g)
+
+/-- [beamc_core::encode::verify::lits::payload_firsts]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.payload_firsts
+  (payloads : Slice (alloc.vec.Vec Std.U8)) (porder : Slice Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  let i := Slice.len porder
+  let opens ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
+  encode.verify.lits.payload_firsts_loop payloads porder opens 0#usize
+
+/-- [beamc_core::encode::verify::lits::payload_offsets]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop_body]
+def encode.verify.lits.payload_offsets_loop.body
+  (payloads : Slice (alloc.vec.Vec Std.U8)) (porder : Slice Std.Usize)
+  (opens : alloc.vec.Vec Bool) (offs : alloc.vec.Vec Std.Usize)
+  (total : Std.Usize) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize × Std.Usize)
+    ((alloc.vec.Vec Std.Usize) × Std.Usize))
+  := do
+  let i := Slice.len porder
+  if g < i
+  then
+    let here ← Slice.index_usize porder g
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) opens g
+    let (offs1, total1) ←
+      if b
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.Usize) offs here
+        let v ← Slice.index_usize payloads here
+        let i1 := alloc.vec.Vec.len v
+        let total2 ← total + i1
+        let offs2 := index_mut_back total
+        ok (offs2, total2)
+      else
+        do
+        let i1 ← g - 1#usize
+        let i2 ← Slice.index_usize porder i1
+        let i3 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+            offs i2
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.Usize) offs here
+        let offs2 := index_mut_back i3
+        ok (offs2, total)
+    let g1 ← g + 1#usize
+    ok (cont (offs1, total1, g1))
+  else ok (done (offs, total))
+
+/-- [beamc_core::encode::verify::lits::payload_offsets]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[rust_loop]
+def encode.verify.lits.payload_offsets_loop
+  (payloads : Slice (alloc.vec.Vec Std.U8)) (porder : Slice Std.Usize)
+  (opens : alloc.vec.Vec Bool) (offs : alloc.vec.Vec Std.Usize)
+  (total : Std.Usize) (g : Std.Usize) :
+  Result ((alloc.vec.Vec Std.Usize) × Std.Usize)
+  := do
+  loop
+    (fun (offs1, total1, g1) => encode.verify.lits.payload_offsets_loop.body
+      payloads porder opens offs1 total1 g1)
+    (offs, total, g)
+
+/-- [beamc_core::encode::verify::lits::payload_offsets]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.payload_offsets
+  (payloads : Slice (alloc.vec.Vec Std.U8)) (porder : Slice Std.Usize) :
+  Result ((alloc.vec.Vec Std.Usize) × Std.Usize)
+  := do
+  let opens ← encode.verify.lits.payload_firsts payloads porder
+  let i := Slice.len payloads
+  let offs ←
+    alloc.vec.Vec.resize core.clone.CloneUsize (alloc.vec.Vec.new Std.Usize) i
+      0#usize
+  encode.verify.lits.payload_offsets_loop payloads porder opens offs 0#usize
+    0#usize
 
 /-- [beamc_core::encode::verify::lits::push_prims]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -10276,7 +10479,7 @@ def encode.verify.lits.same
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 def encode.verify.lits.prim_row_ok
   (t : Slice Std.U8) (blob : Std.Usize) (e : Std.Usize) (op : Std.U32)
-  (payload : Slice Std.U8) :
+  (payload : Slice Std.U8) (off : Std.Usize) :
   Result Bool
   := do
   let o ← encode.verify.rd32 t e
@@ -10300,19 +10503,20 @@ def encode.verify.lits.prim_row_ok
     | some l =>
       let i3 ← lift (UScalar.cast .Usize o4)
       let p ← blob + i3
-      let i4 ← lift (UScalar.cast .Usize l)
-      let i5 := Slice.len payload
+      let i4 ← lift (UScalar.cast .Usize o4)
+      let i5 ← lift (UScalar.cast .Usize l)
       let i6 := Slice.len payload
-      let i7 ← p + i6
-      let i8 := Slice.len t
-      if (b && b1) && ((i4 = i5) && (i7 <= i8))
+      let i7 := Slice.len payload
+      let i8 ← p + i7
+      let i9 := Slice.len t
+      if (b && b1) && (((i4 = off) && (i5 = i6)) && (i8 <= i9))
       then
-        let i9 := Slice.len payload
-        let i10 ← p + i9
+        let i10 := Slice.len payload
+        let i11 ← p + i10
         let s ←
           core.slice.index.Slice.index
             (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) t
-            { start := p, «end» := i10 }
+            { start := p, «end» := i11 }
         encode.verify.lits.same s payload
       else ok false
 
@@ -10321,8 +10525,8 @@ def encode.verify.lits.prim_row_ok
 @[rust_loop_body]
 def encode.verify.lits.prim_rows_ok_loop.body
   (t : Slice Std.U8) (blob : Std.Usize) (want : Slice Std.Usize)
-  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8)) (ok1 : Bool)
-  (r : Std.Usize) :
+  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
+  (offs : Slice Std.Usize) (ok1 : Bool) (r : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let i := Slice.len want
@@ -10336,7 +10540,8 @@ def encode.verify.lits.prim_rows_ok_loop.body
       let i4 ← Slice.index_usize ops i3
       let v ← Slice.index_usize payloads i3
       let s := alloc.vec.Vec.deref v
-      let ok2 ← encode.verify.lits.prim_row_ok t blob i2 i4 s
+      let i5 ← Slice.index_usize offs i3
+      let ok2 ← encode.verify.lits.prim_row_ok t blob i2 i4 s i5
       let r1 ← r + 1#usize
       ok (cont (ok2, r1))
     else ok (done ok1)
@@ -10347,13 +10552,13 @@ def encode.verify.lits.prim_rows_ok_loop.body
 @[rust_loop]
 def encode.verify.lits.prim_rows_ok_loop
   (t : Slice Std.U8) (blob : Std.Usize) (want : Slice Std.Usize)
-  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8)) (ok1 : Bool)
-  (r : Std.Usize) :
+  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
+  (offs : Slice Std.Usize) (ok1 : Bool) (r : Std.Usize) :
   Result Bool
   := do
   loop
     (fun (ok2, r1) => encode.verify.lits.prim_rows_ok_loop.body t blob want ops
-      payloads ok2 r1)
+      payloads offs ok2 r1)
     (ok1, r)
 
 /-- [beamc_core::encode::verify::lits::prim_rows_ok]:
@@ -10361,10 +10566,12 @@ def encode.verify.lits.prim_rows_ok_loop
 @[reducible]
 def encode.verify.lits.prim_rows_ok
   (t : Slice Std.U8) (blob : Std.Usize) (want : Slice Std.Usize)
-  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8)) :
+  (ops : Slice Std.U32) (payloads : Slice (alloc.vec.Vec Std.U8))
+  (offs : Slice Std.Usize) :
   Result Bool
   := do
-  encode.verify.lits.prim_rows_ok_loop t blob want ops payloads true 0#usize
+  encode.verify.lits.prim_rows_ok_loop t blob want ops payloads offs true
+    0#usize
 
 /-- [beamc_core::encode::verify::lits::table_range]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
@@ -10464,46 +10671,67 @@ def encode.verify.lits.check_prims
         let i1 := Slice.len t
         let s := alloc.vec.Vec.deref ops
         let s1 := alloc.vec.Vec.deref payloads
-        let order ← encode.verify.lits.sort_desc s s1
+        let order ← encode.verify.lits.sort_desc s s1 false
         let s2 := alloc.vec.Vec.deref ops
         let s3 := alloc.vec.Vec.deref payloads
         let s4 := alloc.vec.Vec.deref order
         let first ← encode.verify.lits.group_firsts s2 s3 s4
         let s5 := alloc.vec.Vec.deref first
         let want ← encode.verify.lits.indices_of s5
+        let s6 := alloc.vec.Vec.deref ops
+        let s7 := alloc.vec.Vec.deref payloads
+        let porder ← encode.verify.lits.sort_desc s6 s7 true
+        let s8 := alloc.vec.Vec.deref payloads
+        let s9 := alloc.vec.Vec.deref porder
+        let (offs, total) ← encode.verify.lits.payload_offsets s8 s9
         if blob <= i1
         then
           let i2 := alloc.vec.Vec.len want
           if i2 = rows
           then
-            let s6 := alloc.vec.Vec.deref want
-            let s7 := alloc.vec.Vec.deref ops
-            let s8 := alloc.vec.Vec.deref payloads
-            let ok1 ← encode.verify.lits.prim_rows_ok t blob s6 s7 s8
-            if ok1
-            then ok (core.result.Result.Ok ())
+            let i3 ← blob + total
+            let i4 := Slice.len t
+            if i3 = i4
+            then
+              let s10 := alloc.vec.Vec.deref want
+              let s11 := alloc.vec.Vec.deref ops
+              let s12 := alloc.vec.Vec.deref payloads
+              let s13 := alloc.vec.Vec.deref offs
+              let ok1 ←
+                encode.verify.lits.prim_rows_ok t blob s10 s11 s12 s13
+              if ok1
+              then ok (core.result.Result.Ok ())
+              else
+                let ce ← encode.verify.verr (toStr "primitive table differs")
+                ok (core.result.Result.Err ce)
             else
-              let ce ← encode.verify.verr (toStr "primitive table differs")
-              ok (core.result.Result.Err ce)
+              if i3 = i4
+              then ok (core.result.Result.Ok ())
+              else
+                let ce ← encode.verify.verr (toStr "primitive table differs")
+                ok (core.result.Result.Err ce)
           else
-            if i2 = rows
-            then ok (core.result.Result.Ok ())
-            else
-              let ce ← encode.verify.verr (toStr "primitive table differs")
-              ok (core.result.Result.Err ce)
+            let ce ← encode.verify.verr (toStr "primitive table differs")
+            ok (core.result.Result.Err ce)
         else
           let ce ← encode.verify.verr (toStr "primitive table differs")
           ok (core.result.Result.Err ce)
       else
         let s := alloc.vec.Vec.deref ops
         let s1 := alloc.vec.Vec.deref payloads
-        let order ← encode.verify.lits.sort_desc s s1
+        let order ← encode.verify.lits.sort_desc s s1 false
         let s2 := alloc.vec.Vec.deref ops
         let s3 := alloc.vec.Vec.deref payloads
         let s4 := alloc.vec.Vec.deref order
         let first ← encode.verify.lits.group_firsts s2 s3 s4
         let s5 := alloc.vec.Vec.deref first
         let _ ← encode.verify.lits.indices_of s5
+        let s6 := alloc.vec.Vec.deref ops
+        let s7 := alloc.vec.Vec.deref payloads
+        let porder ← encode.verify.lits.sort_desc s6 s7 true
+        let s8 := alloc.vec.Vec.deref payloads
+        let s9 := alloc.vec.Vec.deref porder
+        let _ ← encode.verify.lits.payload_offsets s8 s9
         let ce ← encode.verify.verr (toStr "primitive table differs")
         ok (core.result.Result.Err ce)
 
