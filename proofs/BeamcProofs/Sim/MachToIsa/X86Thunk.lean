@@ -293,7 +293,7 @@ theorem yield_tail
       show _ = Function.update ms.m.regs 7 (ms.m.regs 15) 4 - 8
       simp [Function.update, hreg 4 (by decide)]
   obtain ⟨returns, noReturn, live⟩ := thunk _ hrel x₃ world ms₁ atThunk enter
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, live⟩
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
   · obtain ⟨erased, rt, proc', tr, sem⟩ := returns out v stepped
     obtain ⟨pc', edge₂, regs'⟩ := x86_yield_return (abi := mabi) (runtime := runtime)
       (thunkOf := thunkOf) (unpack := unpack) (exportOf := exportOf) ms s running hfn hcall regs

@@ -267,7 +267,8 @@ theorem raise_top (runtime : Runtime W) (code : Program)
 /-- **The uncaught end is unique up to the stack trace**, given `FullReprFunctional`: a returned
 `THE_NON_VALUE` with no pending exit, whose class word decodes to `cls` and whose reason word
 represents `x`, ends only with an exit of class `cls` and reason `x`. -/
-theorem ends_uncaught_unique {tbl : AbiTable W} (functional : FullReprFunctional)
+theorem ends_uncaught_unique {tbl : AbiTable W} (noClassZero : abi.excClassOf 0 = none)
+    (functional : FullReprFunctional)
     {se : MachEv.State W} {cls : ExcClass} {x : FullVal}
     (out : se.outcome = .returned theNonValue) (noExit : se.proc.pendingExit = none)
     (hcls : abi.excClassOf (ctxWord abi se .excClass) = some cls)
@@ -284,6 +285,24 @@ theorem ends_uncaught_unique {tbl : AbiTable W} (functional : FullReprFunctional
   | uncaught _ _ _ exc =>
     obtain ⟨hc, hr, -⟩ := exc
     refine ⟨_, rfl, rfl, Option.some.inj (hc.symm.trans hcls), functional _ _ _ _ hr repr⟩
+  | nonValueNormal _ _ h0 => rw [h0, noClassZero] at hcls; cases hcls
+  | exited hr _ _ _ _ => rw [out] at hr; cases hr
+
+/-- **The `normal` fallback end is unique**: a returned `THE_NON_VALUE` with no pending exit and
+class word `0` ends only with `exit(normal)` (`MachEv.Ends.nonValueNormal`). -/
+theorem ends_nonValueNormal_unique {tbl : AbiTable W} (notNonValue : FullReprNotNonValue)
+    {se : MachEv.State W} (out : se.outcome = .returned theNonValue)
+    (noExit : se.proc.pendingExit = none) (h0 : ctxWord abi se .excClass = 0)
+    {output : Trace} {final : Final} (e : MachEv.Ends arch abi prog tbl se output final) :
+    output = [.evExit (exitOf normalReason)] ∧ final = .exited (exitOf normalReason) := by
+  cases e with
+  | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
+  | returned hw _ hr =>
+    rw [out] at hw
+    cases hw
+    exact (notNonValue _ _ hr).elim
+  | uncaught _ _ hc _ => exact (hc h0).elim
+  | nonValueNormal => exact ⟨rfl, rfl⟩
   | exited hr _ _ _ _ => rw [out] at hr; cases hr
 
 end BeamcProofs.Sim.F0

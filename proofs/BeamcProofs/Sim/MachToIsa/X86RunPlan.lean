@@ -50,7 +50,7 @@ theorem trap_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.p
   ⟨0, t, .zero t, BlockExit.prefix
     (RelSeg.cons (MachEvStep.trap (arch := Arch.x86) (abi := mabi) (tbl := tbl)
       (runtime := runtime) running hop) (.nil _)) rfl
-    (fault_exit (ms := { ms with outcome := .fault }) quiet pcOf trapNoSite ud2)⟩
+    (fault_exit (ms := { ms with outcome := .fault }) quiet pcOf trapNoSite rfl ud2)⟩
 
 /-- **`Ret` of the entry activation**: where the depth table says the frame is down, SP is the
 boot SP, whose word is `entryRet` (`TopRet`). -/

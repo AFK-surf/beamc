@@ -380,6 +380,10 @@ def State.read {W : Type} (s : State W) : Loc → BitVec 64
 /-- `THE_NON_VALUE` (`abi::THE_NON_VALUE`). -/
 def theNonValue : BitVec 64 := 0x13
 
+/-- The atom `normal` (`abi::ATOM_NORMAL = 18`, `abi.rs:64`): the reason of the runtime's fallback
+exit (`scheduler.rs`, `exit_reason_at_exit`). -/
+def normalReason : FullVal := .atom 18
+
 variable {W : Type}
 
 /-! ## The process view of memory -/
@@ -858,8 +862,13 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
 /-- How a `MachEv` run ends.
 
 * `returned`: after a top-level return (R-RT-BOOT-RET). A pending exit takes precedence
-  (`scheduler.rs:2482-2484`); else the word is a term, or `THE_NON_VALUE` with a recorded class
-  (the uncaught exception). `THE_NON_VALUE` with class `0` has no end.
+  (`scheduler.rs` `exit_reason_at_exit`); else the word is a term, or `THE_NON_VALUE` with a recorded class
+  (the uncaught exception).
+* `nonValueNormal`: a returned `THE_NON_VALUE` whose class word is `0` (`EXC_NONE`) with no pending
+  exit: the runtime's fallback exits the process with `normal` (`scheduler.rs`
+  `exit_reason_at_exit`, its final `unwrap_or_else`). Compiled code is not expected to reach it
+  (OPEN `MACHEV-NONVALUE-NORMAL`, V2 second hop); the constructor keeps `MachEv` as total as the
+  runtime.
 * `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit. A
   `GrowStack` whose stack reservation is exhausted is `MachEv.StackExit` (the process exits with
   `system_limit`, the instance continues), a separate resource terminal with no source
@@ -877,6 +886,10 @@ inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog :
   | uncaught {s e} : s.outcome = .returned MachEv.theNonValue → s.proc.pendingExit = none →
       MachEv.ctxWord abi s .excClass ≠ 0 → MachEv.ExcOf arch abi prog s e →
       MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
+  | nonValueNormal {s} : s.outcome = .returned MachEv.theNonValue → s.proc.pendingExit = none →
+      MachEv.ctxWord abi s .excClass = 0 →
+      MachEv.Ends arch abi prog tbl s [.evExit (MachEv.exitOf MachEv.normalReason)]
+        (.exited (MachEv.exitOf MachEv.normalReason))
   | exited {s c e} : s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = some c →
       MachEv.CallSiteOk arch abi prog (tbl.row c) c s → (tbl.row c).mayExit = true →
       (∃ r, s.proc.pendingExit = some r ∧ e = MachEv.exitOf r) →

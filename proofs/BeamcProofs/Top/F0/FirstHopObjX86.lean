@@ -37,7 +37,7 @@ noncomputable def firstHopObjF0 (quiet : CodeQuietX86 obj.text model.abi)
     (kill : YieldKillEnd model.abi model.runtime mabi prog (tblOf thunkOf unpack exportOf))
     (apply : ApplyPlanX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
       costsF0 mabi prog (tblOf thunkOf unpack exportOf) ret depF0 startF0)
-    (land : ReturnLandingX86 obj.text model.abi prog ret) (noSite : costsF0 ret = none) :
+    (land : ReturnLandingX86 obj.text model.abi mabi prog ret) (noSite : costsF0 ret = none) :
     FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj mabi prog thunkOf
       unpack exportOf := by
   obtain ⟨text, sm, rs, en, rl⟩ := obj
@@ -56,7 +56,7 @@ theorem firstHopObjF0_related_boot (quiet : CodeQuietX86 obj.text model.abi)
     (kill : YieldKillEnd model.abi model.runtime mabi prog (tblOf thunkOf unpack exportOf))
     (apply : ApplyPlanX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
       costsF0 mabi prog (tblOf thunkOf unpack exportOf) ret depF0 startF0)
-    (land : ReturnLandingX86 obj.text model.abi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 obj.text model.abi mabi prog ret) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {native : EventState X86St World} {s0 : State World}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (entry : native.cpu.pc = xentryAddrF0 f)
     (rel : IsaMachEvRelX86 mabi prog s0 (xentryPostF0 f native.cpu)) :
@@ -75,7 +75,7 @@ theorem firstHopObjF0_related_init (quiet : CodeQuietX86 obj.text model.abi)
     (kill : YieldKillEnd model.abi model.runtime mabi prog (tblOf thunkOf unpack exportOf))
     (apply : ApplyPlanX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
       costsF0 mabi prog (tblOf thunkOf unpack exportOf) ret depF0 startF0)
-    (land : ReturnLandingX86 obj.text model.abi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 obj.text model.abi mabi prog ret) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {t : EventState X86St World} {s0 : State World}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (rel : IsaMachEvRelX86 mabi prog s0 t.cpu) :
     (firstHopObjF0 quiet plain hreds P T yrel thunk kill apply land noSite).related t s0 [] := by
@@ -84,8 +84,8 @@ theorem firstHopObjF0_related_init (quiet : CodeQuietX86 obj.text model.abi)
   exact firstHopF0_related_init quiet plain P T yrel thunk kill apply land noSite f3 init rel
 
 /-- **`FirstHopLocal` of `firstHopObjF0`** (the first hop's local progress, `Compose.lean`): a
-native state related to a guarded `MachEv` state steps, ends or is at `failStopAt`, whatever the
-`MachEv` state does (`firstHopF0_live`). -/
+native state related to a guarded `MachEv` state from which no path reaches a `fault` steps, ends or
+is at `failStopAt` (`firstHopF0_live`; `NoFaultAhead` rules out its `fault` disjunct). -/
 theorem firstHopObjF0_local (quiet : CodeQuietX86 obj.text model.abi)
     (plain : BodyPlain obj.text obj.relocs) (hreds : obj.redsSites = imgF0.redsSites)
     (P : ProgF0 mabi prog ret) (T : TblF0 (tblOf (World := World) thunkOf unpack exportOf) thunkOf unpack exportOf)
@@ -95,11 +95,14 @@ theorem firstHopObjF0_local (quiet : CodeQuietX86 obj.text model.abi)
     (kill : YieldKillEnd model.abi model.runtime mabi prog (tblOf thunkOf unpack exportOf))
     (apply : ApplyPlanX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
       costsF0 mabi prog (tblOf thunkOf unpack exportOf) ret depF0 startF0)
-    (land : ReturnLandingX86 obj.text model.abi prog ret) (noSite : costsF0 ret = none) :
+    (land : ReturnLandingX86 obj.text model.abi mabi prog ret) (noSite : costsF0 ret = none) :
     FirstHopLocal (firstHopObjF0 quiet plain hreds P T yrel thunk kill apply land noSite) := by
   obtain ⟨text, sm, rs, en, rl⟩ := obj
   cases hreds
-  intro t m owed related guarded _
-  exact firstHopF0_live quiet plain P T yrel thunk kill apply land noSite related guarded
+  intro t m owed related guarded noFault _
+  rcases firstHopF0_live quiet plain P T yrel thunk kill apply land noSite related guarded with
+    live | ⟨k, pre, m', path, faulted⟩
+  · exact live
+  · exact absurd faulted (noFault k pre m' path)
 
 end BeamcProofs.Top.F0.FirstHopObjX86

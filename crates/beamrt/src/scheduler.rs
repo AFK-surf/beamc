@@ -2495,26 +2495,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool, budget: i64) {
     account_reductions(p, budget);
     match p.yield_reason {
         Y_EXIT => {
-            // A compiled entry that returned THE_NON_VALUE propagated an uncaught exception.
-            let compiled = matches!(p.entry, Entry::Compiled(_));
-            #[cfg(target_arch = "wasm32")]
-            let compiled = compiled || matches!(p.entry, Entry::Boot(_));
-            let uncaught = compiled && p.ret_val == abi::TERM_THE_NON_VALUE
-                && p.ctx.exc_class != abi::EXC_NONE;
-            let r = p
-                .exit_reason
-                .take()
-                .or_else(|| p.pending_exit.take())
-                .or_else(|| {
-                    uncaught.then(|| {
-                        let reason = crate::exports::uncaught_exit_reason(p);
-                        if p.ctx.exc_class != abi::EXC_EXIT {
-                            crate::system_logger::process_error(p, reason.term);
-                        }
-                        reason
-                    })
-                })
-                .unwrap_or_else(|| OwnedTerm::immediate(Eterm::NORMAL));
+            let r = exit_reason_at_exit(p);
             finalize(pr, r);
         }
         Y_WAIT => {
@@ -4419,6 +4400,32 @@ pub(crate) struct ExitState {
     cleanup: bool,
 }
 
+/// The reason a process that switched out with `Y_EXIT` exits with: an explicit exit reason, else
+/// a pending exit signal, else, for a compiled entry that returned `THE_NON_VALUE` with a recorded
+/// class, the uncaught exception; else `normal`. In particular a compiled entry that returned
+/// `THE_NON_VALUE` with class `EXC_NONE` exits `normal` (`MachEv.Ends.nonValueNormal`).
+fn exit_reason_at_exit(p: &mut Process) -> OwnedTerm {
+    // A compiled entry that returned THE_NON_VALUE propagated an uncaught exception.
+    let compiled = matches!(p.entry, Entry::Compiled(_));
+    #[cfg(target_arch = "wasm32")]
+    let compiled = compiled || matches!(p.entry, Entry::Boot(_));
+    let uncaught =
+        compiled && p.ret_val == abi::TERM_THE_NON_VALUE && p.ctx.exc_class != abi::EXC_NONE;
+    p.exit_reason
+        .take()
+        .or_else(|| p.pending_exit.take())
+        .or_else(|| {
+            uncaught.then(|| {
+                let reason = crate::exports::uncaught_exit_reason(p);
+                if p.ctx.exc_class != abi::EXC_EXIT {
+                    crate::system_logger::process_error(p, reason.term);
+                }
+                reason
+            })
+        })
+        .unwrap_or_else(|| OwnedTerm::immediate(Eterm::NORMAL))
+}
+
 fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let p = unsafe { pr.proc_mut() };
     let me = p.pid();
@@ -4899,6 +4906,30 @@ mod tests {
         p.reductions = u64::MAX - 1;
         account_reductions(&mut p, quantum - 1);
         assert_eq!(p.reductions, u64::MAX);
+        asm_ctx::free_stack(p.stack.take().expect("test stack"));
+    }
+
+    /// Runtime counterpart of `MachEv.Ends.nonValueNormal` (2026-12-11): a compiled entry that
+    /// returned `THE_NON_VALUE` with class `EXC_NONE` and no pending exit exits `normal`.
+    #[test]
+    fn compiled_non_value_with_no_class_exits_normal() {
+        let mut p = Process::new(
+            1,
+            Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            asm_ctx::alloc_stack(64 * 1024),
+        );
+        p.ret_val = abi::TERM_THE_NON_VALUE;
+        p.ctx.exc_class = abi::EXC_NONE;
+        assert!(p.exit_reason.is_none() && p.pending_exit.is_none());
+        let reason = exit_reason_at_exit(&mut p);
+        assert_eq!(reason.term, Eterm::NORMAL);
+        // The same state with a recorded class exits with the exception, not `normal`.
+        p.ctx.exc_class = abi::EXC_EXIT;
+        p.ctx.exc_reason = Eterm::KILL.0;
+        let reason = exit_reason_at_exit(&mut p);
+        assert_ne!(reason.term, Eterm::NORMAL);
+        assert_eq!(reason.term, Eterm::KILL);
         asm_ctx::free_stack(p.stack.take().expect("test stack"));
     }
 

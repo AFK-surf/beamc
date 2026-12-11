@@ -1490,7 +1490,7 @@ noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlai
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none) :
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none) :
     RankedSimulationRel (X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0)
       (EventFinal abi) (MachEvStep Arch.x86 mabi prog tbl runtime)
       (MachEv.Ends Arch.x86 mabi prog tbl) (Guard Arch.x86 mabi prog tbl) :=
@@ -1498,9 +1498,10 @@ noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlai
     (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite (trapNoSiteF0 plain)
 
 /-- **The first hop's local progress on F0**: a native state related to a guarded `MachEv` state
-steps, ends or is at `failStopAt` (`BlockCover.live`: a lane state steps; an exit is live, by its
-quiet or reduction step, `ReturnLandingX86.returns` at the landing, `CodeQuietX86` at a `ud2`, or
-`ThunkReturnX86`'s RT-THUNK-TERMINATES clause at a thunk entry). -/
+steps, ends or is at `failStopAt`, unless the `MachEv` state silently reaches a `fault`
+(`BlockCover.live`: a lane state steps; an exit is live, by its quiet or reduction step,
+`ReturnLandingX86.done` at the landing, or `ThunkReturnX86`'s RT-THUNK-TERMINATES clause at a thunk
+entry; at a `ud2` the middle state is, or silently reaches, the `fault` after `Trap`). -/
 theorem firstHopF0_live (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain codeF0 relocs)
     (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -1512,12 +1513,14 @@ theorem firstHopF0_live (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain cod
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none)
     {t : EventState X86St W} {ms : State W} {owed : Trace}
     (related : (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t ms owed)
     (guarded : Guard Arch.x86 mabi prog tbl ms) :
-    (∃ out v, X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 t out v) ∨
-      (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu :=
+    ((∃ out v, X86Edge codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 t out v) ∨
+      (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu) ∨
+      ∃ k pre m', RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k pre m' ∧
+        m'.outcome = .fault :=
   (x86Cover (invF0 prog) (fun ha e => invF0_closed P T ha e)
     (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite
     (trapNoSiteF0 plain)).live related guarded
@@ -1558,7 +1561,7 @@ theorem firstHopF0_related_init (quiet : CodeQuietX86 codeF0 abi) (plain : BodyP
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {t : EventState X86St W} {s0 : State W}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (rel : IsaMachEvRelX86 mabi prog s0 t.cpu) :
     (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t s0 [] :=
@@ -1620,7 +1623,7 @@ theorem firstHopF0_related_boot (quiet : CodeQuietX86 codeF0 abi) (plain : BodyP
     (kill : YieldKillEnd abi runtime mabi prog tbl)
     (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
       depF0 startF0)
-    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none)
+    (land : ReturnLandingX86 codeF0 abi mabi prog ret) (noSite : costsF0 ret = none)
     {f : Nat} (f3 : f < 3) {native : EventState X86St W} {s0 : State W}
     (init : MachEv.Init Arch.x86 mabi prog f s0) (entry : native.cpu.pc = xentryAddrF0 f)
     (rel : IsaMachEvRelX86 mabi prog s0 (xentryPostF0 f native.cpu)) :

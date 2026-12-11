@@ -29,31 +29,42 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 variable {W : Type}
 
 /-- **META-RT, code section** (B4 local form of V5's `NativeModel.CodeQuiet`): inside the text the
-runtime model declares no event, no exit or return, and fail-stop exactly at `ud2`. -/
+runtime model declares no event, no exit or return, and no fail-stop: a `ud2` (after `Trap`) is a
+stuck native state, excluded not by the conclusion's fail-stop clause but by the first hop's local
+progress antecedent `NoFaultAhead` (lead ruling 12-11 08:56, option (ii)). -/
 def CodeQuietX86 (code : List Std.U8) (abi : EventABI X86St W) : Prop :=
   ∀ s : X86St, s.pc < code.length →
     abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
     (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧
     (∀ exception, ¬ abi.exitAt s exception) ∧ (∀ value, ¬ abi.returnAt s value) ∧
-    (abi.failStopAt s ↔ X86BytesAt code s.pc [15#u8, 11#u8])
+    ¬ abi.failStopAt s
 
 /-- **META-RT / META-LOAD, return landing** (B4 local form of V5's `NativeModel.ReturnLanding`,
-the directions B4 uses): the landing `ret` lies outside the text and every thunk address; there
-the model's only event is the return, and a returned value is the term `rax` represents in the
-returning state's heap. -/
-structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (prog : Prog)
-    (ret : Nat) : Prop where
+r2, lead ruling 12-11 08:56 item 3; the directions B4 uses): the landing `ret` lies outside the text
+and every thunk address; there the model's only events are the return and the exit. At the landing
+the runtime returns or exits (`done`, `scheduler.rs` `exit_reason_at_exit`); a returned value is the
+term `rax` represents in the returning state's heap (`repr`); an exit of a state that returned with
+no pending exit is the uncaught exception recorded in `ctx` when the class word is not `0`, and
+`exit(normal)` when it is (`exitSound`, the relation symmetric to `repr`). -/
+structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (mabi : MachEv.Abi)
+    (prog : Prog) (ret : Nat) : Prop where
   outside : code.length ≤ ret
   notThunk : ∀ off, ret ≠ externPc off
   noBif : ∀ s : X86St, s.pc = ret → abi.bifAt s = none
   noGc : ∀ s : X86St, s.pc = ret → ∀ words t, ¬ abi.gcAt s words t
   noOther : ∀ s : X86St, s.pc = ret → ∀ event world next t, ¬ abi.otherEvent s event world next t
-  noExit : ∀ s : X86St, s.pc = ret → ∀ exception, ¬ abi.exitAt s exception
-  /-- Used by the landing's progress: at the landing the runtime does return, some value. -/
-  returns : ∀ s : X86St, s.pc = ret → ∃ value, abi.returnAt s value
+  /-- Used by the landing's progress: at the landing the runtime returns some value or exits. -/
+  done : ∀ s : X86St, s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e)
   /-- Used by `finished`: what the runtime returns is what `rax` represents. -/
   repr : ∀ (ms : State W) (s : X86St) value, abi.returnAt s value → s.mem = ms.m.mem →
     ∀ w, s.r 0 = w → ms.outcome = .returned w → FullRepr (heapView Arch.x86 prog ms) w value
+  /-- Used by `finished`: an exit at the landing of a state that returned `rax` with no pending
+  exit is `THE_NON_VALUE`'s: the recorded exception (class word not `0`) or `exit(normal)`. -/
+  exitSound : ∀ (ms : State W) (s : X86St) e, abi.exitAt s e → s.mem = ms.m.mem →
+    ms.outcome = .returned (s.r 0) → ms.proc.pendingExit = none →
+    s.r 0 = theNonValue ∧
+      ((ctxWord mabi ms .excClass ≠ 0 ∧ ExcOf Arch.x86 mabi prog ms e) ∨
+        (ctxWord mabi ms .excClass = 0 ∧ e = exitOf normalReason))
 
 /-- No `x86LTSR` step from outside the text (and outside the thunk addresses' extern sites). -/
 theorem x86LTSR_no_step_outside {code : List Std.U8} {relocs : List Reloc} {s s' : X86St}
@@ -195,22 +206,20 @@ abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
   BlockExit (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
     (fun u => abi.failStopAt u.cpu)
     (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
-    (X86Block code mabi prog ret dep start) ms [] u
+    (fun ms => ms.outcome = .fault) (X86Block code mabi prog ret dep start) ms [] u
 
 variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
 
 /-- **The return landing is a terminal block**: no native edge leaves it; its end is the entry
 function's return, with the value `rax` represents. -/
-theorem returned_exit (land : ReturnLandingX86 code abi prog ret) (pcOf : ∀ s, reds.pc s = s.pc)
+theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : ∀ s, reds.pc s = s.pc)
     (noSite : costs ret = none) {t : EventState X86St W} {ms : State W} {w : BitVec 64}
     (returned : ms.outcome = .returned w) (pending : ms.proc.pendingExit = none)
     (atRet : t.cpu.pc = ret) (rax : t.cpu.r 0 = w) (mem : t.cpu.mem = ms.m.mem) :
     X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at atRet rax mem
-  obtain ⟨value, returns⟩ := land.returns cpu atRet
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_,
-    .inr (.inl ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩)⟩
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr (.inl ?_))⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -221,21 +230,32 @@ theorem returned_exit (land : ReturnLandingX86 code abi prog ret) (pcOf : ∀ s,
     | gc at_ => exact land.noGc _ atRet _ _ at_
     | observable _ at_ => exact land.noOther _ atRet _ _ _ _ at_
   · cases ended with
-    | exited at_ => exact absurd at_ (land.noExit _ atRet _)
+    | @exited e at_ =>
+      obtain ⟨nv, uncaught | normal⟩ :=
+        land.exitSound ms cpu e at_ mem (by rw [rax]; exact returned) pending
+      · exact ⟨0, [], ms, [.evExit e], .nil ms,
+          MachEv.Ends.uncaught (by rw [returned, ← rax, nv]) pending uncaught.1 uncaught.2, rfl⟩
+      · obtain ⟨zero, rfl⟩ := normal
+        exact ⟨0, [], ms, _, .nil ms,
+          MachEv.Ends.nonValueNormal (by rw [returned, ← rax, nv]) pending zero, rfl⟩
     | @returned value at_ =>
       exact ⟨0, [], ms, [.evReturn value], .nil ms,
         MachEv.Ends.returned returned pending (land.repr ms cpu value at_ mem w rax returned), rfl⟩
+  · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
+    · exact ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩
+    · exact ⟨_, _, EventFinal.exited (s := ⟨cpu, world⟩) exits⟩
 
-/-- **A `ud2` after a `Trap` is a terminal block**: no native edge leaves it and it does not end
-(the instance fail-stops there, `CodeQuietX86`). -/
+/-- **A `ud2` after a `Trap` is a terminal block**: no native edge leaves it and it does not end;
+its middle state is a `fault` (the exit's `stuck` disjunct, excluded by `NoFaultAhead`). -/
 theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none)
-    {t : EventState X86St W} {ms : State W} (ud2 : X86BytesAt code t.cpu.pc [15#u8, 11#u8]) :
+    {t : EventState X86St W} {ms : State W} (faulted : ms.outcome = .fault)
+    (ud2 : X86BytesAt code t.cpu.pc [15#u8, 11#u8]) :
     X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at ud2
-  obtain ⟨noBif, noGc, noOther, noExit, noReturn, stop⟩ := quiet cpu ud2.lt_length
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inr (.inr (stop.mpr ud2))⟩
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet cpu ud2.lt_length
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inr ⟨0, [], ms, .nil ms, faulted⟩⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -411,7 +431,7 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
   have red : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs ⟨x, world⟩
       (yieldTrace taken) ⟨x₂, world⟩ := EventEdge.reduction site check
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl ⟨_, _, red⟩⟩
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inl ⟨_, _, red⟩)⟩
   · have stepped : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs
         ⟨x, world⟩ out v := stepped
     clear red check
@@ -614,21 +634,21 @@ facts the plans read off the program, such as a `TailJmpInd` target being an ent
 def x86Cover (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv)
-    (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi prog ret)
+    (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
-      (Guard Arch.x86 mabi prog tbl) where
+      (fun ms => ms.outcome = .fault) (Guard Arch.x86 mabi prog tbl) where
   Block t ms owed := X86Block code mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨-, ud2⟩⟩, hinv⟩ guarded
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨faulted, ud2⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, frames, related, top, facts, starts⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending frames related top facts starts hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
         (returned_exit land pcOf noSite returned pending atRet rax mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
-    · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+    · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
   realize := by
     rintro t ms owed ⟨⟨rfl, -⟩, -⟩ _ nonempty
     exact absurd rfl nonempty
@@ -637,7 +657,7 @@ def x86Cover (inv : State W → Prop)
 noncomputable def x86FirstHop (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv)
-    (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi prog ret)
+    (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
