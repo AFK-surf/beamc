@@ -507,18 +507,18 @@ def _binder_groups(text):
 # normalized): the run, the model and the premises. A change of any of them fails the census until
 # this list is updated with it in review.
 E2E_FIXED = {
-    "World : Type", "img obj : Image", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
+    "World : Type", "img obj : Image", "bootRet : BitVec 64", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
     "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
     "linkF0 : model.link = f0Link",
-    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc",
+    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
 # own premises under another name; every other fixed binder must be in E2E_OPEN_PREMISES, so a
 # stronger premise added to E2E_FIXED alone fails instead of leaving the headline unchanged.
-E2E_STRUCTURAL = {"World", "img", "obj", "model", "prod", "trace"}
+E2E_STRUCTURAL = {"World", "img", "obj", "bootRet", "model", "prod", "trace"}
 E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned": "interned",
                    "_booting": "booting"}
 # Sub-parameters that no CLOSED line may close (lead ruling on #1157): they stay open whatever is
