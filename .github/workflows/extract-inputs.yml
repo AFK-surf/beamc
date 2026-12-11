@@ -62,7 +62,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: proofs/.deps
-          key: extract-tools-v2-${{ env.AENEAS_TAG }}
+          key: extract-tools-v3-${{ env.AENEAS_TAG }}
       - name: Download Charon / Aeneas (release ${{ env.AENEAS_TAG }})
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
@@ -73,6 +73,7 @@ jobs:
           root=$(dirname "$(find "$tmp" -name aeneas -type f -perm -u+x | head -n1)")
           mkdir -p proofs/.deps/bin proofs/.deps/aeneas
           cp "$root/charon" "$root/charon-driver" "$root/aeneas" proofs/.deps/bin/
+          echo "$AENEAS_TAG aeneas-linux-x86_64" > proofs/.deps/bin/TAG  # setup-aeneas.sh's install stamp
           cp "$root/rust-toolchain" proofs/.deps/rust-toolchain
           # extract.sh runs setup-aeneas.sh (never in CI) when this directory is missing
           cp -R "$root/backends/lean/." proofs/.deps/aeneas/
@@ -109,7 +110,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: proofs/.deps
-          key: extract-tools-v2-${{ env.AENEAS_TAG }}
+          key: extract-tools-v3-${{ env.AENEAS_TAG }}
       - name: Download Charon / Aeneas (release ${{ env.AENEAS_TAG }})
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
@@ -120,6 +121,7 @@ jobs:
           root=$(dirname "$(find "$tmp" -name aeneas -type f -perm -u+x | head -n1)")
           mkdir -p proofs/.deps/bin proofs/.deps/aeneas
           cp "$root/charon" "$root/charon-driver" "$root/aeneas" proofs/.deps/bin/
+          echo "$AENEAS_TAG aeneas-linux-x86_64" > proofs/.deps/bin/TAG  # setup-aeneas.sh's install stamp
           cp "$root/rust-toolchain" proofs/.deps/rust-toolchain
           cp -R "$root/backends/lean/." proofs/.deps/aeneas/
       - name: Rust nightly for Charon
