@@ -41,6 +41,8 @@ use alloc::vec::Vec;
 
 mod a64;
 pub mod inflate;
+pub mod objcode;
+pub mod objdata;
 pub mod objfile;
 pub mod objtab;
 mod lits;

@@ -9,7 +9,7 @@ use crate::abi_names::tables::{
 };
 use core::mem::{offset_of, size_of};
 
-const PURE_LITERALS: &str = "beamc_pure_literals";
+pub(crate) const PURE_LITERALS: &str = "beamc_pure_literals";
 const LITERAL_STORAGE: &str = "beamc_literal_storage";
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -190,7 +190,7 @@ outside the certified build (`SCOPE-NOCACHE`), so no cache-key argument is neede
 The loaded text is the image's text followed by padding (`img.text ++ pad`): the object writer pads
 `.text` with nops to 64 bytes and records no unpadded length, so equality is false on every real
 object (B2, #1145); for an executable `pad` also holds the driver's entry glue appended after the
-core image (`DRIVER-ENTRY-GLUE`). The padding is left arbitrary: the ISA semantics read code only through
+core image (`META-ENTRY-GLUE`; V1.7d-b checks it only appends). The padding is left arbitrary: the ISA semantics read code only through
 `X86BytesAt` / `fetch32`, which are stable under appending bytes (an instruction of `img.text`
 decodes the same in `img.text ++ pad`; only a fetch that overlapped the end of `img.text`, which
 found no instruction there, can find one in `img.text ++ pad`); a native run that reaches the padding is a run the

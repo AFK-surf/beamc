@@ -216,19 +216,28 @@ this.
 **Not yet covered**
 - **The optimizer.** It still runs inside core until its certified bypass reads the mode.
 - **Executable post-processing.** For an executable, the driver adds its entry glue and bundle
-  tables to core's image and prunes symbols. Static-NIF C-ABI wrappers are always present,
-  because core emits them.
+  tables to core's image and prunes symbols. In a certified build the object is also checked
+  against the validated program before the glue (V1.7d-b): the glue may only append code, relro
+  and relocations, its packed atom / primitive tables must decode to the validated ones, and
+  pruning a validated global code symbol fails the build. The glue's own content (entry stub,
+  descriptor rewrites, `BundleDesc`) is `META-ENTRY-GLUE`. Static-NIF C-ABI wrappers are always
+  present, because core emits them.
 - **Object repacking.** The driver repacks the stack map, line table, literals and startup
-  tables into the object. In a certified build, `verify_object_tables` (extracted, V1.7d-a)
-  decodes the serialized object bytes (after serialization, before they are written to disk)
-  and checks that the stack map and line table found at their symbols decode, in the form the
-  descriptor selects (`abi_names::desc_mode`, shared with the runtime), to the compiled
-  program's validated tables; a mismatch is a build error. Not yet covered: with a program
-  descriptor the runtime reaches these tables through its relocated pointers
-  (`ProgramDesc.stackmap_table` / `pcln_table`), not by symbol, so "the runtime reads the
-  checked bytes" closes only with the relocation check of V1.7d-b, which also checks the
-  literals, startup tables and `.text`. For an executable, the descriptor and its magic are
-  written by the driver's entry glue (`META-DRIVER`).
+  tables into the object. In a certified build, `verify_object_tables` (extracted) decodes the
+  serialized object bytes (after serialization, before they are written to disk) and fails the
+  build on the first mismatch with the compiled program's validated output:
+  - V1.7d-a: the stack map and line table found at their symbols decode, in the form the
+    descriptor selects (`abi_names::desc_mode`, shared with the runtime), to the validated
+    tables;
+  - V1.7d-b (`objcode`, `objdata`): `.text` is the validated code followed by no-op padding,
+    the code relocations and global code symbols are the validated ones row for row, the
+    rodata tables, the literal stream (decoded in the format its record table names), relro
+    and the relro relocations (through which the runtime reaches the tables from
+    `ProgramDesc`) are the validated ones. Relocation types come from one table,
+    `abi_names::reloc_types`, shared by both object writers and the check.
+
+  For an executable, the descriptor and its magic are written by the driver's entry glue
+  (`META-DRIVER`).
 - **Linking.** The linker (`TCB-LINK`) remains trusted.
 - **Module selection.** Module-level tree-shaking, which decides which modules form the
   program, is still done by the driver.
@@ -255,8 +264,9 @@ literal entry is checked against the layout the checker walked itself.
 - Wasm targets have no encoding validator: `--verify-encoded` with a `wasm32-*` target is an
   error.
 - Not validated yet: the reduction-checkpoint table (`REDS-SITE`; V1.7c derives it from the
-  verified layout) and the sections the driver repacks into the object after this check
-  (`obj_stackmap`, `obj_pcln`, `obj_literals`, `obj_startup`; V1.7d).
+  verified layout). The sections the driver repacks into the object after this check
+  (`obj_stackmap`, `obj_pcln`, `obj_literals`, `obj_startup`) are checked against the
+  validated output by `verify_object_tables` (V1.7d).
 - `beamc_core::encode::encode_program` and `assemble_program_with_options` validate
   unconditionally; only the driver has the switch.
 - CI gate:

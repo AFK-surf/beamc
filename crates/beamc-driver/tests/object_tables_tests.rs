@@ -83,7 +83,7 @@ fn written_stack_maps_match_the_validated_table() {
         for target in TARGETS {
             let Ok(p) = beamc_driver::compile_beams(&[&raw], target, true) else { continue };
             let obj = beamc_driver::write_object(&p).expect("object");
-            match verify_object_tables(&p, &obj) {
+            match verify_object_tables(&p, None, &obj) {
                 Ok(()) => checked += 1,
                 Err(e) => failures.push(format!("{target:?} {}: {}", file.display(), e.message)),
             }
@@ -96,7 +96,7 @@ fn written_stack_maps_match_the_validated_table() {
                     continue;
                 }
                 let obj = beamc_driver::write_object(&g).expect("object");
-                match verify_object_tables(&g, &obj) {
+                match verify_object_tables(&g, None, &obj) {
                     Ok(()) => {
                         glued += 1;
                         *modes.entry(mode_of(&obj)).or_insert(0usize) += 1;
@@ -133,7 +133,7 @@ fn corrupted_stack_maps_are_rejected() {
             beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
         }
         let obj = beamc_driver::write_object(&p).expect("object");
-        verify_object_tables(&p, &obj).expect("clean object");
+        verify_object_tables(&p, None, &obj).expect("clean object");
         // Locate each written table's bytes in the object and flip bits inside it.
         for sym in [beamc_core::abi::SYM_STACKMAP_TABLE, beamc_core::abi::SYM_PCLN_TABLE] {
             let loc = found(&obj, sym);
@@ -147,7 +147,7 @@ fn corrupted_stack_maps_are_rejected() {
                 let at = base + loc.offset + (seed as usize % table_len.clamp(1, 256));
                 let mut m = obj.clone();
                 m[at] ^= 1 << ((seed >> 40) % 8);
-                if verify_object_tables(&p, &m).is_err() {
+                if verify_object_tables(&p, None, &m).is_err() {
                     rejected += 1;
                 }
             }
@@ -216,7 +216,7 @@ fn malformed_tables_fail_closed_with_bounded_allocation() {
                 m[at..at + 4].copy_from_slice(&big[(seed >> 32) as usize % big.len()].to_le_bytes());
                 let before = LIVE.with(|c| c.get());
                 PEAK.with(|c| c.set(before));
-                let r = std::panic::catch_unwind(|| verify_object_tables(&p, &m).is_err());
+                let r = std::panic::catch_unwind(|| verify_object_tables(&p, None, &m).is_err());
                 let peak = (PEAK.with(|c| c.get()) - before).max(0);
                 assert!(r.is_ok(), "{target:?} {sym}: panic on a malformed table");
                 worst = worst.max(peak as f64 / obj.len() as f64);
@@ -247,7 +247,7 @@ fn stdlib_object_tables_when_available() {
         let x = beamc_driver::entry_xentry_symbol(&p, "lists", "reverse", 1).expect("entry");
         beamc_driver::append_entry_glue(&mut p, &x, 1).expect("glue");
         let obj = beamc_driver::write_object(&p).expect("object");
-        verify_object_tables(&p, &obj).expect("stdlib tables");
+        verify_object_tables(&p, None, &obj).expect("stdlib tables");
         eprintln!("{target:?}: stack maps (packed, compact, deflated) {:?}, line table (packed, delta) {:?}", mode_of(&obj), pcln_mode_of(&obj));
     }
 }
@@ -300,7 +300,7 @@ fn object_lookup_and_descriptor_fail_closed() {
         })
         .expect("a corpus module with an entry");
     let obj = beamc_driver::write_object(&p).expect("object");
-    verify_object_tables(&p, &obj).expect("clean object");
+    verify_object_tables(&p, None, &obj).expect("clean object");
     let desc = beamc_core::abi_names::PROGRAM_DESC_SYMBOL;
     let table = beamc_core::abi::SYM_STACKMAP_TABLE;
 
@@ -309,7 +309,7 @@ fn object_lookup_and_descriptor_fail_closed() {
     let mut m = obj.clone();
     m[s + 4] &= 0x0f;
     assert!(matches!(locate(&m, desc), Find::Malformed));
-    assert!(verify_object_tables(&p, &m).is_err());
+    assert!(verify_object_tables(&p, None, &m).is_err());
 
     // Two global definitions of the stack-map table: renaming another global symbol to it.
     let (s_table, _) = elf_symbol(&obj, table);
@@ -318,7 +318,7 @@ fn object_lookup_and_descriptor_fail_closed() {
     let name = m[s_table..s_table + 4].to_vec();
     m[s_desc..s_desc + 4].copy_from_slice(&name);
     assert!(matches!(locate(&m, table), Find::Malformed));
-    assert!(verify_object_tables(&p, &m).is_err());
+    assert!(verify_object_tables(&p, None, &m).is_err());
 
     // SHF_COMPRESSED on the section that holds the table.
     let (_, shndx) = elf_symbol(&obj, table);
@@ -326,7 +326,7 @@ fn object_lookup_and_descriptor_fail_closed() {
     let mut m = obj.clone();
     m[h + 9] |= 0x08;
     assert!(matches!(locate(&m, table), Find::Malformed));
-    assert!(verify_object_tables(&p, &m).is_err());
+    assert!(verify_object_tables(&p, None, &m).is_err());
 
     // The descriptor magic: another known version, and an unknown one.
     let d = found(&obj, desc);
@@ -335,6 +335,6 @@ fn object_lookup_and_descriptor_fail_closed() {
         let mut m = obj.clone();
         let flags = u64::from_le_bytes(m[at..at + 8].try_into().unwrap()) & beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_MASK;
         m[at..at + 8].copy_from_slice(&(magic | flags).to_le_bytes());
-        assert!(verify_object_tables(&p, &m).is_err(), "magic {magic:#x} accepted");
+        assert!(verify_object_tables(&p, None, &m).is_err(), "magic {magic:#x} accepted");
     }
 }

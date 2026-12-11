@@ -144,6 +144,90 @@ fn beam_bytes(raw: &[u8]) -> Result<Cow<'_, [u8]>, CompileError> {
 
 /// Serialize a compiled program in the target's native relocatable object format.
 pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+    write_object_checked(p, None)
+}
+
+/// `write_object` for a program the driver's startup glue appended to (an executable's object):
+/// `validated` is the program before the glue. In a checked build the object is also checked
+/// against `validated` (`verify_object_code_appended`, `verify_object_data_appended`): the glue
+/// only appends code, relro and relocations, and its packed atom / primitive tables decode to
+/// the validated ones.
+pub fn write_object_glued(p: &CompiledProgram, validated: &CompiledProgram) -> Result<Vec<u8>, String> {
+    write_object_checked(p, Some(validated))
+}
+
+/// A `verify::objcode` mismatch as a message naming the first mismatching byte, row or symbol.
+fn code_mismatch(e: beamc_core::encode::verify::objcode::CodeMismatch, p: &CompiledProgram) -> String {
+    use beamc_core::encode::verify::objcode::CodeMismatch as M;
+    match e {
+        M::Malformed => "code section, its relocations or its symbols do not parse".into(),
+        M::AddendOutside(i) => format!("Abs64 relocation row {i} lies outside the validated code"),
+        M::Short => "code section is shorter than the validated code".into(),
+        M::Byte(k) => format!("code section differs from the validated code at byte {k:#x}"),
+        M::Length => "code section is not the validated code padded to the text alignment".into(),
+        M::Padding(k) => format!("code padding is not no-ops at byte {k:#x}"),
+        M::RelocCount => "code relocation count differs from the validated one".into(),
+        M::Reloc(i) => {
+            let r = &p.relocs[i];
+            format!(
+                "code relocation row {i} differs from the validated {:?} {}+{} at {:#x}",
+                r.kind, r.symbol, r.addend, r.offset
+            )
+        }
+        M::Symbol(i) => {
+            let d = &p.symbols[i];
+            format!("code symbol {} missing or not at its validated offset {:#x}", d.name, d.offset)
+        }
+    }
+}
+
+/// A `verify::objdata` mismatch as a message naming the table and byte, or the relocation row.
+fn data_mismatch(e: beamc_core::encode::verify::objdata::DataMismatch, p: &CompiledProgram) -> String {
+    use beamc_core::encode::verify::objdata::DataMismatch as M;
+    let sym = |i: usize| p.symbols.get(i).map_or("?", |d| d.name.as_str());
+    match e {
+        M::Malformed => "data sections, their relocations or their symbols do not parse".into(),
+        M::Missing(i) => format!("data symbol {} not defined exactly once", sym(i)),
+        M::Table(i, k) => format!("table {} differs from the validated one at byte {k:#x} of it", sym(i)),
+        M::Header(i) => format!("table {} header word is not the validated one or a writer rewrite of it", sym(i)),
+        M::Packed(i) => format!("startup glue's packed table {} does not decode to the validated one", sym(i)),
+        M::LiteralStream => "literal stream does not decode in the format the record table names".into(),
+        M::Literal(k) => format!("decoded literal stream differs from the validated one at byte {k:#x}"),
+        M::Relro(usize::MAX) => "relro section length differs from the validated one".into(),
+        M::Relro(k) => format!("relro section differs from the validated one at byte {k:#x}"),
+        M::RelroReloc(None) => "relro relocation count differs from the validated one".into(),
+        M::RelroReloc(Some(i)) => {
+            let r = &p.relro_relocs[i];
+            format!(
+                "relro relocation row {i} differs from the validated {:?} {}+{} at {:#x}",
+                r.kind, r.symbol, r.addend, r.offset
+            )
+        }
+    }
+}
+
+/// The first mismatch `verify_object_tables`'s code and data checks found, as `: <detail>`
+/// (empty when they pass, i.e. a table check failed).
+fn mismatch_detail(p: &CompiledProgram, validated: Option<&CompiledProgram>, obj: &[u8]) -> String {
+    use beamc_core::encode::verify::{objcode, objdata};
+    if let Err(e) = objcode::verify_object_code(p, obj) {
+        return format!(": {}", code_mismatch(e, p));
+    }
+    if let Err(e) = objdata::verify_object_data(p, obj) {
+        return format!(": {}", data_mismatch(e, p));
+    }
+    if let Some(v) = validated {
+        if let Err(e) = objcode::verify_object_code_appended(v, obj) {
+            return format!(": against the pre-glue program: {}", code_mismatch(e, v));
+        }
+        if let Err(e) = objdata::verify_object_data_appended(v, obj) {
+            return format!(": against the pre-glue program: {}", data_mismatch(e, v));
+        }
+    }
+    String::new()
+}
+
+fn write_object_checked(p: &CompiledProgram, validated: Option<&CompiledProgram>) -> Result<Vec<u8>, String> {
     let obj = match p.target {
         Target::LinuxX86_64 | Target::LinuxAArch64 => obj_elf::write_elf(p),
         Target::MacOSAArch64 => obj_macho::write_macho(p),
@@ -151,13 +235,16 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     // With `verify_encoded` on, and always in a certified build, the serialized object bytes
     // (before they are written to disk: the same buffer, unchanged) are decoded: the stack-map
     // and line tables found at their symbols, after `obj_stackmap` / `obj_pcln` repacked them,
-    // must decode to the compiled program's validated tables (V1.7d-a). With a program
-    // descriptor the runtime reaches the tables through its relocated pointers, not by symbol:
-    // that it reads these bytes closes with the relocation check of V1.7d-b.
+    // must decode to the compiled program's validated tables (V1.7d-a); the code section, its
+    // relocations and code symbols, and the data tables, literal stream, relro and relro
+    // relocations must be the validated ones (V1.7d-b: `objcode`, `objdata`). With a program
+    // descriptor the runtime reaches the tables through its relocated pointers (the relro
+    // relocations checked here), not by symbol.
     if pipeline::verify_encoded_enabled() || pipeline::certified_build() {
         let what = if pipeline::certified_build() { "certified object-table check" } else { "object-table check" };
-        beamc_core::encode::verify::objtab::verify_object_tables(p, &obj)
-            .map_err(|e| format!("{what} ({:?}): [{}] {}", p.target, e.stage, e.message))?;
+        beamc_core::encode::verify::objtab::verify_object_tables(p, validated, &obj).map_err(|e| {
+            format!("{what} ({:?}): [{}] {}{}", p.target, e.stage, e.message, mismatch_detail(p, validated, &obj))
+        })?;
         pipeline::note_checked_object();
     }
     Ok(obj)

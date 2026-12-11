@@ -19,7 +19,7 @@ use beamc_driver::{
     compile_beams_timed_with_func_masks_and_decoded, decode_beam, drop_in_background,
     encode_func_masks_salt, entry_xentry_symbol, pre_treeshake_cache_key, program_cache_key,
     bundle_tree, link_extra_static_nifs, on_load_objects, parse_embed_spec, should_emit_cabi_wrappers,
-    sibling_app_files, write_object, Bundle, PreTreeShakeKeyInputs, Timings,
+    sibling_app_files, write_object, write_object_glued, Bundle, PreTreeShakeKeyInputs, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -109,11 +109,14 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                error with --cache-dir); no function masks or dead-function /
                                literal pruning (larger objects). Native targets only (Linux,
                                OpenBSD, macOS). Errors on: Wasm, the init:boot/1 entry,
-                               BEAMC_LINEAR_CHECK (not run on this path yet). Not yet covered:
-                               the serialized object's stack-map and line tables are checked
-                               against the compiled program's tables (verify_object_tables; for
-                               an executable the descriptor comes from the driver's entry
-                               glue); its other tables and the linker are trusted
+                               BEAMC_LINEAR_CHECK (not run on this path yet). The serialized
+                               object is read back and checked against the compiled program:
+                               stack-map and line tables (verify_object_tables), code, code
+                               relocations and code symbols (verify_object_code), rodata tables,
+                               literal stream, relro and its relocations (verify_object_data);
+                               for an executable the code also against the program before the
+                               entry glue (the glue only appends). Trusted: the entry glue's own
+                               bytes and table packing, and the linker
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -893,13 +896,21 @@ fn main() {
                     compiled.stack_maps.len(),
                     target,
                 );
+                // A certified executable's object is also checked against the validated program
+                // before the glue (`write_object_glued`).
+                let validated = (beamc_driver::certified_build() && emit_exe).then(|| compiled.clone());
                 add_entry_glue(&mut compiled);
                 if strip_exec_symbols {
                     prune_executable_symbols(&mut compiled);
                 }
-                let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                let bytes = match &validated {
+                    Some(v) => write_object_glued(&compiled, v),
+                    None => write_object(&compiled),
+                }
+                .unwrap_or_else(|e| fail(e));
                 // The process exits right after writing: skip the destructor.
                 std::mem::forget(compiled);
+                std::mem::forget(validated);
                 timings.mark("write_object");
                 (bytes, "".to_string())
             }

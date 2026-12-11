@@ -771,8 +771,54 @@ fn written_magic_ok(has_desc: bool, validated: u64, written: u64) -> bool {
 /// `verify_object_tables`: the object bytes the driver wrote (`obj`) hold, at the symbols the
 /// runtime reads, exactly the tables `verify_encoded` validated for `out`. V1.7d-a: the
 /// descriptor magic, the stack-map table and the line table, each read in the form the
-/// runtime reads it (`abi_names::desc_mode`, shared with `beamrt::program`).
-pub fn verify_object_tables(out: &crate::encode::CompiledProgram, obj: &[u8]) -> Result<(), crate::CompileError> {
+/// runtime reads it (`abi_names::desc_mode`, shared with `beamrt::program`). V1.7d-b: the code
+/// section, its relocations and code symbols (`objcode`), the rodata tables, literal stream,
+/// relro and relro relocations (`objdata`). `pre_glue`: for an executable's object, `out` is the
+/// program with the driver's startup glue and `pre_glue` the validated program before it; the
+/// object is also checked against `pre_glue` with the glue's appending and packing allowed.
+/// The errors name the check; `objcode::verify_object_code` / `objdata::verify_object_data`
+/// (and their `_appended` forms) give the first mismatching byte, row or symbol.
+pub fn verify_object_tables(
+    out: &crate::encode::CompiledProgram,
+    pre_glue: Option<&crate::encode::CompiledProgram>,
+    obj: &[u8],
+) -> Result<(), crate::CompileError> {
+    verify_tables(out, obj)?;
+    code_data(out, obj, false)?;
+    match pre_glue {
+        Some(v) => code_data(v, obj, true),
+        None => Ok(()),
+    }
+}
+
+/// The code and data checks of `verify_object_tables`, with their errors.
+fn code_data(out: &crate::encode::CompiledProgram, obj: &[u8], appended: bool) -> Result<(), crate::CompileError> {
+    use super::objcode::CodeMismatch as C;
+    use super::objdata::DataMismatch as D;
+    match super::objcode::check_code(out, obj, appended) {
+        Ok(()) => {}
+        Err(C::Malformed) => return Err(verr("object: code section, relocations or symbols malformed")),
+        Err(C::RelocCount) => return Err(verr("object: code relocation count differs")),
+        Err(C::Reloc(_)) => return Err(verr("object: code relocation differs from the validated one")),
+        Err(C::Symbol(_)) => return Err(verr("object: code symbol missing or not at its validated offset")),
+        Err(_) => return Err(verr("object: code section differs from the validated code")),
+    }
+    match super::objdata::check_data(out, obj, appended) {
+        Ok(()) => Ok(()),
+        Err(D::Malformed) => Err(verr("object: data sections, relocations or symbols malformed")),
+        Err(D::Missing(_)) => Err(verr("object: data symbol not defined exactly once")),
+        Err(D::Table(_, _)) => Err(verr("object: table differs from the validated one")),
+        Err(D::Header(_)) => Err(verr("object: table header word not the validated one or a writer rewrite")),
+        Err(D::Packed(_)) => Err(verr("object: packed table does not decode to the validated one")),
+        Err(D::LiteralStream) => Err(verr("object: literal stream does not decode")),
+        Err(D::Literal(_)) => Err(verr("object: literal stream differs from the validated one")),
+        Err(D::Relro(_)) => Err(verr("object: relro differs from the validated one")),
+        Err(D::RelroReloc(_)) => Err(verr("object: relro relocation differs from the validated one")),
+    }
+}
+
+/// The table checks of `verify_object_tables` (V1.7d-a).
+fn verify_tables(out: &crate::encode::CompiledProgram, obj: &[u8]) -> Result<(), crate::CompileError> {
     use super::objfile::Find;
     // Objects without startup glue carry no program descriptor; the runtime then reads the
     // table by its own header only (the unversioned descriptor magic).

@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-fn rd16(b: &[u8], at: usize) -> Option<usize> {
+pub(super) fn rd16(b: &[u8], at: usize) -> Option<usize> {
     if at < b.len() && at + 2 <= b.len() {
         Some(usize::from(b[at]) | (usize::from(b[at + 1]) << 8))
     } else {
@@ -13,7 +13,7 @@ fn rd16(b: &[u8], at: usize) -> Option<usize> {
     }
 }
 
-fn rd32(b: &[u8], at: usize) -> Option<usize> {
+pub(super) fn rd32(b: &[u8], at: usize) -> Option<usize> {
     if at < b.len() && at + 4 <= b.len() {
         Some(
             usize::from(b[at])
@@ -26,7 +26,7 @@ fn rd32(b: &[u8], at: usize) -> Option<usize> {
     }
 }
 
-fn rd64(b: &[u8], at: usize) -> Option<usize> {
+pub(super) fn rd64(b: &[u8], at: usize) -> Option<usize> {
     let lo = rd32(b, at)?;
     let hi = rd32(b, at + 4)?;
     if hi != 0 {
@@ -36,7 +36,7 @@ fn rd64(b: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The NUL-terminated string at `at` equals `name` (bounded by `end`).
-fn name_is(b: &[u8], at: usize, end: usize, name: &[u8]) -> bool {
+pub(super) fn name_is(b: &[u8], at: usize, end: usize, name: &[u8]) -> bool {
     if at > end || end > b.len() || name.len() >= end - at {
         return false;
     }
