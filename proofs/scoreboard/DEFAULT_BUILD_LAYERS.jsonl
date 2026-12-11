@@ -1,8 +1,8 @@
 # Layers owed only by a build that runs the optimizer (the certified build bypasses it,
 # OptimizeStep): counted apart as DEFAULT-BUILD, never in OPEN TOTAL; a pass brought back into
 # the certified build moves its rows back.
-#kind list
-"optimizer: input premises"
-"optimizer: 7 Route B validators"
-"optimizer: items absorbed"
-"OPT-EXT:"
+#kind list keyed
+["OPT-INPUT-PREMISES", "optimizer: input premises"]
+["OPT-ROUTE-B", "optimizer: 7 Route B validators"]
+["OPT-ABSORBED", "optimizer: items absorbed"]
+["OPT-EXT", "OPT-EXT:"]
