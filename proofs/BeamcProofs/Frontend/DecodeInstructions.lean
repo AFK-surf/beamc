@@ -610,7 +610,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     return .exec .loopRec [] [← register dst] (some (← ctx.jumpTarget fail))
   | 25 => do
     let [resume] := args | none
-    return .waitTimeout (← ctx.jumpTarget resume) (.lit (.atom (← ctx.link.names.idxOf? "infinity")))
+    return .wait (← ctx.jumpTarget resume)
   | 26 => do
     let [resume, duration] := args | none
     return .waitTimeout (← ctx.jumpTarget resume) (← ctx.src duration)

@@ -721,10 +721,12 @@ theorem noBlock_invokeExport (runtime : Runtime World) (exports : Exports) (s : 
 
 /-- Every control term other than a wait continues, ends or is stuck, without blocking. -/
 theorem noBlock_execTerm (runtime : Runtime World) (p : Program) (s : State World) {term : Term}
-    (notWait : ∀ resume timeout, term ≠ .recvWait resume timeout) :
+    (notWait : ∀ resume timeout, term ≠ .recvWait resume timeout)
+    (notForever : ∀ resume, term ≠ .recvWaitForever resume) :
     NoBlock (execTerm runtime p s term) := by
   cases term
   case recvWait resume timeout => exact (notWait resume timeout rfl).elim
+  case recvWaitForever resume => exact (notForever resume rfl).elim
   all_goals simp only [execTerm]
   all_goals
     repeat' first
@@ -750,7 +752,8 @@ theorem noBlock_execTerm (runtime : Runtime World) (p : Program) (s : State Worl
 
 /-- The rows that can block: the waits. -/
 def WaitRow : Block → Prop
-  | .control (.recvWait ..) | .ext (.recvWait ..) | .ext (.recvWaitForever ..) => True
+  | .control (.recvWait ..) | .control (.recvWaitForever ..) | .ext (.recvWait ..)
+  | .ext (.recvWaitForever ..) => True
   | _ => False
 
 /-- **Only a wait row blocks.** -/
@@ -782,8 +785,10 @@ theorem ext_step_blocked {runtime : Runtime World} {program : Program}
       change execTerm runtime program before term = .blocked trace after at taken
       cases term
       case recvWait => trivial
+      case recvWaitForever => trivial
       all_goals
-        exact never _ (noBlock_execTerm runtime program before (by intro _ _ impossible; cases impossible)) taken
+        exact never _ (noBlock_execTerm runtime program before (by intro _ _ impossible; cases impossible)
+          (by intro _ impossible; cases impossible)) taken
     | ext body =>
       cases body
       case recvWait => trivial
@@ -799,6 +804,10 @@ theorem ext_step_blocked {runtime : Runtime World} {program : Program}
             { before with frame := { before.frame with handlers := [handler.handler] }, stack := [] }
             (term := call) (by
               intro resume timeout equal
+              have prot := guard.2
+              rw [equal] at prot
+              simp [Term.protectable] at prot) (by
+              intro resume equal
               have prot := guard.2
               rw [equal] at prot
               simp [Term.protectable] at prot)

@@ -30,6 +30,9 @@ inductive Instr where
   | callFun (funArg : Src) (args : List Src) (mode : CallMode)
   | apply (modArg funArg : Src) (args : List Src) (mode : CallMode)
   | waitTimeout (resume : Nat) (timeout : Src)
+  /-- `wait` 25: wait without a timeout (`infinity`). It has no timeout operand, so it does not
+  name the `infinity` atom of the program's atom table; the runtime's own one is meant. -/
+  | wait (resume : Nat)
   | redsCheck (cost : Nat)
   | ret (val : Src)
   deriving Repr
@@ -91,6 +94,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     match timeout.read s.frame.regs with
     | some val => waitTimeout runtime s resume val
     | none => .stuck
+  | .wait resume => waitTimeout runtime s resume (.atom runtime.infinityAtom)
   | .redsCheck cost =>
     let (tr, next) := s.charge runtime cost
     .next tr next.advance

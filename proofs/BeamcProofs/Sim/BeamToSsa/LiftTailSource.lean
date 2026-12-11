@@ -799,6 +799,12 @@ theorem match_folded_progress {runtime : Runtime World} {source : LiftGuard.Sour
         split
         · exact wait_results related runtime _ _
         · exact .stuck
+      | wait resume =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        apply Results.matchProgress (LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched))
+        simp only [FullBeam.exec]
+        exact wait_results related runtime _ _
 
       | tryEnter | tryEnd | tryCase | tryCaseEnd | catchEnter | catchEnd | raise =>
         have projected := folded_fetch (selected := selected) fetched

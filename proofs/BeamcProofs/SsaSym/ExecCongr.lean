@@ -55,6 +55,7 @@ def rewriteTerm (pc : Nat → Nat) (rd : Operand → Operand) : Term → Term
   | .callClosure closure args mode => .callClosure (rd closure) (args.map rd) mode
   | .callApply m f args mode => .callApply (rd m) (rd f) (args.map rd) mode
   | .recvWait resume timeout => .recvWait (pc resume) (rd timeout)
+  | .recvWaitForever resume => .recvWaitForever (pc resume)
   | .ret value => .ret (rd value)
   | .retMany values => .retMany (values.map rd)
   | term@(.removeTry ..) | term@(.landingPad ..) | term@(.finishCatch ..) |
@@ -245,6 +246,9 @@ theorem execTerm_congr' {R : Regs} {Rs : List Regs} (rel : RegRel R)
     split
     · exact waitTimeout_congr runtime _ _ h
     · exact .same trivial
+  | recvWaitForever resume =>
+    simp only [rewriteTerm, execTerm]
+    exact waitTimeout_congr runtime _ _ h
   | checkReductions cost =>
     obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
     exact .same ⟨rfl, stateRelS_mk hr hst⟩
