@@ -44,6 +44,29 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
     `scheduler.rs:2314-2315`), and `user_entry` does not test `pending_exit` before
     `CallCompiled`. Open (RC: test it before the call, or the path is excluded from `model.boot`);
 * `world`, `mailbox`: the process the scheduler runs is the one booted (its world and mailbox).
+* the young heap (`YoungInv` at the entry, E4c `Sim/HeapInv.lean`; the ghost `proc.youngLo` is the
+  start of the process's current young block): a new process gets `heap_top = young.start()` and
+  `heap_limit = young.end()` (`Process::new`, `process.rs:838-845`, `ProcHeap::new`); later the
+  runtime only bumps `heap_top` inside the block or lowers `heap_limit` to `heap_top`
+  (`process.rs:1050`, `:1115-1135`, `scheduler.rs:4977-4978`), and a collection installs a new
+  block the same way, so at every entry
+  - `youngHp`: `young.start() ≤ heap_top`;
+  - `hpAlign`: `heap_top` is 8-aligned: a `Block` is 8-byte aligned (`heap.rs:30`, a `*mut u64`
+    allocation) and every bump is whole words (`heap.rs:2143-2165`, `alloc_words`);
+  - `fresh`: the young block, the process stack and the `ProcessCtx` are allocations of their own,
+    so no address of `[young.start(), heap_limit)`, of `[stackLo, stackTop)` or of a context field
+    is an old-generation, overflow or message-fragment word (`proc.off`: separate `Block`s,
+    `heap.rs:3-5`) or a constant-area word (`literals`: the image's rodata and the literal storage
+    registered at load, `program.rs:414-415`, not process memory). These are the places compiled
+    code stores to, so `OffInMem` survives its stores (`store_outside_off`, E4c);
+  - `noWrap`: `heap_limit + 8 * 2^24 < 2^64` (the largest inline allocation, `lower_rt.rs:77`,
+    E4c `maxInlineAllocBytes`): `heap_limit ≤ young.end()` is a user-space address, below `2^47`
+    on x86-64 (Linux, OpenBSD) and `2^48` on AArch64 (Linux, macOS, OpenBSD) (platform, trusted).
+* `offMem`, `literalsMem` (`MemHoldsOff` at the entry): the ghost `proc.off` and the constant area
+  `literals` are views of machine memory, not copies: the old generation, `ProcHeap.overflow` and the
+  message fragments are heap `Block`s the process's terms point into (`heap.rs:3-5`), and the
+  literals are the loaded image's rodata and the literal storage registered at load
+  (`program.rs:414-415`), so every word either view holds is the word memory holds there.
 * `limitHi` (`stack_limit ≤ sp`) is **not** guaranteed today: `stack_limit` starts at the stack top
   less 2048 (`process.rs:848`, `scheduler.rs:2602`) and nothing bounds the frames pushed before the
   x-entry. It is kept because `MachRel.EntryOk` (every activation, the boot one included) and the
@@ -112,6 +135,19 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
   world : proc.world = process.world
   mailbox : ArgsRepr (bootHeap arch literals (bootView heapV mem proc stackLo stackTop))
     proc.mailbox (process.mailbox.messages.map (·.value))
+  youngHp : proc.youngLo.toNat ≤ heapV.toNat
+  hpAlign : heapV.toNat % 8 = 0
+  fresh : ∀ a,
+    (proc.youngLo.toNat ≤ a ∧
+        a < (ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit).toNat) ∨
+      (stackLo.toNat ≤ a ∧ a < stackTop.toNat) ∨
+      (∃ f, CtxReal abi f ∧ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ≤ a ∧
+        a < (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8) →
+    proc.off a = none ∧ literals a = none
+  noWrap : (ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit).toNat + 8 * 2 ^ 24 <
+    2 ^ 64
+  offMem : ∀ a x, proc.off a = some x → Memory.words mem a = some x
+  literalsMem : ∀ a x, literals a = some x → Memory.words mem a = some x
 
 /-- **G1 on x86-64** (META-LOAD): the state `beamrt_call_xentry` enters the x-entry with, for
 some ghost process `proc` and stack bounds. -/
