@@ -867,8 +867,9 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
 * `nonValueNormal`: a returned `THE_NON_VALUE` whose class word is `0` (`EXC_NONE`) with no pending
   exit: the runtime's fallback exits the process with `normal` (`scheduler.rs`
   `exit_reason_at_exit`, its final `unwrap_or_else`). Compiled code is not expected to reach it
-  (OPEN `MACHEV-NONVALUE-NORMAL`, V2 second hop); the constructor keeps `MachEv` as total as the
-  runtime.
+  without a source counterpart: on F0 the second hop proves so (`Sim/F0/Hop.lean`
+  `f0_nonValueNormal_sourced`); for every program it is OPEN `MACHEV-NONVALUE-NORMAL-GENERAL`. The
+  constructor keeps `MachEv` as total as the runtime.
 * `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit. A
   `GrowStack` whose stack reservation is exhausted is `MachEv.StackExit` (the process exits with
   `system_limit`, the instance continues), a separate resource terminal with no source

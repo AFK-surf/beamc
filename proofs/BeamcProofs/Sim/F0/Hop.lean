@@ -242,6 +242,40 @@ theorem f0_hop (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
   exact init_flight ok erased (fun _ _ => trivial) (fun _ => .inl trivial)
     (fun _ _ _ _ => .inl trivial) init hfc boot safe
 
+/-- **`MACHEV-NONVALUE-NORMAL`, the F0 instance**: on F0, a `MachEv` state the second hop relates
+that ends by `Ends.nonValueNormal` (a returned `THE_NON_VALUE` with class word `0`: `exit(normal)`,
+the runtime's fallback, which FullSsa has no end for) is matched by the lowered program ending with
+the same final, after a source segment with the same erased output. So on F0 this end is
+never one without a source counterpart. It is `f0_hop`'s `finished` at the `nonValueNormal`
+constructor: the hop's ends are all of `MachEv.Ends`, and its rows reach `nonValueNormal` only
+where the source ends so (`Raise.lean` `ends_nonValueNormal_unique`, `HopRows.lean`
+`tail_raised_ends`, `TailMfa.lean` `classNe` from `AbiOk.noClassZero`). The whole-program
+invariant is `MACHEV-NONVALUE-NORMAL-GENERAL`. -/
+theorem f0_nonValueNormal_sourced (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
+    (erased : ExitStacktraceErased abi)
+    {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
+    (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
+    (boot : BootOk arch abi prog s0 fc process args)
+    (safe : SafeFrom (FullSsa.step runtime code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+    ∃ hop : RankedSimulationRel
+        (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
+        (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
+        (stepEdge (resumeStep (FullSsa.step runtime code)))
+        (stepEnds (resumeStep (FullSsa.step runtime code))),
+      hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
+      ∀ {m s owed}, hop.related m s owed →
+        m.outcome = .returned MachEv.theNonValue → m.proc.pendingExit = none →
+        MachEv.ctxWord abi m .excClass = 0 →
+        ∃ k before s' last, RelSeg (stepEdge (resumeStep (FullSsa.step runtime code))) s k before s' ∧
+          stepEnds (resumeStep (FullSsa.step runtime code)) s' last
+            (Final.exited (MachEv.exitOf MachEv.normalReason)) ∧
+          eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents
+            (owed ++ [Event.evExit (MachEv.exitOf MachEv.normalReason)]) := by
+  obtain ⟨hop, start, -⟩ := f0_hop (runtime := runtime) ok erased init hfc boot safe
+  exact ⟨hop, start, fun related out noExit h0 =>
+    hop.finished related trivial (MachEv.Ends.nonValueNormal out noExit h0)⟩
+
 /-- **F0 row 21, composed** (`BackendSim.simulates`' shape): with any first hop into `MachEv`
 whose guard is the call-site guard, related at the native boot state and `s0`, a ranked
 simulation of the native edges into the resumed lowered program related at the entries. -/
@@ -349,20 +383,63 @@ theorem fault_dead {tbl : AbiTable W} {s : MachEv.State W} (h : s.outcome = .fau
     cases ends <;> simp_all
   · rintro (⟨running, _⟩ | ⟨_, running, _⟩) <;> simp_all
 
-/-- No `MachEv` path from `m` reaches a `fault` state (lead ruling 12-11 08:56, `ud2` (ii)): the
-second hop supplies it for every state it relates (`hop_noBadAhead` with `fault_dead`), so the first
-hop's local progress may assume it. -/
-abbrev NoFaultAhead (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
+/-- **A returned `THE_NON_VALUE` with a class word that is no class** (`MACHEV-EXCCLASS-INVALID`):
+no pending exit, the class word non-zero and not one `excClassOf` decodes. The runtime ends such a
+state uncaught (`scheduler.rs` `exit_reason_at_exit`, `exports.rs` `uncaught_exit_reason`, the
+error-shaped arm); `MachEv` has no end for it (`Ends.uncaught` needs `ExcOf`). -/
+def BadExcClass (abi : Abi) (s : MachEv.State W) : Prop :=
+  s.outcome = .returned theNonValue ∧ s.proc.pendingExit = none ∧
+    ctxWord abi s .excClass ≠ 0 ∧ abi.excClassOf (ctxWord abi s .excClass) = none
+
+/-- A `BadExcClass` state is dead: it does not run, every `Ends` constructor fails on it (a
+`returned` end needs a value, which `THE_NON_VALUE` represents none of; `uncaught` needs the class
+decoded; `nonValueNormal` needs class `0`; the exits need a pending exit or a running state), and
+`Halts` / `StackExit` need a running state. -/
+theorem badExcClass_dead (notNonValue : FullReprNotNonValue) {tbl : AbiTable W}
+    {s : MachEv.State W} (h : BadExcClass abi s) :
+    (¬ ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s') ∧
+      (¬ ∃ last final, MachEv.Ends arch abi prog tbl s last final) ∧
+      ¬ MidStop arch abi prog tbl s := by
+  obtain ⟨out, noExit, nonZero, noCls⟩ := h
+  refine ⟨?_, ?_, ?_⟩
+  · rintro ⟨_, _, step⟩
+    cases step <;> simp_all
+  · rintro ⟨_, _, ends⟩
+    cases ends with
+    | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
+    | returned hw _ hr =>
+      rw [out] at hw
+      cases hw
+      exact notNonValue _ _ hr
+    | uncaught _ _ _ hexc =>
+      unfold MachEv.ExcOf at hexc
+      have hc := hexc.1
+      rw [noCls] at hc
+      cases hc
+    | nonValueNormal _ _ h0 => exact nonZero h0
+    | exited running => rw [out] at running; cases running
+  · rintro (⟨running, _⟩ | ⟨_, running, _⟩) <;> simp_all
+
+/-- The dead states the second hop rules out ahead of every state it relates: `fault` (after a
+`Trap`, `fault_dead`) and `BadExcClass` (`badExcClass_dead`). -/
+def MachDead (abi : Abi) (s : MachEv.State W) : Prop :=
+  s.outcome = .fault ∨ BadExcClass abi s
+
+/-- No `MachEv` path from `m` reaches a dead state (`MachDead`: lead ruling 12-11 08:56, `ud2`
+(ii), and `MACHEV-EXCCLASS-INVALID`): the second hop supplies it for every state it relates
+(`hop_noBadAhead` with `fault_dead` / `badExcClass_dead`), so the first hop's local progress may
+assume it. -/
+abbrev NoDeadAhead (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
     (m : MachEv.State W) : Prop :=
-  ∀ k tr m', RelSeg (MachEvStep arch abi prog tbl runtime) m k tr m' → m'.outcome ≠ .fault
+  ∀ k tr m', RelSeg (MachEvStep arch abi prog tbl runtime) m k tr m' → ¬ MachDead abi m'
 
 /-- **F0 row 22, composed** (`BackendSim.progress`' shape, through `progress_of_hops_avoid`): with
 any first hop into `MachEv` whose guard is the call-site guard and whose local progress maps the
 middle terminals to permitted target terminals, every state the target reaches from the boot
 state steps, ends, or is at a permitted terminal, given that the source is safe from its entry.
-The first hop's local progress is asked only of middle states with no `fault` ahead
-(`NoFaultAhead`): the second hop replays a path to a `fault` state into a stuck source run
-(`fault_dead`), which `safe` excludes. -/
+The first hop's local progress is asked only of middle states with no dead state ahead
+(`NoDeadAhead`: no `fault`, no `BadExcClass`): the second hop replays a path to a dead state into a
+stuck source run (`fault_dead`, `badExcClass_dead`), which `safe` excludes. -/
 theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
     (failStop : T → Prop)
     (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
@@ -374,7 +451,7 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
       (MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)))
     (local_ : ∀ {t m owed}, outer.related t m owed →
       MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
-      NoFaultAhead arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime m →
+      NoDeadAhead arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime m →
       ((∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
           runtime m trace m') ∨
         (∃ last final, MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
@@ -392,6 +469,11 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
   obtain ⟨hop, start, guard, deadEnd⟩ := f0_hop_live ok erased traces enters init hfc boot safe
   exact progress_of_hops_avoid failStop
     (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
-    (fun m => m.outcome = .fault) fault_dead outer hop guard local_ deadEnd startOuter start safe
+    (MachDead abi)
+    (fun {m} dead => by
+      rcases dead with isFault | bad
+      · exact fault_dead (runtime := runtime) isFault
+      · exact badExcClass_dead (runtime := runtime) ok.notNonValue bad)
+    outer hop guard local_ deadEnd startOuter start safe
 
 end BeamcProofs.Sim.F0
