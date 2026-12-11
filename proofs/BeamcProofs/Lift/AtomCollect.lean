@@ -224,7 +224,7 @@ theorem input_loop_atoms (v : alloc.vec.Vec beamc_core.beam.BeamModule) (nmods :
       (decoded : alloc.vec.Vec (alloc.vec.Vec beamc_core.beam.etf.EtfTerm)) (mi : Usize) (y)
       (col' : ssa.atoms.AtomCollector),
       nmods.val - mi.val = fuel → mi.val ≤ nmods.val →
-      ssa.program.collect_input_modules_loop v col nmods base decoded mi = ok (.Ok y, col') →
+      ssa.program.collect_modules_loop v col nmods base decoded mi = ok (.Ok y, col') →
       (∀ x ∈ col.appearances.val, x ∈ col'.appearances.val) ∧
       ∀ j (hj : j < v.val.length), mi.val ≤ j →
         ∀ a ∈ (v.val[j]).atoms.val, a ∈ col'.appearances.val := by
@@ -232,11 +232,11 @@ theorem input_loop_atoms (v : alloc.vec.Vec beamc_core.beam.BeamModule) (nmods :
   induction fuel using Nat.strong_induction_on with
   | _ fuel ih =>
   intro col base decoded mi y col' hfuel hle h
-  unfold ssa.program.collect_input_modules_loop at h
+  unfold ssa.program.collect_modules_loop at h
   rw [loop.eq_1] at h
   obtain ⟨x, hx, h⟩ := (bind_ok_iff _ _ _).mp h
   try dsimp only at hx
-  unfold ssa.program.collect_input_modules_loop.body at hx
+  unfold ssa.program.collect_modules_loop.body at hx
   split at hx
   · rename_i heq
     have e := Result.ok_injective hx
@@ -278,11 +278,11 @@ theorem input_loop_atoms (v : alloc.vec.Vec beamc_core.beam.BeamModule) (nmods :
       have e := Result.ok_injective h
       simp at e
 
-/-- **Every atom of every input module is collected.** -/
-theorem collect_input_atoms {prog : beam.BeamProgram} {col col' : ssa.atoms.AtomCollector} {y}
-    (h : ssa.program.collect_input_modules prog col = ok (.Ok y, col')) :
+/-- Every atom of every input module is collected by `collect_modules`. -/
+theorem collect_modules_atoms {prog : beam.BeamProgram} {col col' : ssa.atoms.AtomCollector} {y}
+    (h : ssa.program.collect_modules prog col = ok (.Ok y, col')) :
     ∀ m ∈ prog.modules.val, ∀ a ∈ m.atoms.val, a ∈ col'.appearances.val := by
-  unfold ssa.program.collect_input_modules at h
+  unfold ssa.program.collect_modules at h
   have hn : (alloc.vec.Vec.len prog.modules).val = prog.modules.val.length := by
     rw [alloc.vec.Vec.len_val]
   obtain ⟨_, all⟩ := input_loop_atoms prog.modules _ hn _ col _ _ 0#usize y col' rfl (by simp) h
@@ -350,6 +350,55 @@ theorem prepare_loop0_atoms (extra_app : Array U32 7#usize) (atoms : ssa.atoms.A
     simp only [Prod.mk.injEq] at e2
     exact e2.1.symm
 
+/-- **The fail-closed appearance bound.** A successful `collect_input_modules` is a successful
+`collect_modules` whose collector holds fewer than `2^32` appearances (`ssa/program.rs`). -/
+theorem collect_input_modules_ok {prog : beam.BeamProgram} {col col' : ssa.atoms.AtomCollector} {y}
+    (h : ssa.program.collect_input_modules prog col = ok (.Ok y, col')) :
+    ssa.program.collect_modules prog col = ok (.Ok y, col') ∧
+      col'.appearances.val.length < 2 ^ 32 := by
+  unfold ssa.program.collect_input_modules at h
+  obtain ⟨⟨r, col1⟩, run, h⟩ := (bind_ok_iff _ _ _).mp h
+  try simp only at h
+  obtain ⟨cf, hcf, h⟩ := (bind_ok_iff _ _ _).mp h
+  rcases branch_ok_cases' hcf with ⟨v, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+  · try simp only at h
+    obtain ⟨bound, hbound, h⟩ := (bind_ok_iff _ _ _).mp h
+    have boundVal : bound.val = 2 ^ 32 - 1 := by
+      have e : UScalar.cast .Usize core.num.U32.MAX = bound := Result.ok_injective hbound
+      subst e
+      rw [UScalar.cast_val_eq]
+      have m : core.num.U32.MAX.val = 2 ^ 32 - 1 := by
+        (simp [core.num.U32.MAX]) <;> first | rfl | decide | simp [U32.rMax, U32.numBits]
+      rw [m]
+      cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits, *]
+    split at h
+    · obtain ⟨_, _, h⟩ := (bind_ok_iff _ _ _).mp h
+      simp at h
+    rename_i small
+    have same := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at same
+    obtain ⟨rfl, rfl⟩ := same
+    refine ⟨run, ?_⟩
+    have nlen : (alloc.vec.Vec.len col1.appearances).val = col1.appearances.val.length := by
+      rw [alloc.vec.Vec.len_val]
+    have le : (alloc.vec.Vec.len col1.appearances).val ≤ bound.val := by
+      have := small
+      simp only [gt_iff_lt, not_lt] at this
+      scalar_tac
+    omega
+  · try simp only at h
+    obtain ⟨r1, hr1, h⟩ := (bind_ok_iff _ _ _).mp h
+    have same := Result.ok_injective h
+    simp only [Prod.mk.injEq] at same
+    obtain ⟨rfl, rfl⟩ := same
+    exact absurd hr1 (from_residual_ne_ok' _ _ _)
+
+/-- **Every atom of every input module is collected.** -/
+theorem collect_input_atoms {prog : beam.BeamProgram} {col col' : ssa.atoms.AtomCollector} {y}
+    (h : ssa.program.collect_input_modules prog col = ok (.Ok y, col')) :
+    ∀ m ∈ prog.modules.val, ∀ a ∈ m.atoms.val, a ∈ col'.appearances.val :=
+  collect_modules_atoms (collect_input_modules_ok h).1
+
 set_option maxHeartbeats 2000000 in
 /-- `lift_prepare` builds its atom table with `finish` from the collector that
 `seed_atom_names` started (from an empty collector) and `collect_input_modules` filled. -/
@@ -358,7 +407,8 @@ theorem lift_prepare_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
     ∃ ea col1 y col2,
       ssa.program.seed_atom_names { appearances := alloc.vec.Vec.new String } = ok (ea, col1) ∧
       ssa.program.collect_input_modules prog col1 = ok (.Ok y, col2) ∧
-      ssa.atoms.AtomCollector.finish col2 = ok plan.ctx.atoms := by
+      ssa.atoms.AtomCollector.finish col2 = ok plan.ctx.atoms ∧
+      col2.appearances.val.length < 2 ^ 32 := by
   unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at h
   obtain ⟨col, hcol, h⟩ := (bind_ok_iff _ _ _).mp h
   have hc : col = { appearances := alloc.vec.Vec.new String } := (Result.ok_injective hcol).symm
@@ -373,7 +423,7 @@ theorem lift_prepare_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
     obtain ⟨atoms, hfin, h⟩ := (bind_ok_iff _ _ _).mp h
     obtain ⟨⟨atoms1, extra1⟩, hloop, h⟩ := (bind_ok_iff _ _ _).mp h
     have a1 := prepare_loop0_atoms ea atoms _ _ 0#usize atoms1 extra1 rfl hloop
-    refine ⟨ea, col1, v, col2, hseed, hcoll, ?_⟩
+    refine ⟨ea, col1, v, col2, hseed, hcoll, ?_, (collect_input_modules_ok hcoll).2⟩
     try simp only at h
     obtain ⟨⟨r1, tab⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
     try simp only at h

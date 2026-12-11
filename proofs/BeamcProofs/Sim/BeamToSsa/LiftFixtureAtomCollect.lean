@@ -24,7 +24,7 @@ private theorem collect_module_fields {left right : beam.BeamModule}
   rw [body]
 
 private theorem collect_singleton (m : beam.BeamModule) (col : ssa.atoms.AtomCollector) :
-    collect_input_modules ⟨vec [m]⟩ col = (do
+    collect_modules ⟨vec [m]⟩ col = (do
       let pos ← lift (UScalar.cast .U32 (alloc.vec.Vec.len col.appearances))
       let bases ← alloc.vec.Vec.push (vec []) pos
       let (result, next) ← collect_module m col
@@ -33,9 +33,9 @@ private theorem collect_singleton (m : beam.BeamModule) (col : ssa.atoms.AtomCol
         let decoded ← alloc.vec.Vec.push (vec []) literals
         ok (.Ok (bases, decoded), next)
       | .Err error => ok (.Err error, next)) := by
-  unfold collect_input_modules
-  change collect_input_modules_loop (vec [m]) col 1#usize (vec []) (vec []) 0#usize = _
-  conv_lhs => unfold collect_input_modules_loop; rw [loop.eq_1]
+  unfold collect_modules
+  change collect_modules_loop (vec [m]) col 1#usize (vec []) (vec []) 0#usize = _
+  conv_lhs => unfold collect_modules_loop; rw [loop.eq_1]
   have zero_ne_one : (0#usize : Usize) ≠ 1#usize := by decide
   have at_zero : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamModule)
       (vec [m]) 0#usize = ok m := by rfl
@@ -45,7 +45,7 @@ private theorem collect_singleton (m : beam.BeamModule) (col : ssa.atoms.AtomCol
         (UScalar.add_spec (x := 0#usize) (y := 1#usize) (by scalar_tac))
     have equal : sum = 1#usize := UScalar.eq_of_val_eq value
     simpa only [equal] using added
-  simp only [collect_input_modules_loop.body, ite_eq_right zero_ne_one, at_zero, bind_ok, increment,
+  simp only [collect_modules_loop.body, ite_eq_right zero_ne_one, at_zero, bind_ok, increment,
     Std.bind_assoc]
   congr 1
   funext pos
@@ -73,6 +73,7 @@ theorem collect_singleton_fields {left right : beam.BeamModule}
     (atoms : left.atoms = right.atoms) (literals : left.literals = right.literals)
     (col : ssa.atoms.AtomCollector) :
     collect_input_modules ⟨vec [left]⟩ col = collect_input_modules ⟨vec [right]⟩ col := by
+  unfold collect_input_modules
   rw [collect_singleton, collect_singleton, collect_module_fields atoms literals col]
 
 end BeamcProofs.Sim.BeamToSsa.LiftFixtureAtoms

@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftRelocCallFrame
+import BeamcProofs.Sim.BeamToSsa.LiftFuncInfoDispatch
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftLiteral
 
@@ -310,13 +311,18 @@ private theorem misc_body_relocates {base delta : U32} {input shiftedInput : Lif
       (fun _ => done_step_relocates 0#usize)
 
 private theorem clause_dispatch_eq (state : FnLift) (input : LiftInput) {ins : beam.BeamInstr}
-    {index block : Usize} (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 2#u16) :
+    {index block : Usize} (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 2#u16)
+    (empty : state.hstack.val = []) :
     FnLift.lift_instr state input index block = closeFunctionClause state := by
   have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins found
+  have flag : alloc.vec.Vec.is_empty state.hstack = ok true := by
+    simp [alloc.vec.Vec.is_empty, alloc.vec.Vec.length, empty]
   rw [FnLift.lift_instr, indexed, bind_ok, opcode]
   change (_ : LiftResult Usize) = closeFunctionClause state
   beamc_lift_reduce_head
   simp only [closeFunctionClause, FnLift.terminate, ssa.lift.finish_raise, lift, bind_ok]
+  rw [flag, bind_ok]
+  simp only [↓reduceIte]
   apply bind_cont_congr
   rintro ⟨reason, ready⟩
   let terminating := ssa.lift.terminate_block ready.blocks.slice ready.cur (.Raise beamc_core.abi.EXC_ERROR reason)
@@ -357,11 +363,12 @@ private theorem misc_family_eq (kind : MiscOpcode) (state : FnLift) (input : Lif
 set_option maxHeartbeats 600000 in
 private theorem misc_dispatch_eq (kind : MiscOpcode) (state : FnLift) (input : LiftInput)
     {ins : beam.BeamInstr} {index block : Usize}
-    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = miscOpcode kind) :
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = miscOpcode kind)
+    (empty : kind = .functionClause → state.hstack.val = []) :
     FnLift.lift_instr state input index block = miscBody kind state input ins.args.deref index := by
   by_cases clause : kind = .functionClause
   · subst kind
-    exact clause_dispatch_eq state input found opcode
+    exact clause_dispatch_eq state input found opcode (empty rfl)
   have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins found
   have dispatch : FnLift.lift_instr state input index block =
       continueLift (miscFamily kind state input ins.args.deref index) (fun _ next => ok (.Ok 0#usize, next)) := by
@@ -395,8 +402,12 @@ theorem misc_dispatch_relocated {base delta : U32} {source shifted after movedAf
     (run : FnLift.lift_instr source input index block = ok (.Ok skip, after))
     (movedRun : FnLift.lift_instr shifted shiftedInput index block = ok (.Ok movedSkip, movedAfter)) :
     movedSkip = skip ∧ RelatedStates base delta after movedAfter := by
-  rw [misc_dispatch_eq kind source input found opcode] at run
-  rw [misc_dispatch_eq kind shifted shiftedInput (sameCode ▸ found) opcode] at movedRun
+  have sourceEmpty : kind = .functionClause → source.hstack.val = [] := fun clause =>
+    LiftFuncInfo.func_info_dispatch_empty found (by subst clause; exact opcode) run
+  have shiftedEmpty : kind = .functionClause → shifted.hstack.val = [] := fun clause =>
+    LiftFuncInfo.func_info_dispatch_empty (sameCode ▸ found) (by subst clause; exact opcode) movedRun
+  rw [misc_dispatch_eq kind source input found opcode sourceEmpty] at run
+  rw [misc_dispatch_eq kind shifted shiftedInput (sameCode ▸ found) opcode shiftedEmpty] at movedRun
   exact misc_body_relocates sameCode sameContext prepared ins.args.deref index kind paired run movedRun
 
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral

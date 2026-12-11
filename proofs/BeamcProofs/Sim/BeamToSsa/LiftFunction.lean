@@ -35,6 +35,32 @@ def Prepared (input : LiftInput) (info : ssa.program.FuncInfo) (ready : FnLift) 
     FnLift.handler_analysis pruned input = ok (.Ok (), handlers) ∧
     FnLift.liveness handlers = ok ready
 
+/-- `ids_fit_u32` holds when the value, block and literal counts are below `2^32`. -/
+theorem ids_fit_of_lengths {pool : Usize} {l : FnLift}
+    (values : l.val_types.val.length < 2 ^ 32) (blocks : l.blocks.val.length < 2 ^ 32)
+    (literals : pool.val + l.new_lits.val.length < 2 ^ 32) :
+    BeamcCore.Lift.ssa.lift.ids_fit_u32 pool l = ok true := by
+  have maxVal : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
+    rw [UScalar.cast_val_eq]
+    have m : core.num.U32.MAX.val = 2 ^ 32 - 1 := by
+      (simp [core.num.U32.MAX]) <;> first | rfl | decide | simp [U32.rMax, U32.numBits]
+    rw [m]
+    cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits, *]
+  have lv := alloc.vec.Vec.len_val l.val_types
+  have lb := alloc.vec.Vec.len_val l.blocks
+  have ln := alloc.vec.Vec.len_val l.new_lits
+  unfold BeamcCore.Lift.ssa.lift.ids_fit_u32
+  simp only [lift, bind_ok]
+  have a : alloc.vec.Vec.len l.val_types ≤ UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
+  have b : alloc.vec.Vec.len l.blocks ≤ UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
+  have c : pool ≤ UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
+  simp only [a, b, c, ↓reduceIte]
+  obtain ⟨d, hd, dv⟩ := (spec_iff_ok _ _).mp
+    (UScalar.sub_spec (x := UScalar.cast .Usize core.num.U32.MAX) (y := pool) (by scalar_tac))
+  rw [hd, bind_ok]
+  have e : alloc.vec.Vec.len l.new_lits ≤ d := by scalar_tac
+  simp [e]
+
 /-- Assemble the production function result from its checked phases.
 Keeping the analysis and emission runs separate also lets a closed fixture
 check each compiler cursor without reducing the complete driver again. -/
@@ -54,7 +80,10 @@ theorem lift_function_of_emission
       ok (.Ok (), emitted))
     (compacted : ssa.verify.compact_and_mark_loops_core emitted.blocks = ok (.Ok blocks))
     (parameters : alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone .Term
-      (UScalar.cast .Usize info.arity) = ok params) :
+      (UScalar.cast .Usize info.arity) = ok params)
+    (fits : BeamcCore.Lift.ssa.lift.ids_fit_u32 (Slice.len lits) emitted = ok true := by
+      apply BeamcProofs.Sim.BeamToSsa.LiftFunction.ids_fit_of_lengths <;>
+        exact Nat.le_of_ble_eq_true (by with_unfolding_all rfl)) :
     lift_function prog ctx lits id = ok (.Ok
       (⟨id, mc.mod_atom, info.fun_atom, UScalar.cast .U16 info.arity, .Boxed, params,
         alloc.vec.Vec.from [.Term] (by scalar_tac), blocks, emitted.val_types⟩, emitted.new_lits)) := by
@@ -68,7 +97,7 @@ theorem lift_function_of_emission
       (initialState ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩ info labels)
       ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩
     _) = _
-  simp [splitRun, layoutRun, effectRun, pruneRun, handlerRun, liveness, emission, parameters,
+  simp [splitRun, layoutRun, effectRun, pruneRun, handlerRun, liveness, emission, parameters, fits,
     BeamcCore.Lift.ssa.verify.compact_and_mark_loops, compacted, core.result.Result.Insts.CoreOpsTry.branch,
     bind_ok]
   rfl
@@ -135,6 +164,13 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
           | Ok value =>
             cases value
             simp [bind_ok] at run
+            obtain ⟨fit, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            cases fit
+            · simp only [Bool.false_eq_true, ↓reduceIte] at run
+              obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+              obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+              cases Result.ok_injective run
+            simp only [↓reduceIte] at run
             obtain ⟨compacted, compactRun, run⟩ := (bind_eq_ok _ _ _).mp run
             cases compacted with
             | Err _ =>

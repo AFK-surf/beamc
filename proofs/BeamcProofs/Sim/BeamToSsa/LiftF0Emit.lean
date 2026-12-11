@@ -399,6 +399,14 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
     have allowed := raiseAt ins atIdx h
     rw [h] at run
     reduce_at run
+    obtain ⟨empty, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases empty
+    · -- a handler is open: refused, the state is unchanged
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (Steps.refl good).lifted
+    simp only [↓reduceIte] at run
     obtain ⟨⟨r, s1⟩, atomRun, run⟩ := (bind_eq_ok _ _ _).mp run
     have step := const_atom_g_f0 s _ good _ atomRun
     simp only [lift, bind_ok] at run

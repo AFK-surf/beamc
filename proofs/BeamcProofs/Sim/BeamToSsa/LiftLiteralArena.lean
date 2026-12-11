@@ -1,5 +1,6 @@
 import BeamcCore.Beam.Funs
 import BeamcCore.Lift.Funs
+import BeamcProofs.Lift.AtomCollect
 import BeamcProofs.Opt.EscapeLoop
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftLiteralArena
@@ -1357,13 +1358,14 @@ private theorem collected_input_property {prog : BeamcCore.Lift.beam.BeamProgram
     (decode : ∀ bytes term, beam.etf.decode_etf bytes = ok (.Ok term) → property term)
     (run : collect_input_modules prog collector = ok (.Ok (bases, decoded), after)) :
     ∀ group ∈ decoded.val, ∀ term ∈ group.val, property term := by
-  unfold collect_input_modules collect_input_modules_loop at run
+  replace run := (BeamcProofs.Lift.AtomTable.collect_input_modules_ok run).1
+  unfold collect_modules collect_modules_loop at run
   refine (loop_success _ (fun (c : BeamcCore.Lift.ssa.atoms.AtomCollector × Ids × Decoded × Usize) =>
     ∀ group ∈ c.2.2.1.val, ∀ term ∈ group.val, property term)
     (fun (out : core.result.Result (Ids × Decoded) CompileError × BeamcCore.Lift.ssa.atoms.AtomCollector) =>
       ∀ r, out.1 = .Ok r → ∀ group ∈ r.2.val, ∀ term ∈ group.val, property term) ?_ ?_ _ _ ?_ run) (bases, decoded) rfl
   · rintro ⟨col, idx, terms, i⟩ out inv step
-    simp only [collect_input_modules_loop.body] at step
+    simp only [collect_modules_loop.body] at step
     split at step
     · cases Result.ok_injective step
     · simp only [lift, bind_ok] at step
@@ -1383,7 +1385,7 @@ private theorem collected_input_property {prog : BeamcCore.Lift.beam.BeamProgram
         · exact inv group prior
         · exact collected_module_property decode collected
   · rintro ⟨col, idx, terms, i⟩ out inv step rows success
-    simp only [collect_input_modules_loop.body] at step
+    simp only [collect_modules_loop.body] at step
     split at step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       obtain rfl := (core.result.Result.Ok.inj success).symm

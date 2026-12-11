@@ -69,6 +69,8 @@ private theorem planned (table : ssa.atoms.AtomTable) (names : table.names = ato
     rfl
   have built := LiftFunction.lift_function_of_emission infoRun moduleRun contextRun
     (inputEq.symm ▸ prepared isCaller) (inputEq.symm ▸ emitted_ok isCaller) (compacted isCaller) parameters
+    (by apply LiftFunction.ids_fit_of_lengths <;> cases isCaller <;>
+      exact Nat.le_of_ble_eq_true (by with_unfolding_all rfl))
   rw [castArity] at built
   have liftFn : ssa.lift.lift_function plan.prog plan.ctx plan.literals.deref fid =
       ok (.Ok (function isCaller, vec [])) := by

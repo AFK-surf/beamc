@@ -733,6 +733,13 @@ pub fn lift_function(
     l.handler_analysis(input)?;
     l.liveness();
     l.lift_all(input)?;
+    if !ids_fit_u32(lits.len(), &l) {
+        return Err(lerr_at(
+            "function needs more than 2^32 values, blocks or literals",
+            &m.name,
+            fi.start as u64,
+        ));
+    }
     let blocks = super::verify::compact_and_mark_loops(l.blocks)?;
     let new_lits = l.new_lits;
     let f = SsaFunction {
@@ -747,6 +754,17 @@ pub fn lift_function(
         val_types: l.val_types,
     };
     Ok((f, new_lits))
+}
+
+/// Every value, block and literal id the function handed out (`new_val`, `new_block`,
+/// `push_lit`, all `as u32`) fits `u32`. The vectors only grow, so if their final lengths
+/// fit, no id wrapped on the way.
+fn ids_fit_u32(pool: usize, l: &FnLift) -> bool {
+    let max = u32::MAX as usize;
+    l.val_types.len() <= max
+        && l.blocks.len() <= max
+        && pool <= max
+        && l.new_lits.len() <= max - pool
 }
 
 impl FnLift {
@@ -2676,9 +2694,15 @@ impl FnLift {
                 Ok(0)
             }
             OP_FUNC_INFO => {
-                let r = self.const_atom_g(abi::ATOM_FUNCTION_CLAUSE);
-                finish_raise(&mut self.blocks, &mut self.cur, abi::EXC_ERROR, r);
-                Ok(0)
+                // A function head is never inside a `try`/`catch` region: `erlc` cannot emit
+                // one there, and the `function_clause` raise below propagates to the caller.
+                if self.hstack.is_empty() {
+                    let r = self.const_atom_g(abi::ATOM_FUNCTION_CLAUSE);
+                    finish_raise(&mut self.blocks, &mut self.cur, abi::EXC_ERROR, r);
+                    Ok(0)
+                } else {
+                    Err(self.err(input, "func_info inside an exception handler region", idx))
+                }
             }
             OP_CALL | OP_CALL_LAST | OP_CALL_ONLY | OP_CALL_EXT | OP_CALL_EXT_LAST
             | OP_CALL_EXT_ONLY | OP_BIF0 | OP_BIF1 | OP_BIF2 | OP_BIF3 | OP_GC_BIF1

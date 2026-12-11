@@ -23,20 +23,6 @@ namespace BeamcProofs.Top.Loader
 open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 
-/-- The collector `lift_prepare` builds (an empty one, seeded by `seed_atom_names`, then filled
-by `collect_input_modules`, `ssa/program.rs` `lift_prepare_with_on_load`) holds fewer than `2^32`
-atom appearances: appearance numbers are `u32` (`ssa/atoms.rs`, `AtomCollector::add` /
-`finish`), and past that `finish` can drop names. An explicit parameter until `lift_prepare`
-refuses larger programs (the fail-closed bound decided for the next Lift re-extraction), which
-then derives it. Not instantiated on a real program: the collector is an extracted loop that the
-kernel does not evaluate, and the F0 data (`F0.RunData`) does not record it. -/
-def AtomsFit (prog : BeamcCore.Lift.beam.BeamProgram) : Prop :=
-  ∀ ea col1 y col2,
-    BeamcCore.Lift.ssa.program.seed_atom_names { appearances := alloc.vec.Vec.new String } =
-      ok (ea, col1) →
-    BeamcCore.Lift.ssa.program.collect_input_modules prog col1 = ok (.Ok y, col2) →
-    col2.appearances.val.length < 2 ^ 32
-
 private theorem decoded_of_member {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule}
     (h : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
       m = stripReflection decoded) rs ms) :
@@ -60,8 +46,7 @@ theorem CompileSpec.loaderShape {mode : Std.U64} {raw : List (Slice Std.U8)} {ta
     (compiled : CompileSpec mode raw target witness extra st) {link : Frontend.Linkage}
     (linked : link.names = st.core.atom_table.val)
     (literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
-      Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome)
-    (fits : AtomsFit st.beam) :
+      Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome) :
     ∀ i m, st.beam.modules.val[i]? = some m →
       LoaderShape link m (moduleLiterals link st.beam.modules.val i) := by
   intro i m hm
@@ -71,12 +56,12 @@ theorem CompileSpec.loaderShape {mode : Std.U64} {raw : List (Slice Std.U8)} {ta
   -- atoms: collected by `lift_prepare` and named by `finish`
   obtain ⟨plan, prepared, _, _, atomsEq, _⟩ :=
     BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables compiled.lifted
-  obtain ⟨ea, col1, y, col2, hseed, hcoll, hfin⟩ :=
+  obtain ⟨ea, col1, y, col2, hseed, hcoll, hfin, fits⟩ :=
     BeamcProofs.Lift.AtomTable.lift_prepare_atoms prepared
   have atomsIn : ∀ a ∈ d.atoms.val, a ∈ link.names := by
     intro a am
     have inCol := BeamcProofs.Lift.AtomTable.collect_input_atoms hcoll _ mem a am
-    have inNames := BeamcProofs.Lift.AtomTable.finish_names (fits _ _ _ _ hseed hcoll) hfin a inCol
+    have inNames := BeamcProofs.Lift.AtomTable.finish_names fits hfin a inCol
     rw [linked, atomsEq]
     exact inNames
   -- literals: the values `moduleLiterals` picks
@@ -96,7 +81,7 @@ theorem CompileSpec.loaderShape {mode : Std.U64} {raw : List (Slice Std.U8)} {ta
 /-- **One raw input has one decoded program and one lifted program**: `decode_module` and
 `lift_program` are functions, so two `compile_program` runs on the same raw modules (whatever
 `extra`, mode, target or witness they take) agree on `st.modules`, `st.beam` and `st.core`. This is the
-determinism the `LinkAgrees` note relies on; it moves `literalsTotal` and `AtomsFit` from one
+determinism the `LinkAgrees` note relies on; it moves `literalsTotal` from one
 `CompileSpec` to every `CompileSpec` of the same input. -/
 theorem CompileSpec.beam_unique {mode₁ mode₂ : Std.U64} {raw : List (Slice Std.U8)}
     {target₁ target₂ : BeamcCore.Opt.Target}

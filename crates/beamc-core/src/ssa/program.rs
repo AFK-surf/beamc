@@ -1011,7 +1011,21 @@ fn seed_extra_atom(col: &mut AtomCollector, i: usize) -> u32 {
     col.add(EXTRA_ATOMS[i].name)
 }
 
+/// Phase 1 for the whole program. Appearance numbers are `u32` (`AtomCollector::add`,
+/// `finish`), so a program with more appearances is refused (fail-closed).
 fn collect_input_modules(
+    prog: &BeamProgram,
+    col: &mut AtomCollector,
+) -> Result<(Vec<u32>, ModuleLiterals), CompileError> {
+    let collected = collect_modules(prog, col)?;
+    if col.appearances.len() > u32::MAX as usize {
+        Err(lerr("program has more than 2^32 atom appearances"))
+    } else {
+        Ok(collected)
+    }
+}
+
+fn collect_modules(
     prog: &BeamProgram,
     col: &mut AtomCollector,
 ) -> Result<(Vec<u32>, ModuleLiterals), CompileError> {

@@ -3895,11 +3895,6 @@ def ssa.verify.compact_and_mark_loops
     let ce ← CompileError.new (toStr "ssa_verify") s
     ok (core.result.Result.Err ce)
 
-/-- [beamc_core::ssa::program::NONE]
-    Source: 'crates/beamc-core/src/ssa/program.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def ssa.program.NONE : Std.U32 := core.num.U32.MAX
-
 /-- [beamc_core::ssa::program::lerr_at]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
@@ -3912,6 +3907,11 @@ def ssa.program.lerr_at
   let s4 ← beam.reader.push_u64 s3 n
   let s5 ← alloc.string.String.push s4 ']'
   CompileError.new (toStr "ssa_lift") s5
+
+/-- [beamc_core::ssa::program::NONE]
+    Source: 'crates/beamc-core/src/ssa/program.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa.program.NONE : Std.U32 := core.num.U32.MAX
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::err]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
@@ -17997,12 +17997,20 @@ def ssa.lift.FnLift.lift_instr
           Std.Usize (core.convert.FromSame CompileError) residual
       ok (r1, self1)
   | 2#uscalar =>
-    let (r, self1) ←
-      ssa.lift.FnLift.const_atom_g self beamc_core.abi.ATOM_FUNCTION_CLAUSE
-    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self1.blocks)
-    let (s1, o) ← ssa.lift.finish_raise s self1.cur beamc_core.abi.EXC_ERROR r
-    let v := deref_mut_back s1
-    ok (core.result.Result.Ok 0#usize, { self1 with blocks := v, cur := o })
+    let b1 ← alloc.vec.Vec.is_empty self.hstack
+    if b1
+    then
+      let (r, self1) ←
+        ssa.lift.FnLift.const_atom_g self beamc_core.abi.ATOM_FUNCTION_CLAUSE
+      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self1.blocks)
+      let (s1, o) ← ssa.lift.finish_raise s self1.cur beamc_core.abi.EXC_ERROR r
+      let v := deref_mut_back s1
+      ok (core.result.Result.Ok 0#usize, { self1 with blocks := v, cur := o })
+    else
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "func_info inside an exception handler region") idx
+      ok (core.result.Result.Err ce, self)
   | 4#uscalar =>
     let s := alloc.vec.Vec.deref ins.args
     let (r, self1) ←
@@ -27493,6 +27501,26 @@ def ssa.lift.FnLift.split_blocks
       input.atoms input.extra input.m input.mc input.lits self.fi.start
   ok (r, { self with bstart := v, bend := v1, label_block := v2 })
 
+/-- [beamc_core::ssa::lift::ids_fit_u32]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+def ssa.lift.ids_fit_u32
+  (pool : Std.Usize) (l : ssa.lift.FnLift) : Result Bool := do
+  let max ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  let i := alloc.vec.Vec.len l.val_types
+  if i <= max
+  then
+    let i1 := alloc.vec.Vec.len l.blocks
+    if i1 <= max
+    then
+      if pool <= max
+      then
+        let i2 := alloc.vec.Vec.len l.new_lits
+        let i3 ← max - pool
+        ok (i2 <= i3)
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::ssa::lift::lift_function]:
     Source: 'crates/beamc-core/src/ssa/lift.rs'
     Visibility: public -/
@@ -27581,36 +27609,49 @@ def ssa.lift.lift_function
           let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
           match cf4 with
           | core.ops.control_flow.ControlFlow.Continue _ =>
-            let r5 ← ssa.verify.compact_and_mark_loops l6.blocks
-            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
-            match cf5 with
-            | core.ops.control_flow.ControlFlow.Continue val =>
-              let i6 ← lift (UScalar.cast .U16 fi.arity)
-              let i7 ← lift (UScalar.cast .Usize fi.arity)
-              let v ←
-                alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone
-                  ssa.ValType.Term i7
-              let y ←
-                lift (Std.Array.to_slice
-                  (Array.make 1#usize [ ssa.ValType.Term ] : Array ssa.ValType
-                  1#usize))
-              let ret := alloc.slice.Slice.into_vec y
-              ok (core.result.Result.Ok
-                ({
-                   id := fid,
-                   mod_atom := mc.mod_atom,
-                   fun_atom := fi.fun_atom,
-                   arity := i6,
-                   conv := ssa.CallConv.Boxed,
-                   param_types := v,
-                   ret_types := ret,
-                   blocks := val,
-                   val_types := l6.val_types
-                 }, l6.new_lits))
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                (ssa.SsaFunction × (alloc.vec.Vec ssa.LitNode))
-                (core.convert.FromSame CompileError) residual
+            let i6 := Slice.len lits
+            let b ← ssa.lift.ids_fit_u32 i6 l6
+            if b
+            then
+              let r5 ← ssa.verify.compact_and_mark_loops l6.blocks
+              let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+              match cf5 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let i7 ← lift (UScalar.cast .U16 fi.arity)
+                let i8 ← lift (UScalar.cast .Usize fi.arity)
+                let v ←
+                  alloc.vec.from_elem_global ssa.ValType.Insts.CoreCloneClone
+                    ssa.ValType.Term i8
+                let y ←
+                  lift (Std.Array.to_slice
+                    (Array.make 1#usize [ ssa.ValType.Term ] : Array
+                    ssa.ValType 1#usize))
+                let ret := alloc.slice.Slice.into_vec y
+                ok (core.result.Result.Ok
+                  ({
+                     id := fid,
+                     mod_atom := mc.mod_atom,
+                     fun_atom := fi.fun_atom,
+                     arity := i7,
+                     conv := ssa.CallConv.Boxed,
+                     param_types := v,
+                     ret_types := ret,
+                     blocks := val,
+                     val_types := l6.val_types
+                   }, l6.new_lits))
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  (ssa.SsaFunction × (alloc.vec.Vec ssa.LitNode))
+                  (core.convert.FromSame CompileError) residual
+            else
+              let s1 ←
+                alloc.string.String.Insts.CoreOpsDerefDerefStr.deref m.name
+              let i7 ← lift (UScalar.cast .U64 fi.start)
+              let ce ←
+                ssa.program.lerr_at (toStr
+                  "function needs more than 2^32 values, blocks or literals")
+                  s1 i7
+              ok (core.result.Result.Err ce)
           | core.ops.control_flow.ControlFlow.Break residual =>
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               (ssa.SsaFunction × (alloc.vec.Vec ssa.LitNode))
@@ -29654,10 +29695,10 @@ def ssa.program.build_module_tables
   ssa.program.build_module_tables_loop prog.modules atoms mod_atom_base decoded
     tab nmods mods mod_keys 0#usize
 
-/-- [beamc_core::ssa::program::collect_input_modules]: loop body 0:
+/-- [beamc_core::ssa::program::collect_modules]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
-def ssa.program.collect_input_modules_loop.body
+def ssa.program.collect_modules_loop.body
   (v : alloc.vec.Vec beam.BeamModule) (nmods : Std.Usize)
   (col : ssa.atoms.AtomCollector) (mod_atom_base : alloc.vec.Vec Std.U32)
   (decoded : alloc.vec.Vec (alloc.vec.Vec beam.etf.EtfTerm)) (mi : Std.Usize) :
@@ -29684,10 +29725,10 @@ def ssa.program.collect_input_modules_loop.body
       ok (cont (col1, mod_atom_base1, decoded1, mi1))
     | core.result.Result.Err ce => ok (done (core.result.Result.Err ce, col1))
 
-/-- [beamc_core::ssa::program::collect_input_modules]: loop 0:
+/-- [beamc_core::ssa::program::collect_modules]: loop 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
-def ssa.program.collect_input_modules_loop
+def ssa.program.collect_modules_loop
   (v : alloc.vec.Vec beam.BeamModule) (col : ssa.atoms.AtomCollector)
   (nmods : Std.Usize) (mod_atom_base : alloc.vec.Vec Std.U32)
   (decoded : alloc.vec.Vec (alloc.vec.Vec beam.etf.EtfTerm)) (mi : Std.Usize) :
@@ -29697,13 +29738,13 @@ def ssa.program.collect_input_modules_loop
   := do
   loop
     (fun (col1, mod_atom_base1, decoded1, mi1) =>
-      ssa.program.collect_input_modules_loop.body v nmods col1 mod_atom_base1
+      ssa.program.collect_modules_loop.body v nmods col1 mod_atom_base1
       decoded1 mi1)
     (col, mod_atom_base, decoded, mi)
 
-/-- [beamc_core::ssa::program::collect_input_modules]:
+/-- [beamc_core::ssa::program::collect_modules]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
-def ssa.program.collect_input_modules
+def ssa.program.collect_modules
   (prog : beam.BeamProgram) (col : ssa.atoms.AtomCollector) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
     (alloc.vec.Vec beam.etf.EtfTerm))) CompileError) ×
@@ -29713,8 +29754,35 @@ def ssa.program.collect_input_modules
   let mod_atom_base := alloc.vec.Vec.with_capacity Std.U32 nmods
   let decoded :=
     alloc.vec.Vec.with_capacity (alloc.vec.Vec beam.etf.EtfTerm) nmods
-  ssa.program.collect_input_modules_loop prog.modules col nmods mod_atom_base
-    decoded 0#usize
+  ssa.program.collect_modules_loop prog.modules col nmods mod_atom_base decoded
+    0#usize
+
+/-- [beamc_core::ssa::program::collect_input_modules]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.collect_input_modules
+  (prog : beam.BeamProgram) (col : ssa.atoms.AtomCollector) :
+  Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    (alloc.vec.Vec beam.etf.EtfTerm))) CompileError) ×
+    ssa.atoms.AtomCollector)
+  := do
+  let (r, col1) ← ssa.program.collect_modules prog col
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i := alloc.vec.Vec.len col1.appearances
+    let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    if i > i1
+    then
+      let ce ←
+        ssa.program.lerr (toStr "program has more than 2^32 atom appearances")
+      ok (core.result.Result.Err ce, col1)
+    else ok (core.result.Result.Ok val, col1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (alloc.vec.Vec
+        beam.etf.EtfTerm))) (core.convert.FromSame CompileError) residual
+    ok (r1, col1)
 
 /-- [beamc_core::ssa::program::seed_extra_atom]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
