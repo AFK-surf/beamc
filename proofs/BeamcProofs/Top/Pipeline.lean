@@ -24,6 +24,7 @@ import BeamcProofs.Sim.MachToIsa.A64EmitOp
 import BeamcProofs.Sim.MachToIsa.ExternRelocAgree
 import BeamcProofs.Frontend.DecodeLiterals
 import BeamcProofs.Frontend.StripReflection
+import BeamcProofs.Spec.RuntimeAtoms
 import BeamcCore.Orch.Funs
 
 namespace BeamcProofs.Top
@@ -307,14 +308,16 @@ def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop
   (∀ s event world next t, model.abi.otherEvent s event world next t →
     (match event with | .evApply .. | .evFunCall .. => True | _ => False) → next = world)
 
-/-- **The runtime interns its caller-sensitive atoms after the loader's table** (explicit premise
-of the top-level theorems, `META-RT` class: guaranteed by the runtime loader, not proved). The
-runtime looks `erlang` and `load_nif` up by name (the BIF registry and `atom!`); its ids for them
-are the linked table's where the table has the name, and otherwise lie past the table, so they
-never name another atom of the program. -/
+/-- **The runtime interns its well-known atoms after the loader's table** (explicit premise of
+the top-level theorems, `META-RT` class: guaranteed by the runtime loader, not proved). Every atom
+id the runtime model carries as a field (`erlang` and `load_nif`, which the BIF registry and
+`atom!` look up by name, `try_clause`, `EXIT`, `infinity`, `timeout_value`, `all`, `badfield`,
+`novalue`) is the linked table's id for that name where the table has it, and otherwise lies past
+the table, so it never names another atom of the program. It is `Spec.RuntimeAtomsAgree` at
+`model.link.names`, the same clause the generic lift hop's `Setting` uses (one copy in the
+repository); beamrt's `atom::tests::runtime_model_atoms_agree_with_the_program_table` checks it. -/
 def NativeModel.InternedAtomsAgree {St World : Type} (model : NativeModel St World) : Prop :=
-  FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.erlang "erlang" ∧
-    FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.loadNif "load_nif"
+  RuntimeAtomsAgree model.link.names model.runtime
 
 /-- One native step: an instruction, a reduction check at a site of the image, or a runtime
 event. -/
