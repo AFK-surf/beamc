@@ -212,11 +212,12 @@ fn frameless_violation(target: Target, ops: &[MachOp]) -> Option<u32> {
     let mut i = 0;
     let mut bad: Option<u32> = None;
     while i < ops.len() {
-        let ok = match ops[i] {
+        let op = &ops[i];
+        let ok = match op {
             MachOp::CallFunc { .. } | MachOp::CallInd { .. } | MachOp::GrowStack { .. } => false,
             MachOp::CallRt { sym, .. } => {
                 target == Target::LinuxX86_64
-                    && (sym == crate::mach::RtSym::Yield || sym == crate::mach::RtSym::Raise)
+                    && (*sym == crate::mach::RtSym::Yield || *sym == crate::mach::RtSym::Raise)
             }
             _ => true,
         };
@@ -245,14 +246,16 @@ fn run(mx: &mut Mx) -> Result<(), Fail> {
         },
     )?;
     entry_into_block0(mx, &mut w)?;
-    // Every labelled block, from its contract.
+    // Every labelled block, from its contract; the first failure stops the walk.
     let mut b = 0;
-    while b < nb {
+    let mut res: Result<(), Fail> = Ok(());
+    while b < nb && res.is_ok() {
         if b < mx.label_at.len() && mx.label_at[b] != NONE {
-            walk_labelled(mx, b)?;
+            res = walk_labelled(mx, b);
         }
         b += 1;
     }
+    res?;
     mx.check_sp_pairs()?;
     mx.all_covered()?;
     if mx.steps > mx.budget {

@@ -45,7 +45,10 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
     let mut found = false;
     while i < F0_BUILTINS.len() {
         let (m, f, a) = F0_BUILTINS[i];
-        if m == module && f == function && a == arity {
+        if crate::beam::keys::cmp_bytes(m.as_bytes(), module.as_bytes()) == 0
+            && crate::beam::keys::cmp_bytes(f.as_bytes(), function.as_bytes()) == 0
+            && a == arity
+        {
             found = true;
         }
         i += 1;
