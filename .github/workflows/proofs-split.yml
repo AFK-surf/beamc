@@ -38,4 +38,4 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           bash proofs/scripts/r12-targets.sh "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}" > r12.txt
-          { echo "### R12 targets ($(wc -l < r12.txt) modules): lake build \$(bash scripts/r12-targets.sh origin/${{ github.base_ref }})"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### R12 targets ($(wc -l < r12.txt) modules): t=\$(bash scripts/r12-targets.sh origin/${{ github.base_ref }}) && lake build \$t"; } >> "$GITHUB_STEP_SUMMARY"

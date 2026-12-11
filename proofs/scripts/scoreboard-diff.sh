@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# The scoreboard of a change, computed by machine with one script and one reading for both sides:
-# prints the headline lines (OPEN TOTAL, DEFAULT-BUILD, PREMISES, the witness lines) at the
-# merge-base of BASE and HEAD and at HEAD, and the entries HEAD removes (scoreboard-removed.sh).
+# The scoreboard of a change, computed by machine with one script for both sides: HEAD's
+# top_obligations.py reads the merge-base of BASE and HEAD and HEAD itself, so a PR that changes the
+# script is read the same way on both sides (if the merge-base predates the data files, its own
+# script is used and the output says so). Prints the headline lines (OPEN TOTAL and
+# OPEN TOTAL + DEFAULT-BUILD, ASSUMED-DRIVER / TCB, PREMISES, the witness and F0 lines) and the
+# entries HEAD removes (scoreboard-removed.sh).
 # PR descriptions cite this output instead of hand-written baselines.
 #
 #   bash proofs/scripts/scoreboard-diff.sh BASE [HEAD]     # HEAD defaults to HEAD
@@ -10,10 +13,16 @@ base=$1; head=${2:-HEAD}
 cd "$(git rev-parse --show-toplevel)"
 mb=$(git merge-base "$base" "$head")
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+git show "$head:proofs/scripts/top_obligations.py" > "$tmp/census.py"
 census() {
-  local rev=$1 dir=$tmp/$2
+  local rev=$1 dir=$tmp/$2 script=$tmp/census.py
   mkdir -p "$dir"
   git archive "$rev" | tar -x -C "$dir"
+  if [ ! -d "$dir/proofs/scoreboard" ]; then
+    script=$dir/proofs/scripts/top_obligations.py
+    echo "(note: $(git rev-parse --short "$rev") predates proofs/scoreboard; read with its own script)"
+  fi
+  mkdir -p "$dir/proofs/scripts" && cp "$script" "$dir/proofs/scripts/top_obligations.py"
   (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out"
   grep -E '^(OPEN TOTAL|ASSUMED-DRIVER|PREMISES|PROVED ROWS|F0 END TO END)' "$tmp/$2.out" > "$tmp/$2.head" || true
 }
