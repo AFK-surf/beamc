@@ -183,7 +183,7 @@ theorem arithmetic_raise {runtime : Runtime World} {source : LiftGuard.SourcePro
     LiftGuard.sourceStep runtime source s = s.raise exc ∧ LiftSsaExt.step runtime program t = t.raise exc := by
   have arithmetic := arithmetic_steps runtime source program s t op sourceArgs targetArgs
     sourceDst targetDst lhs rhs sourceAt targetAt sourceRead targetRead
-  simp only [fails] at arithmetic
+  simp only [fails, arithClass] at arithmetic
   exact arithmetic
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames

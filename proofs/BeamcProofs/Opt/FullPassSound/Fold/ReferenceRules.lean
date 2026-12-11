@@ -25,10 +25,11 @@ def boxedArithmetic : I64Op → Prim
   | .mul => .mul
 
 theorem boxed_arithmetic_eval (op : I64Op) (left right : Int)
-    (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (fits : intFits (op.eval left right) = true) :
     Prim.eval runtime caller process (boxedArithmetic op) [.int left, .int right] =
       .values [.int (op.eval left right)] process [] := by
-  cases op <;> rfl
+  cases op <;> exact Prim.eval_boxedPrim_int runtime caller process _ left right fits
 
 theorem boxedArithmetic_eq (op : I64Op) : boxedArithmetic op = op.boxedPrim := by
   cases op <;> rfl
@@ -47,7 +48,7 @@ theorem fixnum_checked_eval (op : I64Op) {left right : Int}
 /-- The successful evaluations of the arithmetic primitives the lowering
 selects. -/
 inductive ArithmeticValues (op : I64Op) : Prim → List FullVal → FullVal → Prop where
-  | boxed (left right : Int) :
+  | boxed (left right : Int) (fits : intFits (op.eval left right) = true) :
       ArithmeticValues op (boxedArithmetic op) [.int left, .int right] (.int (op.eval left right))
   /-- Exit-free boxed arithmetic with a float operand: OTP mixed arithmetic. -/
   | mixed (a b value : FullVal) (notInts : ¬ ∃ x y, a = .int x ∧ b = .int y)
@@ -78,9 +79,11 @@ theorem arithmetic_values_eval {op : I64Op} {primitive : Prim} {args : List Full
     (runtime : Runtime World) (caller : Nat) (process : Process World) :
     Prim.eval runtime caller process primitive args = .values [value] process [] := by
   cases values with
-  | boxed left right => exact boxed_arithmetic_eval op left right runtime caller process
+  | boxed left right fits => exact boxed_arithmetic_eval op left right runtime caller process fits
   | mixed a b value notInts eval =>
     rw [boxedArithmetic_eq, Prim.eval_boxedPrim, mixedArithmetic_float notInts, eval]
+    obtain ⟨⟨bits, rfl⟩, -, -⟩ := mixedFloat_some eval
+    rfl
   | fixnum left right fits => exact fixnum_checked_eval op fits runtime caller process
   | raw left right =>
     exact checked_i64_eval_of_facts op left right certified (leftValid left right rfl)

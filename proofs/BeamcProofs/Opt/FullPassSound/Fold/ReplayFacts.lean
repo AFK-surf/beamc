@@ -175,7 +175,8 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
         (facts.unknownOnOverflow reachable walk sitePc oldAt leftScope rightScope readLeft readRight)
         facts.transfers facts.initialValues run.refined stored useful
     · have reads := facts.otherMaterialization reachable walk pc rowAt oldAt changed defined stored constant raw
-      exact materialization_evaluates_from_reads actualCode reads guard facts.wellFormedFacts
+      exact materialization_evaluates_from_reads actualCode reads guard
+        (congrArg ssa.SsaFunction.val_types lowered.shape.codeOnly :) facts.wellFormedFacts
         (fun used lookup read => reference_fold_operand_fact facts.verified facts.codeFit facts.edgesFit
           rowAt oldAt pc actualCode reachable walk facts.values used lookup read)
   obtain ⟨operands, value, reads, eval, representation⟩ := evaluated

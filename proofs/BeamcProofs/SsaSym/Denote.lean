@@ -37,12 +37,17 @@ def PureOutcome.at (process : Process World) : PureOutcome → PrimOutcome World
 
 def badarithExc : Exception := ⟨.error, .atom atomBadarith, .nil⟩
 
-/-- Mixed integer and float arithmetic, as `Spec.mixedArithmetic`. -/
+def systemLimitExc : Exception := ⟨.error, .atom atomSystemLimit, .nil⟩
+
+/-- The outcome of mixed arithmetic, as `Spec.arithOutcome`. -/
+def pureArithOutcome : Option FullVal → PureOutcome
+  | some (.int r) => if intFits r then .values [.int r] else .failed systemLimitExc
+  | some value => .values [value]
+  | none => .failed badarithExc
+
+/-- Mixed integer and float arithmetic, as `Spec.mixedArithmetic` and `Spec.arithOutcome`. -/
 def pureArith (op : FloatOp) (f : Int → Int → Int) : List FullVal → PureOutcome
-  | [a, b] =>
-    match mixedArithmetic op f a b with
-    | some value => .values [value]
-    | none => .failed badarithExc
+  | [a, b] => pureArithOutcome (mixedArithmetic op f a b)
   | _ => .malformed
 
 def pureDivRem (rem raw : Bool) : List FullVal → PureOutcome
@@ -148,6 +153,16 @@ def failsOp (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
     | _ => none
   | none => none
 
+/-- The exception a failing operation raises: `badarith`, or `system_limit` for an integer
+result that is not a term (`badarith` when it does not fail). -/
+def failExc (o : Nat) (a : FullVal) (b : Option FullVal) : Exception :=
+  match opRow o a b with
+  | some (p, args) =>
+    match pureEval p args with
+    | .failed exc => exc
+    | _ => badarithExc
+  | none => badarithExc
+
 /-- `⟦i⟧`: the value arena node `i` denotes. -/
 def denote (ar : Arena) (E : Env) (i : Nat) : Option FullVal :=
   match ar[i]? with
@@ -192,6 +207,24 @@ def denoteFails (ar : Arena) (E : Env) (i : Nat) : Option Bool :=
         else none
     else none
   | _ => none
+
+/-- The exception the `Fails` node `i` raises, as `failExc` (`badarith` where `denoteFails`
+is not `some true`). -/
+def denoteFailExc (ar : Arena) (E : Env) (i : Nat) : Exception :=
+  match ar[i]? with
+  | some (.fails o a b) =>
+    if a < i then
+      match denote ar E a with
+      | none => badarithExc
+      | some va =>
+        if b = NONE then failExc o va none
+        else if b < i then
+          match denote ar E b with
+          | none => badarithExc
+          | some vb => failExc o va (some vb)
+        else badarithExc
+    else badarithExc
+  | _ => badarithExc
 
 /-- The values of a list of symbols, all defined. -/
 def denoteAll (ar : Arena) (E : Env) (syms : List Nat) : Option (List FullVal) :=

@@ -22,13 +22,8 @@ theorem boxed_add_mul_operand_order (runtime : Runtime World) (modAtom : Nat)
       Prim.eval runtime modAtom process .add [.int right, .int left] ∧
     Prim.eval runtime modAtom process .mul [.int left, .int right] =
       Prim.eval runtime modAtom process .mul [.int right, .int left] := by
-  constructor
-  · change PrimOutcome.values [.int (left + right)] process [] =
-      PrimOutcome.values [.int (right + left)] process []
-    rw [Int.add_comm]
-  · change PrimOutcome.values [.int (left * right)] process [] =
-      PrimOutcome.values [.int (right * left)] process []
-    rw [Int.mul_comm]
+  exact ⟨Prim.eval_add_swap runtime modAtom process _ _,
+    Prim.eval_mul_swap runtime modAtom process _ _⟩
 
 theorem checked_add_mul_operand_order (runtime : Runtime World) (modAtom : Nat)
     (process : Process World) (op : I64Op) (left right : Int64)

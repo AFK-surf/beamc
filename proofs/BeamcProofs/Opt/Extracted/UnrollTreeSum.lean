@@ -334,21 +334,13 @@ theorem BoxedSum.exact {runtime : Runtime World} {caller : Nat} {process : Proce
   induction evaluated with
   | nil => simp
   | @next initial x xs updated output ran _ ih =>
-    change PrimOutcome.values [.int (initial + x.toInt)] process = _ at ran
-    simp only [PrimOutcome.values.injEq, List.cons.injEq, FullVal.int.injEq, and_true] at ran
-    rw [ih, ← ran]
+    rw [show Prim.add = I64Op.add.boxedPrim from rfl, Prim.eval_boxedPrim] at ran
+    obtain ⟨v, computed, results, -, -⟩ := arithOutcome_values ran
+    have sum : some (FullVal.int (initial + x.toInt)) = some v := computed
+    cases sum
+    simp only [List.cons.injEq, FullVal.int.injEq, and_true] at results
+    rw [ih, results]
     simp [Int.add_assoc]
-
-theorem BoxedSum.run (runtime : Runtime World) (caller : Nat) (process : Process World)
-    (initial : Int) (inputs : List Int64) :
-    BoxedSum runtime caller process initial inputs (initial + (inputs.map Int64.toInt).sum) := by
-  induction inputs generalizing initial with
-  | nil => simpa using (BoxedSum.nil (runtime := runtime) (caller := caller) (process := process)
-      (initial := initial))
-  | cons x xs ih =>
-    simpa [Int.add_assoc] using BoxedSum.next (x := x) (runtime := runtime) (caller := caller)
-      (process := process) (initial := initial) (updated := initial + x.toInt)
-      rfl (ih (initial + x.toInt))
 
 /-- The sequential schedule either commits a checked prefix or executes
 the original generic arithmetic at its first overflow. -/

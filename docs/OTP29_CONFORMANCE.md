@@ -215,6 +215,12 @@ exception. `error:system_limit` is raised only for sizes beyond what can be repr
 OTP's bit syntax raises it when a size overflows (`erl_bits.c`). `max_heap_size` keeps its
 per-process OTP semantics: the process alone ends, with reason `killed`.
 
+Integer arithmetic has the same kind of bound. OTP raises `system_limit` when the integer result
+of `+`, `-` or `*` needs more than `BIG_ARITY_MAX` = 65,535 digits of 64 bits (`erl_term.h`,
+`erl_arith.c` `do_big`). The reference semantics follows OTP (`Spec/FullPrim.lean` `intFits`),
+but beamrt's bignums do not have that limit yet: such a result is allocated, and memory that is
+not there ends the instance (SPEC-OTP row `bignumSystemLimit`, closed by the runtime half).
+
 In bit syntax construction, OTP's boundary itself depends on the JIT architecture. Both raise
 `system_limit` for a size operand that is not a small integer, and x86-64 otherwise only for
 a bit count past a signed 64-bit number (`x86/instr_bs.cpp`). arm64 also raises it whenever

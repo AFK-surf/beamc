@@ -57,7 +57,7 @@ private theorem eval_independent_terminal (runtime : Runtime World) (process : P
     | rfl
     | trivial
     | (unfold consume; repeat first | rfl | trivial | split)
-    | (unfold arithmetic; repeat first | rfl | trivial | split)
+    | (unfold arithmetic; repeat first | rfl | trivial | split | unfold arithOutcome)
     | (unfold divRem; repeat first | rfl | trivial | split)
     | (unfold fixnumCheckedOutcome; repeat first | rfl | trivial | split)
     | (unfold mapGetMany; repeat first | rfl | trivial | split)

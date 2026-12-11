@@ -657,12 +657,123 @@ private def fixnumCheckedOutcome (op : I64Op) (process : Process World) :
     | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | _ => .malformed
 
+/-- OTP's bignum size limit: on a 64-bit emulator a bignum has at most `BIG_ARITY_MAX`
+= 65,535 digits of 64 bits (`erl_term.h:466`). -/
+def bigArityMax : Nat := 65535
+
+/-- Whether an integer is a term: its magnitude fits in `bigArityMax` 64-bit digits. An
+arithmetic result that does not fit raises `system_limit` (`erl_arith.c` `do_big`, e.g.
+`:434-447`; `big.c:3360`, `:3453`). One rule for every integer result.
+
+Irreducible: the bound is `2 ^ 4194240`, which definitional unfolding must never try to
+evaluate; proofs use `intFits_of_lt` and friends. -/
+def intFits (n : Int) : Bool := decide (n.natAbs < 2 ^ (64 * bigArityMax))
+
+/-- The only way to open `intFits`: it states the bound without evaluating it. -/
+theorem intFits_iff (n : Int) : intFits n = true ↔ n.natAbs < 2 ^ (64 * bigArityMax) :=
+  decide_eq_true_iff
+
+attribute [irreducible] intFits
+
+private theorem pow64_le_bound (k : Nat) (small : k ≤ 64 * bigArityMax) :
+    2 ^ k ≤ 2 ^ (64 * bigArityMax) :=
+  Nat.pow_le_pow_right (by decide) small
+
+theorem intFits_of_lt {n : Int} (small : n.natAbs < 2 ^ 64) : intFits n = true :=
+  (intFits_iff n).mpr (Nat.lt_of_lt_of_le small (pow64_le_bound 64 (by simp [bigArityMax])))
+
+theorem intFits_of_lt_pow127 {n : Int} (small : n.natAbs < 2 ^ 127) : intFits n = true :=
+  (intFits_iff n).mpr (Nat.lt_of_lt_of_le small (pow64_le_bound 127 (by simp [bigArityMax])))
+
+theorem int64_natAbs_le (x : Int64) : x.toInt.natAbs ≤ 2 ^ 63 := by
+  have lo := BitVec.le_toInt x.toBitVec
+  have hi := BitVec.toInt_lt (x := x.toBitVec)
+  have same : x.toInt = x.toBitVec.toInt := rfl
+  rw [← same] at lo hi
+  norm_num at lo hi ⊢
+  omega
+
+/-- `+ - *` on two integers of at most 64 bits is an integer term. -/
+theorem intFits_op_of_bounded (op : I64Op) {x y : Int} (hx : x.natAbs ≤ 2 ^ 63)
+    (hy : y.natAbs ≤ 2 ^ 63) : intFits (op.eval x y) = true := by
+  apply intFits_of_lt_pow127
+  cases op
+  · have sum := Int.natAbs_add_le x y
+    simp only [I64Op.eval]
+    norm_num at hx hy ⊢
+    omega
+  · have diff := Int.natAbs_sub_le x y
+    simp only [I64Op.eval]
+    norm_num at hx hy ⊢
+    omega
+  · simp only [I64Op.eval, Int.natAbs_mul]
+    have prod := Nat.mul_le_mul hx hy
+    have : (2 : Nat) ^ 63 * 2 ^ 63 < 2 ^ 127 := by norm_num
+    omega
+
+/-- `+ - *` on two 64-bit integers is an integer term. -/
+theorem intFits_int64_op (op : I64Op) (x y : Int64) : intFits (op.eval x.toInt y.toInt) = true :=
+  intFits_op_of_bounded op (int64_natAbs_le x) (int64_natAbs_le y)
+
+/-- The outcome of `+ - *` from OTP mixed arithmetic: an integer result that is not a term
+raises `system_limit`, no result raises `badarith`. -/
+def arithOutcome (process : Process World) : Option FullVal → PrimOutcome World
+  | some (.int r) =>
+    if intFits r then .values [.int r] process
+    else .failed ⟨.error, .atom atomSystemLimit, .nil⟩ process
+  | some value => .values [value] process
+  | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+
+/-- A fixnum is an integer term. -/
+theorem intFits_of_fixnum {z : Int} (lo : fixMin ≤ z) (hi : z ≤ fixMax) : intFits z = true := by
+  apply intFits_of_lt
+  simp only [fixMin, fixMax] at lo hi
+  omega
+
+/-- The outcome of mixed arithmetic on two integers whose result is a term. -/
+theorem arithOutcome_int {process : Process World} {r : Int} (fits : intFits r = true) :
+    arithOutcome process (some (.int r)) = .values [.int r] process := by
+  simp only [arithOutcome, fits, ite_true]
+
+/-- `arithOutcome` without the process: the result value, or the exception it raises. -/
+def arithClass : Option FullVal → Except Exception FullVal
+  | some (.int r) =>
+    if intFits r then .ok (.int r) else .error ⟨.error, .atom atomSystemLimit, .nil⟩
+  | some value => .ok value
+  | none => .error ⟨.error, .atom atomBadarith, .nil⟩
+
+theorem arithOutcome_eq_class (process : Process World) (r : Option FullVal) :
+    arithOutcome process r =
+      match arithClass r with
+      | .ok value => .values [value] process
+      | .error exception => .failed exception process := by
+  rcases r with _ | v
+  · rfl
+  · cases v
+    case int n =>
+      cases fits : intFits n <;>
+        simp only [arithOutcome, arithClass, fits, Bool.false_eq_true, ↓reduceIte]
+    all_goals rfl
+
+/-- A successful mixed-arithmetic outcome returns exactly the computed value. -/
+theorem arithOutcome_values {process next : Process World} {r : Option FullVal}
+    {results : List FullVal} {trace : Trace}
+    (h : arithOutcome process r = .values results next trace) :
+    ∃ v, r = some v ∧ results = [v] ∧ next = process ∧ trace = [] := by
+  rcases r with _ | v
+  · cases h
+  · refine ⟨v, rfl, ?_⟩
+    cases v
+    case int n =>
+      cases fits : intFits n <;>
+        simp only [arithOutcome, fits, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at h
+      cases h
+      exact ⟨rfl, rfl, rfl⟩
+    all_goals (cases h; exact ⟨rfl, rfl, rfl⟩)
+
 private def arithmetic (op : FloatOp) (f : Int → Int → Int) (process : Process World) :
     List FullVal → PrimOutcome World
-  | [a, b] =>
-    match mixedArithmetic op f a b with
-    | some value => .values [value] process
-    | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+  | [a, b] => arithOutcome process (mixedArithmetic op f a b)
   | _ => .malformed
 
 /-- OTP 29.1.2 `FLOAT_OP` (`erts/emulator/beam/emu/float_instrs.tab`) and
@@ -1231,7 +1342,10 @@ private theorem arithmetic_withProcess (op : FloatOp) (f : Int → Int → Int)
     (arithmetic op f before args).withProcess after = arithmetic op f after args := by
   unfold arithmetic
   split
-  · split <;> rfl
+  · unfold arithOutcome
+    split
+    · split <;> rfl
+    all_goals rfl
   · rfl
 
 private theorem fixnumChecked_withProcess (op : I64Op)
@@ -1272,13 +1386,28 @@ outcome depends only on the operands. -/
 theorem Prim.eval_add_cases (a b : FullVal) :
     (∃ r, ∀ {World : Type} (runtime : Runtime World) (caller : Nat) (p : Process World),
       Prim.eval runtime caller p .add [a, b] = .values [r] p []) ∨
-    (∀ {World : Type} (runtime : Runtime World) (caller : Nat) (p : Process World),
-      Prim.eval runtime caller p .add [a, b] = .failed ⟨.error, .atom atomBadarith, .nil⟩ p []) := by
+    (∃ exc, ∀ {World : Type} (runtime : Runtime World) (caller : Nat) (p : Process World),
+      Prim.eval runtime caller p .add [a, b] = .failed exc p []) := by
   cases h : mixedArithmetic .add (· + ·) a b with
-  | some r =>
-    exact .inl ⟨r, fun runtime caller p => by simp only [Prim.eval, evalIndependent, arithmetic, h]⟩
   | none =>
-    exact .inr fun runtime caller p => by simp only [Prim.eval, evalIndependent, arithmetic, h]
+    exact .inr ⟨⟨.error, .atom atomBadarith, .nil⟩, fun runtime caller p => by
+      simp only [Prim.eval, evalIndependent, arithmetic, h, arithOutcome]⟩
+  | some r =>
+    by_cases big : ∃ z, r = .int z ∧ intFits z = false
+    · obtain ⟨z, rfl, fits⟩ := big
+      exact .inr ⟨⟨.error, .atom atomSystemLimit, .nil⟩, fun runtime caller p => by
+        simp only [Prim.eval, evalIndependent, arithmetic, h, arithOutcome, fits,
+          Bool.false_eq_true, ite_false]⟩
+    · refine .inl ⟨r, fun runtime caller p => ?_⟩
+      simp only [Prim.eval, evalIndependent, arithmetic, h]
+      cases r
+      case int z =>
+        have fits : intFits z = true := by
+          cases hz : intFits z
+          · exact absurd ⟨z, rfl, hz⟩ big
+          · rfl
+        simp only [arithOutcome, fits, ite_true]
+      all_goals simp only [arithOutcome]
 
 private theorem arithmetic_values {fop : FloatOp} {f : Int → Int → Int} {process process' : Process World}
     {args results : List FullVal} {trace : Trace}
@@ -1291,12 +1420,16 @@ private theorem arithmetic_values {fop : FloatOp} {f : Int → Int → Int} {pro
     | none => rw [hv] at h; cases h
     | some v =>
       rw [hv] at h
-      cases h
-      refine ⟨v, rfl, ?_⟩
       unfold mixedArithmetic at hv
       split at hv
-      · cases hv; exact .inl ⟨_, rfl⟩
-      · exact .inr (mixedFloat_some hv).1
+      · cases hv
+        simp only [arithOutcome] at h
+        split at h
+        · cases h; exact ⟨_, rfl, .inl ⟨_, rfl⟩⟩
+        · cases h
+      · obtain ⟨⟨bits, rfl⟩, -, -⟩ := mixedFloat_some hv
+        cases h
+        exact ⟨_, rfl, .inr ⟨bits, rfl⟩⟩
   · cases h
 
 /-- A successful boxed `+ - *` writes one integer or one float. -/
@@ -1338,9 +1471,14 @@ theorem Prim.eval_boxed_of_fixnumChecked {runtime : Runtime World} {caller : Nat
   · simp only [fixnumCheckedOutcome] at checked
     split at checked
     · rename_i value fast
-      obtain ⟨x, y, rfl, rfl, rfl, -⟩ := fixnumArith_some fast
+      obtain ⟨x, y, rfl, rfl, rfl, -, -, -, -, lo, hi⟩ := fixnumArith_some fast
       cases checked
-      cases op <;> rfl
+      have fits := intFits_of_fixnum lo hi
+      have boxed : Prim.eval runtime caller process op.boxedPrim [.int x, .int y] =
+          arithOutcome process (mixedArithmetic op.floatOp op.eval (.int x) (.int y)) := by
+        cases op <;> rfl
+      rw [boxed]
+      exact arithOutcome_int fits
     · cases checked
   · cases checked
 
@@ -1348,10 +1486,16 @@ theorem Prim.eval_boxed_of_fixnumChecked {runtime : Runtime World} {caller : Nat
 theorem Prim.eval_boxedPrim (runtime : Runtime World) (caller : Nat) (process : Process World)
     (op : I64Op) (a b : FullVal) :
     Prim.eval runtime caller process op.boxedPrim [a, b] =
-      match mixedArithmetic op.floatOp op.eval a b with
-      | some value => .values [value] process
-      | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process := by
+      arithOutcome process (mixedArithmetic op.floatOp op.eval a b) := by
   cases op <;> rfl
+
+/-- `+ - *` on two integers whose result is an integer term returns that integer. -/
+theorem Prim.eval_boxedPrim_int (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : I64Op) (left right : Int) (fits : intFits (op.eval left right) = true) :
+    Prim.eval runtime caller process op.boxedPrim [.int left, .int right] =
+      .values [.int (op.eval left right)] process [] := by
+  rw [Prim.eval_boxedPrim]
+  exact arithOutcome_int fits
 
 /-- The fast path of checked `Term` arithmetic. -/
 theorem Prim.eval_fixnumChecked (runtime : Runtime World) (caller : Nat) (process : Process World)
@@ -1401,9 +1545,10 @@ theorem Prim.eval_boxedPrim_of_not_failed {runtime : Runtime World} {caller : Na
       rw [fast] at safe
       exact (safe _ _ _ rfl).elim
     | some value =>
-      obtain ⟨x, y, rfl, rfl, rfl, -⟩ := fixnumArith_some fast
+      obtain ⟨x, y, rfl, rfl, rfl, -, -, -, -, lo, hi⟩ := fixnumArith_some fast
       rw [Prim.eval_boxedPrim]
-      cases op <;> rfl
+      have fits := intFits_of_fixnum lo hi
+      cases op <;> exact arithOutcome_int fits
   · cases op <;> rfl
 
 /-- A successful numbered expression can be replayed after unrelated
@@ -1436,7 +1581,10 @@ private theorem arithmetic_heap_mono (op : FloatOp) (f : Int → Int → Int) (p
     outcomeHeapMono proc.heap.size (arithmetic op f proc args) := by
   unfold arithmetic
   split
-  · split <;> simp [outcomeHeapMono]
+  · unfold arithOutcome
+    split
+    · split <;> simp [outcomeHeapMono]
+    all_goals simp [outcomeHeapMono]
   · simp [outcomeHeapMono]
 
 private theorem fixnumChecked_heap_mono (op : I64Op) (proc : Process World)

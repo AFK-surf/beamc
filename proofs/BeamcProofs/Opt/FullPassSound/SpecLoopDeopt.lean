@@ -141,7 +141,9 @@ theorem checkedI64_fits_matches_boxed (runtime : Runtime World) (state : State W
       Prim.eval runtime state.currentModule state.process (boxedArithmetic op)
         [.int a.toInt, .int b.toInt] =
         .values [.int (op.eval a.toInt b.toInt)] state.process [] := by
-    cases op <;> rfl
+    have same : boxedArithmetic op = op.boxedPrim := by cases op <;> rfl
+    rw [same]
+    exact Prim.eval_boxedPrim_int _ _ _ op _ _ (intFits_int64_op op a b)
   have hboxVal : Prim.eval runtime state.currentModule state.process .boxI64 [.i64 raw] =
       .values [.int raw.toInt] state.process [] := rfl
   have htoInt : raw.toInt = op.eval a.toInt b.toInt := by

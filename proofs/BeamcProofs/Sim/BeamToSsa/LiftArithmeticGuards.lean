@@ -99,7 +99,8 @@ private theorem compiles_plan (table : ssa.atoms.AtomTable) (preparedPlan : lift
 theorem compiles : lift_program beamProgram = ok (.Ok compiledProgram) := compiles_plan atomTable prepare rfl
 
 /-- The extracted compiler and both linked executions agree on all three
-arithmetic results and the selected return for every pair of integers.
+arithmetic results and the selected return for every pair of integers whose
+three results are integer terms (`ResultsFit`).
 A nonnumeric operand exits with the same error on both sides. -/
 theorem production_arithmetic_guards :
     lift_prepare beamProgram = ok (.Ok (planFromAtoms atomTable)) ∧
@@ -117,7 +118,7 @@ theorem production_arithmetic_guards :
     target.fetch ⟨31, 2⟩ = some targetAdd ∧ target.fetch ⟨31, 3⟩ = some targetSub ∧
     target.fetch ⟨31, 4⟩ = some targetMul ∧ target.fetch ⟨31, 6⟩ = some targetLt ∧
     target.fetch ⟨31, 9⟩ = some targetGe ∧ target.fetch ⟨31, 12⟩ = some targetEq ∧
-    (∀ left right : Int,
+    (∀ left right : Int, ResultsFit left right →
       resultsView (TracedStep.run (sourceStep atomTable) 4 (initial 2 (.int left) (.int right))) [2, 3, 4] =
         ([], some (⟨31, 6⟩, outputs left right)) ∧
       resultsView (TracedStep.run targetStep 5 (initial 0 (.int left) (.int right))) [16, 17, 18] =
@@ -131,8 +132,8 @@ theorem production_arithmetic_guards :
   obtain ⟨ssaAdd, ssaSub, ssaMul, ssaLt, ssaGe, ssaEq⟩ := target_sites
   exact ⟨prepare, compiles, source_projected atomTable, target_projected, source_entry atomTable, target_entry,
     srcAdd, srcSub, srcMul, srcLt, srcGe, srcEq, ssaAdd, ssaSub, ssaMul, ssaLt, ssaGe, ssaEq,
-    fun left right => ⟨source_results atomTable left right, target_results left right,
-      source_returns atomTable left right, target_returns left right⟩,
+    fun left right fits => ⟨source_results atomTable left right fits, target_results left right fits,
+      source_returns atomTable left right fits, target_returns left right fits⟩,
     fun left right bad => ⟨source_bad atomTable left right bad, target_bad left right bad⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.ArithmeticGuards

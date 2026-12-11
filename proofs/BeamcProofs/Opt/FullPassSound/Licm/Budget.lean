@@ -59,7 +59,10 @@ private theorem arithmetic_budget (process : Process World) (budget : Nat) (op :
   unfold arithmetic
   unfoldPrimitive arithmetic
   split
-  · split <;> rfl
+  · unfold arithOutcome
+    split
+    · split <;> rfl
+    all_goals rfl
   · rfl
 
 private theorem fixnumChecked_budget (process : Process World) (budget : Nat) (op : I64Op)

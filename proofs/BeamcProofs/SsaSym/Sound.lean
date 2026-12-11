@@ -50,7 +50,7 @@ def InstrSound (runtime : Runtime World) (p : Program) (s : State World)
     exec runtime p s row =
       match denoteFails ar E r.fails, denote ar E sym with
       | some false, some v => .next [] (defined dst v)
-      | some true, _ => s.raise badarithExc
+      | some true, _ => s.raise (denoteFailExc ar E r.fails)
       | _, _ => .stuck
   | .effect, defs =>
     ∃ t args, row = .control t ∧

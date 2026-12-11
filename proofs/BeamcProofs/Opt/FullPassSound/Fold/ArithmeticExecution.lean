@@ -23,7 +23,7 @@ theorem factValue_arithmetic_result {op : I64Op} {primitive : Prim}
   have select (left right : Int) : opInt (i64ArithmeticCode op) left right = op.eval left right := by
     cases op <;> rfl
   cases shape with
-  | boxed left right =>
+  | boxed left right _ =>
     exact ⟨left, right, rfl, by rw [select]; rfl⟩
   | mixed a b result notInts _ =>
     exact absurd ⟨rfl, fun ⟨x, y, same⟩ => notInts ⟨x, y, by simp_all⟩⟩ notMixed
@@ -72,8 +72,8 @@ theorem reference_arithmetic_fact {op : I64Op} {primitive : Prim}
     have equal := FactsProofs.V.int.inj (writes.symm.trans result)
     exact equal ▸ fits
   cases shape with
-  | boxed l r =>
-    exact core (factValue_arithmetic_result (.boxed l r) (by cases op <;> simp [boxedArithmetic])
+  | boxed l r fits =>
+    exact core (factValue_arithmetic_result (.boxed l r fits) (by cases op <;> simp [boxedArithmetic])
       (fun ⟨_, no⟩ => no ⟨l, r, rfl⟩) actual)
   | fixnum l r fits =>
     exact core (factValue_arithmetic_result (.fixnum l r fits) (by simp)

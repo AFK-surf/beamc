@@ -40,6 +40,18 @@ private theorem eval_pure_move (runtime : Runtime World) (caller : Nat)
        | (split_ifs <;> rfl)
        | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
 
+private theorem arithOutcome_at (process : Process World) (o : Option FullVal) :
+    arithOutcome process o = (pureArithOutcome o).at process := by
+  match o with
+  | none => rfl
+  | some (.int r) =>
+    simp only [arithOutcome, pureArithOutcome]
+    cases intFits r <;> rfl
+  | some (.floatBits _) => rfl
+  | some v =>
+    cases v
+    all_goals first | rfl | (simp only [arithOutcome, pureArithOutcome]; split <;> rfl)
+
 private theorem eval_pure_add (runtime : Runtime World) (caller : Nat)
     (process : Process World) (args : List FullVal) :
     Prim.eval runtime caller process .add args = (pureEval .add args).at process := by
@@ -49,7 +61,7 @@ private theorem eval_pure_add (runtime : Runtime World) (caller : Nat)
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
   all_goals (try rfl)
   dsimp only [pureEval, pureArith]
-  cases mixedArithmetic .add _ a b <;> rfl
+  exact arithOutcome_at _ _
 
 private theorem eval_pure_sub (runtime : Runtime World) (caller : Nat)
     (process : Process World) (args : List FullVal) :
@@ -60,7 +72,7 @@ private theorem eval_pure_sub (runtime : Runtime World) (caller : Nat)
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
   all_goals (try rfl)
   dsimp only [pureEval, pureArith]
-  cases mixedArithmetic .sub _ a b <;> rfl
+  exact arithOutcome_at _ _
 
 private theorem eval_pure_mul (runtime : Runtime World) (caller : Nat)
     (process : Process World) (args : List FullVal) :
@@ -71,7 +83,7 @@ private theorem eval_pure_mul (runtime : Runtime World) (caller : Nat)
   rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
   all_goals (try rfl)
   dsimp only [pureEval, pureArith]
-  cases mixedArithmetic .mul _ a b <;> rfl
+  exact arithOutcome_at _ _
 
 private theorem eval_pure_fixnumChecked (op : I64Op) (runtime : Runtime World) (caller : Nat)
     (process : Process World) (args : List FullVal) :

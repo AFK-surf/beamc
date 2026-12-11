@@ -8,8 +8,9 @@ open Spec FullSsa FullMachine
 def foldIntPrim (body : PrimBlock) : PrimBlock :=
   match body.args with
   | [.constant (.int lhs), .constant (.int rhs)] =>
+    -- A result that is not an integer term raises `system_limit`: leave it to the primitive.
     let replace (value : Int) : PrimBlock :=
-      { body with op := .move, args := [.constant (.int value)] }
+      if intFits value then { body with op := .move, args := [.constant (.int value)] } else body
     match body.op with
     | .add => replace (lhs + rhs)
     | .sub => replace (lhs - rhs)
@@ -31,7 +32,32 @@ theorem foldIntPrim_exec (runtime : Runtime World) (state : State World) (body :
   rcases body with ⟨op, args, replacements, failBlock⟩
   simp only [foldIntPrim]
   split
-  · cases op <;> rfl
+  · rename_i lhs rhs
+    have folded (iop : I64Op) (fits : intFits (iop.eval lhs rhs) = true) :
+        execPrim runtime state ⟨.move, [.constant (.int (iop.eval lhs rhs))], replacements, failBlock⟩ =
+          execPrim runtime state
+            ⟨iop.boxedPrim, [.constant (.int lhs), .constant (.int rhs)], replacements, failBlock⟩ := by
+      have boxed := Prim.eval_boxedPrim_int runtime state.currentModule state.process iop lhs rhs fits
+      have move : Prim.eval runtime state.currentModule state.process .move
+          [.int (iop.eval lhs rhs)] = .values [.int (iop.eval lhs rhs)] state.process [] := rfl
+      simp [execPrim, Operand.read, boxed, move]
+    cases op
+    case add =>
+      dsimp only
+      split
+      · exact folded .add ‹_›
+      · rfl
+    case sub =>
+      dsimp only
+      split
+      · exact folded .sub ‹_›
+      · rfl
+    case mul =>
+      dsimp only
+      split
+      · exact folded .mul ‹_›
+      · rfl
+    all_goals rfl
   · rfl
 
 theorem foldIntBlock_exec (runtime : Runtime World) (program : Program) (state : State World)

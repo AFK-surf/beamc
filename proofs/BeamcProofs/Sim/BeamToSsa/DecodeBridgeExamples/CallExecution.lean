@@ -10,6 +10,8 @@ open DecodeBridgeFixtures
 set_option maxHeartbeats 3000000
 set_option Elab.async false
 set_option maxRecDepth 4096
+-- The fixtures evaluate `+`, whose term-size check compares against `2 ^ (64 * 65535)`.
+set_option exponentiation.threshold 4194240
 
 private def localCallsSource : FullBeam.Program :=
   (projectModule linkage localCallsModule []).get (by with_unfolding_all rfl)

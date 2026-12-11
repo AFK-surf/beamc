@@ -10,6 +10,9 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
+-- `cbv` must not decide `intFits` on a symbolic integer: its bound is `2 ^ 4194240`.
+attribute [local cbv_opaque] intFits
+
 def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin⟩
 
 private theorem source_some (table : ssa.atoms.AtomTable) :
@@ -168,22 +171,41 @@ attribute [local cbv_eval] test_lt test_ge test_eq
       change (code 31)[pc]? = none at fetch
       simp only [LiftGuard.sourceStep, State.currentModule, fetch]
 
+/-- The three results are integer terms. A larger result raises `system_limit`
+(`Spec.arithOutcome`), so this fixture states the returns only under this premise. -/
+def ResultsFit (left right : Int) : Prop :=
+  intFits (left + right) = true ∧ intFits (left - right) = true ∧ intFits (left * right) = true
+
 private def afterArith (left right : Int) : State Unit :=
   let s := (initial 2 (.int left) (.int right)).atPc 6
   s.withRegs (((s.frame.regs.write 2 (.int (left + right))).write 3 (.int (left - right))).write
     4 (.int (left * right)))
 
-private theorem arith_prefix (table : ssa.atoms.AtomTable) (left right : Int) (fuel : Nat) :
+private theorem arith_prefix (table : ssa.atoms.AtomTable) (left right : Int) (fits : ResultsFit left right)
+    (fuel : Nat) :
     TracedStep.run (sourceStep table) (fuel + 4) (initial 2 (.int left) (.int right)) =
       TracedStep.run (sourceStep table) fuel (afterArith left right) := by
+  obtain ⟨fitsAdd, fitsSub, fitsMul⟩ := fits
+  -- `cbv` leaves the operations as `Int.add`, `Int.sub` and `Int.mul`.
+  have fitsAddRaw : intFits (left.add right) = true := fitsAdd
+  have fitsSubRaw : intFits (left.sub right) = true := fitsSub
+  have fitsMulRaw : intFits (left.mul right) = true := fitsMul
   conv_lhs => cbv
-  conv_rhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals conv_rhs => cbv
   all_goals with_unfolding_all rfl
 
-theorem source_results (table : ssa.atoms.AtomTable) (left right : Int) :
+theorem source_results (table : ssa.atoms.AtomTable) (left right : Int) (fits : ResultsFit left right) :
     resultsView (TracedStep.run (sourceStep table) 4 (initial 2 (.int left) (.int right))) [2, 3, 4] =
       ([], some (⟨31, 6⟩, outputs left right)) := by
-  rw [arith_prefix table left right 0]
+  rw [arith_prefix table left right fits 0]
   rfl
 
 private theorem returns_lt (table : ssa.atoms.AtomTable) (left right : Int) (lt : negative left = true) :
@@ -224,9 +246,9 @@ private theorem returns_remaining (table : ssa.atoms.AtomTable) (left right : In
   all_goals conv_lhs => cbv
   all_goals with_unfolding_all rfl
 
-theorem source_returns (table : ssa.atoms.AtomTable) (left right : Int) :
+theorem source_returns (table : ssa.atoms.AtomTable) (left right : Int) (fits : ResultsFit left right) :
     TracedStep.run (sourceStep table) 12 (initial 2 (.int left) (.int right)) = returned (selected left right) := by
-  rw [arith_prefix table left right 8]
+  rw [arith_prefix table left right fits 8]
   cases lt : negative left with
   | true => simpa only [selected, lt, ite_true] using returns_lt table left right lt
   | false =>

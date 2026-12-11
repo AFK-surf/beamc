@@ -766,7 +766,8 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
     have arguments : [CoreToFullSsa.operand entry code.sourceLeft,
         CoreToFullSsa.operand entry code.sourceRight].mapM (Operand.read s.frame.regs) =
           some [.int left.toInt, .int right.toInt] := by simp [entry, sourceLeft, sourceRight]
-    exact prim_step_with_result atSource arguments (boxed_arithmetic_eval ..) rfl
+    exact prim_step_with_result atSource arguments
+      (boxed_arithmetic_eval _ _ _ _ _ _ (intFits_int64_op _ _ _)) rfl
   · have boxAt : (target.blocks next.currentModule)[next.frame.point.pc]? =
         some (.prim ⟨.boxI64, [CoreToFullSsa.operand entry code.temporary], [dstSlot], none⟩) := by
       change (target.blocks atRaw.currentModule)[atRaw.frame.point.pc + 1]? = _

@@ -18,7 +18,9 @@ theorem checked_shadow (runtime : Runtime World) (caller : Nat) (p : Process Wor
       Prim.eval runtime caller p .boxI64 [.i64 raw] = .values [.int (op.eval a.toInt b.toInt)] p := by
   obtain ⟨raw, checked, boxed⟩ := LoopVersioning.checked_boxed_result runtime caller p op a b bound
   refine ⟨raw, checked, boxed.trans ?_⟩
-  cases op <;> rfl
+  have same : LoopVersioning.boxedArithmetic op = op.boxedPrim := by cases op <;> rfl
+  rw [same]
+  exact Prim.eval_boxedPrim_int _ _ _ op _ _ (intFits_int64_op op a b)
 
 /-- Arithmetic overflow transfers to the worker's sentinel block without
 modifying the process or adding any primitive event. -/

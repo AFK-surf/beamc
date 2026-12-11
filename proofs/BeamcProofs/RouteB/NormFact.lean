@@ -176,11 +176,18 @@ theorem by_fact_wrap_eq (hold : FactsHold table E) {o w : Nat} {op : I64Op}
     simp only [evalOp, opRow, pureEval, hin, and_self, ↓reduceIte]
 
 /-- **Exit removal, `Term`.** `Term` addition, subtraction and multiplication
-(`OP_ADD_TERM` / `OP_SUB_TERM` / `OP_MUL_TERM`) of two boxed integers do not fail; with a
-`SmallInt` fact on a `Term`-typed value, the value is a boxed integer. -/
-theorem term_arith_no_fail {o : Nat} (code : o = 1 ∨ o = 2 ∨ o = 13) (a b : Int) :
+(`OP_ADD_TERM` / `OP_SUB_TERM` / `OP_MUL_TERM`) of two boxed integers in the 64-bit range
+do not fail (the result is a term, so no `system_limit`); with a `SmallInt` fact on a
+`Term`-typed value, the value is a boxed integer in that range. R10: the 64-bit range premises
+`ha` / `hb` are not instantiated: this theorem has no callers. -/
+theorem term_arith_no_fail {o : Nat} (code : o = 1 ∨ o = 2 ∨ o = 13) (a b : Int)
+    (ha : a.natAbs ≤ 2 ^ 63) (hb : b.natAbs ≤ 2 ^ 63) :
     failsOp o (.int a) (some (.int b)) = some false := by
-  rcases code with rfl | rfl | rfl <;> simp [failsOp, opRow, pureEval, pureArith, mixedArithmetic]
+  have fa : Spec.intFits (a + b) = true := Spec.intFits_op_of_bounded .add ha hb
+  have fs : Spec.intFits (a - b) = true := Spec.intFits_op_of_bounded .sub ha hb
+  have fm : Spec.intFits (a * b) = true := Spec.intFits_op_of_bounded .mul ha hb
+  rcases code with rfl | rfl | rfl <;>
+    simp [failsOp, opRow, pureEval, pureArith, mixedArithmetic, pureArithOutcome, fa, fs, fm]
 
 /-- **Branch folding, raw condition.** A raw boolean whose fact is the atom `id` is
 `id = 1` (`ATOM_TRUE = 1`). -/

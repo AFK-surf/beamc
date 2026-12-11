@@ -327,7 +327,8 @@ private theorem arith_eval_boxed {runtime : Runtime World} {caller : Nat}
         cases eval
       | some written =>
         rw [mixed] at eval
-        cases eval
+        obtain ⟨v, hv, rfl, -, -⟩ := arithOutcome_values eval
+        cases hv
         cases List.mem_singleton.mp member
         unfold mixedArithmetic at mixed
         split at mixed

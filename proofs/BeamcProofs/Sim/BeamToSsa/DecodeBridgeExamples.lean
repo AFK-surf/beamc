@@ -12,6 +12,8 @@ open DecodeBridgeFixtures
 set_option maxHeartbeats 3000000
 set_option Elab.async false
 set_option maxRecDepth 4096
+-- The fixtures evaluate `+`, whose term-size check compares against `2 ^ (64 * 65535)`.
+set_option exponentiation.threshold 4194240
 
 /-- The 148-byte OTP 29 module exports `arith:sum/2`. Its code contains
 `gc_bif2` with `ImpT[0] = erlang:'+'/2`. -/

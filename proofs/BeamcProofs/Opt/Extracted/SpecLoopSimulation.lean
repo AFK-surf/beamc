@@ -22,7 +22,9 @@ theorem boxed_arithmetic (runtime : Runtime World) (caller : Nat) (process : Pro
     (op : I64Op) (a b : Int64) :
     (boxedOp op).eval runtime caller process [.int a.toInt, .int b.toInt] =
       .values [.int (op.eval a.toInt b.toInt)] process := by
-  cases op <;> rfl
+  have same : boxedOp op = op.boxedPrim := by cases op <;> rfl
+  rw [same]
+  exact Prim.eval_boxedPrim_int _ _ _ op _ _ (intFits_int64_op op a b)
 
 /-- The raw result and its boxed copy agree with the Erlang integer
 operation, including results beyond the fixnum range. -/

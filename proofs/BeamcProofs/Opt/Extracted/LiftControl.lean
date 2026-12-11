@@ -149,31 +149,45 @@ theorem arithmeticResult_int (kind : ssa.lift.ArithmeticOp) (lhs rhs : Int) :
     arithmeticResult kind (.int lhs) (.int rhs) = some (arithmeticValue lhs rhs kind) := by
   cases kind <;> rfl
 
-theorem lift_arithmetic (runtime : Runtime World)
-    (beam : FullBeam.Program) (ssap : FullSsa.Program) (source target : State World)
-    (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (link : CoreToFullSsa.Link)
-    (dst lhs rhs : ssa.ValId) (m n : U32) (args : Arguments)
-    (op : ssa.lift.ArithmeticOp) (emitted : ssa.SsaInstr)
-    (beamLhs beamRhs : FullBeam.Src) (beamDst : Nat) (x y : Int)
-    (run : ssa.lift.bif_instr dst m n args none (some op) = ok emitted)
-    (order : args.val = [lhs, rhs]) (typed : f.val_types.val[dst.val]? = some .Term)
-    (beamCode : (beam.code source.currentModule)[source.frame.point.pc]? =
-      some (.exec (arithmeticPrim op) [beamLhs, beamRhs] [beamDst]))
-    (layout : ∀ code, CoreToFullSsa.instr f base entry emitted link = some code →
-      (ssap.blocks target.currentModule)[target.frame.point.pc]? = some code)
-    (beamRead : [beamLhs, beamRhs].mapM (FullBeam.Src.read source.frame.regs) =
-      some [.int x, .int y])
-    (ssaRead : [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs].mapM
-      (FullSsa.Operand.read target.frame.regs) = some [.int x, .int y]) :
-    let value := arithmeticValue x y op
-    FullBeam.step runtime beam source =
-      .next [] (source.advance.withRegs (source.frame.regs.write beamDst value)) ∧
-    FullSsa.step runtime ssap target = .next []
-      (target.advance.withRegs (target.frame.regs.write (CoreToFullSsa.slot entry dst) value)) := by
-  have ssaCode := layout _ (arithmetic_projection f base entry link dst lhs rhs m n args op
-    emitted run order typed)
-  exact LiftPure.pure_steps runtime beam ssap source target (arithmeticPrim op) _ _ _ _ _ _
-    beamCode ssaCode beamRead ssaRead (by cases op <;> rfl) (by cases op <;> rfl)
+def arithmeticOp : ssa.lift.ArithmeticOp → I64Op
+  | .Add => .add
+  | .Sub => .sub
+  | .Mul => .mul
+
+theorem arithmeticPrim_eq (kind : ssa.lift.ArithmeticOp) :
+    arithmeticPrim kind = (arithmeticOp kind).boxedPrim := by
+  cases kind <;> rfl
+
+theorem arithmeticValue_eq (lhs rhs : Int) (kind : ssa.lift.ArithmeticOp) :
+    arithmeticValue lhs rhs kind = .int ((arithmeticOp kind).eval lhs rhs) := by
+  cases kind <;> rfl
+
+theorem arithmeticResult_eq (kind : ssa.lift.ArithmeticOp) (lhs rhs : FullVal) :
+    arithmeticResult kind lhs rhs =
+      mixedArithmetic (arithmeticOp kind).floatOp (arithmeticOp kind).eval lhs rhs := by
+  cases kind <;> rfl
+
+/-- `erlang:'+'`, `'-'` and `'*'`: the mixed-arithmetic result, `system_limit` for an
+integer result that is not a term, `badarith` for no result. -/
+theorem arithmeticPrim_eval {World : Type} (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (kind : ssa.lift.ArithmeticOp) (lhs rhs : FullVal) :
+    (arithmeticPrim kind).eval runtime caller process [lhs, rhs] =
+      arithOutcome process (arithmeticResult kind lhs rhs) := by
+  rw [arithmeticPrim_eq, Prim.eval_boxedPrim, arithmeticResult_eq]
+
+theorem arithmeticPrim_eval_int {World : Type} {runtime : Runtime World} {caller : Nat}
+    {process : Process World} {kind : ssa.lift.ArithmeticOp} {lhs rhs : Int}
+    (fits : intFits ((arithmeticOp kind).eval lhs rhs) = true) :
+    (arithmeticPrim kind).eval runtime caller process [.int lhs, .int rhs] =
+      .values [arithmeticValue lhs rhs kind] process [] := by
+  rw [arithmeticPrim_eq, arithmeticValue_eq]
+  exact Prim.eval_boxedPrim_int runtime caller process _ lhs rhs fits
+
+theorem arithClass_int {kind : ssa.lift.ArithmeticOp} {lhs rhs : Int}
+    (fits : intFits ((arithmeticOp kind).eval lhs rhs) = true) :
+    arithClass (arithmeticResult kind (.int lhs) (.int rhs)) = .ok (arithmeticValue lhs rhs kind) := by
+  rw [arithmeticResult_int, arithmeticValue_eq]
+  simp only [arithClass, fits, ↓reduceIte]
 
 theorem bif_emission {dst : ssa.ValId} {m n : U32} {args : Arguments} {fail : Option ssa.BlockId}
     {emitted : ssa.SsaInstr} (run : ssa.lift.bif_instr dst m n args fail none = ok emitted) :

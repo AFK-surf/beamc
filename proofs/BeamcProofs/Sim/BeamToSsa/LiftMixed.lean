@@ -330,16 +330,17 @@ theorem linked_edge_bindings {f : ssa.SsaFunction} {base : Nat} {entry : List ss
 private theorem arithmetic_outcome (runtime : Runtime World) (caller : Nat)
     (process : Process World) (kind : ssa.lift.ArithmeticOp) (lhs rhs : FullVal) :
     (LiftControl.arithmeticPrim kind).eval runtime caller process [lhs, rhs] =
-      match LiftControl.arithmeticResult kind lhs rhs with
-      | some value => .values [value] process []
-      | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process [] := by
-  cases kind <;> rfl
+      match arithClass (LiftControl.arithmeticResult kind lhs rhs) with
+      | .ok value => .values [value] process []
+      | .error exception => .failed exception process [] := by
+  rw [LiftControl.arithmeticPrim_eval, arithOutcome_eq_class]
+  cases arithClass (LiftControl.arithmeticResult kind lhs rhs) <;> rfl
 
 private theorem nil_prepend (step : TracedStep (State World)) : TracedStep.prepend [] step = step := by
   cases step <;> rfl
 
-/-- Both machines use the same integer result or raise `badarith` on the
-same non-integer operand. On failure the machines unwind their respective
+/-- Both machines use the same result, or raise the same exception: `badarith`
+on a non-number operand, `system_limit` on an integer result that is not a term. On failure the machines unwind their respective
 frames. The caller must relate their handlers and saved frames to extend
 this local theorem through an exception. -/
 theorem arithmetic_steps (runtime : Runtime World) (source : LiftGuard.SourceProgram)
@@ -353,22 +354,21 @@ theorem arithmetic_steps (runtime : Runtime World) (source : LiftGuard.SourcePro
       (.prim ⟨LiftControl.arithmeticPrim kind, operands, [targetDst], none⟩)))
     (sourceRead : src.mapM (FullBeam.Src.read before.frame.regs) = some [lhs, rhs])
     (targetRead : operands.mapM (FullSsa.Operand.read target.frame.regs) = some [lhs, rhs]) :
-    match LiftControl.arithmeticResult kind lhs rhs with
-    | some value =>
+    match arithClass (LiftControl.arithmeticResult kind lhs rhs) with
+    | .ok value =>
       LiftGuard.sourceStep runtime source before =
         .next [] (before.advance.withRegs (before.frame.regs.write sourceDst value)) ∧
       LiftSsaExt.step runtime program target =
         .next [] (target.advance.withRegs (target.frame.regs.write targetDst value))
-    | none =>
-      let exception : Exception := ⟨.error, .atom atomBadarith, .nil⟩
+    | .error exception =>
       LiftGuard.sourceStep runtime source before = before.raise exception ∧
       LiftSsaExt.step runtime program target = target.raise exception := by
   have beamStep := LiftGuard.source_fetch_reference runtime source before sourceAt
   simp only [beamStep, FullBeam.exec, sourceRead, LiftSsaExt.step_of_fetch runtime program target targetAt, LiftSsaExt.exec,
     FullSsa.exec, FullSsa.execPrim, targetRead, arithmetic_outcome]
-  cases LiftControl.arithmeticResult kind lhs rhs with
-  | none => constructor <;> simp [nil_prepend]
-  | some value =>
+  cases arithClass (LiftControl.arithmeticResult kind lhs rhs) with
+  | error exception => constructor <;> simp [nil_prepend]
+  | ok value =>
     constructor <;> simp [nil_prepend, RegFile.writeMany,
       FullSsa.bindResults, State.advance, State.atPc, State.withRegs]
 
@@ -413,7 +413,7 @@ theorem unhandled_badarith (runtime : Runtime World) (source : LiftGuard.SourceP
       LiftSsaExt.step runtime program t = .done [.evExit exception] (.exited exception) :=
     ⟨failure.1.trans (unwind_unhandled _ _ _ _ noSourceHandler noSourceSaved),
       failure.2.trans (unwind_unhandled _ _ _ _ noTargetHandler noTargetSaved)⟩
-  simp only [fails] at step
+  simp only [fails, arithClass] at step
   exact finish step
 
 /-- Match the source guard's pass or fail transition with the real boolean
@@ -2312,6 +2312,7 @@ theorem matched_integer_arithmetic (runtime : Runtime World) {core : ssa.SsaProg
       (.prim ⟨LiftControl.arithmeticPrim kind, operands, [targetDst], none⟩)))
     (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some [.int lhs, .int rhs])
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some [.int lhs, .int rhs])
+    (small : intFits ((LiftControl.arithmeticOp kind).eval lhs rhs) = true)
     (agreement : StatesAgree core program s t)
     (active : FrameSite core
       (s.advance.withRegs (s.frame.regs.write sourceDst (LiftControl.arithmeticValue lhs rhs kind))).frame
@@ -2325,7 +2326,7 @@ theorem matched_integer_arithmetic (runtime : Runtime World) {core : ssa.SsaProg
       StatesAgree core program s' t' := by
   have steps := arithmetic_steps runtime source program s t kind src operands
     sourceDst targetDst (.int lhs) (.int rhs) sourceAt targetAt sourceRead targetRead
-  simp only [LiftControl.arithmeticResult_int] at steps
+  simp only [LiftControl.arithClass_int small] at steps
   obtain ⟨beamRun, ssaRun⟩ := steps
   exact ⟨beamRun, ObservedSteps.pair_step beamRun ssaRun rfl, ssaRun, .inl active, agreement.saved, agreement.process⟩
 
@@ -2993,6 +2994,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
         (.prim ⟨LiftControl.arithmeticPrim kind, operands, [targetDst], none⟩)) →
       src.mapM (FullBeam.Src.read s.frame.regs) = some [.int lhs, .int rhs] →
       operands.mapM (FullSsa.Operand.read t.frame.regs) = some [.int lhs, .int rhs] →
+      intFits ((LiftControl.arithmeticOp kind).eval lhs rhs) = true →
       FrameSite core
         (s.advance.withRegs (s.frame.regs.write sourceDst (LiftControl.arithmeticValue lhs rhs kind))).frame
         (t.advance.withRegs (t.frame.regs.write targetDst (LiftControl.arithmeticValue lhs rhs kind))).frame →
@@ -3120,9 +3122,9 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
-  | arithmetic kind sourceAt targetAt sourceRead targetRead active =>
+  | arithmetic kind sourceAt targetAt sourceRead targetRead small active =>
     obtain ⟨ran, observed, targetStep, agrees⟩ := matched_integer_arithmetic runtime source program s t
-      kind _ _ _ _ _ _ sourceAt targetAt sourceRead targetRead agreement active
+      kind _ _ _ _ _ _ sourceAt targetAt sourceRead targetRead small agreement active
     rw [ran] at step
     cases step
     exact ⟨[], _, observed, .emitted (.single targetStep), agrees, .cons targetStep (.nil _)⟩

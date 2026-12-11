@@ -41,7 +41,11 @@ inductive RegionRowRewrite : Option Block → Option Block → Prop where
   | trans {before middle after : Option Block}
       (first : RegionRowRewrite before middle) (second : RegionRowRewrite middle after) :
       RegionRowRewrite before after
-  | boxedArithmetic (op : I64Op) (left right : Int) (dst : Nat) (failure : Option Nat) :
+  /-- Folding boxed `+ - *` of two integer constants. `fits`: the result is an integer term
+  (otherwise the primitive raises `system_limit`, so the row cannot fold). R10: not
+  instantiated: `exec_eq` consumes this constructor, but no proof produces it yet. -/
+  | boxedArithmetic (op : I64Op) (left right : Int) (dst : Nat) (failure : Option Nat)
+      (fits : intFits (op.eval left right) = true) :
       RegionRowRewrite
         (some (.prim ⟨Fold.boxedArithmetic op, [.constant (.int left), .constant (.int right)],
           [dst], failure⟩))
@@ -108,11 +112,11 @@ private theorem RegionRowRewrite.exec_eq {World : Type} (runtime : Runtime World
   induction checked with
   | unchanged => rfl
   | trans _ _ first second => exact first.trans second
-  | boxedArithmetic op left right dst failure =>
+  | boxedArithmetic op left right dst failure fits =>
     let original : PrimBlock := ⟨Fold.boxedArithmetic op,
       [.constant (.int left), .constant (.int right)], [dst], failure⟩
     exact (Fold.materialize_primitive_value (s := state) (p := original) rfl
-      (Fold.boxed_arithmetic_eval op left right runtime state.currentModule state.process) rfl).symm
+      (Fold.boxed_arithmetic_eval op left right runtime state.currentModule state.process fits) rfl).symm
   | checkedArithmetic op left right dst failure fits =>
     let original : PrimBlock := ⟨.checkedI64 op,
       [.constant (.i64 left), .constant (.i64 right)], [dst], failure⟩

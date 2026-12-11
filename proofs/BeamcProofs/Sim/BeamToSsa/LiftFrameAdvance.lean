@@ -110,7 +110,7 @@ theorem FramePlacement.appended_fetch {core : ssa.SsaProgram} {s t : Frame} (sit
 
 /-- A production arithmetic dispatch at a live placement is a covered local
 step. The target instruction and the successor placement come from the actual
-emission; the caller supplies the operand reads and the new register relation. -/
+emission; the caller supplies the operand reads and the new register relation. R10: the `small` premise (`intFits` of the result) is not instantiated: this theorem has no callers. -/
 theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
@@ -130,6 +130,7 @@ theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftG
     (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some [.int left, .int right])
     (targetRead : [CoreToFullSsa.operand site.entry.params.val lhs, CoreToFullSsa.operand site.entry.params.val rhs].mapM
       (FullSsa.Operand.read t.frame.regs) = some [.int left, .int right])
+    (small : intFits ((LiftControl.arithmeticOp kind).eval left right) = true)
     (sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1))
     (registers : LiftFrame.RegistersAgree after site.entry.params.val
       (s.frame.regs.write sourceDst (LiftControl.arithmeticValue left right kind))
@@ -146,7 +147,7 @@ theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftG
       (LiftControl.arithmetic_projection site.fn site.base site.entry.params.val (CoreToFullSsa.programLink core)
         dst lhs rhs 0#u32 0#u32 (alloc.vec.Vec.from [lhs, rhs] (by scalar_tac)) kind instruction
         (shape ▸ arithmetic_bif rfl kind) rfl typed))
-    sourceRead targetRead
+    sourceRead targetRead small
     ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
       (by simp [State.advance, State.atPc, State.withRegs, appended]) registers registerWidth handlers⟩
 

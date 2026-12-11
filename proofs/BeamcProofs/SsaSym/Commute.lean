@@ -197,7 +197,7 @@ theorem fail_rel (runtime : Runtime World) (s : State World) (fb : Option Nat) (
 /-- **Commutation of two adjacent floating rows** (Front K, v0). Neither row reads the
 other's destination, the destinations differ, neither row's exit is the second row's pc,
 both rows are settled, and when *both* fail they leave through the same exit with the same
-exception (`failsOp_exception`). A row that never fails, such as a comparison, a tuple read
+exception (`failExc`). A row that never fails, such as a comparison, a tuple read
 or a cons projection whose `failBlock` is `none`, may sit next to a checked operation with
 an overflow exit. Then both orders reach related results: equal traces, process, handlers
 and stacks, and registers equal except possibly on the two destinations. When both rows

@@ -26,18 +26,17 @@ theorem execPrim_op (runtime : Runtime World) (s : State World) (body : PrimBloc
       | some true, _ =>
         match body.failBlock with
         | some target => jump runtime s target
-        | none => s.raise badarithExc
+        | none => s.raise (failExc o va vb)
       | _, _ => .stuck := by
   rw [execPrim_pure runtime s body (opRow_pure row) single, reads]
   dsimp only
-  unfold failsOp evalOp
+  unfold failsOp evalOp failExc
   rw [row]
   dsimp only
   cases ev : pureEval body.op args with
   | values vs =>
     rcases vs with _ | ⟨v, _ | ⟨w, rest⟩⟩ <;> rfl
   | failed exc =>
-    obtain ⟨rfl, _⟩ := failsOp_exception row ev
     rfl
   | malformed => rfl
 
@@ -131,7 +130,11 @@ theorem denote_opPair {ar : Arena} (E : Env) (wf : ar.WF) {o sa sb : Nat}
       denoteFails r₂.1 E r₂.2 =
         (match denote ar E sa, denote ar E sb with
           | some va, some vb => failsOp o va (some vb)
-          | _, _ => none) := by
+          | _, _ => none) ∧
+      denoteFailExc r₂.1 E r₂.2 =
+        (match denote ar E sa, denote ar E sb with
+          | some va, some vb => failExc o va (some vb)
+          | _, _ => badarithExc) := by
   intro r₁ r₂
   have nb : sb ≠ NONE := by omega
   have pre₁ : ar <+: r₁.1 := intern_prefix ar _
@@ -140,12 +143,16 @@ theorem denote_opPair {ar : Arena} (E : Env) (wf : ar.WF) {o sa sb : Nat}
   have wf₁ : r₁.1.WF := intern_wf wf ⟨ha, Or.inr hb⟩
   have wf₂ : r₂.1.WF := intern_wf wf₁ ⟨by omega, Or.inr (by omega)⟩
   have i₁ : r₁.2 < r₁.1.length := (intern_index ar _).1
-  refine ⟨pre₁.trans pre₂, wf₂, ?_, ?_⟩
+  refine ⟨pre₁.trans pre₂, wf₂, ?_, ?_, ?_⟩
   · rw [denote_prefix E pre₂ _ i₁, denote_op E wf₁ (intern_get ar _),
       denote_prefix E pre₁ _ ha, denote_prefix E pre₁ _ hb]
     simp only [if_neg nb]
     rcases denote ar E sa with _ | va <;> rcases denote ar E sb with _ | vb <;> rfl
   · rw [denoteFails_fails E wf₂ (intern_get r₁.1 _),
+      denote_prefix E (pre₁.trans pre₂) _ ha, denote_prefix E (pre₁.trans pre₂) _ hb]
+    simp only [if_neg nb]
+    rcases denote ar E sa with _ | va <;> rcases denote ar E sb with _ | vb <;> rfl
+  · rw [denoteFailExc_fails E wf₂ (intern_get r₁.1 _),
       denote_prefix E (pre₁.trans pre₂) _ ha, denote_prefix E (pre₁.trans pre₂) _ hb]
     simp only [if_neg nb]
     rcases denote ar E sa with _ | va <;> rcases denote ar E sb with _ | vb <;> rfl
@@ -163,6 +170,9 @@ theorem sound_opRow (runtime : Runtime World) (p : Program) (s : State World)
     (dfl : denoteFails ar' E fl = (match denote ar E sa, denote ar E sb with
           | some va, some vb => failsOp o va (some vb)
           | _, _ => none))
+    (dexc : denoteFailExc ar' E fl = (match denote ar E sa, denote ar E sb with
+          | some va, some vb => failExc o va (some vb)
+          | _, _ => badarithExc))
     (hrow : ∀ va vb, opRow o va (some vb) = some (P, [va, vb]))
     (hk : (k = .fallible ∧ ∃ t, exit = some t ∧ fb = some (blockPc f base t.val)) ∨
       (k = .raising ∧ exit = none ∧ fb = none)) :
@@ -185,7 +195,7 @@ theorem sound_opRow (runtime : Runtime World) (p : Program) (s : State World)
     unfold execPrim
     rcases none_read with h | h <;>
       simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.operand, Operand.read, h]
-  rw [da, db] at dsym dfl
+  rw [da, db] at dsym dfl dexc
   rcases hk with ⟨rfl, t, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
   · unfold InstrSound
     dsimp only
@@ -206,7 +216,7 @@ theorem sound_opRow (runtime : Runtime World) (p : Program) (s : State World)
         rcases x with _ | _ | _ <;> rcases y with _ | _ <;> rfl
   · unfold InstrSound
     dsimp only
-    rw [dsym, dfl]
+    rw [dsym, dfl, dexc]
     cases hva : s.frame.regs (slot entry lhs) with
     | none => exact stuck_eq (Or.inl hva)
     | some va =>
@@ -250,7 +260,7 @@ theorem failsOp_total {o : Nat} {a : FullVal} {b : Option FullVal}
     failsOp o a b ≠ some true := by
   intro fails
   obtain ⟨p, args, exc, row, failed⟩ := (failsOp_true_iff o a b).mp fails
-  exact h (failsOp_exception row failed).2
+  exact h (failsOp_partial row failed)
 
 /-- Soundness of a never-failing operation row. -/
 theorem sound_total (runtime : Runtime World) (p : Program) (s : State World)
@@ -491,7 +501,7 @@ theorem sound_Add {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
       simp only [Bool.and_eq_true] at hI
       exact (hasType_iff f dst .I64).mp hI.1.1
     rw [hd] at lowered
-    obtain ⟨_, _, dsym, dfl⟩ := denote_opPair (o := OP_ADD_I64) E wf ha hb bound
+    obtain ⟨_, _, dsym, dfl, dexc⟩ := denote_opPair (o := OP_ADD_I64) E wf ha hb bound
     cases ov with
     | none =>
       unfold_c2f continuation at lowered
@@ -518,7 +528,7 @@ theorem sound_Add {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
         · simp only [hblk, hp, List.isEmpty_nil, Option.bind_eq_bind, Option.bind_some,
             Option.pure_def, if_true, Option.some.injEq] at lowered
           subst lowered
-          exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl)
+          exact sound_opRow runtime p s da db dsym dfl dexc (fun _ _ => rfl)
             (Or.inl ⟨rfl, t, rfl, rfl⟩)
         · simp [hblk, hp] at lowered
   · rw [if_neg hI]
@@ -537,8 +547,8 @@ theorem sound_Add {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def,
         Option.some.injEq] at lowered
       subst lowered
-      obtain ⟨_, _, dsym, dfl⟩ := denote_opPair (o := OP_ADD_TERM) E wf ha hb bound
-      exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
+      obtain ⟨_, _, dsym, dfl, dexc⟩ := denote_opPair (o := OP_ADD_TERM) E wf ha hb bound
+      exact sound_opRow runtime p s da db dsym dfl dexc (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
     · rw [if_neg hT]
       simp [InstrSound, InstrSym.other]
 
@@ -565,7 +575,7 @@ theorem sound_Sub {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
       simp only [Bool.and_eq_true] at hI
       exact (hasType_iff f dst .I64).mp hI.1.1
     rw [hd] at lowered
-    obtain ⟨_, _, dsym, dfl⟩ := denote_opPair (o := OP_SUB_I64) E wf ha hb bound
+    obtain ⟨_, _, dsym, dfl, dexc⟩ := denote_opPair (o := OP_SUB_I64) E wf ha hb bound
     cases ov with
     | none =>
       unfold_c2f continuation at lowered
@@ -592,7 +602,7 @@ theorem sound_Sub {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
         · simp only [hblk, hp, List.isEmpty_nil, Option.bind_eq_bind, Option.bind_some,
             Option.pure_def, if_true, Option.some.injEq] at lowered
           subst lowered
-          exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl)
+          exact sound_opRow runtime p s da db dsym dfl dexc (fun _ _ => rfl)
             (Or.inl ⟨rfl, t, rfl, rfl⟩)
         · simp [hblk, hp] at lowered
   · rw [if_neg hI]
@@ -611,8 +621,8 @@ theorem sound_Sub {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def,
         Option.some.injEq] at lowered
       subst lowered
-      obtain ⟨_, _, dsym, dfl⟩ := denote_opPair (o := OP_SUB_TERM) E wf ha hb bound
-      exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
+      obtain ⟨_, _, dsym, dfl, dexc⟩ := denote_opPair (o := OP_SUB_TERM) E wf ha hb bound
+      exact sound_opRow runtime p s da db dsym dfl dexc (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
     · rw [if_neg hT]
       simp [InstrSound, InstrSym.other]
 
@@ -639,7 +649,7 @@ theorem sound_Mul {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
       simp only [Bool.and_eq_true] at hI
       exact (hasType_iff f dst .I64).mp hI.1.1
     rw [hd] at lowered
-    obtain ⟨_, _, dsym, dfl⟩ := denote_opPair (o := OP_MUL_I64) E wf ha hb bound
+    obtain ⟨_, _, dsym, dfl, dexc⟩ := denote_opPair (o := OP_MUL_I64) E wf ha hb bound
     cases ov with
     | none =>
       unfold_c2f continuation at lowered
@@ -666,7 +676,7 @@ theorem sound_Mul {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
         · simp only [hblk, hp, List.isEmpty_nil, Option.bind_eq_bind, Option.bind_some,
             Option.pure_def, if_true, Option.some.injEq] at lowered
           subst lowered
-          exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl)
+          exact sound_opRow runtime p s da db dsym dfl dexc (fun _ _ => rfl)
             (Or.inl ⟨rfl, t, rfl, rfl⟩)
         · simp [hblk, hp] at lowered
   · rw [if_neg hI]
@@ -685,8 +695,8 @@ theorem sound_Mul {dst lhs rhs : ssa.ValId} {ov : Option ssa.BlockId}
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def,
         Option.some.injEq] at lowered
       subst lowered
-      obtain ⟨_, _, dsym, dfl⟩ := denote_opPair (o := OP_MUL_TERM) E wf ha hb bound
-      exact sound_opRow runtime p s da db dsym dfl (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
+      obtain ⟨_, _, dsym, dfl, dexc⟩ := denote_opPair (o := OP_MUL_TERM) E wf ha hb bound
+      exact sound_opRow runtime p s da db dsym dfl dexc (fun _ _ => rfl) (Or.inr ⟨rfl, rfl, rfl⟩)
     · rw [if_neg hT]
       simp [InstrSound, InstrSym.other]
 

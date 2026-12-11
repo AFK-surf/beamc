@@ -9,6 +9,9 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
+-- `cbv` must not decide `intFits` on a symbolic integer: its bound is `2 ^ 4194240`.
+attribute [local cbv_opaque] intFits
+
 private theorem target_some : (LiftSsaExt.program compiledProgram ClosureCall.external).isSome = true := by
   with_unfolding_all rfl
 
@@ -117,17 +120,30 @@ private def afterArith (left right : Int) : State Unit :=
   s.withRegs (((s.frame.regs.write 16 (.int (left + right))).write 17 (.int (left - right))).write
     18 (.int (left * right)))
 
-private theorem arith_prefix (left right : Int) (fuel : Nat) :
+private theorem arith_prefix (left right : Int) (fits : ResultsFit left right) (fuel : Nat) :
     TracedStep.run targetStep (fuel + 5) (initial 0 (.int left) (.int right)) =
       TracedStep.run targetStep fuel (afterArith left right) := by
+  obtain ⟨fitsAdd, fitsSub, fitsMul⟩ := fits
+  -- `cbv` leaves the operations as `Int.add`, `Int.sub` and `Int.mul`.
+  have fitsAddRaw : intFits (left.add right) = true := fitsAdd
+  have fitsSubRaw : intFits (left.sub right) = true := fitsSub
+  have fitsMulRaw : intFits (left.mul right) = true := fitsMul
   conv_lhs => cbv
-  conv_rhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals try simp only [fitsAddRaw, fitsSubRaw, fitsMulRaw, fitsAdd, fitsSub, fitsMul, ↓reduceIte]
+  all_goals try conv_lhs => cbv
+  all_goals conv_rhs => cbv
   all_goals with_unfolding_all rfl
 
-theorem target_results (left right : Int) :
+theorem target_results (left right : Int) (fits : ResultsFit left right) :
     resultsView (TracedStep.run targetStep 5 (initial 0 (.int left) (.int right))) [16, 17, 18] =
       ([], some (⟨31, 5⟩, outputs left right)) := by
-  rw [arith_prefix left right 0]
+  rw [arith_prefix left right fits 0]
   rfl
 
 private theorem returns_lt (left right : Int) (lt : negative left = true) :
@@ -168,9 +184,9 @@ private theorem returns_remaining (left right : Int) (lt : negative left = false
   all_goals conv_lhs => cbv
   all_goals with_unfolding_all rfl
 
-theorem target_returns (left right : Int) :
+theorem target_returns (left right : Int) (fits : ResultsFit left right) :
     TracedStep.run targetStep 15 (initial 0 (.int left) (.int right)) = returned (selected left right) := by
-  rw [arith_prefix left right 10]
+  rw [arith_prefix left right fits 10]
   cases lt : negative left with
   | true => simpa only [selected, lt, ite_true] using returns_lt left right lt
   | false =>

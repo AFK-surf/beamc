@@ -107,7 +107,7 @@ theorem specialized_arithmetic_pairing (runtime : Runtime World)
     have reads : [boxedLeft, boxedRight].mapM (Operand.read s.frame.regs) =
         some [.int left.toInt, .int right.toInt] := by simp [oldLeft, oldRight]
     change execPrim runtime s ⟨boxedArithmetic op, [boxedLeft, boxedRight], [dst], none⟩ = _
-    simp only [execPrim, reads, boxed_arithmetic_eval]
+    simp only [execPrim, reads, boxed_arithmetic_eval _ _ _ _ _ _ (intFits_int64_op op left right)]
     rfl
   · change (t.frame.regs.write fresh (.i64 value)).write dst result fresh = _
     have separate : dst ≠ fresh := by omega

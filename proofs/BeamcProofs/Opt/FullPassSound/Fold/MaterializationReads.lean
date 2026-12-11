@@ -70,6 +70,25 @@ private theorem materialized_raw_range {f : ssa.SsaFunction} {fi : Usize} {facts
       | (cases ‹I64Op› <;> cases shape)
   · cases op <;> cases removed <;> assumption
 
+/-- A value whose fact passes the production `is_int` test is a 64-bit integer. -/
+private theorem is_int_bounds {facts : opt.facts.Facts} {fi : Usize} {v : ssa.ValId} {a : Int}
+    (isInt : opt.fold.is_int facts fi v = ok true)
+    (holds : ∀ fact, opt.facts.Facts.val facts fi v = ok fact → gamma fact (factValue (.int a))) :
+    a.natAbs ≤ 2 ^ 63 := by
+  unfold opt.fold.is_int at isInt
+  rw [BeamcProofs.Ssa.bind_eq_ok] at isInt
+  obtain ⟨fact, lookup, rest⟩ := isInt
+  have holdsFact := holds fact lookup
+  rw [FactsProofs.int_range_eq, bind_ok] at rest
+  cases fact
+  case SmallInt lo hi =>
+    simp only [factValue, gamma] at holdsFact
+    have low : -(2 : Int) ^ 63 ≤ lo.val := by scalar_tac
+    have high : hi.val ≤ (2 : Int) ^ 63 - 1 := by scalar_tac
+    norm_num at low high ⊢
+    omega
+  all_goals simp at rest
+
 /-- Once the used representation is known, the production guard and the
 actual operand facts supply the successful reference evaluation. -/
 theorem materialization_evaluates_from_reads {f checkedIn : ssa.SsaFunction} {base : Nat}
@@ -79,6 +98,7 @@ theorem materialization_evaluates_from_reads {f checkedIn : ssa.SsaFunction} {ba
     (operands : MaterializationReads f entry state.frame.regs dst instruction)
     (guarded : ∃ checked, (checked = instruction ∨ ClearedOverflow fi facts instruction checked) ∧
       MaterializationGuard checkedIn fi facts checked)
+    (sameTypes : checkedIn.val_types = f.val_types)
     (wellFormed : FactRowsWellFormed facts.vals)
     (valid : ∀ {id fact value}, operand entry id ∈ body.args →
       opt.facts.Facts.val facts fi id = ok fact →
@@ -100,7 +120,28 @@ theorem materialization_evaluates_from_reads {f checkedIn : ssa.SsaFunction} {ba
     exact comparison_materialization_evaluates (equality := equality) compiled typed left right
   | @boxedArithmetic lhs rhs left right op failure typed readLeft readRight =>
     cases failure with
-    | none => exact boxed_arithmetic_materialization compiled typed readLeft readRight
+    | none =>
+      obtain ⟨checked, source, guard⟩ := guarded
+      have same : checked = arithmeticInstruction op dst lhs rhs none := by
+        rcases source with same | cleared
+        · exact same
+        · cases op <;> cases cleared
+      subst same
+      have ints : opt.fold.is_int facts fi lhs = ok true ∧ opt.fold.is_int facts fi rhs = ok true := by
+        generalize shape : arithmeticInstruction op dst lhs rhs none = instruction at guard
+        cases op <;> cases guard <;> (try cases ‹Bool›) <;> (try cases ‹I64Op›) <;> (try cases shape)
+        all_goals
+          rcases ‹_ ∨ _› with i64 | both
+          · rw [sameTypes, typed] at i64; cases i64
+          · exact both
+      obtain ⟨exit, shape⟩ := reference_arithmetic_body compiled
+      have reads := shape
+      cases Block.prim.inj reads
+      have leftBound := is_int_bounds ints.1 fun fact lookup => valid List.mem_cons_self lookup readLeft
+      have rightBound := is_int_bounds ints.2 fun fact lookup =>
+        valid (List.mem_cons_of_mem _ List.mem_cons_self) lookup readRight
+      exact boxed_arithmetic_materialization compiled typed readLeft readRight
+        (intFits_op_of_bounded op leftBound rightBound)
     | some failure =>
       obtain ⟨checked, tests, enabled⟩ := guarded
       obtain ⟨leftFact, rightFact, _, leftAt, rightAt, range⟩ := materialized_raw_range tests enabled

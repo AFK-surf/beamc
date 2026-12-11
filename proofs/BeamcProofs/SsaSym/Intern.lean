@@ -95,4 +95,29 @@ theorem denoteFails_fails {ar : Arena} (E : Env) (wf : ar.WF) {i o a b : Nat}
     · rw [if_neg hn, if_neg hn, if_pos (bi.resolve_left hn)]
       cases denote ar E b <;> rfl
 
+/-- The exception of `Fails(o, a, b)` in a well-formed arena. -/
+theorem denoteFailExc_fails {ar : Arena} (E : Env) (wf : ar.WF) {i o a b : Nat}
+    (node : ar[i]? = some (.fails o a b)) :
+    denoteFailExc ar E i =
+      match denote ar E a with
+      | none => badarithExc
+      | some va =>
+        if b = NONE then failExc o va none
+        else match denote ar E b with
+          | none => badarithExc
+          | some vb => failExc o va (some vb) := by
+  obtain ⟨ai, bi⟩ := wf i o a b (Or.inr node)
+  unfold denoteFailExc
+  rw [node]
+  dsimp only
+  rw [if_pos ai]
+  cases denote ar E a with
+  | none => rfl
+  | some va =>
+    dsimp only
+    by_cases hn : b = NONE
+    · rw [if_pos hn, if_pos hn]
+    · rw [if_neg hn, if_neg hn, if_pos (bi.resolve_left hn)]
+      cases denote ar E b <;> rfl
+
 end BeamcProofs.SsaSym

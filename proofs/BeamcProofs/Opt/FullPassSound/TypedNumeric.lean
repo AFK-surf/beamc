@@ -103,7 +103,8 @@ private theorem boxed_result {o : I64Op} {runtime : Runtime World} {caller : Nat
       cases evaluated
     | some v =>
       rw [mixed] at evaluated
-      cases evaluated
+      obtain ⟨_, same, rfl, -, -⟩ := arithOutcome_values evaluated
+      cases same
       refine ⟨v, rfl, ?_⟩
       unfold mixedArithmetic at mixed
       split at mixed

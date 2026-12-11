@@ -161,7 +161,10 @@ theorem overflow_and_rewind {runtime : Runtime World} {program : Program}
   simpa only [List.append_nil] using Steps.next reached (Steps.next restored (Steps.refl _))
 
 /-- A linked generic continuation executes the original additions at its
-actual FullSsa locations, allowing internal work between additions. -/
+actual FullSsa locations, allowing internal work between additions. Each addition's
+result is an integer term (`intFits`; otherwise it raises `system_limit`). R10: the
+`intFits` premise of `add` is not instantiated: no proof constructs `BoxedExecution`;
+it is only destructed (`BoxedExecution.sound`, `overflow_replay_value`). -/
 inductive BoxedExecution (runtime : Runtime World) (program : Program) :
     State World → Int → List Int64 → Int → State World → Prop where
   | done (s : State World) (acc : Int) : BoxedExecution runtime program s acc [] acc s
@@ -173,6 +176,7 @@ inductive BoxedExecution (runtime : Runtime World) (program : Program) :
       CoreToFullSsa.codeAt program s = some (.prim ⟨.add, [lhs, rhs], [dst], failure⟩) →
       lhs.read s.frame.regs = some (.int acc) →
       rhs.read s.frame.regs = some (.int x.toInt) →
+      intFits (acc + x.toInt) = true →
       BoxedExecution runtime program
         (s.advance.withRegs (s.frame.regs.write dst (.int (acc + x.toInt))))
         (acc + x.toInt) xs value last →
@@ -189,10 +193,11 @@ theorem BoxedExecution.sound {runtime : Runtime World} {program : Program}
     obtain ⟨exactValue, trace, silent, walked⟩ := ih
     have initial := earlier.execution.1
     exact ⟨exactValue, _, by rw [eraseRuntimeEvents_append, erase_charges, silent, List.nil_append], initial.append walked⟩
-  | @add s last acc x xs value lhs rhs dst failure code left right _ ih =>
+  | @add s last acc x xs value lhs rhs dst failure code left right fits _ ih =>
     obtain ⟨exactValue, trace, silent, walked⟩ := ih
     have actual := primitive_step runtime program s code (args := [.int acc, .int x.toInt])
-      (result := .int (acc + x.toInt)) (by simp [left, right]) rfl
+      (result := .int (acc + x.toInt)) (by simp [left, right])
+      (Prim.eval_boxedPrim_int runtime _ _ .add acc x.toInt fits)
     exact ⟨by simpa [Int.add_assoc] using exactValue, trace, silent, Steps.next actual walked⟩
 
 -- Relate the original accumulator to the group cursor after recovery and

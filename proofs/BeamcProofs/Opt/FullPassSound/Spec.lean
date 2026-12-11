@@ -34,7 +34,9 @@ theorem checked_boxed_result (runtime : Runtime World) (caller : Nat) (process :
     have sameBoxed :
         Prim.eval runtime caller process (boxedArithmetic op) [.int lhs.toInt, .int rhs.toInt] =
           .values [.int result] process [] := by
-      cases op <;> rfl
+      have same : boxedArithmetic op = op.boxedPrim := by cases op <;> rfl
+      rw [same]
+      exact Prim.eval_boxedPrim_int runtime caller process op _ _ (intFits_int64_op op lhs rhs)
     rw [sameBoxed]
     change PrimOutcome.values [.int (Int64.ofInt result).toInt] process [] = _
     rw [exactValue]

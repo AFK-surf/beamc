@@ -49,9 +49,13 @@ theorem arithmetic_success {op : I64Op} {raw exitFree : Bool} {a b value : FullV
       rw [boxedArithmetic_eq, Prim.eval_boxedPrim] at evaluated
       by_cases ints : ∃ x y, a = .int x ∧ b = .int y
       · obtain ⟨x, y, rfl, rfl⟩ := ints
-        change PrimOutcome.values [.int (op.eval x y)] before [] = _ at evaluated
-        cases evaluated
-        exact ⟨.boxed _ _, rfl, rfl⟩
+        change arithOutcome before (some (.int (op.eval x y))) = _ at evaluated
+        cases fits : intFits (op.eval x y)
+        · simp only [arithOutcome, fits, Bool.false_eq_true, if_false] at evaluated
+          cases evaluated
+        · rw [arithOutcome_int fits] at evaluated
+          cases evaluated
+          exact ⟨.boxed _ _ fits, rfl, rfl⟩
       · rw [mixedArithmetic_float ints] at evaluated
         cases mixed : mixedFloat op.floatOp a b with
         | none =>
@@ -59,7 +63,9 @@ theorem arithmetic_success {op : I64Op} {raw exitFree : Bool} {a b value : FullV
           cases evaluated
         | some result =>
           rw [mixed] at evaluated
-          cases evaluated
+          obtain ⟨_, same, values, rfl, rfl⟩ := arithOutcome_values evaluated
+          cases same
+          cases values
           exact ⟨.mixed _ _ _ ints mixed, rfl, rfl⟩
     | false =>
       change (Prim.fixnumChecked op).eval runtime caller before [a, b] = _ at eval
@@ -147,7 +153,8 @@ theorem boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : Li
       some (.prim body))
     (typed : f.val_types.val[dst.val]? = some .Term)
     (readLeft : (operand entry lhs).read state.frame.regs = some (.int a))
-    (readRight : (operand entry rhs).read state.frame.regs = some (.int b)) :
+    (readRight : (operand entry rhs).read state.frame.regs = some (.int b))
+    (fits : intFits (op.eval a b) = true) :
     ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
       body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
       MaterializationRep f dst value := by
@@ -158,7 +165,7 @@ theorem boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : Li
   rw [isBoxed] at atBody
   cases Block.prim.inj atBody
   exact ⟨[.int a, .int b], .int (op.eval a b), by simp [readLeft, readRight],
-    boxed_arithmetic_eval op a b runtime _ _, typed⟩
+    boxed_arithmetic_eval op a b runtime _ _ fits, typed⟩
 
 /-- A checked boxed operation whose overflow the fold cleared stays on the
 fixnum fast path: the certified operand facts are fixnum ranges. -/

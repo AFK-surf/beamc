@@ -546,8 +546,8 @@ theorem compacted_arithmetic_position {p : ssa.SsaProgram} {code : FullSsa.Progr
   exact ⟨CoreToFullSsa.blockPc f base dense.val + (instrIndex + shift), entry,
     Option.some.inj translated ▸ fetched⟩
 
-/-- Integer arithmetic emitted by the production BIF path takes the same
-small step from the real linked instruction position. -/
+/-- Integer arithmetic emitted by the production BIF path, whose result is an
+integer term, takes the same small step from the real linked instruction position. R10: the `small` premise (`intFits` of the result) is not instantiated: this theorem has no callers. -/
 theorem linked_arithmetic_step (runtime : Runtime World) (beam : FullBeam.Program)
     {p : ssa.SsaProgram} {code : FullSsa.Program} {external : Exports}
     {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
@@ -566,6 +566,7 @@ theorem linked_arithmetic_step (runtime : Runtime World) (beam : FullBeam.Progra
     (beamCode : (beam.code source.currentModule)[source.frame.point.pc]? =
       some (.exec (LiftControl.arithmeticPrim kind) [left, right] [destination]))
     (beamRead : [left, right].mapM (FullBeam.Src.read source.frame.regs) = some [.int x, .int y])
+    (small : intFits ((LiftControl.arithmeticOp kind).eval x y) = true)
     (moduleEq : target.currentModule = f.mod_atom.val) :
     ∃ (pc : Nat) (entry : List ssa.ValId),
       let placed := target.atPc pc
@@ -588,7 +589,8 @@ theorem linked_arithmetic_step (runtime : Runtime World) (beam : FullBeam.Progra
     simpa only [State.currentModule, State.atPc] using
       (show (code.blocks target.currentModule)[pc]? = _ from moduleEq ▸ atCode)
   exact LiftPure.pure_steps runtime beam code source (target.atPc pc) (LiftControl.arithmeticPrim kind)
-    _ _ _ _ _ _ beamCode placed beamRead reads (by cases kind <;> rfl) (by cases kind <;> rfl)
+    _ _ _ _ _ _ beamCode placed beamRead reads (LiftControl.arithmeticPrim_eval_int small)
+    (LiftControl.arithmeticPrim_eval_int small)
 
 open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
 open ProgramSimulation (Steps)
