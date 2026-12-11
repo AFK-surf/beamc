@@ -32,7 +32,12 @@ compiler's atom table, builtins the run's imports; it gives `linkTable` and fixe
 the link fields are stated on) are not counted either, except `linkF0`: it is stronger than the
 top theorems' link premise (it pins the builtin table to the run's imports), so `top_obligations.py`
 counts it as one open item of the headline until it is weakened (`E2E_OPEN_PREMISES`): the run is the named premise `F0-RUN-TRACE`, and
-the premises are counted and witnessed apart (`PREMISES`, `PREMISE_EVIDENCE`).
+the premises are counted and witnessed apart (`PREMISES`, `PREMISE_EVIDENCE`). `booting` checks the
+arguments against `funSignatures` of `LinksWitness.f0Input`, the program `entries` is stated on
+(the top theorems' `FunsAgree` holds there by this choice), and names the boot trampoline's return
+address `bootRet` (`R-RT-BOOT-RET`). It is not yet tied to the `entryRet` the F0 hop's program takes
+(`er`, `F0-ENTRYRET`, #1194): P2 connects the two, `bootRet` passed as `er`, in the wiring PR after
+#1195.
 
 A field closed on F0 leaves the block: its parameter is deleted, the proof passes the witness
 theorem instead, and a line `-- CLOSED: <field> <theorem>` in the block records it.
@@ -59,7 +64,7 @@ open RunData
 
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
-theorem f0_end_to_end {World : Type} {img obj : Image}
+theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj)
@@ -69,7 +74,8 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i))
     (interned : model.InternedAtomsAgree)
     (linkF0 : model.link = f0Link)
-    (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
+    (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet
+      (funSignatures LinksWitness.f0Input.funs) bootRet obj.text.length)
     -- OPEN-FIELDS-BEGIN
     -- CLOSED: inputLinks LinksWitness.f0_inputLinks
     -- CLOSED: lowLinks LinksWitness.f0_lowLinks
