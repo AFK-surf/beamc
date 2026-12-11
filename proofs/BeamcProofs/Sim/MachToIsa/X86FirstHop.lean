@@ -151,6 +151,37 @@ theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     | exited at_ => exact noExit _ at_
     | returned at_ => exact noReturn _ at_
 
+/-- A state stands at a decoded instruction that is not the NaN case: `x86LTSR` steps from it
+deterministically. -/
+theorem x86LTSR_det_at {s : X86St} {bs : List Std.U8} {i : Inst}
+    (at_ : X86BytesAt code s.pc bs) (decoded : decodeX86 (bs.map (·.bv)) = some i)
+    (notNan : ¬ X86NanSelf s i) :
+    ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs).step s e₁ u₁ → (x86LTSR code relocs).step s e₂ u₂ →
+      u₁ = u₂ := by
+  intro e₁ e₂ u₁ u₂ h₁ h₂
+  refine x86LTSR_step_det h₁ h₂ ?_
+  rintro ⟨bs', i', at', decoded', nan⟩
+  obtain ⟨rfl, rfl⟩ := x86_decode_boundary at_ decoded at' decoded'
+  exact notNan nan
+
+/-- **A block of one native instruction**: a quiet point `x` whose single step reaches a block
+start `y` of `ms'`, `k ≥ 1` quiet middle steps after `ms`. -/
+theorem single_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {x y : X86St} {ms ms' : State W} {k : Nat} {world : W} (inText : x.pc < code.length)
+    (noSite : costs x.pc = none)
+    (det : ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs).step x e₁ u₁ →
+      (x86LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
+    (step : (x86LTSR code relocs).step x none y) (pos : 0 < k)
+    (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
+    (block : X86Block code mabi prog ret ⟨y, world⟩ ms' []) :
+    X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms ⟨x, world⟩ := by
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
+  have here : QuietPoint (x86LTSR code relocs) abi reds costs x :=
+    ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn, det⟩
+  exact (exit_of_quiet (I := x86LTSR code relocs) (abi := abi) (reds := reds) (costs := costs)
+    (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
+    (Block := X86Block code mabi prog ret) (.zero x) here step pos path rfl world block).2
+
 variable (code relocs abi runtime reds costs mabi prog tbl ret) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
