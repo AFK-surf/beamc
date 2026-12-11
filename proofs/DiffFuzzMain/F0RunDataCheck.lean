@@ -9,6 +9,7 @@ order). Outside the kernel; no `native_decide`.
 -/
 import BeamcProofs.DiffFuzz.F0Stages
 import BeamcProofs.Top.F0.RunDataA64
+import BeamcProofs.Top.F0.CompiledData
 
 open Lean Meta Aeneas Aeneas.Std
 open BeamcProofs.DiffFuzz.F0Stages
@@ -64,6 +65,28 @@ def main : IO Unit := do
       ("rust ATOMS = stF0.mach.atom_table", !atoms.isEmpty && atoms == stF0.mach.atom_table.val),
       ("rust FUNC = stF0.mach.functions", !funcs.isEmpty && funcs == selected),
       ("funcOffsetsF0 = FUNC text_offset", funcOffsetsF0 == funcOffsets)]
+    -- B2's tables of the same build (`CompiledData`) against the trace: one build, two exports.
+    let text : List Nat := match trace.toList.find? (·.startsWith "TEXT ") with
+      | some l => ((l.drop 5).toString.splitOn ",").map String.toNat!
+      | none => []
+    let funcRows : List (Nat × Nat × Nat × Nat) := trace.toList.filterMap fun l =>
+      match (l.splitOn " ") with
+      | ["FUNC", m, f, a, _, _, x] => some (m.toNat!, f.toNat!, a.toNat!, x.toNat!)
+      | _ => none
+    let stackPcs : List Nat := trace.toList.filterMap fun l =>
+      if l.startsWith "STACKMAP " then
+        match (l.splitOn "pc_offset: ") with
+        | [_, rest] => some (rest.takeWhile Char.isDigit).toString.toNat!
+        | _ => none
+      else none
+    let t := BeamcProofs.Top.F0.CompiledData.tablesF0
+    let checks := checks ++ [
+      ("CompiledData.tablesF0.text = rust TEXT", !text.isEmpty && t.text.map (·.val) == text),
+      ("CompiledData.tablesF0.atoms = stF0.mach.atom_table", t.atoms == some stF0.mach.atom_table.val),
+      ("CompiledData.tablesF0.exports = rust FUNC (module, function, arity, xentry)",
+        t.exports == some funcRows),
+      ("CompiledData.tablesF0.stackMaps = rust STACKMAP rows", !stackPcs.isEmpty &&
+        t.stackMaps.map (·.pc_offset.val) == stackPcs)]
     for (n, ok) in checks do
       IO.println s!"ROUNDTRIP {n} {if ok then "ok" else "DIFFERS"}"
     unless checks.all (·.2) do throw (IO.userError "RunData differs from a fresh run")
