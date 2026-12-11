@@ -417,12 +417,20 @@ theorem ctxAt_disj {mabi : Abi} (ms : State W)
     Nat.mod_eq_of_lt (a := mabi.ctxOff g) (by omega)]
   omega
 
-/-- A `ctx` word is outside the process stack (`Separated`). -/
-theorem ctx_not_stack {mabi : Abi} {ms : State W} (sep : Separated Arch.x86 mabi ms)
+/-- The real `ctx` words lie outside the process stack (the stack clause of `Separated`). -/
+def CtxOffStack (mabi : Abi) (ms : State W) : Prop :=
+  ∀ f, CtxReal mabi f → (ctxAt mabi ms f).toNat + 8 ≤ ms.stackLo.toNat ∨
+    ms.stackTop.toNat ≤ (ctxAt mabi ms f).toNat
+
+theorem Separated.ctxOffStack {mabi : Abi} {ms : State W} (sep : Separated Arch.x86 mabi ms) :
+    CtxOffStack mabi ms := fun f hf => (sep.2.2 f hf).2.2
+
+/-- A `ctx` word is outside the process stack. -/
+theorem ctx_not_stack {mabi : Abi} {ms : State W} (hs : CtxOffStack mabi ms)
     {f : CtxField} (hf : CtxReal mabi f) {a : BitVec 64} (hin : InWord (ctxAt mabi ms f) a)
     (lo : ms.stackLo.toNat ≤ a.toNat) (hi : a.toNat < ms.stackTop.toNat) : False := by
-  obtain ⟨-, -, h⟩ := sep.2.2 f hf
-  simp only [InWord, ctxAt] at hin
+  have h := hs f hf
+  simp only [InWord] at hin
   omega
 
 /-- **The roots of a yield site** (frames empty, no live x registers): each slot root is an
@@ -462,7 +470,7 @@ theorem yield_hroots {mabi : Abi} {prog : Prog} (ms : State W) (k : Nat) (sp : B
 return-address slot nor writable by the yield thunk (not a written `ctx` word, not a root, inside
 the process stack). -/
 theorem yield_bootSafe {mabi : Abi} {prog : Prog} {dep : Nat → Nat → Bool} (ms : State W)
-    (bootSp : BitVec 64) (sep : Separated Arch.x86 mabi ms) (frames : ms.frames = [])
+    (bootSp : BitVec 64) (hs : CtxOffStack mabi ms) (frames : ms.frames = [])
     (lo : ms.stackLo.toNat + prog.frameSize ms.func ≤ bootSp.toNat)
     (hi : bootSp.toNat + 8 ≤ ms.stackTop.toNat)
     (hsp : ms.m.regs 4 =
@@ -512,7 +520,7 @@ theorem yield_bootSafe {mabi : Abi} {prog : Prog} {dep : Nat → Nat → Bool} (
   rintro (h | ⟨f, hf, -, hin⟩ | ⟨p, hp, hin⟩ | ⟨hout, -⟩)
   · change InWord (((ms.m.set 7 (ms.m.regs 15)).adv).regs 4 - 8) a at h
     rw [regs4] at h; exact below h
-  · exact ctx_not_stack sep hf hin (by omega) (by omega)
+  · exact ctx_not_stack hs hf hin (by omega) (by omega)
   · rw [pcK] at hp
     unfold machRoots at hp
     simp only [frames, List.flatMap_nil, List.append_nil, List.mem_append, yieldRow, osBodyRow,
@@ -533,9 +541,9 @@ theorem yield_bootSafe {mabi : Abi} {prog : Prog} {dep : Nat → Nat → Bool} (
     · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
         MachEv.Loc.slot.injEq] at h2
       rcases h2 with h2 | h2
-      · exact ctx_not_stack sep (f := .excReason) trivial (by rw [h2] at hin; exact hin)
+      · exact ctx_not_stack hs (f := .excReason) trivial (by rw [h2] at hin; exact hin)
           (by omega) (by omega)
-      · exact ctx_not_stack sep (f := .excTrace) trivial (by rw [h2] at hin; exact hin)
+      · exact ctx_not_stack hs (f := .excTrace) trivial (by rw [h2] at hin; exact hin)
           (by omega) (by omega)
   · exact hout ⟨show ms.stackLo.toNat ≤ a.toNat by omega,
       show a.toNat < ms.stackTop.toNat by omega⟩

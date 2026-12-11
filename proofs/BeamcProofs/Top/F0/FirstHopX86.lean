@@ -215,6 +215,10 @@ structure ProgF0 (mabi : Abi) (prog : Prog) (ret : Nat) : Prop where
   xoff : mabi.ctxOff (.xReg 0) = 104
   guard : 8 ≤ mabi.stackGuard
   real : mabi = abiReal
+  /-- The stack-map rows of the two yield calls (`stackRootsS`): none in `module_info/0`, the
+  frame slot `[rsp + 0]` in `module_info/1`. -/
+  roots1 : prog.stackRoots 1 16 = some []
+  roots2 : prog.stackRoots 2 19 = some [.slot 0]
 
 /-- The common shape of an F0 case: a running related block start at op `k` of `f`. -/
 structure AtF0 (prog : Prog) (mabi : Abi) (t : EventState X86St W) (ms : State W) (f k : Nat) :
@@ -1083,6 +1087,139 @@ theorem invF0_closed (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkK
       change jccF0 a.func m'.pc = true at h
       rw [hpc, jk1] at h; cases h
   | @trap run hop => exact ⟨hfr, hc, hj, ht⟩
+
+/-! ## The yield sites -/
+
+/-- **A yield site of F0** (`MovRR rdi, r15; CallRt Yield` after the frame copies `cs`, as `call`
+to the cold stub `stub`: copies to `q`, then the shared yield tail at 346 with its `jmp` to
+`beamrt_yield_thunk` relocated at 350). -/
+theorem yieldSite_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : tbl = abiTable (W := W) Arch.x86 thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    {t : EventState X86St W} {ms : State W} {f k : Nat} {cs : List (Std.U8 × Std.I32)}
+    {d : BitVec 32} {stub : Nat} {roots : List FLoc}
+    (f12 : f = 1 ∨ f = 2) (h : AtF0 prog mabi t ms f k)
+    (hstores : StoresAt (opsF0 f) k cs)
+    (hi : (opsF0 f)[k + cs.length]? = some (.MovRR 7#u8 15#u8))
+    (hcall : (opsF0 f)[k + cs.length + 1]? = some (.CallRt .Yield 0#u32))
+    (hslots : ∀ c ∈ cs, c.1.val < 16 ∧ c.1.val ≠ 4 ∧ (c.2.bv.signExtend 64).toNat + 8 ≤ 8)
+    (hd : depF0 f k = true) (hdN : depF0 f (k + cs.length) = true)
+    (hdN2 : depF0 f (k + cs.length + 2) = true)
+    (hsN2 : startF0 f (k + cs.length + 2) = true)
+    (hs : X86BytesAt codeF0 (addrF0 f k) (call32Bytes d))
+    (ht : x86Target (addrF0 f k) 5 d = some stub)
+    (inBody : addrF0 f k + 1 ≤ 117) (noSite : noSiteIn (addrF0 f k) (addrF0 f k + 1) = true)
+    (copies : X86CopiesAt codeF0 relocs costsF0 stub cs 346)
+    (next : addrF0 f (k + cs.length + 2) = addrF0 f k + 5)
+    (hroots : prog.stackRoots f (k + cs.length + 2) = some roots)
+    (fit : ∀ o, FLoc.slot o ∈ roots → o = 0) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have f3 : f < 3 := by omega
+  have hpc := h.pc P f3
+  have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3)
+  obtain ⟨b, hb, blo, bhi, bsp⟩ := h.top
+  obtain ⟨henv, hent, halign⟩ := h.facts
+  have hdm : depF0 ms.func ms.m.pc = true := by rw [h.hf, h.hk]; exact hd
+  have fs : prog.frameSize ms.func = 8 := by rw [h.hf]; exact P.frame f f12
+  have guard : mabi.stackGuard = 18560 := by rw [P.real]; rfl
+  have bsp0 := bsp
+  rw [hdm, fs] at bsp
+  simp only [↓reduceIte] at bsp
+  rw [guard] at blo
+  have hlt := ms.stackTop.isLt
+  have spN : (ms.m.regs 4).toNat + 8 = b.toNat := by
+    rw [bsp, BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simp; omega)]
+    simp; omega
+  have hlo : ms.stackLo.toNat + 8 ≤ (ms.m.regs 4).toNat := by omega
+  have pcN : (storesM ms.m cs).pc = ms.m.pc + cs.length := storesM_pc _ _
+  have regsN : (storesM ms.m cs).regs = ms.m.regs := storesM_regs _ _
+  have msnPc : ({ ms with m := storesM ms.m cs } : State W).m.pc = k + cs.length := by
+    show (storesM ms.m cs).pc = _; rw [pcN, h.hk]
+  have sp' : (((storesM ms.m cs).set 7 ((storesM ms.m cs).regs 15)).adv).regs 4 = ms.m.regs 4 := by
+    simp [MState.adv, MState.set, Function.update, regsN]
+  refine coldYield_plan (cs := cs) (stub := stub) (q := 346) (d := d) (d2 := 0#32) (sym := 0#u32)
+    quiet pcOfF0 htbl rfl h.running h.pending h.frames h.rel ⟨b, hb, ?_, bhi, bsp0⟩ fn
+    (by rw [h.hf, h.hk]; exact hstores) (by rw [msnPc, h.hf]; exact hi)
+    (by rw [msnPc, h.hf]; exact hcall)
+    (by rw [fs]; exact hslots) (by rw [fs]; decide) (by rw [fs, guard]; decide)
+    (Or.inr hdm) (by rw [msnPc, h.hf, h.hk, hd, hdN])
+    (by rw [hpc]; exact hs) (by rw [hpc]; exact ht) (by rw [hpc]; exact zoneF0 plain inBody noSite)
+    copies (bytesAt_of (by decide))
+    (zoneStub plain (Or.inl ⟨by decide, by decide⟩) (by decide)) (by decide) yrel
+    (by rw [hpc]; omega) thunk kill henv hlo halign (Or.inl (hent hdm)) ?_ ?_ ?_
+    (by rw [msnPc, hpc, h.hf, P.addr f f3]; exact next)
+    (by rw [msnPc, h.hf, hdN2, hdN]) (by rw [msnPc, h.hf]; exact hsN2) ⟨henv, hent, halign⟩ ?_
+  · rw [guard]; omega
+  · refine ⟨?_, fun fr hfr => ?_⟩
+    · show (prog.stackRoots ms.func ((storesM ms.m cs).pc + 2)).isSome = true
+      rw [pcN, h.hf, h.hk, hroots]; rfl
+    · have : fr ∈ ms.frames := hfr
+      rw [h.frames] at this; cases this
+  · refine yield_hroots _ _ (ms.m.regs 4) sp' h.frames (fun o ho => ?_)
+    have ho' : FLoc.slot o ∈ (prog.stackRoots ms.func ((storesM ms.m cs).pc + 1 + 1)).getD [] := ho
+    rw [pcN, h.hf, h.hk, show k + cs.length + 1 + 1 = k + cs.length + 2 by omega, hroots] at ho'
+    obtain rfl := fit o ho'
+    refine ⟨show ms.stackLo.toNat ≤ (ms.m.regs 4).toNat + 0 by omega,
+      show (ms.m.regs 4).toNat + 0 + 8 ≤ ms.stackTop.toNat by omega, by simpa using halign⟩
+  · have := ctxAt_disj (W := W) (mabi := abiReal) { ms with m := storesM ms.m cs }
+      abiOk_real.apart abiOk_real.small
+    rw [P.real]; exact this
+  · refine yield_bootSafe (dep := depF0) _ b (fun g hg => (h.rel.sep.2.2 g hg).2.2) h.frames
+      (show ms.stackLo.toNat + prog.frameSize ms.func ≤ b.toNat by rw [fs]; omega) bhi
+      ?_ (show ms.stackLo.toNat + 8 ≤ ((storesM ms.m cs).regs 4).toNat by rw [regsN]; exact hlo)
+      (fun o ho => ?_)
+    · show (storesM ms.m cs).regs 4 = if depF0 ms.func (storesM ms.m cs).pc then _ else _
+      rw [regsN, pcN, h.hf, h.hk, hdN, bsp, ← h.hf, fs]; rfl
+    · have ho' : FLoc.slot o ∈ (prog.stackRoots ms.func ((storesM ms.m cs).pc + 1 + 1)).getD [] := ho
+      rw [pcN, h.hf, h.hk, show k + cs.length + 1 + 1 = k + cs.length + 2 by omega, hroots] at ho'
+      obtain rfl := fit o ho'
+      refine ⟨?_, by rw [fs]⟩
+      show depF0 ms.func (storesM ms.m cs).pc = true
+      rw [pcN, h.hf, h.hk]; exact hdN
+
+/-- The yield site of `module_info/0` (op 14, no frame copies, `call 346`). -/
+theorem yield1_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : tbl = abiTable (W := W) Arch.x86 thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    {t : EventState X86St W} {ms : State W} (h : AtF0 prog mabi t ms 1 14) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms :=
+  yieldSite_f0_at (cs := []) (d := 0x128#32) (stub := 346) (roots := []) quiet plain P htbl yrel
+    thunk kill (Or.inl rfl) h trivial rfl rfl (by simp) (by decide) (by decide) (by decide)
+    (by decide) (bytesAt_of (by decide)) (by decide) (by decide) (by decide) rfl (by decide)
+    P.roots1 (by simp)
+
+/-- The cold yield site of `module_info/1` (op 16: `Store r0, [rsp + 0]`, then the yield; `call`
+to the frame-copy stub at 341, `mov [rsp + 8], rax`, then the shared tail at 346). -/
+theorem cold2_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (htbl : tbl = abiTable (W := W) Arch.x86 thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    {t : EventState X86St W} {ms : State W} (h : AtF0 prog mabi t ms 2 16) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms :=
+  yieldSite_f0_at (cs := [(0#u8, 0#i32)]) (d := 0xeb#32) (stub := 341) (roots := [.slot 0]) quiet
+    plain P htbl yrel thunk kill (Or.inr rfl) h ⟨rfl, trivial⟩ rfl rfl
+    (by intro c hc; simp at hc; subst hc; decide) (by decide) (by decide) (by decide)
+    (by decide) (bytesAt_of (by decide)) (by decide) (by decide) (by decide)
+    ⟨[0x48#u8, 0x89#u8, 0x44#u8, 0x24#u8, 0x08#u8], 8#32, bytesAt_of (by decide), by decide,
+      by decide, zoneStub plain (Or.inl ⟨by decide, by decide⟩) (by decide), rfl⟩
+    (by decide) P.roots2 (by simp)
 
 end
 
