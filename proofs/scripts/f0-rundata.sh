@@ -68,6 +68,8 @@ abbrev slice {α : Type} (l : List α) (fits : l.length ≤ Usize.max := by scal
 
 H
   sed -n '/^BEGIN$/,/^END$/p' "$tmp/run.out" | sed '1d;$d'
+  # HAND-WRITTEN, not generated: --check keeps RunData*.lean equal to this text, not this text true.
+  # A PR changing it lists the change in its description for the reviewer to confirm it is faithful.
   cat <<'F'
 /-- The linkage of a program made of `f0` alone: the lifted program's atom table, and the
 functions it imports (`f0Imports`, generated) as builtins. For `f0` they are
@@ -112,6 +114,8 @@ set_option maxHeartbeats 3000000
 
 H
   sed -n '/^BEGIN-A64$/,/^END-A64$/p' "$tmp/run.out" | sed '1d;$d'
+  # HAND-WRITTEN, not generated: --check keeps RunData*.lean equal to this text, not this text true.
+  # A PR changing it lists the change in its description for the reviewer to confirm it is faithful.
   cat <<'F'
 /-- The certified image on AArch64 (`CompiledData.tablesF0A64`). -/
 def imgF0A64 : Image := Image.ofCompiled CompiledData.tablesF0A64

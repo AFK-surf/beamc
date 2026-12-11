@@ -23,7 +23,8 @@ census() {
     echo "(note: $(git rev-parse --short "$rev") predates proofs/scoreboard; read with its own script)"
   fi
   cp "$dir/proofs/scripts/top_obligations.py" "$tmp/$2.own.py" 2>/dev/null || true
-  mkdir -p "$dir/proofs/scripts" && cp "$script" "$dir/proofs/scripts/top_obligations.py"
+  mkdir -p "$dir/proofs/scripts"
+  [ "$script" = "$dir/proofs/scripts/top_obligations.py" ] || cp "$script" "$dir/proofs/scripts/top_obligations.py"
   if ! (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out" 2> "$tmp/$2.err"; then
     # HEAD's script may need files this side does not have yet (e.g. a module the PR adds):
     # read this side with its own script and say so.

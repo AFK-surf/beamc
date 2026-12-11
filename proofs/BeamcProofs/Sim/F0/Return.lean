@@ -22,8 +22,8 @@ taken here as named premises:
 
 Both are proved, with exactly these shapes, in `Sim/FullReprFacts.lean` (`FullRepr.functional`,
 `FullRepr.not_theNonValue`), now that `Spec/Value.lean` bounds tuple and bignum arities below
-`2 ^ 58` and encodes pids as `(n << 6) | 0x3`. Discharging the premises
-(`fun _ _ _ _ => FullRepr.functional` / `fun _ _ => FullRepr.not_theNonValue`) is a follow-up.
+`2 ^ 58` and encodes pids as `(n << 6) | 0x3`; `Sim/F0/HeapFacts.lean` states them as the
+premises (`f0_functional`, `f0_notNonValue`).
 
 The architecture facts are `ArchOk`, proved for both targets. That the frame has been entered
 (or is zero) is `MachRel.entered`.
