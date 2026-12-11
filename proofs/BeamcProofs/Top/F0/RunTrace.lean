@@ -27,6 +27,12 @@ That evidence rests on two trusted links: the extraction is faithful (the Lean f
 Rust ones, `META-EXTRACT-*`), and Lean's compiled code computes what the definitions say (the
 interpreter and code generator, as for any `#eval`).
 
+Steps of `F0-RUN-TRACE` stated next to `RunTrace` (same evidence, same ASSUMED level):
+* `lift_prepare stF0.beam = ok (.Ok RunData.planF0)`: the lift plan of the run, the hypothesis
+  `prepared` of `F0.SourceWitness.f0_source` / `f0_sourceProgramOf` (F0 row 4). `--check`
+  re-evaluates the extracted `lift_prepare` on `stF0.beam` and compares the result with
+  `planF0`.
+
 A non-zero headline obtained through `RunTrace.sound` holds **under `F0-RUN-TRACE`**. G0a (running
 the build in the kernel, or a stepwise equation proof) stays open.
 -/

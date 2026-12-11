@@ -9,7 +9,7 @@
 | 2 | DRIVER | no | no | no (driver) | `verify_object_tables` on the program's sections, or the certified driver calling `compile_program_certified` directly (done in main) plus the section comparison | B2 | 17, 19 |
 | 3 | DECODE-LIT `literalsDecode` | yes (`literals_decode`) | n/a | yes | — | E1 | — |
 | 3' | DECODE-LIT-TOTAL | no | no | yes | the program's literal table evaluated to values (`cbv` witness) | E1, with #1111 | — |
-| 4 | DECODE-PROJ `sourceProjects` | no | no | yes | `projectModules` on the decoded program by evaluation (same witness file as `f0_inFragment`) | E1, 12-11 18:00 | #1111 |
+| 4 | DECODE-PROJ `sourceProjects` | the F0 instance: yes (`F0.SourceWitness.f0_source`, `f0_sourceProgramOf`) | yes (`RunData.planF0`) | yes | `projectModules` on `planF0` evaluated by `rfl` (no `cbv`) for any linkage under `linkTable` + `linkBuiltins`; the result has `F0Shape 31 25 34`, the exports `f/0` 3, `module_info/0` 9, `module_info/1` 15 and the builtin `erlang:get_module_info/1,2`; under the `F0-RUN-TRACE` step `lift_prepare stF0.beam = ok (.Ok planF0)` | E1 | #1159 |
 | 5 | BOOT-EXPORT / BOOT-ENTRY | no | no | yes | the program's export table against `Image.entries` of its image; needs the encoder's export table (IMAGE-DATA) | E1 (fields); encoder export table B2, ahead of its cost table | 17, 19 |
 | 6 | EXT-OUTSIDE | yes (#1085) | n/a | n/a | — | P1 | — |
 | 7 | LIFT-LINK `liftLinks` | no | no | yes | `LiftSsaExt.program = some` on the program's lift | Front C, 12-11 08:00 | G0 |
