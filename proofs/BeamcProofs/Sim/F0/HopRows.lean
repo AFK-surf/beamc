@@ -639,6 +639,7 @@ theorem ends_exit_trace (erased : ExitStacktraceErased abi) {tbl : AbiTable W}
   | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
   | returned => intro exc h; cases h
   | uncaught _ _ _ hexc => intro exc h; cases h; exact erased _ _ _ _ hexc.2.2
+  | nonValueNormal => intro exc h; cases h; rfl
   | exited ho => rw [out] at ho; cases ho
 
 theorem exception_ext {a b : Exception} (h1 : a.cls = b.cls) (h2 : a.reason = b.reason)
@@ -648,7 +649,8 @@ theorem exception_ext {a b : Exception} (h1 : a.cls = b.cls) (h2 : a.reason = b.
 /-- **The end of `raise` (temporary premise).** Under `ExitStacktraceErased`, every end of the
 state `raise` returns to is the uncaught exception with the erased trace. With V5's `stripFinal`
 this lemma is replaced by the comparison up to the stack trace. -/
-theorem raise_ends (erased : ExitStacktraceErased abi) (functional : FullReprFunctional)
+theorem raise_ends (noClassZero : abi.excClassOf 0 = none) (erased : ExitStacktraceErased abi)
+    (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) {tbl : AbiTable W} {se : MachEv.State W} {cls : ExcClass}
     {x : FullVal} (out : se.outcome = .returned theNonValue) (noExit : se.proc.pendingExit = none)
     (hcls : abi.excClassOf (ctxWord abi se .excClass) = some cls)
@@ -656,7 +658,7 @@ theorem raise_ends (erased : ExitStacktraceErased abi) (functional : FullReprFun
     {output : Trace} {final : Final} (e : MachEv.Ends arch abi prog tbl se output final) :
     output = [.evExit ⟨cls, x, .nil⟩] ∧ final = .exited ⟨cls, x, .nil⟩ := by
   obtain ⟨exc, rfl, rfl, hc, hr⟩ :=
-    ends_uncaught_unique functional out noExit hcls repr notNonValue e
+    ends_uncaught_unique noClassZero functional out noExit hcls repr notNonValue e
   have ht := ends_exit_trace erased out noExit e exc rfl
   obtain ⟨c, r, st⟩ := exc
   simp only at hc hr ht
@@ -695,7 +697,7 @@ theorem flight_raise (ok : HopOk W arch abi prog cert p code thunkOf unpack expo
       have term := MFlight.terminal (runtime := runtime) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t)
         (owed := [] ++ []) stopped (fun out' fin' e => by
-          obtain ⟨rfl, rfl⟩ := raise_ends erased ok.functional ok.notNonValue out noExit2 hcls repr e
+          obtain ⟨rfl, rfl⟩ := raise_ends ok.abiOk.noClassZero erased ok.functional ok.notNonValue out noExit2 hcls repr e
           exact ⟨0, [], _, t, .nil t, resumeStep_done step, rfl⟩)
         (fun h => (h rfl).elim)
         (by
@@ -708,7 +710,8 @@ theorem flight_raise (ok : HopOk W arch abi prog cert p code thunkOf unpack expo
 
 /-- **The end of `tail_mfa`'s raised branch (temporary premise).** Every end of the state the
 cold path returns from is the exception the BIF raised. -/
-theorem tail_raised_ends (erased : ExitStacktraceErased abi) (functional : FullReprFunctional)
+theorem tail_raised_ends (noClassZero : abi.excClassOf 0 = none) (erased : ExitStacktraceErased abi)
+    (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) {tbl : AbiTable W} {se : MachEv.State W} {e : Exception}
     (noExit : se.proc.pendingExit = none) (stopped : se.outcome ≠ .running)
     (given : MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e))
@@ -719,11 +722,12 @@ theorem tail_raised_ends (erased : ExitStacktraceErased abi) (functional : FullR
   | exited ho => exact (stopped ho).elim
   | uncaught out _ _ hexc =>
     obtain ⟨exc, rfl, rfl, hc, hr⟩ :=
-      ends_uncaught_unique functional out noExit hexc.1 hexc.2.1 notNonValue other
+      ends_uncaught_unique noClassZero functional out noExit hexc.1 hexc.2.1 notNonValue other
     have ht := ends_exit_trace erased out noExit other exc rfl
     have he := erased _ _ _ _ hexc.2.2
     rw [exception_ext hc hr (by rw [ht, he])]
     exact ⟨rfl, rfl⟩
+  | nonValueNormal out _ h0 => exact ends_nonValueNormal_unique notNonValue out noExit h0 other
 
 theorem erase_pair (a b : Event) :
     eraseRuntimeEvents [a, b] = eraseRuntimeEvents [a] ++ eraseRuntimeEvents [b] :=
@@ -737,6 +741,7 @@ theorem stopped_of_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable 
   | pendingAtReturn ho => rw [ho]; simp
   | returned ho => rw [ho]; simp
   | uncaught ho => rw [ho]; simp
+  | nonValueNormal ho => rw [ho]; simp
   | exited _ _ _ _ hex =>
     obtain ⟨r, hr, -⟩ := hex
     rw [noExit] at hr; cases hr
@@ -825,7 +830,7 @@ theorem flight_tail (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
         exact .inr (MFlight.ofRun re run2 rfl (MFlight.terminal (runtime := runtime) stopped
           (fun out fin e' => by
             obtain ⟨rfl, rfl⟩ :=
-              tail_raised_ends erased ok.functional ok.notNonValue noExit2 stopped ends e'
+              tail_raised_ends ok.abiOk.noClassZero erased ok.functional ok.notNonValue noExit2 stopped ends e'
             exact ⟨0, [], _, t, .nil t, resumeStep_done step, owed_ends htrc _ _⟩)
           re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (0, 0))))
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt

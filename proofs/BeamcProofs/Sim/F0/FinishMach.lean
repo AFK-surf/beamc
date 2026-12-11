@@ -50,6 +50,7 @@ theorem noEnd_running {s : MachEv.State W} (running : s.outcome = .running)
   | pendingAtReturn ho => rw [running] at ho; cases ho
   | returned ho => rw [running] at ho; cases ho
   | uncaught ho => rw [running] at ho; cases ho
+  | nonValueNormal ho => rw [running] at ho; cases ho
   | exited _ _ _ _ hex =>
     obtain ⟨r, hr, -⟩ := hex
     rw [noExit] at hr; cases hr
