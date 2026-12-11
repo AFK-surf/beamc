@@ -118,8 +118,8 @@ private def primEvalI (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId
   | _, _ =>
     Option.bind (CoreToFullSsa.prim op) fun translated =>
     Option.bind (contEvalI f base fail) fun exit =>
-    some (Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
-      dsts.val.map (CoreToFullSsa.slot entry), exit⟩)
+    some (Block.prim ⟨CoreToFullSsa.resultRep f dsts.val translated,
+      args.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry), exit⟩)
 
 private theorem primEvalI_nonBif {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {dsts : Specret.Values} {op : ssa.PrimOp} {args : Specret.Values} {fail : Option ssa.BlockId}
@@ -127,12 +127,13 @@ private theorem primEvalI_nonBif {f : ssa.SsaFunction} {base : Nat} {entry : Lis
     (hnb : ¬ ∃ idx m fn, op = .Bif idx m fn ∧ fail = none)
     (h : primEvalI f base entry dsts op args fail = some blk) :
     ∃ tr ex, CoreToFullSsa.prim op = some tr ∧ contEvalI f base fail = some ex ∧
-      blk = .prim ⟨tr, args.val.map (CoreToFullSsa.operand entry),
+      blk = .prim ⟨CoreToFullSsa.resultRep f dsts.val tr, args.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), ex⟩ := by
   have h2 : (Option.bind (CoreToFullSsa.prim op) fun translated =>
       Option.bind (contEvalI f base fail) fun exit =>
-      some (Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
-        dsts.val.map (CoreToFullSsa.slot entry), exit⟩)) = some blk := by
+      some (Block.prim ⟨CoreToFullSsa.resultRep f dsts.val translated,
+        args.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry), exit⟩)) =
+        some blk := by
     unfold primEvalI at h
     cases op with
     | Bif idx m fn =>
@@ -1048,7 +1049,11 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
         · obtain ⟨_, _, htrS, _, hblkS⟩ := primEvalI_nonBif hbif hprojS
           obtain ⟨_, _, htrT, _, hblkT⟩ := primEvalI_nonBif hbif hprojT
           cases Option.some.inj (htrS.symm.trans htrT)
-          exact hprimS _ _ dsts.val hblkS hblkT rfl
+          -- the destinations keep their types (`hplain`), so both sides take the same
+          -- representation (`resultRep`, S-BOOLREP)
+          exact hprimS _ _ dsts.val hblkS hblkT
+            (CoreToFullSsa.resultRep_congr (fun d hd =>
+              (env.after_valTypes_eq (hplain d (by simp [verifierDestinations, hd])).1).symm) _)
             (unboxIntsRegs_read_orig_list env hregs huses) rfl rfl (by simp [verifierDestinations])
       | CallDirect dsts id args fail =>
         cases fail with
