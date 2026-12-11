@@ -9,9 +9,9 @@ needs, and composes `target → compact target = compact source → source` with
 `ResumableHop.trans`.
 
 Scope notes (review of #940):
-* The `suspended` obligation of these hops is vacuous today: `CoreToFullSsa` emits only
-  `ReferenceCode`, which has no receive terminators, so neither program ever blocks. When D1 adds
-  `Recv*`, `observed_budget` / `ReferenceCode` must be extended and `lift` re-validated.
+* The budget is unobservable in every row, extended rows included (`ExtBudget`), so `lift`
+  holds for every program; the compaction needs only `WaitNextKept` (a kept wait row's next row is
+  kept), which the reference translation (no extended rows) gives by `waitNextKept_of_reference`.
 * L3 is about `LowerRtPlacement.rebuildHeapChecks` (a composition of extracted pieces), not yet
   equated with the extracted `lower_rt.rebuild_heap_checks`; `L6b` (`LOWHOP_OPEN`) owes that equation.
 * The hops say nothing about preemption frequency (that is `CycleReductionsSound`).
@@ -35,13 +35,13 @@ theorem erase_idem (t : Trace) : eraseRuntimeEvents (eraseRuntimeEvents t) = era
   simp only [eraseRuntimeEvents, List.filter_filter, Bool.and_self]
 
 /-- An observed step from a normalized state is the observation of the raw step. -/
-theorem observed_of_raw (runtime : Runtime World) {p : FullSsa.Program} (ref : ReferenceCode p)
+theorem observed_of_raw (runtime : Runtime World) {p : FullSsa.Program}
     (s : FullMachine.State World) :
     observedStep runtime p (withBudget s 0) = observedResult (FullSsa.step runtime p s) := by
-  rw [observed_budget runtime ref]; rfl
+  rw [observed_budget runtime]; rfl
 
 /-- An observed segment from a normalized state is the observation of a raw segment. -/
-theorem lift_segment (runtime : Runtime World) {q : FullSsa.Program} (ref : ReferenceCode q)
+theorem lift_segment (runtime : Runtime World) {q : FullSsa.Program}
     {n : Nat} {tr : Trace} {a s' : FullMachine.State World}
     (seg : Segment (observedStep runtime q) a n tr s') :
     ∀ s : FullMachine.State World, withBudget s 0 = a →
@@ -52,7 +52,7 @@ theorem lift_segment (runtime : Runtime World) {q : FullSsa.Program} (ref : Refe
   | cons first rest ih =>
     intro s h
     subst h
-    rw [observed_of_raw runtime ref] at first
+    rw [observed_of_raw runtime] at first
     cases hs : FullSsa.step runtime q s with
     | next tr1 s1 =>
       rw [hs] at first
@@ -71,8 +71,7 @@ private theorem erase_eq_of {raw out tr : Trace} (e : eraseRuntimeEvents raw = t
 
 /-- A stuttering simulation of the observed semantics is one of the raw semantics, relating
 states up to their reductions budget. -/
-def lift (runtime : Runtime World) {p q : FullSsa.Program} (pRef : ReferenceCode p)
-    (qRef : ReferenceCode q)
+def lift (runtime : Runtime World) {p q : FullSsa.Program}
     (sim : StutteringSimulation (observedStep runtime p) (observedStep runtime q)) :
     StutteringSimulation (FullSsa.step runtime p) (FullSsa.step runtime q) where
   related t s := sim.related (withBudget t 0) (withBudget s 0)
@@ -81,9 +80,9 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program} (pRef : ReferenceCode
     intro t s rel out t' takes
     have obs : observedStep runtime p (withBudget t 0) =
         .next (eraseRuntimeEvents out) (withBudget t' 0) := by
-      rw [observed_of_raw runtime pRef, takes]; rfl
+      rw [observed_of_raw runtime, takes]; rfl
     obtain ⟨n, trace, s'', seg, rel', eq, dec⟩ := sim.continuing rel obs
-    obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime qRef seg s rfl
+    obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime seg s rfl
     refine ⟨n, raw, s0, seg0, ?_, erase_eq_of e eq, fun hn => ?_⟩
     · show sim.related (withBudget t' 0) (withBudget s0 0)
       rw [w]; exact rel'
@@ -92,10 +91,10 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program} (pRef : ReferenceCode
   finished := by
     intro t s rel out final takes
     have obs : observedStep runtime p (withBudget t 0) = .done (eraseRuntimeEvents out) final := by
-      rw [observed_of_raw runtime pRef, takes]; rfl
+      rw [observed_of_raw runtime, takes]; rfl
     obtain ⟨n, before, last, s'', seg, srcDone, eq⟩ := sim.finished rel obs
-    obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime qRef seg s rfl
-    rw [← w, observed_of_raw runtime qRef] at srcDone
+    obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime seg s rfl
+    rw [← w, observed_of_raw runtime] at srcDone
     cases hs : FullSsa.step runtime q s0 with
     | done last0 final0 =>
       rw [hs] at srcDone
@@ -112,10 +111,10 @@ def lift (runtime : Runtime World) {p q : FullSsa.Program} (pRef : ReferenceCode
     intro t s rel out t' takes
     have obs : observedStep runtime p (withBudget t 0) =
         .blocked (eraseRuntimeEvents out) (withBudget t' 0) := by
-      rw [observed_of_raw runtime pRef, takes]; rfl
+      rw [observed_of_raw runtime, takes]; rfl
     obtain ⟨n, before, last, s'', s''', seg, srcBlocked, rel', eq⟩ := sim.suspended rel obs
-    obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime qRef seg s rfl
-    rw [← w, observed_of_raw runtime qRef] at srcBlocked
+    obtain ⟨raw, s0, seg0, e, w⟩ := lift_segment runtime seg s rfl
+    rw [← w, observed_of_raw runtime] at srcBlocked
     cases hs : FullSsa.step runtime q s0 with
     | blocked last0 s3 =>
       rw [hs] at srcBlocked
@@ -164,8 +163,8 @@ theorem compact_reference {keep : Nat → Nat → Bool} {p : FullSsa.Program} (r
 
 /-! ### Stuck matching -/
 
-theorem forward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : ReferenceCode p)
-    {keep : Nat → Nat → Bool} (safe : RemovesOnlyChecks keep p) {t c : FullMachine.State World}
+theorem forward_stuck (runtime : Runtime World) {p : FullSsa.Program}
+    {keep : Nat → Nat → Bool} (wait : Compaction.WaitNextKept keep p) (safe : RemovesOnlyChecks keep p) {t c : FullMachine.State World}
     (rel : withBudget c 0 = (layout keep).state (withBudget (withBudget t 0) 0))
     (stuck : FullSsa.step runtime p t = .stuck) :
     FullSsa.step runtime (compact keep p) c = .stuck := by
@@ -176,15 +175,15 @@ theorem forward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : Re
     rw [stuck] at this
     cases this
   | true =>
-    have kept := retained_step runtime p pRef keep (withBudget t 0) flag
-    rw [observed_of_raw runtime pRef, stuck] at kept
+    have kept := retained_step runtime p keep wait (withBudget t 0) flag
+    rw [observed_of_raw runtime, stuck] at kept
     have obs : observedStep runtime (compact keep p) (withBudget c 0) = .stuck := by
       rw [rel]; exact kept
-    rw [observed_of_raw runtime (compact_reference pRef)] at obs
+    rw [observed_of_raw runtime] at obs
     cases h : FullSsa.step runtime (compact keep p) c <;> rw [h] at obs <;> first | rfl | cases obs
 
-theorem backward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : ReferenceCode p)
-    {keep : Nat → Nat → Bool} (safe : RemovesOnlyChecks keep p) {c s : FullMachine.State World}
+theorem backward_stuck (runtime : Runtime World) {p : FullSsa.Program}
+    {keep : Nat → Nat → Bool} (wait : Compaction.WaitNextKept keep p) (safe : RemovesOnlyChecks keep p) {c s : FullMachine.State World}
     (rel : withBudget c 0 = (layout keep).state (withBudget (withBudget s 0) 0))
     (stuck : FullSsa.step runtime (compact keep p) c = .stuck) :
     ∃ n trace s', Segment (resumeStep (FullSsa.step runtime p)) s n trace s' ∧
@@ -203,17 +202,17 @@ theorem backward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : R
       (fun s _ skipped => ⟨_, skipped_step runtime p safe s skipped, trivial,
         Compaction.omitted_advance keep (withBudget s 0) skipped, rfl, rfl⟩)
       distance state trivial before
-  obtain ⟨raw, s0, seg0, _, w⟩ := lift_segment runtime pRef path s rfl
-  have matched := retained_step runtime p pRef keep (withBudget ready 0)
+  obtain ⟨raw, s0, seg0, _, w⟩ := lift_segment runtime path s rfl
+  have matched := retained_step runtime p keep wait (withBudget ready 0)
     (by change keep ready.currentModule ready.frame.point.pc = true
         rw [sameModule, pc]
         exact kept)
   have proj : (layout keep).state (withBudget ready 0) = withBudget c 0 := by
     rw [rel]; exact mapped
-  rw [proj, observed_of_raw runtime (compact_reference pRef), stuck] at matched
+  rw [proj, observed_of_raw runtime, stuck] at matched
   rw [← w] at matched
   change TracedStep.stuck = (layout keep).result (observedStep runtime p (withBudget s0 0)) at matched
-  rw [observed_of_raw runtime pRef] at matched
+  rw [observed_of_raw runtime] at matched
   refine ⟨distance, raw, s0, seg0.resume, ?_⟩
   cases h : FullSsa.step runtime p s0 <;> rw [h] at matched <;> first | rfl | cases matched
 
@@ -222,8 +221,9 @@ theorem backward_stuck (runtime : Runtime World) {p : FullSsa.Program} (pRef : R
 /-- Two programs whose check-free compactions coincide refine each other resumably from
 corresponding entries: `target → compact target = compact source → source`. -/
 noncomputable def compactHop (runtime : Runtime World) {source target : FullSsa.Program}
-    (sourceRef : ReferenceCode source) (targetRef : ReferenceCode target)
     {sourceKeep targetKeep : Nat → Nat → Bool}
+    (sourceWait : Compaction.WaitNextKept sourceKeep source)
+    (targetWait : Compaction.WaitNextKept targetKeep target)
     (sourceSafe : RemovesOnlyChecks sourceKeep source) (targetSafe : RemovesOnlyChecks targetKeep target)
     (code : compact targetKeep target = compact sourceKeep source) {s t : FullMachine.State World}
     (entry : (layout targetKeep).state (withBudget t 0) = (layout sourceKeep).state (withBudget s 0)) :
@@ -232,18 +232,16 @@ noncomputable def compactHop (runtime : Runtime World) {source target : FullSsa.
   have fwd : ResumableHop (FullSsa.step runtime target)
       (FullSsa.step runtime (compact targetKeep target)) t middle :=
     ResumableHop.ofStuttering
-      (lift runtime targetRef (compact_reference targetRef)
-        (forward runtime target targetRef targetKeep targetSafe))
+      (lift runtime (forward runtime target targetKeep targetWait targetSafe))
       rfl
-      (fun rel stuck => ⟨0, [], _, .nil _, forward_stuck runtime targetRef targetSafe rel stuck⟩)
+      (fun rel stuck => ⟨0, [], _, .nil _, forward_stuck runtime targetWait targetSafe rel stuck⟩)
   rw [code] at fwd
   have bwd : ResumableHop (FullSsa.step runtime (compact sourceKeep source))
       (FullSsa.step runtime source) middle s :=
     ResumableHop.ofStuttering
-      (lift runtime (compact_reference sourceRef) sourceRef
-        (backward runtime source sourceRef sourceKeep sourceSafe))
+      (lift runtime (backward runtime source sourceKeep sourceWait sourceSafe))
       ⟨entry, trivial⟩
-      (fun rel stuck => backward_stuck runtime sourceRef sourceSafe rel.1 stuck)
+      (fun rel stuck => backward_stuck runtime sourceWait sourceSafe rel.1 stuck)
   exact ResumableHop.trans bwd fwd
 
 /-! ### `insert_cycle_reductions` (L2) and `rebuild_heap_checks` (L3) -/
@@ -270,7 +268,8 @@ noncomputable def erasedHop (check : RuntimeCheck) (runtime : Runtime World)
     {s t : FullMachine.State World}
     (initial : EntryAgreement check atSlot output s t) :
     ResumableHop (FullSsa.step runtime target) (FullSsa.step runtime source) t s :=
-  compactHop runtime (fun _ _ _ => reference_code_shape before) (fun _ _ _ => reference_code_shape after)
+  compactHop runtime (LowerRtReductionTrace.waitNextKept_of_reference fun _ _ _ => reference_code_shape before)
+    (LowerRtReductionTrace.waitNextKept_of_reference fun _ _ _ => reference_code_shape after)
     (keep_safe check atSlot before) (keep_safe check (replacement_at atSlot output) after)
     (compact_eq_of_layout (checkFilter check) atSlot shape outside before after) initial
 

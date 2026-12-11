@@ -309,6 +309,208 @@ private theorem rebuild_heap_block_layout {f : ssa.SsaFunction} {b : ssa.SsaBloc
   · obtain ⟨_, _, stop⟩ := (bind_eq_ok _ _ _).mp rest
     cases Result.ok_injective stop
 
+/-- An instruction the heap pass reserves words for (`alloc_words > 0`). -/
+def Allocates (f : ssa.SsaFunction) (x : ssa.SsaInstr) : Prop :=
+  ∃ w, lower_rt.alloc_words f x = ok w ∧ 0 < w.val
+
+/-- **Where the heap pass puts its checks**: every `HeapCheck` row is immediately followed by an
+instruction it reserves words for. In particular no `HeapCheck` ends a block, and none comes
+before a row that does not allocate (a landing `GetException`, a `RecvWait`). -/
+def HeapFollowed (f : ssa.SsaFunction) (rows : List ssa.SsaInstr) : Prop :=
+  ∀ (j : Nat) w, rows[j]? = some (.HeapCheck w) → ∃ x, rows[j + 1]? = some x ∧ Allocates f x
+
+theorem not_allocates_heapCheck {f : ssa.SsaFunction} (w : U32) : ¬ Allocates f (.HeapCheck w) := by
+  rintro ⟨v, run, pos⟩
+  simp only [lower_rt.alloc_words] at run
+  cases Result.ok_injective run
+  simp at pos
+
+theorem HeapFollowed.no_last {f : ssa.SsaFunction} {rows : List ssa.SsaInstr}
+    (followed : HeapFollowed f rows) (w : U32) : rows.getLast? ≠ some (.HeapCheck w) := by
+  intro last
+  rw [List.getLast?_eq_getElem?] at last
+  obtain ⟨x, next, _⟩ := followed _ w last
+  have := (List.getElem?_eq_some_iff.mp next).1
+  have := (List.getElem?_eq_some_iff.mp last).1
+  omega
+
+theorem HeapFollowed.append {f : ssa.SsaFunction} {rows : List ssa.SsaInstr}
+    (followed : HeapFollowed f rows) {x : ssa.SsaInstr} (notCheck : ∀ w, x ≠ .HeapCheck w) :
+    HeapFollowed f (rows ++ [x]) := by
+  intro j w at_
+  by_cases inside : j < rows.length
+  · rw [List.getElem?_append_left inside] at at_
+    obtain ⟨y, next, alloc⟩ := followed j w at_
+    exact ⟨y, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp next).1]; exact next, alloc⟩
+  · rw [List.getElem?_append_right (by omega)] at at_
+    have : j - rows.length = 0 := by
+      have := (List.getElem?_eq_some_iff.mp at_).1; simp at this; omega
+    rw [this] at at_
+    exact absurd (Option.some.inj at_) (notCheck w)
+
+theorem HeapFollowed.append_reserved {f : ssa.SsaFunction} {rows : List ssa.SsaInstr}
+    (followed : HeapFollowed f rows) (w0 : U32) {x : ssa.SsaInstr} (alloc : Allocates f x) :
+    HeapFollowed f (rows ++ [.HeapCheck w0, x]) := by
+  intro j w at_
+  by_cases inside : j < rows.length
+  · rw [List.getElem?_append_left inside] at at_
+    obtain ⟨y, next, allocY⟩ := followed j w at_
+    exact ⟨y, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp next).1]; exact next, allocY⟩
+  · rw [List.getElem?_append_right (by omega)] at at_
+    have small := (List.getElem?_eq_some_iff.mp at_).1
+    simp only [List.length_cons, List.length_nil] at small
+    by_cases zero : j - rows.length = 0
+    · refine ⟨x, ?_, alloc⟩
+      rw [List.getElem?_append_right (by omega)]
+      have : j + 1 - rows.length = 1 := by omega
+      rw [this]; rfl
+    · have : j - rows.length = 1 := by omega
+      rw [this] at at_
+      cases Option.some.inj at_
+      exact absurd alloc (not_allocates_heapCheck w)
+
+theorem HeapFollowed.set {f : ssa.SsaFunction} {rows : List ssa.SsaInstr}
+    (followed : HeapFollowed f rows) {i : Nat} {old new : U32}
+    (read : rows[i]? = some (.HeapCheck old)) :
+    HeapFollowed f (rows.set i (.HeapCheck new)) := by
+  intro j w at_
+  by_cases same : j = i
+  · subst same
+    obtain ⟨x, next, alloc⟩ := followed j old read
+    refine ⟨x, ?_, alloc⟩
+    rw [List.getElem?_set_ne (by omega)]; exact next
+  · rw [List.getElem?_set_ne (Ne.symm same)] at at_
+    obtain ⟨x, next, alloc⟩ := followed j w at_
+    refine ⟨x, ?_, alloc⟩
+    by_cases hit : i = j + 1
+    · subst hit
+      rw [read] at next
+      cases Option.some.inj next
+      exact absurd alloc (not_allocates_heapCheck old)
+    · rw [List.getElem?_set_ne hit]; exact next
+
+private theorem rebuild_heap_block_loop_followed {f : ssa.SsaFunction} {consts webs}
+    {old rows : HeapRows} {index : Usize} {total : U64} {fits : Bool}
+    (run : lower_rt.rebuild_heap_block_loop f consts webs old (alloc.vec.Vec.new _)
+      core.num.Usize.MAX 0#u64 true 0#usize = ok (rows, index, total, fits)) :
+    HeapFollowed f rows.val ∧ HeapCursor rows index := by
+  unfold lower_rt.rebuild_heap_block_loop at run
+  refine loop_partial _
+    (fun (acc, location, _, _, _) => HeapFollowed f acc.val ∧ HeapCursor acc location)
+    (fun (acc, location, _, _) => HeapFollowed f acc.val ∧ HeapCursor acc location)
+    ?_ _ ⟨fun j w h => by simp at h, fun h => (h rfl).elim⟩ _ run
+  rintro ⟨acc, location, words, fits, k⟩ ⟨followed, cursor⟩
+  constructor
+  · intro result finished
+    simp only [lower_rt.rebuild_heap_block_loop.body] at finished
+    split at finished
+    · iterate 4
+        obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      cases Result.ok_injective finished
+    · cases Result.ok_injective finished
+      exact ⟨followed, cursor⟩
+  · intro next continued
+    simp only [lower_rt.rebuild_heap_block_loop.body] at continued
+    split at continued
+    · obtain ⟨instruction, read, rest⟩ := (bind_eq_ok _ _ _).mp continued
+      obtain ⟨test, tested, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      have sameTest : test = !keepHeap instruction := by
+        cases instruction <;> exact (Result.ok_injective tested).symm
+      subst test
+      obtain ⟨⟨updated, active, newWords, newFits⟩, changed, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨following, increment, done⟩ := (bind_eq_ok _ _ _).mp rest
+      cases Result.ok_injective done
+      by_cases drop : keepHeap instruction = false
+      · simp only [drop, Bool.not_false, ite_true] at changed
+        cases Result.ok_injective changed
+        exact ⟨followed, cursor⟩
+      · have keep : keepHeap instruction = true := Bool.eq_true_of_not_eq_false drop
+        have notCheck : ∀ w, instruction ≠ .HeapCheck w := by
+          rintro w rfl; simp [keepHeap, RuntimeCheck.keepInstruction] at keep
+        simp only [keep, Bool.not_true, clone_instr, bind_ok] at changed
+        obtain ⟨safepoint, _, rest⟩ := (bind_eq_ok _ _ _).mp changed
+        obtain ⟨⟨flushed, openIndex, openWords⟩, flush, rest⟩ := (bind_eq_ok _ _ _).mp rest
+        have afterFlush : HeapFollowed f flushed.val ∧ HeapCursor flushed openIndex := by
+          split at flush
+          · obtain ⟨patched, patchedRun, result⟩ := (bind_eq_ok _ _ _).mp flush
+            cases Result.ok_injective result
+            refine ⟨?_, fun h => (h rfl).elim⟩
+            by_cases active : location = core.num.Usize.MAX
+            · simp [active] at patchedRun
+              subst patchedRun
+              exact followed
+            · simp only [bne_iff_ne, ite_eq_left active] at patchedRun
+              obtain ⟨w, _, rest'⟩ := (bind_eq_ok _ _ _).mp patchedRun
+              obtain ⟨⟨_, write⟩, opened, done'⟩ := (bind_eq_ok _ _ _).mp rest'
+              obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+              obtain ⟨old, readOld⟩ := cursor active
+              cases Result.ok_injective done'
+              rw [alloc.vec.Vec.set_val_eq]
+              exact followed.set readOld
+          · cases Result.ok_injective flush
+            exact ⟨followed, cursor⟩
+        obtain ⟨allocation, allocated0, rest⟩ := (bind_eq_ok _ _ _).mp rest
+        obtain ⟨⟨prepared, reserveIndex, reserveWords, reserveFits⟩, reserve, rest⟩ :=
+          (bind_eq_ok _ _ _).mp rest
+        obtain ⟨pushed, push, result⟩ := (bind_eq_ok _ _ _).mp rest
+        cases Result.ok_injective result
+        have appended := BeamcProofs.Ssa.push_ok _ _ _ push
+        split at reserve
+        · rename_i positive
+          obtain ⟨⟨reserved, reservedAt⟩, allocated, rest⟩ := (bind_eq_ok _ _ _).mp reserve
+          iterate 5
+            obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+          cases Result.ok_injective rest
+          have alloc : Allocates f instruction := ⟨allocation, allocated0, positive⟩
+          split at allocated
+          · obtain ⟨pushed', push', done'⟩ := (bind_eq_ok _ _ _).mp allocated
+            cases Result.ok_injective done'
+            have appended' := BeamcProofs.Ssa.push_ok _ _ _ push'
+            refine ⟨?_, ?_⟩
+            · rw [appended, appended', List.append_assoc]
+              exact afterFlush.1.append_reserved 0#u32 alloc
+            · intro _
+              refine ⟨0#u32, ?_⟩
+              change (_ : List ssa.SsaInstr)[flushed.val.length]? = _
+              rw [appended, appended', List.append_assoc,
+                List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+              rfl
+          · cases Result.ok_injective allocated
+            refine ⟨?_, ?_⟩
+            · rw [appended]; exact afterFlush.1.append notCheck
+            · unfold HeapCursor; rw [appended]; exact heap_cursor_push afterFlush.2 instruction
+        · cases Result.ok_injective reserve
+          refine ⟨?_, ?_⟩
+          · rw [appended]; exact afterFlush.1.append notCheck
+          · unfold HeapCursor; rw [appended]; exact heap_cursor_push afterFlush.2 instruction
+    · cases Result.ok_injective continued
+
+/-- **The heap pass's checks sit right before allocations** (`HeapFollowed`). -/
+theorem rebuild_heap_block_followed {f : ssa.SsaFunction} {b : ssa.SsaBlock}
+    {consts webs rows} (run : lower_rt.rebuild_heap_block f b consts webs = ok (.Ok rows)) :
+    HeapFollowed f rows.val := by
+  unfold lower_rt.rebuild_heap_block at run
+  obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨pending, index, total, fits⟩, loop, rest⟩ := (bind_eq_ok _ _ _).mp rest
+  obtain ⟨written, flush, rest⟩ := (bind_eq_ok _ _ _).mp rest
+  have ⟨followed, cursor⟩ := rebuild_heap_block_loop_followed loop
+  split at rest
+  · cases Result.ok_injective rest
+    by_cases active : index = core.num.Usize.MAX
+    · simp [active] at flush
+      subst flush
+      exact followed
+    · simp only [bne_iff_ne, ite_eq_left active] at flush
+      obtain ⟨w, _, rest'⟩ := (bind_eq_ok _ _ _).mp flush
+      obtain ⟨⟨_, write⟩, opened, done'⟩ := (bind_eq_ok _ _ _).mp rest'
+      obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+      obtain ⟨old, readOld⟩ := cursor active
+      cases Result.ok_injective done'
+      rw [alloc.vec.Vec.set_val_eq]
+      exact followed.set readOld
+  · obtain ⟨_, _, stop⟩ := (bind_eq_ok _ _ _).mp rest
+    cases Result.ok_injective stop
+
 /-- Production heap rebuilding only changes HeapCheck rows. -/
 theorem rebuild_heap_checks_w_layout {input output : ssa.SsaFunction} {consts webs}
     (run : lower_rt.rebuild_heap_checks_w input consts webs = ok (.Ok output)) :
@@ -353,6 +555,67 @@ theorem rebuild_heap_checks_w_layout {input output : ssa.SsaFunction} {consts we
         obtain ⟨currentBound, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ opened
         exact ⟨header, replace_check_row .heap sourceBound currentBound same
           (rebuild_heap_block_layout run)⟩
+    · cases Result.ok_injective advanced
+
+/-- **Every block the heap pass writes has its checks right before allocations.** -/
+theorem rebuild_heap_checks_w_followed {input output : ssa.SsaFunction} {consts webs}
+    (run : lower_rt.rebuild_heap_checks_w input consts webs = ok (.Ok output)) :
+    ∀ (j : Nat) (b : ssa.SsaBlock), output.blocks.val[j]? = some b → HeapFollowed input b.instrs.val := by
+  have lengthOut := congrArg List.length (rebuild_heap_checks_w_layout run).2
+  simp only [List.length_map] at lengthOut
+  simp only [lower_rt.rebuild_heap_checks_w, clone_function, bind_ok] at run
+  unfold lower_rt.rebuild_heap_checks_w_loop at run
+  let inv (f : ssa.SsaFunction) (cursor : Usize) := f.blocks.val.length = input.blocks.val.length ∧
+    ∀ (j : Nat) (b : ssa.SsaBlock), j < cursor.val → f.blocks.val[j]? = some b →
+      HeapFollowed input b.instrs.val
+  refine loop_partial _ (fun (f, cursor) => inv f cursor)
+    (fun result => ∀ f, result = .Ok f → ∀ (j : Nat) (b : ssa.SsaBlock), f.blocks.val[j]? = some b →
+      HeapFollowed input b.instrs.val)
+    ?_ _ ⟨rfl, fun j b h => by simp at h⟩ _ run output rfl
+  rintro ⟨f, cursor⟩ ⟨len, done⟩
+  constructor
+  · intro result stopped output rfl
+    simp only [lower_rt.rebuild_heap_checks_w_loop.body] at stopped
+    split at stopped
+    · obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp stopped
+      obtain ⟨built, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      cases built with
+      | Ok => simp [core.result.Result.Insts.CoreOpsTry.branch, bind_eq_ok] at rest
+      | Err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at rest
+    · rename_i over
+      cases Result.ok_injective stopped
+      intro j b at_
+      have inside := (List.getElem?_eq_some_iff.mp at_).1
+      change ¬ cursor.val < input.blocks.val.length at over
+      exact done j b (by omega) at_
+  · rintro ⟨next, index⟩ advanced
+    simp only [lower_rt.rebuild_heap_checks_w_loop.body] at advanced
+    split at advanced
+    · obtain ⟨original, read, rest⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨built, run, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      cases built with
+      | Err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at rest
+      | Ok rows =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at rest
+        obtain ⟨⟨block, write⟩, opened, rest⟩ := (bind_eq_ok _ _ _).mp rest
+        obtain ⟨step, stepped, stored⟩ := (bind_eq_ok _ _ _).mp rest
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective stored))
+        obtain ⟨currentBound, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+        have followed := rebuild_heap_block_followed run
+        have nextIndex := add1_ok _ _ stepped
+        refine ⟨by simp [alloc.vec.Vec.set_val_eq, len], fun j b lt at_ => ?_⟩
+        simp only [alloc.vec.Vec.set_val_eq] at at_
+        by_cases here : j = cursor.val
+        · subst here
+          rw [List.getElem?_set_self currentBound] at at_
+          cases Option.some.inj at_
+          exact followed
+        · rw [List.getElem?_set_ne (Ne.symm here)] at at_
+          exact done j b (by omega) at_
     · cases Result.ok_injective advanced
 
 theorem rebuild_heap_checks_layout {input output : ssa.SsaFunction}

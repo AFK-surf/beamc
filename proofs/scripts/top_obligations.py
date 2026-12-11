@@ -36,7 +36,7 @@ import sys
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
-SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LIFT_REAL_NONEMPTY', 'LIFTHOP_OPEN', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
+SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LIFT_REAL_NONEMPTY', 'LIFTHOP_OPEN', 'LOWER_DEFAULT_ONLY', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_REJECT', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
 TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -965,6 +965,8 @@ def main(obligations_file):
          len(OPTIMIZER_ABSORBED), "non-mechanical"),
         ("OPT-EXT: optimizer pass theorems restricted to reference programs", len(OPT_EXT_ITEMS),
          "non-mechanical, rows with file:line"),
+        ("lower_rt: stages the certified build rejects or skips (L1, L4, L6b and their lowLinks forms)",
+         len(LOWER_DEFAULT_ONLY), "non-mechanical, rows with the certified-build basis (#1152)"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
         (LIFT_L4B.split(" (")[0] + ": lift refines the landed F groups (split from liftHop L4)", 1, "non-mechanical"),
@@ -1003,8 +1005,9 @@ def main(obligations_file):
     print("\n== Open items, layered (scoreboard) ==")
     print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows,"
           " mechanical; without the optimizer input premise rows): %d" % (total, fields_total))
-    print("DEFAULT-BUILD (owed only by a build that runs the optimizer; outside the certified build by"
-          " SCOPE-PROOFMODE, a scope choice, not progress): %d   (optimizer input premise rows: %d)"
+    print("DEFAULT-BUILD (owed only by a build that runs a stage the certified build skips or rejects;"
+          " outside the certified build by SCOPE-PROOFMODE, a scope choice, not progress): %d"
+          "   (optimizer input premise rows: %d)"
           % (default_total, len(premises)))
     print("OPEN TOTAL + DEFAULT-BUILD (comparable with the totals before the split): %d"
           % (total + default_total))
@@ -1121,6 +1124,10 @@ def main(obligations_file):
         print("    %-16s %s" % (f, SCOPE_FRAGMENT_OWNERS[f]))
     print("  SCOPE-VERIFY items:")
     for p in SCOPE_VERIFY:
+        print("    " + p)
+    print("  SCOPE-REJECT (inputs the certified build rejects; coverage, not in OPEN TOTAL): %d"
+          % len(SCOPE_REJECT))
+    for p in SCOPE_REJECT:
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:

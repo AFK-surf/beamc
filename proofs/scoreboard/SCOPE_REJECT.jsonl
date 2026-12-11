@@ -1,0 +1,6 @@
+# SCOPE-REJECT: inputs the certified build rejects (a stage without a merged proof that cannot be
+# skipped). Not counted in OPEN TOTAL: a coverage gap of the certified build, printed next to
+# SCOPE-VERIFY. Key: the stage id (beamc_core::build_mode). Every count is reproducible by the
+# command in its row.
+#kind list keyed
+["101", "101 split_wide_ops (wide operations): the certified build rejects a function with wide operations (\"certified build: wide operations are not lowered (stage 101)\") and, compile_program_with being whole-program, the whole program. OTP 29.1.2: 31 functions in 26 of 1,321 modules, among them gen_server, gen_statem, gen_fsm and the logger handlers (logger_olp, logger_std_h), so almost no OTP application builds certified until stage 101 has a merged proof. Reproduce: cargo run --release -p beamc-core --example certified_reject_count -- <otp>/lib/erlang/lib (SUMMARY wide_modules / wide_functions; WIDE lines list the modules)"]

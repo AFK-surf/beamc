@@ -447,6 +447,75 @@ private theorem insert_rows_preserved {count cursor : Usize} {costs : alloc.vec.
         (hoist_reds_filter hoisted)⟩
     · cases Result.ok_injective continued
 
+/-- **Where the reductions pass puts its check**: a written row is its original with every
+positive reduction check removed and at most one put in front. -/
+def HoistShape (original rows : List ssa.SsaInstr) : Prop :=
+  ∃ c : U32, rows = (if 0 < c.val then [.RedsCheck c] else []) ++ original.filter (fun i => !charging i)
+
+/-- A row `HoistShape` keeps ends with the original's last instruction unless that is a positive
+reduction check, and its rows after the leading reduction checks start like the original's. -/
+theorem HoistShape.not_charging_mem {original rows : List ssa.SsaInstr}
+    (shape : HoistShape original rows) {i : ssa.SsaInstr} (member : i ∈ rows)
+    (notCheck : ∀ c, i ≠ .RedsCheck c) : i ∈ original := by
+  obtain ⟨c, rfl⟩ := shape
+  rcases List.mem_append.mp member with front | kept
+  · split at front
+    · simp at front; exact absurd front (notCheck c)
+    · simp at front
+  · exact (List.mem_filter.mp kept).1
+
+private theorem insert_rows_hoisted {count cursor : Usize} {costs : alloc.vec.Vec U32}
+    {needs : alloc.vec.Vec Bool} {initial out : ssa.SsaFunction}
+    (run : lower_rt.insert_cycle_reductions_loop5 initial.blocks count costs cursor needs initial =
+      ok out) :
+    ∀ (j : Nat) (rg : ssa.SsaBlock), out.blocks.val[j]? = some rg →
+      ∃ rf, initial.blocks.val[j]? = some rf ∧
+        (rg.instrs.val = rf.instrs.val ∨ HoistShape rf.instrs.val rg.instrs.val) := by
+  unfold lower_rt.insert_cycle_reductions_loop5 at run
+  let inv (f : ssa.SsaFunction) := ∀ (j : Nat) (rg : ssa.SsaBlock), f.blocks.val[j]? = some rg →
+      ∃ rf, initial.blocks.val[j]? = some rf ∧
+        (rg.instrs.val = rf.instrs.val ∨ HoistShape rf.instrs.val rg.instrs.val)
+  refine loop_partial _ (fun (_, _, f) => inv f) (fun f => inv f) ?_ _
+    (fun j rg at_ => ⟨rg, at_, .inl rfl⟩) _ run
+  rintro ⟨cost, b, current⟩ hcur
+  constructor
+  · intro result finished
+    simp only [lower_rt.insert_cycle_reductions_loop5.body] at finished
+    split at finished
+    · iterate 5
+        obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain ⟨⟨_, _⟩, _, rest⟩ := (bind_eq_ok _ _ _).mp finished
+      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp rest
+      cases Result.ok_injective advanced
+    · cases Result.ok_injective finished
+      exact hcur
+  · rintro ⟨nextCost, nextIndex, next⟩ continued
+    simp only [lower_rt.insert_cycle_reductions_loop5.body] at continued
+    split at continued
+    · obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp continued
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨original, read, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨rows, hoisted, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨⟨block, write⟩, opened, rest⟩ := (bind_eq_ok _ _ _).mp rest
+      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp rest
+      have same := congrArg (fun st : alloc.vec.Vec U32 × Usize × ssa.SsaFunction => st.2.2)
+        (ControlFlow.cont.inj (Result.ok_injective advanced))
+      dsimp only at same
+      subst next
+      obtain ⟨originalBound, rfl⟩ := vidx_ok _ _ _ read
+      obtain ⟨currentBound, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ opened
+      intro j rg at_
+      simp only [alloc.vec.Vec.set_val_eq] at at_
+      by_cases here : j = b.val
+      · subst here
+        rw [List.getElem?_set_self currentBound] at at_
+        cases Option.some.inj at_
+        exact ⟨_, List.getElem?_eq_getElem originalBound, .inr ⟨_, hoist_reds_rows_of_ok hoisted⟩⟩
+      · rw [List.getElem?_set_ne (Ne.symm here)] at at_
+        exact hcur j rg at_
+    · cases Result.ok_injective continued
+
 /-- The real pass preserves block order, ids, parameters, terminators and
 all instructions other than reduction checks. -/
 theorem insert_cycle_reductions_layout {f out : ssa.SsaFunction}
@@ -457,6 +526,18 @@ theorem insert_cycle_reductions_layout {f out : ssa.SsaFunction}
   iterate 18
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   exact insert_rows_preserved run
+
+/-- **The reductions pass's check placement**: every row of the output is its input row, or the
+input row with positive reduction checks removed and at most one put in front (`HoistShape`). -/
+theorem insert_cycle_reductions_hoisted {f out : ssa.SsaFunction}
+    (run : lower_rt.insert_cycle_reductions f = ok out) :
+    ∀ (j : Nat) (rg : ssa.SsaBlock), out.blocks.val[j]? = some rg →
+      ∃ rf, f.blocks.val[j]? = some rf ∧
+        (rg.instrs.val = rf.instrs.val ∨ HoistShape rf.instrs.val rg.instrs.val) := by
+  simp only [lower_rt.insert_cycle_reductions, clone_function, lift, bind_ok] at run
+  iterate 18
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  exact insert_rows_hoisted run
 
 /-- The production placement pass updates instructions in existing block slots. -/
 theorem insert_cycle_reductions_block_count {f out : ssa.SsaFunction}

@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Licm.Budget
+import BeamcProofs.Sim.SsaToMach.ExtBudget
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtReductionTrace
 
@@ -43,10 +44,11 @@ def observedStep (runtime : Runtime World) (program : FullSsa.Program) : StepFn 
 private def traces (step : StepFn (State World)) (state : State World) (trace : Trace) : Prop :=
   ∃ fuel, (TracedStep.run step fuel state).1 = trace
 
+/-- **The budget is unobservable in every row** (L-EXT, L6-2): `ExtBudget.execTerm_budget_all`
+and `ExtBudget.execExt_budget`; no restriction to the reference translation. -/
 theorem observed_budget (runtime : Runtime World) {program : FullSsa.Program}
-    (reference : ReferenceCode program) (state : State World) (budget : Nat) :
+    (state : State World) (budget : Nat) :
     observedStep runtime program (withBudget state budget) = observedStep runtime program state := by
-  have code := reference state.currentModule state.frame.point.pc
   unfold observedStep FullSsa.step
   change observedResult (match (program.blocks state.currentModule)[state.frame.point.pc]? with
     | none => .stuck
@@ -55,9 +57,9 @@ theorem observed_budget (runtime : Runtime World) {program : FullSsa.Program}
   | none => rfl
   | some block =>
     cases block with
-    | ext _ => exact False.elim (code _ found)
+    | ext body => exact ExtBudget.execExt_budget runtime program state budget body
     | prim body => exact Licm.execPrim_budget runtime state budget body
-    | control term => exact Licm.execTerm_budget runtime program state budget term (code _ found)
+    | control term => exact ExtBudget.execTerm_budget_all runtime program state budget term
 
 theorem observed_normalizes (result : TracedStep (State World)) :
     match observedResult result with
@@ -73,7 +75,7 @@ theorem normalized_after (runtime : Runtime World) (program : FullSsa.Program)
   observed_normalizes _
 
 private theorem observed_run (runtime : Runtime World) {program : FullSsa.Program}
-    (reference : ReferenceCode program) (fuel : Nat) (state : State World) :
+    (fuel : Nat) (state : State World) :
     (TracedStep.run (observedStep runtime program) fuel state).1 =
       eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime program) fuel state).1 := by
   induction fuel generalizing state with
@@ -90,11 +92,11 @@ private theorem observed_run (runtime : Runtime World) {program : FullSsa.Progra
         cases fuel with
         | zero => rfl
         | succ fuel =>
-          rw [TracedStep.run, TracedStep.run, observed_budget runtime reference]
+          rw [TracedStep.run, TracedStep.run, observed_budget runtime]
       rw [same, ih]
 
 private theorem observed_finite (runtime : Runtime World) {p q : FullSsa.Program}
-    (pRef : ReferenceCode p) (qRef : ReferenceCode q) {s t : State World}
+    {s t : State World}
     (refines : ObservableTraceRefines (traces (observedStep runtime p) s)
       (traces (observedStep runtime q) t)) :
     ObservableTraceRefines (executionTraces runtime p s) (executionTraces runtime q t) := by
@@ -103,8 +105,8 @@ private theorem observed_finite (runtime : Runtime World) {p q : FullSsa.Program
       eraseRuntimeEvents trace := by
     simp only [eraseRuntimeEvents, List.filter_filter, Bool.and_self]
   obtain ⟨_, ⟨k, rfl⟩, matchTrace⟩ := refines _ ⟨_, ⟨n, rfl⟩, by
-    rw [observed_run runtime pRef, erase_twice]⟩
-  exact ⟨_, ⟨k, rfl⟩, by simpa only [observed_run runtime qRef, erase_twice] using matchTrace⟩
+    rw [observed_run runtime, erase_twice]⟩
+  exact ⟨_, ⟨k, rfl⟩, by simpa only [observed_run runtime, erase_twice] using matchTrace⟩
 
 theorem omitted_step (runtime : Runtime World) (program : FullSsa.Program) (state : State World)
     {block : FullSsa.Block}
@@ -135,18 +137,23 @@ theorem observed_layout (place : PcLayout) (result : TracedStep (State World)) :
     observedResult (place.result result) = place.result (observedResult result) := by
   cases result <;> rfl
 
+/-- A program without extended rows constrains no compaction. -/
+theorem waitNextKept_of_reference {retained : Nat → Nat → Bool} {program : FullSsa.Program}
+    (reference : ReferenceCode program) : Compaction.WaitNextKept retained program :=
+  Compaction.WaitNextKept.of_no_ext fun m pc _ found => (reference m pc _ found).elim
+
 theorem retained_step (runtime : Runtime World) (program : FullSsa.Program)
-    (reference : ReferenceCode program) (retained : Nat → Nat → Bool) (state : State World)
+    (retained : Nat → Nat → Bool) (wait : Compaction.WaitNextKept retained program) (state : State World)
     (keepState : retained state.currentModule state.frame.point.pc = true) :
     observedStep runtime (compact retained program) ((layout retained).state state) =
       (layout retained).result (observedStep runtime program state) := by
   have matched := Compaction.kept_step retained (fun _ _ => id) runtime program state
-    keepState (Compaction.WaitNextKept.of_no_ext fun m pc body found => (reference m pc _ found).elim)
+    keepState wait
     (fun _ _ _ _ => rfl)
   exact (congrArg observedResult matched).trans (observed_layout _ _)
 
 def forward (runtime : Runtime World) (program : FullSsa.Program)
-    (reference : ReferenceCode program) (retained : Nat → Nat → Bool)
+    (retained : Nat → Nat → Bool) (wait : Compaction.WaitNextKept retained program)
     (safe : RemovesOnlyChecks retained program) :
     StutteringSimulation (observedStep runtime program) (observedStep runtime (compact retained program)) where
   related := fun t s => s = (layout retained).state (withBudget t 0)
@@ -167,8 +174,8 @@ def forward (runtime : Runtime World) (program : FullSsa.Program)
         (program.blocks t.currentModule).size - t.frame.point.pc
       omega
     | true =>
-      have kept := retained_step runtime program reference retained (withBudget t 0) flag
-      rw [observed_budget runtime reference, takes] at kept
+      have kept := retained_step runtime program retained wait (withBudget t 0) flag
+      rw [observed_budget runtime, takes] at kept
       have normalized := normalized_after runtime program t
       rw [takes] at normalized
       refine ⟨1, out, _, ?_, congrArg (layout retained).state normalized.symm, rfl, by omega⟩
@@ -178,22 +185,22 @@ def forward (runtime : Runtime World) (program : FullSsa.Program)
     cases flag : retained t.currentModule t.frame.point.pc with
     | false => rw [skipped_step runtime program safe t flag] at takes; contradiction
     | true =>
-      have kept := retained_step runtime program reference retained (withBudget t 0) flag
-      rw [observed_budget runtime reference, takes] at kept
+      have kept := retained_step runtime program retained wait (withBudget t 0) flag
+      rw [observed_budget runtime, takes] at kept
       exact ⟨0, [], out, _, .nil _, kept, rfl⟩
   suspended := by
     rintro t _ ⟨rfl⟩ out t' takes
     cases flag : retained t.currentModule t.frame.point.pc with
     | false => rw [skipped_step runtime program safe t flag] at takes; contradiction
     | true =>
-      have kept := retained_step runtime program reference retained (withBudget t 0) flag
-      rw [observed_budget runtime reference, takes] at kept
+      have kept := retained_step runtime program retained wait (withBudget t 0) flag
+      rw [observed_budget runtime, takes] at kept
       have normalized := normalized_after runtime program t
       rw [takes] at normalized
       exact ⟨0, [], out, _, _, .nil _, kept, congrArg (layout retained).state normalized.symm, rfl⟩
 
 def backward (runtime : Runtime World) (program : FullSsa.Program)
-    (reference : ReferenceCode program) (retained : Nat → Nat → Bool)
+    (retained : Nat → Nat → Bool) (wait : Compaction.WaitNextKept retained program)
     (safe : RemovesOnlyChecks retained program) :
     StutteringSimulation (observedStep runtime (compact retained program)) (observedStep runtime program) := by
   classical
@@ -213,11 +220,11 @@ def backward (runtime : Runtime World) (program : FullSsa.Program)
         Compaction.omitted_advance (retained) (withBudget s 0) skipped, rfl, rfl⟩)
       distance state trivial before
   refine ⟨distance, ready, path, ?_⟩
-  have matched := retained_step runtime program reference retained (withBudget ready 0)
+  have matched := retained_step runtime program retained wait (withBudget ready 0)
     (by change retained ready.currentModule ready.frame.point.pc = true
         rw [sameModule, pc]
         exact kept)
-  rw [observed_budget runtime reference, mapped] at matched
+  rw [observed_budget runtime, mapped] at matched
   have normalized := normalized_after runtime program ready
   cases takes : observedStep runtime program ready
   all_goals rw [takes] at matched normalized
@@ -228,15 +235,16 @@ def backward (runtime : Runtime World) (program : FullSsa.Program)
 the same finite observations from corresponding entries. The relocation
 also maps the active handlers and every saved continuation. -/
 theorem finite_of_compact_eq (runtime : Runtime World) {source target : FullSsa.Program}
-    (sourceRef : ReferenceCode source) (targetRef : ReferenceCode target)
     {sourceKeep targetKeep : Nat → Nat → Bool}
+    (sourceWait : Compaction.WaitNextKept sourceKeep source)
+    (targetWait : Compaction.WaitNextKept targetKeep target)
     (sourceSafe : RemovesOnlyChecks sourceKeep source) (targetSafe : RemovesOnlyChecks targetKeep target)
     (code : compact targetKeep target = compact sourceKeep source) {s t : State World}
     (entry : (layout targetKeep).state (withBudget t 0) = (layout sourceKeep).state (withBudget s 0)) :
     ObservableTraceRefines (executionTraces runtime target t) (executionTraces runtime source s) := by
-  apply observed_finite runtime targetRef sourceRef
-  have lowered := (forward runtime target targetRef targetKeep targetSafe).finite (t := t) rfl
-  have replayed := (backward runtime source sourceRef sourceKeep sourceSafe).finite (s := s) (And.intro rfl trivial)
+  apply observed_finite runtime
+  have lowered := (forward runtime target targetKeep targetWait targetSafe).finite (t := t) rfl
+  have replayed := (backward runtime source sourceKeep sourceWait sourceSafe).finite (s := s) (And.intro rfl trivial)
   rw [code, entry] at lowered
   exact fun _ trace => replayed _ (lowered _ trace)
 

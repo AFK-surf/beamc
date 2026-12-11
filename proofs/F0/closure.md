@@ -19,8 +19,8 @@
 | 10 | OPT-RTLINK | yes (#1086, pending) | yes (`echo_agrees`) | n/a | — | P1 | — |
 | 11 | OPT-ENTRY `entries` | no | no | yes | after 5 | E1 | 5 |
 | 12 | optimizer stages | identity under #1099 | n/a | yes | with #1099: `OptimizeStep` = `wf` ok ∧ `q = p` (P3: `hopt`) | P3 | P0 |
-| 13 | P-LOWSEM-LINK `lowLinks` | no | no | yes | `CoreToFullSsa.programExt` on the lowered program | C2 / C3 | 14 |
-| 14 | P-LOWSEM `lowHop` (spine) | L2, L3, L5 | no | L2, L3 yes; L1, L4, L5 off the certified path after C2's PR | L6 on `programExt`; `CheckedLowering` witness by `rfl` on a real function | C2, 12-11 12:00 | P0 |
+| 13 | P-LOWSEM-LINK `lowLinks` | yes (`DomainShape.lowLinks_certified`, no premise) | F0: `F0.LinksWitness.f0_lowLinks` | yes | — | C2 | 14 |
+| 14 | P-LOWSEM `lowHop` (spine) | yes, no premise (`DomainShape.lowHop_certified_ext`, on `programExt`) | F0: `F0.LowHopWitness.f0_lowHop` (any `model.link`) | L2, L3 yes; L1, L4, L5 off the certified path (#1152) | — | C2 | P0 |
 | 15 | P-FNS `fnsPipeline` | no | no | yes | the selector's stack-map data for the program | V2, C2 | 14 |
 | 16 | `selectionRoots` (spine) | no | no | yes | **(c) as stated: not satisfiable.** It quantifies every reachable state, and depth 0 of `callPoint` is the active frame, so an active frame stopped at any instruction (`ConstSmall`, `RedsCheck`) needs a selected safepoint row there. Restatement pending: only at GC points (P1's finding). After that, vacuous on the fragment's frames below the top (`NoKeepCalls`) | P1, after #1028 / #1086 | 21 |
 | 17 | P-B2 `encodedRows` | no | no | yes | the image's stack-map table equals the selected rows (encoder not extracted) | B2, ahead of its cost table | 19 |

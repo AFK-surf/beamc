@@ -5,6 +5,7 @@ import BeamcProofs.Top.F0.LiftWitness
 import BeamcProofs.Top.F0.LinkAny
 import BeamcProofs.Top.F0.LiteralsWitness
 import BeamcProofs.Top.F0.SourceWitness
+import BeamcProofs.Top.F0.LowHopWitness
 import BeamcProofs.Top.F0.Compose
 import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.BootEntry
@@ -107,7 +108,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (entries : ∀ call process native, model.boot obj call process native →
       ∃ s, call.ValidFor (LinkAny.f0InputAt model.link) ∧ call.entry (LinkAny.f0InputAt model.link) = some s ∧
         linkedStart call process = State.initial s process call.args)
-    (lowHop : StageResumable model.runtime (linkExternal model.link) stF0.optimized (loweredProgram stF0.optimized stF0.low))
+    -- CLOSED: lowHop LowHopWitness.f0_lowHop
     (fns : ssa.SsaFunction → Option SsaToMach.FunctionMaps)
     (spAt : FullMachine.State World → Nat → Option (ssa.SsaFunction × Nat))
     (place : FullMachine.State World → Nat → Nat → Option Spec.Mach.Loc)
@@ -171,7 +172,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
         lowLinks := LinkAny.f0_lowLinks_at model.link
-        lowHop := lowHop
+        lowHop := LowHopWitness.f0_lowHop model trace
         fns := fns
         spAt := spAt
         place := place
