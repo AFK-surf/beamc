@@ -567,9 +567,10 @@ E2E_SPLITS = {
                      "parameter er, supplied by META-RT (F0-ENTRYRET, R-RT-BOOT-RET); retAddr from the run's steps "
                      "(RetAddr.lean, F0-RETADDR-BYTES); funcAt, bifOfKey, literals, consts are the model's own "
                      "choices (F0-PROG-FUNCAT)"},
-            "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low)"},
+            "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low); "
+                     "the certificate fcA / fcB / fcC is modelled: F0-WITNESS-MODEL (1)"},
             "unpack": {"BeamcProofs.Sim.F0.WitnessStF0.unpackS": "packed_mfa, crates/beamc-core/src/mach_verify/linear/matcher.rs:214-227 "
-                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF)"},
+                       "(mid | fid << 16 | arity << 32, each <= 0xFFFF); modelled (decoding written by hand): F0-WITNESS-MODEL (5)"},
             # sources given by V2 (main bcc17ed5) and checked by V5
             "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
                     "crates/beamc-core/src/abi.rs:95-109 (locked by offset_of! in crates/beamrt/src/process.rs), EXC_* "
@@ -577,7 +578,8 @@ E2E_SPLITS = {
                     "modelled (no runtime source), which is why erased / traces stay unclosable"},
             "thunkOf": {"BeamcProofs.Sim.F0.WitnessStF0.thunkOfS": "4294967292 = u32::MAX - 3 = ApplyMfaPacked's func_id: "
                         "crates/beamc-core/src/abi_names/native_thunk.rs:30-33,51,64-66 (three thunks after it); emitted "
-                        "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475"},
+                        "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475; modelled (one id): "
+                        "F0-WITNESS-MODEL (4)"},
             "exportOf": {"BeamcProofs.Sim.F0.WitnessStF0.exportOfS": "none: the runtime resolves a BIF before a "
                          "compiled export (crates/beamrt/src/exports.rs:665-677 lookup_target_miss::<true>), F0's "
                          "external calls are BIFs (bif.rs:4353) and F0 links no NIF (a NIF export is looked up "
@@ -594,7 +596,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "f2449dd666cb09c7a9dd1684b7185c6e0a7e3578087ad3394255ad0971ec98f6",
+    "sha256": "abaea4df2bc208dca86e2ba7431d6671d1a8468a0e77a31dc7875cff791e707b",
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},

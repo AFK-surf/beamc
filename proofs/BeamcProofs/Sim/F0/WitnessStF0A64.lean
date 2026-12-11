@@ -23,20 +23,22 @@ Differences from x86-64: no `Trap` after the tail jump (op indices shift), the f
 link-register save slot (`saveBytes`, `FrameFits Arch.a64`), every call is 16-aligned, and the
 return-address register exists (`raFrame`, `callerFrame`: no function has a return point).
 
-**Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
-PR), parameters of `hopOkS`.
+**Parameters of `hopOkS`, instantiated by `f0_end_to_end`:** `HeapViewWriteOutside`,
+`FullReprFunctional`, `FullReprNotNonValue`, with the theorems `f0_hv`, `f0_functional`,
+`f0_notNonValue` of `Sim/F0/HeapFacts.lean`.
 **Modelled, not the run's:** as `WitnessStF0.lean`: `thunkOfS` / `exportOfS`, the `Prog` fields
 `consts`, `literals`, `funcAt`, `bifOfKey` (constant, `F0-PROG-FUNCAT`); `entryRet` is a parameter
 (`er`, META-RT: `F0-ENTRYRET`) and `xret` is the run's (`RunData.xretOffF0A64`),
 `sigsS`, `rankS`, the certificate itself (`fcA` / `fcB` / `fcC`, a hand-written witness checked
-by the `*RowOk` proofs, not compared with Rust output) and `abiS`'s `traceRepr`. Read from the
+by the `*RowOk` proofs, not compared with Rust output), `unpackS` (the decoding of
+`mach_verify::linear`'s packing, `matcher.rs:214`, written by hand) and `abiS`'s `traceRepr`
+(`F0-WITNESS-MODEL`). Read from the
 run: `progS`'s ops, `frameSize`, `savedCsrMask`, `modAtom` and `stackRoots` (`stackRootsS`, the
 safepoints the calls name), `retAddr` (`RetAddr.retAddrA64`: function offset plus the `off` of the
 AArch64 encoder step holding the op, `callsEndSteps_a64`), the lowered functions, and `codeS`.
 `codeS` is `LinksWitness.f0Lowered`, the x86-64 run's lowered program with the run's link: that
 file states it for `stF0` only, and the AArch64 run lowers the same program (`stF0A64` replaces
-only `mach`, so `stF0A64_lowered` holds by `rfl`). `unpackS` is the decoding of
-`mach_verify::linear`'s packing (`matcher.rs:214`). The `Abi` is `abiReal` (`ProcessCtx`
+only `mach`, so `stF0A64_lowered` holds by `rfl`). The `Abi` is `abiReal` (`ProcessCtx`
 offsets, target-independent).
 -/
 import BeamcProofs.Sim.F0.Hop
@@ -990,7 +992,8 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS
             exact ⟨0, rfl, trivial, by er_decide⟩
           | j + 1, hj => simp [fcC] at hj }⟩⟩
 
-/-- **The premises of the hop hold for the whole F0 run** (AArch64), but for B3's three. -/
+/-- **The premises of the hop hold for the whole F0 run** (AArch64). The three heap facts are
+parameters, instantiated by `f0_end_to_end` with the theorems of `Sim/F0/HeapFacts.lean`. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
     HopOk W Arch.a64 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where

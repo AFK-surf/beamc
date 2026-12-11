@@ -21,23 +21,25 @@ The certificate (boundaries, locations) is a hand-written witness, checked by th
 (`fcB`, `module_info/0`, is also pinned against Rust by the golden test
 `module_info0_selection_is_the_lean_witness`; `fcA` and `fcC` are not compared with Rust output).
 
-**Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
-PR), parameters of `hopOkS`.
+**Parameters of `hopOkS`, instantiated by `f0_end_to_end`:** `HeapViewWriteOutside`,
+`FullReprFunctional`, `FullReprNotNonValue`, with the theorems `f0_hv`, `f0_functional`,
+`f0_notNonValue` of `Sim/F0/HeapFacts.lean`.
 **Modelled, not the run's:** `thunkOfS` /
 `exportOfS` (the thunk id the code uses, no compiled exports), the `Prog` fields `consts`,
 `literals`, `funcAt` and `bifOfKey` (constant, registered as `F0-PROG-FUNCAT`; `funcAt`
-constantly `none` makes `ProgOk.xret` trivial; `bifOfKey`: no direct BIF call), `sigsS` (empty: the rows call no SSA function), `rankS`, the
+constantly `none` makes `ProgOk.xret` trivial; `bifOfKey`: no direct BIF call), `sigsS` (empty: the rows call no SSA function), `rankS`, `unpackS` (the decoding of
+`mach_verify::linear`'s packing, `matcher.rs:214`, written by hand), the
 certificate itself (`fcA` / `fcB` / `fcC`, the hand-written witness above), and `abiS`'s
 `traceRepr` (`abiS` is `abiReal`, `Sim/F0/AbiWitness.lean`, #1103: the real `ProcessCtx` layout,
-with the trace decoding modelled). `entryRet` is a parameter (`er`, supplied by META-RT: `F0-ENTRYRET`). Read from the run: `xret`
+with the trace decoding modelled); all but the `Prog` fields and `exportOfS` registered as
+`F0-WITNESS-MODEL`. `entryRet` is a parameter (`er`, supplied by META-RT: `F0-ENTRYRET`). Read from the run: `xret`
 (`RunData.xretOffF0`, the `beamc_xret` symbol; read by `TailJmpInd` through `MachEv.xret`), `progS`'s ops, `frameSize`,
 `savedCsrMask`, `modAtom`, `atomName` (`pS`'s atom table) and `stackRoots` (`stackRootsS`, the
 safepoints the calls name), `retAddr` (`RetAddr.retAddrX86`: function offset plus the `off` of the
 encoder step holding the op; `off` is not checked by `f0-rundata.sh --check`, the bytes at these
 addresses are checked by Front B's `decide` on `imgF0`, #1158, scoreboard `F0-RETADDR-BYTES`), the
 lowered functions, and `codeS` (`LinksWitness.f0Lowered`, the lowered program with the run's
-link). `unpackS` is the decoding of `mach_verify::linear`'s packing
-(`matcher.rs:214`).
+link).
 -/
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
@@ -986,7 +988,8 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS
             exact ⟨7, rfl, trivial, by er_decide⟩
           | j + 1, hj => simp [fcC] at hj }⟩⟩
 
-/-- **The premises of the hop hold for the whole F0 run** (x86-64), but for B3's three. -/
+/-- **The premises of the hop hold for the whole F0 run** (x86-64). The three heap facts are
+parameters, instantiated by `f0_end_to_end` with the theorems of `Sim/F0/HeapFacts.lean`. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
     HopOk W Arch.x86 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where
