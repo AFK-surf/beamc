@@ -10,6 +10,7 @@ compiles to the instruction the frontend lowers to that primitive.
 | `corpus/cases.txt` | Seeded corpus: `Id\tPrim\tArgs` (term syntax in `scripts/specfuzz/sfterm.py`). |
 | `corpus/otp.txt` | OTP 29.1.2 results (the golden file). |
 | `corpus/known_module.tsv` | Module-level spec mismatches accepted by `tools/diff-fuzz/diff_beam.py --known` (seed 20261201, 1080 modules): the executed/skipped counts and, per mismatch, id, OTP, Lean and beamc results, label. |
+| `corpus/bif_answers.txt` | OTP 29.1.2's answers to the module-level corpus's BIF calls (`id k mod fun n args… \| outcome`, from `tools/diff-fuzz/bif_oracle.py`). Each answer names its request; the runner reports `ORACLE_DESYNC` when one no longer matches, and a grown corpus leaves `PEND` lines until the loop below extends the file. |
 | `corpus/known_module_v1.tsv` | The v1 section (ids from 100000) for `--count 1080 --v1-count 240`, used together with `known_module.tsv` (`--known` twice): its `#SF v1=240` line holds the executed/skipped counts and the skipped ids. It also records OTP/beamc mismatches of programs the runner skips (Lean column `null`), and beamc-only ones (Lean agrees with OTP), labelled with the runtime owner. |
 | `corpus/known.tsv` | Open spec discrepancies: id, prim, OTP / spec / beamc results, label. |
 
@@ -58,9 +59,14 @@ is a one-module program; the run is bounded `TracedStep.run`, where the theorem 
 reproduced, and when the executed or skipped counts change. The Lean side can run on another
 machine:
 
+The runner takes OTP's answers to BIF calls (`SF_BIF_ANSWERS`, see v1 below), in v0 too:
+`corpus/bif_answers.txt` holds them for the recorded corpus (v0 and v1 ids alike). Without
+it every BIF-calling program ends `PEND`.
+
 ```sh
 python3 tools/diff-fuzz/diff_beam.py --count 1080 ... --dump-decoded decoded.txt   # Linux
-(cd proofs && lake env lean --run DiffFuzzMain/BeamRunner.lean < decoded.txt > lean.txt)
+(cd proofs && SF_BIF_ANSWERS=SpecFuzz/corpus/bif_answers.txt \
+   lake env lean --run DiffFuzzMain/BeamRunner.lean < ../decoded.txt > ../lean.txt)
 python3 tools/diff-fuzz/diff_beam.py --count 1080 ... --lean-out lean.txt \
   --known proofs/SpecFuzz/corpus/known_module.tsv
 ```
@@ -74,7 +80,12 @@ the sink in order (OTP and beamc: a collector process; the runner: the trace's `
 events to the sink pid). Categories: send loops, branches and sends around exceptions,
 first-order `lists`/`maps` calls, a call into a second module, and a private native record of
 another module (local and remote field access, update). A program may hold several modules
-(`RAW id entry mod1,mod2 args…`; `P` is the sink pid).
+(`RAW id entry mod1,mod2 args…`; `P` is the sink pid). Fixed programs follow: cross-module native
+records (ids from 101000) and receive shapes (ids from 102000: no clause / hit / miss with
+`after 0`, `after 5`, a variable timeout, `infinity`; selective, guarded, nested, in a loop),
+each with 0, 1 or 3 messages sent to self first, the mailbox drained and reported afterwards.
+A timeout racing a message from another process needs the multi-process world and is not
+covered.
 
 Pure BIFs, and the stdlib functions of `stdlibPure` (`DiffFuzz/BeamRunner.lean`), which the
 linkage makes builtins, are answered by OTP itself: the runner answers a call it has no OTP
@@ -101,7 +112,7 @@ What this checks and what it does not:
 
 ```sh
 python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --dump-decoded decoded.txt
-: > answers.txt
+cp proofs/SpecFuzz/corpus/bif_answers.txt answers.txt   # extend it when the corpus grows
 while (cd proofs && SF_BIF_ANSWERS=../answers.txt \
          lake env lean --run DiffFuzzMain/BeamRunner.lean < ../decoded.txt > ../lean.txt) &&
       grep -q '^PEND' lean.txt; do

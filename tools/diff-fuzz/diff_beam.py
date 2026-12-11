@@ -889,6 +889,58 @@ mkh(X) -> #hid{{a = X}}.
             out.append((V1_RECORDS + i, mod, f"v1_records2_{name}", src, [(hlp, hsrc)], [arg]))
     return out
 
+
+# Receive shapes (ids from V1_RECEIVE): each shape with 0, 1 or 3 messages sent to self
+# first; afterwards the mailbox is drained with `after 0` and sent to the sink, so what a
+# receive leaves in the queue is compared too. Shapes no single process can produce (a
+# timeout racing a message from another process) wait for the multi-process world.
+V1_RECEIVE = V1_BASE + 2000
+V1_RECEIVE_SHAPES = [
+    # (name, receive expression; `Msgs` are the messages sent first)
+    ("noclause_after0", "receive after 0 -> timeout end"),
+    ("noclause_after5", "receive after 5 -> timeout end"),
+    ("hit_after0", "receive {m, N} -> {got, N} after 0 -> timeout end"),
+    ("hit_after5", "receive {m, N} -> {got, N} after 5 -> timeout end"),
+    ("miss_after0", "receive {other, N} -> {got, N} after 0 -> timeout end"),
+    ("miss_after5", "receive {other, N} -> {got, N} after 5 -> timeout end"),
+    ("hit_infinity", "receive {m, N} -> {got, N} end"),
+    ("selective_last", "receive {m, 3} -> got3; {m, 9} -> got9 after 0 -> timeout end"),
+    ("guard", "receive {m, N} when N > 1 -> {big, N} after 0 -> timeout end"),
+    ("nested", "receive {m, A} -> receive {m, B} -> {both, A, B} after 0 -> {one, A} end "
+               "after 0 -> none end"),
+    ("after_var", "begin T = Msgs rem 2, receive {other, N} -> {got, N} after T -> timeout end end"),
+    ("after_var_infinity", "begin T = case Msgs of 0 -> 0; _ -> infinity end, "
+                           "receive {m, N} -> {got, N} after T -> timeout end end"),
+    ("loop", "loop_recv(0)"),
+]
+
+
+def gen_v1_receive_cases():
+    out = []
+    for j, (name, expr) in enumerate(V1_RECEIVE_SHAPES):
+        for k, n in enumerate([0, 1, 3]):
+            if name == "hit_infinity" and n == 0:
+                continue  # would block forever on every implementation
+            i = j * 3 + k
+            mod = f"df_q_{i:04d}"
+            src = f"""-module({mod}).
+-export([run/2]).
+run(Sink, Msgs) ->
+    [self() ! {{m, M}} || M <- lists:seq(1, Msgs)],
+    R = {expr},
+    Sink ! {{result, R}},
+    Sink ! {{left, drain([])}},
+    R.
+drain(Acc) ->
+    receive M -> drain([M | Acc]) after 0 -> rev(Acc, []) end.
+loop_recv(Acc) ->
+    receive {{m, N}} -> loop_recv(Acc + N) after 0 -> Acc end.
+rev([], Acc) -> Acc;
+rev([H | T], Acc) -> rev(T, [H | Acc]).
+"""
+            out.append((V1_RECEIVE + i, mod, f"v1_receive_{name}", src, [], [n]))
+    return out
+
 DISPATCH_HELPER_ERL = r"""
 hex_nibble(N) when N < 10 -> $0 + N;
 hex_nibble(N) -> $a + (N - 10).
@@ -1157,7 +1209,8 @@ def main():
             V1_HELPERS[idx] = [h for h, _ in helpers]
             modules.append((idx, mod, cat, src))
             cat_counts[cat] += 1
-        for idx, mod, cat, src, helpers, v1args in (gen_v1_record_cases() if args.v1_count else []):
+        for idx, mod, cat, src, helpers, v1args in (
+                gen_v1_record_cases() + gen_v1_receive_cases() if args.v1_count else []):
             (tmp / f"{mod}.erl").write_text(src)
             for hmod, hsrc in helpers:
                 (tmp / f"{hmod}.erl").write_text(hsrc)
