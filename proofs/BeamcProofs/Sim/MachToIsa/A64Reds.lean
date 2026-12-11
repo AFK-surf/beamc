@@ -111,6 +111,23 @@ def A64Reduction (code : List Std.U8) (s : A64St) (c : Nat) (taken : Bool)
     fetch32 code (s.pc + 4) = some w2 ∧ decodeA64 w2 = some (.bcond 13 disp) ∧
     taken = condHolds (a64Debit s imm).nzcv 13 ∧ ExecA64 (a64Debit s imm) (.bcond 13 disp) s'
 
+/-- **A decoded `subs x27, x27, #c; b.le` is a reduction check from every state at its
+address**, whichever way the branch goes (the slow-path target in range). The form of a reduction
+site in the AArch64 F0 image; `Top/F0/RedsSitesWitness.lean` instantiates it on every site. -/
+theorem a64Reduction_of {code : List Std.U8} {s : A64St} {imm : BitVec 12} {disp : BitVec 19}
+    {w1 w2 : BitVec 32} (hf1 : fetch32 code s.pc = some w1)
+    (hd1 : decodeA64 w1 = some (.addSubImm true true false 27 27 imm))
+    (hf2 : fetch32 code (s.pc + 4) = some w2) (hd2 : decodeA64 w2 = some (.bcond 13 disp))
+    (target : ∃ t, brTarget (s.pc + 4) disp.toInt = some t) :
+    ∃ taken t, A64Reduction code s imm.toNat taken t := by
+  cases taken : condHolds (a64Debit s imm).nzcv 13 with
+  | false => exact ⟨false, _, imm, disp, w1, w2, rfl, hf1, hd1, hf2, hd2, taken.symm,
+      ExecA64.bcondNot taken⟩
+  | true =>
+    obtain ⟨t, ht⟩ := target
+    exact ⟨true, _, imm, disp, w1, w2, rfl, hf1, hd1, hf2, hd2, taken.symm,
+      ExecA64.bcondTaken taken ht⟩
+
 /-- The reduction check consists of exactly two executable ISA steps. -/
 theorem a64_reduction_steps {code s c taken s'} (h : A64Reduction code s c taken s') :
     ∃ mid, (a64LTS code).step s none mid ∧ (a64LTS code).step mid none s' := by
