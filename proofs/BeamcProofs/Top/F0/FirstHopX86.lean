@@ -85,14 +85,24 @@ variable {W : Type} {relocs : List Reloc} {abi : EventABI X86St W} {runtime : Ru
   {mabi : Abi} {prog : Prog} {tbl : AbiTable W} {ret : Nat}
 
 /-- **The relocation fact the plans use** (`ENC-EXTERN-RELOC`, on the object's relocation table):
-no instruction inside the functions' code `[0, 117)` is an external branch or relocated. -/
+no instruction in the functions' code `[0, 117)`, in `beamc_xret` and the cold copy and yield
+tail before its `jmp` `[336, 349)`, or in the return stub `[356, 366)` is an external branch or
+relocated. -/
 def BodyPlain (relocs : List Reloc) : Prop :=
-  ∀ p, p < 117 → ¬ X86ExternAt codeF0 relocs p ∧ X86NoRelocAt codeF0 relocs p
+  ∀ p, (p < 117 ∨ (336 ≤ p ∧ p < 349) ∨ (356 ≤ p ∧ p < 366)) →
+    ¬ X86ExternAt codeF0 relocs p ∧ X86NoRelocAt codeF0 relocs p
 
 theorem zoneF0 (plain : BodyPlain relocs) {lo hi : Nat} (hhi : hi ≤ 117)
     (sites : noSiteIn lo hi = true) : X86PlainZone codeF0 relocs costsF0 lo hi := by
   refine ⟨Nat.le_trans hhi (by decide), fun p hlo hp => ?_⟩
-  obtain ⟨a, b⟩ := plain p (by omega)
+  obtain ⟨a, b⟩ := plain p (Or.inl (by omega))
+  exact ⟨noSiteIn_spec sites p hlo hp, a, b⟩
+
+theorem zoneStub (plain : BodyPlain relocs) {lo hi : Nat}
+    (hr : (336 ≤ lo ∧ hi ≤ 349) ∨ (356 ≤ lo ∧ hi ≤ 366))
+    (sites : noSiteIn lo hi = true) : X86PlainZone codeF0 relocs costsF0 lo hi := by
+  refine ⟨Nat.le_trans (show hi ≤ 366 by omega) (by decide), fun p hlo hp => ?_⟩
+  obtain ⟨a, b⟩ := plain p (Or.inr (by omega))
   exact ⟨noSiteIn_spec sites p hlo hp, a, b⟩
 
 theorem pcOfF0 : ∀ s, (x86RedsBackend codeF0).pc s = s.pc := fun _ => rfl
@@ -499,6 +509,102 @@ theorem storeCtx_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
   · exact storeCtx_f0_at (i := 1) (r := 0#u8) (off := 112#i32) quiet plain P (by decide) h rfl
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
       (by decide) (by decide)
+
+/-- **The compare site and its `Jcc Eq L`** (`test rax, rax; je`) at op `k` of `f`, the label at
+`K`: the test is one quiet step, then the owned `Jcc`, taken or not as `r0` is 0. -/
+theorem cmp_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k K : Nat}
+    (f3 : f < 3) (h : AtF0 prog mabi t ms f k)
+    (hcmp : (opsF0 f)[k]? = some (.CmpRI 0#u8 0#i32))
+    (hjcc : (opsF0 f)[k + 1]? = some (.Jcc .Eq 2#u32))
+    (hlab : (opsF0 f)[K]? = some (.Label 2#u32))
+    (hb : X86BytesAt codeF0 (addrF0 f k) F0SiteWitness.testRaxBytes)
+    (inBody : addrF0 f k < 117) (noSite : costsF0 (addrF0 f k) = none)
+    (hnext : addrF0 f (k + 1) = addrF0 f k + 3)
+    (dep1 : depF0 f (k + 1) = depF0 f k) (dep2 : depF0 f (k + 1 + 1) = depF0 f (k + 1))
+    (depK : depF0 f K = depF0 f (k + 1))
+    (own1 : ownF0 f (k + 1) = true) (st2 : startF0 f (k + 1 + 1) = true)
+    (stK : startF0 f K = true)
+    (zone1 : noSiteIn (addrF0 f (k + 1)) (localEnd (addrF0 f) (k + 1)) = true)
+    (body1 : localEnd (addrF0 f) (k + 1) ≤ 117)
+    (mv2 : addrF0 f (k + 1 + 1) ≠ addrF0 f (k + 1)) (mvK : addrF0 f K ≠ addrF0 f (k + 1)) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hpc := h.pc P f3
+  have hf := h.hf
+  have hk := h.hk
+  have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [hf, f0_functions_x86]; exact f3)
+  obtain ⟨noExt, noRel⟩ := plain t.cpu.pc (Or.inl (by rw [hpc]; exact inBody))
+  refine cmpTest_plan quiet pcOfF0 h.running h.frames h.rel h.top h.facts fn
+    (by rw [hf, hk]; exact hcmp) (by decide) (by rw [hpc]; exact hb) noExt noRel
+    (by rw [hpc]; exact noSite) (by rw [hpc, hf, P.addr f f3, hk]; exact hnext)
+    (by rw [hf, hk]; exact dep1) ?_
+  intro y rel' top' facts'
+  have pc1 : (cmpRIM ms.m 0#u8 0#i32).pc = k + 1 := by
+    simp [cmpRIM, MState.adv, MState.setFlags, hk]
+  have hop1 : (opsF0 f)[(cmpRIM ms.m 0#u8 0#i32).pc]? = some (.Jcc .Eq 2#u32) := by
+    rw [pc1]; exact hjcc
+  have cond : (cmpRIM ms.m 0#u8 0#i32).condition .Eq = some (decide (ms.m.regs 0 = 0)) := by
+    simp [cmpRIM, MState.adv, MState.setFlags, MState.condition, cmpCond]
+  have h1 : AtF0 prog mabi ⟨y, t.world⟩ { ms with m := cmpRIM ms.m 0#u8 0#i32 } f (k + 1) :=
+    ⟨h.running, h.pending, h.frames, rel', top', facts', hf, pc1⟩
+  by_cases hz : ms.m.regs 0 = 0
+  · have mstep : MachStep (opsF0 f) (cmpRIM ms.m 0#u8 0#i32) ((cmpRIM ms.m 0#u8 0#i32).goto K) :=
+      MachStep.jccTaken hop1 (by rw [cond, decide_eq_true hz]) hlab
+    exact owned_f0 quiet plain P.funcs P.addr h1.running h1.pending h1.frames h1.rel h1.top h1.facts
+      hf f3 mstep (by rw [pc1]; exact own1) stK (by rw [pc1]; exact zone1) (by rw [pc1]; exact body1)
+      (by show addrF0 f K ≠ _; rw [pc1]; exact mvK)
+      (by show depF0 f K = _; rw [pc1]; exact depK) (fun _ _ => rfl) rfl
+  · have mstep : MachStep (opsF0 f) (cmpRIM ms.m 0#u8 0#i32) (cmpRIM ms.m 0#u8 0#i32).adv :=
+      MachStep.jccNot hop1 (by rw [cond, decide_eq_false hz])
+    exact owned_f0 quiet plain P.funcs P.addr h1.running h1.pending h1.frames h1.rel h1.top h1.facts
+      hf f3 mstep (by rw [pc1]; exact own1)
+      (by show startF0 f ((cmpRIM ms.m 0#u8 0#i32).pc + 1) = true; rw [pc1]; exact st2)
+      (by rw [pc1]; exact zone1) (by rw [pc1]; exact body1)
+      (by show addrF0 f ((cmpRIM ms.m 0#u8 0#i32).pc + 1) ≠ _; rw [pc1]; exact mv2)
+      (by show depF0 f ((cmpRIM ms.m 0#u8 0#i32).pc + 1) = _; rw [pc1]; exact dep2)
+      (fun _ _ => rfl) rfl
+
+theorem cmp_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 8) ∨ (f = 2 ∧ k = 10)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact cmp_f0_at (K := 17) quiet plain P (by decide) h rfl rfl rfl (bytesAt_of (by decide))
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  · exact cmp_f0_at (K := 21) quiet plain P (by decide) h rfl rfl rfl (bytesAt_of (by decide))
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+
+/-- **The return site** (`MovRI r0 19; FrameExit 8; Ret` as `jmp` to the shared stub at 356). -/
+theorem retGroup_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat} {d : BitVec 32}
+    (f3 : f < 3) (hf12 : f = 1 ∨ f = 2) (h : AtF0 prog mabi t ms f k)
+    (h0 : (opsF0 f)[k]? = some (.MovRI 0#u8 19#u64))
+    (h1 : (opsF0 f)[k + 1]? = some (.FrameExit 8#u32)) (h2 : (opsF0 f)[k + 1 + 1]? = some .Ret)
+    (up : depF0 f k = true)
+    (hs : X86BytesAt codeF0 (addrF0 f k) (jmp32Bytes d))
+    (ht : x86Target (addrF0 f k) 5 d = some 356)
+    (inBody : addrF0 f k + 1 ≤ 117) (noSite : noSiteIn (addrF0 f k) (addrF0 f k + 1) = true) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hpc := h.pc P f3
+  have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [h.hf, f0_functions_x86]; exact f3)
+  refine retGroup_plan quiet pcOfF0 h.running h.pending h.frames h.rel h.top fn
+    (by rw [h.hf, h.hk]; exact h0) ((h.op P f3 1).trans h1) ((h.op P f3 2).trans h2)
+    (by decide) (by decide) (by rw [h.hf]; exact P.saved f hf12) (by rw [h.hf]; exact P.frame f hf12)
+    (by rw [h.hf, h.hk]; exact up) P.entryRet (by rw [hpc]; exact hs) (by rw [hpc]; exact ht)
+    (by rw [hpc]; exact zoneF0 plain inBody noSite) (bytesAt_of (by decide))
+    (zoneStub plain (Or.inr ⟨le_refl _, le_refl _⟩) (by decide))
+
+theorem retGroup_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 18) ∨ (f = 2 ∧ k = 22)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact retGroup_f0_at (d := 0x12b#32) quiet plain P (by decide) (Or.inl rfl) h rfl rfl rfl
+      (by decide) (bytesAt_of (by decide)) (by decide) (by decide) (by decide)
+  · exact retGroup_f0_at (d := 0xef#32) quiet plain P (by decide) (Or.inr rfl) h rfl rfl rfl
+      (by decide) (bytesAt_of (by decide)) (by decide) (by decide) (by decide)
 
 end
 
