@@ -160,4 +160,44 @@ theorem barrier_prim_same (runtime : Runtime World) {sg sf : State World} {bg bf
     simp only [Option.map_some, Function.comp]
     rw [hf, primitive_budget]
 
+open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess) in
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (instr Link) in
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents) in
+/-- **A marker row, sharpened** (`Line` / `RedsCheck` / `HeapCheck`): it steps to the next row
+with the registers unchanged, a process equal up to the reduction budget, and a trace of
+scheduler / GC events only (erased). -/
+theorem marker_step (runtime : Runtime World) (code : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {ins : ssa.SsaInstr} {row : Block}
+    (marker : (∃ n, ins = .Line n) ∨ (∃ n, ins = .RedsCheck n) ∨ (∃ n, ins = .HeapCheck n))
+    (lowered : instr f base entry ins link = some row)
+    (placed : (code.blocks s.currentModule)[s.frame.point.pc]? = some row) :
+    ∃ tr process, step runtime code s = .next tr { s.advance with process } ∧
+      SameProcess process s.process ∧ eraseRuntimeEvents tr = [] := by
+  have stepEq : step runtime code s = exec runtime code s row := by
+    simp [step, placed]
+  rw [stepEq]
+  rcases marker with ⟨n, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩
+  · unfold instr at lowered
+    dsimp only at lowered
+    simp only [Option.some.injEq] at lowered
+    subst lowered
+    exact ⟨[], s.process, rfl, rfl, rfl⟩
+  · unfold instr at lowered
+    dsimp only at lowered
+    simp only [Option.some.injEq] at lowered
+    subst lowered
+    refine ⟨(s.charge runtime n.val).1, (s.charge runtime n.val).2.process, ?_, ?_, ?_⟩
+    · rcases s with ⟨f₀, st₀, pr₀⟩
+      rfl
+    · simp only [SameProcess, State.charge]
+    · simp only [State.charge]
+      unfold Spec.charge
+      split <;> simp [Spec.yieldTrace, eraseRuntimeEvents]
+  · unfold instr at lowered
+    dsimp only at lowered
+    simp only [Option.some.injEq] at lowered
+    subst lowered
+    exact ⟨[.evGcSafepoint n.val], s.process, rfl, rfl, by simp [eraseRuntimeEvents]⟩
+
 end BeamcProofs.RouteB.Cut
