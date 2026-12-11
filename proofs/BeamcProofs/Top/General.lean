@@ -47,6 +47,19 @@ structure FixedModel (prod : Production) (target : Target) : Prop where
     ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
 
+/-- `FixedModel` is satisfiable for every production ends and module order (R18): the driver
+that returns exactly what the certified orchestration returns. No program parameter. -/
+noncomputable def checkedDriver (prod : Production) : Production :=
+  { prod with driver := fun raw target witness =>
+      prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness }
+
+theorem DriverAgrees.refl (img : Image) : DriverAgrees img img :=
+  ⟨⟨[], by simp⟩, rfl, rfl, [], by simp, by simp⟩
+
+theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
+    FixedModel (checkedDriver prod) target :=
+  ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
+
 /-- The certified build's run below the driver: the extracted stages' `Ok`s (`CompileSpec`) and
 the encoder's ends, as `EndToEndObligations.compilation` receives them. -/
 def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
@@ -154,6 +167,21 @@ theorem optimizer_general :
   intro h
   rw [certified_certifiedMode] at h
   cases h
+
+/-- `CERT-OPT` (C, LV: `CertOpt.resumable`): the certified build's optimizer step refines
+resumably. The statement is final: it reads the step through `OptimizeStep certifiedMode`, so when
+W1 + W2 land (`OptimizeStep`'s certified branch becomes `check_program p = ok (.Ok ()) ∧
+opt.optimize_certified p plan = ok (.Ok q)`) this lemma keeps its statement and its proof becomes
+LV's `CertOpt.resumable`, and `OpenObligations.chain`'s certified branch calls it. Today the
+certified step is the identity, so it is proved by `StageResumable.refl` (no `sorry`). -/
+theorem certOpt_general {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
+    {p q : ssa.SsaProgram} (step : OptimizeStep certifiedMode plan p q) {A : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt p external = some A) :
+    StageResumable runtime external p q := by
+  unfold OptimizeStep at step
+  rw [if_pos certified_certifiedMode] at step
+  rw [step.2]
+  exact StageResumable.refl inLinks
 
 /-! ### The backend (workflows B, D, E) -/
 
