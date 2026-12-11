@@ -51,7 +51,9 @@ private theorem decoded_of_member {rs : List (Slice Std.U8)} {ms : List beamc_co
       exact ⟨_, decoded, ok, rfl⟩
     · exact ih m later
 
-/-- **Clause 1 of `LoaderShape`** on every module of a compiled program. -/
+/-- **Clause 1 of `LoaderShape`** on every module of a compiled program. The hypothesis `linked`
+is the content of `LinkAgrees`; once #1126 lands it is derived from `loadsAtoms` and
+`atomsEncoded` rather than assumed. -/
 theorem CompileSpec.loaderShape {mode : Std.U64} {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages}
