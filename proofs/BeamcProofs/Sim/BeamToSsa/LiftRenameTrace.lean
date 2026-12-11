@@ -474,9 +474,11 @@ theorem execute_renamed {names : ModuleNames} {runtime : Runtime World}
     | none => rfl
     | some v =>
       have same : guard.guard.test (value (forward names) v) = guard.guard.test v := by
-        cases guard.guard <;> cases v <;> simp [TypeGuard.test, value]
+        cases guard.guard <;> cases v <;>
+          simp [TypeGuard.test, TypeGuard.toTest, TypeTest.check, FullVal.typeTestOperand, value]
       have sameDefined : guard.guard.defined (value (forward names) v) = guard.guard.defined v := by
-        cases guard.guard <;> cases v <;> simp [TypeGuard.defined, value]
+        cases guard.guard <;> cases v <;>
+          simp [TypeGuard.defined, TypeGuard.toTest, TypeTest.check, FullVal.typeTestOperand, value]
       simp only [Option.map_some, same, sameDefined]
       split
       · split

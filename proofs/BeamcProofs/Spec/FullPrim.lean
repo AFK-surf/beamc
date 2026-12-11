@@ -108,8 +108,8 @@ inductive TypeTest where
   operand is undefined, as for `nativeRecord`. -/
   | recordAccessible (localModule : Option Nat)
   /-- `is_atom` 48 (`instrs.tab:927-931`). The reference front end decodes
-  48/52/56/57 through `LiftGuard.TypeGuard`; these kinds let CoreSSA type tests
-  share this decision. -/
+  48/52/56/57/58 as `LiftGuard.SourceGuard` rows, whose step is this decision
+  (`LiftGuard.TypeGuard.toTest`); CoreSSA type tests share it as well. -/
   | atom
   /-- `is_nil` 52 (`instrs.tab:993-997`). -/
   | nil
@@ -119,6 +119,10 @@ inductive TypeTest where
   | tuple
   /-- `is_map` 156's type part (`instrs.tab:987-991`). -/
   | map
+  /-- `test_arity` 58 (`instrs.tab:1055-1059`): a tuple of exactly `arity`
+  elements. The emulator reads the header word without a tag check, so a
+  non-tuple operand is undefined (S-ARITY), as for `ExtPrim.tupleArity`. -/
+  | testArity (arity : Nat)
   deriving Repr
 
 /-- A `.legacy` fun only arises from embedding a core `Spec.Val` (`FullVal.ofVal`);
@@ -129,7 +133,11 @@ private def funArity : FunRef → Option Nat
   | .local _ _ arity | .exported _ _ arity => some arity
   | .legacy _ => none
 
-/-- `none` marks an operand outside the instruction's domain. -/
+/-- `none` marks an operand outside the instruction's domain. Raw `.bool`, `.i64`
+and `.f64` values are outside it: a `Term` register holds booleans as atoms
+(S-BOOLREP, `FullVal.TermShape`), and once the wf rule that a `TypeTest` operand is
+a `Term` and K2's `RegsTyped` are in, such an operand is unreachable. A match
+context and a raw stacktrace are not terms either. -/
 def TypeTest.check : TypeTest → List FullVal → Option Bool
   | .functionArity, [value, arity] =>
     if value.typeTestOperand && arity.typeTestOperand then
@@ -169,6 +177,8 @@ def TypeTest.check : TypeTest → List FullVal → Option Bool
     | .recordAccessible localModule, .record m _ visibility _ =>
       some (visibility == .exportedFields || localModule == some m)
     | .recordAccessible _, _ => none
+    | .testArity arity, .tuple fields => some (fields.length == arity)
+    | .testArity _, _ => none
     | .functionArity, _ => none
     | _, _ => some false
   | _, _ => none

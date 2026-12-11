@@ -217,23 +217,28 @@ def TypeGuard.primitive : TypeGuard → LiftSsaExt.Primitive
   | .tuple => .isTuple
   | .tupleArity arity => .tupleArity (UScalar.cast .U32 arity).val
 
-/-- Source arities retain the full encoded natural number. The compiler
-primitive takes a U32, so its cast agreement is checked separately. -/
-def TypeGuard.test : TypeGuard → FullVal → Bool
-  | .atom, .atom _ => true
-  | .nil, .nil => true
-  | .nonemptyList, .cons _ _ => true
-  | .tuple, .tuple _ => true
-  | .tupleArity arity, .tuple fields => fields.length == arity.val
-  | _, _ => false
+/-- The reference decision of each guard: `TypeTest.check` is the one source of truth for
+every BEAM type test, guard rows included. Source arities retain the full encoded natural
+number; the compiler primitive takes a U32, so its cast agreement is checked separately. -/
+def TypeGuard.toTest : TypeGuard → TypeTest
+  | .atom => .atom
+  | .nil => .nil
+  | .nonemptyList => .nonEmptyList
+  | .tuple => .tuple
+  | .tupleArity arity => .testArity arity.val
 
-/-- Where the guard is defined. `test_arity` assumes a tuple: OTP's JIT and beamc's Mach
-(`mach.rs` `sel_tuple_tests`) both read the boxed header without a tag check, so the
-operation on any other term has no meaning and the source step is stuck there. -/
-def TypeGuard.defined : TypeGuard → FullVal → Bool
-  | .tupleArity _, .tuple _ => true
-  | .tupleArity _, _ => false
-  | _, _ => true
+/-- The guard's answer: `TypeTest.check`, with `false` where it is undefined. Meaningful only
+under `TypeGuard.defined`, where the source step runs. -/
+def TypeGuard.test (guard : TypeGuard) (value : FullVal) : Bool :=
+  (TypeTest.check guard.toTest [value]).getD false
+
+/-- Where the guard is defined: where `TypeTest.check` is. `test_arity` assumes a tuple:
+OTP's JIT and beamc's Mach (`mach.rs` `sel_tuple_tests`) both read the boxed header without a
+tag check, so the operation on any other term has no meaning and the source step is stuck
+there (S-ARITY). A raw `.bool`, `.i64` or `.f64`, a match context and a raw stacktrace are
+outside every type test (`TypeTest.check`). -/
+def TypeGuard.defined (guard : TypeGuard) (value : FullVal) : Bool :=
+  (TypeTest.check guard.toTest [value]).isSome
 
 def TypeGuard.CastSound : TypeGuard → Prop
   | .tupleArity arity => (UScalar.cast .U32 arity).val = arity.val
@@ -246,7 +251,7 @@ theorem TypeGuard.target_eval (guard : TypeGuard) (sound : guard.CastSound)
       .values [.bool (guard.test value)] process [] := by
   cases guard <;> cases value <;>
     simp_all [TypeGuard.CastSound, TypeGuard.test, TypeGuard.defined, TypeGuard.primitive,
-      LiftSsaExt.Primitive.eval]
+      TypeGuard.toTest, TypeTest.check, FullVal.typeTestOperand, LiftSsaExt.Primitive.eval]
 
 private def TypeGuard.arityOperand (guard : TypeGuard) (args : alloc.vec.Vec beam.BeamArg) : Prop :=
   match guard with
