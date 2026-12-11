@@ -113,6 +113,36 @@ pub fn list_items(ar: &Arena, mut l: u32, out: &mut Vec<u32>) -> bool {
     }
     true
 }
+/// Inlinable BIFs (`ssa::InlineBif`) as value operations: `OP_BIF + bif_code(b)`, segment
+/// `[OP_BIF, OP_BIF + 100)` (Front K, 12-11: single codes `< 100`, `OP_TYPE_TEST` `[100, 200)`,
+/// `OP_CMP` `[200, 300)`, `OP_BIF` `[300, 400)`). G3 table T: a `CallBif` of an inlinable BIF
+/// and its `Prim(Bif)` form denote the same node.
+pub const OP_BIF: u16 = 300;
+
+/// Row of an inlinable BIF in G3 table T (order: band bor bxor bnot bsl bsr div rem element hd
+/// tl tuple_size byte_size bit_size trunc math:sqrt).
+pub fn bif_code(b: crate::ssa::InlineBif) -> u16 {
+    use crate::ssa::InlineBif as B;
+    match b {
+        B::Band => 0,
+        B::Bor => 1,
+        B::Bxor => 2,
+        B::Bnot => 3,
+        B::Bsl => 4,
+        B::Bsr => 5,
+        B::Div => 6,
+        B::Rem => 7,
+        B::Element => 8,
+        B::Hd => 9,
+        B::Tl => 10,
+        B::TupleSize => 11,
+        B::ByteSize => 12,
+        B::BitSize => 13,
+        B::Trunc => 14,
+        B::MathSqrt => 15,
+    }
+}
+
 pub const OP_MUL_TERM: u16 = 13;
 /// Wrapping (two's-complement, never failing) I64 arithmetic: the SSA forms without an
 /// overflow exit (`Prim.wrapI64`). Distinct from the checked `OP_*_I64` so that hash-consing

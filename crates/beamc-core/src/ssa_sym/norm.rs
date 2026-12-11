@@ -354,3 +354,24 @@ mod tests {
         assert_eq!(normalize(&mut ar, &mut nm, s1), normalize(&mut ar, &mut nm, s2));
     }
 }
+
+#[cfg(test)]
+mod bif_code_tests {
+    use super::super::ssa::{bif_code, OP_BIF, OP_CMP};
+    use crate::ssa::InlineBif as B;
+
+    #[test]
+    fn bif_codes_distinct_and_in_segment() {
+        let all = [
+            B::Band, B::Bor, B::Bxor, B::Bnot, B::Bsl, B::Bsr, B::Div, B::Rem, B::Element,
+            B::Hd, B::Tl, B::TupleSize, B::ByteSize, B::BitSize, B::Trunc, B::MathSqrt,
+        ];
+        assert!(OP_CMP + 100 <= OP_BIF);
+        let mut i = 0;
+        while i < all.len() {
+            assert_eq!(bif_code(all[i]) as usize, i);
+            assert!(OP_BIF + bif_code(all[i]) < OP_BIF + 100);
+            i += 1;
+        }
+    }
+}
