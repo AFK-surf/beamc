@@ -1039,25 +1039,42 @@ impl<'a> Cx<'a> {
         let mut ops: Vec<u32> = Vec::with_capacity(uses.len());
         let mut i = 0;
         while i < uses.len() {
-            let mut s = self.sem(st, uses[i]);
-            // Spike rule (P1): an operand whose sinkable definition (allocation) was skipped
-            // stands for the object that definition builds on this path (nested allocation:
-            // a cons of a fresh tuple). Bounded nesting.
-            if s == self.ar.val(uses[i].0) && self.expand_depth < 3 && self.sinkable(uses[i]) {
+            let s = self.sem(st, uses[i]);
+            ops.push(s);
+            i += 1;
+        }
+        let w = self.expand_ops(st, ins, &ops);
+        if w != NONE || self.expand_depth >= 3 {
+            return w;
+        }
+        // Spike rule (P1): an operand whose sinkable definition (allocation) was skipped and
+        // never named stands for the object that definition builds on this path (nested
+        // allocation: a cons of a fresh tuple). Tried only when the named operands fail.
+        let mut alt = false;
+        let mut i = 0;
+        while i < uses.len() {
+            if ops[i] == self.ar.val(uses[i].0) && self.sinkable(uses[i]) {
                 if let Some((b, k)) = self.def_of(uses[i]) {
                     let d = self.f.blocks[b as usize].instrs[k as usize].clone();
                     self.expand_depth += 1;
                     let e = self.expand(st, &d);
                     self.expand_depth -= 1;
                     if e != NONE {
-                        s = e;
+                        ops[i] = e;
+                        alt = true;
                     }
                 }
             }
-            ops.push(s);
             i += 1;
         }
-        let is = instr_sym(&mut self.ar, self.f, ins, &ops);
+        if !alt {
+            return NONE;
+        }
+        self.expand_ops(st, ins, &ops)
+    }
+
+    fn expand_ops(&mut self, st: &St, ins: &SsaInstr, ops: &[u32]) -> u32 {
+        let is = instr_sym(&mut self.ar, self.f, ins, ops);
         match is.kind {
             Kind::Pure | Kind::Fallible | Kind::Raising => {}
             _ => return NONE,
