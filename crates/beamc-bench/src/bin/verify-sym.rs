@@ -108,6 +108,67 @@ fn mutate(f: &PhysMachFunction, seed: u64) -> Option<(PhysMachFunction, &'static
     Some((g, what, i))
 }
 
+
+/// V2 (15:40) GC-exactness mutants: for every reload `Load{dst, [sp+off]}` in the straight-line
+/// window after a call with a safepoint, `gc.drop` deletes the reload and `gc.oldreg` replaces
+/// it with `MovRR{dst, r}` where `Store{r, [sp+off]}` spilled the same slot before the call
+/// (the pre-GC copy, never updated by the collector unless `r` is itself a root).
+fn gc_mutants(f: &PhysMachFunction, t: Target) -> Vec<(PhysMachFunction, &'static str, usize)> {
+    let sp = mach::reg_info(t).sp;
+    let mut out = Vec::new();
+    let n = f.ops.len();
+    for c in 0..n {
+        let sp_ok = match &f.ops[c] {
+            MachOp::CallFunc { safepoint, .. }
+            | MachOp::CallRt { safepoint, .. }
+            | MachOp::CallInd { safepoint, .. } => *safepoint != mach::NO_SAFEPOINT,
+            _ => false,
+        };
+        if !sp_ok {
+            continue;
+        }
+        let mut j = c + 1;
+        while j < n {
+            match &f.ops[j] {
+                MachOp::Label(_)
+                | MachOp::Jmp { .. }
+                | MachOp::Jcc { .. }
+                | MachOp::Ret
+                | MachOp::CallFunc { .. }
+                | MachOp::CallRt { .. }
+                | MachOp::CallInd { .. }
+                | MachOp::TailJmpFunc { .. }
+                | MachOp::TailJmpInd { .. } => break,
+                MachOp::Load { dst, base, off } if *base == sp => {
+                    let (dst, off) = (*dst, *off);
+                    let mut g = f.clone();
+                    g.ops.remove(j);
+                    out.push((g, "gc.drop", j));
+                    let mut k = c;
+                    while k > 0 {
+                        k -= 1;
+                        match &f.ops[k] {
+                            MachOp::Label(_) => break,
+                            MachOp::Store { src, base, off: o } if *base == sp && *o == off => {
+                                if *src != dst {
+                                    let mut g = f.clone();
+                                    g.ops[j] = MachOp::MovRR { dst, src: *src };
+                                    out.push((g, "gc.oldreg", j));
+                                }
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+    }
+    out
+}
+
 /// `--linear` mutations: the classic ones, plus adjacent-op swaps and register-operand
 /// changes (the moves the linear checker executes abstractly).
 fn mutate_linear(f: &PhysMachFunction, seed: u64, t: Target) -> Option<(PhysMachFunction, &'static str, usize)> {
@@ -666,6 +727,34 @@ fn main() {
         println!();
         for (k, (n, ex)) in &errs {
             println!("   MISMATCH x{}: {} | e.g. {}", n, k, ex);
+        }
+        if std::env::var("GC_MUT").is_ok() && !covered_ids.is_empty() {
+            let mut kinds: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+            let mut shown = 0;
+            for &fi in &covered_ids {
+                for (g, what, at) in gc_mutants(&selected[fi], target) {
+                    let e = kinds.entry(what).or_insert((0, 0));
+                    e.0 += 1;
+                    let rej = match verify_selection_fn(&low, fi, target, &g, &nothrow, mctx[fi]) {
+                        Err(_) => true,
+                        Ok(v) => !v.covered,
+                    };
+                    if rej {
+                        e.1 += 1;
+                    } else if shown < 12 {
+                        shown += 1;
+                        println!("     GC-ACCEPTED {} {} op={} orig={:?} mut={:?}", what, fn_name(&low, fi), at, selected[fi].ops.get(at), g.ops.get(at));
+                        let lo = at.saturating_sub(8);
+                        let hi = (at + 6).min(selected[fi].ops.len());
+                        for j in lo..hi {
+                            println!("        {} {:?}", j, selected[fi].ops[j]);
+                        }
+                    }
+                }
+            }
+            for (k, (t, c)) in &kinds {
+                println!("   GC mutants {}: {} tried, {} rejected, {} accepted", k, t, c, t - c);
+            }
         }
         if mutate_n > 0 && !covered_ids.is_empty() {
             let mut tried = 0u64;
