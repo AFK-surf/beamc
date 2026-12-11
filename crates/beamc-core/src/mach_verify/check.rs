@@ -164,7 +164,8 @@ pub const R_UNBOX: usize = 18; // small x unboxes to x >> 4 (arithmetic); fixnum
 pub const R_TAGGED_TUPLE: usize = 19; // boxed, header = arity << 6, element 1 = tag atom
 pub const R_TERM_ORDER: usize = 20; // smalls: term order = signed word order
 pub const R_BS_INT_SMALL: usize = 21; // bs_get_integer of ≤ 56 constant bits yields a small
-pub const RULE_COUNT: usize = 22;
+pub const R_EXPANDED_OPERAND: usize = 22; // spike: predicate decided on an operand's word-level expansion
+pub const RULE_COUNT: usize = 23;
 
 #[derive(Debug, Clone)]
 pub struct FnVerdict {
@@ -1178,6 +1179,53 @@ impl<'a> Cx<'a> {
 
     /// Truth of a value-level predicate on this path (rule table, predicate side).
     fn truth_of(&mut self, st: &St, op: u16, a: u32, b: u32) -> Option<bool> {
+        let r = self.truth_of_raw(st, op, a, b);
+        if r.is_some() {
+            return r;
+        }
+        // Spike rule (P1, M1): an operand named by its SSA value whose pure definition the
+        // machine computed without the name being folded (a field load the predicate tests
+        // directly): decide on the definition's word-level expansion on this path, the same
+        // expansion `fold` uses. Facts are about machine words, so only the expansion can
+        // match them.
+        let a2 = self.word_expansion(st, a);
+        let b2 = if b == NONE { NONE } else { self.word_expansion(st, b) };
+        if a2 == NONE && b2 == NONE {
+            return None;
+        }
+        let a3 = if a2 == NONE { a } else { a2 };
+        let b3 = if b2 == NONE { b } else { b2 };
+        let r = self.truth_of_raw(st, op, a3, b3);
+        if r.is_some() {
+            self.rules[R_EXPANDED_OPERAND] += 1;
+        }
+        r
+    }
+
+    /// The word-level expansion of `Val(v)` when `v` has a pure definition (`NONE` else).
+    fn word_expansion(&mut self, st: &St, n: u32) -> u32 {
+        let v = match self.ar.get(n) {
+            Node::Val(v) => v,
+            _ => return NONE,
+        };
+        if self.expand_depth >= 3 {
+            return NONE;
+        }
+        let (b, k) = match self.def_of(ValId(v)) {
+            Some(d) => d,
+            None => return NONE,
+        };
+        let ins = self.f.blocks[b as usize].instrs[k as usize].clone();
+        if pure_dst(&ins).is_none() || const_dst(&ins).is_some() {
+            return NONE;
+        }
+        self.expand_depth += 1;
+        let e = self.expand(st, &ins);
+        self.expand_depth -= 1;
+        e
+    }
+
+    fn truth_of_raw(&mut self, st: &St, op: u16, a: u32, b: u32) -> Option<bool> {
         if op == OP_EQ_I64 || op == OP_LT_I64 {
             let c = if op == OP_EQ_I64 { Cond::Eq } else { Cond::Lt };
             if self.has_fact(st, c, a, b, false) {
