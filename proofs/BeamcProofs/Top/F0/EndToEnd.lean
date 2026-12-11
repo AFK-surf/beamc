@@ -9,6 +9,7 @@ import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.BootEntry
 import BeamcProofs.Sim.F0.HeapFacts
 import BeamcProofs.Sim.F0.HopAt
+import BeamcProofs.Top.F0.EncodedRowsParam
 
 /-!
 # F0 end to end: the top theorem on one program, with what is still missing as parameters
@@ -116,17 +117,16 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (place : FullMachine.State World → Nat → Nat → Option Spec.Mach.Loc)
     (frameRA : FullMachine.State World → Nat → Option Nat)
     (frames : FullMachine.State World → List beamc_core.abi.StackMapEntry)
-    (retAddr : ssa.SsaFunction → Nat → Option Nat)
-    (retained : ssa.SsaFunction → Nat → Bool)
+    -- the [W] witnesses retAddr / retained are the encode validator's walk on the run
+    -- (`EncodedRowsParam.retAddrF0` / `retainedF0`, from `CompiledData.returnsF0`)
     (fnsPipeline : ∀ f fm, fns f = some fm → ∃ i : Nat, ∃ g : mach.PhysMachFunction,
       stF0.low.functions.val[i]? = some fm.low ∧ fm.low.ssa = f ∧ stF0.mach.functions.val[i]? = some g ∧
       fm.maps = g.safepoints ∧ fm.frame = g.frame_size)
     (selectionRoots : ∀ s, ProgramReachable model.runtime (LinkAny.f0LoweredAt model.link) s →
       SsaToMach.SelectionRootsSound (loweredProgram stF0.optimized stF0.low) s fns (spAt s) (place s))
-    (encodedRows : ∀ f fm, fns f = some fm →
-      SsaToMach.P_B2 img.stackMap (retAddr f) (retained f) fm.maps.val fm.frame.val)
+    -- CLOSED: encodedRows EncodedRowsParam.f0_encodedRows
     (frameReturns : ∀ s, ProgramReachable model.runtime (LinkAny.f0LoweredAt model.link) s → ∀ d f i, spAt s d = some (f, i) →
-      retained f i = true ∧ ∃ pc, frameRA s d = some pc ∧ retAddr f i = some pc)
+      EncodedRowsParam.retainedF0 f i = true ∧ ∃ pc, frameRA s d = some pc ∧ EncodedRowsParam.retAddrF0 f i = some pc)
     (collectorReads : ∀ s, ProgramReachable model.runtime (LinkAny.f0LoweredAt model.link) s → ∀ d pc, frameRA s d = some pc →
       (frames s)[d]? = img.stackMap pc)
     (opAddr : Nat → Nat → Nat)
@@ -180,11 +180,11 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
         place := place
         frameRA := frameRA
         frames := frames
-        retAddr := retAddr
-        retained := retained
+        retAddr := EncodedRowsParam.retAddrF0
+        retained := EncodedRowsParam.retainedF0
         fnsPipeline := fnsPipeline
         selectionRoots := selectionRoots
-        encodedRows := encodedRows
+        encodedRows := EncodedRowsParam.f0_encodedRows trace.image fnsPipeline
         frameReturns := frameReturns
         collectorReads := collectorReads
         opAddr := opAddr
