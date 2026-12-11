@@ -30,6 +30,9 @@ def X86DebitEncoding (op : mach.MachOp) (bytes : List U8) : Prop :=
   ∀ imm, op = .AluRI .Sub 14#u8 imm →
     decodeX86 (bytes.map (·.bv)) = some ⟨0, true, [(immForm imm).1], 5, some (.reg 14), (immForm imm).2⟩
 
+/-- Only satisfiable for op lists without call, return, frame or runtime ops: `straight` covers
+every `Straight` op and asks its bytes for the effect `effOp op`, the identity on those ops.
+For functions with such ops use the local layout (`LocalLayout.lean`). -/
 structure X86Layout (ops : List mach.MachOp) (code : List Std.U8) (addr : Nat → Nat) : Prop where
   label : ∀ i l, LabelAt ops l i → addr (i + 1) = addr i
   straight : ∀ i op, ops[i]? = some op → Straight op → ∃ bs,
