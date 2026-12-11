@@ -9,7 +9,7 @@
 
 use beamc_core::beam::{decode_module, BeamProgram};
 use beamc_core::opt::{self, facts, fold, gvn, ir, licm, rewrite, sink, spec, sroa, unbox, OptStats};
-use beamc_core::opt_verify::derive;
+use beamc_core::opt_verify::{cert, cut, derive};
 use beamc_core::opt_verify::hints::Hints;
 use beamc_core::ssa::{lift_program, BlockId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,51 @@ struct Cov {
     changed: u64,
     complete: u64,
     misses: Vec<String>,
+    /// Cut-point certificates built (`cert::cert_*`) and passing `cut::check_structure`.
+    certs: u64,
+    cert_valid: u64,
+    cert_misses: Vec<String>,
+    /// `cut::validate_cut` result code -> count, over the structurally valid certificates.
+    vcodes: std::collections::BTreeMap<u8, u64>,
+    vmisses: Vec<String>,
+}
+
+/// The stage input's facts as `validate_cut` reads them: `vals[f.id]` is `fv` (all `Any`
+/// without one: a certificate without facts does not read them).
+fn facts_for(f: &SsaFunction, fv: Option<&cert::FactView>) -> facts::Facts {
+    let fi = f.id.0 as usize;
+    let mut vals: Vec<Vec<beamc_core::witness::ValFact>> = vec![Vec::new(); fi + 1];
+    vals[fi] = match fv {
+        Some(fv) => fv.vals.clone(),
+        None => vec![beamc_core::witness::ValFact::Any; f.val_types.len()],
+    };
+    facts::Facts { vals, rets: Vec::new(), exec: Vec::new(), accepted: beamc_core::opt::util::BitSet::new(fi + 1) }
+}
+
+/// Does the stage input have a `TypeTest Float` (the float gate of `validate_cut`)? Taken over
+/// the function, the unit the replay validates.
+fn has_float_test(f: &SsaFunction) -> bool {
+    f.blocks.iter().any(|b| b.instrs.iter().any(|i| matches!(i, SsaInstr::Prim { op: PrimOp::TypeTest(beamc_core::ssa::TypeTest::Float), .. })))
+}
+
+/// With `P4_DUMPV=<dir>`: the first three `(f, g)` pairs per stage and rejection code, as
+/// `<dir>/<stage>_<code>_<n>.txt`, for triage.
+fn dump_reject(stage: &str, code: u8, module: &str, f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert) {
+    let Ok(dir) = std::env::var("P4_DUMPV") else { return };
+    let stem = stage.replace([' ', '(', ')'], "_");
+    for n in 0..3 {
+        let p = Path::new(&dir).join(format!("{stem}_{code}_{n}.txt"));
+        if !p.exists() {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(&p, format!("{module} fun_atom {}\n== f ==\n{f:#?}\n== g ==\n{g:#?}\n== cert ==\n{c:#?}\n", f.fun_atom));
+            return;
+        }
+    }
+}
+
+/// The full validator on a structurally valid certificate.
+fn validate(f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert, fv: Option<&cert::FactView>) -> u8 {
+    cut::validate_cut(f, g, c, &facts_for(f, fv), has_float_test(f))
 }
 
 const PASSES: [&str; 8] = ["remove_unreachable", "merge_blocks", "tco", "bsm_hoist", "licm", "sink", "unroll", "spec_loops"];
@@ -492,9 +537,102 @@ fn check_bsm(f: &SsaFunction, h: &Hints, g: &SsaFunction) -> bool {
 struct Ctx {
     tally: Vec<Cov>,
     module: String,
+    /// Facts `licm` runs with, for its certificate.
+    facts: Option<cert::FactView>,
+    /// CFG-preserving stages: `cut::identity_cert(f)` checked against each changed output.
+    same: Vec<SameCov>,
+}
+
+/// One CFG-preserving stage over the corpus.
+#[derive(Default)]
+struct SameCov {
+    name: &'static str,
+    calls: u64,
+    changed: u64,
+    /// Changed outputs whose block count or per-block edges differ from the input.
+    cfg_changed: u64,
+    valid: u64,
+    /// `check_structure` result code -> count, over the rejected ones.
+    codes: std::collections::BTreeMap<u8, u64>,
+    misses: Vec<String>,
+    /// `validate_cut` result code -> count, over the structurally valid ones.
+    vcodes: std::collections::BTreeMap<u8, u64>,
+    vmisses: Vec<String>,
+}
+
+fn same_edges(f: &SsaFunction, g: &SsaFunction) -> bool {
+    f.blocks.len() == g.blocks.len() && (0..f.blocks.len()).all(|b| cut::block_edges(&f.blocks[b]) == cut::block_edges(&g.blocks[b]))
+}
+
+/// The certificate of pass `pass` (the five with one so far).
+fn cert_for(pass: usize, f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: Option<&cert::FactView>) -> Option<Option<cut::CutCert>> {
+    match pass {
+        0 => Some(cert::cert_remove_unreachable(f, g, h)),
+        1 => Some(cert::cert_merge_blocks(f, g, h)),
+        2 => Some(cert::cert_tco(f, g, h)),
+        4 => Some(fv.and_then(|fv| cert::cert_licm(f, g, h, fv))),
+        5 => Some(cert::cert_sink(f, g, h)),
+        _ => None,
+    }
 }
 
 impl Ctx {
+    fn same_cfg(&mut self, name: &'static str, f: &SsaFunction, g: &SsaFunction) {
+        let k = match self.same.iter().position(|c| c.name == name) {
+            Some(k) => k,
+            None => {
+                self.same.push(SameCov { name, ..Default::default() });
+                self.same.len() - 1
+            }
+        };
+        let cov = &mut self.same[k];
+        cov.calls += 1;
+        if f == g {
+            return;
+        }
+        cov.changed += 1;
+        if !same_edges(f, g) {
+            cov.cfg_changed += 1;
+        }
+        // `identity_cert` when the edges are unchanged; otherwise the arm-mapped certificate
+        // (`cert::cert_same_blocks`); 255: no certificate. The swapped pair must not panic.
+        let fv = self.facts.as_ref();
+        let _ = cert::cert_same_blocks(g, f, fv);
+        let same_params = f.blocks.len() == g.blocks.len() && (0..f.blocks.len()).all(|b| f.blocks[b].params == g.blocks[b].params);
+        // Arm-mapped first: a block whose edges are unchanged may still have reordered failing
+        // rows (schedule), which the identity certificate numbers wrongly.
+        let c = match cert::cert_same_blocks(f, g, fv) {
+            Some(c) => Some(c),
+            None if same_edges(f, g) && same_params => Some(cut::identity_cert(f)),
+            None => None,
+        };
+        let code = match &c {
+            Some(c) => cut::check_structure(f, g, c),
+            None => {
+                dump_reject(name, 255, &self.module, f, g, &cut::identity_cert(f));
+                255
+            }
+        };
+        if let (0, Some(c)) = (code, &c) {
+            let v = validate(f, g, c, fv);
+            if v != 0 {
+                dump_reject(name, v, &self.module, f, g, c);
+            }
+            *cov.vcodes.entry(v).or_default() += 1;
+            if v != 0 && cov.vmisses.len() < 5 {
+                cov.vmisses.push(format!("{} fun_atom {} code {v} ({} -> {} blocks)", self.module, f.fun_atom, f.blocks.len(), g.blocks.len()));
+            }
+        }
+        if code == 0 {
+            cov.valid += 1;
+        } else {
+            *cov.codes.entry(code).or_default() += 1;
+            if cov.misses.len() < 5 {
+                cov.misses.push(format!("{} fun_atom {} code {code} ({} -> {} blocks)", self.module, f.fun_atom, f.blocks.len(), g.blocks.len()));
+            }
+        }
+    }
+
     fn check(&mut self, pass: usize, f: &SsaFunction, g: &SsaFunction, derive: Derive, complete: Check) {
         let cov = &mut self.tally[pass];
         cov.calls += 1;
@@ -522,6 +660,30 @@ impl Ctx {
             cov.complete += 1;
         } else if cov.misses.len() < 20 {
             cov.misses.push(format!("{} fun_atom {} ({} -> {} blocks)", self.module, f.fun_atom, f.blocks.len(), g.blocks.len()));
+        }
+        // Certificates are built from untrusted pairs too: never panic.
+        let _ = cert_for(pass, g, f, &h, self.facts.as_ref());
+        if let Some(c) = cert_for(pass, f, g, &h, self.facts.as_ref()) {
+            cov.certs += 1;
+            let code = match &c {
+                Some(c) => cut::check_structure(f, g, c),
+                None => u8::MAX,
+            };
+            if let (0, Some(c)) = (code, &c) {
+                let v = validate(f, g, c, self.facts.as_ref());
+                if v != 0 {
+                    dump_reject(PASSES[pass], v, &self.module, f, g, c);
+                }
+                *cov.vcodes.entry(v).or_default() += 1;
+                if v != 0 && cov.vmisses.len() < 5 {
+                    cov.vmisses.push(format!("{} fun_atom {} code {v} ({} -> {} blocks)", self.module, f.fun_atom, f.blocks.len(), g.blocks.len()));
+                }
+            }
+            if code == 0 {
+                cov.cert_valid += 1;
+            } else if cov.cert_misses.len() < 20 {
+                cov.cert_misses.push(format!("{} fun_atom {} code {code} ({} -> {} blocks)", self.module, f.fun_atom, f.blocks.len(), g.blocks.len()));
+            }
         }
     }
 
@@ -565,9 +727,14 @@ impl Ctx {
         let c = f.clone();
         rewrite::remove_unreachable(f);
         self.check(0, &c, f, derive::derive_remove_unreachable, check_remove_unreachable);
-        rewrite::dce(f);
-        rewrite::dce(f);
+        for _ in 0..2 {
+            let d = f.clone();
+            rewrite::dce(f);
+            self.same_cfg("dce", &d, f);
+        }
+        let s = f.clone();
         rewrite::schedule_coalesce_adjacent_arith(f);
+        self.same_cfg("schedule", &s, f);
     }
 }
 
@@ -580,7 +747,9 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
     }
     // Step 4: fold_one.
     for i in 0..run.p.functions.len() {
+        let f0 = run.p.functions[i].clone();
         fold::fold_function(&mut run.p, i, &mut run.fx, true);
+        ctx.same_cfg("fold (fold_one)", &f0, &run.p.functions[i]);
         ctx.cleanup(&mut run.p.functions[i]);
     }
     opt::opt_fold_done(&mut run);
@@ -638,11 +807,15 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
             let f = &mut run.p.functions[i];
             ctx.cleanup(f);
             // `rewrite::forward_single_pred_params`, split at the unroll step.
+            let fw = f.clone();
             forward_only(f);
+            ctx.same_cfg("forward", &fw, f);
             let f0 = f.clone();
             spec::unroll_counted(f);
             ctx.check(6, &f0, f, derive::derive_unroll, check_unroll);
+            let r = f.clone();
             rewrite::remat_consts(f);
+            ctx.same_cfg("remat", &r, f);
             ctx.cleanup(f);
         }
     }
@@ -657,35 +830,74 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
 
 fn scalar_pre(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fx.reset_exec_one(p, i);
+    let a = p.functions[i].clone();
     fold::canon_cmps(p, i, fx);
+    ctx.same_cfg("canon_cmps", &a, &p.functions[i]);
+    let b = p.functions[i].clone();
     fold::local_fixpoint(p, i, fx);
+    ctx.same_cfg("fold (local_fixpoint)", &b, &p.functions[i]);
+    let c = p.functions[i].clone();
     fold::fold_function(p, i, fx, false);
+    ctx.same_cfg("fold (rounds)", &c, &p.functions[i]);
     ctx.cleanup(&mut p.functions[i]);
+    let d = p.functions[i].clone();
     st.sroa_phis += sroa::sroa_phis(p, i, fx);
+    ctx.same_cfg("sroa_phis", &d, &p.functions[i]);
+    let e = p.functions[i].clone();
+    ctx.facts = Some(cert::FactView::of(fx, i, &e));
     st.unboxed += unbox::unbox(p, i, fx);
+    ctx.same_cfg("unbox", &e, &p.functions[i]);
+    ctx.facts = None;
     ctx.cleanup(&mut p.functions[i]);
 }
 
 fn scalar_post(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
+    let a = p.functions[i].clone();
     fold::peephole(p, i, fx);
+    ctx.same_cfg("peephole", &a, &p.functions[i]);
+    let b = p.functions[i].clone();
     st.gvn_removed += gvn::gvn(p, i);
+    ctx.same_cfg("gvn", &b, &p.functions[i]);
     ctx.cleanup(&mut p.functions[i]);
     let f0 = p.functions[i].clone();
+    ctx.facts = Some(cert::FactView::of(fx, i, &f0));
     st.licm_hoisted += licm::licm(p, i, fx);
     ctx.check(4, &f0, &p.functions[i], derive::derive_licm, check_moves);
+    ctx.facts = None;
     ctx.cleanup(&mut p.functions[i]);
     let f1 = p.functions[i].clone();
     st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);
     ctx.check(5, &f1, &p.functions[i], derive::derive_sink, check_moves);
 }
 
+/// Tracked `.beam` files (`git ls-files`), or every `.beam` under the tree outside `target/`
+/// (a checkout without a git index, such as a synced mirror).
 fn corpus(root: &Path) -> Vec<PathBuf> {
-    let out = std::process::Command::new("git")
-        .args(["ls-files", "*.beam"])
-        .current_dir(root)
-        .output()
-        .expect("git ls-files");
-    String::from_utf8(out.stdout).unwrap().lines().map(|l| root.join(l)).collect()
+    let git = std::process::Command::new("git").args(["ls-files", "*.beam"]).current_dir(root).output();
+    if let Ok(o) = git {
+        if o.status.success() && !o.stdout.is_empty() {
+            return String::from_utf8(o.stdout).unwrap().lines().map(|l| root.join(l)).collect();
+        }
+    }
+    let mut out = Vec::new();
+    let mut work = vec![root.to_path_buf()];
+    while let Some(d) = work.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if p.is_dir() {
+                if name != "target" && !name.starts_with('.') {
+                    work.push(p);
+                }
+            } else if name.ends_with(".beam") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn report(name: &str, c: &Cov) -> bool {
@@ -694,7 +906,16 @@ fn report(name: &str, c: &Cov) -> bool {
     for m in &c.misses {
         eprintln!("  miss: {m}");
     }
-    c.complete == c.changed
+    if c.certs > 0 {
+        eprintln!("{name}: certificates {} structurally valid {} validate_cut {:?}", c.certs, c.cert_valid, c.vcodes);
+        for m in &c.vmisses {
+            eprintln!("  validate miss: {m}");
+        }
+        for m in &c.cert_misses {
+            eprintln!("  cert miss: {m}");
+        }
+    }
+    c.complete == c.changed && c.cert_valid == c.certs
 }
 
 #[test]
@@ -702,7 +923,7 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = corpus(&root);
     assert!(files.len() >= 100, "corpus not found ({} files)", files.len());
-    let mut ctx = Ctx { tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new() };
+    let mut ctx = Ctx { tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new(), facts: None, same: Vec::new() };
     let mut modules = 0;
     for path in &files {
         let Ok(bytes) = std::fs::read(path) else { continue };
@@ -715,6 +936,18 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
         modules += 1;
     }
     eprintln!("modules replayed: {modules} of {}", files.len());
+    for c in &ctx.same {
+        eprintln!(
+            "same-cfg {}: calls {} changed {} cfg_changed {} valid {} rejected {:?} validate_cut {:?}",
+            c.name, c.calls, c.changed, c.cfg_changed, c.valid, c.codes, c.vcodes
+        );
+        for m in &c.vmisses {
+            eprintln!("  validate miss: {m}");
+        }
+        for m in &c.misses {
+            eprintln!("  same-cfg miss: {m}");
+        }
+    }
     let mut ok = true;
     for (k, name) in PASSES.iter().enumerate() {
         ok &= report(name, &ctx.tally[k]);

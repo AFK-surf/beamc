@@ -31,6 +31,7 @@
     clippy::slow_vector_initialization
 )]
 
+pub mod cert;
 pub mod cut;
 pub mod derive;
 pub mod seg;
