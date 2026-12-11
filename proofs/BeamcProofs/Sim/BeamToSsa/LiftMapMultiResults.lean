@@ -62,6 +62,9 @@ theorem replaces (tail : Bindings) (oldKey oldValue key value : FullVal)
   unfold updated
   conv_lhs => cbv
   simp [equal]
+  -- the key is bound, so `put_map` replaces in place
+  conv_lhs => cbv
+  simp [equal]
 
 end
 

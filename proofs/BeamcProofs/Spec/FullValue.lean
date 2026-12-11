@@ -15,7 +15,7 @@ def atomBadrecord : Nat := 16
 byte-aligned bitstring. -/
 structure BitSlice where
   bits : List Bool
-  deriving Repr, DecidableEq, BEq, Inhabited
+  deriving Repr, DecidableEq, BEq, ReflBEq, LawfulBEq, Inhabited
 
 namespace BitSlice
 
@@ -54,14 +54,14 @@ structure EntityId where
   creation : Nat
   id : Nat
   serial : Nat
-  deriving Repr, DecidableEq, BEq
+  deriving Repr, DecidableEq, BEq, ReflBEq, LawfulBEq
 
 inductive FunRef where
   /-- The module-local lambda index stays stable when code locations change. -/
   | local (modAtom index arity : Nat)
   | exported (modAtom funAtom arity : Nat)
   | legacy (entry : Nat)
-  deriving Repr, DecidableEq, BEq
+  deriving Repr, DecidableEq, BEq, ReflBEq, LawfulBEq
 
 structure FunSignature where
   arity : Nat
@@ -73,7 +73,7 @@ abbrev FunSignatures := Nat → Nat → Option FunSignature
 inductive RecordVisibility where
   | privateFields
   | exportedFields
-  deriving Repr, DecidableEq, BEq
+  deriving Repr, DecidableEq, BEq, ReflBEq, LawfulBEq
 
 /-- Mathematical BEAM values. `IsFixnum` distinguishes immediate integers and bignums.
 Map entries model flatmaps and HAMTs through their finite bindings.
@@ -197,6 +197,94 @@ theorem not_bool (value : Bool) : ¬ TermShape (.bool value) := fun h => by case
 
 end FullVal.TermShape
 
+/-! ## The canonical key order of maps
+
+A map value stores its bindings strictly ascending in `keyCmp` (`FullVal.MapSorted`), so a map
+has exactly one representation and `=` on canonical values coincides with `=:=`.
+`keyCmp` compares the prefix-free encodings `enc` lexicographically. It reads the value only:
+atoms compare by id, a local fun by its module-local index. It is a normal form, not the BEAM
+term order (`compareTerm`, which compares atoms by name) and not the order beamrt keeps a flatmap
+in (`beamrt::map::cmp_flat_key`, atoms by name), nor OTP's (atoms by atom-table index,
+`erts_cmp_flatmap_keys`); the representation relation sorts what memory holds into it. -/
+
+namespace FullVal
+
+def boolCode (b : Bool) : Int := if b then 1 else 0
+
+def RecordVisibility.code : RecordVisibility → Int
+  | .privateFields => 0
+  | .exportedFields => 1
+
+def encEntity (e : EntityId) : List Int := [e.node, e.creation, e.id, e.serial]
+
+def encFunRef : FunRef → List Int
+  | .local m i a => [0, m, i, a]
+  | .exported m f a => [1, m, f, a]
+  | .legacy e => [2, e]
+
+mutual
+/-- A prefix-free encoding: a constructor tag, then the fields; every list is prefixed by its
+length. -/
+def enc : FullVal → List Int
+  | .int n => [0, n]
+  | .floatBits bits => [1, bits.toNat]
+  | .atom id => [2, id]
+  | .nil => [3]
+  | .cons h t => 4 :: (enc h ++ enc t)
+  | .tuple es => 5 :: (es.length : Int) :: encList es
+  | .bitstring s => 6 :: (s.bits.length : Int) :: s.bits.map boolCode
+  | .map es => 7 :: (es.length : Int) :: encPairs es
+  | .fn f env => 8 :: (encFunRef f ++ ((env.length : Int) :: encList env))
+  | .record m n vis fs => 9 :: (m : Int) :: (n : Int) :: RecordVisibility.code vis :: (fs.length : Int) :: encFields fs
+  | .pid e => 10 :: encEntity e
+  | .port e => 11 :: encEntity e
+  | .ref e => 12 :: encEntity e
+  | .matchCtx a => [13, a]
+  | .rawStacktrace c t => 14 :: (c.code : Int) :: enc t
+  | .i64 v => [15, v.toInt]
+  | .f64 bits => [16, bits.toNat]
+  | .bool b => [17, boolCode b]
+
+def encList : List FullVal → List Int
+  | [] => []
+  | v :: vs => enc v ++ encList vs
+
+def encPairs : List (FullVal × FullVal) → List Int
+  | [] => []
+  | (k, v) :: rest => enc k ++ (enc v ++ encPairs rest)
+
+def encFields : List (Nat × FullVal) → List Int
+  | [] => []
+  | (n, v) :: rest => (n : Int) :: (enc v ++ encFields rest)
+end
+
+/-- Lexicographic comparison of integer lists. -/
+def lexCmp : List Int → List Int → Ordering
+  | [], [] => .eq
+  | [], _ :: _ => .lt
+  | _ :: _, [] => .gt
+  | a :: as, b :: bs => if a < b then .lt else if a = b then lexCmp as bs else .gt
+
+/-- The canonical key order of maps: a strict total order whose equality is `=`
+(`FullValueOrder.lean`). -/
+def keyCmp (a b : FullVal) : Ordering := lexCmp (enc a) (enc b)
+
+/-- Insert a binding into bindings ascending in `keyCmp`; a binding of the same key is
+replaced. -/
+def insertKey (key value : FullVal) : List (FullVal × FullVal) → List (FullVal × FullVal)
+  | [] => [(key, value)]
+  | (k, v) :: rest =>
+    match keyCmp key k with
+    | .lt => (key, value) :: (k, v) :: rest
+    | .eq => (key, value) :: rest
+    | .gt => (k, v) :: insertKey key value rest
+
+/-- Sort bindings into `keyCmp` order; of two bindings of one key the later wins. -/
+def canonPairs (entries : List (FullVal × FullVal)) : List (FullVal × FullVal) :=
+  entries.foldl (fun acc (k, v) => insertKey k v acc) []
+
+end FullVal
+
 namespace FullVal
 
 mutual
@@ -210,7 +298,7 @@ def ofVal : Val → FullVal
   | .cons h t => .cons (ofVal h) (ofVal t)
   | .tuple es => .tuple (ofVals es)
   | .binary bytes => .bitstring (BitSlice.ofBytes bytes)
-  | .map entries => .map (ofPairs entries)
+  | .map entries => .map (canonPairs (ofPairs entries))
   | .pid id => .pid ⟨0, 0, id, 0⟩
   | .fn entry env => .fn (.legacy entry) (ofVals env)
 
@@ -252,27 +340,27 @@ def exactEq : FullVal → FullVal → Bool
 termination_by v w => sizeOf v + sizeOf w
 decreasing_by all_goals simp_wf; omega
 
-private def exactEqList : List FullVal → List FullVal → Bool
+def exactEqList : List FullVal → List FullVal → Bool
   | [], [] => true
   | v :: vs, w :: ws => exactEq v w && exactEqList vs ws
   | _, _ => false
 termination_by vs ws => sizeOf vs + sizeOf ws
 decreasing_by all_goals simp_wf; omega
 
-private def equalBinding (key value : FullVal) : List (FullVal × FullVal) → Bool
+def equalBinding (key value : FullVal) : List (FullVal × FullVal) → Bool
   | [] => false
   | (k, v) :: rest =>
     if exactEq key k then exactEq value v else equalBinding key value rest
 termination_by entries => sizeOf key + sizeOf value + sizeOf entries + 1
 decreasing_by all_goals simp_wf; omega
 
-private def equalBindings : List (FullVal × FullVal) → List (FullVal × FullVal) → Bool
+def equalBindings : List (FullVal × FullVal) → List (FullVal × FullVal) → Bool
   | [], _ => true
   | (k, v) :: rest, other => equalBinding k v other && equalBindings rest other
 termination_by xs ys => sizeOf xs + sizeOf ys
 decreasing_by all_goals simp_wf; omega
 
-private def equalFields : List (Nat × FullVal) → List (Nat × FullVal) → Bool
+def equalFields : List (Nat × FullVal) → List (Nat × FullVal) → Bool
   | [], [] => true
   | (k, v) :: vs, (l, w) :: ws => k == l && exactEq v w && equalFields vs ws
   | _, _ => false

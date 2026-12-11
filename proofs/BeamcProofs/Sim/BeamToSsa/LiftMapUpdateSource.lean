@@ -66,8 +66,9 @@ private def untouched (kept : Option FullVal) : List (FullVal × FullVal) :=
 
 def Inputs.original (v : Inputs) (kept : Option FullVal) : FullVal := .map ((.int 10, v.old) :: untouched kept)
 
+/-- `put_map` inserts the new key `20` in key order, before the untouched `30`. -/
 def Inputs.updated (v : Inputs) (kept : Option FullVal) : FullVal :=
-  .map ((.int 10, v.replacement) :: (untouched kept ++ [(.int 20, v.insertion)]))
+  .map ((.int 10, v.replacement) :: (.int 20, v.insertion) :: untouched kept)
 
 def Inputs.found (v : Inputs) (kept : FullVal) : FullVal :=
   .tuple [v.replacement, v.insertion, kept, v.updated (some kept)]

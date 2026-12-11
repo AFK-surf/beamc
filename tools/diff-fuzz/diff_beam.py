@@ -1514,7 +1514,7 @@ def main():
             beams = [str(tmp / f"{bm}.beam")] + [str(tmp / f"{mod}.beam") for _, mod, _, _ in chunk]
             flags = []
             if any(idx in V1_ARGS for idx, _, _, _ in chunk):
-                beams += [str(tmp / f"{h}.beam") for idx, _, _, _ in chunk for h in V1_HELPERS[idx]]
+                beams += [str(tmp / f"{h}.beam") for idx, _, _, _ in chunk for h in V1_HELPERS.get(idx, [])]
                 if stdlib_beams is None:
                     lib = subprocess.check_output(
                         [str(args.otp_bin / "erl"), "-noshell", "-eval",

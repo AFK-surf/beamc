@@ -1,6 +1,7 @@
 import BeamcProofs.Spec.FullRuntime
 import BeamcProofs.Spec.FullBinary
 import BeamcProofs.Spec.FullCompare
+import BeamcProofs.Spec.FullValueOrder
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Sim.MachToIsa.FloatArithmetic
 
@@ -421,12 +422,46 @@ private def binaryWidth (_runtime : Runtime World) (size : FullVal) (unit : Nat)
 private def mapGet (entries : List (FullVal × FullVal)) (key : FullVal) : Option FullVal :=
   entries.findSome? fun (k, v) => if k.exactEq key then some v else none
 
-private def mapPut (entries : List (FullVal × FullVal)) (key value : FullVal) :
+/-- Replace the value of the binding whose key is `=:=` to `key`. -/
+private def mapReplace (entries : List (FullVal × FullVal)) (key value : FullVal) :
     List (FullVal × FullVal) :=
   match entries with
-  | [] => [(key, value)]
+  | [] => []
   | (k, v) :: rest =>
-    if k.exactEq key then (k, value) :: rest else (k, v) :: mapPut rest key value
+    if k.exactEq key then (k, value) :: rest else (k, v) :: mapReplace rest key value
+
+/-- `Map#{key => value}`. Bindings stay ascending in `FullVal.keyCmp`, the one representation
+of a map (`FullVal.MapSorted`, `FullValueOrder.lean`): a key `=:=` to a bound key keeps that
+binding's place and takes the new value, a new key is inserted in order. -/
+private def mapPut (entries : List (FullVal × FullVal)) (key value : FullVal) :
+    List (FullVal × FullVal) :=
+  if entries.any (fun kv => kv.1.exactEq key) then mapReplace entries key value
+  else FullVal.insertKey key value entries
+
+private theorem mapReplace_fst : ∀ (entries : List (FullVal × FullVal)) (key value : FullVal),
+    (mapReplace entries key value).map Prod.fst = entries.map Prod.fst
+  | [], _, _ => rfl
+  | (k, v) :: rest, key, value => by
+    simp only [mapReplace]; split <;> simp [mapReplace_fst rest key value]
+
+private theorem mapReplace_sorted {key value : FullVal} (hv : FullVal.MapSorted value) :
+    ∀ {entries : List (FullVal × FullVal)}, FullVal.MapSortedPairs entries →
+      FullVal.MapSortedPairs (mapReplace entries key value)
+  | [], _ => trivial
+  | (k, v) :: rest, ⟨h₁, h₂, h₃⟩ => by
+    simp only [mapReplace]; split
+    · exact ⟨h₁, hv, h₃⟩
+    · exact ⟨h₁, h₂, mapReplace_sorted hv h₃⟩
+
+/-- `mapPut` keeps a map sorted. -/
+private theorem mapPut_sorted {entries : List (FullVal × FullVal)} {key value : FullVal}
+    (asc : FullVal.KeysAsc entries) (sorted : FullVal.MapSortedPairs entries)
+    (hk : FullVal.MapSorted key) (hv : FullVal.MapSorted value) :
+    FullVal.KeysAsc (mapPut entries key value) ∧ FullVal.MapSortedPairs (mapPut entries key value) := by
+  unfold mapPut; split
+  · refine ⟨?_, mapReplace_sorted hv sorted⟩
+    rw [FullVal.keysAsc_iff, mapReplace_fst, ← FullVal.keysAsc_iff]; exact asc
+  · exact ⟨FullVal.insertKey_asc asc, FullVal.insertKey_sorted hk hv sorted⟩
 
 private def mapPutMany (exact : Bool) (process : Process World) :
     List (FullVal × FullVal) → List FullVal → PrimOutcome World
@@ -1741,6 +1776,37 @@ private theorem mapPutMany_values {exact : Bool} {process process' : Process Wor
     split at h
     · cases h
     · exact mapPutMany_values h
+
+private theorem mapPutMany_sorted {exact : Bool} {process process' : Process World}
+    {results : List FullVal} {trace : Trace} :
+    ∀ {entries : List (FullVal × FullVal)} {args : List FullVal},
+      FullVal.KeysAsc entries → FullVal.MapSortedPairs entries → FullVal.MapSortedList args →
+      mapPutMany exact process entries args = .values results process' trace →
+      FullVal.MapSortedList results
+  | entries, [], asc, sorted, _, h => by
+    simp only [mapPutMany, PrimOutcome.values.injEq] at h
+    rw [← h.1]
+    exact ⟨⟨asc, sorted⟩, trivial⟩
+  | _, [_], _, _, _, h => by simp [mapPutMany] at h
+  | _, _ :: _ :: _, asc, sorted, ⟨hk, hv, hr⟩, h => by
+    simp only [mapPutMany] at h
+    split at h
+    · cases h
+    · obtain ⟨asc', sorted'⟩ := mapPut_sorted asc sorted hk hv
+      exact mapPutMany_sorted asc' sorted' hr h
+
+/-- **The map update keeps maps sorted.** `put_map_assoc` / `put_map_exact` on map-sorted
+operands return map-sorted values (`FullVal.MapSorted`): the canonical representation of maps
+is an invariant of the map primitives. -/
+theorem Prim.eval_putMap_sorted {runtime : Runtime World} {caller : Nat}
+    {process process' : Process World} {p : Prim} {args results : List FullVal} {trace : Trace}
+    (op : p = .putMapAssoc ∨ p = .putMapExact) (sorted : FullVal.MapSortedList args)
+    (run : Prim.eval runtime caller process p args = .values results process' trace) :
+    FullVal.MapSortedList results := by
+  rcases op with rfl | rfl <;> change evalIndependent runtime process _ args = _ at run <;>
+    rcases args with _ | ⟨m, rest⟩ <;> (try simp at run) <;>
+    (cases m <;> simp only [evalIndependent] at run <;> try cases run) <;>
+    exact mapPutMany_sorted sorted.1.1 sorted.1.2 sorted.2 run
 
 private theorem getCtx_notRaw {process : Process World} {v : FullVal}
     (present : (getCtx process v).isSome = true) : v.NotRaw := by
