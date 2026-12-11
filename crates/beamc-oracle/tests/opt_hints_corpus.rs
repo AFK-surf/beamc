@@ -30,6 +30,46 @@ struct Cov {
     /// Changes no certificate is built for by design (unroll groups with a deopt or a binary
     /// match, LV 17:34 option B): the stage keeps its input there.
     declined: u64,
+    /// Harness: certificate generation / `validate_cut` time (ns) and estimated encoded size
+    /// (bytes, `cert_bytes`) over the certificates built.
+    gen_ns: u64,
+    check_ns: u64,
+    bytes: u64,
+}
+
+impl Cov {
+    fn merge(&mut self, o: Cov) {
+        self.calls += o.calls;
+        self.changed += o.changed;
+        self.complete += o.complete;
+        self.certs += o.certs;
+        self.cert_valid += o.cert_valid;
+        self.declined += o.declined;
+        self.gen_ns += o.gen_ns;
+        self.check_ns += o.check_ns;
+        self.bytes += o.bytes;
+        for (k, v) in o.vcodes {
+            *self.vcodes.entry(k).or_default() += v;
+        }
+        for m in o.misses.into_iter().chain(o.cert_misses).chain(o.vmisses) {
+            if self.vmisses.len() < 8 {
+                self.vmisses.push(m);
+            }
+        }
+    }
+}
+
+/// Estimated encoded size of a certificate: 4 bytes per `u32` field, 12 per `ValExpr` /
+/// `PathEnd` / `PureNode` leaf, 20 per fact, 8 per vector length.
+fn cert_bytes(c: &cut::CutCert) -> u64 {
+    let mut n = 8 * 4 + 8 * c.cuts.len() as u64 + 24 * c.pure.len() as u64;
+    for i in &c.inv {
+        n += 16 + 16 * i.eqs.len() as u64 + 24 * i.facts.len() as u64;
+    }
+    for p in &c.paths {
+        n += 32 + 12 + 4 * (p.g_blocks.len() + p.g_arms.len() + p.f_blocks.len() + p.f_arms.len()) as u64;
+    }
+    n
 }
 
 /// The stage input's facts as `validate_cut` reads them: `vals[f.id]` is `fv` (all `Any`
@@ -544,6 +584,11 @@ struct Ctx {
     facts: Option<cert::FactView>,
     /// CFG-preserving stages: `cut::identity_cert(f)` checked against each changed output.
     same: Vec<SameCov>,
+    /// Harness mode: no mutants or swapped-pair robustness checks, no hint completeness
+    /// (measures generation and validation only).
+    quick: bool,
+    /// Quick mode: functions whose replay differs from the production optimizer's output.
+    diverged: u64,
 }
 
 /// One CFG-preserving stage over the corpus.
@@ -561,6 +606,32 @@ struct SameCov {
     /// `validate_cut` result code -> count, over the structurally valid ones.
     vcodes: std::collections::BTreeMap<u8, u64>,
     vmisses: Vec<String>,
+    gen_ns: u64,
+    check_ns: u64,
+    bytes: u64,
+}
+
+impl SameCov {
+    fn merge(&mut self, o: SameCov) {
+        self.calls += o.calls;
+        self.changed += o.changed;
+        self.cfg_changed += o.cfg_changed;
+        self.valid += o.valid;
+        self.gen_ns += o.gen_ns;
+        self.check_ns += o.check_ns;
+        self.bytes += o.bytes;
+        for (k, v) in o.codes {
+            *self.codes.entry(k).or_default() += v;
+        }
+        for (k, v) in o.vcodes {
+            *self.vcodes.entry(k).or_default() += v;
+        }
+        for m in o.vmisses.into_iter().chain(o.misses) {
+            if self.vmisses.len() < 8 {
+                self.vmisses.push(m);
+            }
+        }
+    }
 }
 
 fn same_edges(f: &SsaFunction, g: &SsaFunction) -> bool {
@@ -602,7 +673,10 @@ impl Ctx {
         // `identity_cert` when the edges are unchanged; otherwise the arm-mapped certificate
         // (`cert::cert_same_blocks`); 255: no certificate. The swapped pair must not panic.
         let fv = self.facts.as_ref();
-        let _ = cert::cert_same_blocks(g, f, fv);
+        if !self.quick {
+            let _ = cert::cert_same_blocks(g, f, fv);
+        }
+        let t0 = std::time::Instant::now();
         let same_params = f.blocks.len() == g.blocks.len() && (0..f.blocks.len()).all(|b| f.blocks[b].params == g.blocks[b].params);
         // Arm-mapped first: a block whose edges are unchanged may still have reordered failing
         // rows (schedule), which the identity certificate numbers wrongly.
@@ -611,6 +685,10 @@ impl Ctx {
             None if same_edges(f, g) && same_params => Some(cut::identity_cert(f)),
             None => None,
         };
+        cov.gen_ns += t0.elapsed().as_nanos() as u64;
+        if let Some(c) = &c {
+            cov.bytes += cert_bytes(c);
+        }
         let code = match &c {
             Some(c) => cut::check_structure(f, g, c),
             None => {
@@ -619,7 +697,9 @@ impl Ctx {
             }
         };
         if let (0, Some(c)) = (code, &c) {
+            let t1 = std::time::Instant::now();
             let v = validate(f, g, c, fv);
+            cov.check_ns += t1.elapsed().as_nanos() as u64;
             if v != 0 {
                 dump_reject(name, v, &self.module, f, g, c);
             }
@@ -647,11 +727,15 @@ impl Ctx {
         cov.changed += 1;
         // Hints are untrusted input: deriving from a mismatched pair or a malformed output must
         // not panic.
-        let _ = derive(g, f);
-        for (k, m) in mutants(g, cov.changed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).iter().enumerate() {
-            no_panic(&format!("{} mutant {k} of {}", PASSES[pass], self.module), || derive(f, m));
+        if !self.quick {
+            let _ = derive(g, f);
+            for (k, m) in mutants(g, cov.changed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).iter().enumerate() {
+                no_panic(&format!("{} mutant {k} of {}", PASSES[pass], self.module), || derive(f, m));
+            }
         }
+        let t0 = std::time::Instant::now();
         let h = derive(f, g);
+        let derive_ns = t0.elapsed().as_nanos() as u64;
         if let Ok(dir) = std::env::var("P4_DUMPU") {
             if !h.unroll.is_empty() {
                 let _ = std::fs::create_dir_all(&dir);
@@ -668,24 +752,36 @@ impl Ctx {
                 h.resumes.resumes.len()
             );
         }
-        if !is_empty(&h) && complete(f, &h, g) {
+        if self.quick || (!is_empty(&h) && complete(f, &h, g)) {
             cov.complete += 1;
         } else if cov.misses.len() < 20 {
             cov.misses.push(format!("{} fun_atom {} ({} -> {} blocks)", self.module, f.fun_atom, f.blocks.len(), g.blocks.len()));
         }
         // Certificates are built from untrusted pairs too: never panic.
-        let _ = cert_for(pass, g, f, &h, self.facts.as_ref());
+        if !self.quick {
+            let _ = cert_for(pass, g, f, &h, self.facts.as_ref());
+        }
         let declined = pass == 6 && (!h.resumes.resumes.is_empty() || h.unroll.iter().any(|u| u.bs_ctx_param != u32::MAX));
         if declined {
             cov.declined += 1;
-        } else if let Some(c) = cert_for(pass, f, g, &h, self.facts.as_ref()) {
+        } else if let Some(c) = {
+            let t1 = std::time::Instant::now();
+            let c = cert_for(pass, f, g, &h, self.facts.as_ref());
+            cov.gen_ns += derive_ns + t1.elapsed().as_nanos() as u64;
+            c
+        } {
             cov.certs += 1;
+            if let Some(c) = &c {
+                cov.bytes += cert_bytes(c);
+            }
             let code = match &c {
                 Some(c) => cut::check_structure(f, g, c),
                 None => u8::MAX,
             };
             if let (0, Some(c)) = (code, &c) {
+                let t2 = std::time::Instant::now();
                 let v = validate(f, g, c, self.facts.as_ref());
+                cov.check_ns += t2.elapsed().as_nanos() as u64;
                 if v != 0 {
                     dump_reject(PASSES[pass], v, &self.module, f, g, c);
                 }
@@ -838,7 +934,15 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
     let (real, _) = opt::optimize_program_with_stats(prog, w).expect("optimizer");
     if !run.fell_back && real.functions.len() == run.p.functions.len() {
         for (a, b) in real.functions.iter().zip(&run.p.functions) {
-            assert_eq!(a.blocks, b.blocks, "replay diverged from the optimizer in {}", ctx.module);
+            if ctx.quick {
+                // Production keeps a stage's input where its certificate is rejected; the replay
+                // always takes the output, so later stages may see other functions (counted).
+                if a.blocks != b.blocks {
+                    ctx.diverged += 1;
+                }
+            } else {
+                assert_eq!(a.blocks, b.blocks, "replay diverged from the optimizer in {}", ctx.module);
+            }
         }
     }
 }
@@ -941,7 +1045,7 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = corpus(&root);
     assert!(files.len() >= 100, "corpus not found ({} files)", files.len());
-    let mut ctx = Ctx { tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new(), facts: None, same: Vec::new() };
+    let mut ctx = Ctx { tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new(), facts: None, same: Vec::new(), quick: false, diverged: 0 };
     let mut modules = 0;
     for path in &files {
         let Ok(bytes) = std::fs::read(path) else { continue };
@@ -972,4 +1076,114 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
         assert!(ctx.tally[k].changed > 0, "{name} never changed a function: the replay does not exercise it");
     }
     assert!(ok, "incomplete derived hints");
+}
+
+/// Acceptance harness (P4, E⁺ measurement): every `.beam` under `P4_CORPUS_DIR` (default
+/// `corpus-otp/` at the repo root), replayed module by module on all cores in quick mode. Per
+/// stage: changed functions, certificates, structurally valid, engine accepts
+/// (`validate_cut == VALID`), declined, rejection codes, estimated certificate bytes and
+/// generation / check time. The checker column joins when P1's `certfmt` checker lands.
+/// `cargo test --release -p beamc-oracle --test opt_hints_corpus -- --ignored --nocapture harness`
+#[test]
+#[ignore]
+fn harness() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::var("P4_CORPUS_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("corpus-otp"));
+    let mut files = Vec::new();
+    let mut work = vec![dir.clone()];
+    while let Some(d) = work.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                work.push(p);
+            } else if p.extension().is_some_and(|x| x == "beam") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    assert!(!files.is_empty(), "no .beam under {}", dir.display());
+    let next = std::sync::Mutex::new(0usize);
+    let done: std::sync::Mutex<(Vec<Cov>, Vec<SameCov>, u64, u64)> =
+        std::sync::Mutex::new(((0..PASSES.len()).map(|_| Cov::default()).collect(), Vec::new(), 0, 0));
+    let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let t0 = std::time::Instant::now();
+    std::thread::scope(|s| {
+        for _ in 0..nt {
+            s.spawn(|| loop {
+                let i = {
+                    let mut g = next.lock().unwrap();
+                    let i = *g;
+                    *g += 1;
+                    i
+                };
+                if i >= files.len() {
+                    break;
+                }
+                let path = &files[i];
+                let Ok(bytes) = std::fs::read(path) else { continue };
+                let Ok(m) = decode_module(&bytes) else { continue };
+                let beam = BeamProgram { modules: vec![m] };
+                let Ok(ssa) = lift_program(&beam) else { continue };
+                let w = beamc_oracle::plan_program(&beam, &ssa);
+                let mut ctx = Ctx {
+                    tally: (0..PASSES.len()).map(|_| Cov::default()).collect(),
+                    module: path.strip_prefix(&dir).unwrap_or(path).display().to_string(),
+                    facts: None,
+                    same: Vec::new(),
+                    quick: true,
+                    diverged: 0,
+                };
+                replay(&mut ctx, &ssa, &w);
+                let mut d = done.lock().unwrap();
+                for (k, c) in ctx.tally.into_iter().enumerate() {
+                    d.0[k].merge(c);
+                }
+                for c in ctx.same {
+                    match d.1.iter().position(|x| x.name == c.name) {
+                        Some(k) => d.1[k].merge(c),
+                        None => d.1.push(c),
+                    }
+                }
+                d.2 += 1;
+                d.3 += ctx.diverged;
+            });
+        }
+    });
+    let (tally, same, modules, diverged) = done.into_inner().unwrap();
+    eprintln!(
+        "harness: {} modules replayed of {} under {} in {:.1} s on {nt} threads; {diverged} functions differ from production (a rejected stage kept its input there)",
+        modules,
+        files.len(),
+        dir.display(),
+        t0.elapsed().as_secs_f64()
+    );
+    eprintln!("stage\tchanged\tcerts\tstruct_valid\tengine_accept\tdeclined\taccept_%\tbytes\tgen_ms\tcheck_ms\tcodes");
+    let row = |name: &str, changed: u64, certs: u64, valid: u64, vcodes: &std::collections::BTreeMap<u8, u64>, declined: u64, bytes: u64, gen: u64, chk: u64| {
+        let acc = vcodes.get(&0).copied().unwrap_or(0);
+        let pct = if changed == 0 { 100.0 } else { 100.0 * acc as f64 / changed as f64 };
+        eprintln!(
+            "{name}\t{changed}\t{certs}\t{valid}\t{acc}\t{declined}\t{pct:.2}\t{bytes}\t{:.1}\t{:.1}\t{vcodes:?}",
+            gen as f64 / 1e6,
+            chk as f64 / 1e6
+        );
+    };
+    for (k, name) in PASSES.iter().enumerate() {
+        let c = &tally[k];
+        row(name, c.changed, c.certs, c.cert_valid, &c.vcodes, c.declined, c.bytes, c.gen_ns, c.check_ns);
+    }
+    for c in &same {
+        row(&format!("same-cfg {}", c.name), c.changed, c.changed, c.valid, &c.vcodes, 0, c.bytes, c.gen_ns, c.check_ns);
+    }
+    for (k, name) in PASSES.iter().enumerate() {
+        for m in &tally[k].vmisses {
+            eprintln!("  {name} miss: {m}");
+        }
+    }
+    for c in &same {
+        for m in &c.vmisses {
+            eprintln!("  same-cfg {} miss: {m}", c.name);
+        }
+    }
 }
