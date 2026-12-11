@@ -1,20 +1,17 @@
 import BeamcProofs.Opt.Extracted.FactStackRuntime
+import BeamcProofs.RouteB.CutValExpr
 
 /-!
 # Route B cut invariants (G4): facts a certificate may assume
 
-A cut certificate lists facts of `f` values (`CutInv.facts`) that the symbolic check may use
-(`opt_verify::cut::Fact`). Each is checked against the row `opt.facts.check` computes for that
-value in the stage input (`facts.vals`): `validate_cut` accepts `(v, kind, arg)` only when
-`factAdmits (row of v) kind arg`. `fact_assume` shows the row's fact holds of `f`'s value at
-every reachable state where the value is in scope: it is `runtime_program_facts`, the
-soundness of the program-wide checker that Fold's production branch uses, read at one state.
-Its one semantic premise is the whole `RuntimeReplayInputs` (as on the production branch);
-`cert_fact_holds` then turns the row's fact into the certificate's.
-
-`factValue` maps the raw `I64` / `F64` registers to the same classes as the boxed terms, so a
-fact says nothing about the representation: a consumer that unboxes reads the shape from the
-cut relation (`σF v = some (.int n)`), and `fixnum_of_int` gives the range.
+A cut certificate lists facts of `f` values (`CutInv.facts : Vec<(u32, ValFact)>`) that the
+symbolic check may use. `validate_cut` accepts `(u, fact)` only when `fact` equals the row
+`opt.facts.check` computes for `u` in the stage input (`facts.vals`). `fact_assume` shows that
+row holds of `f`'s value at every reachable state where the value is in scope: it is
+`runtime_program_facts`, the soundness of the program-wide checker that Fold's production
+branch uses, read at one state. Its one semantic premise is the whole `RuntimeReplayInputs` (as
+on the production branch). `fixnum_of_fact` / `float_of_fact` / `tupleField_of_fact` read the
+shapes the consumers need, and `unbox*_fail_unreachable` discharge `PathEnd::Infeasible`.
 -/
 
 namespace BeamcProofs.RouteB.Cut
@@ -53,55 +50,65 @@ theorem fact_assume {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
   (FactSoundness.runtime_program_facts bounds structural checked built closed inputs found placed
     resolver link).2 row listed ⟨rfl, id, initial, args, callers, state, rfl, reached, run, scope, read⟩
 
-/-- `opt_verify::cut::FACT_FIXNUM`: the value is an integer in the fixnum range. -/
-def FACT_FIXNUM : Nat := 1
-/-- `opt_verify::cut::FACT_TUPLE_ARITY`: the value is a tuple of arity `arg`. -/
-def FACT_TUPLE_ARITY : Nat := 2
+/-! ## What a certificate fact gives
 
-/-- What a certificate fact `(kind, arg)` claims of a value. -/
-def FactHolds (kind arg : Nat) (value : FullVal) : Prop :=
-  if kind = FACT_FIXNUM then ∃ n, factValue value = .int n ∧ fixMin ≤ n ∧ n ≤ fixMax
-  else if kind = FACT_TUPLE_ARITY then ∃ es : List FullVal, value = .tuple es ∧ es.length = arg
-  else False
+`CutInv.facts` lists `(u, fact)` with `fact` exactly `f`'s checker row for `u` (`validate_cut`
+compares them for equality, `cut.rs` at `f65ade95`), so `fact_assume` gives `gamma fact` of
+`u`'s value. The consumers need three shapes: a fixnum `SmallInt lo hi` within
+`fixMin ≤ lo`, `hi ≤ fixMax`; `Float`; `Tuple n` with `n > k` for `TupleField(u, k)`. `u`'s value
+is a term (its type is `Term`, `RegsTyped`): `factValue` also maps raw `I64` / `F64` registers
+to `int` / `float`, which the `term` premises exclude. -/
 
-/-- The check `validate_cut` makes of a certificate fact against the checker's row. -/
-def factAdmits (row : witness.ValFact) (kind arg : Nat) : Bool :=
-  match row with
-  | .SmallInt lo hi => kind == FACT_FIXNUM && decide (fixMin ≤ lo.val) && decide (hi.val ≤ fixMax)
-  | .Tuple n => kind == FACT_TUPLE_ARITY && n.val == arg
-  | _ => false
+/-- A fixnum row on a term: the term is an integer in the fixnum range. -/
+theorem fixnum_of_fact {lo hi : I64} {w : FullVal} (holds : gamma (.SmallInt lo hi) (factValue w))
+    (lo' : fixMin ≤ lo.val) (hi' : hi.val ≤ fixMax) (term : ∀ x, w ≠ .i64 x) :
+    ∃ n, w = .int n ∧ fixMin ≤ n ∧ n ≤ fixMax := by
+  cases w <;> simp only [factValue, gamma] at holds
+  case int n => exact ⟨n, rfl, by omega, by omega⟩
+  case i64 x => exact absurd rfl (term x)
+  case bool b => cases b <;> simp only [factValue, gamma] at holds
 
-theorem cert_fact_holds {row : witness.ValFact} {kind arg : Nat} {value : FullVal}
-    (admits : factAdmits row kind arg = true) (holds : gamma row (factValue value)) :
-    FactHolds kind arg value := by
-  cases row with
-  | SmallInt lo hi =>
-    simp only [factAdmits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at admits
-    obtain ⟨⟨rfl, lo'⟩, hi'⟩ := admits
-    simp only [FactHolds]
-    cases h : factValue value with
-    | int z =>
-      rw [h] at holds
-      exact ⟨z, rfl, by simp only [gamma] at holds; omega, by simp only [gamma] at holds; omega⟩
-    | _ => rw [h] at holds; simp only [gamma] at holds
-  | Tuple n =>
-    simp only [factAdmits, Bool.and_eq_true, beq_iff_eq] at admits
-    obtain ⟨rfl, rfl⟩ := admits
-    simp only [FactHolds, FACT_TUPLE_ARITY, FACT_FIXNUM, if_neg (by decide : ¬ (2 : Nat) = 1),
-      if_pos rfl]
-    cases value with
-    | tuple es => exact ⟨es, rfl, by simpa only [factValue, gamma] using holds⟩
-    | i64 x => simp only [factValue, gamma] at holds
-    | f64 b => simp only [factValue, gamma] at holds
-    | bool b => cases b <;> simp only [factValue, gamma] at holds
-    | _ => simp only [factValue, gamma] at holds
-  | _ => revert admits; simp [factAdmits]
+/-- A `Float` row on a term: the term is a float. -/
+theorem float_of_fact {w : FullVal} (holds : gamma .Float (factValue w)) (term : ∀ b, w ≠ .f64 b) :
+    ∃ b, w = .floatBits b := by
+  cases w <;> simp only [factValue, gamma] at holds
+  case floatBits b => exact ⟨b, rfl⟩
+  case f64 b => exact absurd rfl (term b)
+  case bool b => cases b <;> simp only [factValue, gamma] at holds
 
-/-- A fixnum fact on an integer term bounds the integer. -/
-theorem fixnum_of_int {arg : Nat} {n : Int} (holds : FactHolds FACT_FIXNUM arg (.int n)) :
-    fixMin ≤ n ∧ n ≤ fixMax := by
-  simp only [FactHolds, if_pos rfl, factValue, FactsProofs.V.int.injEq] at holds
-  obtain ⟨_, rfl, lo, hi⟩ := holds
-  exact ⟨lo, hi⟩
+/-- A `Tuple n` row with `k < n`: the value is a tuple whose field `k` exists. -/
+theorem tupleField_of_fact {n : U32} {k : Nat} {w : FullVal} (holds : gamma (.Tuple n) (factValue w))
+    (field : k < n.val) : ∃ es : List FullVal, w = .tuple es ∧ es.length = n.val ∧ (es[k]?).isSome := by
+  cases w <;> simp only [factValue, gamma] at holds
+  case tuple es => exact ⟨es, rfl, holds, by simp [holds, field]⟩
+  case bool b => cases b <;> simp only [factValue, gamma] at holds
+
+/-! ## `PathEnd::Infeasible`: an unbox's failure arm is unreachable
+
+`unbox` gives `UnboxI64 { src, fail }` / `FloatUnbox` a failure edge to `Unreachable`; a `g`
+path ending on that arm is certified `Infeasible` (`REJECT_INFEASIBLE = 25` otherwise). The
+failing row's source is `f`'s value `u` at the start cut, whose fact the certificate carries
+(`fact_assume`), so the row cannot fail. -/
+
+theorem unboxI64_fail_unreachable (runtime : Runtime World) (caller : Nat) (process : Process World)
+    {lo hi : I64} {w : FullVal} (holds : gamma (.SmallInt lo hi) (factValue w))
+    (lo' : fixMin ≤ lo.val) (hi' : hi.val ≤ fixMax) (term : ∀ x, w ≠ .i64 x) :
+    ∀ exc next events, Prim.eval runtime caller process .unboxI64 [w] ≠ .failed exc next events := by
+  intro exc next events failed
+  obtain ⟨n, rfl, nlo, nhi⟩ := fixnum_of_fact holds lo' hi' term
+  have := unboxI64_step runtime caller process (c := ⟨fun _ => some (.int n), fun _ => none, []⟩)
+    (v := 0) rfl
+  simp only [ValExpr.denote, Option.bind_eq_bind, Option.bind_some, unboxI64Val,
+    if_pos (And.intro nlo nhi)] at this
+  rw [this] at failed; cases failed
+
+theorem unboxF64_fail_unreachable (runtime : Runtime World) (caller : Nat) (process : Process World)
+    {w : FullVal} (holds : gamma .Float (factValue w)) (term : ∀ b, w ≠ .f64 b) :
+    ∀ exc next events, Prim.eval runtime caller process .floatUnbox [w] ≠ .failed exc next events := by
+  intro exc next events failed
+  obtain ⟨b, rfl⟩ := float_of_fact holds term
+  rw [(unboxF64_step runtime caller process (c := ⟨fun _ => some (.floatBits b), fun _ => none, []⟩)
+    (v := 0) rfl).2] at failed
+  cases failed
 
 end BeamcProofs.RouteB.Cut
