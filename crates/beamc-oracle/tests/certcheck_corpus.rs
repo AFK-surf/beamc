@@ -67,6 +67,7 @@ fn emit(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Option<Cert> {
             avail: avail.clone(),
             live: live.clone(),
             mach: MachCarry { frame_live: false, flags: None, reds_owed: false, must_yield: false },
+            mach_locs: Vec::new(),
         });
     }
     let paths = traces
@@ -76,6 +77,7 @@ fn emit(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Option<Cert> {
             decisions: t.decisions.iter().map(dec).collect(),
             tgt_decisions: t.tgt_decisions.iter().map(|(s, d)| (*s, dec(d))).collect(),
             infeasible_fact: u32::MAX,
+            word_premises: Vec::new(),
         })
         .collect();
     Some(Cert { cut: c.clone(), contracts, paths, cut_rank: ranks(g, c) })

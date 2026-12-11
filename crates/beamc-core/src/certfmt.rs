@@ -47,6 +47,34 @@ pub enum Decision {
     Resume,
     /// Reserved (G5 path facts); rejected.
     FromPath,
+    /// SSA → Mach: the src condition is decided by the tgt literal at segment step `step` (a
+    /// `Branch` condition or a fallible step's failure predicate, resolved) through word rule
+    /// `rule` (`W_*`, L2 rule table, B3), whose premises are `PathExt.word_premises[first ..
+    /// first + count]`. The checker matches the rule's shape against the two nodes and checks
+    /// each premise; it searches nothing.
+    FromTgtWord { step: u32, rule: u16, first: u32, count: u32 },
+}
+
+/// A premise of a word rule (SSA → Mach).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordPremise {
+    /// Start contract fact `fact` (`CutInv.facts` index).
+    Fact { fact: u32 },
+    /// The tgt literal at segment step `step` of this path with polarity `polarity`.
+    TgtLit { step: u32, polarity: bool },
+    /// An earlier src decision of this path (index into `PathExt.decisions`).
+    Decided { index: u32 },
+}
+
+/// A Mach location of a cut contract (SSA → Mach). Memory locations are 8-byte words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MachLoc {
+    /// Register `r` (the producer's numbering: GPR hardware number, FPR `32 + n`).
+    Reg(u32),
+    /// Frame word at `SpEntry + off` (`off % 8 == 0`, `-frame_size <= off < 0`).
+    Slot(i32),
+    /// Process-context word at `Ctx + off` (a frozen `abi` x-register / field offset).
+    CtxWord(u32),
 }
 
 /// Lane of a Mach location's meaning (`LaneRepr`).
@@ -107,6 +135,9 @@ pub struct ContractExt {
     /// checks every listed value at the end of every path into the cut.
     pub live: Vec<u32>,
     pub mach: MachCarry,
+    /// SSA → Mach: what each listed location holds at the cut (sorted by location, no
+    /// duplicate). A location not listed holds nothing the path may rely on.
+    pub mach_locs: Vec<(MachLoc, LocMeaning)>,
 }
 
 /// E⁺ extension of a path (parallel to `CutCert.paths`).
@@ -121,6 +152,8 @@ pub struct PathExt {
     pub tgt_decisions: Vec<(u32, Decision)>,
     /// `PathEnd::Infeasible`: the start contract fact the failure contradicts.
     pub infeasible_fact: u32,
+    /// SSA → Mach: premises of the path's `FromTgtWord` decisions.
+    pub word_premises: Vec<WordPremise>,
 }
 
 /// A certificate: the cut-point certificate plus its E⁺ extensions.
