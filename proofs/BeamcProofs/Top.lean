@@ -100,6 +100,9 @@ no listed group stays under `DECODE-PROJ`.
 * **Open steps**: `EndToEndObligations` / `OpenObligations` (`Top/Obligations.lean`), one field
   per step that is not proved on `main`, with its owner. `proofs/scripts/top-obligations.sh` counts them.
 
+Default build: the closure of `BeamcProofs.Top` is 905 modules since the boot premise states G1
+(#1210: `Sim.MachEv`, `FullRepr`, `Sim.MachToIsa.BootEntered` / `AbiReal`; 900 before).
+
 Targets: `beamc_core::Target` has three constructors (Linux x86-64, Linux AArch64, macOS AArch64),
 all covered; the OpenBSD and Wasm targets of `AGENTS.md` are outside `compile_program`'s `Target`.
 
@@ -122,6 +125,11 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   of the source has an entry is the open obligation `BOOT-ENTRY`;
 * `funs` (`BootsAtExports`) is not the program's signature table: the arguments a process starts
   with are then checked against other functions; hence the premise `FunsAgree`;
+* `literals` (`BootsAtExports`'s G1, `BootEnteredX86` / `BootEnteredA64 abiReal literals`) is a
+  universally quantified binder: what the premise says depends on the value chosen, and a value
+  other than the object's constant area makes G1 describe another heap. `Image` does not carry the
+  constant area yet; once it does, the theorems pass it instead (`BOOT-LITERALS`, with
+  `IMAGE-DATA`). The `ProcessCtx` layout is fixed: `abiReal` (`Sim/MachToIsa/AbiReal.lean`);
 * `bootRet` lies inside the object's text: a return from the entry would land in compiled code.
   `BootsAtExports` requires `text.length ≤ bootRet` (`R-RT-BOOT-RET`);
 * `boot` misses real start states (a `beamrt` spawn path it does not model): those processes are
@@ -148,6 +156,8 @@ else.
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
+import BeamcProofs.Sim.MachToIsa.BootEntered
+import BeamcProofs.Sim.MachToIsa.AbiReal
 
 namespace BeamcProofs.Top
 
@@ -278,7 +288,7 @@ function, and every execution of `obj.text` on the x86-64 semantics over the obj
 instructions are stuck; reduction checks by `x86RedsBackend`) under the runtime model refines the source from the same entry, whenever the
 source has defined behavior there. -/
 theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSignatures}
-    {bootRet : BitVec 64}
+    {bootRet : BitVec 64} {literals : Mem}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
@@ -286,7 +296,8 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (interned : model.InternedAtomsAgree)
     (agreesFuns : FunsAgree model.link funs (prod.canonicalOrder raw) .LinuxX86_64 witness)
-    (booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet obj.text.length)
+    (booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
@@ -310,7 +321,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics over the object's relocations (`a64LTSR`, reduction checks by `a64RedsBackend`). -/
 theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSignatures}
-    {bootRet : BitVec 64}
+    {bootRet : BitVec 64} {literals : Mem}
     (model : NativeModel (a64LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}
@@ -319,7 +330,8 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSi
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (interned : model.InternedAtomsAgree)
     (agreesFuns : FunsAgree model.link funs (prod.canonicalOrder raw) target.1 witness)
-    (booting : model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet obj.text.length)
+    (booting : model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
