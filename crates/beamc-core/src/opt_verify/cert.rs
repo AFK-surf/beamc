@@ -60,6 +60,12 @@ pub enum Corr {
     /// instruction proven not to fail), swap a `Branch`'s arms (canon_cmps) or prune one
     /// (fold).
     Arms(u32, Vec<u32>),
+    /// bsm `hoist_starts`: `f` block `fb`, a predecessor of the loop header `h`, to which `g`
+    /// appended `BsStartMatch` as failure arm `k` (`fb`'s failure arm count). `g` arms below `k`
+    /// are `fb`'s; arm `k` (the hoisted start fails) is `f`'s walk through `fb`'s `Jump` and
+    /// `h`'s start failing (arm 0 of `h`: only edgeless markers precede the start); arm `k + 1`
+    /// is `fb`'s `Jump`.
+    Hoist(u32, u32, u32),
     /// No counterpart (an unreachable or emptied block; never on a path).
     Absent,
 }
@@ -85,7 +91,7 @@ fn unbox_src(ins: &SsaInstr) -> u32 {
 /// `f` block a cut at `g` block `c` is paired with.
 fn pair_of(corr: &[Corr], c: usize) -> u32 {
     match &corr[c] {
-        Corr::Same(fb) | Corr::SelfTail(fb) | Corr::Forward(fb) | Corr::Arms(fb, _) => *fb,
+        Corr::Same(fb) | Corr::SelfTail(fb) | Corr::Forward(fb) | Corr::Arms(fb, _) | Corr::Hoist(fb, _, _) => *fb,
         Corr::Chain(ch) => {
             if ch.is_empty() {
                 NONE
@@ -141,6 +147,22 @@ fn f_steps(f: &SsaFunction, corr: &[Corr], gb: usize, a: u32, fb: &mut Vec<u32>,
             }
             fb.push(*b);
             fa.push(map[a as usize]);
+            true
+        }
+        Corr::Hoist(b, h, k) => {
+            if (*b as usize) >= f.blocks.len() || (*h as usize) >= f.blocks.len() || a > *k + 1 {
+                return false;
+            }
+            fb.push(*b);
+            if a < *k {
+                fa.push(a);
+            } else if a == *k {
+                fa.push(*k);
+                fb.push(*h);
+                fa.push(0);
+            } else {
+                fa.push(*k);
+            }
             true
         }
         Corr::Forward(_) => true,
@@ -463,6 +485,169 @@ pub fn cert_tco(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCert> 
     }
     cert.inv[e as usize].eqs = eqs;
     Some(cert)
+}
+
+/// bsm `hoist_starts` (LV 17:25, K2 `RouteB/CutMatchCtx.lean`): every block keeps its id. Per
+/// `EdgeHoist`: `g` header `h` lost `f`'s `m = BsStartMatch(c)` (arm 0 of `h`), so `h` is
+/// `Arms(h, a -> a + 1)`; each predecessor in `copies` is `Hoist` (its trailing start's failure
+/// arm is `f`'s walk into `h`'s failing start). Invariants: at the cut on `h`, `g`'s `c` (the
+/// header parameter, now the context) is `MatchCtx(c)` of `f`'s `c` (`f` starts it next, a
+/// barrier `g` matches by stutter); at every other cut where `g`'s `c` is live (inside the
+/// region `h` dominates) it is `f`'s `m`.
+pub fn cert_bsm_hoist(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCert> {
+    let n = g.blocks.len();
+    if f.blocks.len() != n || h.edge_hoists.is_empty() {
+        return None;
+    }
+    let mut corr = absent_all(n);
+    let mut b = 0;
+    while b < n {
+        corr[b] = Corr::Same(b as u32);
+        b += 1;
+    }
+    // (header, c, m) per hoist.
+    let mut hs: Vec<(usize, u32, u32)> = Vec::new();
+    let mut i = 0;
+    while i < h.edge_hoists.len() {
+        let e = &h.edge_hoists[i];
+        let hb = e.header as usize;
+        let si = e.from_index as usize;
+        if hb >= n || si >= f.blocks[hb].instrs.len() || failure_row(&f.blocks[hb], 0) != si as u32 {
+            return None;
+        }
+        let (m, c) = match &f.blocks[hb].instrs[si] {
+            SsaInstr::Prim { op: PrimOp::BsStartMatch, dsts, args, fail: Some(_), .. } => {
+                if dsts.len() != 1 || args.len() != 1 {
+                    return None;
+                }
+                (dsts[0].0, args[0].0)
+            }
+            _ => return None,
+        };
+        let pi = e.param_index as usize;
+        if pi >= g.blocks[hb].params.len() || g.blocks[hb].params[pi].0 != c || corr[hb] != Corr::Same(hb as u32) {
+            return None;
+        }
+        let ne = block_edges(&g.blocks[hb]).len();
+        let arms = if is_exit(&g.blocks[hb].term) { ne + 1 } else { ne };
+        if block_edges(&f.blocks[hb]).len() != ne + 1 {
+            return None;
+        }
+        let mut map: Vec<u32> = Vec::with_capacity(arms);
+        while map.len() < arms {
+            map.push(map.len() as u32 + 1);
+        }
+        corr[hb] = Corr::Arms(hb as u32, map);
+        let mut q = 0;
+        while q < e.copies.len() {
+            let pb = e.copies[q].0 as usize;
+            if pb >= n || pb == hb || corr[pb] != Corr::Same(pb as u32) {
+                return None;
+            }
+            let k = fail_count(f, pb);
+            if fail_count(g, pb) != k + 1 || failure_row(&g.blocks[pb], k) != e.copies[q].1 {
+                return None;
+            }
+            corr[pb] = Corr::Hoist(pb as u32, hb as u32, k);
+            q += 1;
+        }
+        hs.push((hb, c, m));
+        i += 1;
+    }
+    let mut cert = build(f, g, &corr)?;
+    i = 0;
+    while i < hs.len() {
+        let (hb, c, m) = hs[i];
+        let hc = find_cut(&cert.cuts, hb as u32);
+        if hc == NONE {
+            return None;
+        }
+        cert.inv[hc as usize].eqs.push((c, ValExpr::MatchCtx(c)));
+        let live = live_cuts(g, hb, c, &cert);
+        let mut k = 0;
+        while k < live.len() {
+            if live[k] != hc {
+                cert.inv[live[k] as usize].eqs.push((c, ValExpr::Val(m)));
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    let mut k = 0;
+    while k < cert.inv.len() {
+        sort_eqs(&mut cert.inv[k].eqs);
+        k += 1;
+    }
+    Some(cert)
+}
+
+/// The cuts of `cert` at whose `g` block `v` (a parameter of `g` block `def`) is live in: a
+/// backward walk from every block using `v` over predecessors, not past `def`.
+fn live_cuts(g: &SsaFunction, def: usize, v: u32, cert: &CutCert) -> Vec<u32> {
+    let n = g.blocks.len();
+    let mut preds: Vec<Vec<u32>> = Vec::with_capacity(n);
+    while preds.len() < n {
+        preds.push(Vec::new());
+    }
+    let mut work: Vec<u32> = Vec::new();
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(n, false);
+    let mut b = 0;
+    while b < n {
+        let e = block_edges(&g.blocks[b]);
+        let mut k = 0;
+        while k < e.len() {
+            if (e[k] as usize) < n {
+                preds[e[k] as usize].push(b as u32);
+            }
+            k += 1;
+        }
+        let mut us: Vec<ValId> = Vec::new();
+        let mut r = 0;
+        while r < g.blocks[b].instrs.len() {
+            instr_uses(&g.blocks[b].instrs[r], &mut us);
+            r += 1;
+        }
+        crate::ssa::verify::term_uses(&g.blocks[b].term, &mut us);
+        let mut u = 0;
+        let mut hit = false;
+        while u < us.len() {
+            if us[u].0 == v {
+                hit = true;
+            }
+            u += 1;
+        }
+        if hit && !seen[b] {
+            seen[b] = true;
+            work.push(b as u32);
+        }
+        b += 1;
+    }
+    let mut w = 0;
+    while w < work.len() {
+        let x = work[w] as usize;
+        if x != def {
+            let mut k = 0;
+            while k < preds[x].len() {
+                let p = preds[x][k] as usize;
+                if !seen[p] {
+                    seen[p] = true;
+                    work.push(p as u32);
+                }
+                k += 1;
+            }
+        }
+        w += 1;
+    }
+    let mut out: Vec<u32> = Vec::new();
+    let mut c = 0;
+    while c < cert.cuts.len() {
+        if seen[cert.cuts[c].0 as usize] {
+            out.push(c as u32);
+        }
+        c += 1;
+    }
+    out
 }
 
 /// `sink_boxes`: the CFG is unchanged and every value keeps its id; a sunk instruction moves

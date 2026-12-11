@@ -564,12 +564,13 @@ fn same_edges(f: &SsaFunction, g: &SsaFunction) -> bool {
     f.blocks.len() == g.blocks.len() && (0..f.blocks.len()).all(|b| cut::block_edges(&f.blocks[b]) == cut::block_edges(&g.blocks[b]))
 }
 
-/// The certificate of pass `pass` (the five with one so far).
+/// The certificate of pass `pass` (the six with one so far).
 fn cert_for(pass: usize, f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: Option<&cert::FactView>) -> Option<Option<cut::CutCert>> {
     match pass {
         0 => Some(cert::cert_remove_unreachable(f, g, h)),
         1 => Some(cert::cert_merge_blocks(f, g, h)),
         2 => Some(cert::cert_tco(f, g, h)),
+        3 => Some(cert::cert_bsm_hoist(f, g, h)),
         4 => Some(fv.and_then(|fv| cert::cert_licm(f, g, h, fv))),
         5 => Some(cert::cert_sink(f, g, h)),
         _ => None,
