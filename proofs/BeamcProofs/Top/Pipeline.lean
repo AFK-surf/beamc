@@ -99,6 +99,17 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   rechecked : certified mode = true → BeamcCore.Orch.recheck_lowered st.low = ok (.Ok ())
   selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
     ok (.Ok st.mach)
+  /-- A certified build accepted the selected program with the strict linear checker
+  (`mach_verify::linear::check_program_strict` over the final Mach, with the match contexts the
+  selector used, `compute_match_ctx_params_with_external`). Stated over the `orch` slice's
+  constant, opaque until the `mach_verify` slice provides it (R2): the statement stays the same
+  when the definition arrives, and it is what joins a certified build's success to the selection
+  obligations. -/
+  strictChecked : certified mode = true → ∃ mc,
+    BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external st.low extra =
+      ok mc ∧
+    BeamcCore.Orch.mach_verify.linear.check_program_strict st.low target st.mach
+      (alloc.vec.Vec.deref mc) = ok (.Ok ())
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
