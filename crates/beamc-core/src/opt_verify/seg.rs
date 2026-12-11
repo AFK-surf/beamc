@@ -29,6 +29,26 @@
 //!   width gives its value, a write the normalizer cannot prove disjoint (same base, disjoint
 //!   byte ranges) makes the engine reject, and with none it is a read of the cut's entry
 //!   memory (`Node::Load` in the current heap epoch). Producers make no alias decisions.
+//!   `Load(a, e)` denotes the 64-bit word at address `a` of the **machine memory** at the
+//!   start of epoch `e` (P1 `DenoteW`, `WEnv.memAt e`; ctx, frame and heap alike). Every
+//!   `Barrier` and every `Gc` step starts a new epoch on its side: after one, a read with no
+//!   write earlier on the path since that step resolves to `Load` in the new epoch (an older
+//!   epoch's word reaches past a `Gc` only through its roots).
+//! * **Flags** (P1 `DenoteW`, `FlagsW`): a `Loc::Flags` write is `Node::Sub(a, b)` (compare
+//!   `a` with `b`; logical ops leaving `(r, 0)` write `Sub(r, Imm(0))`), `Node::Add(a, b)` (the
+//!   flags of `a + b`), `Node::InFlags` (unchanged), or a clobber (`NONE`: shifts that zero,
+//!   float compares, multiply-overflow and anything else). `check_segment` rejects any other
+//!   shape. The nodes are interned as built (`Arena::intern(Node::Sub(a, b))`), never through
+//!   a normalizing constructor: Lt, overflow and carry depend on both operands, not only on the
+//!   difference.
+//! * **Conditions on flags**: a Mach `Jcc c` is `Branch { cond }` with
+//!   `cond = SetCC(cond_code(c), InFlags, InFlags)`, denoting condition `c` of the flags before
+//!   the step (`Reads.condition`). Substituting the current flags, the engine rewrites the
+//!   condition to `SetCC(c, a, b)` (the compare) **only** when the flags node is `Sub(a, b)`.
+//!   It never substitutes mechanically otherwise (`SetCC(c, F, F)` denotes `cmpCond c w w`:
+//!   Eq always true, Ovf always false): `Add(a, b)` flags are decided by the addition rule
+//!   (`FlagSrc.add`: Eq/Ne on whether the sum is zero, Ovf/NoOvf on signed overflow) or stay
+//!   undecided, and a clobbered (`Fresh`) source is always undecided.
 //! * **Clobbers** are writes of `NONE` (`Write.val == NONE`): the location gets a fresh node
 //!   equal to nothing (caller-saved registers after a non-tail call, `s0` / the target
 //!   register / flags of a jump-table dispatch, flags left undefined by x86 arithmetic). They
@@ -37,6 +57,7 @@
 //!
 //! DRAFT for the format freeze (2026-12-11 20:00 UTC): types only, no engine yet.
 
+use crate::ssa_sym::sym::{Arena, Node};
 use alloc::vec::Vec;
 
 /// Which check the engine runs.
@@ -61,7 +82,9 @@ pub enum Loc {
     /// `width` bytes of memory at address node `addr` (heap field stores into the reserved
     /// region, frame spills, `ctx` x-register slots).
     Mem { addr: u32, width: u8 },
-    /// The condition flags (`Flags := Cmp(a, b)` as a node).
+    /// The condition flags. A write's node must be `Node::Sub(a, b)` (a compare of `a` with `b`),
+    /// `Node::Add(a, b)` (the flags of an addition), `Node::InFlags` (unchanged) or `NONE`
+    /// (clobbered); `check_segment` rejects any other shape (P1 `SsaSym/DenoteW.lean`, `FlagsW`).
     Flags,
 }
 
@@ -161,9 +184,10 @@ pub struct Segment {
 pub const NONE: u32 = u32::MAX;
 
 /// The segment's data invariants (module docs): steps exist, every successor of step `i` has
-/// an index `> i` and in range, only `Branch` / `End` have `next == NONE`, and `ends` lists
-/// every `End` step exactly once (and nothing else).
-pub fn check_segment(s: &Segment) -> bool {
+/// an index `> i` and in range, only `Branch` / `End` have `next == NONE`, `ends` lists
+/// every `End` step exactly once (and nothing else), and every write to `Loc::Flags` has one of
+/// the `FlagsW` shapes (`flags_shape_ok`) in `ar`.
+pub fn check_segment(ar: &Arena, s: &Segment) -> bool {
     let n = s.steps.len();
     let mut ok = n > 0;
     let mut listed: Vec<u32> = Vec::new();
@@ -180,15 +204,51 @@ pub fn check_segment(s: &Segment) -> bool {
     }
     let mut i = 0;
     while i < n && ok {
-        let st = &s.steps[i];
-        ok = match &st.kind {
-            StepKind::End => st.next == NONE && listed[i] == 1,
-            StepKind::Branch { then_step, else_step, .. } => {
-                st.next == NONE && listed[i] == 0 && fwd(*then_step, i, n) && fwd(*else_step, i, n)
-            }
-            _ => listed[i] == 0 && fwd(st.next, i, n),
+        let li = listed[i];
+        let nx = s.steps[i].next;
+        let (shape, t, e2) = step_shape(&s.steps[i].kind);
+        ok = if shape == 0 {
+            nx == NONE && li == 1
+        } else if shape == 1 {
+            nx == NONE && li == 0 && fwd(t, i, n) && fwd(e2, i, n)
+        } else {
+            li == 0 && fwd(nx, i, n)
         };
+        if ok {
+            ok = flags_shape_ok(ar, &s.steps[i].writes);
+        }
         i += 1;
+    }
+    ok
+}
+
+/// A step's kind as (0 `End` / 1 `Branch` / 2 other, then step, else step).
+fn step_shape(k: &StepKind) -> (u8, u32, u32) {
+    match k {
+        StepKind::End => (0, NONE, NONE),
+        StepKind::Branch { then_step, else_step, .. } => (1, *then_step, *else_step),
+        _ => (2, NONE, NONE),
+    }
+}
+
+/// Every `Loc::Flags` write is `Sub(a, b)`, `Add(a, b)`, `InFlags` or a clobber (`NONE`).
+pub fn flags_shape_ok(ar: &Arena, ws: &[Write]) -> bool {
+    let mut ok = true;
+    let mut w = 0;
+    while w < ws.len() && ok {
+        if ws[w].loc == Loc::Flags && ws[w].val != NONE {
+            if (ws[w].val as usize) >= ar.nodes.len() {
+                ok = false;
+            } else {
+                ok = match ar.get(ws[w].val) {
+                    Node::Sub(_, _) => true,
+                    Node::Add(_, _) => true,
+                    Node::InFlags => true,
+                    _ => false,
+                };
+            }
+        }
+        w += 1;
     }
     ok
 }

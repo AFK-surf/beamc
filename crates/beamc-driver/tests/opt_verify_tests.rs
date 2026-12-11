@@ -89,7 +89,8 @@ fn corpus_schedule_and_remat_outputs_validate() {
     let (out, st) = opt::optimize_program_with_verify(&ssa, &w, true).unwrap();
     assert!(!st.fell_back);
     // The production wrappers (`schedule_validated`, `remat_validated`, and the cut-point
-    // stages: remove_unreachable, merge_blocks, dce, tco, licm, sink through `take_cut`) ran
+    // stages: remove_unreachable, merge_blocks, dce, tco, bsm hoisting, licm, sink through
+    // `take_cut`) ran
     // on every changed output of the default chain: the corpus gate is 0 rejected.
     assert!(st.opt_verify_validated > 0, "the wrappers must validate something: {st:?}");
     assert_eq!(st.opt_verify_rejected, 0, "production rejections: {st:?}");

@@ -84,6 +84,10 @@ pub const OP_BS_TEST_UNIT: u16 = 26;
 /// `BsEnsureAtLeast`: param is `OP_LIST(Int(bits), Int(unit))`.
 pub const OP_BS_ENSURE_AT_LEAST: u16 = 27;
 pub const OP_BS_ENSURE_EXACTLY: u16 = 28;
+/// `BsStartMatch` with a failure edge (`opt_verify::sim`, in functions whose certificate uses
+/// `ValExpr::MatchCtx`): the match context over the operand; `Fails(OP_BS_START, x)` when `x` is
+/// neither a bitstring nor a match context.
+pub const OP_BS_START: u16 = 29;
 
 /// Hash-consed operand list of `xs`.
 pub fn list(ar: &mut Arena, xs: &[u32]) -> u32 {
@@ -569,7 +573,7 @@ mod op_code_tests {
             OP_CONS_HEAD, OP_CONS_TAIL, OP_TEST_ARITY, OP_IS_TAGGED_TUPLE, OP_MUL_I64,
             OP_MAKE_TUPLE, OP_MAKE_CONS, OP_LIST, OP_BOX_I64, OP_UNBOX_I64, OP_FLOAT_BOX,
             OP_FLOAT_UNBOX, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT,
-            OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_MUL_TERM,
+            OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_BS_START, OP_MUL_TERM,
             OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP,
         ];
         for (i, a) in single.iter().enumerate() {

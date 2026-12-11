@@ -42,7 +42,7 @@
 //! `Term` with a fixnum-range `SmallInt` fact at the cut), `BoxI64(u)` (`Term` of an `I64`),
 //! `TupleField(u, k)` (element `k`, 0-based as `TupleGet`, of `u` with a `Tuple` fact of
 //! arity `> k`), `UnboxF64(u)` (`F64` of `u` with a `Float` fact), `BoxF64(u)`, denoted by the
-//! `instr_sym` operation of the same name. `MatchCtx` is rejected (`REJECT_EXPR`).
+//! `instr_sym` operation of the same name; `MatchCtx(v)` is `Op(OP_BS_START, v)` (`bs_start`).
 //! `PathEnd::Infeasible`: the failing row's source symbol is `f` value `u` at the start cut,
 //! with a fixnum `SmallInt` (`UnboxI64`) or `Float` (`FloatUnbox`) fact there.
 //!
@@ -67,7 +67,7 @@ use super::shape::{same_instr_shape, same_term_shape};
 use super::{REJECT_SIZE, VALID};
 use crate::ssa::verify::{avail_at_entry, avail_info, instr_defs, instr_edge, instr_uses, term_uses, AvailInfo};
 use crate::ssa::{BlockId, PrimOp, SsaFunction, SsaInstr, SsaTerm, SwitchKey, SwitchKind, ValId};
-use crate::ssa_sym::ssa::{instr_sym, InstrSym, Kind, OP_BOX_I64, OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT, OP_LIST, OP_CMP, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_TUPLE_GET, OP_UNBOX_I64};
+use crate::ssa_sym::ssa::{instr_sym, InstrSym, Kind, OP_ADD_I64, OP_ADD_I64_WRAP, OP_BS_START, OP_CONS_HEAD, OP_CONS_TAIL, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_MUL_I64, OP_MUL_I64_WRAP, OP_SUB_I64, OP_SUB_I64_WRAP, OP_TEST_ARITY, OP_TYPE_TEST, OP_BOX_I64, OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT, OP_LIST, OP_CMP, OP_FLOAT_BOX, OP_FLOAT_UNBOX, OP_TUPLE_GET, OP_UNBOX_I64};
 use crate::opt::facts::{FIX_MAX, FIX_MIN};
 use crate::ssa::ValType;
 use crate::witness::ValFact;
@@ -276,7 +276,10 @@ fn denote(ar: &mut Arena, f: &SsaFunction, sf: &Env, c: &CutCert, e: &ValExpr) -
             let x = f_sym(ar, f, sf, *u);
             ar.intern(Node::Op(OP_FLOAT_BOX, x, NONE))
         }
-        _ => NONE,
+        ValExpr::MatchCtx(u) => {
+            let x = f_sym(ar, f, sf, *u);
+            start_sym(ar, x)
+        }
     }
 }
 
@@ -405,6 +408,19 @@ struct St {
     /// not failing because the walk owes a failure exit into this block later in the same `f`
     /// block, with only floating rows (and markers) in between. `NONE` when nothing is owed.
     owe: u32,
+    /// The certificate relates match contexts (`ValExpr::MatchCtx`, bsm): `BsStartMatch` with a
+    /// failure edge is a fallible row (`bs_start`) instead of a barrier, under the guards below.
+    bs_float: bool,
+    /// `g` ran a start that succeeded on this path: no later `g` row may touch the heap.
+    g_start: bool,
+    /// `f` ran a heap-touching row on this path: no later `f` start may succeed.
+    f_heap: bool,
+    /// Per cut, per `eqs` entry: a `MatchCtx(u)` entry also claims that `f`'s `u` already is a
+    /// match context there (`ctx_modes`). A claimed `u` starts its paths as the context
+    /// `start_sym(Val(u))`, and every path into the cut must deliver a context symbol for it.
+    ctx_mode: Vec<Vec<bool>>,
+    /// A claim a path end could not establish: (cut, entry); `(NONE, NONE)` otherwise.
+    demote: (u32, u32),
 }
 
 /// How a block's run left it.
@@ -601,6 +617,94 @@ fn barrier(
     }
 }
 
+/// Does the certificate relate any value by `ValExpr::MatchCtx`?
+fn uses_match_ctx(c: &CutCert) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < c.inv.len() && !found {
+        let mut e = 0;
+        while e < c.inv[i].eqs.len() && !found {
+            if let ValExpr::MatchCtx(_) = &c.inv[i].eqs[e].1 {
+                found = true;
+            }
+            e += 1;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Is `x` a match context symbol (`Op(OP_BS_START, _)`)?
+fn is_start_sym(ar: &Arena, x: u32) -> bool {
+    x != NONE && (x as usize) < ar.nodes.len() && matches!(ar.get(x), Node::Op(OP_BS_START, _, _))
+}
+
+/// The context a start on `x` yields: `x` itself when it already is one (a start resumes a
+/// match context as-is and cannot fail on it), `Op(OP_BS_START, x)` otherwise.
+fn start_sym(ar: &mut Arena, x: u32) -> u32 {
+    if is_start_sym(ar, x) {
+        x
+    } else {
+        ar.intern(Node::Op(OP_BS_START, x, NONE))
+    }
+}
+
+/// `BsStartMatch` with a failure edge as a fallible row: `start_sym(x)`, failing on
+/// `Fails(OP_BS_START, x)` (which `run_row` records as false when `x` already is a context).
+#[allow(clippy::vec_init_then_push)]
+fn bs_start(ar: &mut Arena, ins: &SsaInstr, args: &[u32]) -> Option<InstrSym> {
+    match ins {
+        SsaInstr::Prim { dsts, op: PrimOp::BsStartMatch, args: pargs, fail: Some(t) } if dsts.len() == 1 && pargs.len() == 1 && args.len() == 1 => {
+            let s = start_sym(ar, args[0]);
+            let fl = ar.intern(Node::Fails(OP_BS_START, args[0], NONE));
+            let mut defs = Vec::new();
+            defs.push((dsts[0], s));
+            Some(InstrSym { kind: Kind::Fallible, defs, fails: fl, exit: Some(*t) })
+        }
+        _ => None,
+    }
+}
+
+/// Can the row change the process heap (allocate, collect, or run an effect)? Markers other
+/// than `HeapCheck`, binary-match reads, constants and the non-allocating operations below
+/// cannot; any other row is assumed to.
+#[allow(clippy::manual_range_contains)]
+fn touches_heap(ar: &Arena, ins: &SsaInstr, s: &InstrSym, floats: bool) -> bool {
+    if let SsaInstr::HeapCheck { .. } = ins {
+        return true;
+    }
+    if s.kind == Kind::Marker {
+        return false;
+    }
+    if !floats || s.defs.len() != 1 {
+        return true;
+    }
+    match ar.get(s.defs[0].1) {
+        Node::Op(op, _, _) => !(op == OP_ADD_I64
+            || op == OP_SUB_I64
+            || op == OP_MUL_I64
+            || op == OP_EQ_I64
+            || op == OP_LT_I64
+            || op == OP_ADD_I64_WRAP
+            || op == OP_SUB_I64_WRAP
+            || op == OP_MUL_I64_WRAP
+            || op == OP_TUPLE_GET
+            || op == OP_CONS_HEAD
+            || op == OP_CONS_TAIL
+            || op == OP_TEST_ARITY
+            || op == OP_IS_TAGGED_TUPLE
+            || op == OP_UNBOX_I64
+            || op == OP_FLOAT_UNBOX
+            || op == OP_BS_GET_POSITION
+            || op == OP_BS_TEST_TAIL
+            || op == OP_BS_TEST_UNIT
+            || op == OP_BS_ENSURE_AT_LEAST
+            || op == OP_BS_ENSURE_EXACTLY
+            || (op >= OP_TYPE_TEST && op < OP_CMP + 100)),
+        _ => false,
+    }
+}
+
 /// A read-only binary-match query (`BsGetPosition`, `BsTestTail`, `BsTestUnit`,
 /// `BsEnsureAtLeast`, `BsEnsureExactly`, no failure edge) as a pure row whose symbol names the context and the number of barriers (`epoch`) the
 /// side has run on this path: only barriers change a match context, and barriers pair in order,
@@ -657,9 +761,21 @@ fn run_row(
         Role::G => st.bars.len(),
         Role::F => st.next_bar,
     };
-    let s = match bs_read(ar, ins, &args, epoch) {
+    let start = if st.bs_float { bs_start(ar, ins, &args) } else { None };
+    let is_start = start.is_some();
+    // A start on a value that already is a context resumes it: it cannot fail.
+    let resumes = is_start && args.len() == 1 && is_start_sym(ar, args[0]);
+    if resumes {
+        if let Some(r) = &start {
+            st.lits.push((r.fails, false));
+        }
+    }
+    let s = match start {
         Some(r) => r,
-        None => instr_sym(ar, fun, ins, &args),
+        None => match bs_read(ar, ins, &args, epoch) {
+            Some(r) => r,
+            None => instr_sym(ar, fun, ins, &args),
+        },
     };
     let one_def = s.defs.len() == 1 && s.defs[0].1 != NONE;
     let floating = match s.kind {
@@ -676,6 +792,32 @@ fn run_row(
             Role::G => decided(ar, st, s.fails, false),
             Role::F => !pairs_next(g, st, ins, &args) && decided(ar, st, s.fails, false),
         };
+    // bsm guards (LV G1, `matchCtx_barrier`): a `g` start that succeeded is the last heap
+    // effect of its path; an `f` start that succeeds is the first one of its path.
+    if st.bs_float {
+        // A resuming start allocates nothing.
+        let fresh = is_start && !resumes;
+        let heap = !resumes && touches_heap(ar, ins, &s, floating || guarded);
+        let bad = match role {
+            Role::G => st.g_start && heap,
+            Role::F => fresh && !takes && st.f_heap,
+        };
+        if bad {
+            return (REJECT_EXPR, false);
+        }
+        match role {
+            Role::G => {
+                if fresh && !takes {
+                    st.g_start = true;
+                }
+            }
+            Role::F => {
+                if heap {
+                    st.f_heap = true;
+                }
+            }
+        }
+    }
     if s.kind == Kind::Marker && !has_edge {
         // Stutter on both sides.
         (VALID, false)
@@ -1040,7 +1182,10 @@ fn expr_avail(
             let ok = g.val_types[v as usize] == ValType::Term && f.val_types[*u as usize] == ValType::F64;
             avail_if(ok, f_avail(f, av, sf, fb, *u))
         }
-        _ => REJECT_EXPR,
+        ValExpr::MatchCtx(u) => {
+            let ok = g.val_types[v as usize] == ValType::Term && f.val_types[*u as usize] == ValType::Term;
+            avail_if(ok, f_avail(f, av, sf, fb, *u))
+        }
     }
 }
 
@@ -1500,6 +1645,24 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCe
     st.sws = Vec::new();
     st.bars = Vec::new();
     st.next_bar = 0;
+    st.g_start = false;
+    st.f_heap = false;
+    // A cut relating `g`'s value to `MatchCtx(x)` of `f`'s says `f`'s start on `x` succeeds.
+    let eqs = &c.inv[ci].eqs;
+    let mut e = 0;
+    while e < eqs.len() {
+        if let ValExpr::MatchCtx(u) = &eqs[e].1 {
+            let x = f_sym(ar, f, &st.sf, *u);
+            let fl = ar.intern(Node::Fails(OP_BS_START, x, NONE));
+            st.lits.push((fl, false));
+            if st.ctx_mode[ci][e] {
+                // Claimed: `u` is a context, so it is its own start.
+                let s = start_sym(ar, x);
+                env_set(&mut st.sf, *u, s);
+            }
+        }
+        e += 1;
+    }
     let go = run_side(ar, f, g, st, c, ci, Role::G, &p.g_blocks, &p.g_arms);
     if let Out::Bad(x) = go {
         return x;
@@ -1649,6 +1812,21 @@ fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &Cu
         }
         k += 1;
     }
+    // Every context claim of the end cut holds: `f`'s value is a context symbol.
+    let eqs = &c.inv[ei].eqs;
+    let mut e = 0;
+    while e < eqs.len() && code == VALID {
+        if st.ctx_mode[ei][e] {
+            if let ValExpr::MatchCtx(u) = &eqs[e].1 {
+                let fs = f_sym(ar, f, &st.sf, *u);
+                if !is_start_sym(ar, fs) {
+                    code = REJECT_END;
+                    st.demote = (ei as u32, e as u32);
+                }
+            }
+        }
+        e += 1;
+    }
     code
 }
 
@@ -1682,18 +1860,66 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
     let sf = env_new(f);
     let sg = env_new(g);
     let live = live_at_cuts(g, &sg, c);
-    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE };
-    let mut code = cuts_avail(f, g, &av, &st, c);
+    let bs_float = uses_match_ctx(c);
+    let ctx_mode = ctx_modes(c);
+    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE, bs_float, g_start: false, f_heap: false, ctx_mode, demote: (NONE, NONE) };
+    let base = cuts_avail(f, g, &av, &st, c);
     let mut ar = Arena::new();
-    if code == VALID {
-        code = entry_ok(&mut ar, f, g, &st, c);
+    let mut code = base;
+    // Context claims are an inductive invariant: assume every one, check every path, drop a
+    // claim a path end refutes and check again (at most one round per `MatchCtx` entry, since
+    // claims are only ever dropped).
+    let mut again = true;
+    while again {
+        again = false;
+        code = base;
+        if code == VALID {
+            code = entry_ok(&mut ar, f, g, &st, c);
+        }
+        code = paths_all(&mut ar, f, g, &mut st, c, code, &mut d);
+        if code == REJECT_END && st.demote.0 != NONE {
+            st.ctx_mode[st.demote.0 as usize][st.demote.1 as usize] = false;
+            st.demote = (NONE, NONE);
+            again = true;
+        }
     }
+    if ar.overflow {
+        code = REJECT_SIZE;
+    }
+    d.code = code;
+    d
+}
+
+/// The initial context claims: every `MatchCtx` entry, except at the entry cut (no path
+/// enters it).
+fn ctx_modes(c: &CutCert) -> Vec<Vec<bool>> {
+    let entry = find_cut(&c.cuts, 0);
+    let mut out: Vec<Vec<bool>> = Vec::with_capacity(c.inv.len());
+    let mut i = 0;
+    while i < c.inv.len() {
+        let mut row: Vec<bool> = Vec::with_capacity(c.inv[i].eqs.len());
+        let mut e = 0;
+        while e < c.inv[i].eqs.len() {
+            let m = matches!(c.inv[i].eqs[e].1, ValExpr::MatchCtx(_)) && i as u32 != entry;
+            row.push(m);
+            e += 1;
+        }
+        out.push(row);
+        i += 1;
+    }
+    out
+}
+
+/// Run every path of `c` (from `code`, which a failed earlier check leaves non-`VALID`),
+/// recording where the first rejection arose in `d`.
+fn paths_all(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCert, code0: u8, d: &mut Diag) -> u8 {
+    let mut code = code0;
     let mut p = 0;
     while p < c.paths.len() && code == VALID {
         env_reset(&mut st.sf);
         env_reset(&mut st.sg);
         st.at = (NONE, NONE, false);
-        code = path(&mut ar, f, g, &mut st, c, &c.paths[p]);
+        code = path(ar, f, g, st, c, &c.paths[p]);
         if code != VALID {
             d.path = p as u32;
             d.block = st.at.0;
@@ -1709,9 +1935,5 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
         }
         p += 1;
     }
-    if ar.overflow {
-        code = REJECT_SIZE;
-    }
-    d.code = code;
-    d
+    code
 }

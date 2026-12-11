@@ -316,3 +316,75 @@ fn identity_and_cfg_preserving_passes_validate() {
     assert_eq!(c.codes.get(&("identity".to_string(), VALID)).copied().unwrap_or(0), c.funcs);
     assert!(c.misses.is_empty());
 }
+
+/// bsm (`opt::bsm::hoist_starts`) through its certificate (`cert::cert_bsm_hoist`) on the
+/// repo corpus, and the two heap guards of `sim` (LV G1): a heap-touching row after `g`'s
+/// hoisted start, or before `f`'s start in the header, must be rejected with `REJECT_EXPR`.
+#[test]
+fn bsm_hoist_and_heap_guards() {
+    use beamc_core::opt_verify::{cert, derive};
+    use beamc_core::ssa::PrimOp;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut c = Count::default();
+    let is_start = |i: &SsaInstr| matches!(i, SsaInstr::Prim { op: PrimOp::BsStartMatch, fail: Some(_), .. });
+    for p in beams(&root) {
+        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let Ok(m) = decode_module(&bytes) else { continue };
+        let beam = BeamProgram { modules: vec![m] };
+        let Ok(ssa) = lift_program(&beam) else { continue };
+        let w = beamc_oracle::plan_program(&beam, &ssa);
+        let Ok(mut run) = opt::opt_begin(&ssa, &w) else { continue };
+        if run.fell_back || run.empty {
+            continue;
+        }
+        opt::opt_fold(&mut run);
+        if run.fell_back {
+            continue;
+        }
+        opt::opt_inline(&mut run);
+        for i in 0..run.p.functions.len() {
+            opt::bsm::resume_known_starts(&mut run.p.functions[i]);
+            opt::tco::tco(&mut run.p, i, &mut run.fx);
+            let f = run.p.functions[i].clone();
+            if opt::bsm::hoist_starts(&mut run.p.functions[i], &mut run.fx, i) == 0 {
+                continue;
+            }
+            let g = run.p.functions[i].clone();
+            let Some(cert) = cert::cert_bsm_hoist(&f, &g, &derive::derive_bsm_hoist(&f, &g)) else {
+                tally(&mut c, "bsm no cert", 0);
+                continue;
+            };
+            let r = check(&f, &g, &cert);
+            tally(&mut c, "bsm", r);
+            // g: a heap row right after a hoisted start (a start row `g` has and `f`'s block lacks).
+            'g: for (b, blk) in g.blocks.iter().enumerate() {
+                for (k, ins) in blk.instrs.iter().enumerate() {
+                    if is_start(ins) && !f.blocks[b].instrs.iter().any(|x| x == ins) {
+                        let mut g2 = g.clone();
+                        g2.blocks[b].instrs.insert(k + 1, SsaInstr::HeapCheck { words: 1 });
+                        mutant_with(&mut c, "bsm heap after g start", &f, &g2, &cert);
+                        break 'g;
+                    }
+                }
+            }
+            // f: a heap row before the header's start (both sides get it; it is a marker).
+            'f: for (b, blk) in f.blocks.iter().enumerate() {
+                if blk.instrs.iter().any(&is_start) && !g.blocks[b].instrs.iter().any(&is_start) {
+                    let mut f2 = f.clone();
+                    let mut g2 = g.clone();
+                    f2.blocks[b].instrs.insert(0, SsaInstr::HeapCheck { words: 1 });
+                    g2.blocks[b].instrs.insert(0, SsaInstr::HeapCheck { words: 1 });
+                    mutant_with(&mut c, "bsm heap before f start", &f2, &g2, &cert);
+                    break 'f;
+                }
+            }
+        }
+    }
+    for ((what, code), n) in &c.codes {
+        eprintln!("  {what:>24} code {code:>2}: {n}");
+    }
+    for m in &c.misses {
+        eprintln!("  MISS {m}");
+    }
+    assert!(c.misses.is_empty());
+}

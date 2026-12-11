@@ -55,6 +55,7 @@ pub const PASS_MERGE_BLOCKS: u8 = 5;
 pub const PASS_TCO: u8 = 6;
 pub const PASS_LICM: u8 = 7;
 pub const PASS_SINK: u8 = 8;
+pub const PASS_BSM_HOIST: u8 = 9;
 /// Function headers differ.
 pub const REJECT_HEADER: u8 = 1;
 /// Block structure (count, ids, parameters) differs.

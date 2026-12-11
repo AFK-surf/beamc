@@ -340,7 +340,7 @@ pub fn tco_one(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut Opt
     // Inlining is over: starts on values already known to be match contexts are identities.
     bsm::resume_known_starts(&mut p.functions[i]);
     st.tco_loops += tco_validated(p, fx, i, st);
-    let h = bsm::hoist_starts(&mut p.functions[i], fx, i);
+    let h = bsm_validated(p, fx, i, st);
     if h > 0 {
         st.bs_starts_hoisted += h;
         rewrite::cleanup_then_schedule(&mut p.functions[i], st);
@@ -512,6 +512,31 @@ fn keep_validated(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, f0: crate
         fx.vals[i].resize(n, crate::witness::ValFact::Any);
     }
     kept
+}
+
+/// `bsm::hoist_starts` as a validated step: kept only when its cut-point certificate
+/// (`cert::cert_bsm_hoist`) validates; otherwise the input and its fact row are put back.
+fn bsm_validated(p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) -> u32 {
+    if !st.opt_verify_on {
+        return bsm::hoist_starts(&mut p.functions[i], fx, i);
+    }
+    let f0 = p.functions[i].clone();
+    let row0 = if i < fx.vals.len() { fx.vals[i].clone() } else { alloc::vec::Vec::new() };
+    let n = bsm::hoist_starts(&mut p.functions[i], fx, i);
+    if n == 0 {
+        return 0;
+    }
+    let g = core::mem::replace(&mut p.functions[i], f0);
+    let h = crate::opt_verify::derive::derive_bsm_hoist(&p.functions[i], &g);
+    let c = crate::opt_verify::cert::cert_bsm_hoist(&p.functions[i], &g, &h);
+    if rewrite::take_cut(&mut p.functions[i], g, c, None, crate::opt_verify::PASS_BSM_HOIST, st) {
+        n
+    } else {
+        if i < fx.vals.len() {
+            fx.vals[i] = row0;
+        }
+        0
+    }
 }
 
 /// `tco::tco` as a validated step (`keep_validated`).
