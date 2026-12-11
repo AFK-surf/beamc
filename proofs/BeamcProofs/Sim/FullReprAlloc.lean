@@ -81,6 +81,29 @@ theorem FullRepr.alloc_cons {h h' : HeapView} (le : h.Le h') {p : Nat} (al : p %
   refine .legacy ⟨.cons ho tl, ?_, by simp only [FullVal.ofVal]⟩
   rw [wordU_ofNat_small (by omega)]; exact rv
 
+/-- **A new heap binary.** `[hdr(HDR_HEAP_BIN, 1 + n)][bit size][n data words]` stored from the
+8-aligned address `p` of `h'`: the boxed pointer `p + 2` represents the first `bits` bits of the
+data bytes. -/
+theorem FullRepr.alloc_heapBin {h' : HeapView} {p : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64)
+    {bits : Nat} {ws : List UInt64} (len : ws.length < 2 ^ 57) (bl : bits ≤ 64 * ws.length)
+    (obj : WordsAt h'.stable p
+      (makeHeader hdrHeapBin (ws.length + 1) :: UInt64.ofNat bits :: ws)) :
+    FullRepr h' (BitVec.ofNat 64 (p + 2))
+      (.bitstring ⟨(BitSlice.ofBytes (wordsBytes ws)).bits.take bits⟩) :=
+  .binary al lt (.heap len bl obj.1 obj.2.1 obj.2.2)
+
+/-- **A new sub-binary.** `[hdr(HDR_SUB_BIN, 3)][size][off][orig]` stored from the 8-aligned
+address `p` of the grown view `h'`, `orig` the boxed pointer of a root binary of the old view
+`h ≤ h'`: the boxed pointer `p + 2` represents the `size` bits of the root from bit `off`. -/
+theorem FullRepr.alloc_subBin {h h' : HeapView} (le : h.Le h') {p q size off : Nat}
+    (al : p % 8 = 0) (lt : p < 2 ^ 64) (ql : q % 8 = 0) (qt : q < 2 ^ 64) (sz : size < 2 ^ 64)
+    (of : off < 2 ^ 62) {root s : BitSlice}
+    (obj : WordsAt h'.stable p [makeHeader hdrSubBin 3, UInt64.ofNat size, UInt64.ofNat off,
+      UInt64.ofNat (q + 2)])
+    (b : BinRoot h q root) (ex : root.extract off size = some s) :
+    FullRepr h' (BitVec.ofNat 64 (p + 2)) (.bitstring s) :=
+  .subBinary al lt ql qt sz of obj.1 obj.2.1 obj.2.2.1 obj.2.2.2.1 (b.mono le) ex
+
 /-! ## Field reads -/
 
 /-- Stored words of a list representation. -/
