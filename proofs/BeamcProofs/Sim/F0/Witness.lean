@@ -211,7 +211,7 @@ def unpack0 (w : BitVec 64) : Option (Nat × Nat × Nat) :=
 
 def exportOf0 (_ _ _ : Nat) : Option (BitVec 64) := none
 
-abbrev tbl0 : AbiTable Unit := abiTable Arch.x86 thunkOf0 unpack0 exportOf0
+abbrev tbl0 (W : Type) : AbiTable W := abiTable (W := W) Arch.x86 thunkOf0 unpack0 exportOf0
 
 /-- The real `ProcessCtx` layout (`Sim/F0/AbiWitness.lean`, `abi.rs:95-125`). -/
 abbrev abi0 : Abi := abiReal
@@ -409,12 +409,16 @@ theorem redsOk0 : RedsRowOk Arch.x86 abi0 prog0 0 fc0 4 ops0 [] 1 where
   shape := .inr ⟨14#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by decide, rfl, rfl, rfl, rfl, rfl,
     fun id l' h => by simp [fc0] at h⟩
 
-theorem callCertYield : CallCert Arch.x86 prog0 tbl0 0 15 (.rt .Yield) where
+section World
+
+variable {W : Type}
+
+theorem callCertYield : CallCert Arch.x86 prog0 (tbl0 W) 0 15 (.rt .Yield) where
   align := .inl rfl
   frameless h := absurd h (by decide)
   roots _ := rfl
 
-theorem callCertMfa : CallCert Arch.x86 prog0 tbl0 0 7 (.thunk .applyMfaPacked) where
+theorem callCertMfa : CallCert Arch.x86 prog0 (tbl0 W) 0 7 (.thunk .applyMfaPacked) where
   align := .inr rfl
   frameless h := absurd h (by decide)
   roots _ := rfl
@@ -427,7 +431,7 @@ theorem rootsInFrame0 : RootsInFrame Arch.x86 prog0 0 := by
 theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     ops0[1 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
     ops0[1 + ([] : List mach.MachOp).length + 1]? = some (.Jcc .Le cold) → LabelAt ops0 cold kc →
-    RedsColdOk Arch.x86 abi0 prog0 tbl0 0 fc0 4 [] reds.val kc
+    RedsColdOk Arch.x86 abi0 prog0 (tbl0 W) 0 fc0 4 [] reds.val kc
       (1 + ([] : List mach.MachOp).length + 2) := by
   intro reds imm cold kc h1 h2 h3
   simp [ops0] at h1 h2
@@ -468,7 +472,7 @@ theorem silentOk6 : SilentRowOk fc0 6 (.ConstAtom 1#u32 31#u32) where
 def moves0 : List mach.MachOp :=
   [.MovRI 0#u8 1995#u64, .Store 0#u8 15#u8 104#i32, .MovRI 6#u8 4297195545#u64]
 
-theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 7 25 34 [1#u32] unpack0 where
+theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 (tbl0 W) 0 fc0 7 25 34 [1#u32] unpack0 where
   ops := ⟨ops0, 4, moves0, 4294967292#u32, 1#u32, 0#u8, 0#i32, 2#u32, 17, 11, 6, packed0,
     [.MovRI 0#u8 19#u64], 20,
     rfl, rfl,
@@ -493,7 +497,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 7 25 34 [1#u32] un
   roots := rootsInFrame0
   raFrame r h := by simp [Arch.x86] at h
 
-theorem rows0 : F0Rows Arch.x86 abi0 prog0 tbl0 unpack0 code0 cert0 := by
+theorem rows0 : F0Rows Arch.x86 abi0 prog0 (tbl0 W) unpack0 code0 cert0 := by
   intro g fc h
   simp only [cert0] at h
   split_ifs at h with hg
@@ -521,7 +525,7 @@ theorem entryOk0 : EntryBodyOk Arch.x86 abi0 prog0 0 fc0 ops0 [] 0 where
   movesOk op h := absurd h List.not_mem_nil
   locs j id l h := by simp [fc0] at h
 
-theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0 prog0 tbl0 g fc := by
+theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0 prog0 (tbl0 W) g fc := by
   intro g fc h
   simp only [cert0] at h
   split_ifs at h with hg
@@ -532,7 +536,7 @@ theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0
 /-- **The premises of the hop hold for `module_info/0`**, but for B3's three. -/
 theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk Unit Arch.x86 abi0 prog0 cert0 p0 code0 thunkOf0 unpack0 exportOf0 where
+    HopOk W Arch.x86 abi0 prog0 cert0 p0 code0 thunkOf0 unpack0 exportOf0 where
   archOk := archOk_x86
   abiOk := abiOk0
   hv := hv
@@ -545,6 +549,8 @@ theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
   entries := entries0
   bifOnly := bifOnly0
   xretNe := by decide
+
+end World
 
 /-! ## A boot state -/
 
@@ -652,12 +658,12 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
     (safe : SafeFrom (FullSsa.step runtime code0)
       (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 [])) :
-    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 tbl0 runtime)
-        (MachEv.Ends Arch.x86 abi0 prog0 tbl0)
+    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
+        (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
         (stepEnds (resumeStep (FullSsa.step runtime code0))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
-      ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 tbl0 m :=
+      ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
   f0_hop (hopOk0 hv functional notNonValue) erased0 init0.1 init0.2.2 init0.2.1 safe
 
 
@@ -755,12 +761,12 @@ theorem safe0 (runtime : Runtime Unit) :
 `ExitStacktraceErased` (temporary) remain. -/
 theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
-    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 tbl0 runtime)
-        (MachEv.Ends Arch.x86 abi0 prog0 tbl0)
+    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
+        (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
         (stepEnds (resumeStep (FullSsa.step runtime code0))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
-      ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 tbl0 m :=
+      ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
   f0_hop_module_info0 hv functional notNonValue runtime (safe0 runtime)
 
 
@@ -768,16 +774,16 @@ theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullR
 permitted middle terminal (`f0_hop_live` with `traces0` and `frameEnterTotal_x86`). -/
 theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
-    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 tbl0 runtime)
-        (MachEv.Ends Arch.x86 abi0 prog0 tbl0)
+    ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
+        (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
         (stepEnds (resumeStep (FullSsa.step runtime code0))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
-      (∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 tbl0 m) ∧
+      (∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m) ∧
       ∀ {m s owed}, hop.related m s owed →
-        (¬ ∃ trace m', MachEvStep Arch.x86 abi0 prog0 tbl0 runtime m trace m') →
-        (¬ ∃ last final, MachEv.Ends Arch.x86 abi0 prog0 tbl0 m last final) →
-        ¬ MidStop Arch.x86 abi0 prog0 tbl0 m →
+        (¬ ∃ trace m', MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit) m last final) →
+        ¬ MidStop Arch.x86 abi0 prog0 (tbl0 Unit) m →
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
   f0_hop_live (hopOk0 hv functional notNonValue) erased0 traces0 (frameEnterTotal_x86 frameFits0)

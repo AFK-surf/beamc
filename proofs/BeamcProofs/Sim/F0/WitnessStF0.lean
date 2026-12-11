@@ -106,7 +106,7 @@ def thunkOfS (n : Nat) : Option ThunkKind :=
 
 def exportOfS (_ _ _ : Nat) : Option (BitVec 64) := none
 
-abbrev tblS : AbiTable Unit := abiTable Arch.x86 thunkOfS unpackS exportOfS
+abbrev tblS (W : Type) : AbiTable W := abiTable (W := W) Arch.x86 thunkOfS unpackS exportOfS
 
 abbrev abiS : Abi := abiReal
 
@@ -643,22 +643,24 @@ theorem labelAt_B {l : Std.U32} {k k' : Nat} (h : LabelAt opsB l k) (h' : LabelA
 theorem labelAt_C {l : Std.U32} {k k' : Nat} (h : LabelAt opsC l k) (h' : LabelAt opsC l k') :
     k = k' := labelsUnique_C l k k' h h'
 
-theorem callYieldB : CallCert Arch.x86 progS tblS 1 15 (.rt .Yield) where
+variable {W : Type}
+
+theorem callYieldB : CallCert Arch.x86 progS (tblS W) 1 15 (.rt .Yield) where
   align := .inl rfl
   frameless h := absurd h (by decide)
   roots _ := rfl
 
-theorem callMfaB : CallCert Arch.x86 progS tblS 1 7 (.thunk .applyMfaPacked) where
+theorem callMfaB : CallCert Arch.x86 progS (tblS W) 1 7 (.thunk .applyMfaPacked) where
   align := .inr rfl
   frameless h := absurd h (by decide)
   roots _ := rfl
 
-theorem callYieldC : CallCert Arch.x86 progS tblS 2 18 (.rt .Yield) where
+theorem callYieldC : CallCert Arch.x86 progS (tblS W) 2 18 (.rt .Yield) where
   align := .inl rfl
   frameless h := absurd h (by decide)
   roots _ := rfl
 
-theorem callMfaC : CallCert Arch.x86 progS tblS 2 9 (.thunk .applyMfaPacked) where
+theorem callMfaC : CallCert Arch.x86 progS (tblS W) 2 9 (.thunk .applyMfaPacked) where
   align := .inr rfl
   frameless h := absurd h (by decide)
   roots _ := rfl
@@ -713,7 +715,7 @@ theorem redsB : RedsRowOk Arch.x86 abiS progS 1 fcB 4 opsB [] 1 where
 theorem coldB : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     opsB[1 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
     opsB[1 + ([] : List mach.MachOp).length + 1]? = some (.Jcc .Le cold) → LabelAt opsB cold kc →
-    RedsColdOk Arch.x86 abiS progS tblS 1 fcB 4 [] reds.val kc
+    RedsColdOk Arch.x86 abiS progS (tblS W) 1 fcB 4 [] reds.val kc
       (1 + ([] : List mach.MachOp).length + 2) := by
   intro reds imm cold kc h1 h2 h3
   simp [opsB] at h1 h2
@@ -754,7 +756,7 @@ theorem silentB : SilentRowOk fcB 6 (.ConstAtom 1#u32 31#u32) where
 def movesB : List mach.MachOp :=
   [.MovRI 0#u8 1995#u64, .Store 0#u8 15#u8 104#i32, .MovRI 6#u8 4297195545#u64]
 
-theorem tailB : TailMfaRowOk Arch.x86 abiS progS tblS 1 fcB 7 25 34 [1#u32] unpackS where
+theorem tailB : TailMfaRowOk Arch.x86 abiS progS (tblS W) 1 fcB 7 25 34 [1#u32] unpackS where
   ops := ⟨opsB, 4, movesB, 4294967292#u32, 1#u32, 0#u8, 0#i32, 2#u32, 17, 11, 6,
     (4297195545#u64).bv, [.MovRI 0#u8 19#u64], 20,
     rfl, rfl,
@@ -799,7 +801,7 @@ theorem redsC : RedsRowOk Arch.x86 abiS progS 2 fcC 8 opsC [] 2 where
 theorem coldC : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     opsC[2 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
     opsC[2 + ([] : List mach.MachOp).length + 1]? = some (.Jcc .Le cold) → LabelAt opsC cold kc →
-    RedsColdOk Arch.x86 abiS progS tblS 2 fcC 8 [] reds.val kc
+    RedsColdOk Arch.x86 abiS progS (tblS W) 2 fcC 8 [] reds.val kc
       (2 + ([] : List mach.MachOp).length + 2) := by
   intro reds imm cold kc h1 h2 h3
   simp [opsC] at h1 h2
@@ -866,7 +868,7 @@ def movesC : List mach.MachOp :=
   [.MovRI 1#u8 1995#u64, .Store 1#u8 15#u8 104#i32, .Store 0#u8 15#u8 112#i32,
    .MovRI 6#u8 8592162841#u64]
 
-theorem tailC : TailMfaRowOk Arch.x86 abiS progS tblS 2 fcC 11 25 34 [3#u32, 1#u32] unpackS where
+theorem tailC : TailMfaRowOk Arch.x86 abiS progS (tblS W) 2 fcC 11 25 34 [3#u32, 1#u32] unpackS where
   ops := ⟨opsC, 5, movesC, 4294967292#u32, 1#u32, 0#u8, 0#i32, 2#u32, 21, 13, 6,
     (8592162841#u64).bv, [.MovRI 0#u8 19#u64], 24,
     rfl, rfl,
@@ -895,7 +897,7 @@ theorem tailC : TailMfaRowOk Arch.x86 abiS progS tblS 2 fcC 11 25 34 [3#u32, 1#u
   roots := rootsInFrameS 2
   raFrame r h := by simp [Arch.x86] at h
 
-theorem rowsS : F0Rows Arch.x86 abiS progS tblS unpackS codeS certS := by
+theorem rowsS : F0Rows Arch.x86 abiS progS (tblS W) unpackS codeS certS := by
   intro g fc h
   refine ⟨rankS, fun pc k hk => ?_⟩
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -938,7 +940,7 @@ theorem rowsS : F0Rows Arch.x86 abiS progS tblS unpackS codeS certS := by
 
 /-! ## The entries -/
 
-theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS progS tblS g fc := by
+theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS progS (tblS W) g fc := by
   intro g fc h
   rcases certS_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact ⟨opsA, [], rfl, .inl ⟨by simp [abiS, abiReal]; decide,
@@ -970,7 +972,7 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS
 /-- **The premises of the hop hold for the whole F0 run** (x86-64), but for B3's three. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
-    HopOk Unit Arch.x86 abiS progS certS pS codeS thunkOfS unpackS exportOfS where
+    HopOk W Arch.x86 abiS progS certS pS codeS thunkOfS unpackS exportOfS where
   archOk := archOk_x86
   abiOk := abiOk_real
   hv := hv
