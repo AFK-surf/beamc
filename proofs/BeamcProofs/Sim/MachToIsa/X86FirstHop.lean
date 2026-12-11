@@ -81,21 +81,20 @@ theorem X86BytesAt.lt_length {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : 
 /-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
 same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no
 ghost frame. -/
-theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
+/-- The relation after a step of the entry activation that may move SP inside the stack. -/
+theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
     {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
     (matched : X86Match (opAddrOf prog ms.func) m' x')
-    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (keep : ∀ r, r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (lo : ms.stackLo.toNat ≤ (m'.regs 4).toNat) (hi : (m'.regs 4).toNat ≤ ms.stackTop.toNat)
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
     IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
-  have sp : m'.regs 4 = ms.m.regs 4 := keep 4 (Or.inl rfl)
-  have heap : m'.regs 13 = ms.m.regs 13 := keep 13 (Or.inr (Or.inl rfl))
-  have ctx : m'.regs 15 = ms.m.regs 15 := keep 15 (Or.inr (Or.inr rfl))
-  obtain ⟨_, hctx, hlo, htop, sepOld, -⟩ := rel
-  refine ⟨matched, ?_, ?_, ?_, ?_, ?_⟩
+  have heap : m'.regs 13 = ms.m.regs 13 := keep 13 (Or.inl rfl)
+  have ctx : m'.regs 15 = ms.m.regs 15 := keep 15 (Or.inr rfl)
+  obtain ⟨_, hctx, -, -, sepOld, -⟩ := rel
+  refine ⟨matched, ?_, lo, hi, ?_, ?_⟩
   · show m'.regs 15 = _; rw [ctx]; exact hctx
-  · show _ ≤ (m'.regs 4).toNat; rw [sp]; exact hlo
-  · show (m'.regs 4).toNat ≤ _; rw [sp]; exact htop
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
     rw [hw]
@@ -105,21 +104,32 @@ theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X
   · intro fr member
     simp [frames] at member
 
+theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
+    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
+    (matched : X86Match (opAddrOf prog ms.func) m' x')
+    (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
+    (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
+    IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
+  have sp : m'.regs 4 = ms.m.regs 4 := keep 4 (Or.inl rfl)
+  exact rel.moveSp frames matched (fun r h => keep r (Or.inr h)) (by rw [sp]; exact rel.stackLo)
+    (by rw [sp]; exact rel.stackTop) heapLimit
+
 /-- **The boot return address of the entry activation** (`frames = []`): the word at `bootSp`,
-inside the stack, is `entryRet`; SP is `bootSp`, or `bootSp` minus the function's frame where the
+inside the stack and at least the stack guard above its bottom, is `entryRet`; SP is `bootSp`, or `bootSp` minus the function's frame where the
 static depth table `dep` says the frame is up (between `FrameEnter` and `FrameExit`). `MachEv.Init`
 gives it at op 0 (`raOf = entryRet`, with `dep f 0 = false`). -/
-def TopRet (dep : Nat → Nat → Bool) (prog : Prog) (ms : State W) : Prop :=
+def TopRet (mabi : Abi) (dep : Nat → Nat → Bool) (prog : Prog) (ms : State W) : Prop :=
   ∃ bootSp : BitVec 64, ms.m.mem.read64 bootSp = prog.entryRet ∧
-    ms.stackLo.toNat ≤ bootSp.toNat ∧ bootSp.toNat + 8 ≤ ms.stackTop.toNat ∧
+    ms.stackLo.toNat + mabi.stackGuard ≤ bootSp.toNat ∧ bootSp.toNat + 8 ≤ ms.stackTop.toNat ∧
     ms.m.regs 4 =
       (if dep ms.func ms.m.pc then bootSp - BitVec.ofNat 64 (prog.frameSize ms.func) else bootSp)
 
 /-- `TopRet` after a step that keeps SP, the memory and the depth. -/
-theorem TopRet.keep {dep : Nat → Nat → Bool} {prog : Prog} {ms : State W} {m' : MState}
-    (top : TopRet dep prog ms) (sp : m'.regs 4 = ms.m.regs 4) (mem : m'.mem = ms.m.mem)
+theorem TopRet.keep {mabi : Abi} {dep : Nat → Nat → Bool} {prog : Prog} {ms : State W} {m' : MState}
+    (top : TopRet mabi dep prog ms) (sp : m'.regs 4 = ms.m.regs 4) (mem : m'.mem = ms.m.mem)
     (depth : dep ms.func m'.pc = dep ms.func ms.m.pc) :
-    TopRet dep prog { ms with m := m' } := by
+    TopRet mabi dep prog { ms with m := m' } := by
   obtain ⟨b, hb, lo, hi, hsp⟩ := top
   exact ⟨b, by show m'.mem.read64 b = _; rw [mem]; exact hb, lo, hi,
     by show m'.regs 4 = if dep ms.func m'.pc then _ else _; rw [sp, depth]; exact hsp⟩
@@ -138,7 +148,7 @@ abbrev X86Edge := EventEdge (x86LTSR code relocs) abi runtime reds costs
 def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
   owed = [] ∧
   ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ ms.frames = [] ∧
-      IsaMachEvRelX86 mabi prog ms t.cpu ∧ TopRet dep prog ms) ∨
+      IsaMachEvRelX86 mabi prog ms t.cpu ∧ TopRet mabi dep prog ms) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
       t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
    (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]))
@@ -313,7 +323,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms x)
     (fn : prog.funcs[ms.func]? = some ops)
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own) (owned : own ms.m.pc)
-    (mstep : MachStep ops ms.m m') (top' : TopRet dep prog { ms with m := m' })
+    (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
     (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
@@ -422,7 +432,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
     (away : ∀ k, LabelAt ops l k → ¬ (opAddrOf prog ms.func (ms.m.pc + 1) ≤ opAddrOf prog ms.func k ∧
       opAddrOf prog ms.func k < opAddrOf prog ms.func (ms.m.pc + 1 + 1)))
     (inText : x.pc < code.length) (site : costs x.pc = some c)
-    (check : X86Reduction code x c taken t) (top : TopRet dep prog ms)
+    (check : X86Reduction code x c taken t) (top : TopRet mabi dep prog ms)
     (depth : ∀ p, (p = ms.m.pc + 1 + 1 ∨ ∃ k, LabelAt ops l k ∧ p = k) →
       dep ms.func p = dep ms.func ms.m.pc) :
     ∃ n u, Lane (X86Edge code relocs abi runtime (x86RedsBackend code) costs) (EventFinal abi) n
@@ -539,7 +549,7 @@ and an exit. -/
 def RunningPlan : Prop :=
   ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
     ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
-    TopRet dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+    TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
 

@@ -48,7 +48,7 @@ boot SP, whose word is `entryRet` (`TopRet`). -/
 theorem retTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
-    (top : TopRet dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some .Ret)
+    (top : TopRet mabi dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some .Ret)
     (frames : ms.frames = []) (landing : prog.entryRet.toNat = ret)
     (flat : dep ms.func ms.m.pc = false)
     (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
@@ -61,6 +61,142 @@ theorem retTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
   exact ⟨0, t, .zero t, retTop_exit quiet pcOf running pending rel hop frames landing
     (by show ms.m.mem.read64 (ms.m.regs 4) = _; rw [hsp]; exact hb') hb notExtern noReloc noSite⟩
 
+/-- **One `sub rsp, n` / `add rsp, n`** at a quiet point: one native step to a block start of `ms'`,
+one `MachEv` edge. -/
+theorem rspImm_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {op : mach.AluOp} {c : Std.U8} (hop : op = .Sub ∧ c = 236#u8 ∨ op = .Add ∧ c = 196#u8)
+    {n : Nat} (hn : n < 2 ^ 31) {t : EventState X86St W} {ms ms' : State W}
+    (hb : X86BytesAt code t.cpu.pc (rspImmBytes c n)) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
+    (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none)
+    (edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms')
+    (block : X86Block code mabi prog ret dep
+      ⟨(t.cpu.alu op 4 (BitVec.ofNat 64 n)).adv (rspImmBytes c n).length, t.world⟩ ms' []) :
+    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  obtain ⟨x, world⟩ := t
+  simp only at hb notExtern noReloc noSite block
+  obtain ⟨i, hd, hx, hpfx⟩ := rspImm_exec op c hop n hn x
+  have step := x86LTSR_step_of notExtern noReloc (x86_step hb hd hx)
+  have det := x86LTSR_det_at (relocs := relocs) hb hd (by
+    rintro ⟨d, r, rfl, -⟩
+    exact absurd hpfx (by decide))
+  have inText : x.pc < code.length := by
+    unfold rspImmBytes at hb; split at hb <;> exact hb.lt_length
+  exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
+    (RelSeg.cons edge (.nil _)) block⟩
+
+/-- The `MState` after `sub rsp, frame` / `add rsp, frame` with no CSR to save. -/
+def rspMState (m : MState) (sp : BitVec 64) : MState :=
+  { m with pc := m.pc + 1, regs := Function.update m.regs 4 sp, flags := none,
+    mulOverflow := none, xflags := none }
+
+theorem rspMState_regsRel {m : MState} {x : X86St} (hr : RegsRelX86 m x) (op : mach.AluOp)
+    (v : BitVec 64) (len : Nat) :
+    RegsRelX86 (rspMState m (aluVal op (m.regs 4) v)) ((x.alu op 4 v).adv len) := by
+  have h4 : x.r 4 = m.regs 4 := hr.tracked 4 (Or.inl (by decide))
+  refine ⟨fun q hq => ?_, fun a b hab => ?_, ?_, fun ov hov => ?_, fun src hs => ?_⟩
+  · simp only [X86St.adv, X86St.alu, X86St.write, toNat_four4, rspMState]
+    by_cases h : q = 4
+    · subst h; simp [h4]
+    · simp [Function.update_of_ne h, hr.tracked q hq]
+  · simp [rspMState] at hab
+  · simp only [X86St.adv, X86St.alu, X86St.write, rspMState]; exact hr.mem
+  · simp [rspMState] at hov
+  · simp [rspMState] at hs
+
+/-- **`FrameEnter frame`** with no CSR to save (`sub rsp, frame`): the frame goes up where the
+depth table says so; the guard room below the boot SP holds it. -/
+theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {frame : Std.U32} (running : ms.outcome = .running)
+    (pending : ms.proc.pendingExit = none) (frames : ms.frames = [])
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
+    (hop : prog.opAt ms.func ms.m.pc = some (.FrameEnter frame)) (hf0 : frame.val ≠ 0)
+    (hf : frame.val < 2 ^ 31) (noCsr : prog.saved Arch.x86 ms.func = [])
+    (hsize : prog.frameSize ms.func = frame.val) (room : frame.val ≤ mabi.stackGuard)
+    (flat : dep ms.func ms.m.pc = false) (up : dep ms.func (ms.m.pc + 1) = true)
+    (hb : X86BytesAt code t.cpu.pc (rspImmBytes 236#u8 frame.val))
+    (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
+    (noSite : costs t.cpu.pc = none)
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) =
+      t.cpu.pc + (rspImmBytes 236#u8 frame.val).length) :
+    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  obtain ⟨b, hb', lo, hi, hsp⟩ := top
+  rw [flat] at hsp
+  simp only [Bool.false_eq_true, ↓reduceIte] at hsp
+  let m' := rspMState ms.m (aluVal .Sub (ms.m.regs 4) (BitVec.ofNat 64 frame.val))
+  have post : FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
+    rw [noCsr]
+    refine ⟨by simp [m', rspMState, Arch.x86, aluVal], fun q hq => ?_, fun k hk => ?_,
+      fun lr slot h => ?_, fun a _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · simp [m', rspMState, Function.update_of_ne (show q ≠ 4 from hq)]
+    · simp at hk
+    · simp [Arch.x86] at h
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m', entered := true } :=
+    MachEvStep.frameEnter running hop hf0 post
+  have sp' : m'.regs 4 = b - BitVec.ofNat 64 frame.val := by
+    simp [m', rspMState, aluVal, hsp]
+  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true }
+      ((t.cpu.alu .Sub 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 236#u8 frame.val).length) :=
+    IsaMachEvRelX86.moveSp (ms := { ms with entered := true }) rel frames
+      ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
+        rspMState_regsRel rel.match_.2 .Sub _ _⟩
+      (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
+      (by rw [sp']; have := rel.stackLo; bv_omega) (by rw [sp']; have := rel.stackTop; bv_omega)
+      rfl
+  have top' : TopRet mabi dep prog { ms with m := m', entered := true } :=
+    ⟨b, hb', lo, hi, by
+      show m'.regs 4 = if dep ms.func m'.pc then _ else _
+      simp only [m', rspMState, up, ↓reduceIte, hsize, sp']⟩
+  exact rspImm_plan quiet pcOf (.inl ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
+
+/-- **`FrameExit frame`** with no CSR to restore (`add rsp, frame`): the frame goes down back to
+the boot SP. -/
+theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {frame : Std.U32} (running : ms.outcome = .running)
+    (pending : ms.proc.pendingExit = none) (frames : ms.frames = [])
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
+    (hop : prog.opAt ms.func ms.m.pc = some (.FrameExit frame)) (hf0 : frame.val ≠ 0)
+    (hf : frame.val < 2 ^ 31) (noCsr : prog.saved Arch.x86 ms.func = [])
+    (hsize : prog.frameSize ms.func = frame.val)
+    (upHere : dep ms.func ms.m.pc = true) (down : dep ms.func (ms.m.pc + 1) = false)
+    (hb : X86BytesAt code t.cpu.pc (rspImmBytes 196#u8 frame.val))
+    (notExtern : ¬ X86ExternAt code relocs t.cpu.pc) (noReloc : X86NoRelocAt code relocs t.cpu.pc)
+    (noSite : costs t.cpu.pc = none)
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) =
+      t.cpu.pc + (rspImmBytes 196#u8 frame.val).length) :
+    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  obtain ⟨b, hb', lo, hi, hsp⟩ := top
+  rw [upHere, hsize] at hsp
+  simp only [↓reduceIte] at hsp
+  let m' := rspMState ms.m (aluVal .Add (ms.m.regs 4) (BitVec.ofNat 64 frame.val))
+  have post : FrameExitPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
+    rw [noCsr]
+    refine ⟨by simp [m', rspMState, Arch.x86, aluVal], fun k hk => ?_, fun lr slot h => ?_,
+      fun q hq _ _ => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · simp at hk
+    · simp [Arch.x86] at h
+    · simp [m', rspMState, Function.update_of_ne (show q ≠ 4 from hq)]
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' } :=
+    MachEvStep.frameExit running hop hf0 post
+  have sp' : m'.regs 4 = b := by
+    simp [m', rspMState, aluVal, hsp]
+  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m' }
+      ((t.cpu.alu .Add 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 196#u8 frame.val).length) :=
+    IsaMachEvRelX86.moveSp rel frames
+      ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
+        rspMState_regsRel rel.match_.2 .Add _ _⟩
+      (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
+      (by rw [sp']; omega) (by rw [sp']; omega) rfl
+  have top' : TopRet mabi dep prog { ms with m := m' } :=
+    ⟨b, hb', lo, hi, by
+      show m'.regs 4 = if dep ms.func m'.pc then _ else _
+      simp only [m', rspMState, down, Bool.false_eq_true, ↓reduceIte, sp']⟩
+  exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
+
 /-- **The running blocks from the ops**: labels are merged into the next op's block; every other
 op gives its plan (`other`). -/
 theorem runningPlan_of
@@ -70,7 +206,7 @@ theorem runningPlan_of
     (labelCall : ∀ f pc l, prog.opAt f pc = some (.Label l) → tbl.calleeAt prog f (pc + 1) = none)
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
-      TopRet dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+      TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u) :
@@ -78,7 +214,7 @@ theorem runningPlan_of
   intro t ms running pending frames rel top guard
   suffices main : ∀ N (ms : State W), ((prog.funcs[ms.func]?).map List.length).getD 0 ≤ ms.m.pc + N →
       ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
-      IsaMachEvRelX86 mabi prog ms t.cpu → TopRet dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+      IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u from
     main _ ms (Nat.le_add_left _ _) running pending frames rel top guard
@@ -101,7 +237,7 @@ theorem runningPlan_of
       have rel' : IsaMachEvRelX86 mabi prog { ms with m := ms.m.adv } t.cpu :=
         rel.keep frames ⟨by rw [rel.match_.1]; exact (labelAddr _ _ _ hl).symm, rel.match_.2⟩
           (fun _ _ => rfl) rfl
-      have top' : TopRet dep prog { ms with m := ms.m.adv } :=
+      have top' : TopRet mabi dep prog { ms with m := ms.m.adv } :=
         top.keep rfl rfl (labelDep _ _ _ hl)
       have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } := by
         intro c hc
