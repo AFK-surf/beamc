@@ -655,8 +655,11 @@ partial def sfEncode (names : List String) : FullVal → Option String
   | .cons h t => do return s!"L({← sfEncode names h},{← sfEncode names t})"
   | .tuple es => do return "T(" ++ ",".intercalate (← es.mapM (sfEncode names)) ++ ")"
   | .map es => do
-    let parts ← es.mapM fun (k, v) => do return s!"{← sfEncode names k},{← sfEncode names v}"
-    return "M(" ++ ",".intercalate parts ++ ")"
+    -- Bindings in the order of their keys' text, as `sfterm.encode` writes them: the text
+    -- (and the answers file keyed by it) does not depend on the spec's map order.
+    let parts ← es.mapM fun (k, v) => do return (← sfEncode names k, ← sfEncode names v)
+    let parts := (parts.toArray.qsort (fun a b => a.1 < b.1)).toList
+    return "M(" ++ ",".intercalate (parts.map fun (k, v) => k ++ "," ++ v) ++ ")"
   | .bitstring sl => some s!"B{sl.bits.length}:{hexEncodeBytes (bitsToBytesPad sl.bits)}"
   | _ => none
 
@@ -698,7 +701,7 @@ partial def sfTerm : List Char → SfM (FullVal × List Char)
     return (.tuple es, rest)
   | 'M' :: rest => do
     let (es, rest) ← sfArgs rest
-    return (.map (sfPairs es), rest)
+    return (.map (FullVal.canonPairs (sfPairs es)), rest)
   | 'B' :: cs => do
     let (n, rest) := sfSpan Char.isDigit cs
     let ':' :: rest := rest | failure
