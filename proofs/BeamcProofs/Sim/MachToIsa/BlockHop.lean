@@ -16,33 +16,37 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 
 variable {T M : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
+  {halt : T → Prop}
   {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop}
 
-/-- `n` forced quiet steps from `s` to `t`: no lane state but the last ends, and every edge leaving
-it is quiet and keeps to the lane. -/
+/-- `n` forced quiet steps from `s` to `t`: no lane state but the last ends, every edge leaving
+it is quiet and keeps to the lane, and some edge does leave it (the lane makes progress). -/
 inductive Lane (edge : T → Trace → T → Prop) (ends : T → Trace → Final → Prop) :
     Nat → T → T → Prop where
   | zero (s : T) : Lane edge ends 0 s s
   | succ {n : Nat} {s t : T} : (∀ out final, ¬ ends s out final) →
       (∀ out v, edge s out v → out = []) → (∀ out v, edge s out v → Lane edge ends n v t) →
-      Lane edge ends (n + 1) s t
+      (∃ out v, edge s out v) → Lane edge ends (n + 1) s t
 
 /-- The exit of a block of `m`, with `owed` unmatched: each edge finishes at least one middle step
-and lands on a block start; each end is matched by a middle path to the same result. -/
+and lands on a block start; each end is matched by a middle path to the same result; and the exit
+is live: an edge leaves it, it ends, or it is a fail-stop (`halt`). -/
 structure BlockExit (edge : T → Trace → T → Prop) (ends : T → Trace → Final → Prop)
-    (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop)
+    (halt : T → Prop) (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop)
     (Block : T → M → Trace → Prop) (m : M) (owed : Trace) (u : T) : Prop where
   step : ∀ {out v}, edge u out v → ∃ k trace m' owed', 0 < k ∧ RelSeg midEdge m k trace m' ∧
     Block v m' owed' ∧ eraseRuntimeEvents (owed ++ out) = eraseRuntimeEvents (trace ++ owed')
   finish : ∀ {out final}, ends u out final → ∃ k before m' last, RelSeg midEdge m k before m' ∧
     midEnds m' last final ∧ eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ out)
+  live : (∃ out v, edge u out v) ∨ (∃ out final, ends u out final) ∨ halt u
 
 /-- The blocks cover the native code of the guarded middle states. -/
 structure BlockCover (edge : T → Trace → T → Prop) (ends : T → Trace → Final → Prop)
-    (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop) (guard : M → Prop) where
+    (halt : T → Prop) (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop)
+    (guard : M → Prop) where
   Block : T → M → Trace → Prop
   plan : ∀ {t m owed}, Block t m owed → guard m →
-    ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends midEdge midEnds Block m owed u
+    ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends halt midEdge midEnds Block m owed u
   realize : ∀ {t m owed}, Block t m owed → guard m → owed ≠ [] → Realized midEdge midEnds m owed
 
 /-- **Prefixing middle steps to an exit**: an exit of `m'` with nothing owed is an exit of `m`
@@ -52,9 +56,9 @@ way. -/
 theorem BlockExit.prefix {Block : T → M → Trace → Prop} {m m' : M} {k₀ : Nat} {pre : Trace}
     {u : T} (path : RelSeg midEdge m k₀ pre m')
     (erased : BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents pre = [])
-    (exit : BlockExit edge ends midEdge midEnds Block m' [] u) :
-    BlockExit edge ends midEdge midEnds Block m [] u := by
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+    (exit : BlockExit edge ends halt midEdge midEnds Block m' [] u) :
+    BlockExit edge ends halt midEdge midEnds Block m [] u := by
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, exit.live⟩
   · obtain ⟨k, trace, m'', owed', pos, rest, block, same⟩ := exit.step stepped
     refine ⟨k₀ + k, pre ++ trace, m'', owed', by omega, path.append rest, block, ?_⟩
     rw [same, List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append pre,
@@ -75,20 +79,20 @@ theorem RelSeg.inv {inv : M → Prop} (closed : ∀ {a tr b}, inv a → midEdge 
 middle-state invariant of `m` closed under middle edges. -/
 theorem BlockExit.withInv {inv : M → Prop} (closed : ∀ a tr b, inv a → midEdge a tr b → inv b)
     {Block : T → M → Trace → Prop} {m : M} {owed : Trace} {u : T} (h : inv m)
-    (exit : BlockExit edge ends midEdge midEnds Block m owed u) :
-    BlockExit edge ends midEdge midEnds (fun t m owed => Block t m owed ∧ inv m) m owed u := by
-  refine ⟨fun {out v} stepped => ?_, exit.finish⟩
+    (exit : BlockExit edge ends halt midEdge midEnds Block m owed u) :
+    BlockExit edge ends halt midEdge midEnds (fun t m owed => Block t m owed ∧ inv m) m owed u := by
+  refine ⟨fun {out v} stepped => ?_, exit.finish, exit.live⟩
   obtain ⟨k, trace, m', owed', pos, path, block, same⟩ := exit.step stepped
   have kept : inv m' := RelSeg.inv (midEdge := midEdge) (fun ha e => closed _ _ _ ha e) path h
   exact ⟨k, trace, m', owed', pos, path, ⟨block, kept⟩, same⟩
 
 namespace BlockCover
 
-variable {guard : M → Prop} (cover : BlockCover edge ends midEdge midEnds guard)
+variable {guard : M → Prop} (cover : BlockCover edge ends halt midEdge midEnds guard)
 
 /-- On the lane of a block of `m`: some exit is `n` forced steps away. -/
 def OnLane (t : T) (m : M) (owed : Trace) : Prop :=
-  ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends midEdge midEnds cover.Block m owed u
+  ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends halt midEdge midEnds cover.Block m owed u
 
 /-- Related: under the guard, on the lane of a block of `m`, with what is owed realized. Only
 block starts are related to a fresh middle state; lane states stay related to it. -/
@@ -98,12 +102,13 @@ def Related (t : T) (m : M) (owed : Trace) : Prop :=
 open Classical in
 /-- The fewest forced steps to an exit (0 off the lane). -/
 noncomputable def rankOf (t : T) (m : M) (owed : Trace) : Nat :=
-  if h : ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends midEdge midEnds cover.Block m owed u then
+  if h : ∃ n u, Lane edge ends n t u ∧
+      BlockExit edge ends halt midEdge midEnds cover.Block m owed u then
     Nat.find h else 0
 
 theorem rankOf_spec {t : T} {m : M} {owed : Trace} (h : cover.OnLane t m owed) :
     ∃ u, Lane edge ends (cover.rankOf t m owed) t u ∧
-      BlockExit edge ends midEdge midEnds cover.Block m owed u := by
+      BlockExit edge ends halt midEdge midEnds cover.Block m owed u := by
   classical
   unfold rankOf
   split
@@ -113,7 +118,8 @@ theorem rankOf_spec {t : T} {m : M} {owed : Trace} (h : cover.OnLane t m owed) :
     exact absurd h none
 
 theorem rankOf_le {t : T} {m : M} {owed : Trace} {n : Nat} {u : T} (lane : Lane edge ends n t u)
-    (exit : BlockExit edge ends midEdge midEnds cover.Block m owed u) : cover.rankOf t m owed ≤ n := by
+    (exit : BlockExit edge ends halt midEdge midEnds cover.Block m owed u) :
+    cover.rankOf t m owed ≤ n := by
   classical
   unfold rankOf
   split
@@ -142,7 +148,7 @@ noncomputable def sim : RankedSimulationRel edge ends midEdge midEnds guard wher
       refine ⟨k, trace, m', owed', path, ⟨t', block', fun guarded' => ?_⟩, events, fun zero => by omega⟩
       obtain ⟨n, u', lane', exit'⟩ := cover.plan block' guarded'
       exact ⟨n, u', lane', exit'⟩
-    | succ _ silent forced =>
+    | succ _ silent forced _ =>
       have quiet := silent output t' stepped
       have lane' := forced output t' stepped
       subst quiet
@@ -156,7 +162,7 @@ noncomputable def sim : RankedSimulationRel edge ends midEdge midEnds guard wher
     generalize cover.rankOf t m owed = r at lane
     cases lane with
     | zero => exact exit.finish ended
-    | succ noEnd _ _ => exact absurd ended (noEnd output final)
+    | succ noEnd _ _ _ => exact absurd ended (noEnd output final)
   realize := by
     intro t m owed related guarded nonempty
     obtain ⟨t0, block, _⟩ := related
@@ -166,6 +172,18 @@ noncomputable def sim : RankedSimulationRel edge ends midEdge midEnds guard wher
 theorem related_of_block {t : T} {m : M} {owed : Trace} (block : cover.Block t m owed) :
     cover.sim.related t m owed :=
   ⟨t, block, fun guarded => cover.plan block guarded⟩
+
+/-- **Local progress of the blocks**: a native state related to a guarded middle state steps,
+ends or is a fail-stop. On the lane it steps (the lane's progress); at the exit, the exit is
+live. -/
+theorem live {t : T} {m : M} {owed : Trace} (related : cover.sim.related t m owed)
+    (guarded : guard m) :
+    (∃ out v, edge t out v) ∨ (∃ out final, ends t out final) ∨ halt t := by
+  obtain ⟨t0, _, onLane⟩ : cover.Related t m owed := related
+  obtain ⟨n, u, lane, exit⟩ := onLane guarded
+  cases lane with
+  | zero => exact exit.live
+  | succ _ _ _ moves => exact .inl moves
 
 end BlockCover
 

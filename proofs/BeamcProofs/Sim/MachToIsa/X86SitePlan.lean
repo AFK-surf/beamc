@@ -29,6 +29,7 @@ theorem Lane.quietCons {n : Nat} {s s' : I.St} {u : EventState I.St World} {worl
     (rest : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨s', world⟩ u) :
     Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (n + 1) ⟨s, world⟩ u := by
   refine .succ (fun _ _ => here.not_final) (fun _ _ stepped => (here.edge stepped).1) ?_
+    ⟨[], ⟨s', world⟩, .instruction here.noSite first⟩
   intro out v stepped
   obtain ⟨_, sameWorld, step⟩ := here.edge stepped
   have same : v.cpu = s' := here.det _ _ _ _ step first

@@ -45,13 +45,17 @@ variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
   (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) in
 /-- **The native model at a thunk entry** (B4 local form of `NativeModel.ThunkReturn`): every
 edge from an entered thunk is a return its class allows, and the model never returns from the
-instance there (so an end there is `EventFinal.exited`: the runtime terminated the process). -/
+instance there (so an end there is `EventFinal.exited`: the runtime terminated the process).
+**RT-THUNK-TERMINATES** is its last clause: the call terminates, i.e. an edge leaves the entry (the
+thunk returns to compiled code), the process ends there, or the instance fail-stops there. -/
 def ThunkReturnX86 (cls : ThunkClassX86 W) : Prop :=
   ∀ off, RelocAtX86 relocs off cls.sym → ∀ (t : X86St) (world : W) (ms1 : State W),
     t.pc = externPc off → cls.enter ms1 t →
     (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, world⟩ out v →
       cls.returns ms1 t out v.cpu) ∧
-    ∀ value, ¬ abi.returnAt t value
+    (∀ value, ¬ abi.returnAt t value) ∧
+    ((∃ out v, X86Edge code relocs abi runtime reds costs ⟨t, world⟩ out v) ∨
+      (∃ out final, EventFinal abi ⟨t, world⟩ out final) ∨ abi.failStopAt t)
 
 /-- The yield row. -/
 abbrev yieldRow : AbiRow := osBodyRow true true [] (fun _ => 0) .yield
@@ -288,8 +292,8 @@ theorem yield_tail
     · rw [tr_]
       show _ = Function.update ms.m.regs 7 (ms.m.regs 15) 4 - 8
       simp [Function.update, hreg 4 (by decide)]
-  obtain ⟨returns, noReturn⟩ := thunk _ hrel x₃ world ms₁ atThunk enter
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  obtain ⟨returns, noReturn, live⟩ := thunk _ hrel x₃ world ms₁ atThunk enter
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, live⟩
   · obtain ⟨erased, rt, proc', tr, sem⟩ := returns out v stepped
     obtain ⟨pc', edge₂, regs'⟩ := x86_yield_return (abi := mabi) (runtime := runtime)
       (thunkOf := thunkOf) (unpack := unpack) (exportOf := exportOf) ms s running hfn hcall regs

@@ -63,6 +63,7 @@ theorem lane_of_quiet {n : Nat} {s t : I.St} (run : QuietN I abi reds costs n s 
   | zero u => exact .zero _
   | @succ k u u' t here first rest ih =>
     refine .succ (fun _ _ => here.not_final) (fun _ _ stepped => (here.edge stepped).1) ?_
+      ⟨[], ⟨u', world⟩, .instruction here.noSite first⟩
     intro out v stepped
     obtain ⟨_, sameWorld, step⟩ := here.edge stepped
     have same : v.cpu = u' := here.det _ _ _ _ step first
@@ -76,16 +77,19 @@ open BeamcProofs.Top (BlockExit RelSeg) in
 quiet point `u` to `x'`, matched by `k ≥ 1` middle steps from `m` to `m'` with nothing owed, and
 `x'` a block start of `m'`: the run is the lane, `u` the exit. -/
 theorem exit_of_quiet {M : Type} {midEdge : M → Trace → M → Prop}
-    {midEnds : M → Trace → Final → Prop} {Block : EventState I.St World → M → Trace → Prop}
+    {midEnds : M → Trace → Final → Prop} {halt : EventState I.St World → Prop}
+    {Block : EventState I.St World → M → Trace → Prop}
     {n k : Nat} {x u x' : I.St} {m m' : M} {trace : Trace} (run : QuietN I abi reds costs n x u)
     (here : QuietPoint I abi reds costs u) (last : I.step u none x')
     (pos : 0 < k) (path : RelSeg midEdge m k trace m')
     (erased : BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents trace = [])
     (world : World) (block : Block ⟨x', world⟩ m' []) :
     Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ ⟨u, world⟩ ∧
-      BlockExit (EventEdge I abi runtime reds costs) (EventFinal abi) midEdge midEnds Block m []
-        ⟨u, world⟩ := by
-  refine ⟨lane_of_quiet run world, ⟨fun {out v} stepped => ?_, fun ended => absurd ended here.not_final⟩⟩
+      BlockExit (EventEdge I abi runtime reds costs) (EventFinal abi) halt midEdge midEnds Block m
+        [] ⟨u, world⟩ := by
+  refine ⟨lane_of_quiet run world,
+    ⟨fun {out v} stepped => ?_, fun ended => absurd ended here.not_final,
+    .inl ⟨[], ⟨x', world⟩, .instruction here.noSite last⟩⟩⟩
   obtain ⟨silent, sameWorld, step⟩ := here.edge stepped
   have same : v.cpu = x' := here.det _ _ _ _ step last
   obtain ⟨cpu, w⟩ := v

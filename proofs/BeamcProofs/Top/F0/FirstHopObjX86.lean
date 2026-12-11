@@ -83,4 +83,23 @@ theorem firstHopObjF0_related_init (quiet : CodeQuietX86 obj.text model.abi)
   cases hreds
   exact firstHopF0_related_init quiet plain P T yrel thunk kill apply land noSite f3 init rel
 
+/-- **`FirstHopLocal` of `firstHopObjF0`** (the first hop's local progress, `Compose.lean`): a
+native state related to a guarded `MachEv` state steps, ends or is at `failStopAt`, whatever the
+`MachEv` state does (`firstHopF0_live`). -/
+theorem firstHopObjF0_local (quiet : CodeQuietX86 obj.text model.abi)
+    (plain : BodyPlain obj.text obj.relocs) (hreds : obj.redsSites = imgF0.redsSites)
+    (P : ProgF0 mabi prog ret) (T : TblF0 (tblOf (World := World) thunkOf unpack exportOf) thunkOf unpack exportOf)
+    (yrel : RelocAtX86 obj.relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      costsF0 (yieldClass mabi prog model.runtime (tblOf thunkOf unpack exportOf)))
+    (kill : YieldKillEnd model.abi model.runtime mabi prog (tblOf thunkOf unpack exportOf))
+    (apply : ApplyPlanX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      costsF0 mabi prog (tblOf thunkOf unpack exportOf) ret depF0 startF0)
+    (land : ReturnLandingX86 obj.text model.abi prog ret) (noSite : costsF0 ret = none) :
+    FirstHopLocal (firstHopObjF0 quiet plain hreds P T yrel thunk kill apply land noSite) := by
+  obtain ⟨text, sm, rs, en, rl⟩ := obj
+  cases hreds
+  intro t m owed related guarded _
+  exact firstHopF0_live quiet plain P T yrel thunk kill apply land noSite related guarded
+
 end BeamcProofs.Top.F0.FirstHopObjX86

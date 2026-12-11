@@ -49,6 +49,8 @@ structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (prog :
   noGc : ∀ s : X86St, s.pc = ret → ∀ words t, ¬ abi.gcAt s words t
   noOther : ∀ s : X86St, s.pc = ret → ∀ event world next t, ¬ abi.otherEvent s event world next t
   noExit : ∀ s : X86St, s.pc = ret → ∀ exception, ¬ abi.exitAt s exception
+  /-- Used by the landing's progress: at the landing the runtime does return, some value. -/
+  returns : ∀ s : X86St, s.pc = ret → ∃ value, abi.returnAt s value
   /-- Used by `finished`: what the runtime returns is what `rax` represents. -/
   repr : ∀ (ms : State W) (s : X86St) value, abi.returnAt s value → s.mem = ms.m.mem →
     ∀ w, s.r 0 = w → ms.outcome = .returned w → FullRepr (heapView Arch.x86 prog ms) w value
@@ -188,9 +190,10 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
       t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
    (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]))
 
-/-- The exit of a block of the first hop. -/
+/-- The exit of a block of the first hop; its fail-stops are the model's (`failStopAt`). -/
 abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
   BlockExit (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+    (fun u => abi.failStopAt u.cpu)
     (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
     (X86Block code mabi prog ret dep start) ms [] u
 
@@ -205,7 +208,9 @@ theorem returned_exit (land : ReturnLandingX86 code abi prog ret) (pcOf : ∀ s,
     X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at atRet rax mem
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  obtain ⟨value, returns⟩ := land.returns cpu atRet
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_,
+    .inr (.inl ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩)⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -229,8 +234,8 @@ theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at ud2
-  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet cpu ud2.lt_length
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, stop⟩ := quiet cpu ud2.lt_length
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inr (.inr (stop.mpr ud2))⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -395,33 +400,37 @@ ISA steps from `x` are the group's two runs `x → x₁ → x₂` (determinism),
 `k ≥ 1` quiet middle steps; the yield the check may emit is a runtime event, erased. -/
 theorem reds_exit (quiet : CodeQuietX86 code abi)
     {x x₁ x₂ : X86St} {ms ms' : State W} {k c : Nat} {world : W}
-    (inText : x.pc < code.length) (site : costs x.pc = some c)
-    (step₁ : (x86LTS code).step x none x₁) (step₂ : (x86LTS code).step x₁ none x₂)
+    {taken : Bool} (inText : x.pc < code.length) (site : costs x.pc = some c)
+    (check : X86Reduction code x c taken x₂) (step₁ : (x86LTS code).step x none x₁) (step₂ : (x86LTS code).step x₁ none x₂)
     (det₀ : ∀ e u, (x86LTS code).step x e u → u = x₁)
     (det₁ : ∀ e u, (x86LTS code).step x₁ e u → u = x₂) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
     (block : X86Block code mabi prog ret dep start ⟨x₂, world⟩ ms' []) :
-    X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms ⟨x, world⟩ := by
+    X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms
+      ⟨x, world⟩ := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  have red : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs ⟨x, world⟩
+      (yieldTrace taken) ⟨x₂, world⟩ := EventEdge.reduction site check
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl ⟨_, _, red⟩⟩
   · have stepped : EventEdge (x86LTSR code relocs) abi runtime (x86RedsBackend code) costs
         ⟨x, world⟩ out v := stepped
+    clear red check
     cases stepped with
     | instruction noCost _ =>
       change costs x.pc = Option.none at noCost
       rw [site] at noCost; cases noCost
-    | @reduction _ t _ cost taken site' check =>
+    | @reduction _ t _ cost taken' site' check' =>
       have hc : cost = c := by
         change costs x.pc = some cost at site'
         rw [site] at site'; exact (Option.some.inj site').symm
       subst hc
-      obtain ⟨mid, h₁, h₂⟩ := x86_reduction_steps check
+      obtain ⟨mid, h₁, h₂⟩ := x86_reduction_steps check'
       have e₁ : mid = x₁ := det₀ none mid h₁
       subst e₁
       have e₂ : t = x₂ := det₁ none t h₂
       subst e₂
       refine ⟨k, [], ms', [], pos, path, block, ?_⟩
-      cases taken <;> rfl
+      cases taken' <;> rfl
     | «bif» at_ _ _ _ => rw [noBif] at at_; cases at_
     | gc at_ => exact absurd at_ (noGc _ _)
     | observable _ at_ => exact absurd at_ (noOther _ _ _ _)
@@ -585,7 +594,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
   have path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms 2 [] { ms₁ with m := m₂ } :=
     RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _))
   exact ⟨0, ⟨x, world⟩, .zero _,
-    reds_exit quiet inText site st₁ st₂ det₀ det₁ (by omega) path block⟩
+    reds_exit quiet inText site check st₁ st₂ det₀ det₁ (by omega) path block⟩
 
 variable (code relocs abi runtime reds costs mabi prog tbl ret dep start) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
@@ -609,7 +618,7 @@ def x86Cover (inv : State W → Prop)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
-      (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
+      (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
       (Guard Arch.x86 mabi prog tbl) where
   Block t ms owed := X86Block code mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
