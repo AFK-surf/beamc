@@ -23,8 +23,9 @@ Differences from x86-64: no `Trap` after the tail jump (op indices shift), the f
 link-register save slot (`saveBytes`, `FrameFits Arch.a64`), every call is 16-aligned, and the
 return-address register exists (`raFrame`, `callerFrame`: no function has a return point).
 
-**Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
-PR), parameters of `hopOkS`.
+**Parameters of `hopOkS`, instantiated by `f0_end_to_end`:** `HeapViewWriteOutside`,
+`FullReprFunctional`, `FullReprNotNonValue`, with the theorems `f0_hv`, `f0_functional`,
+`f0_notNonValue` of `Sim/F0/HeapFacts.lean`.
 **Modelled, not the run's:** as `WitnessStF0.lean`: `thunkOfS` / `exportOfS`, the `Prog` fields
 `consts`, `literals`, `funcAt`, `bifOfKey` (constant, `F0-PROG-FUNCAT`); `entryRet` is a parameter
 (`er`, META-RT: `F0-ENTRYRET`) and `xret` is the run's (`RunData.xretOffF0A64`),
@@ -990,7 +991,8 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS
             exact ⟨0, rfl, trivial, by er_decide⟩
           | j + 1, hj => simp [fcC] at hj }⟩⟩
 
-/-- **The premises of the hop hold for the whole F0 run** (AArch64), but for B3's three. -/
+/-- **The premises of the hop hold for the whole F0 run** (AArch64). The three heap facts are
+parameters, instantiated by `f0_end_to_end` with the theorems of `Sim/F0/HeapFacts.lean`. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
     HopOk W Arch.a64 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where
