@@ -3372,6 +3372,12 @@ impl<'a> Cx<'a> {
                         }
                     }
                 }
+                // Spike rule (P1): a direct tail call to this function itself, implemented as a
+                // jump back to the entry block's label with the arguments in the entry block's
+                // parameter locations (the selector's self-tail-call loop).
+                SsaTerm::TailCallDirect { callee, .. } if callee.0 == self.f.id.0 && l == 0 => {
+                    s.succ = 0
+                }
                 _ => {
                     self.why = "terminator does not continue";
                     self.why_b = s.b;
@@ -4641,6 +4647,7 @@ fn is_marker(ins: &SsaInstr) -> bool {
 fn edge_args(t: &SsaTerm, l: u32) -> Vec<ValId> {
     match t {
         SsaTerm::Jump { target, args } if target.0 == l => args.clone(),
+        SsaTerm::TailCallDirect { args, .. } if l == 0 => args.clone(),
         SsaTerm::Branch {
             then_bb,
             then_args,
