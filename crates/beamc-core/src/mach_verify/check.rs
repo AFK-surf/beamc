@@ -3472,7 +3472,7 @@ impl<'a> Cx<'a> {
                                 return false;
                             }
                             {
-                                let mut d = alloc::format!(" [undecided b{} cond v{} node {}={:?}", s.b, cond.0, node, self.ar.get(node));
+                                let mut d = alloc::format!(" [undecided b{} cond v{} node {}={}", s.b, cond.0, node, self.dbg_node(node, 4));
                                 let mut fs = String::new();
                                 let mut i = 0;
                                 while i < s.facts.len() && i < 12 {
@@ -3750,6 +3750,36 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Spike (P1) diagnostics: a node tree to depth `d`.
+    fn dbg_node(&self, n: u32, d: u32) -> String {
+        if n == NONE {
+            return String::from("_");
+        }
+        let node = self.ar.get(n);
+        let mut out = alloc::format!("{}:{:?}", n, node);
+        if d == 0 {
+            return out;
+        }
+        let kids: Vec<u32> = match node {
+            Node::Op(_, a, b) | Node::Fails(_, a, b) | Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => alloc::vec![a, b],
+            Node::Load(a, b) => alloc::vec![a, b],
+            _ => Vec::new(),
+        };
+        if !kids.is_empty() {
+            out.push_str("{");
+            let mut i = 0;
+            while i < kids.len() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&self.dbg_node(kids[i], d - 1));
+                i += 1;
+            }
+            out.push_str("}");
+        }
+        out
+    }
+
     fn check_args(&mut self, st: &St, args: &[ValId]) -> Result<(), CompileError> {
         let mut i = 0;
         while i < args.len() {
@@ -3765,8 +3795,8 @@ impl<'a> Cx<'a> {
             };
             if m == NONE || !self.equiv(st, m, args[i]) {
                 let sn = self.sem(st, args[i]);
-                let ssa = alloc::format!("sem {}={:?} def {:?}", sn, self.ar.get(sn), self.def_of(args[i]).map(|(b, k)| alloc::format!("b{} i{} {:?}", b, k, self.f.blocks[b as usize].instrs[k as usize])));
-                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach node {}={:?} ssa v{} -> {}]", i, args.len(), m, if m == NONE { None } else { Some(self.ar.get(m)) }, args[i].0, ssa);
+                let ssa = alloc::format!("sem {} def {:?}", self.dbg_node(sn, 4), self.def_of(args[i]).map(|(b, k)| alloc::format!("b{} i{} {:?}", b, k, self.f.blocks[b as usize].instrs[k as usize])));
+                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach {} ssa v{} -> {}]", i, args.len(), self.dbg_node(m, 4), args[i].0, ssa);
                 return Err(self.err(st, &d));
             }
             i += 1;
