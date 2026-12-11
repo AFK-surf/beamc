@@ -3,7 +3,10 @@ R10 witnesses for the `ENCODE` premises (`EncodedX86`, `EncodedA64`) on the F0 i
 selected code of the certified build's run on `f0.beam` (`F0-RUN-TRACE`, P3's
 `Top/F0/RunData.lean`: `stF0.mach` on x86-64, `stF0A64.mach` on AArch64). Every effect op
 (`EffectOp`, the ops `encodedOps` quantifies over) of every function there meets the premise of
-the per-op block lemmas `x86_emit_op_block` / `a64_emit_op_block`.
+the per-op block lemmas `x86_emit_op_block` / `a64_emit_op_block`. For an op the encoder emits
+through a site or a pair that premise holds but says nothing about the bytes at its address, and
+four AArch64 ops cannot meet `encodedOps` at any address (`ENCODE-FUSED-SHAPE`,
+`F0FusedShape`): this file is progress on `encodedOps` only for the direct-branch ops below.
 
 `stF0_ops` / `stF0A64_ops` list the ops of the three functions (`f/0`, `module_info/0`,
 `module_info/1`) and hold by `rfl`: they restate `stF0`'s data, they do not add any.
@@ -13,13 +16,14 @@ record from `encode_program_witness`):
 * x86-64: direct `emit_op` for `AluRI Sub r14 1`, `MovRI r0 1995`, `Store r0 [r15+104]`; a setup
   site for `MovRI rsi` + `CallFunc`, `CmpRI r0 0` (`test rax, rax`), `MovRR rdi r15` +
   `CallRt Yield` and `MovRI r0 19` + `FrameExit` + `Ret` (`F0SiteWitness`);
-* AArch64: direct `emit_op` for `AluRI Sub x27 1`, `MovRI x0 1995`, `Store x0 [x28+104]`; a pair
-  (`a64_pairs`) for `FrameEnter 16`, `CmpRI x0 0` + `Jcc Eq` (`cbz`) and `FrameExit 16` +
-  `TailJmpInd`; a setup site for `MovRI x1` + `CallFunc`, `MovRR x0 x28` + `CallRt Yield` and
-  `MovRI x0 19` + `FrameExit` + `Ret` (`F0SiteWitnessA64`).
+* AArch64: direct `emit_op` for `AluRI Sub x27 1`, `MovRI x0 1995`, `Store x0 [x28+104]` and
+  `TailJmpInd x0` (`br`); a pair step (`a64_pairs`) for `FrameEnter 16` (`stp`), `CmpRI x0 0` +
+  `Jcc Eq` (`cbz`) and `FrameExit 16` (`ldp`); a setup site for `MovRI x1` + `CallFunc`,
+  `MovRR x0 x28` + `CallRt Yield` and `MovRI x0 19` + `FrameExit` + `Ret` (`F0SiteWitnessA64`).
 The per-row witnesses (`EVIDENCE` keys `ENCODE <isa> AluRI / MovRI / Store`) are given for the
-direct-branch ops; the others are `ENC-STUB-BYTES`. All of it holds under `F0-RUN-TRACE` (G0a
-open).
+direct-branch ops, and `f0_x86_direct_steps` / `f0_a64_direct_steps` check on the encoder's
+`Step` records that those ops are each one kind-0 (`STEP_OP`) step; the others are
+`ENC-STUB-BYTES`. All of it holds under `F0-RUN-TRACE` (G0a open).
 -/
 import BeamcProofs.Top.F0.RunDataA64
 import BeamcProofs.Sim.MachToIsa.X86EmitOp
@@ -139,5 +143,23 @@ theorem f0_encodedA64_Store :
       EncodedA64 (.Store 0#u8 28#u8 104#i32) :=
   have h := stF0A64_mem (op := .Store 0#u8 28#u8 104#i32) (by rw [stF0A64_ops]; simp)
   ⟨h.1, h.2 trivial⟩
+
+/-! ## The direct-branch ops are `STEP_OP` steps -/
+
+/-- Some step of `steps` covers op `k` alone with `emit_op`'s rule (`kind` 0 = `STEP_OP`,
+`count` 1). -/
+def directStep (steps : List BeamcCore.Verify.encode.verify.Step) (k : Nat) : Bool :=
+  steps.any fun st => st.first.val == k && st.count.val == 1 && st.kind.val == 0
+
+/-- `module_info/0` (function 1) on x86-64: ops 1 (`AluRI`), 4 (`MovRI`), 5 (`Store`) are each a
+`STEP_OP` step of `stepsF0`. -/
+theorem f0_x86_direct_steps :
+    ((stepsF0.val.map (·.val))[1]?.map fun ss => [1, 4, 5].all (directStep ss)) = some true := by
+  decide +kernel
+
+/-- The same on AArch64 (`stepsF0A64`). -/
+theorem f0_a64_direct_steps :
+    ((stepsF0A64.val.map (·.val))[1]?.map fun ss => [1, 4, 5].all (directStep ss)) = some true := by
+  decide +kernel
 
 end BeamcProofs.Sim.F0EncodeWitness
