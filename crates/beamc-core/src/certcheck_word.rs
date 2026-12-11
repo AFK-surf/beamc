@@ -43,6 +43,10 @@ pub const W_TUPLE_GET: u16 = 3;
 pub const W_CONS_GET: u16 = 4;
 pub const W_I64_CMP: u16 = 6;
 pub const W_CONST: u16 = 7;
+/// `=:=` / `=/=` against an immediate word is word equality (prototype `R_EXACT_EQ`).
+pub const W_EXACT_EQ_IMM: u16 = 11;
+/// Term `<` of two smalls is the signed word order (prototype `R_TERM_ORDER`).
+pub const W_TERM_ORDER: u16 = 20;
 pub const W_BOX_SMALL: u16 = 16;
 pub const W_UNBOX: u16 = 18;
 /// Not in the prototype's table: `ADD/SUB_I64` words are the machine sum (L1 `add` rows).
