@@ -144,12 +144,12 @@ theorem barrier_prim_same (runtime : Runtime World) {sg sf : State World} {bg bf
         execPrim runtime sf bf = primStep runtime sf bf (o.map (outcomeBudget sf.process.reds)) := by
   have hf : sf.process = { sg.process with reds := sf.process.reds } := by
     have h := process
-    simp only [SameProcess] at h
-    cases hsg : sg.process; cases hsf : sf.process
-    rw [hsg, hsf] at h
-    simp only [Process.mk.injEq] at h ⊢
-    obtain ⟨h1, -, h3, h4, h5⟩ := h
-    exact ⟨h1.symm, rfl, h3.symm, h4.symm, h5.symm⟩
+    generalize sg.process = pg at h ⊢
+    generalize sf.process = pf at h ⊢
+    cases pg; cases pf
+    simp only [SameProcess, Process.mk.injEq] at h
+    obtain ⟨rfl, -, rfl, rfl, rfl⟩ := h
+    rfl
   refine ⟨(bg.args.mapM (Operand.read sg.frame.regs)).map
     (bg.op.eval runtime sg.currentModule sg.process), execPrim_eq runtime sg bg, ?_⟩
   rw [execPrim_eq, ← reads, ← op, ← module, Option.map_map]
