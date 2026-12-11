@@ -391,4 +391,153 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
   obtain ⟨n, u, lane, exit⟩ := tail
   exact ⟨n, u, lane, BlockExit.prefix cpath rfl exit⟩
 
+/-! ## The yield site's root and boot-slot premises
+
+`yield_plan` / `coldYield_plan` take `hdisj`, `hroots` and `bootSafe` as premises; these lemmas
+discharge them from the `ctx` layout (`AbiOk`'s `apart` / `small`), `Separated`, the boot return
+slot bounds of `TopRet`, and the stack-map row of the site (every slot root in the frame). -/
+
+theorem m64 : (2 : Nat) ^ 64 = 18446744073709551616 := rfl
+
+/-- Distinct real `ctx` words do not overlap (with wrap-around: offsets are below `2 ^ 31`). -/
+theorem ctxAt_disj {mabi : Abi} (ms : State W)
+    (apart : ∀ f g, f ≠ g → CtxReal mabi f → CtxReal mabi g →
+      mabi.ctxOff f + 8 ≤ mabi.ctxOff g ∨ mabi.ctxOff g + 8 ≤ mabi.ctxOff f)
+    (small : ∀ f, CtxReal mabi f → mabi.ctxOff f + 8 ≤ 2 ^ 31) :
+    ∀ f g, CtxReal mabi f → CtxReal mabi g → f ≠ g →
+      (ctxAt mabi ms f).toNat + 8 ≤ (ctxAt mabi ms g).toNat ∨
+        (ctxAt mabi ms g).toNat + 8 ≤ (ctxAt mabi ms f).toNat := by
+  intro f g hf hg hne
+  have h1 := apart f g hne hf hg
+  have s1 := small f hf
+  have s2 := small g hg
+  have ha := ms.proc.ctxAddr.isLt
+  simp only [ctxAt, BitVec.toNat_add, BitVec.toNat_ofNat, m64] at *
+  rw [Nat.mod_eq_of_lt (a := mabi.ctxOff f) (by omega),
+    Nat.mod_eq_of_lt (a := mabi.ctxOff g) (by omega)]
+  omega
+
+/-- A `ctx` word is outside the process stack (`Separated`). -/
+theorem ctx_not_stack {mabi : Abi} {ms : State W} (sep : Separated Arch.x86 mabi ms)
+    {f : CtxField} (hf : CtxReal mabi f) {a : BitVec 64} (hin : InWord (ctxAt mabi ms f) a)
+    (lo : ms.stackLo.toNat ≤ a.toNat) (hi : a.toNat < ms.stackTop.toNat) : False := by
+  obtain ⟨-, -, h⟩ := sep.2.2 f hf
+  simp only [InWord, ctxAt] at hin
+  omega
+
+/-- **The roots of a yield site** (frames empty, no live x registers): each slot root is an
+aligned word of the process stack, else an exception `ctx` word. -/
+theorem yield_hroots {mabi : Abi} {prog : Prog} (ms : State W) (k : Nat) (sp : BitVec 64)
+    (hsp : ms.m.regs 4 = sp) (frames : ms.frames = [])
+    (fit : ∀ o, FLoc.slot o ∈ (prog.stackRoots ms.func k).getD [] →
+      ms.stackLo.toNat ≤ sp.toNat + o ∧ sp.toNat + o + 8 ≤ ms.stackTop.toNat ∧
+        (sp.toNat + o) % 8 = 0) :
+    ∀ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots Arch.x86 mabi prog ms k 0 →
+      (ms.stackLo.toNat ≤ p.toNat ∧ p.toNat + 8 ≤ ms.stackTop.toNat ∧ p.toNat % 8 = 0) ∨
+      ∃ g, RootField g ∧ CtxReal mabi g ∧ p = ctxAt mabi ms g := by
+  intro p hp
+  unfold machRoots at hp
+  rw [frames] at hp
+  simp only [List.flatMap_nil, List.append_nil, List.mem_append, Nat.zero_min, List.range_zero,
+    List.map_nil, List.not_mem_nil, or_false] at hp
+  rcases hp with h1 | h2
+  · obtain ⟨fl, hfl, hat⟩ := List.mem_map.mp h1
+    cases fl with
+    | reg r => simp [FLoc.at] at hat
+    | slot o =>
+      simp only [FLoc.at, MachEv.Loc.slot.injEq, Arch.x86] at hat
+      obtain ⟨l, h, al⟩ := fit o hfl
+      have hlt := ms.stackTop.isLt
+      have hsp' : (ms.m.regs 4 + BitVec.ofNat 64 o).toNat = sp.toNat + o := by
+        rw [hsp, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := o) (by omega),
+          Nat.mod_eq_of_lt (by omega)]
+      left; rw [← hat, hsp']; exact ⟨l, h, al⟩
+  · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
+      MachEv.Loc.slot.injEq] at h2
+    rcases h2 with h2 | h2
+    · right; exact ⟨.excReason, .inl rfl, trivial, h2⟩
+    · right; exact ⟨.excTrace, .inr (.inl rfl), trivial, h2⟩
+
+/-- **The boot return slot is safe across a yield**: the word at `bootSp` is neither the call's
+return-address slot nor writable by the yield thunk (not a written `ctx` word, not a root, inside
+the process stack). -/
+theorem yield_bootSafe {mabi : Abi} {prog : Prog} {dep : Nat → Nat → Bool} (ms : State W)
+    (bootSp : BitVec 64) (sep : Separated Arch.x86 mabi ms) (frames : ms.frames = [])
+    (lo : ms.stackLo.toNat + prog.frameSize ms.func ≤ bootSp.toNat)
+    (hi : bootSp.toNat + 8 ≤ ms.stackTop.toNat)
+    (hsp : ms.m.regs 4 =
+      (if dep ms.func ms.m.pc then bootSp - BitVec.ofNat 64 (prog.frameSize ms.func) else bootSp))
+    (hlo : ms.stackLo.toNat + 8 ≤ (ms.m.regs 4).toNat)
+    (fit : ∀ o, FLoc.slot o ∈ (prog.stackRoots ms.func (ms.m.pc + 1 + 1)).getD [] →
+      dep ms.func ms.m.pc = true ∧ o + 8 ≤ prog.frameSize ms.func) :
+    ∀ b : BitVec 64, ms.m.regs 4 =
+      (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
+      ∀ a, InWord b a → ¬ InWord (ms.m.regs 4 - 8) a ∧
+        ¬ RtWritable Arch.x86 mabi prog yieldRow
+          { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv } a := by
+  intro b hb a hab
+  have hbb : b = bootSp := by
+    rw [hsp] at hb
+    split at hb
+    · exact (BitVec.sub_left_inj _).mp hb |>.symm
+    · exact hb.symm
+  subst hbb
+  have hlt := ms.stackTop.isLt
+  have fsLt : prog.frameSize ms.func < 2 ^ 64 := by omega
+  -- SP and the boot slot: `sp + frame = bootSp` (frame up) or `sp = bootSp`.
+  have spb : (ms.m.regs 4).toNat + (if dep ms.func ms.m.pc then prog.frameSize ms.func else 0)
+      = b.toNat := by
+    rw [hsp]
+    by_cases hd : dep ms.func ms.m.pc = true
+    · have hle : BitVec.ofNat 64 (prog.frameSize ms.func) ≤ b := by
+        rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt fsLt]; omega
+      simp only [hd, if_true]
+      rw [BitVec.toNat_sub_of_le hle, BitVec.toNat_ofNat, Nat.mod_eq_of_lt fsLt]
+      omega
+    · simp only [hd, if_false, Bool.false_eq_true, Nat.add_zero]
+  have spLe : (ms.m.regs 4).toNat ≤ b.toNat := by
+    split at spb
+    · omega
+    · omega
+  simp only [InWord] at hab
+  have regs4 : ((ms.m.set 7 (ms.m.regs 15)).adv).regs 4 = ms.m.regs 4 := by
+    simp [MState.adv, MState.set, Function.update]
+  have pcK : ((ms.m.set 7 (ms.m.regs 15)).adv).pc + 1 = ms.m.pc + 1 + 1 := by
+    simp [MState.adv, MState.set]
+  have below : ¬ InWord (ms.m.regs 4 - 8) a := by
+    simp only [InWord]
+    rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simp; omega)]
+    simp; omega
+  refine ⟨below, ?_⟩
+  rintro (h | ⟨f, hf, -, hin⟩ | ⟨p, hp, hin⟩ | ⟨hout, -⟩)
+  · change InWord (((ms.m.set 7 (ms.m.regs 15)).adv).regs 4 - 8) a at h
+    rw [regs4] at h; exact below h
+  · exact ctx_not_stack sep hf hin (by omega) (by omega)
+  · rw [pcK] at hp
+    unfold machRoots at hp
+    simp only [frames, List.flatMap_nil, List.append_nil, List.mem_append, yieldRow, osBodyRow,
+      Nat.zero_min, List.range_zero, List.map_nil, List.not_mem_nil, or_false] at hp
+    rcases hp with h1 | h2
+    · obtain ⟨fl, hfl, hat⟩ := List.mem_map.mp h1
+      cases fl with
+      | reg r => simp [FLoc.at] at hat
+      | slot o =>
+        simp only [FLoc.at, MachEv.Loc.slot.injEq, Arch.x86, regs4] at hat
+        obtain ⟨d, ho⟩ := fit o hfl
+        simp only [d, ↓reduceIte] at spb
+        subst hat
+        simp only [InWord] at hin
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := o) (by omega),
+          Nat.mod_eq_of_lt (by omega)] at hin
+        omega
+    · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
+        MachEv.Loc.slot.injEq] at h2
+      rcases h2 with h2 | h2
+      · exact ctx_not_stack sep (f := .excReason) trivial (by rw [h2] at hin; exact hin)
+          (by omega) (by omega)
+      · exact ctx_not_stack sep (f := .excTrace) trivial (by rw [h2] at hin; exact hin)
+          (by omega) (by omega)
+  · exact hout ⟨show ms.stackLo.toNat ≤ a.toNat by omega,
+      show a.toNat < ms.stackTop.toNat by omega⟩
+
 end BeamcProofs.Sim
