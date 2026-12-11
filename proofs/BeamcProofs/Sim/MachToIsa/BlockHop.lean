@@ -64,6 +64,24 @@ theorem BlockExit.prefix {Block : T → M → Trace → Prop} {m m' : M} {k₀ :
     rw [List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append pre, erased,
       List.nil_append, same]
 
+/-- A middle-state invariant closed under middle edges holds along a path. -/
+theorem RelSeg.inv {inv : M → Prop} (closed : ∀ {a tr b}, inv a → midEdge a tr b → inv b)
+    {a b : M} {n : Nat} {tr : Trace} (path : RelSeg midEdge a n tr b) (h : inv a) : inv b := by
+  induction path with
+  | nil => exact h
+  | cons step _ ih => exact ih (closed h step)
+
+/-- **An invariant on the block starts**: an exit of `m` lands on block starts that keep a
+middle-state invariant of `m` closed under middle edges. -/
+theorem BlockExit.withInv {inv : M → Prop} (closed : ∀ a tr b, inv a → midEdge a tr b → inv b)
+    {Block : T → M → Trace → Prop} {m : M} {owed : Trace} {u : T} (h : inv m)
+    (exit : BlockExit edge ends midEdge midEnds Block m owed u) :
+    BlockExit edge ends midEdge midEnds (fun t m owed => Block t m owed ∧ inv m) m owed u := by
+  refine ⟨fun {out v} stepped => ?_, exit.finish⟩
+  obtain ⟨k, trace, m', owed', pos, path, block, same⟩ := exit.step stepped
+  have kept : inv m' := RelSeg.inv (midEdge := midEdge) (fun ha e => closed _ _ _ ha e) path h
+  exact ⟨k, trace, m', owed', pos, path, ⟨block, kept⟩, same⟩
+
 namespace BlockCover
 
 variable {guard : M → Prop} (cover : BlockCover edge ends midEdge midEnds guard)

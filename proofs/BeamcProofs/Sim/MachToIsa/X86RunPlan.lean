@@ -371,36 +371,37 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
 
 /-- **The running blocks from the ops**: labels are merged into the next op's block; every other
 op gives its plan (`other`). -/
-theorem runningPlan_of
+theorem runningPlan_of {inv : State W → Prop}
+    (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (labelAddr : ∀ f pc l, prog.opAt f pc = some (.Label l) →
       opAddrOf prog f (pc + 1) = opAddrOf prog f pc)
     (labelDep : ∀ f pc l, prog.opAt f pc = some (.Label l) → dep f (pc + 1) = dep f pc)
     (labelCall : ∀ f pc l, prog.opAt f pc = some (.Label l) → tbl.calleeAt prog f (pc + 1) = none)
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
-      TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+      TopRet mabi dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u) :
-    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep := by
-  intro t ms running pending frames rel top guard
+    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep inv := by
+  intro t ms running pending frames rel top hinv guard
   suffices main : ∀ N (ms : State W), ((prog.funcs[ms.func]?).map List.length).getD 0 ≤ ms.m.pc + N →
       ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
-      IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → inv ms →
+      Guard Arch.x86 mabi prog tbl ms → ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u from
-    main _ ms (Nat.le_add_left _ _) running pending frames rel top guard
+    main _ ms (Nat.le_add_left _ _) running pending frames rel top hinv guard
   intro N
   induction N with
   | zero =>
-    intro ms bound running pending frames rel top guard
-    refine other running pending frames rel top guard fun l hl => ?_
+    intro ms bound running pending frames rel top hinv guard
+    refine other running pending frames rel top hinv guard fun l hl => ?_
     obtain ⟨ops, hf, -, lt⟩ := Prog.opAt_lt hl
     rw [hf] at bound
     simp only [Option.map_some, Option.getD_some] at bound
     omega
   | succ N ih =>
-    intro ms bound running pending frames rel top guard
+    intro ms bound running pending frames rel top hinv guard
     by_cases isLabel : ∃ l, prog.opAt ms.func ms.m.pc = some (.Label l)
     · obtain ⟨l, hl⟩ := isLabel
       obtain ⟨ops, hf, hop, -⟩ := Prog.opAt_lt hl
@@ -417,8 +418,8 @@ theorem runningPlan_of
         simp only [MState.adv] at hc
         rw [none] at hc; cases hc
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
-        (by simp only [MState.adv]; omega) running pending frames rel' top' guard')
-    · exact other running pending frames rel top guard fun l hl => isLabel ⟨l, hl⟩
+        (by simp only [MState.adv]; omega) running pending frames rel' top' (closed hinv edge) guard')
+    · exact other running pending frames rel top hinv guard fun l hl => isLabel ⟨l, hl⟩
 
 /-- **A store apart from the boot return slot keeps `TopRet`** (SP and the depth kept). -/
 theorem TopRet.store {ms : State W} {r b : Nat} {off : Std.I32} (top : TopRet mabi dep prog ms)
@@ -597,5 +598,35 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     rw [Function.update_of_ne (by decide), rax₂]; exact rax₃
   · show x₃.ret.mem = m₂.mem
     simp only [X86St.ret, X86St.write]; exact mem₃
+
+/-- **`TailJmpInd r` in the entry activation**: the target is an x-entry (`tailInd_plan`) or
+`beamc_xret` (`xretTop_plan`). Which one it is comes from the block-start invariant (`target`);
+`funcAtOk` is the program's entry table read off once for every address. -/
+theorem tailJmpInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {r : Std.U8} {bs : List Std.U8}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (top : TopRet mabi dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))
+    (hr16 : r.val < 16)
+    (target : (∃ f, prog.funcAt (ms.m.regs r.val) = some f) ∨ ms.m.regs r.val = prog.xret)
+    (funcAtOk : ∀ a f, prog.funcAt a = some f →
+      f < prog.funcs.length ∧ opAddrOf prog f 0 = a.toNat ∧ dep f 0 = false)
+    (flat : dep ms.func ms.m.pc = false) (landing : prog.entryRet.toNat = ret)
+    (hb : X86BytesAt code t.cpu.pc bs)
+    (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
+    (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1))
+    (xload : X86BytesAt code prog.xret.toNat xretLoadBytes)
+    (xret : X86BytesAt code (prog.xret.toNat + 4) retBytes)
+    (xzone : X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5))
+    (xoff : mabi.ctxOff (.xReg 0) = 104) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+  rcases target with ⟨f, hfun⟩ | hx
+  · obtain ⟨hlt, entry, flat0⟩ := funcAtOk _ _ hfun
+    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 t.cpu.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+    exact tailInd_plan quiet pcOf running pending frames rel top hop hr16 hfun hlt entry flat flat0
+      hb hd notExtern noReloc noSite
+  · exact xretTop_plan quiet pcOf running pending frames rel top hop hr16 hx flat landing hb hd zone
+      xload xret xzone xoff
 
 end BeamcProofs.Sim

@@ -560,41 +560,51 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
 variable (code relocs abi runtime reds costs mabi prog tbl ret dep) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
-def RunningPlan : Prop :=
+def RunningPlan (inv : State W → Prop) : Prop :=
   ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
     ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
-    TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+    TopRet mabi dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
 
-/-- **The blocks of the first hop cover the code**, given the running blocks' plans. -/
-def x86Cover (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep)
+/-- **The blocks of the first hop cover the code**, given the running blocks' plans. The block
+starts also keep `inv`, an invariant of the `MachEv` states closed under `MachEvStep` (for F0: the
+facts the plans read off the program, such as a `TailJmpInd` target being an entry or
+`beamc_xret`). -/
+def x86Cover (inv : State W → Prop)
+    (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
+    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep inv)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi prog ret)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
       (Guard Arch.x86 mabi prog tbl) where
-  Block := X86Block code mabi prog ret dep
+  Block t ms owed := X86Block code mabi prog ret dep t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨-, ud2⟩⟩ guarded
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨-, ud2⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, frames, related, top⟩ := runs
-      exact running outcome pending frames related top guarded
-    · exact ⟨0, t, .zero t, returned_exit land pcOf noSite returned pending atRet rax mem⟩
-    · exact ⟨0, t, .zero t, fault_exit quiet pcOf trapNoSite ud2⟩
+      obtain ⟨n, u, lane, exit⟩ := running outcome pending frames related top hinv guarded
+      exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+    · exact ⟨0, t, .zero t,
+        (returned_exit land pcOf noSite returned pending atRet rax mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+    · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
   realize := by
-    rintro t ms owed ⟨rfl, -⟩ _ nonempty
+    rintro t ms owed ⟨⟨rfl, -⟩, -⟩ _ nonempty
     exact absurd rfl nonempty
 
 /-- **The first hop on x86-64**: the ranked simulation of the blocks. -/
-noncomputable def x86FirstHop (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep)
+noncomputable def x86FirstHop (inv : State W → Prop)
+    (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
+    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep inv)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi prog ret)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
       (Guard Arch.x86 mabi prog tbl) :=
-  (x86Cover running quiet land pcOf noSite trapNoSite).sim
+  (x86Cover inv closed running quiet land
+    pcOf noSite trapNoSite).sim
 
 end Blocks
 
