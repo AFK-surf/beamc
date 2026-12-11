@@ -93,6 +93,74 @@ struct Env {
     env: Vec<u32>,
     touched: Vec<u32>,
     konst: Vec<(u32, u32)>,
+    /// SSA copy roots, re-derived from the function alone: for a parameter `p` of a block whose
+    /// only incoming edge (any kind) is a `Jump` passing `a`, `copy[p] = a`.
+    copy: Vec<u32>,
+}
+
+fn copies(fun: &SsaFunction, n: usize) -> Vec<u32> {
+    let nb = fun.blocks.len();
+    let mut ins: Vec<u32> = Vec::new();
+    ins.resize(nb, 0);
+    let mut via: Vec<u32> = Vec::new();
+    via.resize(nb, NONE);
+    let mut b = 0;
+    while b < nb {
+        let ts = crate::opt_verify::cut::block_edges(&fun.blocks[b]);
+        let mut k = 0;
+        while k < ts.len() {
+            let t = ts[k] as usize;
+            if t < nb {
+                ins[t] += 1;
+            }
+            k += 1;
+        }
+        if let SsaTerm::Jump { target, .. } = &fun.blocks[b].term {
+            if (target.0 as usize) < nb {
+                via[target.0 as usize] = b as u32;
+            }
+        }
+        b += 1;
+    }
+    let mut copy: Vec<u32> = Vec::new();
+    copy.resize(n, NONE);
+    let mut t = 0;
+    while t < nb {
+        if t != 0 && ins[t] == 1 && via[t] != NONE {
+            if let SsaTerm::Jump { args, .. } = &fun.blocks[via[t] as usize].term {
+                let ps = &fun.blocks[t].params;
+                if args.len() == ps.len() {
+                    let mut k = 0;
+                    while k < ps.len() {
+                        if (ps[k].0 as usize) < n && args[k].0 != ps[k].0 {
+                            copy[ps[k].0 as usize] = args[k].0;
+                        }
+                        k += 1;
+                    }
+                }
+            }
+        }
+        t += 1;
+    }
+    copy
+}
+
+/// The root of `u`'s copy chain among values not set on the current path (at most `copy.len()`
+/// steps).
+fn copy_root(s: &Env, u: u32) -> u32 {
+    let mut v = u;
+    let mut steps = 0;
+    let mut go = (v as usize) < s.env.len() && s.env[v as usize] == NONE;
+    while go && steps < s.copy.len() {
+        let n = s.copy[v as usize];
+        if n != NONE && (n as usize) < s.env.len() && s.env[n as usize] == NONE {
+            v = n;
+            steps += 1;
+        } else {
+            go = false;
+        }
+    }
+    v
 }
 
 fn env_new(fun: &SsaFunction) -> Env {
@@ -117,10 +185,12 @@ fn env_new(fun: &SsaFunction) -> Env {
     }
     let mut env: Vec<u32> = Vec::new();
     env.resize(n, NONE);
+    let copy = copies(fun, n);
     Env {
         env,
         touched: Vec::new(),
         konst,
+        copy,
     }
 }
 
@@ -497,15 +567,19 @@ fn clear_avail(st: &mut St) {
 }
 
 /// `f`'s symbol of `u`: defined on the walk, a constant, or available at the start cut.
-fn f_sym(ar: &mut Arena, f: &SsaFunction, st: &St, u: u32) -> u32 {
+fn f_sym(ar: &mut Arena, f: &SsaFunction, st: &St, u0: u32) -> u32 {
+    if (u0 as usize) >= st.sf.env.len() {
+        return NONE;
+    }
+    // A value not set on the walk stands for the root of its copy chain (`p = a` where `p` is
+    // defined; `a` dominates `p`, so `p` available ⇒ `a` available).
+    let u = copy_root(&st.sf, u0);
     let i = u as usize;
-    if i >= st.sf.env.len() {
-        NONE
-    } else if st.sf.env[i] != NONE {
+    if st.sf.env[i] != NONE {
         st.sf.env[i]
     } else if is_konst(&st.sf, u) {
         konst_sym(ar, f, &st.sf, u)
-    } else if st.favail[i] {
+    } else if st.favail[i] || st.favail[u0 as usize] {
         ar.intern(Node::Val(u))
     } else {
         NONE
@@ -1640,8 +1714,7 @@ fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
     let mut code = VALID;
     let mut k = 0;
     while k < ke.avail.len() && code == VALID {
-        let u = ke.avail[k] as usize;
-        if u >= st.favail.len() || !(st.favail[u] || is_konst(&st.sf, ke.avail[k])) {
+        if f_sym(ar, f, st, ke.avail[k]) == NONE {
             code = CC_UNLISTED;
         }
         k += 1;
