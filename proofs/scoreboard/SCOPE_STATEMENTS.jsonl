@@ -1,0 +1,5 @@
+# What the conclusion of the top theorems leaves out by choice (statements of scope, not open
+# obligations and not in OPEN TOTAL): each row names where the theorem states it. A gap that a
+# scope statement leaves visible to the program stays an OPEN row of its own (named in the text).
+#kind list keyed
+["SCOPE-STACKTRACE", "SCOPE-STACKTRACE (V5, lead's ruling 12-11): the conclusion compares a process's exit up to its stack trace: NativeRefinesObs (Top/Resumable.lean) is NativeRefines between the semantics with every exit's stack trace set to NIL on both sides (Exception / Event / Final.strip, Refine/Strip.lean), class and reason still compared; beamrt records the real frames, the source the raise operand. A scope statement, not a proof that the traces agree. The traces a program or another process can read (a catch, a raised BIF event, an EXIT signal, a BIF result such as process_info current_stacktrace) are not covered by it and stay OPEN as STACKTRACE-NIL (SPEC_OTP_PENDING)."]

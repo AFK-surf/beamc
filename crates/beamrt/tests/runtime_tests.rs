@@ -4651,6 +4651,38 @@ fn t11a_undef_stacktrace_head_is_missing_mfa() {
     assert_eq!(r, "normal");
 }
 
+/// Shape check for the proofs' `traceReprReal` (`proofs/BeamcProofs/Sim/F0/AbiWitness.lean`):
+/// F0's one raising path, the builtin tail call of `module_info/1` (`erlang:get_module_info(f0,
+/// Item)`), with a bad item leaves `exc_trace = NIL` and the trace to the raw return addresses
+/// (`exports::fail`); the exit builds it from them (`uncaught_exit_reason`): here addresses
+/// outside every compiled module, which symbolize to no frame, so `[]`.
+#[test]
+fn f0_get_module_info_badarg_trace_is_raw() {
+    use beamrt::exports::*;
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        p.set_x(0, a("f0"));
+        p.set_x(1, a("f0_bogus_item"));
+        let code = unsafe { beamrt_apply_mfa(ctx, a("erlang").0, a("get_module_info").0, 2) };
+        assert_eq!(code, 0);
+        let pr = p.process();
+        assert_eq!(pr.ctx.exc_class, beamc_core::abi::EXC_ERROR);
+        assert_eq!(pr.ctx.exc_reason, a("badarg").0);
+        assert_eq!(Eterm(pr.ctx.exc_trace), Eterm::NIL);
+        // Raw return addresses of the test's Rust callers, which no compiled module owns.
+        assert!(!pr.raw_trace.is_empty());
+        assert!(
+            beamrt::gc::symbolize(&pr.raw_trace).is_empty(),
+            "{:?}",
+            pr.raw_trace
+        );
+        let exit = uncaught_exit_reason(pr);
+        assert_eq!(format!("{}", exit.term), "{badarg,[]}");
+        pr.ctx.exc_class = beamc_core::abi::EXC_NONE;
+    });
+    assert_eq!(r, "normal");
+}
+
 #[test]
 fn t11a_review_boundary_guards() {
     let r = run(|p| {

@@ -1,0 +1,9 @@
+# The fields of F0-RUN-TRACE (structure RunTrace, Top/F0/RunTrace.lean), each with the --check line
+# that compares it with the Rust run: [field, ["landed" | "partial" | "not landed", the check, or
+# what is missing and its owner]]. The census requires exactly the structure's fields and prints
+# the count by status. A field added after 12-11 is merged only with its check landed (lead's
+# ruling 12-11; ran / compiled / agrees predate it).
+#kind dict tuple
+["ran", ["not landed", "no check: RunData.lean exports no driver output (no objF0); prod.driver is a model parameter, so the F0 instance states ran for an obj nothing compares with the written object (owner P3 with B2's image export)"]]
+["compiled", ["partial", "proofs/scripts/f0-rundata.sh --check regenerates stF0 (decode, reflection chunks, lift, wf check, lower, selection: the CompileSpec steps) and compares it with RunData.lean; extra_external (extraF0) and the encoder's finish are the Rust run's values (tests/fixtures/f0/f0-trace.txt, compared with a fresh beamc-fuzz-helper f0-trace by CI), and the image finish returns is not in RunData (owner P3 / B2)"]]
+["agrees", ["not landed", "no check: DriverAgrees obj img needs both objects, and RunData.lean has neither (owner P3 / B2, with ran)"]]
