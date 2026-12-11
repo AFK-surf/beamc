@@ -628,6 +628,129 @@ theorem xretTail_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
     (by rw [xr]; exact bytesAt_of (by decide)) (by rw [xr]; exact bytesAt_of (by decide))
     (by rw [xr]; exact zoneStub plain (Or.inl ⟨le_refl _, by decide⟩) (by decide)) P.xoff
 
+/-! ## The block-start invariant -/
+
+/-- The ops between the apply call's return and the tail jump: the compare, its `Jcc`, the
+`FrameExit` and the `TailJmpInd`. -/
+def critF0 (f k : Nat) : Bool := (f == 1 && 8 ≤ k && k ≤ 11) || (f == 2 && 10 ≤ k && k ≤ 13)
+
+/-- The `Jcc` after the compare. -/
+def jccF0 (f k : Nat) : Bool := (f == 1 && k == 9) || (f == 2 && k == 11)
+
+/-- The `FrameExit` and the `TailJmpInd` after the `Jcc`. -/
+def tailF0 (f k : Nat) : Bool := (f == 1 && (k == 10 || k == 11)) || (f == 2 && (k == 12 || k == 13))
+
+/-- **The block-start invariant of F0**: from the apply call's return to the tail jump, `r0` is
+`beamc_xret` or 0 (a raised exception), the compare's flags are `r0` against 0, and past the
+`Jcc` it is `beamc_xret`; no ghost frame returns into that stretch. -/
+def invF0 (prog : Prog) (ms : State W) : Prop :=
+  (∀ fr ∈ ms.frames, critF0 fr.func fr.retOp = false) ∧
+  (critF0 ms.func ms.m.pc = true → ms.m.regs 0 = 0 ∨ ms.m.regs 0 = prog.xret) ∧
+  (jccF0 ms.func ms.m.pc = true → ms.m.flags = some (ms.m.regs 0, 0)) ∧
+  (tailF0 ms.func ms.m.pc = true → ms.m.regs 0 = prog.xret)
+
+/-! ## The dispatch -/
+
+theorem firsts1 : (stepsOf 1).map (fun st => st.first.val) =
+    [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18] := by decide
+
+theorem firsts2 : (stepsOf 2).map (fun st => st.first.val) =
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22] := by decide
+
+theorem start_func {f k : Nat} (h : startF0 f k = true) : f < 3 := by
+  by_contra hf
+  have mem := start_mem h
+  have : stepsOf f = [] := by
+    unfold stepsOf
+    rw [List.getElem?_eq_none (by
+      show stepsF0.val.length ≤ f
+      have : stepsF0.val.length = 3 := by decide
+      omega)]
+    rfl
+  rw [this] at mem
+  simp at mem
+
+/-- What the dispatch leaves to the yield sites and the apply call. -/
+structure SitesF0 (relocs : List Reloc) (abi : EventABI X86St W) (runtime : Runtime W)
+    (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (ret : Nat) : Prop where
+  yield1 : ∀ {t : EventState X86St W} {ms : State W}, AtF0 prog mabi t ms 1 14 →
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms
+  cold2 : ∀ {t : EventState X86St W} {ms : State W}, AtF0 prog mabi t ms 2 16 →
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms
+  apply : ∀ {t : EventState X86St W} {ms : State W} {f k : Nat},
+    (f = 1 ∧ k = 6) ∨ (f = 2 ∧ k = 8) → AtF0 prog mabi t ms f k →
+    Guard Arch.x86 mabi prog tbl ms → PlanF0 relocs abi runtime mabi prog tbl ret t ms
+
+/-- **The running blocks of F0 at a non-label op.** -/
+theorem other_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) (S : SitesF0 relocs abi runtime mabi prog tbl ret)
+    {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
+    (pending : ms.proc.pendingExit = none) (frames : ms.frames = [])
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi depF0 prog ms)
+    (facts : TopFacts depF0 prog ms) (starts : startF0 ms.func ms.m.pc = true)
+    (inv : invF0 prog ms) (guard : Guard Arch.x86 mabi prog tbl ms)
+    (nonLabel : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have f3 := start_func starts
+  have mem := start_mem starts
+  have A : ∀ {f k}, ms.func = f → ms.m.pc = k → AtF0 prog mabi t ms f k :=
+    fun hf hk => ⟨running, pending, frames, rel, top, facts, hf, hk⟩
+  have noLab : ∀ {f k : Nat} {l : Std.U32}, f < 3 → ms.func = f → ms.m.pc = k →
+      (opsF0 f)[k]? = some (.Label l) → False := fun f3 hf hk hl =>
+    nonLabel _ (by rw [hf, hk, opAt_f0 P.funcs f3]; exact hl)
+  have noStart : ∀ {f k : Nat}, ms.func = f → ms.m.pc = k → startF0 f k = false → False :=
+    fun hf hk h => by rw [hf, hk] at starts; rw [h] at starts; cases starts
+  have : ms.func = 0 ∨ ms.func = 1 ∨ ms.func = 2 := by omega
+  rcases this with hf | hf | hf
+  · exact plan_fn0 quiet plain P.funcs P.addr P.entryRet running pending frames rel top facts hf
+      (by rw [← hf]; exact starts)
+  · rw [hf, firsts1] at mem
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at mem
+    rcases mem with hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk
+    · exact frameEnter_f0 quiet plain P (Or.inl rfl) (A hf hk)
+    · exact reds_f0 quiet P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noStart hf hk (by decide)).elim
+    · exact (noLab (by decide) hf hk (l := 6#u32) rfl).elim
+    · exact movRI_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact storeCtx_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact S.apply (Or.inl ⟨rfl, rfl⟩) (A hf hk) guard
+    · exact cmp_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noStart hf hk (by decide)).elim
+    · exact frameExit_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact xretTail_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+        (inv.2.2.2 (by rw [hf, hk]; decide))
+    · exact trap_f0 quiet P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noLab (by decide) hf hk (l := 5#u32) rfl).elim
+    · exact S.yield1 (A hf hk)
+    · exact jmpBack_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noLab (by decide) hf hk (l := 2#u32) rfl).elim
+    · exact retGroup_f0 quiet plain P (Or.inl ⟨rfl, rfl⟩) (A hf hk)
+  · rw [hf, firsts2] at mem
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at mem
+    rcases mem with hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk | hk |
+      hk | hk | hk | hk
+    · exact frameEnter_f0 quiet plain P (Or.inr rfl) (A hf hk)
+    · exact movRR_f0 quiet plain P (A hf hk)
+    · exact reds_f0 quiet P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noStart hf hk (by decide)).elim
+    · exact (noLab (by decide) hf hk (l := 6#u32) rfl).elim
+    · exact movRI_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+    · exact storeCtx_f0 quiet plain P (Or.inr (Or.inl ⟨rfl, rfl⟩)) (A hf hk)
+    · exact storeCtx_f0 quiet plain P (Or.inr (Or.inr ⟨rfl, rfl⟩)) (A hf hk)
+    · exact S.apply (Or.inr ⟨rfl, rfl⟩) (A hf hk) guard
+    · exact cmp_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noStart hf hk (by decide)).elim
+    · exact frameExit_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+    · exact xretTail_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+        (inv.2.2.2 (by rw [hf, hk]; decide))
+    · exact trap_f0 quiet P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noLab (by decide) hf hk (l := 5#u32) rfl).elim
+    · exact S.cold2 (A hf hk)
+    · exact load_f0 quiet plain P (A hf hk)
+    · exact jmpBack_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+    · exact (noLab (by decide) hf hk (l := 2#u32) rfl).elim
+    · exact retGroup_f0 quiet plain P (Or.inr ⟨rfl, rfl⟩) (A hf hk)
+
 end
 
 end BeamcProofs.Top.F0.FirstHopX86
