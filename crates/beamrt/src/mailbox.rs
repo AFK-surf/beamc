@@ -144,14 +144,34 @@ pub enum Signal {
         ref_id: u64,
         priority: bool,
     },
+    /// The monitored process (or port) of monitor `ref_id` is gone. The `'DOWN'` message names
+    /// the target the monitor recorded.
     MonitorDown {
         ref_id: u64,
-        target: Eterm,
         reason: OwnedTerm,
     },
     Demonitor {
         from: Eterm,
         ref_id: u64,
+    },
+    /// A link or exit signal from a process of another node. Its identifiers are boxed terms,
+    /// so they travel owned, not as words pointing into the distribution receiver's heap.
+    Remote(Box<RemoteSignal>),
+}
+
+/// Signals from a process of another node (see [`Signal::Remote`]).
+pub enum RemoteSignal {
+    Link {
+        from: OwnedTerm,
+    },
+    Unlink {
+        from: OwnedTerm,
+    },
+    /// A link exit (`link`) or an `exit/2` signal.
+    Exit {
+        from: OwnedTerm,
+        reason: OwnedTerm,
+        link: bool,
     },
 }
 

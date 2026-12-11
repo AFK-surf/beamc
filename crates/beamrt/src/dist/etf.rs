@@ -619,8 +619,13 @@ impl EncodeState {
                 BoxedView::ExtPort { node, id, creation } => encode_port(node.0, id, creation, out),
                 BoxedView::LocalRef => {
                     let (node, creation) = local_node();
-                    let (words, len) = term::local_ref_words(cur);
-                    encode_ref(node, creation, &words[..len], out);
+                    match term::alias_ref_words(cur) {
+                        Some(words) => encode_ref(node, creation, &words, out),
+                        None => {
+                            let (words, len) = term::local_ref_words(cur);
+                            encode_ref(node, creation, &words[..len], out);
+                        }
+                    }
                 }
                 BoxedView::ExtRef {
                     node,
@@ -938,6 +943,9 @@ impl<'a, 'h> Decoder<'a, 'h> {
     fn localize_ref(&mut self, node: Term, creation: u32, words: &[u32]) -> Term {
         let (ln, lc) = local_node();
         if node == ln && creation == lc {
+            if let Some((id, owner)) = term::alias_ref_parts(words) {
+                return crate::heap::make_ref(&mut self.heap, id, owner).0;
+            }
             if let [lo, hi, 0xFFFF_FFFF] = *words {
                 let id = u64::from(lo) | (u64::from(hi) << 32);
                 if let Some(resource) = crate::nif::resource::acquire_ref(id) {

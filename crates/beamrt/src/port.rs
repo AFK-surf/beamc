@@ -2154,6 +2154,13 @@ fn close_with(
     closer: Closer,
     without_owner: bool,
 ) -> Option<Eterm> {
+    // A port ended with `kill` (`exit(Port, kill)`, a linked process exiting with `kill`)
+    // exits `killed`, as a process does (OTP's `erts_deliver_port_exit`, io.c).
+    let reason = if reason == Eterm::KILL {
+        Eterm::KILLED
+    } else {
+        reason
+    };
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
     let mut notify_host = false;
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -2233,7 +2240,7 @@ fn close_with(
         }
     }
     monitors.for_each(|id, pid| {
-        scheduler::port_down(pid, id, me, reason);
+        scheduler::port_down(pid, id, reason);
     });
     #[cfg(not(target_arch = "wasm32"))]
     if pt.inet.is_none() && table().wake_w.get().is_some() {
@@ -2577,6 +2584,40 @@ mod tests {
             assert_eq!(exit.tuple_elems()[0], crate::atom!("EXIT"));
             assert_eq!(exit.tuple_elems()[1], port);
             assert!(q.links.iter().all(|l| l.peer != port));
+        }
+    }
+
+    /// A port ended with `kill` exits `killed`, whether by `exit(Port, kill)` or because its
+    /// owner exits with `kill` (OTP 29.1.2 gives a linked process that traps exits
+    /// `{'EXIT', Port, killed}` in both cases).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_port_ended_with_kill_exits_killed() {
+        use crate::net::prim_inet::{Driver, Protocol};
+
+        for (pid, by_exit_signal) in [(990_351u64, true), (990_352, false)] {
+            let owner = scheduler::TestProcGuard::register(pid);
+            let other = scheduler::TestProcGuard::register(pid + 100);
+            let owner_pid = owner.pid();
+            let port = insert_inet(owner_pid, |tag| Driver::new(tag, owner_pid, Protocol::Tcp));
+            {
+                let p = unsafe { owner.cell.proc_mut() };
+                p.add_link(port, None);
+                p.ports.push(port.port_id());
+                let q = unsafe { other.cell.proc_mut() };
+                q.trap_exit = true;
+                scheduler::link(q, port);
+            }
+            if by_exit_signal {
+                exit_signal(port, other.pid(), Eterm::KILL);
+            } else {
+                owner_exited(port, owner_pid, Eterm::KILL);
+            }
+            assert!(get(port).is_none());
+            let q = unsafe { other.cell.proc_mut() };
+            scheduler::fetch_signals(q);
+            let exit = q.mbox.peek().expect("linked process gets the exit");
+            assert_eq!(exit.tuple_elems(), [crate::atom!("EXIT"), port, Eterm::KILLED]);
         }
     }
 

@@ -5,11 +5,13 @@ use super::{
     DFLAGS_MANDATORY, DFLAG_ALIAS, DFLAG_PUBLISHED, DFLAG_SEND_SENDER, DFLAG_SPAWN,
 };
 use crate::bif::{BifResult, Exc};
-use crate::heap;
+use crate::heap::{self, OwnedTerm};
+use crate::mailbox::RemoteSignal;
 use crate::net::prim_inet::Driver;
 use crate::nif::heap as nh;
 use crate::nif_bridge::{from_nif, to_nif};
 use crate::process::Process;
+use crate::term::{boxed_view, BoxedView};
 use crate::{atom::atom, scheduler, Eterm};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -32,10 +34,69 @@ struct Entry {
     notify: bool,
     get_size: bool,
     pending: bool,
+    // Set when the connection is being taken down (its controller was sent `kill`) and the
+    // controller has not exited yet: OTP's `ERTS_DE_STATE_EXITING`, not a connection for
+    // `noconnect` (`dist.c` `erts_dsig_prepare`).
+    exiting: bool,
     outgoing: VecDeque<Vec<u8>>,
     bytes: u64,
     received: u64,
     sent: u64,
+    // Links and monitors between local processes and processes of this node, kept on the
+    // connection as OTP keeps them on the distribution entry (`dist.c`): when the
+    // connection goes down, each link and each local monitor ends with `noconnection`.
+    links: Vec<RemoteLink>,
+    monitors: Vec<RemoteMonitor>,
+    monitored: Vec<Monitored>,
+}
+
+/// A link between local process `local` and process `remote` of the entry's node.
+struct RemoteLink {
+    local: Eterm,
+    remote: OwnedTerm,
+}
+
+/// Monitor `ref_id` of local process `watcher` on a process (or name) of the entry's node.
+struct RemoteMonitor {
+    watcher: Eterm,
+    ref_id: u64,
+}
+
+/// A monitor of process `watcher` of the entry's node on local process `target`. `watched`
+/// is what the watcher named, the pid or the registered name, which `MONITOR_P_EXIT`
+/// gives back.
+struct Monitored {
+    target: Eterm,
+    watched: OwnedTerm,
+    watcher: OwnedTerm,
+    reference: OwnedTerm,
+}
+
+/// The links and local monitors of a connection that went down.
+#[must_use]
+struct Broken {
+    links: Vec<RemoteLink>,
+    monitors: Vec<RemoteMonitor>,
+}
+
+impl Broken {
+    /// Ends each with `noconnection` (`erts_proc_sig_send_link_exit_noconnection`, and the
+    /// `'DOWN'` of a monitor whose connection is lost). Called without the table lock.
+    fn deliver(self) {
+        let reason = atom("noconnection");
+        for link in self.links {
+            let signal = RemoteSignal::Exit {
+                from: link.remote,
+                reason: OwnedTerm::immediate(reason),
+                link: true,
+            };
+            scheduler::deliver_remote(link.local, signal);
+        }
+        for monitor in self.monitors {
+            let reason = OwnedTerm::immediate(reason);
+            scheduler::remote_monitor_down(monitor.watcher, monitor.ref_id, reason);
+        }
+    }
 }
 
 static TABLE: OnceLock<Mutex<Table>> = OnceLock::new();
@@ -221,16 +282,29 @@ impl Entry {
         true
     }
 
+    /// Whether a `noconnect` send can use this connection: up or being set up (a pending
+    /// connection queues what is sent until it is up), and not being taken down.
+    fn usable(&self) -> bool {
+        (self.pending || self.controller.is_some()) && !self.exiting
+    }
+
     fn handle<A: heap::TermAlloc + ?Sized>(&self, a: &mut A) -> Eterm {
         make_handle(a, self.id, self.generation)
     }
 
-    fn finish(&mut self) {
-        *self = Self {
-            generation: self.generation,
-            id: self.id,
-            ..Default::default()
-        };
+    fn finish(&mut self) -> Broken {
+        let old = std::mem::replace(
+            self,
+            Self {
+                generation: self.generation,
+                id: self.id,
+                ..Default::default()
+            },
+        );
+        Broken {
+            links: old.links,
+            monitors: old.monitors,
+        }
     }
 
     fn is_handle(&self, term: Eterm) -> bool {
@@ -341,7 +415,9 @@ pub(crate) fn abort_pending(_: &mut Process, a: &[Eterm]) -> BifResult {
         if entry.controller.is_some() {
             return Ok(Eterm::FALSE);
         }
-        entry.finish();
+        let broken = entry.finish();
+        drop(table);
+        broken.deliver();
     }
     Ok(Eterm::TRUE)
 }
@@ -403,12 +479,13 @@ pub(crate) fn create_channel(p: &mut Process, a: &[Eterm]) -> BifResult {
             Some(p),
         );
         if !driver.attach_distribution(receiver) {
-            if let Some(entry) = table()
+            let broken = table()
                 .peers
                 .get_mut(&node)
                 .filter(|e| (e.id, e.generation) == key)
-            {
-                entry.finish();
+                .map(Entry::finish);
+            if let Some(broken) = broken {
+                broken.deliver();
             }
             scheduler::send_exit(controller, receiver, Eterm::KILL, false);
             return Ok(badarg);
@@ -459,16 +536,56 @@ pub(crate) fn create_channel(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_tuple(p, &[Eterm::OK, handle]))
 }
 
+/// The process that reads a port-controlled connection. Invariant: the connection never
+/// outlives its reader. Whatever ends the read loop (the reader killed, the socket gone, a
+/// frame that cannot be decoded or acted on, a write that fails), the reader then exits, and
+/// its exit takes the connection down ([`owner_exited`]: the port closes with
+/// `noconnection`), so every node sees `nodedown` and no later frame is silently dropped. A
+/// frame the node cannot act on first kills the controller, as OTP's
+/// `erts_kill_dist_connection` on bad distribution data (`dist.c`), so the port's links see
+/// `killed` there; on the other ends the port's own `noconnection` stays.
 fn run_port(proc: &mut crate::Proc, driver: Arc<Driver>, node: Eterm, key: (u64, u32)) {
-    // Returning (not `die_now`) when the receiver is killed: `driver` and the frame buffers are
-    // dropped here, and the process exits with its pending reason.
+    let bad_frame = read_connection(proc, &driver, node, key);
+    drop(driver);
+    if bad_frame {
+        kill_connection(proc.pid(), node, key);
+    }
+}
+
+/// Takes down connection `key` to `node` (if it is still the current one) by killing its
+/// controller, as OTP's `erts_kill_dist_connection`: the controller's exit ends the
+/// connection, so every node sees `nodedown`.
+fn kill_connection(from: Eterm, node: Eterm, key: (u64, u32)) {
+    let controller = table()
+        .peers
+        .get_mut(&node)
+        .filter(|e| (e.id, e.generation) == key)
+        .and_then(|e| {
+            e.exiting = true;
+            e.controller
+        });
+    if let Some(controller) = controller {
+        scheduler::send_exit(from, controller, Eterm::KILL, false);
+    }
+}
+
+/// Reads and writes connection `key` until it ends: `true` when it ended on a frame the node
+/// cannot act on.
+fn read_connection(
+    proc: &mut crate::Proc,
+    driver: &Arc<Driver>,
+    node: Eterm,
+    key: (u64, u32),
+) -> bool {
+    // Returning (not `die_now`) when the receiver is killed: the frame buffers are dropped
+    // here, and the process exits with its pending reason.
     while let Some(message) = proc.receive_any_or_exit() {
         if message == atom("dist_input") {
             let mut drained = 0;
             for _ in 0..32 {
                 let Some(bytes) = driver.receive_distribution() else {
                     if !driver.distribution_attached() {
-                        return;
+                        return false;
                     }
                     break;
                 };
@@ -481,7 +598,7 @@ fn run_port(proc: &mut crate::Proc, driver: Arc<Driver>, node: Eterm, key: (u64,
                     entry.received = entry.received.saturating_add(1);
                 }
                 if receive_frame(proc.process(), node, &bytes).is_err() {
-                    return;
+                    return true;
                 }
             }
             if drained == 32 {
@@ -496,7 +613,7 @@ fn run_port(proc: &mut crate::Proc, driver: Arc<Driver>, node: Eterm, key: (u64,
                     break;
                 };
                 if !driver.send_distribution(bytes) {
-                    return;
+                    return false;
                 }
             }
             if table()
@@ -508,6 +625,7 @@ fn run_port(proc: &mut crate::Proc, driver: Arc<Driver>, node: Eterm, key: (u64,
             }
         }
     }
+    false
 }
 
 fn take_outbound(node: Eterm, key: (u64, u32)) -> Option<Vec<u8>> {
@@ -665,29 +783,207 @@ fn transmit(node: Eterm, control: &Control, payload: Option<nh::Term>) -> bool {
     encode_payload(control, payload).is_ok_and(|bytes| enqueue(node, bytes))
 }
 
-pub(crate) fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> bool {
+/// Sends a control message without payload over the connection to `node`, if there is one.
+fn send_control(node: Eterm, build: impl FnOnce(&mut nh::Heap) -> Control) -> bool {
+    let mut h = nh::Heap::new();
+    let control = build(&mut h);
+    transmit(node, &control, None)
+}
+
+/// The node of `pid` when it is a process of another node.
+fn pid_node(pid: Eterm) -> Option<Eterm> {
+    if !pid.is_boxed() {
+        return None;
+    }
+    match boxed_view(pid) {
+        BoxedView::ExtPid { node, .. } => Some(node),
+        _ => None,
+    }
+}
+
+/// Whether `node` is this node's name: a pid of it that is not local is of an earlier
+/// incarnation (another creation), and so is not alive.
+fn is_own_name(node: Eterm) -> bool {
+    node == Eterm(local_node_identity().0)
+}
+
+/// Records a link or monitor on the connection to `node`, setting one up as a send does
+/// (`auto_connect`). False when there is none and none can be set up (this node is not
+/// distributed, or `node` is not a node name).
+fn on_connection(node: Eterm, record: impl FnOnce(&mut Entry)) -> bool {
+    if named(node).is_none() || ensure_peer(node).is_none() {
+        return false;
+    }
+    let mut table = table();
+    match table
+        .peers
+        .get_mut(&node)
+        .filter(|entry| entry.pending || entry.controller.is_some())
+    {
+        Some(entry) => {
+            record(entry);
+            true
+        }
+        None => false,
+    }
+}
+
+fn forget_link(node: Eterm, local: Eterm, remote: Eterm) {
+    if let Some(entry) = table().peers.get_mut(&node) {
+        entry
+            .links
+            .retain(|link| link.local != local || !crate::term::eq_exact(link.remote.term, remote));
+    }
+}
+
+/// `link/1` from local process `from` to `to`, a process of another node (`DOP_LINK`).
+/// The link is kept on the connection, so that the connection going down ends it with
+/// `noconnection`. `Err` is the reason of the link exit `from` gets at once: `noproc` for a
+/// pid of an earlier incarnation of this node, `noconnection` when the node cannot be
+/// reached.
+pub(crate) fn link(from: Eterm, to: Eterm) -> Result<(), Eterm> {
+    let node = pid_node(to).ok_or_else(|| atom("noproc"))?;
+    if is_own_name(node) {
+        return Err(atom("noproc"));
+    }
+    let remote = OwnedTerm::copy_of(to);
+    if !on_connection(node, |entry| entry.links.push(RemoteLink { local: from, remote })) {
+        return Err(atom("noconnection"));
+    }
+    // Should the connection go down before the frame is out, it has already ended the link.
+    send_control(node, |h| Control::Link {
+        from: from.0,
+        to: to_nif(to, h),
+    });
+    Ok(())
+}
+
+/// `unlink/1` of a linked process of another node (`DOP_UNLINK_ID`). The link is gone on
+/// this side at once; the `DOP_UNLINK_ID_ACK` that answers carries nothing to act on, as a
+/// link exit from `to` for the old link finds no link.
+pub(crate) fn unlink(from: Eterm, to: Eterm) {
+    let Some(node) = pid_node(to) else { return };
+    forget_link(node, from, to);
+    let id = scheduler::new_ref_id();
+    send_control(node, |h| Control::UnlinkId {
+        id: h.uint(id),
+        from: from.0,
+        to: to_nif(to, h),
+    });
+}
+
+/// An exit signal from local `from` to `to`, a process of another node: a link exit
+/// (`DOP_EXIT`) when `from` exits or answers a link it cannot take, or `exit/2`
+/// (`DOP_EXIT2`), which sets up a connection as a send does.
+pub(crate) fn exit(from: Eterm, to: Eterm, reason: Eterm, link: bool) {
+    let Some(node) = pid_node(to).filter(|&node| !is_own_name(node)) else {
+        return;
+    };
+    if link {
+        forget_link(node, from, to);
+    } else if named(node).is_none() || ensure_peer(node).is_none() {
+        return;
+    }
+    send_control(node, |h| {
+        let (from, to, reason) = (to_nif(from, h), to_nif(to, h), to_nif(reason, h));
+        if link {
+            Control::Exit { from, to, reason }
+        } else {
+            Control::Exit2 { from, to, reason }
+        }
+    });
+}
+
+/// `monitor(process, Target)` of local `watcher` for `target`, a process of another node
+/// or the `{Name, Node}` of one (`DOP_MONITOR_P`, with the pid or the name). `Err` is the
+/// reason of the `'DOWN'` the watcher gets at once, as for [`link`].
+pub(crate) fn monitor(watcher: Eterm, ref_id: u64, target: Eterm) -> Result<(), Eterm> {
+    let (node, watched) = match pid_node(target) {
+        Some(node) => (node, target),
+        None => match target.tuple_elems() {
+            [name, node] => (*node, *name),
+            _ => return Err(atom("noproc")),
+        },
+    };
+    if is_own_name(node) {
+        return Err(atom("noproc"));
+    }
+    if !on_connection(node, |entry| entry.monitors.push(RemoteMonitor { watcher, ref_id })) {
+        return Err(atom("noconnection"));
+    }
+    let reference = OwnedTerm::build(|f| heap::make_ref(f, ref_id, watcher.pid_id()));
+    send_control(node, |h| Control::MonitorP {
+        from: watcher.0,
+        to_proc: to_nif(watched, h),
+        reference: to_nif(reference.term, h),
+    });
+    Ok(())
+}
+
+/// `demonitor/1` of a monitor on a process (or name) of another node (`DOP_DEMONITOR_P`).
+pub(crate) fn demonitor(watcher: Eterm, ref_id: u64, target: Eterm) {
+    let (node, watched) = match pid_node(target) {
+        Some(node) => (node, target),
+        None => match target.tuple_elems() {
+            [name, node] => (*node, *name),
+            _ => return,
+        },
+    };
+    let connected = {
+        let mut table = table();
+        let entry = table.peers.get_mut(&node);
+        entry.map(|entry| {
+            entry
+                .monitors
+                .retain(|m| m.watcher != watcher || m.ref_id != ref_id);
+        })
+    };
+    if connected.is_none() {
+        return;
+    }
+    let reference = OwnedTerm::build(|f| heap::make_ref(f, ref_id, watcher.pid_id()));
+    send_control(node, |h| Control::DemonitorP {
+        from: watcher.0,
+        to_proc: to_nif(watched, h),
+        reference: to_nif(reference.term, h),
+    });
+}
+
+/// Sends `msg` to `dest` of another node: `Some(true)` when sent (or dropped, as a send to
+/// a node whose connection goes down drops it), `Some(false)` for a destination that is not
+/// one, `None` when `connect` is false (`noconnect`) and there is no connection to its node.
+pub(crate) fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm, connect: bool) -> Option<bool> {
     let (node, name) = if dest.is_tuple() {
         match dest.tuple_elems() {
             [name, node] if name.is_atom() && node.is_atom() => (*node, Some(*name)),
-            _ => return false,
+            _ => return Some(false),
         }
     } else if dest.is_boxed() {
         use crate::term::BoxedView;
         match crate::term::boxed_view(dest) {
             BoxedView::ExtPid { node, .. } | BoxedView::ExtRef { node, .. } => (node, None),
-            _ => return false,
+            _ => return Some(false),
         }
     } else {
-        return false;
+        return Some(false);
     };
     if named(node).is_none() {
-        return false;
+        return Some(false);
     }
-    let Some(flags) = ensure_peer(node) else {
-        return true;
+    let peer = if connect {
+        ensure_peer(node).map(Some)
+    } else {
+        existing_peer(node)
+    };
+    let flags = match peer {
+        // Not distributed: OTP's `NOT_ALIVE`, dropped (`ok`) or, with `noconnect`, `noconnect`
+        // (`bif.c` `remote_send`).
+        None if connect => return Some(true),
+        None | Some(None) => return None,
+        Some(Some(flags)) => flags,
     };
     if !sender.is_local_pid() {
-        return false;
+        return Some(false);
     }
     let mut h = nh::Heap::new();
     let control = match name {
@@ -710,15 +1006,35 @@ pub(crate) fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> bool {
                 alias,
             }
         }
-        _ => return false,
+        _ => return Some(false),
     };
-    transmit(node, &control, Some(to_nif(msg, &mut h)))
+    let Ok(bytes) = encode_payload(&control, Some(to_nif(msg, &mut h))) else {
+        return Some(false);
+    };
+    // The connection can go down after `ensure_peer` saw it: the message is then dropped, as
+    // OTP drops a message to a node whose connection is gone, and the send does not fail.
+    let _ = enqueue(node, bytes);
+    Some(true)
+}
+
+/// The flags of the connection to `node` without setting one up: `None` when this node is
+/// not distributed, `Some(None)` when there is no usable connection ([`Entry::usable`]).
+fn existing_peer(node: Eterm) -> Option<Option<u64>> {
+    let table = TABLE.get()?.lock().unwrap_or_else(|e| e.into_inner());
+    table.kernel?;
+    Some(
+        table
+            .peers
+            .get(&node)
+            .filter(|entry| entry.usable())
+            .map(|entry| entry.flags),
+    )
 }
 
 pub(crate) fn put_data(p: &mut Process, a: &[Eterm]) -> BifResult {
     let mut bytes = Vec::new();
     crate::binary::flatten_iolist(a[1], &mut bytes).map_err(|_| Exc::badarg())?;
-    let node = {
+    let (node, key) = {
         let mut table = table();
         let (node, entry) = table
             .peers
@@ -729,16 +1045,28 @@ pub(crate) fn put_data(p: &mut Process, a: &[Eterm]) -> BifResult {
             return Err(Exc::error(atom("notsup")));
         }
         entry.received = entry.received.saturating_add(1);
-        *node
+        (*node, (entry.id, entry.generation))
     };
-    receive_frame(p, node, &bytes)
+    // A frame this runtime cannot act on takes the connection down here, whatever the
+    // controller does with the result: the call itself returns `ok`, as OTP's
+    // `dist_ctrl_put_data/2` ignores `erts_net_message` failures after killing the connection.
+    if receive_frame(p, node, &bytes).is_err() {
+        kill_connection(p.pid(), node, key);
+    }
+    Ok(Eterm::OK)
 }
 
+/// Acts on one frame from `node`. `Err` for a frame this runtime cannot decode or act on, as
+/// OTP's `erts_net_message` `invalid_message`: the caller then takes the connection down.
 fn receive_frame(p: &mut Process, node: Eterm, bytes: &[u8]) -> BifResult {
     if bytes.is_empty() {
         return Ok(Eterm::OK);
     }
     let packet = decode_payload(bytes).map_err(|_| Exc::badarg())?;
+    let invalid = || Exc::error(atom("notsup"));
+    // A process of the sending node, as `dist.c` checks each sender against the entry.
+    let of_node = |pid: u64| pid_node(Eterm(pid)) == Some(node);
+    let owned = |t: u64| OwnedTerm::copy_of(Eterm(t));
     match packet.control {
         Control::Send { to } | Control::SendSender { to, .. } => {
             let dest = Eterm(to);
@@ -753,11 +1081,154 @@ fn receive_frame(p: &mut Process, node: Eterm, bytes: &[u8]) -> BifResult {
                 scheduler::send_external(Eterm(to_name), |f| from_nif(data, f));
             }
         }
+        Control::AliasSend { alias, .. } => {
+            if !Eterm(alias).is_ref() {
+                return Err(invalid());
+            }
+            if let Some(data) = packet.payload {
+                let msg = OwnedTerm::build(|f| from_nif(data, f));
+                scheduler::deliver_alias(Eterm(alias), msg);
+            }
+        }
+        Control::Link { from, to } => {
+            if !of_node(from) {
+                return Err(invalid());
+            }
+            let to = Eterm(to);
+            let linked = to.is_local_pid() && {
+                let mut table = table();
+                let entry = table.peers.get_mut(&node);
+                match entry.filter(|_| scheduler::is_alive(to)) {
+                    Some(entry) => {
+                        let remote = owned(from);
+                        entry.links.push(RemoteLink { local: to, remote });
+                        true
+                    }
+                    None => false,
+                }
+            };
+            if linked {
+                // Should `to` exit before it takes the signal, its exit ends the link here.
+                scheduler::deliver_remote(to, RemoteSignal::Link { from: owned(from) });
+            } else if to.is_local_pid() || pid_node(to).is_some_and(is_own_name) {
+                send_control(node, |h| Control::Exit {
+                    from: to_nif(to, h),
+                    to: from,
+                    reason: atom("noproc").0,
+                });
+            } else {
+                return Err(invalid());
+            }
+        }
+        Control::UnlinkId { id, from, to } => {
+            if !of_node(from) {
+                return Err(invalid());
+            }
+            let to = Eterm(to);
+            if to.is_local_pid() {
+                forget_link(node, to, Eterm(from));
+                scheduler::deliver_remote(to, RemoteSignal::Unlink { from: owned(from) });
+                send_control(node, |h| Control::UnlinkIdAck {
+                    id: to_nif(Eterm(id), h),
+                    from: to.0,
+                    to: to_nif(Eterm(from), h),
+                });
+            } else if !pid_node(to).is_some_and(is_own_name) {
+                return Err(invalid());
+            }
+        }
+        Control::UnlinkIdAck { from, .. } => {
+            if !of_node(from) {
+                return Err(invalid());
+            }
+        }
         Control::Exit { from, to, reason } | Control::Exit2 { from, to, reason } => {
             let link = matches!(packet.control, Control::Exit { .. });
-            let from = from_nif(from, p);
-            let reason = from_nif(reason, p);
-            scheduler::send_exit(from, Eterm(to), reason, link);
+            remote_exit(node, from, to, owned(reason), link)?;
+        }
+        Control::PayloadExit { from, to } | Control::PayloadExit2 { from, to } => {
+            let link = matches!(packet.control, Control::PayloadExit { .. });
+            let reason = packet.payload.ok_or_else(invalid)?;
+            remote_exit(node, from, to, owned(reason), link)?;
+        }
+        Control::MonitorP {
+            from,
+            to_proc,
+            reference,
+        } => {
+            if !of_node(from) || !Eterm(reference).is_ref() {
+                return Err(invalid());
+            }
+            let watched = Eterm(to_proc);
+            let target = if watched.is_local_pid() {
+                Some(watched)
+            } else if watched.is_atom() {
+                scheduler::whereis(watched).filter(|pid| pid.is_local_pid())
+            } else if pid_node(watched).is_some_and(is_own_name) {
+                None
+            } else {
+                return Err(invalid());
+            };
+            let monitored = target.is_some_and(|target| {
+                let mut table = table();
+                match table.peers.get_mut(&node).filter(|_| scheduler::is_alive(target)) {
+                    Some(entry) => {
+                        entry.monitored.push(Monitored {
+                            target,
+                            watched: owned(to_proc),
+                            watcher: owned(from),
+                            reference: owned(reference),
+                        });
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if !monitored {
+                send_control(node, |_| Control::MonitorPExit {
+                    from_proc: to_proc,
+                    to: from,
+                    reference,
+                    reason: atom("noproc").0,
+                });
+            }
+        }
+        Control::DemonitorP {
+            from, reference, ..
+        } => {
+            if !of_node(from) || !Eterm(reference).is_ref() {
+                return Err(invalid());
+            }
+            if let Some(entry) = table().peers.get_mut(&node) {
+                entry.monitored.retain(|m| {
+                    !crate::term::eq_exact(m.reference.term, Eterm(reference))
+                        || !crate::term::eq_exact(m.watcher.term, Eterm(from))
+                });
+            }
+        }
+        Control::MonitorPExit {
+            from_proc,
+            to,
+            reference,
+            reason,
+        } => remote_down(node, from_proc, to, reference, owned(reason))?,
+        Control::PayloadMonitorPExit {
+            from_proc,
+            to,
+            reference,
+        } => {
+            let reason = packet.payload.ok_or_else(invalid)?;
+            remote_down(node, from_proc, to, reference, owned(reason))?;
+        }
+        Control::GroupLeader { from, to } => {
+            let (leader, to) = (Eterm(from), Eterm(to));
+            if !leader.is_pid() || !to.is_pid() {
+                return Err(invalid());
+            }
+            if to.is_local_pid() {
+                // A process that is gone has no group leader to set.
+                let _ = crate::stdio::set_group_leader(leader, to);
+            }
         }
         Control::SpawnRequest {
             req_id,
@@ -804,6 +1275,61 @@ fn receive_frame(p: &mut Process, node: Eterm, bytes: &[u8]) -> BifResult {
         _ => return Err(Exc::error(atom("notsup"))),
     }
     Ok(Eterm::OK)
+}
+
+/// A link exit (`DOP_EXIT`) or `exit/2` signal (`DOP_EXIT2`) from process `from` of `node`
+/// to `to`.
+fn remote_exit(node: Eterm, from: u64, to: u64, reason: OwnedTerm, link: bool) -> Result<(), Exc> {
+    let (from, to) = (Eterm(from), Eterm(to));
+    if pid_node(from) != Some(node) {
+        return Err(Exc::error(atom("notsup")));
+    }
+    if !to.is_local_pid() {
+        // An `exit/2` to an earlier incarnation of this node finds no process.
+        return if !link && pid_node(to).is_some_and(is_own_name) {
+            Ok(())
+        } else {
+            Err(Exc::error(atom("notsup")))
+        };
+    }
+    if link {
+        forget_link(node, to, from);
+    }
+    let from = OwnedTerm::copy_of(from);
+    scheduler::deliver_remote(to, RemoteSignal::Exit { from, reason, link });
+    Ok(())
+}
+
+/// `DOP_MONITOR_P_EXIT`: the process (or name) `watched` of `node` that local `watcher`
+/// monitors with `reference` is gone.
+fn remote_down(
+    node: Eterm,
+    watched: u64,
+    watcher: u64,
+    reference: u64,
+    reason: OwnedTerm,
+) -> Result<(), Exc> {
+    let (watched, watcher, reference) = (Eterm(watched), Eterm(watcher), Eterm(reference));
+    if !reference.is_ref() || (pid_node(watched).is_none() && !watched.is_atom()) {
+        return Err(Exc::error(atom("notsup")));
+    }
+    if !watcher.is_local_pid() {
+        return if pid_node(watcher).is_some_and(is_own_name) {
+            Ok(())
+        } else {
+            Err(Exc::error(atom("notsup")))
+        };
+    }
+    if reference.is_local_ref() {
+        let ref_id = reference.word(0);
+        if let Some(entry) = table().peers.get_mut(&node) {
+            entry
+                .monitors
+                .retain(|m| m.watcher != watcher || m.ref_id != ref_id);
+        }
+        scheduler::remote_monitor_down(watcher, ref_id, reason);
+    }
+    Ok(())
 }
 
 pub(crate) fn spawn_request(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -887,6 +1413,26 @@ fn spawn_options(options: Eterm) -> Option<(bool, Eterm)> {
         }
     }
     Some((monitored, tag))
+}
+
+/// `erlang:system_info(dist_ctrl)`: `{Node, Controller}` (a port or a pid) for every connected
+/// node, as OTP (`erl_bif_info.c`, `system_info/1` `dist_ctrl`); `[]` when none is.
+pub(crate) fn dist_ctrl(p: &mut Process) -> Eterm {
+    let mut pairs = Vec::new();
+    if let Some(table) = TABLE.get() {
+        let table = table.lock().unwrap_or_else(|e| e.into_inner());
+        for (&node, entry) in &table.peers {
+            if let Some(controller) = entry.controller.filter(|_| !entry.pending) {
+                pairs.push((node, controller));
+            }
+        }
+    }
+    pairs.sort_unstable_by_key(|(node, _)| node.atom_id());
+    let terms: Vec<_> = pairs
+        .into_iter()
+        .map(|(node, controller)| heap::make_tuple(p, &[node, controller]))
+        .collect();
+    heap::make_list(p, &terms)
 }
 
 pub(crate) fn nodes(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -990,8 +1536,25 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
     let stop_kernel = table.kernel == Some(who);
     let mut ports = Vec::new();
     let mut disconnected = Vec::new();
+    let mut broken = Vec::new();
+    let mut links = Vec::new();
+    let mut monitored = Vec::new();
     table.node_monitors.remove(&who);
     for (&node, entry) in &mut table.peers {
+        // What is left of `who`'s links and monitors with this node: a link the process could
+        // not end itself (one that reached it as it was exiting), and the monitors processes
+        // of that node hold on it, which live only here.
+        let (ended, kept): (Vec<_>, _) = std::mem::take(&mut entry.links)
+            .into_iter()
+            .partition(|link| link.local == who);
+        entry.links = kept;
+        links.extend(ended.into_iter().map(|link: RemoteLink| (node, link.remote)));
+        entry.monitors.retain(|monitor| monitor.watcher != who);
+        let (ended, kept): (Vec<_>, _) = std::mem::take(&mut entry.monitored)
+            .into_iter()
+            .partition(|monitor| monitor.target == who);
+        entry.monitored = kept;
+        monitored.extend(ended.into_iter().map(|monitor: Monitored| (node, monitor)));
         if stop_kernel || entry.controller == Some(who) || entry.port_receiver == Some(who) {
             if let Some(port) = entry.controller.filter(|p| p.is_local_port() && *p != who) {
                 ports.push(port);
@@ -999,7 +1562,7 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
             if entry.controller.is_some() && !entry.pending {
                 disconnected.push((node, entry.generation, entry.flags));
             }
-            entry.finish();
+            broken.push(entry.finish());
         } else if entry.input == Some(who) {
             entry.input = entry.port_receiver.or(entry.controller);
         }
@@ -1022,6 +1585,24 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
     for port in ports {
         crate::port::close_distribution(port);
     }
+    for broken in broken {
+        broken.deliver();
+    }
+    for (node, remote) in links {
+        send_control(node, |h| Control::Exit {
+            from: who.0,
+            to: to_nif(remote.term, h),
+            reason: to_nif(reason, h),
+        });
+    }
+    for (node, monitor) in monitored {
+        send_control(node, |h| Control::MonitorPExit {
+            from_proc: to_nif(monitor.watched.term, h),
+            to: to_nif(monitor.watcher.term, h),
+            reference: to_nif(monitor.reference.term, h),
+            reason: to_nif(reason, h),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1030,6 +1611,23 @@ mod tests {
     use crate::process::Proc;
     use crate::scheduler::SpawnOpts;
     use std::time::Duration;
+
+    #[test]
+    fn noconnect_uses_pending_and_up_connections_but_not_one_being_taken_down() {
+        let mut entry = Entry::default();
+        assert!(!entry.usable(), "no connection");
+        assert!(entry.start());
+        assert!(entry.usable(), "pending: queued until up");
+        entry.controller = Some(Eterm::small(1));
+        entry.pending = false;
+        assert!(entry.usable(), "up");
+        // `kill_connection` marks it; OTP's ERTS_DE_STATE_EXITING gives NOT_CONNECTED.
+        entry.exiting = true;
+        assert!(!entry.usable(), "being taken down");
+        let _ = entry.finish();
+        assert!(!entry.exiting, "a later connection starts clean");
+        assert!(!entry.usable());
+    }
 
     #[test]
     fn node_monitor_notifications_preserve_connection_ids_and_filter_visibility() {

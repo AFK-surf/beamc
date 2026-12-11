@@ -719,6 +719,33 @@ pub fn local_ref_words(t: Eterm) -> ([u32; 5], usize) {
     }
 }
 
+/// The last of the five words a reference with an owner (an alias, or a monitor's reference,
+/// which can be one) has in the external format: `[id, owner, ALIAS_REF_MARK]`, 32 bits each.
+/// The owner is the process an alias message goes to, so it has to come back with the
+/// reference when another node sends to it (`DOP_ALIAS_SEND`), as OTP's references to a
+/// process carry it (`erl_term.h` pid references, up to five words since OTP 24).
+const ALIAS_REF_MARK: u32 = 0xA11A_5EF5;
+
+/// The external words of `t`, a local reference, when it has an owner.
+pub(crate) fn alias_ref_words(t: Eterm) -> Option<[u32; 5]> {
+    if t.arity() != 2 || t.word(1) == 0 {
+        return None;
+    }
+    let (id, owner) = (t.word(0), t.word(1));
+    Some([id as u32, (id >> 32) as u32, owner as u32, (owner >> 32) as u32, ALIAS_REF_MARK])
+}
+
+/// `(id, owner)` of a reference of this node whose external words [`alias_ref_words`] wrote.
+pub(crate) fn alias_ref_parts(words: &[u32]) -> Option<(u64, u64)> {
+    match *words {
+        [lo, hi, olo, ohi, ALIAS_REF_MARK] if (olo, ohi) != (0, 0) => Some((
+            u64::from(lo) | (u64::from(hi) << 32),
+            u64::from(olo) | (u64::from(ohi) << 32),
+        )),
+        _ => None,
+    }
+}
+
 /// Builds a canonical `HDR_REF` from 1..=5 `u32` reference words.
 /// 2-word refs use the compact `[id, 0]` layout matching `heap::make_ref(a, id, 0)`.
 pub fn make_local_ref_words<A: crate::heap::TermAlloc + ?Sized>(a: &mut A, words: &[u32]) -> Eterm {

@@ -270,6 +270,9 @@ jobs:
       - name: On-load functions on the host, the reactor and WASI
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-on-load.py --no-build
+      - name: A killed distribution connection ends cleanly under the runtime archive
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/test-beamc-dist-kill.py --no-build
       - name: Runtime standard_error on the host, the reactor and WASI
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-standard-error.py --no-build

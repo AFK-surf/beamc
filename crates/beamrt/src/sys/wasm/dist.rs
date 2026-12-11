@@ -109,4 +109,9 @@ pub(crate) mod control {
     pub(crate) fn monitor_nodes(p: &mut Process, _: Eterm, _: Eterm) -> BifResult {
         unsupported(p, &[])
     }
+
+    /// `erlang:system_info(dist_ctrl)`: no node is ever connected here.
+    pub(crate) fn dist_ctrl(_: &mut Process) -> Eterm {
+        Eterm::NIL
+    }
 }

@@ -2,6 +2,10 @@
 -export([main/0]).
 
 main() ->
+    %% Not distributed: a send to another node is dropped, or `noconnect` with that option
+    %% (OTP 29.1.2 `remote_send`, ERTS_DSIG_PREP_NOT_ALIVE).
+    noconnect = erlang:send({nobody, 'nobody@nohost'}, dropped, [noconnect]),
+    ok = erlang:send({nobody, 'nobody@nohost'}, dropped, []),
     Name = local_name_monitor_server,
     Server = spawn(fun serve/0),
     true = register(Name, Server),

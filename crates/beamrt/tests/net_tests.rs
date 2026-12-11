@@ -528,6 +528,8 @@ fn distribution_tcp_port_uses_inet_packet_four() {
                 .unwrap();
             p.receive(|m| m == atom("from_peer"), Some(Duration::from_secs(3)))
                 .expect("distribution packet over TCP");
+            // Known gap: OTP 29.1.2 ends the port `normal` here, and its owner gets only
+            // `{tcp_closed, Port}`; this runtime closes it with `noconnection`.
             p.receive(
                 |m| {
                     m.is_tuple()
@@ -536,6 +538,100 @@ fn distribution_tcp_port_uses_inet_packet_four() {
                 Some(Duration::from_secs(3)),
             )
             .expect("distribution controller closed on EOF");
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+    peer.join().unwrap();
+}
+
+/// A frame the node cannot act on takes the connection down by killing its controller, as
+/// OTP's `erts_kill_dist_connection`: the port's links see `killed` (OTP 29.1.2 gives the
+/// owner `{'EXIT', Port, killed}` for a `{9999, bad}` control message on a `setnode/3` port),
+/// not the reason the end of the socket gives (`distribution_tcp_port_uses_inet_packet_four`).
+#[test]
+fn distribution_tcp_port_bad_frame_kills_the_controller() {
+    beamrt::bif::link_all_bif_families();
+    use beamrt::dist::{etf, BEAMRT_DFLAGS};
+    use beamrt::nif::heap::{self as nh, Heap};
+    use std::io::Read as _;
+
+    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let (tx, rx) = std::sync::mpsc::channel::<u16>();
+    let peer = std::thread::spawn(move || {
+        let port = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut arena = Heap::new();
+        let code = arena.int(9999);
+        let control = arena.tuple(&[code, nh::mk_atom("bad")]);
+        let mut body = vec![112];
+        body.extend(etf::encode(control).unwrap());
+        stream
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .unwrap();
+        stream.write_all(&body).unwrap();
+        // The node closes the connection: EOF here, not a read timeout.
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).unwrap();
+    });
+
+    let result = scheduler::spawn_and_wait(
+        move |p| {
+            p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
+                .unwrap();
+            let who = p.pid();
+            assert!(scheduler::register_name(atom("net_kernel"), who));
+            p.call_bif(
+                "erlang",
+                "setnode",
+                &[atom("runtime_bad@localhost"), Eterm::small(23)],
+            )
+            .unwrap();
+            let name_bin = p.binary(b"tcp_inet");
+            let name = p.tuple(&[atom("spawn_driver"), name_bin]);
+            let listener = p
+                .call_bif("erlang", "open_port", &[name, Eterm::NIL])
+                .unwrap();
+            assert_eq!(control(p, listener, 1, &[1, 1, 1]), [1]);
+            assert_eq!(control(p, listener, 7, &[23, 0, 0, 0, 3]), [1]);
+            let addr = control(p, listener, 6, &[4, 0, 0]);
+            let port = u16::from_be_bytes([addr[1], addr[2]]);
+            assert_eq!(control(p, listener, 27, &16u16.to_be_bytes()), [1]);
+            tx.send(port).unwrap();
+
+            let accepting = control(p, listener, 26, &3000u32.to_be_bytes());
+            let result = expect_inet(
+                p,
+                listener,
+                u16::from_be_bytes([accepting[1], accepting[2]]),
+            );
+            assert_eq!(result.tuple_elems()[0], Eterm::OK);
+            let connection = result.tuple_elems()[1];
+            let remote = atom("remote_bad@localhost");
+            let opts = p.tuple(&[Eterm::small(BEAMRT_DFLAGS as i64), Eterm::small(24)]);
+            let connected = p
+                .call_bif(
+                    "erts_internal",
+                    "create_dist_channel",
+                    &[remote, connection, opts],
+                )
+                .unwrap();
+            assert_eq!(connected.tuple_elems()[0], Eterm::OK);
+            assert_eq!(control(p, connection, 7, &[22, 0, 0, 0, 1]), [1]);
+            let exit = p
+                .receive(
+                    |m| {
+                        m.is_tuple()
+                            && m.tuple_elems().len() == 3
+                            && m.tuple_elems()[..2] == [atom("EXIT"), connection]
+                    },
+                    Some(Duration::from_secs(3)),
+                )
+                .map(|m| m.tuple_elems()[2]);
+            assert_eq!(exit, Some(atom("killed")), "the controller's exit");
         },
         SpawnOpts::default(),
     );

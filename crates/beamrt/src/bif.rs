@@ -2745,10 +2745,13 @@ fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
 fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
     let has = |name: Eterm| a.len() == 3 && a[2].list_iter().any(|o| o == name);
     let (prio, nosuspend) = (has(crate::atom!("priority")), has(crate::atom!("nosuspend")));
-    let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend).map_err(|_| Exc::badarg())?;
+    let connect = !has(crate::atom!("noconnect"));
+    let sent = scheduler::send_with(Some(p), a[0], a[1], prio, nosuspend, connect)
+        .map_err(|_| Exc::badarg())?;
     Ok(match (a.len(), sent) {
-        (3, true) => Eterm::OK,
-        (3, false) => crate::atom!("nosuspend"),
+        (3, scheduler::Sent::Yes) => Eterm::OK,
+        (3, scheduler::Sent::Busy) => crate::atom!("nosuspend"),
+        (3, scheduler::Sent::NoConnect) => crate::atom!("noconnect"),
         _ => a[1],
     })
 }
@@ -3540,6 +3543,9 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if item == crate::atom!("message_queue_data") {
         return Ok(crate::mailbox::MessageQueueData::default().atom());
+    }
+    if item == crate::atom!("dist_ctrl") {
+        return Ok(crate::dist::control::dist_ctrl(p));
     }
     let rt = scheduler::runtime();
     let n = |v: usize| Eterm::small(v as i64);

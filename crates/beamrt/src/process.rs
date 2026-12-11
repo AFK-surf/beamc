@@ -476,6 +476,12 @@ pub enum Entry {
 /// A Rust-native process body.
 pub type RustBody = Box<dyn FnOnce(&mut Proc) + Send + 'static>;
 
+/// Whether two link peers are the same: local pids and ports compare as words; a process of
+/// another node is a boxed term, wherever it was copied to.
+fn same_peer(a: Eterm, b: Eterm) -> bool {
+    a == b || (a.is_boxed() && b.is_boxed() && crate::term::eq_exact(a, b))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MonEntry {
     /// This process monitors `target` (we created `ref_id`).
@@ -932,7 +938,7 @@ impl Process {
     /// Adds a peer, returning whether a link signal still needs to be sent.
     /// A remote link signal leaves an existing local priority option alone.
     pub(crate) fn add_link(&mut self, peer: Eterm, priority: Option<bool>) -> bool {
-        if let Some(link) = self.links.iter_mut().find(|link| link.peer == peer) {
+        if let Some(link) = self.links.iter_mut().find(|link| same_peer(link.peer, peer)) {
             if let Some(priority) = priority {
                 link.priority = priority;
             }
@@ -946,7 +952,7 @@ impl Process {
     }
 
     pub(crate) fn remove_link(&mut self, peer: Eterm) -> Option<Link> {
-        let index = self.links.iter().position(|link| link.peer == peer)?;
+        let index = self.links.iter().position(|link| same_peer(link.peer, peer))?;
         Some(self.links.swap_remove(index))
     }
 

@@ -19,7 +19,7 @@ use crate::asm_ctx::{self, BLOCK};
 use crate::asm_ctx::{beamrt_ctx_switch_in, beamrt_ctx_switch_out};
 use crate::ets::pterm;
 use crate::heap::{self, HeapFrag, OwnedTerm};
-use crate::mailbox::{ExitKind, InlineMessage, MessageQueueData, Signal};
+use crate::mailbox::{ExitKind, InlineMessage, MessageQueueData, RemoteSignal, Signal};
 use crate::process::*;
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -3276,18 +3276,29 @@ pub fn send(
     msg: Eterm,
     priority: bool,
 ) -> Result<(), BadDest> {
-    send_with(from, dest, msg, priority, false).map(|_| ())
+    send_with(from, dest, msg, priority, false, true).map(|_| ())
 }
 
-/// [`send`] with `erlang:send/3`'s `nosuspend`: `Ok(false)` when a busy port did not take
-/// the message (only a reactor host port can be busy).
+/// What [`send_with`] did with a message it was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// Delivered, queued, or dropped as a send drops it (to a process that does not exist).
+    Yes,
+    /// `nosuspend`: a busy port did not take it (only a reactor host port can be busy).
+    Busy,
+    /// `noconnect`: there is no connection to the node of the destination, and none was set up.
+    NoConnect,
+}
+
+/// [`send`] with `erlang:send/3`'s `nosuspend` and `noconnect` (`connect == false`).
 pub fn send_with(
     from: Option<&mut Process>,
     dest: Eterm,
     msg: Eterm,
     priority: bool,
     nosuspend: bool,
-) -> Result<bool, BadDest> {
+    connect: bool,
+) -> Result<Sent, BadDest> {
     if let Some(p) = from.as_deref() {
         if p.shared().trace.flags() & crate::trace::procs::SEND != 0 {
             trace_send(p, dest, msg)?;
@@ -3297,10 +3308,12 @@ pub fn send_with(
         let port = if dest.is_atom() { whereis(dest) } else { Some(dest) };
         if let Some(port) = port.filter(|d| d.is_local_port()) {
             let sender = from.as_ref().map_or(Eterm::UNDEFINED, |p| p.pid());
-            return crate::port::port_message(from, port, sender, msg, true).map_err(|_| BadDest);
+            return crate::port::port_message(from, port, sender, msg, true)
+                .map(|taken| if taken { Sent::Yes } else { Sent::Busy })
+                .map_err(|_| BadDest);
         }
     }
-    send_untraced(from, dest, msg, priority).map(|()| true)
+    send_untraced(from, dest, msg, priority, connect)
 }
 
 /// The `send` trace event of a send that will not fail with `badarg`.
@@ -3323,7 +3336,8 @@ fn send_untraced(
     dest: Eterm,
     msg: Eterm,
     priority: bool,
-) -> Result<(), BadDest> {
+    connect: bool,
+) -> Result<Sent, BadDest> {
     let sender = from.as_ref().map_or(Eterm::UNDEFINED, |p| p.pid());
     let dest = if dest.is_atom() {
         whereis(dest).ok_or(BadDest)?
@@ -3332,10 +3346,10 @@ fn send_untraced(
         if node == crate::term::local_node() {
             match whereis(name) {
                 Some(d) => d,
-                None => return Ok(()),
+                None => return Ok(Sent::Yes),
             }
         } else {
-            return send_remote(sender, dest, msg);
+            return send_remote(sender, dest, msg, connect);
         }
     } else {
         dest
@@ -3348,11 +3362,11 @@ fn send_untraced(
         } else {
             deliver_local_term(dest.pid_id(), false, msg, Signal::Msg);
         }
-        return Ok(());
+        return Ok(Sent::Yes);
     }
     if dest.is_local_port() {
         return crate::port::port_message(from, dest, sender, msg, false)
-            .map(|_| ())
+            .map(|_| Sent::Yes)
             .map_err(|_| BadDest);
     }
     if dest.is_local_ref() {
@@ -3372,27 +3386,29 @@ fn send_untraced(
                 deliver_local_term(owner, false, msg, |m| Signal::AliasMsg { alias, msg: m });
             }
         }
-        return Ok(());
+        return Ok(Sent::Yes);
     }
     // A local magic reference is a valid send destination but never an alias.
     if dest.resource_ref().is_some() {
-        return Ok(());
+        return Ok(Sent::Yes);
     }
     if dest.is_pid() || dest.is_port() || dest.is_ref() {
-        return send_remote(sender, dest, msg);
+        return send_remote(sender, dest, msg, connect);
     }
     Err(BadDest)
 }
 
-fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> Result<(), BadDest> {
+fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm, connect: bool) -> Result<Sent, BadDest> {
     if EXT_SEND.get().is_some_and(|f| f(dest, msg)) {
-        return Ok(());
+        return Ok(Sent::Yes);
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = sender;
+    let _ = (sender, connect);
     #[cfg(not(target_arch = "wasm32"))]
-    if crate::dist::control::send_remote(sender, dest, msg) {
-        return Ok(());
+    match crate::dist::control::send_remote(sender, dest, msg, connect) {
+        Some(true) => return Ok(Sent::Yes),
+        None => return Ok(Sent::NoConnect),
+        Some(false) => {}
     }
     Err(BadDest)
 }
@@ -3672,7 +3688,55 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) {
         }
     } else if to.is_local_port() {
         crate::port::exit_signal(to, from, reason);
+    } else if to.is_pid() {
+        // A process of another node: a link exit or an `exit/2` signal over the connection.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::dist::control::exit(from, to, reason, matches!(kind, ExitKind::Link));
     }
+}
+
+/// Delivers a signal from a process of another node to local process `to`. Returns whether
+/// `to` was alive to take it.
+pub(crate) fn deliver_remote(to: Eterm, signal: RemoteSignal) -> bool {
+    let Some(c) = to.is_local_pid().then(|| lookup(to.pid_id())).flatten() else {
+        return false;
+    };
+    let priority = matches!(signal, RemoteSignal::Exit { link: true, .. });
+    push_signal(&c, Signal::Remote(Box::new(signal)), priority);
+    true
+}
+
+/// The process (or name) a monitor of local process `watcher` watches on another node is
+/// gone, or the connection to that node is.
+pub(crate) fn remote_monitor_down(watcher: Eterm, ref_id: u64, reason: OwnedTerm) {
+    if let Some(c) = watcher.is_local_pid().then(|| lookup(watcher.pid_id())).flatten() {
+        push_signal(&c, Signal::MonitorDown { ref_id, reason }, false);
+    }
+}
+
+/// A message to local alias `alias` from another node.
+pub(crate) fn deliver_alias(alias: Eterm, msg: OwnedTerm) {
+    if alias.is_local_ref() && alias.word(1) != 0 {
+        deliver_to_pid(
+            alias.word(1),
+            Signal::AliasMsg {
+                alias: alias.word(0),
+                msg,
+            },
+            false,
+        );
+    }
+}
+
+/// The link exit `p` gets from `remote` when a link to it cannot be made: `noconnection`
+/// when its node cannot be reached, `noproc` for a pid of an earlier incarnation of this node.
+fn failed_remote_link(p: &mut Process, remote: Eterm, reason: Eterm) {
+    let signal = RemoteSignal::Exit {
+        from: OwnedTerm::copy_of(remote),
+        reason: OwnedTerm::immediate(reason),
+        link: true,
+    };
+    p.shared().inbound.push(Signal::Remote(Box::new(signal)));
 }
 
 fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
@@ -3683,8 +3747,8 @@ fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
     })
 }
 
-pub(crate) fn port_down(pid: Eterm, reference: u64, port: Eterm, reason: Eterm) {
-    send_monitor_down(pid, reference, port, reason, false);
+pub(crate) fn port_down(pid: Eterm, reference: u64, reason: Eterm) {
+    send_monitor_down(pid, reference, reason, false);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -3696,19 +3760,12 @@ pub(crate) fn demonitor_from_port(pid: Eterm, port: Eterm, ref_id: u64) {
     );
 }
 
-fn send_monitor_down(
-    watcher: Eterm,
-    ref_id: u64,
-    target: Eterm,
-    reason: Eterm,
-    priority: bool,
-) {
+fn send_monitor_down(watcher: Eterm, ref_id: u64, reason: Eterm, priority: bool) {
     if let Some(process) = lookup(watcher.pid_id()) {
         push_signal(
             &process,
             Signal::MonitorDown {
                 ref_id,
-                target,
                 reason: OwnedTerm::copy_of(reason),
             },
             priority,
@@ -3878,41 +3935,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 }
             }
         }
-        Signal::Exit { from, reason, kind } => {
-            let port_closed = matches!(kind, ExitKind::PortClosed);
-            let (linked, priority, kill_self_on_normal) = match kind {
-                ExitKind::Link | ExitKind::PortClosed => {
-                    if from.is_local_port() {
-                        // A port exits only once it has closed.
-                        p.ports.retain(|&id| id != from.port_id());
-                    }
-                    let Some(link) = p.remove_link(from) else {
-                        return;
-                    };
-                    (true, link.priority, false)
-                }
-                ExitKind::Direct {
-                    kill_self_on_normal,
-                } => (false, false, kill_self_on_normal),
-                ExitKind::Alias { id, priority } => {
-                    let Some(&(_, alias_priority)) = p.aliases.iter().find(|alias| alias.0 == id)
-                    else {
-                        return;
-                    };
-                    (false, priority && alias_priority, false)
-                }
-            };
-            let r = reason.term;
-            if !linked && r == Eterm::KILL {
-                kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
-            } else if p.trap_exit
-                || (linked && !port_closed && from.is_port() && r == Eterm::NORMAL)
-            {
-                p.enqueue_msg(exit_msg(from, r), priority);
-            } else if r != Eterm::NORMAL || kill_self_on_normal {
-                kill_with(p, reason);
-            }
-        }
+        Signal::Exit { from, reason, kind } => handle_exit(p, from, reason, kind),
         Signal::Link { from } => {
             if from.is_local_port() && !p.ports.contains(&from.port_id()) {
                 p.ports.push(from.port_id());
@@ -3938,12 +3961,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
             watcher: from,
             priority,
         }),
-        Signal::MonitorDown {
-            ref_id,
-            target,
-            reason,
-        } => {
+        Signal::MonitorDown { ref_id, reason } => {
             if let Some(MonEntry::Out {
+                target,
                 registered_name,
                 priority,
                 ..
@@ -3956,6 +3976,69 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::Demonitor { ref_id, .. } => p
             .monitors
             .retain(|m| !matches!(m, MonEntry::In { ref_id: r, .. } if *r == ref_id)),
+        Signal::Remote(signal) => match *signal {
+            RemoteSignal::Link { from } => {
+                // The peer's fragment becomes part of the heap: the link list is a GC root.
+                let OwnedTerm { term: peer, frag } = from;
+                p.attach_frag(frag);
+                if p.add_link(peer, None) {
+                    crate::trace::procs::procs(p.shared(), p.pid(), "getting_linked", peer);
+                }
+            }
+            RemoteSignal::Unlink { from } => {
+                if p.remove_link(from.term).is_some() {
+                    crate::trace::procs::procs(p.shared(), p.pid(), "getting_unlinked", from.term);
+                }
+            }
+            RemoteSignal::Exit { from, reason, link } => {
+                let kind = if link {
+                    ExitKind::Link
+                } else {
+                    ExitKind::Direct {
+                        kill_self_on_normal: false,
+                    }
+                };
+                handle_exit(p, from.term, reason, kind);
+                drop(from);
+            }
+        },
+    }
+}
+
+/// Applies an exit signal from `from` (a link exit for [`ExitKind::Link`]).
+fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) {
+    let port_closed = matches!(kind, ExitKind::PortClosed);
+    let (linked, priority, kill_self_on_normal) = match kind {
+        ExitKind::Link | ExitKind::PortClosed => {
+            if from.is_local_port() {
+                // A port exits only once it has closed.
+                p.ports.retain(|&id| id != from.port_id());
+            }
+            let Some(link) = p.remove_link(from) else {
+                return;
+            };
+            (true, link.priority, false)
+        }
+        ExitKind::Direct {
+            kill_self_on_normal,
+        } => (false, false, kill_self_on_normal),
+        ExitKind::Alias { id, priority } => {
+            let Some(&(_, alias_priority)) = p.aliases.iter().find(|alias| alias.0 == id)
+            else {
+                return;
+            };
+            (false, priority && alias_priority, false)
+        }
+    };
+    let r = reason.term;
+    if !linked && r == Eterm::KILL {
+        kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
+    } else if p.trap_exit
+        || (linked && !port_closed && from.is_port() && r == Eterm::NORMAL)
+    {
+        p.enqueue_msg(exit_msg(from, r), priority);
+    } else if r != Eterm::NORMAL || kill_self_on_normal {
+        kill_with(p, reason);
     }
 }
 
@@ -3972,12 +4055,17 @@ fn answer_dead_signal(id: u64, signal: Signal) {
     match signal {
         Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
         Signal::Link { from } => send_exit(me, from, noproc, true),
+        Signal::Remote(signal) => {
+            if let RemoteSignal::Link { from } = *signal {
+                send_exit(me, from.term, noproc, true);
+            }
+        }
         Signal::Monitor {
             from,
             ref_id,
             priority,
         } if from.is_local_pid() => {
-            send_monitor_down(from, ref_id, me, noproc, priority);
+            send_monitor_down(from, ref_id, noproc, priority);
         }
         _ => {}
     }
@@ -4003,11 +4091,20 @@ pub(crate) fn link_with_priority(p: &mut Process, target: Eterm, priority: bool)
         }
     } else if target.is_local_port() {
         crate::port::link(target, p.pid());
+    } else if target.is_pid() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let linked = crate::dist::control::link(p.pid(), target);
+        #[cfg(target_arch = "wasm32")]
+        let linked: Result<(), Eterm> = Err(crate::atom!("noconnection"));
+        if let Err(reason) = linked {
+            failed_remote_link(p, target, reason);
+        }
     }
 }
 
 pub fn unlink(p: &mut Process, target: Eterm) {
-    if p.remove_link(target).is_some() {
+    let linked = p.remove_link(target).is_some();
+    if linked {
         crate::trace::procs::procs(p.shared(), p.pid(), "unlink", target);
     }
     if target.is_local_pid() {
@@ -4016,6 +4113,9 @@ pub fn unlink(p: &mut Process, target: Eterm) {
         }
     } else if target.is_local_port() {
         crate::port::unlink(target, p.pid());
+    } else if target.is_pid() && linked {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::dist::control::unlink(p.pid(), target);
     }
 }
 
@@ -4033,7 +4133,24 @@ fn monitored_local_name(target: Eterm) -> Option<Eterm> {
 }
 
 pub(crate) fn is_process_monitor_target(target: Eterm) -> bool {
-    target.is_pid() || monitored_local_name(target).is_some()
+    target.is_pid()
+        || monitored_local_name(target).is_some()
+        || (target.is_tuple()
+            && matches!(target.tuple_elems(), [name, node] if name.is_atom() && node.is_atom()))
+}
+
+/// Whether a monitor's resolved target is on another node: a pid of another node, or the
+/// `{Name, Node}` of another node (a local one resolves to a pid or a name).
+fn is_remote_monitor_target(target: Eterm) -> bool {
+    (target.is_pid() && !target.is_local_pid()) || target.is_tuple()
+}
+
+/// Ends monitor `ref_id` of `watcher` on a target of another node (`DEMONITOR_P`).
+fn demonitor_remote(watcher: Eterm, ref_id: u64, target: Eterm) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::dist::control::demonitor(watcher, ref_id, target);
+    #[cfg(target_arch = "wasm32")]
+    let _ = (watcher, ref_id, target);
 }
 
 /// `monitor(process, Target)`; returns the monitor reference.
@@ -4064,10 +4181,16 @@ pub fn monitor_tagged(
         registered_name,
         priority,
     });
-    let alive = if resolved.is_local_port() {
-        crate::port::monitor(resolved, p.pid(), rid)
+    let failure = if is_remote_monitor_target(resolved) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let failure = crate::dist::control::monitor(p.pid(), rid, resolved).err();
+        #[cfg(target_arch = "wasm32")]
+        let failure = Some(crate::atom!("noconnection"));
+        failure
+    } else if resolved.is_local_port() {
+        (!crate::port::monitor(resolved, p.pid(), rid)).then_some(crate::atom!("noproc"))
     } else {
-        resolved.is_local_pid()
+        let alive = resolved.is_local_pid()
             && lookup(resolved.pid_id())
                 .map(|c| {
                     push_signal(
@@ -4080,11 +4203,12 @@ pub fn monitor_tagged(
                         false,
                     )
                 })
-                .is_some()
+                .is_some();
+        (!alive).then_some(crate::atom!("noproc"))
     };
-    if !alive {
+    if let Some(reason) = failure {
         p.monitors.pop();
-        let m = down_msg(rid, p.id, resolved, registered_name, crate::atom!("noproc"));
+        let m = down_msg(rid, p.id, resolved, registered_name, reason);
         p.enqueue_msg(m, priority);
     }
     mref
@@ -4151,6 +4275,8 @@ fn demonitor_id(p: &mut Process, rid: u64) -> DemonitorOutcome {
                     false,
                 );
             }
+        } else if is_remote_monitor_target(target) {
+            demonitor_remote(p.pid(), rid, target);
         }
         return DemonitorOutcome::Removed;
     }
@@ -4376,10 +4502,11 @@ pub(crate) fn exit_helper(p: &mut Process) -> u64 {
 }
 
 /// Terminates a stackful Rust `Proc` body. In an unwinding build this unwinds it to
-/// `rust_entry`, running its destructors; in an aborting one (the `runtime` archive programs
-/// link, on every target) the body's frames are left as they are, so a Rust body that runs in programs
-/// must not reach it: it returns when its `Proc` calls report a pending exit (as the
-/// distribution port receiver does with [`Proc::receive_any_or_exit`]).
+/// `rust_entry`, running its destructors. An aborting build (the `runtime` archive programs
+/// link, on every target) cannot leave a Rust body's frames, so there a Rust body that is
+/// killed must return by itself when its `Proc` calls report the pending exit (as the
+/// distribution port receiver does with [`Proc::receive_any_or_exit`]); reaching this from one
+/// is a broken invariant of the runtime and ends the instance ([`leave_process_stack`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn die_now(p: &mut Process) -> ! {
     mark_exit(p);
@@ -4389,12 +4516,14 @@ pub fn die_now(p: &mut Process) -> ! {
 #[cfg(not(target_arch = "wasm32"))]
 fn leave_process_stack(p: &mut Process) -> ! {
     let sp = asm_ctx::current_sp();
-    #[cfg(panic = "unwind")]
     if matches!(p.entry, Entry::Rust(_)) && sp >= p.stack_lo() && sp < p.stack_hi() {
+        #[cfg(panic = "unwind")]
         std::panic::resume_unwind(Box::new(KillToken));
+        // Invariant: a Rust `Proc` body in an aborting build returns by itself when it is
+        // killed ([`die_now`]); switching out would leave its frames and their resources.
+        #[cfg(not(panic = "unwind"))]
+        panic!("a Rust process body was killed mid-body in an aborting build");
     }
-    #[cfg(not(panic = "unwind"))]
-    let _ = sp;
     unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
     unreachable!("exited process resumed");
 }
@@ -4521,7 +4650,7 @@ impl ExitState {
                     priority,
                 } => {
                     if watcher.is_local_pid() {
-                        send_monitor_down(watcher, ref_id, me, reason, priority);
+                        send_monitor_down(watcher, ref_id, reason, priority);
                     }
                 }
                 MonEntry::Out { ref_id, target, .. } => {
@@ -4532,6 +4661,8 @@ impl ExitState {
                         if let Some(c) = lookup(target.pid_id()) {
                             push_signal(&c, Signal::Demonitor { from: me, ref_id }, false);
                         }
+                    } else if is_remote_monitor_target(target) {
+                        demonitor_remote(me, ref_id, target);
                     }
                 }
             }
