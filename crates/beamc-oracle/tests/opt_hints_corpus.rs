@@ -35,6 +35,8 @@ struct Cov {
     gen_ns: u64,
     check_ns: u64,
     bytes: u64,
+    /// Harness: rejection class (`why_key`) -> count.
+    why: std::collections::BTreeMap<String, u64>,
 }
 
 impl Cov {
@@ -50,6 +52,9 @@ impl Cov {
         self.bytes += o.bytes;
         for (k, v) in o.vcodes {
             *self.vcodes.entry(k).or_default() += v;
+        }
+        for (k, v) in o.why {
+            *self.why.entry(k).or_default() += v;
         }
         for m in o.misses.into_iter().chain(o.cert_misses).chain(o.vmisses) {
             if self.vmisses.len() < 8 {
@@ -92,14 +97,100 @@ fn has_float_test(f: &SsaFunction) -> bool {
 
 /// With `P4_DUMPV=<dir>`: the first three `(f, g)` pairs per stage and rejection code, as
 /// `<dir>/<stage>_<code>_<n>.txt`, for triage.
+/// Short kind of an SSA row: its variant, and for `Prim` its op (variant only).
+fn row_kind(r: &SsaInstr) -> String {
+    let d = format!("{r:?}");
+    let v: String = d.chars().take_while(|c| c.is_alphanumeric()).collect();
+    if let SsaInstr::Prim { op, fail, .. } = r {
+        let o = format!("{op:?}");
+        let o: String = o.chars().take_while(|c| c.is_alphanumeric()).collect();
+        let o = if o == "Bif" { format!("{op:?}").split(',').next().unwrap_or("").replace("Bif { bif: ", "Bif:") } else { o };
+        return format!("Prim/{o}{}", if fail.is_some() { "/fallible" } else { "" });
+    }
+    v
+}
+
+fn term_kind(t: &SsaTerm) -> String {
+    format!("{t:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
+}
+
+/// Where the engine rejected, as a class key (harness `why` histogram).
+fn why_key(f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert, code: u8) -> String {
+    let d = beamc_core::opt_verify::sim::check_paths_diag(f, g, c);
+    if d.code == 0 || d.code != code {
+        return format!("{code} before paths (paths {})", d.code);
+    }
+    if d.path == u32::MAX {
+        // Per-cut rejection: `block` is the cut index, `row` the g value (becc7b8b).
+        let e = c.inv.get(d.block as usize).and_then(|i| i.eqs.iter().find(|x| x.0 == d.row)).map(|x| format!("{:?}", x.1));
+        let e: String = e.unwrap_or_else(|| "no-eq".into()).chars().take_while(|c| c.is_alphanumeric()).collect();
+        return format!("{} cut-level {e}", d.code);
+    }
+    let side = if d.f_side { f } else { g };
+    let sn = if d.f_side { "f" } else { "g" };
+    if (d.block as usize) < side.blocks.len() {
+        let b = &side.blocks[d.block as usize];
+        if (d.row as usize) < b.instrs.len() {
+            return format!("{} {sn} row {}", d.code, row_kind(&b.instrs[d.row as usize]));
+        }
+        return format!("{} {sn} term {}", d.code, term_kind(&b.term));
+    }
+    if (d.path as usize) < c.paths.len() {
+        let pc = &c.paths[d.path as usize];
+        let gl = pc.g_blocks.last().map(|b| term_kind(&g.blocks[*b as usize].term)).unwrap_or_default();
+        let fl = pc.f_blocks.last().map(|b| term_kind(&f.blocks[*b as usize].term)).unwrap_or_default();
+        let e = format!("{:?}", pc.end);
+        let e: String = e.chars().take_while(|c| c.is_alphanumeric()).collect();
+        return format!("{} path end {e} g-last {gl} f-last {fl}", d.code);
+    }
+    format!("{} cut-level", d.code)
+}
+
 fn dump_reject(stage: &str, code: u8, module: &str, f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert) {
     let Ok(dir) = std::env::var("P4_DUMPV") else { return };
-    let stem = stage.replace([' ', '(', ')'], "_");
+    let stem: String = stage.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
     for n in 0..3 {
         let p = Path::new(&dir).join(format!("{stem}_{code}_{n}.txt"));
-        if !p.exists() {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(&p, format!("{module} fun_atom {}\n== f ==\n{f:#?}\n== g ==\n{g:#?}\n== cert ==\n{c:#?}\n", f.fun_atom));
+        if std::fs::create_dir_all(&dir).is_ok() {
+            // Claim the slot atomically (the harness dumps from many threads).
+            let Ok(mut out) = std::fs::OpenOptions::new().write(true).create_new(true).open(&p) else { continue };
+            let d = beamc_core::opt_verify::sim::check_paths_diag(f, g, c);
+            let mut head = format!("{module} fun_atom {} code {code}\ndiag {d:?}\n", f.fun_atom);
+            if (d.path as usize) < c.paths.len() {
+                let pc = &c.paths[d.path as usize];
+                head += &format!("path {pc:?}\n");
+                let start = c.cuts.iter().position(|x| Some(&x.0) == pc.g_blocks.first());
+                if let Some(k) = start {
+                    head += &format!("start cut {:?} inv {:?}\n", c.cuts[k], c.inv[k]);
+                }
+                let side = if d.f_side { f } else { g };
+                if (d.block as usize) < side.blocks.len() {
+                    let b = &side.blocks[d.block as usize];
+                    head += &format!("{} block {} params {:?}\n", if d.f_side { "f" } else { "g" }, d.block, b.params);
+                    for (i, r) in b.instrs.iter().enumerate() {
+                        head += &format!("  {}{i}: {r:?}\n", if i as u32 == d.row { ">" } else { " " });
+                    }
+                    head += &format!("  term: {:?}\n", b.term);
+                }
+                for (k, gb) in pc.g_blocks.iter().enumerate() {
+                    let b = &g.blocks[*gb as usize];
+                    head += &format!("g path block {gb} (arm {}) params {:?}\n", pc.g_arms[k], b.params);
+                    for (i, r) in b.instrs.iter().enumerate() {
+                        head += &format!("    {i}: {r:?}\n");
+                    }
+                    head += &format!("    term: {:?}\n", b.term);
+                }
+                for (k, fb) in pc.f_blocks.iter().enumerate() {
+                    let b = &f.blocks[*fb as usize];
+                    head += &format!("f path block {fb} (arm {}) params {:?}\n", pc.f_arms[k], b.params);
+                    for (i, r) in b.instrs.iter().enumerate() {
+                        head += &format!("    {i}: {r:?}\n");
+                    }
+                    head += &format!("    term: {:?}\n", b.term);
+                }
+            }
+            use std::io::Write;
+            let _ = write!(out, "{head}\n== f ==\n{f:#?}\n== g ==\n{g:#?}\n== cert ==\n{c:#?}\n");
             return;
         }
     }
@@ -609,6 +700,7 @@ struct SameCov {
     gen_ns: u64,
     check_ns: u64,
     bytes: u64,
+    why: std::collections::BTreeMap<String, u64>,
 }
 
 impl SameCov {
@@ -625,6 +717,9 @@ impl SameCov {
         }
         for (k, v) in o.vcodes {
             *self.vcodes.entry(k).or_default() += v;
+        }
+        for (k, v) in o.why {
+            *self.why.entry(k).or_default() += v;
         }
         for m in o.vmisses.into_iter().chain(o.misses) {
             if self.vmisses.len() < 8 {
@@ -701,7 +796,13 @@ impl Ctx {
             let v = validate(f, g, c, fv);
             cov.check_ns += t1.elapsed().as_nanos() as u64;
             if v != 0 {
-                dump_reject(name, v, &self.module, f, g, c);
+                if self.quick {
+                    let k = why_key(f, g, c, v);
+                    dump_reject(&format!("{name}__{k}"), v, &self.module, f, g, c);
+                    *cov.why.entry(k).or_default() += 1;
+                } else {
+                    dump_reject(name, v, &self.module, f, g, c);
+                }
             }
             *cov.vcodes.entry(v).or_default() += 1;
             if v != 0 && cov.vmisses.len() < 5 {
@@ -783,7 +884,13 @@ impl Ctx {
                 let v = validate(f, g, c, self.facts.as_ref());
                 cov.check_ns += t2.elapsed().as_nanos() as u64;
                 if v != 0 {
-                    dump_reject(PASSES[pass], v, &self.module, f, g, c);
+                    if self.quick {
+                        let k = why_key(f, g, c, v);
+                        dump_reject(&format!("{}__{k}", PASSES[pass]), v, &self.module, f, g, c);
+                        *cov.why.entry(k).or_default() += 1;
+                    } else {
+                        dump_reject(PASSES[pass], v, &self.module, f, g, c);
+                    }
                 }
                 *cov.vcodes.entry(v).or_default() += 1;
                 if v != 0 && cov.vmisses.len() < 5 {
@@ -960,8 +1067,10 @@ fn scalar_pre(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize
     ctx.same_cfg("fold (rounds)", &c, &p.functions[i]);
     ctx.cleanup(&mut p.functions[i]);
     let d = p.functions[i].clone();
+    ctx.facts = Some(cert::FactView::of(fx, i, &d));
     st.sroa_phis += sroa::sroa_phis(p, i, fx);
     ctx.same_cfg("sroa_phis", &d, &p.functions[i]);
+    ctx.facts = None;
     let e = p.functions[i].clone();
     ctx.facts = Some(cert::FactView::of(fx, i, &e));
     st.unboxed += unbox::unbox(p, i, fx);
@@ -1175,6 +1284,21 @@ fn harness() {
     }
     for c in &same {
         row(&format!("same-cfg {}", c.name), c.changed, c.changed, c.valid, &c.vcodes, 0, c.bytes, c.gen_ns, c.check_ns);
+    }
+    eprintln!("rejection classes (code side where kind: count):");
+    for (k, name) in PASSES.iter().enumerate() {
+        let mut w: Vec<_> = tally[k].why.iter().collect();
+        w.sort_by(|a, b| b.1.cmp(a.1));
+        for (key, n) in w {
+            eprintln!("  why {name}\t{key}\t{n}");
+        }
+    }
+    for c in &same {
+        let mut w: Vec<_> = c.why.iter().collect();
+        w.sort_by(|a, b| b.1.cmp(a.1));
+        for (key, n) in w {
+            eprintln!("  why same-cfg {}\t{key}\t{n}", c.name);
+        }
     }
     for (k, name) in PASSES.iter().enumerate() {
         for m in &tally[k].vmisses {

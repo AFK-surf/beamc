@@ -512,7 +512,7 @@ pub fn cert_tco(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCert> 
 /// arm is `f`'s walk into `h`'s failing start). Invariants: at the cut on `h`, `g`'s `c` (the
 /// header parameter, now the context) is `MatchCtx(c)` of `f`'s `c` (`f` starts it next, a
 /// barrier `g` matches by stutter); at every other cut where `g`'s `c` is live (inside the
-/// region `h` dominates) it is `f`'s `m`.
+/// region `h` dominates) it is `MatchCtx(m)` of `f`'s `m` (a claim: `m` is a start result there, Front K 18:44).
 pub fn cert_bsm_hoist(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCert> {
     let n = g.blocks.len();
     if f.blocks.len() != n || h.edge_hoists.is_empty() {
@@ -586,7 +586,7 @@ pub fn cert_bsm_hoist(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<Cut
         let mut k = 0;
         while k < live.len() {
             if live[k] != hc {
-                cert.inv[live[k] as usize].eqs.push((c, ValExpr::Val(m)));
+                cert.inv[live[k] as usize].eqs.push((c, ValExpr::MatchCtx(m)));
             }
             k += 1;
         }
@@ -966,6 +966,23 @@ pub fn cert_same_blocks(f: &SsaFunction, g: &SsaFunction, fv: Option<&FactView>)
         let (gb, fb) = c.cuts[k];
         if gb == fb {
             c.inv[k].eqs = param_eqs(f, g, gb as usize);
+            // An unboxed / scalar-replaced param is only meaningful under its source's fact
+            // (`ValExpr` validity: fixnum for `UnboxI64`, float for `UnboxF64`, tuple arity for
+            // `TupleField`): state the stage input's fact of that source at the cut.
+            if let Some(fv) = fv {
+                let mut e = 0;
+                while e < c.inv[k].eqs.len() {
+                    let src = match &c.inv[k].eqs[e].1 {
+                        ValExpr::UnboxI64(v) | ValExpr::UnboxF64(v) | ValExpr::TupleField(v, _) => *v,
+                        _ => NONE,
+                    };
+                    if src != NONE && (src as usize) < fv.vals.len() && fv.vals[src as usize] != ValFact::Any {
+                        let x = (src, fv.vals[src as usize]);
+                        add_fact(&mut c.inv[k].facts, &x);
+                    }
+                    e += 1;
+                }
+            }
         }
         k += 1;
     }
