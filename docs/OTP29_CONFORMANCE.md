@@ -375,6 +375,19 @@ An integer operand with no bytes is rejected (`empty integer operand`). The comp
 format cannot encode one, so no `.beam` file that OTP loads is affected; the check makes every
 decoded integer operand a value of the reference semantics.
 
+The lifter refuses two `put_record` (189) shapes that the OTP 29 loader and validator accept.
+`erlc` emits only an atom or a literal `{M, N}` as the record id, so these too only occur in
+hand-built `.beam` files (`ssa/lift.rs` `record_ref`, called by `lift_put_record` for creations
+and updates alike):
+
+| Input | OTP 29.1.2 | beamc |
+|---|---|---|
+| A creation (`Src` nil) whose `Id` is neither an atom nor a literal `{atom, atom}` | loads (`emu/ops.tab:1643-1644`, `i_create_native_record` takes any `Id`; `beam_validator.erl:1446`); creation fails at run time in `erl_create_native_record` | `invalid native record id literal` (another literal) or `invalid native record id` (another operand) |
+| An update (`Src` a register) whose `Id` is neither an atom nor a literal `{atom, atom}` | loads and ignores the `Id` (`emu/ops.tab:1646-1647`, `_Id`) | the same errors |
+
+The reference semantics refuses the first shape as well (census row `putRecordForeignId`,
+`Top/LoaderShape.lean` `putRecordShape`) and ignores the `Id` of an update, as OTP does.
+
 ## Modules the OTP validator rejects
 
 The reference semantics treat as malformed every instruction shape that the OTP 29.1.2 loader refuses, and also the shapes that only the compiler's validator (`beam_validator.erl`) refuses (`Top/LoaderShape.lean`); the decoder refuses them at decode time (`beam::validate::check_loader_shape`). OTP's loader does not run the validator, so a hand-written `.beam` that `erlc` would never produce can load in OTP and still be refused by beamc:

@@ -1,12 +1,18 @@
 /-
 `LoaderShape`: the operand shapes the OTP 29.1.2 loader and validator both accept, for the
 SCOPE-FRAGMENT groups `F1` frame,
-`F2` type tests, `F6` timeout and `S1` test_heap with an allocation list.
+`F2` type tests, `F6` timeout, `S1` test_heap with an allocation list and `S6` put_record.
 
 A group's row closes when two facts are proved and its `GroupLowers` field leaves `InFragment`:
 1. `compile_program raw = Ok _` implies `LoaderShape` (the extracted decoder refuses every other
    shape; DECODE row, E1);
-2. `LoaderShape` implies the group's `GroupLowers` (`shape_lowers` below, F-A).
+2. `LoaderShape` implies the group's `GroupLowers` (`shape_lowers` below, F-A; `S6` has its own
+   `PutRecordLoaderShape` and `putRecord_shape_lowers`, F-B).
+
+`S6` is stricter than OTP in one place: a `put_record` creation whose `Id` is not an atom or a
+literal `{M, N}` pair loads in OTP and fails at run time, while `putRecordShape` (like the reference
+front end and production's lifter) refuses it. That is the open census row `putRecordForeignId`
+(`scoreboard/SPEC_OTP_PENDING.jsonl`).
 
 Each clause cites the OTP source that refuses the other shapes: the loader (`beam_load.c`,
 `beam_file.c`, `emu/ops.tab`) or the compiler's validator (`beam_validator.erl`). OTP's loader does
@@ -20,6 +26,7 @@ Operand resolution (a label operand names a label of the module, a source operan
 below 1024 or an immediate that resolves, an atom operand indexes the atom table) is stated with
 the reference front end's own resolvers, so clause 1 and clause 2 meet on the same terms.
 -/
+import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.Fragment
 
 namespace BeamcProofs.Top.Loader
@@ -27,6 +34,7 @@ namespace BeamcProofs.Top.Loader
 open Aeneas.Std BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim.BeamToSsa
 open beamc_core.beam (BeamArg BeamInstr BeamModule)
+open private pairs lowerSingle lowerStructured from BeamcProofs.Frontend.DecodeInstructions
 
 /-- A branch operand: a nonzero label of the module. Type tests branch to a real label;
 `beam_validator:type_test/4` rejects label 0 (`beam_validator.erl:1917-1921`). -/
@@ -98,6 +106,39 @@ def testHeapShape (ins : BeamInstr) : Prop :=
   | 16, [heap, .Unsigned _] => (Frontend.heapNeed heap).isSome
   | _, _ => False
 
+/-- `S6` `put_record` 189 `Fail Id Src Dst Live Updates` (`genop.tab:736-740`). The loader
+(`emu/ops.tab:1641-1647`) takes three forms; the reference resolves each with its own resolvers:
+- local creation, `Src` nil and `Id` an atom: `create_local_record` (`generators.tab:255-297`)
+  forces a load error when the module declares no record of that name, and
+  `beam_validator:put_record_type/4` (`beam_validator.erl:1437-1446`) rejects the name `'_'`, so
+  `Id` names a declared record whose layout resolves (`Context.recordLayout`);
+- creation with any other `Id` (`i_create_native_record`): erlc emits only the literal `{M, N}`;
+  the loader and the validator accept any `Id`, and the reference refuses one that is not a
+  literal pair of atoms (a refusal OTP does not make, recorded in the S6 census row);
+- update, `Src` an X or Y register (`i_update_native_record`).
+`Fail` is a label or 0, `Dst` a register, and `Updates` an even list of atom keys and source
+operands (`beam_validator:verify_put_record/7`, `beam_validator.erl:1415-1435`).
+
+Three points are the author's reading, not cited line by line:
+- "a declared record" is taken to be "`Context.recordLayout` resolves" (the record is in `Recs`
+  and its field atoms and defaults resolve);
+- the keys of `Updates` are atoms (the validator asks only for literals, `verify_keys only_literals`);
+- the validator rejects an empty `Updates` for an update (`forbid_empty`); `putRecordShape` does not
+  ask for it, which is weaker and does not affect soundness. -/
+def putRecordShape (ctx : Frontend.Context) (ins : BeamInstr) : Prop :=
+  match ins.opcode.val, ins.args.val with
+  | 189, [fail, id, record, dst, .Unsigned _, .List fields] =>
+    (ctx.failTarget fail).isSome ∧ RegOk dst ∧
+    (∃ ps, pairs fields.val = some ps ∧
+      ∀ p ∈ ps, AtomOk ctx p.1 ∧ SrcOk ctx p.2) ∧
+    (match record with
+     | .Nil =>
+       match id with
+       | .LiteralRef i => ∃ m n, ctx.literals[i.val]?.join = some (.tuple [.atom m, .atom n])
+       | _ => (ctx.recordLayout id).isSome
+     | _ => RegOk record)
+  | _, _ => False
+
 /-- Every instruction of the four groups has a shape the OTP 29.1.2 loader and validator accept. Like `GroupLowers`, it
 ranges over all of `m.code`, reachable or not. -/
 def LoaderShape (link : Frontend.Linkage) (m : BeamModule)
@@ -108,6 +149,17 @@ def LoaderShape (link : Frontend.Linkage) (m : BeamModule)
       (ins.opcode.val ∈ Fragment.typeTestOps → typeTestShape ctx ins) ∧
       (ins.opcode.val ∈ Fragment.timeoutOps → timeoutShape ins) ∧
       (ins.opcode.val ∈ Fragment.testHeapOps → testHeapShape ins)
+
+/-- `S6`: every `put_record` of the module has a shape the OTP 29.1.2 loader and validator accept.
+It is kept apart from `LoaderShape`, whose clause 1 (`Top/LoaderShapeDecode.lean`) rests on the
+extracted decoder's per-instruction checks: `beam::validate::check_loader_shape` does not check
+`put_record`, so clause 1 for `S6` is still open. Like `GroupLowers`, it ranges over all of
+`m.code`, reachable or not. -/
+def PutRecordLoaderShape (link : Frontend.Linkage) (m : BeamModule)
+    (literals : List (Option FullVal)) : Prop :=
+  ∀ ctx, Frontend.moduleContext link m literals = some ctx →
+    ∀ (index : Nat) (ins : BeamInstr), m.code.val[index]? = some ins →
+      ins.opcode.val ∈ Fragment.putRecordOps → putRecordShape ctx ins
 
 /-! ### `LoaderShape` implies `GroupLowers` (clause 2) -/
 
@@ -295,6 +347,55 @@ theorem testHeap_lowers (h : testHeapShape ins) (mem : ins.opcode.val ∈ Fragme
   exact lowerSource_of_lowerInstruction
     (gc_lowers (by simp only [Frontend.lowerInstruction, mem, hargs]; rfl) h)
 
+private theorem orElse_right {α : Type} {x y : Option α} (h : y.isSome) : (x <|> y).isSome := by
+  cases x with
+  | some _ => rfl
+  | none => exact h
+
+private theorem orElse_left {α : Type} {x y : Option α} (h : x.isSome) : (x <|> y).isSome := by
+  cases x with
+  | some _ => rfl
+  | none => cases h
+
+theorem putRecord_lowers (h : putRecordShape ctx ins) :
+    (LiftGuard.lowerSource ctx pc ins).isSome := by
+  apply lowerSource_of_lowerInstruction
+  rcases ins with ⟨opcode, args⟩
+  unfold putRecordShape at h
+  generalize hop : opcode.val = o at h
+  generalize hargs : args.val = a at h
+  split at h
+  · rename_i fail id record dst live fields
+    obtain ⟨hfail, hdst, ⟨ps, hps, hpairs⟩, hrec⟩ := h
+    obtain ⟨ks, hks⟩ := Option.isSome_iff_exists.mp
+      (mapM_isSome (f := ctx.atom ∘ Prod.fst) fun p mem => (hpairs p mem).1)
+    obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp
+      (mapM_isSome (f := ctx.src ∘ Prod.snd) fun p mem => (hpairs p mem).2)
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hdst
+    obtain ⟨f, hf⟩ := Option.isSome_iff_exists.mp hfail
+    have structured :
+        (lowerStructured ctx 189 [fail, id, record, dst, .Unsigned live, .List fields]).isSome := by
+      unfold lowerStructured
+      simp only [hps, hks, hvs, hd, hf, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+      split at hrec
+      · split at hrec
+        · obtain ⟨m, n, hlit⟩ := hrec
+          simp [hlit]
+        · obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp hrec
+          rename_i notLiteral
+          cases id
+          case LiteralRef i => exact (notLiteral i rfl).elim
+          all_goals simp_all
+      · obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hrec
+        rename_i notNil
+        cases record <;> simp_all
+    have single : (lowerSingle ctx pc 189 [fail, id, record, dst, .Unsigned live, .List fields]).isSome := by
+      unfold lowerSingle
+      exact orElse_right (orElse_right (orElse_left structured))
+    simp only [Frontend.lowerInstruction, hop, hargs]
+    simpa using single
+  · exact h.elim
+
 end Lowers
 
 /-- Clause 2: a module whose instructions have the shapes OTP accepts satisfies the four
@@ -310,5 +411,13 @@ theorem shape_lowers {link : Frontend.Linkage} {m : BeamModule}
   · exact typeTest_lowers ((h ctx hctx index ins hins).2.1 mem) mem
   · exact timeout_lowers ((h ctx hctx index ins hins).2.2.1 mem)
   · exact testHeap_lowers ((h ctx hctx index ins hins).2.2.2 mem) mem
+
+/-- Clause 2 for `S6`: a module whose `put_record`s have the shapes OTP accepts satisfies the
+`GroupLowers` field `putRecord` of `InFragment`. -/
+theorem putRecord_shape_lowers {link : Frontend.Linkage} {m : BeamModule}
+    {literals : List (Option FullVal)} (h : PutRecordLoaderShape link m literals) :
+    Fragment.GroupLowers link m literals Fragment.putRecordOps := by
+  intro ctx hctx index ins hins mem pc _
+  exact putRecord_lowers (h ctx hctx index ins hins mem)
 
 end BeamcProofs.Top.Loader
