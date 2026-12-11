@@ -123,7 +123,11 @@ def hamtSlot (hash : UInt64) (d : Nat) : Nat := hash.toNat / 2 ^ (5 * d) % 32
 def mapMeta (x kind : Nat) : UInt64 := encodeSmall (x * 4 + kind)
 
 /-- `i` is the lowest set bit of the bitmap `bm`. -/
-def LowBit (bm i : Nat) : Prop := bm / 2 ^ i % 2 = 1 ∧ bm % 2 ^ i = 0
+def LowBit (bm i : Nat) : Prop := bm.testBit i = true ∧ ∀ j < i, bm.testBit j = false
+
+/-- The number of set bits of `bm` below bit `i`: the position of slot `i`'s child,
+`(bitmap & ((1 << idx) - 1)).count_ones()` (`map.rs:283`). -/
+def popBelow (bm i : Nat) : Nat := ((List.range i).filter fun j => bm.testBit j).length
 
 mutual
 
@@ -206,7 +210,7 @@ inductive HamtChildren (h : HeapView) :
   | cons {d bm a c i : Nat} {w : UInt64} {bs₁ bs₂ : List (FullVal × FullVal)} :
       LowBit bm i → h.stable a = some w → HamtChild h d w bs₁ →
       (∀ kv ∈ bs₁, hamtSlot (h.keyHash kv.1) d = i) →
-      HamtChildren h d (bm - 2 ^ i) (a + 8) c bs₂ →
+      HamtChildren h d (bm ^^^ 2 ^ i) (a + 8) c bs₂ →
       HamtChildren h d bm a (c + 1) (bs₁ ++ bs₂)
 
 /-- The key / value word pairs of a collision node from address `a`. -/

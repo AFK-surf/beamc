@@ -295,22 +295,10 @@ theorem mapMeta_kind {x y k j : Nat} (hx : x < 2 ^ 32) (hy : y < 2 ^ 32) (hk : k
   omega
 
 theorem lowBit_unique {bm i j : Nat} (hi : LowBit bm i) (hj : LowBit bm j) : i = j := by
-  suffices ∀ {i j}, LowBit bm i → LowBit bm j → ¬ i < j by
-    rcases Nat.lt_trichotomy i j with h | h | h
-    · exact absurd h (this hi hj)
-    · exact h
-    · exact absurd h (this hj hi)
-  intro i j hi hj lt
-  obtain ⟨k, hk⟩ := Nat.dvd_of_mod_eq_zero hj.2
-  have split : 2 ^ j = 2 ^ i * 2 ^ (j - i) := by rw [← Nat.pow_add]; congr 1; omega
-  have hdiv : bm / 2 ^ i = 2 ^ (j - i) * k := by
-    rw [hk, split, Nat.mul_assoc, Nat.mul_div_cancel_left _ (Nat.two_pow_pos i)]
-  have h2 : 2 ∣ 2 ^ (j - i) := by
-    have := Nat.pow_dvd_pow 2 (show 1 ≤ j - i by omega); simpa using this
-  have heven : 2 ∣ 2 ^ (j - i) * k := Nat.dvd_mul_right_of_dvd h2 k
-  have := hi.1
-  rw [hdiv, Nat.mod_eq_zero_of_dvd heven] at this
-  omega
+  rcases Nat.lt_trichotomy i j with h | h | h
+  · have := hj.2 i h; rw [hi.1] at this; contradiction
+  · exact h
+  · have := hi.2 j h; rw [hj.1] at this; contradiction
 
 theorem lowBit_ne_zero {i : Nat} : ¬ LowBit 0 i := by
   intro h; simp [LowBit] at h
