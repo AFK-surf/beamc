@@ -17,19 +17,21 @@ the forms the proofs case on, each equal to the data by `rfl` (`funcs_eq`, `func
   to the frame's slot 0 around the `cold_yield` call (a StackMap root there), and passed with
   `ENC 'f0'` in `x0`, `x1` to `erlang:get_module_info/2`.
 
-The certificate (boundaries, locations) is the one `mach_verify::linear` computes for these
-functions; it is a witness here, the hand-written mirrors (`*RowOk`) are checked on it.
+The certificate (boundaries, locations) is a hand-written witness, checked by the `*RowOk` proofs
+(`fcB`, `module_info/0`, is also pinned against Rust by the golden test
+`module_info0_selection_is_the_lean_witness`; `fcA` and `fcC` are not compared with Rust output).
 
 **Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
 PR), parameters of `hopOkS`.
 **Modelled, not the run's:** `thunkOfS` /
 `exportOfS` (the thunk id the code uses, no compiled exports), the `Prog` fields no op of these
 functions reads (`consts`, `retAddr`, `entryRet`, `literals`, `funcAt`, `xret`; `bifOfKey`:
-none, no direct BIF call), `sigsS` (empty: the rows call no SSA function), `rankS`, and the
-certificate itself (`fcA` / `fcB` / `fcC`: the boundaries and locations `mach_verify::linear`
-computes, given here as a witness). Read from the run: `progS`'s ops, `frameSize`,
-`savedCsrMask`, `modAtom` and `stackRoots` (`stackRootsS`, the safepoints the calls name), the
-lowered functions, and `codeS` (`LinksWitness.f0Lowered`, the lowered program with the run's
+none, no direct BIF call), `sigsS` (empty: the rows call no SSA function), `rankS`, the
+certificate itself (`fcA` / `fcB` / `fcC`, the hand-written witness above), and `abiS`'s
+`traceRepr` (`abiS` is `abiReal`, `Sim/F0/AbiWitness.lean`, #1103: the real `ProcessCtx` layout,
+with the trace decoding modelled). Read from the run: `progS`'s ops, `frameSize`,
+`savedCsrMask`, `modAtom`, `atomName` (`pS`'s atom table) and `stackRoots` (`stackRootsS`, the
+safepoints the calls name), the lowered functions, and `codeS` (`LinksWitness.f0Lowered`, the lowered program with the run's
 link). `unpackS` is the decoding of `mach_verify::linear`'s packing
 (`matcher.rs:214`).
 -/
