@@ -1283,14 +1283,28 @@ impl FnLift {
         Ok(e)
     }
 
-    /// `BS_FLAG_DEFAULT_SIZE` when a segment size operand is the literal `all` / `undefined`.
-    fn bs_default_size_flag(&self, input: LiftInput<'_>, a: &BeamArg) -> u32 {
+    /// `BS_FLAG_DEFAULT_SIZE` when a segment size operand is the literal `default`, the default
+    /// size OTP 29.1.2 gives the segment: `all` for a binary, `undefined` for UTF, none (`""`)
+    /// for the others. Any other literal `all` / `undefined` is a form OTP does not have (its
+    /// compiler never emits it; `bs_match` takes only word sizes, `beam_jit_bs.cpp`): rejected.
+    fn bs_default_size_flag(
+        &self,
+        input: LiftInput<'_>,
+        a: &BeamArg,
+        default: &str,
+        idx: usize,
+    ) -> Result<u32, CompileError> {
         let name = self.atom_name(input, a);
-        if name == "all" || name == "undefined" {
-            BS_FLAG_DEFAULT_SIZE
-        } else {
-            0
+        if name.is_empty() {
+            return Ok(0);
         }
+        if name == default {
+            return Ok(BS_FLAG_DEFAULT_SIZE);
+        }
+        if name == "all" || name == "undefined" {
+            return Err(self.err(input, "literal default size not accepted for this segment", idx));
+        }
+        Ok(0)
     }
 
     fn atom_name<'a>(&'a self, input: LiftInput<'a>, a: &BeamArg) -> &'a str {
@@ -3577,7 +3591,7 @@ impl FnLift {
                     idx,
                 )?;
             }
-            OP_BS_GET_BINARY2 if self.bs_default_size_flag(input, &a[3]) != 0 => {
+            OP_BS_GET_BINARY2 if self.atom_name(input, &a[3]) == "all" => {
                 self.lift_bs_get_binary_all(input, a, idx)?
             }
             OP_BS_GET_INTEGER2 | OP_BS_GET_FLOAT2 | OP_BS_GET_BINARY2 => {
@@ -3586,25 +3600,28 @@ impl FnLift {
                     OP_BS_GET_FLOAT2 => BsKind::Float,
                     _ => BsKind::Binary,
                 };
+                // `all` of a binary took the arm above: no literal default size is left.
+                let default = self.bs_default_size_flag(input, &a[3], "", idx)?;
                 let c = self.read(input, &a[1], idx)?;
                 let sz = self.read(input, &a[3], idx)?;
                 let fail = self.fail_edge(input, &a[0], idx)?;
                 let pop = PrimOp::BsGet {
                     kind,
                     unit: uval(&a[4]) as u32,
-                    flags: self.bs_flags(input, &a[5]) | self.bs_default_size_flag(input, &a[3]),
+                    flags: self.bs_flags(input, &a[5]) | default,
                 };
                 let d = self.prim1(pop, alloc::vec![c, sz], ValType::Term, fail);
                 self.write(input, &a[6], d, idx)?;
             }
             OP_BS_SKIP_BITS2 => {
+                let default = self.bs_default_size_flag(input, &a[2], "all", idx)?;
                 let c = self.read(input, &a[1], idx)?;
                 let sz = self.read(input, &a[2], idx)?;
                 let fail = self.fail_edge(input, &a[0], idx)?;
                 let pop = PrimOp::BsSkip {
                     kind: BsKind::Integer,
                     unit: uval(&a[3]) as u32,
-                    flags: self.bs_flags(input, &a[4]) | self.bs_default_size_flag(input, &a[2]),
+                    flags: self.bs_flags(input, &a[4]) | default,
                 };
                 self.prim0(pop, alloc::vec![c, sz], fail);
             }
@@ -4140,7 +4157,9 @@ impl FnLift {
             } else {
                 BsKind::Binary
             };
-            let flags = self.bs_flags(input, &l[k + 2]) | self.bs_default_size_flag(input, &l[k + 3]);
+            // `bs_match` sizes are words: OTP compiles a binary's `all` to `get_tail`.
+            let default = self.bs_default_size_flag(input, &l[k + 3], "", idx)?;
+            let flags = self.bs_flags(input, &l[k + 2]) | default;
             let sz = self.read(input, &l[k + 3], idx)?;
             let unit = self.uarg(input, &l[k + 4], idx)? as u32;
             let d = self.prim1(
@@ -4151,12 +4170,13 @@ impl FnLift {
             );
             self.write(input, &l[k + 5], d, idx)?;
         } else if name == "skip" {
+            let flags = self.bs_default_size_flag(input, &l[k + 1], "", idx)?;
             let sz = self.read(input, &l[k + 1], idx)?;
             self.prim0(
                 PrimOp::BsSkip {
                     kind: BsKind::Integer,
                     unit: 1,
-                    flags: self.bs_default_size_flag(input, &l[k + 1]),
+                    flags,
                 },
                 alloc::vec![ctx_v, sz],
                 None,
@@ -4250,7 +4270,14 @@ impl FnLift {
         let mut flags = self.bs_flags(input, &l[k + 3]);
         // An appended-to binary is always taken whole: its size operand carries no mark.
         if kind != BsKind::String && kind != BsKind::Append && kind != BsKind::PrivateAppend {
-            flags |= self.bs_default_size_flag(input, &l[k + 5]);
+            let default = if kind == BsKind::Binary {
+                "all"
+            } else if kind == BsKind::Utf8 || kind == BsKind::Utf16 || kind == BsKind::Utf32 {
+                "undefined"
+            } else {
+                ""
+            };
+            flags |= self.bs_default_size_flag(input, &l[k + 5], default, idx)?;
         }
         let mut bytes = Vec::new();
         if kind == BsKind::String {

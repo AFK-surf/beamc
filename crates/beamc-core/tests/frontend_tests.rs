@@ -1194,3 +1194,159 @@ fn otp_corpus_decode_and_lift() {
         t.elapsed()
     );
 }
+
+/// The module's index of atom `name`, added when the module has none.
+fn atom_index(m: &mut BeamModule, name: &str) -> u32 {
+    match m.atoms.iter().position(|a| a == name) {
+        Some(i) => i as u32,
+        None => {
+            m.atoms.push(name.to_owned());
+            (m.atoms.len() - 1) as u32
+        }
+    }
+}
+
+/// The operands of a bit-syntax instruction that hold segment sizes: the segment / command
+/// list of `bs_create_bin` and `bs_match`, the instruction's own operands otherwise.
+fn bs_operands(ins: &BeamInstr) -> &[BeamArg] {
+    let listed = ins.opcode == opcodes::OP_BS_CREATE_BIN || ins.opcode == opcodes::OP_BS_MATCH;
+    match ins.args.last() {
+        Some(BeamArg::List(l)) if listed => l,
+        _ => &ins.args,
+    }
+}
+
+/// The first instruction `op` of `m` in whose operands `pick` finds one (its index).
+fn bs_operand(
+    m: &BeamModule,
+    op: u16,
+    pick: impl Fn(&BeamModule, &[BeamArg]) -> Option<usize>,
+) -> (usize, usize) {
+    for (i, ins) in m.code.iter().enumerate() {
+        if ins.opcode != op {
+            continue;
+        }
+        if let Some(k) = pick(m, bs_operands(ins)) {
+            return (i, k);
+        }
+    }
+    panic!("no {} with the wanted operand", OPCODES[op as usize].name);
+}
+
+fn set_bs_operand(m: &mut BeamModule, (i, k): (usize, usize), to: BeamArg) {
+    let ins = &mut m.code[i];
+    let listed = ins.opcode == opcodes::OP_BS_CREATE_BIN || ins.opcode == opcodes::OP_BS_MATCH;
+    match ins.args.last_mut() {
+        Some(BeamArg::List(l)) if listed => l[k] = to,
+        _ => ins.args[k] = to,
+    }
+}
+
+fn is_atom(m: &BeamModule, a: &BeamArg, name: &str) -> bool {
+    matches!(a, BeamArg::Atom(i) if m.atoms[*i as usize] == name)
+}
+
+/// The size operand of the first `bs_create_bin` segment of type `ty`.
+fn create_bin_size(ty: &'static str) -> impl Fn(&BeamModule, &[BeamArg]) -> Option<usize> {
+    move |m, l| (0..l.len() / 6).map(|s| s * 6).find(|&k| is_atom(m, &l[k], ty)).map(|k| k + 5)
+}
+
+/// The size operand of the first `bs_match` command `cmd` (`integer`, `binary` or `skip`).
+fn bs_match_size(cmd: &'static str) -> impl Fn(&BeamModule, &[BeamArg]) -> Option<usize> {
+    move |m, l| {
+        let mut k = 0;
+        while k < l.len() {
+            let BeamArg::Atom(a) = &l[k] else { return None };
+            let name = m.atoms[*a as usize].as_str();
+            if name == cmd {
+                return Some(if cmd == "skip" { k + 1 } else { k + 3 });
+            }
+            k += match name {
+                "ensure_exactly" | "skip" => 2,
+                "ensure_at_least" => 3,
+                "get_tail" | "=:=" => 4,
+                _ => 6,
+            };
+        }
+        None
+    }
+}
+
+/// A literal default size is lifted only where OTP 29.1.2 has one: `all` for a binary and
+/// `undefined` for a UTF segment in `bs_create_bin`, `all` in `bs_get_binary2` and
+/// `bs_skip_bits2`. Every other literal `all` / `undefined` size is a form OTP's compiler does
+/// not emit (and `bs_match` takes only word sizes): a compile error, not a run-time guess.
+#[test]
+fn literal_default_sizes_lift_only_where_otp_has_them() {
+    let features = load(&local_fixture("features.beam"));
+    let get_all = load(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../beamc-driver/tests/e2e_fixtures/e2e_bs_get_all.beam"),
+    );
+    let default_size = load(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../beamc-driver/tests/e2e_fixtures/e2e_bs_default_size.beam"),
+    );
+    let lifts = |m: &BeamModule| lift_program(&BeamProgram { modules: vec![m.clone()] });
+    let with = |base: &BeamModule,
+                op: u16,
+                pick: &dyn Fn(&BeamModule, &[BeamArg]) -> Option<usize>,
+                size: &str| {
+        let mut m = base.clone();
+        let at = bs_operand(&m, op, pick);
+        let a = atom_index(&mut m, size);
+        set_bs_operand(&mut m, at, BeamArg::Atom(a));
+        m
+    };
+    let rejected = |m: BeamModule, what: &str| {
+        let e = lifts(&m).err().unwrap_or_else(|| panic!("{what}: lifted"));
+        assert_eq!(e.stage, "ssa_lift", "{what}");
+        assert!(e.message.contains("literal default size"), "{what}: {}", e.message);
+    };
+    let create = opcodes::OP_BS_CREATE_BIN;
+    let bs_match = opcodes::OP_BS_MATCH;
+
+    // The forms OTP has lift.
+    for (ty, size) in [("binary", "all"), ("utf8", "undefined")] {
+        lifts(&with(&features, create, &create_bin_size(ty), size))
+            .unwrap_or_else(|e| panic!("{ty} {size}: {e:?}"));
+    }
+    lifts(&get_all).expect("bs_get_binary2 / bs_skip_bits2 with all");
+
+    // Every other pairing does not.
+    for (op, ty, size) in [
+        (create, "integer", "all"),
+        (create, "integer", "undefined"),
+        (create, "float", "undefined"),
+        (create, "binary", "undefined"),
+        (create, "utf8", "all"),
+    ] {
+        rejected(with(&features, op, &create_bin_size(ty), size), &format!("{ty} {size}"));
+    }
+    for size in ["all", "undefined"] {
+        rejected(with(&features, bs_match, &bs_match_size("integer"), size), "bs_match integer");
+        rejected(with(&default_size, bs_match, &bs_match_size("skip"), size), "bs_match skip");
+    }
+    // `bs_match` binary with `all`: OTP compiles that to `get_tail`.
+    let mut binary_all = with(&features, bs_match, &bs_match_size("integer"), "all");
+    let at = bs_operand(&binary_all, bs_match, bs_match_size("integer"));
+    let binary = atom_index(&mut binary_all, "binary");
+    set_bs_operand(&mut binary_all, (at.0, at.1 - 3), BeamArg::Atom(binary));
+    rejected(binary_all, "bs_match binary all");
+
+    // `bs_get_binary2 Fail Ctx Live Size Unit Flags Dst`, `bs_skip_bits2 Fail Ctx Size Unit Flags`.
+    let get_binary = |m: &BeamModule, a: &[BeamArg]| is_atom(m, &a[3], "all").then_some(3);
+    rejected(
+        with(&get_all, opcodes::OP_BS_GET_BINARY2, &get_binary, "undefined"),
+        "bs_get_binary2 undefined",
+    );
+    let mut integer_all = get_all.clone();
+    let (i, _) = bs_operand(&integer_all, opcodes::OP_BS_GET_BINARY2, get_binary);
+    integer_all.code[i].opcode = opcodes::OP_BS_GET_INTEGER2;
+    rejected(integer_all, "bs_get_integer2 all");
+    let skip_all = |m: &BeamModule, a: &[BeamArg]| is_atom(m, &a[2], "all").then_some(2);
+    rejected(
+        with(&get_all, opcodes::OP_BS_SKIP_BITS2, &skip_all, "undefined"),
+        "bs_skip_bits2 undefined",
+    );
+}
