@@ -242,7 +242,7 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
     (fragment _ _ st spec) interned (linked _ _ st spec)
-    (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
+    (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees (linked _ _ st spec))
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
 /-- The bytes at `pc` implement the straight-line effect of `op` on x86-64. -/

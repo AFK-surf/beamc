@@ -21,8 +21,10 @@ theorem certified_obligations (fixed : FixedModel isa reds model block prod targ
 | 字段 | 通用陈述（前提 → 结论） | 由谁提供 | 工作流 / 属主 | 现状 | 依赖 |
 |---|---|---|---|---|---|
 | `driver` | `prod.driver raw … = some obj` → `∃ img, compileProgram certified … = some img ∧ DriverAgrees obj img` | driver 内 `verify_object_tables` fail-closed + driver 模型 | A（固定前提 `FixedModel.driverChecked`，META-DRIVER）／E 给 V1.7d 的 Lean 侧 | 无 | 改成 driver 模型条款后不再逐程序 |
-| `literalsTotal` | `CompileSpec` → 每个字面量都转得出值 | 解码器 fail-closed：缺原子、flags>1 的 native record、键值数不等直接 `CompileError` | D／E1 | 无（**今天对一般程序为假**） | Rust 改动 + `decode_module` 抽取重做 |
-| `sourceProjects` | `lift_prepare` Ok + `InFragment` → `projectModules` some | 参考前端在片段上的全性 | D／E1 | F0 | 片段定义 |
+| `literalsTotal` | `CompileSpec` + `linkTable` → 每个字面量都转得出值 | 解码器 fail-closed：缺原子、flags>1 的 native record、键值数不等直接 `CompileError` | D／E1 | 无（**今天对一般程序为假**） | Rust 改动 + `decode_module` 抽取重做 |
+| `sourceProjects` | `lift_prepare` Ok + `linkTable` + `InFragment` → `projectModules` some | 参考前端在片段上的全性：E1 DECODE-PROJ 清单（142 live opcode = 52 组 + 10 lifter 拒 + 80 逐个全性；`wait` 的 `"infinity" ∈ st.core.atom_table` 编译器引理，`test_arity` 由 `validate` fail-closed 限 u32） | D／E1 | F0；12-13 06:00 | 片段定义；`literalsTotal` 在证明内部调用 |
+| `inFragment`（顶层前提 → 字段） | `compile_inFragment`（见下节） | 片段检查 fail-closed（`Top/FragmentDecide.lean` `CompileSpec.inFragment_decided`） | D／E1 | 陈述 12-11 23:00；证明 12-12 16:00（U1 日期 12-12 10:00 前另报） | S6/S7 等 #1148 |
+| `reflectionAttach` | `module_reflection::attach` 只改导出表头 marker 与 rodata 尾部追加；读出的 `Image` 其余字段等于 `encode_program` 的 | `attach` 抽取（今天未抽取，挂 `META-EXTRACT-ENCODE`） | D／C3 | Draft 12-12 18:00，Ready 12-12 20:00（含抽取工期待 C3 确认） | `attach` 的 Aeneas 抽取 |
 | `bootExported` | `boot obj call …` → `SourceBoot` | 加载器模型：boot 只在 `obj.entries` 起，entries 由编码器导出表来 | A（加载器模型）+ D／E1 | F0 | `BootsAtExports`、编码器导出表规格 |
 | `exportsEntered` | 源导出 → `obj.entries` 有入口 | 编码器导出表完整（`encode_program` 抽取侧的引理） | E1 + E | F0 | ENCODE 侧导出表引理 |
 | `liftLinks` | `lift_program` Ok → `LiftSsaExt.program … = some _` | lifter 输出的链接全性 | D／C3 | F0 | — |
@@ -87,3 +89,22 @@ theorem compile_inFragment (spec : CompileSpec certifiedMode raw target witness 
 | `prod`（driver / canonicalOrder） | 部分 | 写成 `FixedModel` 的 driver 条款（META-DRIVER），不再逐程序 |
 
 结论：加载器模型 `LoaderModel obj model` 一项可以替换 `LinkAgrees` + `FunsAgree` + `BootsAtExports` + `InternedAtomsAgree`，4 → 1。
+
+## `linkTable` 进 `EndToEndObligations.compilation`（主控 12-11 17:25 同意）
+
+- 问题：`literalsTotal`、`sourceProjects` 原先对任意 `model.link` 陈述；`names = []` 时原子字面量转成 `none`，两字段为假，通用引理不可能证出。
+- 修法：`compilation` 多收 `model.link.names = st.core.atom_table.val`，即顶层已有的 `linkTable`（`LinkAgrees` 在该 `st` 上给出），`Top.lean` `compile_program_sound` 原样下传。PREMISES 不变，不新增信任。
+- 真实对象上的见证（R16–R18）：`Top/F0/EndToEnd.lean` `linkF0_premises`：`f0Link.names = stF0.core.atom_table.val`（`rfl`），F0 的 `RunTrace.sound` 也以同一前提调用 `compilation_sound`。
+
+## 头条判定用的最终陈述 `Stmt.endToEnd`（`Top/Headline.lean`，主控 12-11 17:50 要求）
+
+- `endToEnd_all : Stmt.endToEnd`：x86-64 与 AArch64 两条的合取。任意 `raw`，`prod.driver raw target witness = some obj` ⇒ 可启动性 ∧ `∃ source, SourceOfModules model.link (canonicalOrder raw) source ∧ EndToEndRefines … obj source`。
+- 前提只有：`FixedModel prod target`；模型固定条款 `model.Coherent`、`model.InternedAtomsAgree`、`model.BootsAtExports`，以及新的加载器条款 `model.link.names = obj.atoms`（运行时登记对象自带的 `beamc_atom_table`，与程序无关）。
+- 由「认证构建 Ok」在证明里推出、不再作前提：
+  - `LinkAgrees`（认证 run 上）：加载器条款 + `DriverAgrees`（新增 `obj.atoms = img.atoms`）+ `imageAtoms_general`（`IMAGE-ATOMS`，E／V1b，挂 `META-EXTRACT-ENCODE`）；
+  - `InFragmentAll`：`inFragment_general`（E1）；
+  - `EndToEndObligations`：`openObligations_general`。
+- 定义改动：`Image` 加字段 `atoms`（`Image.ofCompiled` 取 `CompiledTables.atoms`，F0 表已有）；`DriverAgrees` 加 `obj.atoms = img.atoms`。
+- 证明本身无 `sorry`，公理干净当且仅当 `Top/General.lean` 的字段引理都证完。`certifiedObligations_all` 降为中间段 `obligations`。
+- `imageAtoms`：属主 V1b。`check_atoms` 可靠性引理 12-12 08:00，拼成 `img.atoms = st.core.atom_table.val` 12-12 20:00。「`verify_encoded_layout = ok`」与 `img = Image.ofCompiled out` 挂 `META-EXTRACT-ENCODE`（认证构建走 `beamc-driver` `pipeline.rs:1984` `assemble_verified` 分块校验，分块 ≡ 单块 `verify_encoded_layout` 属驱动侧论证，同 `DRIVER-PIPELINE`）。`st.mach` 原子表 = `st.core` 原子表这一环由 A 从 `CompileSpec` 给出。
+- `encodedRows`：#1259 `EncodeVerify.EncodedRowsSound` 形状对上；`retAddr := retOf ∘ retsRow`、`retained := keptOf ∘ retsRow` 见证由 A 在 `backendParts` 构造，同挂上面的 META。

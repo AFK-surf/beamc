@@ -54,7 +54,7 @@ noncomputable def checkedDriver (prod : Production) : Production :=
       prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness }
 
 theorem DriverAgrees.refl (img : Image) : DriverAgrees img img :=
-  ⟨⟨[], by simp⟩, rfl, rfl, [], by simp, by simp⟩
+  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp⟩
 
 theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
     FixedModel (checkedDriver prod) target :=
@@ -98,6 +98,7 @@ def Stmt.literalsTotal : Prop :=
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     ∀ (run : CertifiedRun prod raw target witness st img),
+    model.link.names = st.core.atom_table.val →
     ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues model.link m.literals.val = ok values → ∀ v ∈ values, v.isSome
 
@@ -108,11 +109,34 @@ def Stmt.sourceProjects : Prop :=
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     ∀ (run : CertifiedRun prod raw target witness st img),
+    model.link.names = st.core.atom_table.val →
     ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
       (∀ i m, st.beam.modules.val[i]? = some m →
         Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
       ∃ raw names, LiftSourceNames.projectModules model.link plan
         (moduleLiterals model.link st.beam.modules.val) = some (raw, names)
+
+/-- `FRAGMENT-DECIDE` (D, E1): the certified compilation accepts only modules inside the modelled
+fragment (`compile_inFragment`, statement by A, `workflow-a.md`). Once proved, the top premise
+`fragment` (`InFragmentAll`) is dropped. -/
+def Stmt.inFragment : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    model.link.names = st.core.atom_table.val →
+    ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)
+
+/-- `IMAGE-ATOMS` (E, V1b; `META-EXTRACT-ENCODE`): the encoder writes the compiler's atom table
+into the image (`encode_program` copies `atom_table` into `beamc_atom_table`). With the loader
+clause `model.link.names = obj.atoms` and `DriverAgrees`, it gives `linkTable` for every certified
+run, so `LinkAgrees` is no longer a per-program premise (`Top/Headline.lean`). -/
+def Stmt.imageAtoms : Prop :=
+  ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
+    CertifiedRun prod raw target witness st img → img.atoms = st.core.atom_table.val
 
 /-- Closed statement of `bootExported_general`. -/
 def Stmt.bootExported : Prop :=
@@ -260,13 +284,28 @@ variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel 
 /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
 missing atom, a native record with flags > 1 and a map with unequal key / value counts
 (`CompileError`), then this follows from `CompileSpec.decoded`. -/
-theorem literalsTotal_general (run : CertifiedRun prod raw target witness st img) :
+theorem literalsTotal_general (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) :
     ∀ m ∈ st.beam.modules.val, ∀ values,
       Frontend.literalValues model.link m.literals.val = ok values → ∀ v ∈ values, v.isSome :=
   sorry
 
+/-- `FRAGMENT-DECIDE` (D, E1): statement 12-11 23:00 (`Top/FragmentDecide.lean`
+`CompileSpec.inFragment_decided` covers F1/F2/F6/S1 today), proof 12-12 16:00. -/
+theorem inFragment_general (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) :
+    ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i) :=
+  sorry
+
+/-- `IMAGE-ATOMS` (E, V1b): the image's atom table is the compiler's. -/
+theorem imageAtoms_general (run : CertifiedRun prod raw target witness st img) :
+    img.atoms = st.core.atom_table.val :=
+  sorry
+
 /-- `DECODE-PROJ` (D, E1): the reference front end is total on the fragment. -/
-theorem sourceProjects_general (run : CertifiedRun prod raw target witness st img) :
+theorem sourceProjects_general (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) :
     ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
       (∀ i m, st.beam.modules.val[i]? = some m →
         Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
@@ -428,6 +467,14 @@ theorem literalsTotal_all : Stmt.literalsTotal := by
   intros
   apply literalsTotal_general <;> assumption
 
+theorem imageAtoms_all : Stmt.imageAtoms :=
+  fun _ _ _ _ _ _ run => imageAtoms_general run
+
+theorem inFragment_all : Stmt.inFragment := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply inFragment_general <;> assumption
+
 theorem sourceProjects_all : Stmt.sourceProjects := by
   intro World isa reds model block prod raw target witness st img obj
   intros
@@ -504,7 +551,8 @@ variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel 
 
 /-- **The open obligations of any certified compilation**, from the field lemmas. -/
 theorem openObligations_general {st : Stages} {img obj : Image}
-    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img) :
+    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
+    (names : model.link.names = st.core.atom_table.val) :
     Nonempty (OpenObligations isa reds model block certifiedMode st witness img obj) := by
   obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) run
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) run
@@ -513,8 +561,8 @@ theorem openObligations_general {st : Stages} {img obj : Image}
   obtain ⟨parts, rfl⟩ := backendParts_general (isa := isa) (reds := reds) (block := block) run
     agrees lowLinks
   exact ⟨{
-    literalsTotal := literalsTotal_general run
-    sourceProjects := sourceProjects_general run
+    literalsTotal := literalsTotal_general run names
+    sourceProjects := sourceProjects_general run names
     bootExported := bootExported_general run agrees
     exportsEntered := exportsEntered_general run agrees
     lifted := lifted
@@ -536,8 +584,8 @@ theorem certified_obligations {obj : Image} (fixed : FixedModel prod target)
     (ran : prod.driver raw target witness = some obj) :
     Nonempty (EndToEndObligations isa reds model block prod raw target witness obj) :=
   ⟨{ driver := fixed.driverChecked raw witness obj
-     compilation := fun st img run agrees =>
-       Classical.choice (openObligations_general run agrees) }⟩
+     compilation := fun st img run agrees names =>
+       Classical.choice (openObligations_general run agrees names) }⟩
 
 end Master
 
