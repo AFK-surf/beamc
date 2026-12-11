@@ -6,6 +6,7 @@ import BeamcProofs.Top.F0.LiteralsWitness
 import BeamcProofs.Top.F0.Compose
 import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.BootEntry
+import BeamcProofs.Sim.F0.HeapFacts
 
 /-!
 # F0 end to end: the top theorem on one program, with what is still missing as parameters
@@ -145,10 +146,10 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     -- the return word beamrt pushes at boot (META-RT, R-RT-BOOT-RET), `progS entryRet`'s `entryRet`:
     -- open until the model carries it (V5, `model.bootRet`)
     (entryRet : BitVec 64)
-    -- the second hop's premises on the run (`Sim.F0.WitnessStF0.hopOkS`) but B3's three
-    (hv : Sim.F0.HeapViewWriteOutside)
-    (functional : Sim.F0.FullReprFunctional)
-    (notNonValue : Sim.F0.FullReprNotNonValue)
+    -- the second hop's premises on the run (`Sim.F0.WitnessStF0.hopOkS`): B3's three are theorems
+    -- CLOSED: compose.hv Sim.F0.f0_hv
+    -- CLOSED: compose.functional Sim.F0.f0_functional
+    -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
     (erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS)
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
     (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
@@ -198,10 +199,10 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       backend := parts
       compose := fun _ _ _ =>
         { simulates := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.WitnessStF0.hopOkS hv functional notNonValue) erased firstHop
+            (Sim.F0.WitnessStF0.hopOkS Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased firstHop
             (BootEntry.bootStart_of_native bootNative)
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.WitnessStF0.hopOkS hv functional notNonValue) erased traces rfl firstHop
+            (Sim.F0.WitnessStF0.hopOkS Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased traces rfl firstHop
             (BootEntry.bootStart_of_native bootNative) firstLocal } })
 
 end BeamcProofs.Top.F0
