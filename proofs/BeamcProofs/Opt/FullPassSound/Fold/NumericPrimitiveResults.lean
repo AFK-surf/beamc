@@ -303,18 +303,39 @@ private theorem arith_eval_boxed {runtime : Runtime World} {caller : Nat}
     (eval : Prim.eval runtime caller before (loweredArithmetic false exitFree op) args =
       .values results after trace)
     (member : value ∈ results) : ¬ IsRawInteger value := by
-  cases op <;> cases args with
-  | nil => cases eval
-  | cons a rest =>
-    cases rest with
-    | nil => cases a <;> cases eval
-    | cons b rest =>
-      cases rest with
-      | cons _ _ => cases a <;> cases b <;> cases eval
-      | nil =>
-        cases a <;> try solve | cases eval
-        cases b <;> try solve | cases eval
-        cases eval; cases List.mem_singleton.mp member; exact id
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · cases exitFree <;> cases op <;> cases eval
+  · cases exitFree <;> cases op <;> cases eval
+  · cases exitFree
+    · change (Prim.fixnumChecked op).eval runtime caller before [a, b] = _ at eval
+      rw [Prim.eval_fixnumChecked] at eval
+      cases fast : fixnumArith op a b with
+      | none =>
+        rw [fast] at eval
+        cases eval
+      | some written =>
+        rw [fast] at eval
+        cases eval
+        cases List.mem_singleton.mp member
+        obtain ⟨x, y, rfl, rfl, rfl, -⟩ := fixnumArith_some fast
+        exact id
+    · change (boxedArithmetic op).eval runtime caller before [a, b] = _ at eval
+      rw [boxedArithmetic_eq, Prim.eval_boxedPrim] at eval
+      cases mixed : mixedArithmetic op.floatOp op.eval a b with
+      | none =>
+        rw [mixed] at eval
+        cases eval
+      | some written =>
+        rw [mixed] at eval
+        cases eval
+        cases List.mem_singleton.mp member
+        unfold mixedArithmetic at mixed
+        split at mixed
+        · cases mixed
+          exact id
+        · obtain ⟨⟨bits, rfl⟩, -, -⟩ := mixedFloat_some mixed
+          exact id
+  · cases exitFree <;> cases op <;> cases eval
 
 private theorem arith_eval_wrap {runtime : Runtime World} {caller : Nat}
     {before after : Process World} {trace : Trace} {op : I64Op} {args results : List FullVal}

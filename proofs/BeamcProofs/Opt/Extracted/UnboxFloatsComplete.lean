@@ -126,7 +126,8 @@ private def arithEval (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId
     (op : I64Op) (dst lhs rhs : ssa.ValId) (fail : Option ssa.BlockId) : Option Block :=
   Option.bind (contEval f base fail) fun exit =>
     let pr := if isI64Eval f dst then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op) else
-      match op with | .add => .add | .sub => .sub | .mul => .mul
+      if fail.isNone then (match op with | .add => .add | .sub => .sub | .mul => .mul)
+      else Prim.fixnumChecked op
     some (Block.prim ⟨pr, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
       [CoreToFullSsa.slot entry dst], exit⟩)
 
@@ -155,7 +156,8 @@ private theorem arithEval_spec {f : ssa.SsaFunction} {base : Nat} {entry : List 
     ∃ ex, contEval f base fail = some ex ∧
       blk = Block.prim ⟨if isI64Eval f dst
           then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op)
-          else match op with | .add => .add | .sub => .sub | .mul => .mul,
+          else if fail.isNone then (match op with | .add => .add | .sub => .sub | .mul => .mul)
+            else Prim.fixnumChecked op,
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
         [CoreToFullSsa.slot entry dst], ex⟩ := by
   unfold arithEval at h
@@ -976,7 +978,7 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
         have hvtD := env.after_valTypes_eq hdP.1
         obtain ⟨_, _, hS⟩ := arithEval_spec hprojS
         obtain ⟨_, _, hT⟩ := arithEval_spec hprojT
-        exact hprimS _ _ [dst] hS hT (by simp only [isI64Eval, hvtD]; rfl)
+        exact hprimS _ _ [dst] hS hT (by simp only [isI64Eval, hvtD])
           (by simpa using unboxRegs_read_orig_list env hregs (us := [lhs, rhs]) (by simp [hlLt, hrLt]))
           rfl rfl rfl (by simpa using hdP)
       | Sub dst lhs rhs fail =>
@@ -986,7 +988,7 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
         have hvtD := env.after_valTypes_eq hdP.1
         obtain ⟨_, _, hS⟩ := arithEval_spec hprojS
         obtain ⟨_, _, hT⟩ := arithEval_spec hprojT
-        exact hprimS _ _ [dst] hS hT (by simp only [isI64Eval, hvtD]; rfl)
+        exact hprimS _ _ [dst] hS hT (by simp only [isI64Eval, hvtD])
           (by simpa using unboxRegs_read_orig_list env hregs (us := [lhs, rhs]) (by simp [hlLt, hrLt]))
           rfl rfl rfl (by simpa using hdP)
       | Mul dst lhs rhs fail =>
@@ -996,7 +998,7 @@ theorem unbox_site_aligned_instr (runtime : Runtime World) (env : UnboxEnv edit 
         have hvtD := env.after_valTypes_eq hdP.1
         obtain ⟨_, _, hS⟩ := arithEval_spec hprojS
         obtain ⟨_, _, hT⟩ := arithEval_spec hprojT
-        exact hprimS _ _ [dst] hS hT (by simp only [isI64Eval, hvtD]; rfl)
+        exact hprimS _ _ [dst] hS hT (by simp only [isI64Eval, hvtD])
           (by simpa using unboxRegs_read_orig_list env hregs (us := [lhs, rhs]) (by simp [hlLt, hrLt]))
           rfl rfl rfl (by simpa using hdP)
       | IntDiv dst lhs rhs fail =>

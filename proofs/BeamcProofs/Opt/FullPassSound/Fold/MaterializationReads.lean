@@ -98,8 +98,18 @@ theorem materialization_evaluates_from_reads {f checkedIn : ssa.SsaFunction} {ba
       (unbox_materialization_test tests enabled) (fun stored => valid readsSrc stored read)
   | comparison equality typed left right =>
     exact comparison_materialization_evaluates (equality := equality) compiled typed left right
-  | boxedArithmetic typed left right =>
-    exact boxed_arithmetic_materialization compiled typed left right
+  | @boxedArithmetic lhs rhs left right op failure typed readLeft readRight =>
+    cases failure with
+    | none => exact boxed_arithmetic_materialization compiled typed readLeft readRight
+    | some failure =>
+      obtain ⟨checked, tests, enabled⟩ := guarded
+      obtain ⟨leftFact, rightFact, _, leftAt, rightAt, range⟩ := materialized_raw_range tests enabled
+      obtain ⟨exit, shape⟩ := reference_arithmetic_body compiled
+      cases Block.prim.inj shape
+      exact checked_boxed_arithmetic_materialization compiled typed readLeft readRight range
+        (fact_well_formed_of_val wellFormed leftAt) (fact_well_formed_of_val wellFormed rightAt)
+        (valid List.mem_cons_self leftAt readLeft)
+        (valid (List.mem_cons_of_mem _ List.mem_cons_self) rightAt readRight)
   | @clearedRaw lhs rhs left right op failure typed readLeft readRight =>
     obtain ⟨checked, tests, enabled⟩ := guarded
     obtain ⟨leftFact, rightFact, _, leftAt, rightAt, range⟩ := materialized_raw_range tests enabled

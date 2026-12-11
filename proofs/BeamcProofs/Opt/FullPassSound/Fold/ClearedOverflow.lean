@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
 import BeamcProofs.Opt.FullPassSound.Fold.FactUpdates
+import BeamcProofs.Opt.FullPassSound.Fold.FactRanges
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -35,6 +36,7 @@ theorem cleared_overflow_cannot_fail {f : ssa.SsaFunction} {fi : Usize}
     {link : CoreToFullSsa.Link} {old new : ssa.SsaInstr} {body : PrimBlock}
     {runtime : Runtime World} {state : State World}
     (removed : ClearedOverflow fi facts old new)
+    (formed : FactRowsWellFormed facts.vals)
     (lowered : CoreToFullSsa.instr f base entry old link = some (.prim body))
     (boxed : ∀ {dst lhs rhs fail op left right},
       old = checkedArithmeticInstruction op dst lhs rhs fail →
@@ -81,15 +83,19 @@ theorem cleared_overflow_cannot_fail {f : ssa.SsaFunction} {fi : Usize}
         | some actual =>
           cases actual <;> try rfl
           exact absurd valueType typed
-      have bodyEq : body = ⟨boxedArithmetic op, [operand entry lhs, operand entry rhs],
+      have bodyEq : body = ⟨.fixnumChecked op, [operand entry lhs, operand entry rhs],
         [CoreToFullSsa.slot entry dst], exit⟩ := by
-        cases op <;> simp only [repr, Bool.false_eq_true, ↓reduceIte] at operation <;>
-          exact (Block.prim.inj (Option.some.inj operation)).symm
+        simp only [repr, Bool.false_eq_true, ↓reduceIte, Option.isNone_some] at operation
+        exact (Block.prim.inj (Option.some.inj operation)).symm
       subst body
       intro args exception process trace reads failed
       obtain ⟨x, y, hx, hy, rfl⟩ := read_arithmetic_args reads
       obtain ⟨a, b, rfl, rfl⟩ := boxed (op := op) source typed hx hy
-      rw [boxed_arithmetic_eval op a b runtime _ _] at failed
+      have vLeft : gamma left (.int a) := valid List.mem_cons_self atLeft hx
+      have vRight : gamma right (.int b) := valid (List.mem_cons_of_mem _ List.mem_cons_self) atRight hy
+      rw [fixnum_checked_eval op (fixnum_of_proven_small certified
+        (fact_well_formed_of_val formed atLeft) (fact_well_formed_of_val formed atRight) vLeft vRight)
+        runtime _ _] at failed
       cases failed
   cases removed with
   | @add dst lhs rhs fail small =>

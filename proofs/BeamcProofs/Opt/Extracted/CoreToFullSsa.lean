@@ -132,10 +132,12 @@ private def arith (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (op : I64Op) (dst lhs rhs : ssa.ValId) (fail : Option ssa.BlockId) : Option Block := do
   let exit ← continuation f base fail
   let prim := if isI64 f dst then (if fail.isNone then .wrapI64 op else .checkedI64 op) else
-    match op with
-    | .add => .add
-    | .sub => .sub
-    | .mul => .mul
+    if fail.isNone then
+      match op with
+      | .add => .add
+      | .sub => .sub
+      | .mul => .mul
+    else .fixnumChecked op
   return operation entry prim dst [operand entry lhs, operand entry rhs] exit
 
 private def literalNode (records : List ssa.SsaRecordDef) (earlier : Array (Option FullVal)) :
@@ -1087,7 +1089,8 @@ private theorem arith_failure_edge_inactive (runtime : Runtime World) (state : S
     · simp only [raw, if_true, Option.isNone] at eval ⊢
       simp only [execPrim, read, eval, Prim.eval_wrapI64_of_checked eval]
     · simp only [raw, Bool.false_eq_true, if_false] at eval ⊢
-      simp only [execPrim, read, eval]
+      have boxed := Prim.eval_boxed_of_fixnumChecked eval
+      cases op <;> simp only [I64Op.boxedPrim] at boxed <;> simp only [execPrim, read, eval, boxed]
 
 private theorem overflow_only {f fi fx ins out}
     (run : opt.fold.fold_instr f fi fx ins = ok (some out))
@@ -1398,12 +1401,13 @@ theorem arith_i64_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     cases lowered
     rfl
 
-/-- A boxed arithmetic row (non-`I64` destination) lowers to the boxed primitive. -/
+/-- A boxed arithmetic row (non-`I64` destination) lowers to the boxed primitive, or to the
+fixnum fast path when it has a failure edge. -/
 theorem arith_boxed_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {op : I64Op}
     {dst lhs rhs : ssa.ValId} {fail : Option ssa.BlockId} {pb : PrimBlock}
     (notI64 : f.val_types.val[dst.val]? ≠ some .I64)
     (lowered : arith f base entry op dst lhs rhs fail = some (.prim pb)) :
-    pb.op = .add ∨ pb.op = .sub ∨ pb.op = .mul := by
+    pb.op = .add ∨ pb.op = .sub ∨ pb.op = .mul ∨ ∃ o, pb.op = .fixnumChecked o := by
   have notRaw : isI64 f dst = false := by
     unfold isI64 valueType
     split <;> simp_all
@@ -1414,7 +1418,7 @@ theorem arith_boxed_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
     simp only [exit, notRaw, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind, Option.bind_some,
       Option.pure_def, Option.some.injEq, operation] at lowered
     cases lowered
-    cases op <;> simp
+    cases fail <;> cases op <;> simp
 
 /-- `instr` on a raw I64 `Add` / `Sub` / `Mul` row: the counter-row form used by unroll. -/
 theorem instr_i64_arith_op {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}

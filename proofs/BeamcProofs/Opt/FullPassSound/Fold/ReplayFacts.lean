@@ -256,7 +256,7 @@ theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold ru
             lowered.code.original.entry.params.val old lowered.code.original.link = some (.prim original) := by
           simpa only [lowered.code.originalLink] using sourceCode
         have noFailure := cleared_overflow_cannot_fail
-          (runtime := runtime) (state := state) cleared actualCode
+          (runtime := runtime) (state := state) cleared facts.wellFormedFacts actualCode
           (fun shape typed readLeft readRight =>
             facts.boxedArithmeticOperands reachable walk pc rowAt oldAt cleared shape typed readLeft readRight)
           (fun used stored reads => reference_fold_operand_fact facts.verified facts.codeFit facts.edgesFit

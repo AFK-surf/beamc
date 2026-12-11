@@ -216,13 +216,6 @@ private theorem eraseRuntimeEvents_charge_fst (slice reds cost : Nat) :
   unfold Spec.charge
   split <;> rfl
 
-private theorem add1_nonint_eval {World : Type} (runtime : Runtime World) (m : Nat)
-    (p : Process World) (v : FullVal) (h : ∀ n, v ≠ .int n) :
-    Prim.eval runtime m p .add [v, .int 1] = .failed ⟨.error, .atom atomBadarith, .nil⟩ p [] := by
-  cases v with
-  | int n => exact (h n rfl).elim
-  | _ => rfl
-
 /-- Non-vacuity witness: `inlineExampleSource → inlineExampleTarget` instantiates
 `InlinePlan` for every `World`, `Runtime World`, and all `FullVal` inputs
 (integers, floats, and exception-raising non-numbers) with zero `cbv`. -/
@@ -254,10 +247,9 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
       have hreadsT : [Operand.param 1, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
           some [v, .int 1] := by simp [Operand.read, hvt]
       simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
-      by_cases hint : ∃ n : Int, v = .int n
-      · rcases hint with ⟨n, rfl⟩
-        have hevalT : Prim.eval runtime t.currentModule t.process .add [.int n, .int 1] =
-            .values [.int (n + 1)] t.process [] := rfl
+      rcases Prim.eval_add_cases v (.int 1) with ⟨r, hr⟩ | hfail
+      · have hevalT : Prim.eval runtime t.currentModule t.process .add [v, .int 1] =
+            .values [r] t.process [] := hr runtime _ _
         rw [hevalT] at hstep
         simp only [bindResults, List.length_cons, List.length_nil, ↓reduceIte,
           List.zip_cons_cons, List.zip_nil_right, List.foldl_cons, List.foldl_nil,
@@ -266,10 +258,10 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
         have hblkS0 : (inlineExampleSource.blocks s.currentModule)[s.frame.point.pc]? =
             some (.control (.callDirect 2 [.param 1] (.keep 1))) := by
           simp [inlineExampleSource, hms, hpcs]
-        have hargsS : [Operand.param 1].mapM (Operand.read s.frame.regs) = some [.int n] := by
+        have hargsS : [Operand.param 1].mapM (Operand.read s.frame.regs) = some [v] := by
           simp [Operand.read, hvs]
         let s1 : State World :=
-          ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([FullVal.int n])[reg]?, [], none⟩,
+          ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([v])[reg]?, [], none⟩,
            [⟨s.advance.frame, 1, none, none⟩],
            { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
         have hs1 : FullSsa.step runtime inlineExampleSource s =
@@ -282,10 +274,10 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           have hmod1 : s1.currentModule = 0 := hms
           simp [inlineExampleSource, hmod1, s1]
         have hreadsS1 : [Operand.param 1, .constant (.int 1)].mapM (Operand.read s1.frame.regs) =
-            some [.int n, .int 1] := by simp [Operand.read, s1]
-        have hevalS1 : Prim.eval runtime s1.currentModule s1.process .add [.int n, .int 1] =
-            .values [.int (n + 1)] s1.process [] := rfl
-        let s2 : State World := s1.advance.withRegs (s1.frame.regs.write 1 (.int (n + 1)))
+            some [v, .int 1] := by simp [Operand.read, s1]
+        have hevalS1 : Prim.eval runtime s1.currentModule s1.process .add [v, .int 1] =
+            .values [r] s1.process [] := hr runtime _ _
+        let s2 : State World := s1.advance.withRegs (s1.frame.regs.write 1 (r))
         have hs2 : FullSsa.step runtime inlineExampleSource s1 = .next [] s2 := by
           rw [FullSsa.step, hblkS1]
           simp [exec, execPrim, hreadsS1, hevalS1, bindResults, s2]
@@ -294,10 +286,10 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           have hmod2 : s2.currentModule = 0 := hms
           have hpc2 : s2.frame.point.pc = 3 := rfl
           simp [inlineExampleSource, hmod2, hpc2]
-        have hretS2 : (Operand.param 2).read s2.frame.regs = some (.int (n + 1)) := by
+        have hretS2 : (Operand.param 2).read s2.frame.regs = some (r) := by
           simp [Operand.read, s2, State.advance, State.withRegs, RegFile.write]
         let s3 : State World :=
-          ⟨{ s.advance.frame with regs := s.advance.frame.regs.write 1 (.int (n + 1)) }, [],
+          ⟨{ s.advance.frame with regs := s.advance.frame.regs.write 1 (r) }, [],
            s1.process⟩
         have hs3 : FullSsa.step runtime inlineExampleSource s2 = .next [] s3 := by
           rw [FullSsa.step, hblkS2]
@@ -312,13 +304,12 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           simp only [List.append_nil]
           exact eraseRuntimeEvents_charge_fst _ _ _
         refine ⟨3, _, s3, hseg, hobs, Or.inl ⟨by omega, Or.inl
-          ⟨hmt, hms, hst, rfl, hht, hhs, hpw, hph, Or.inr ⟨?_, ?_, .int (n + 1), ?_, ?_⟩⟩⟩⟩
+          ⟨hmt, hms, hst, rfl, hht, hhs, hpw, hph, Or.inr ⟨?_, ?_, r, ?_, ?_⟩⟩⟩⟩
         · change t.frame.point.pc + 1 = 1; omega
         · change s.frame.point.pc + 1 = 1; omega
         · simp [State.advance, State.withRegs, RegFile.write]
         · simp [s3, RegFile.write]
-      · have hnonint : ∀ n, v ≠ .int n := fun n heq => hint ⟨n, heq⟩
-        rw [add1_nonint_eval runtime t.currentModule t.process v hnonint] at hstep
+      · rw [hfail runtime t.currentModule t.process] at hstep
         simp [State.raise, unwind, hht, hst, TracedStep.prepend] at hstep
     · -- PC 1: `ret` with `t.stack = []` never produces `.next`
       have hblkT : (inlineExampleTarget.blocks t.currentModule)[t.frame.point.pc]? =
@@ -336,13 +327,9 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
       have hreadsT : [Operand.param 1, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
           some [v, .int 1] := by simp [Operand.read, hvt]
       simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
-      by_cases hint : ∃ n : Int, v = .int n
-      · rcases hint with ⟨n, rfl⟩
-        have hevalT : Prim.eval runtime t.currentModule t.process .add [.int n, .int 1] =
-            .values [.int (n + 1)] t.process [] := rfl
-        rw [hevalT] at hstep; simp [bindResults] at hstep
-      · have hnonint : ∀ n, v ≠ .int n := fun n heq => hint ⟨n, heq⟩
-        rw [add1_nonint_eval runtime t.currentModule t.process v hnonint] at hstep
+      rcases Prim.eval_add_cases v (.int 1) with ⟨r, hr⟩ | hfail
+      · rw [hr runtime t.currentModule t.process] at hstep; simp [bindResults] at hstep
+      · rw [hfail runtime t.currentModule t.process] at hstep
         simp only [State.raise, unwind, hht, hst, TracedStep.prepend, List.nil_append,
           TracedStep.done.injEq] at hstep
         obtain ⟨rfl, rfl⟩ := hstep
@@ -366,7 +353,7 @@ def inlineExamplePlan {World : Type} (runtime : Runtime World) :
           simp [inlineExampleSource, hmod1, s1]
         have hreadsS1 : [Operand.param 1, .constant (.int 1)].mapM (Operand.read s1.frame.regs) =
             some [v, .int 1] := by simp [Operand.read, s1]
-        have hevalS1 := add1_nonint_eval runtime s1.currentModule s1.process v hnonint
+        have hevalS1 := hfail runtime s1.currentModule s1.process
         have hsDone : FullSsa.step runtime inlineExampleSource s1 =
             .done [.evExit ⟨.error, .atom atomBadarith, .nil⟩]
               (.exited ⟨.error, .atom atomBadarith, .nil⟩) := by
@@ -499,9 +486,9 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
     | .inlined =>
       (t.frame.point.pc = 1 ∧ s.frame.point.pc = 3 ∧
         (∃ c : Continuation, s.stack = [c] ∧ c.frame.point = ⟨0, 1⟩ ∧
-          c.dst = 2 ∧ c.workerDsts = none ∧ c.frame.handlers = []) ∧
+          c.dst = 2 ∧ c.workerDsts = none ∧ c.frame.handlers = [] ∧ c.callHandler = none) ∧
         s.frame.handlers = [] ∧
-        ∃ k : Int, t.frame.regs 1 = some (.int k) ∧ s.frame.regs 1 = some (.int k)) ∨
+        ∃ w, t.frame.regs 1 = some w ∧ s.frame.regs 1 = some w) ∨
       (t.frame.point.pc = 2 ∧ s.frame.point.pc = 1 ∧
         s.stack = [] ∧ s.frame.handlers = [] ∧
         ∃ v, t.frame.regs 2 = some v ∧ s.frame.regs 2 = some v)
@@ -523,10 +510,9 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
       have hreadsT : [Operand.param 1, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
           some [v, .int 1] := by simp [Operand.read, hvt]
       simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
-      by_cases hint : ∃ n : Int, v = .int n
-      · rcases hint with ⟨n, rfl⟩
-        have hevalT : Prim.eval runtime t.currentModule t.process .add [.int n, .int 1] =
-            .values [.int (n + 1)] t.process [] := rfl
+      rcases Prim.eval_add_cases v (.int 1) with ⟨r, hr⟩ | hfail
+      · have hevalT : Prim.eval runtime t.currentModule t.process .add [v, .int 1] =
+            .values [r] t.process [] := hr runtime _ _
         rw [hevalT] at hstep
         simp only [bindResults, List.length_cons, List.length_nil, ↓reduceIte,
           List.zip_cons_cons, List.zip_nil_right, List.foldl_cons, List.foldl_nil,
@@ -535,10 +521,10 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
         have hblkS0 : (inlineBimodalSource.blocks s.currentModule)[s.frame.point.pc]? =
             some (.control (.callDirect 2 [.param 1] (.keep 2))) := by
           simp [inlineBimodalSource, hms, hpcs]
-        have hargsS : [Operand.param 1].mapM (Operand.read s.frame.regs) = some [.int n] := by
+        have hargsS : [Operand.param 1].mapM (Operand.read s.frame.regs) = some [v] := by
           simp [Operand.read, hvs]
         let s1 : State World :=
-          ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([FullVal.int n])[reg]?, [], none⟩,
+          ⟨⟨⟨s.frame.point.modAtom, 2⟩, fun reg => ([v])[reg]?, [], none⟩,
            [⟨s.advance.frame, 2, none, none⟩],
            { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }⟩
         have hs1 : FullSsa.step runtime inlineBimodalSource s =
@@ -551,10 +537,10 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           have hmod1 : s1.currentModule = 0 := hms
           simp [inlineBimodalSource, hmod1, s1]
         have hreadsS1 : [Operand.param 1, .constant (.int 1)].mapM (Operand.read s1.frame.regs) =
-            some [.int n, .int 1] := by simp [Operand.read, s1]
-        have hevalS1 : Prim.eval runtime s1.currentModule s1.process .add [.int n, .int 1] =
-            .values [.int (n + 1)] s1.process [] := rfl
-        let s2 : State World := s1.advance.withRegs (s1.frame.regs.write 1 (.int (n + 1)))
+            some [v, .int 1] := by simp [Operand.read, s1]
+        have hevalS1 : Prim.eval runtime s1.currentModule s1.process .add [v, .int 1] =
+            .values [r] s1.process [] := hr runtime _ _
+        let s2 : State World := s1.advance.withRegs (s1.frame.regs.write 1 (r))
         have hs2 : FullSsa.step runtime inlineBimodalSource s1 = .next [] s2 := by
           rw [FullSsa.step, hblkS1]
           simp [exec, execPrim, hreadsS1, hevalS1, bindResults, s2]
@@ -567,15 +553,14 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           simp only [List.append_nil]
           exact eraseRuntimeEvents_charge_fst _ _ _
         refine ⟨2, _, s2, hseg, hobs, Or.inl ⟨by omega, Or.inr
-          ⟨hmt, hms, hst, hht, hpw, hph, Or.inl ⟨?_, rfl, ⟨⟨s.advance.frame, 2, none, none⟩, rfl, ?_, rfl, rfl, hhs⟩, rfl, n + 1, ?_, ?_⟩⟩⟩⟩
+          ⟨hmt, hms, hst, hht, hpw, hph, Or.inl ⟨?_, rfl, ⟨⟨s.advance.frame, 2, none, none⟩, rfl, ?_, rfl, rfl, hhs, rfl⟩, rfl, r, ?_, ?_⟩⟩⟩⟩
         · change t.frame.point.pc + 1 = 1; omega
         · change Point.mk s.frame.point.modAtom (s.frame.point.pc + 1) = ⟨0, 1⟩
           have hmod' : s.frame.point.modAtom = 0 := hms
           rw [hmod', hpcs]
         · simp [State.advance, State.withRegs, RegFile.write]
         · simp [s2, State.advance, State.withRegs, RegFile.write]
-      · have hnonint : ∀ n, v ≠ .int n := fun n heq => hint ⟨n, heq⟩
-        rw [add1_nonint_eval runtime t.currentModule t.process v hnonint] at hstep
+      · rw [hfail runtime t.currentModule t.process] at hstep
         simp [State.raise, unwind, hht, hst, TracedStep.prepend] at hstep
     · -- PC 3: `ret` with `t.stack = []` never produces `.next`
       have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
@@ -593,13 +578,9 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
       have hreadsT : [Operand.param 1, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
           some [v, .int 1] := by simp [Operand.read, hvt]
       simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
-      by_cases hint : ∃ n : Int, v = .int n
-      · rcases hint with ⟨n, rfl⟩
-        have hevalT : Prim.eval runtime t.currentModule t.process .add [.int n, .int 1] =
-            .values [.int (n + 1)] t.process [] := rfl
-        rw [hevalT] at hstep; simp [bindResults] at hstep
-      · have hnonint : ∀ n, v ≠ .int n := fun n heq => hint ⟨n, heq⟩
-        rw [add1_nonint_eval runtime t.currentModule t.process v hnonint] at hstep
+      rcases Prim.eval_add_cases v (.int 1) with ⟨r, hr⟩ | hfail
+      · rw [hr runtime t.currentModule t.process] at hstep; simp [bindResults] at hstep
+      · rw [hfail runtime t.currentModule t.process] at hstep
         simp only [State.raise, unwind, hht, hst, TracedStep.prepend, List.nil_append,
           TracedStep.done.injEq] at hstep
         obtain ⟨rfl, rfl⟩ := hstep
@@ -623,7 +604,7 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           simp [inlineBimodalSource, hmod1, s1]
         have hreadsS1 : [Operand.param 1, .constant (.int 1)].mapM (Operand.read s1.frame.regs) =
             some [v, .int 1] := by simp [Operand.read, s1]
-        have hevalS1 := add1_nonint_eval runtime s1.currentModule s1.process v hnonint
+        have hevalS1 := hfail runtime s1.currentModule s1.process
         have hsDone : FullSsa.step runtime inlineBimodalSource s1 =
             .done [.evExit ⟨.error, .atom atomBadarith, .nil⟩]
               (.exited ⟨.error, .atom atomBadarith, .nil⟩) := by
@@ -670,17 +651,22 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
         returnValue, returnValues, hst] at hstep
   inlined_step := by
     rintro t s out t' ⟨hmt, hms, hst, hht, hpw, hph, hcase⟩ hstep
-    rcases hcase with ⟨hpct, hpcs, ⟨c, hss, hcpt, hcdst, hcwd, hch⟩, hhs, k, hkt, hks⟩ |
+    rcases hcase with ⟨hpct, hpcs, ⟨c, hss, hcpt, hcdst, hcwd, hch, hccall⟩, hhs, w, hkt, hks⟩ |
       ⟨hpct, hpcs, hss, hhs, v, hvt, hvs⟩
     · -- Target PC 1 (`add r1 1 → r2`): source runs callee PC 3 (`add`) + PC 4 (`ret`, popping caller frame) in 2 steps, staying in `.inlined` at `(t.pc = 2, s.pc = 1)`!
       have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.prim ⟨.add, [.param 2, .constant (.int 1)], [2], none⟩) := by
         simp [inlineBimodalTarget, hmt, hpct]
       have hreadsT : [Operand.param 2, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
-          some [.int k, .int 1] := by simp [Operand.read, hkt]
-      have hevalT : Prim.eval runtime t.currentModule t.process .add [.int k, .int 1] =
-          .values [.int (k + 1)] t.process [] := rfl
-      simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT, hevalT, bindResults,
+          some [w, .int 1] := by simp [Operand.read, hkt]
+      simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
+      rcases Prim.eval_add_cases w (.int 1) with ⟨r, hr⟩ | hfail
+      swap
+      · rw [hfail runtime t.currentModule t.process] at hstep
+        simp [State.raise, unwind, hht, hst, TracedStep.prepend] at hstep
+      have hevalT : Prim.eval runtime t.currentModule t.process .add [w, .int 1] =
+          .values [r] t.process [] := hr runtime _ _
+      simp only [hevalT, bindResults,
         List.length_cons, List.length_nil, ↓reduceIte, List.zip_cons_cons, List.zip_nil_right,
         List.foldl_cons, List.foldl_nil, TracedStep.next.injEq] at hstep
       obtain ⟨rfl, rfl⟩ := hstep
@@ -688,10 +674,10 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
           some (.prim ⟨.add, [.param 2, .constant (.int 1)], [2], none⟩) := by
         simp [inlineBimodalSource, hms, hpcs]
       have hreadsS0 : [Operand.param 2, .constant (.int 1)].mapM (Operand.read s.frame.regs) =
-          some [.int k, .int 1] := by simp [Operand.read, hks]
-      have hevalS0 : Prim.eval runtime s.currentModule s.process .add [.int k, .int 1] =
-          .values [.int (k + 1)] s.process [] := rfl
-      let s1 : State World := s.advance.withRegs (s.frame.regs.write 2 (.int (k + 1)))
+          some [w, .int 1] := by simp [Operand.read, hks]
+      have hevalS0 : Prim.eval runtime s.currentModule s.process .add [w, .int 1] =
+          .values [r] s.process [] := hr runtime _ _
+      let s1 : State World := s.advance.withRegs (s.frame.regs.write 2 r)
       have hs1 : FullSsa.step runtime inlineBimodalSource s = .next [] s1 := by
         rw [FullSsa.step, hblkS0]
         simp [exec, execPrim, hreadsS0, hevalS0, bindResults, s1]
@@ -700,9 +686,9 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
         have hmod1 : s1.currentModule = 0 := hms
         have hpc1 : s1.frame.point.pc = 4 := by change s.frame.point.pc + 1 = 4; omega
         simp [inlineBimodalSource, hmod1, hpc1]
-      have hretS1 : (Operand.param 3).read s1.frame.regs = some (.int (k + 1)) := by
+      have hretS1 : (Operand.param 3).read s1.frame.regs = some r := by
         simp [Operand.read, s1, State.advance, State.withRegs, RegFile.write]
-      let s2 : State World := ⟨{ c.frame with regs := c.frame.regs.write 2 (.int (k + 1)) }, [], s.process⟩
+      let s2 : State World := ⟨{ c.frame with regs := c.frame.regs.write 2 r }, [], s.process⟩
       have hs2 : FullSsa.step runtime inlineBimodalSource s1 = .next [] s2 := by
         rw [FullSsa.step, hblkS1]
         have hst1 : s1.stack = [c] := hss
@@ -713,7 +699,7 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
       have hmod2 : s2.currentModule = 0 := by change c.frame.point.modAtom = 0; rw [hcpt]
       have hpc2 : s2.frame.point.pc = 1 := by change c.frame.point.pc = 1; rw [hcpt]
       refine ⟨2, _, s2, hseg, rfl, Or.inl ⟨by omega, Or.inl
-        ⟨hmt, hmod2, hst, hht, hpw, hph, Or.inr ⟨?_, hpc2, rfl, hch, .int (k + 1), ?_, ?_⟩⟩⟩⟩
+        ⟨hmt, hmod2, hst, hht, hpw, hph, Or.inr ⟨?_, hpc2, rfl, hch, r, ?_, ?_⟩⟩⟩⟩
       · change t.frame.point.pc + 1 = 2; omega
       · simp [State.advance, State.withRegs, RegFile.write]
       · simp [s2, RegFile.write]
@@ -727,31 +713,52 @@ def inlineBimodalPlan {World : Type} (runtime : Runtime World) :
       exact ⟨0, [], s, Segment.nil s, rfl, Or.inr (Or.inr ⟨rfl,
         ⟨hmt, hms, hst, hht, hpw, hph, hss, hhs, Or.inr ⟨rfl, hpcs, v, hvt, hvs⟩⟩⟩)⟩
   inlined_done := by
-    rintro t s out final ⟨hmt, _, _, _, _, _, hcase⟩ hstep
-    rcases hcase with ⟨hpct, _, _, _, k, hkt, _⟩ | ⟨hpct, _, _, _, _, _, _⟩
-    · have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
+    rintro t s out final ⟨hmt, hms, hst, hht, _, _, hcase⟩ hstep
+    rcases hcase with ⟨hpct, hpcs, ⟨c, hss, _, _, _, hch, hccall⟩, hhs, w, hkt, hks⟩ |
+      ⟨hpct, _, _, _, _, _, _⟩
+    · -- A failing `add` raises `badarith` out of the callee and its caller in both programs.
+      have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.prim ⟨.add, [.param 2, .constant (.int 1)], [2], none⟩) := by
         simp [inlineBimodalTarget, hmt, hpct]
       have hreadsT : [Operand.param 2, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
-          some [.int k, .int 1] := by simp [Operand.read, hkt]
-      have hevalT : Prim.eval runtime t.currentModule t.process .add [.int k, .int 1] =
-          .values [.int (k + 1)] t.process [] := rfl
-      simp [FullSsa.step, hblkT, exec, execPrim, hreadsT, hevalT, bindResults] at hstep
+          some [w, .int 1] := by simp [Operand.read, hkt]
+      simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
+      rcases Prim.eval_add_cases w (.int 1) with ⟨r, hr⟩ | hfail
+      · rw [hr runtime t.currentModule t.process] at hstep; simp [bindResults] at hstep
+      · rw [hfail runtime t.currentModule t.process] at hstep
+        simp only [State.raise, unwind, hht, hst, TracedStep.prepend, List.nil_append,
+          TracedStep.done.injEq] at hstep
+        obtain ⟨rfl, rfl⟩ := hstep
+        have hblkS : (inlineBimodalSource.blocks s.currentModule)[s.frame.point.pc]? =
+            some (.prim ⟨.add, [.param 2, .constant (.int 1)], [2], none⟩) := by
+          simp [inlineBimodalSource, hms, hpcs]
+        have hreadsS : [Operand.param 2, .constant (.int 1)].mapM (Operand.read s.frame.regs) =
+            some [w, .int 1] := by simp [Operand.read, hks]
+        have hsDone : FullSsa.step runtime inlineBimodalSource s =
+            .done [.evExit ⟨.error, .atom atomBadarith, .nil⟩]
+              (.exited ⟨.error, .atom atomBadarith, .nil⟩) := by
+          rw [FullSsa.step, hblkS]
+          simp only [exec, execPrim, hreadsS]
+          rw [hfail runtime s.currentModule s.process]
+          simp [State.raise, unwind, hhs, hss, hch, hccall, TracedStep.prepend]
+        exact ⟨0, [], [.evExit ⟨.error, .atom atomBadarith, .nil⟩], s, Segment.nil _, hsDone, rfl⟩
     · have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.control (.branch 3)) := by simp [inlineBimodalTarget, hmt, hpct]
       have hnotleT : ¬(3 ≤ t.frame.point.pc) := by omega
       simp [FullSsa.step, hblkT, exec, execTerm, jump, hnotleT] at hstep
   inlined_blocked := by
-    rintro t s out t' ⟨hmt, _, _, _, _, _, hcase⟩ hstep
-    rcases hcase with ⟨hpct, _, _, _, k, hkt, _⟩ | ⟨hpct, _, _, _, _, _, _⟩
+    rintro t s out t' ⟨hmt, _, hst, hht, _, _, hcase⟩ hstep
+    rcases hcase with ⟨hpct, _, _, _, w, hkt, _⟩ | ⟨hpct, _, _, _, _, _, _⟩
     · have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.prim ⟨.add, [.param 2, .constant (.int 1)], [2], none⟩) := by
         simp [inlineBimodalTarget, hmt, hpct]
       have hreadsT : [Operand.param 2, .constant (.int 1)].mapM (Operand.read t.frame.regs) =
-          some [.int k, .int 1] := by simp [Operand.read, hkt]
-      have hevalT : Prim.eval runtime t.currentModule t.process .add [.int k, .int 1] =
-          .values [.int (k + 1)] t.process [] := rfl
-      simp [FullSsa.step, hblkT, exec, execPrim, hreadsT, hevalT, bindResults] at hstep
+          some [w, .int 1] := by simp [Operand.read, hkt]
+      simp only [FullSsa.step, hblkT, exec, execPrim, hreadsT] at hstep
+      rcases Prim.eval_add_cases w (.int 1) with ⟨r, hr⟩ | hfail
+      · rw [hr runtime t.currentModule t.process] at hstep; simp [bindResults] at hstep
+      · rw [hfail runtime t.currentModule t.process] at hstep
+        simp [State.raise, unwind, hht, hst, TracedStep.prepend] at hstep
     · have hblkT : (inlineBimodalTarget.blocks t.currentModule)[t.frame.point.pc]? =
           some (.control (.branch 3)) := by simp [inlineBimodalTarget, hmt, hpct]
       have hnotleT : ¬(3 ≤ t.frame.point.pc) := by omega

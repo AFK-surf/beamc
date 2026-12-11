@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFresh
 import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticTransfer
+import BeamcProofs.Opt.FullPassSound.Shared.ArithmeticFacts
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -201,5 +202,47 @@ theorem new_value_preserves_fact_ranges {f updated : ssa.SsaFunction} {facts lea
       | succ offset => simp [h] at atIndex
   · rw [List.getElem?_set_ne (Ne.symm same)] at atFn
     exact before.1 atFn atIndex
+
+/-- A proven-small arithmetic certificate over well-formed operand facts
+keeps both operands and the exact result fixnums: the fast path of checked
+`Term` arithmetic is taken. -/
+theorem fixnum_of_proven_small {op : Spec.I64Op} {l r learned : witness.ValFact} {a b : Int}
+    (certified : opt.facts.arith_proven_small (i64ArithmeticCode op) l r = ok (some learned))
+    (formedLeft : FactWellFormed l) (formedRight : FactWellFormed r)
+    (leftValue : FactsProofs.gamma l (.int a)) (rightValue : FactsProofs.gamma r (.int b)) :
+    fixMin ≤ a ∧ a ≤ fixMax ∧ fixMin ≤ b ∧ b ≤ fixMax ∧
+      fixMin ≤ op.eval a b ∧ op.eval a b ≤ fixMax := by
+  have operands := FactsProofs.arith_proven_small_operands (i64ArithmeticCode op) l r
+  rw [certified, WP.spec_ok] at operands
+  obtain ⟨⟨lo₁, hi₁, rfl⟩, ⟨lo₂, hi₂, rfl⟩⟩ := operands learned rfl
+  have sound := FactsProofs.arith_proven_small_sound (i64ArithmeticCode op)
+    (.SmallInt lo₁ hi₁) (.SmallInt lo₂ hi₂)
+  rw [certified, WP.spec_ok] at sound
+  obtain ⟨lo, hi, -, low, -, high, bounds⟩ := sound learned rfl
+  have result := bounds a b leftValue rightValue
+  have select : FactsProofs.opInt (i64ArithmeticCode op) a b = op.eval a b := by cases op <;> rfl
+  rw [select] at result
+  simp only [FactWellFormed] at formedLeft formedRight
+  simp only [FactsProofs.gamma] at leftValue rightValue
+  simp only [fixMin, fixMax] at formedLeft formedRight ⊢
+  omega
+
+theorem fact_well_formed_of_val {facts : opt.facts.Facts} {fi : Usize} {id : ssa.ValId}
+    {fact : witness.ValFact} (formed : FactRowsWellFormed facts.vals)
+    (read : opt.facts.Facts.val facts fi id = ok fact) : FactWellFormed fact := by
+  unfold opt.facts.Facts.val at read
+  rw [BeamcProofs.Ssa.bind_eq_ok] at read
+  obtain ⟨row, location, read⟩ := read
+  obtain ⟨inside, stored⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ location
+  rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val] at read
+  have exactFact := Result.ok_injective read
+  unfold FactsCheckProofs.getP at exactFact
+  cases selected : row.val[id.val]? with
+  | some entry =>
+    simp only [List.getD_eq_getElem?_getD, selected, Option.getD_some] at exactFact
+    exact exactFact ▸ formed (List.getElem?_eq_some_iff.mpr ⟨inside, stored.symm⟩) selected
+  | none =>
+    simp only [List.getD_eq_getElem?_getD, selected, Option.getD_none] at exactFact
+    exact exactFact ▸ trivial
 
 end BeamcProofs.Opt.FullPassSound.Fold

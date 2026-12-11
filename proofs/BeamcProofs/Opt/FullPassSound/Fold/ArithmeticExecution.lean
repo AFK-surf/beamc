@@ -15,6 +15,7 @@ theorem factValue_arithmetic_result {op : I64Op} {primitive : Prim}
     {runtime : Runtime World} {caller : Nat} {process : Process World}
     (shape : ArithmeticValues op primitive args value)
     (notWrap : primitive ≠ .wrapI64 op)
+    (notMixed : ¬ (primitive = boxedArithmetic op ∧ ¬ ∃ x y, args = [.int x, .int y]))
     (actual : primitive.eval runtime caller process args = .values [value] process []) :
     ∃ left right,
       args.map factValue = [.int left, .int right] ∧
@@ -23,6 +24,10 @@ theorem factValue_arithmetic_result {op : I64Op} {primitive : Prim}
     cases op <;> rfl
   cases shape with
   | boxed left right =>
+    exact ⟨left, right, rfl, by rw [select]; rfl⟩
+  | mixed a b result notInts _ =>
+    exact absurd ⟨rfl, fun ⟨x, y, same⟩ => notInts ⟨x, y, by simp_all⟩⟩ notMixed
+  | fixnum left right _ =>
     exact ⟨left, right, rfl, by rw [select]; rfl⟩
   | raw left right =>
     let result := op.eval left.toInt right.toInt
@@ -67,8 +72,41 @@ theorem reference_arithmetic_fact {op : I64Op} {primitive : Prim}
     have equal := FactsProofs.V.int.inj (writes.symm.trans result)
     exact equal ▸ fits
   cases shape with
-  | boxed l r => exact core (factValue_arithmetic_result (.boxed l r) (by cases op <;> simp [boxedArithmetic]) actual)
-  | raw l r => exact core (factValue_arithmetic_result (.raw l r) (by simp) actual)
+  | boxed l r =>
+    exact core (factValue_arithmetic_result (.boxed l r) (by cases op <;> simp [boxedArithmetic])
+      (fun ⟨_, no⟩ => no ⟨l, r, rfl⟩) actual)
+  | fixnum l r fits =>
+    exact core (factValue_arithmetic_result (.fixnum l r fits) (by simp)
+      (fun ⟨same, _⟩ => by cases op <;> cases same) actual)
+  | raw l r =>
+    exact core (factValue_arithmetic_result (.raw l r) (by simp)
+      (fun ⟨same, _⟩ => by cases op <;> cases same) actual)
+  | mixed x y result notInts mixed =>
+    -- Exit-free mixed arithmetic writes a float, and an informative fact
+    -- needs integer ranges for both operands.
+    obtain ⟨⟨bits, rfl⟩, numberLeft, numberRight⟩ := mixedFloat_some mixed
+    have split := computed
+    unfold opt.facts.arith_fact at split
+    rw [BeamcProofs.Ssa.bind_eq_ok] at split
+    obtain ⟨fact, tested, emitted⟩ := split
+    cases fact with
+    | some fact =>
+      have operands := FactsProofs.arith_proven_small_operands (i64ArithmeticCode op) left right
+      rw [tested, WP.spec_ok] at operands
+      obtain ⟨⟨lo₁, hi₁, rfl⟩, ⟨lo₂, hi₂, rfl⟩⟩ := operands fact rfl
+      exfalso
+      cases a <;> simp only [numberDouble, Option.isSome_none, Bool.false_eq_true] at numberLeft <;>
+        cases b <;> simp only [numberDouble, Option.isSome_none, Bool.false_eq_true] at numberRight <;>
+        first
+          | exact notInts ⟨_, _, rfl, rfl⟩
+          | exact holdsLeft
+          | exact holdsRight
+    | none =>
+      cases checkedTerm
+      · cases Result.ok_injective emitted
+        first | trivial | simp [gamma] | exact True.intro
+      · obtain ⟨z, isInt, -⟩ := checked rfl
+        simp [factValue] at isInt
   | wrap x y =>
     -- Exit-free arithmetic: the production rule learns a range only when the
     -- result is proven small, in which case wrapping does not change it.
@@ -84,6 +122,7 @@ theorem reference_arithmetic_fact {op : I64Op} {primitive : Prim}
       first | trivial | simp [gamma] | exact True.intro
     | some fact =>
       have eval := checked_i64_eval_of_facts op x y tested holdsLeft holdsRight runtime caller process
-      exact core (factValue_arithmetic_result (.raw x y) (by simp) eval)
+      exact core (factValue_arithmetic_result (.raw x y) (by simp)
+        (fun ⟨same, _⟩ => by cases op <;> cases same) eval)
 
 end BeamcProofs.Opt.FullPassSound.Fold

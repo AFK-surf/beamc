@@ -46,6 +46,7 @@ private theorem independent_keeps_reductions (runtime : Runtime World)
     try first
     | exact map_put_keeps_reductions _ _ _ _
     | unfoldPrimitive arithmetic
+    | unfoldPrimitive fixnumCheckedOutcome
     | unfoldPrimitive divRem
     | unfoldPrimitive consume
     | unfoldPrimitive mapGetMany

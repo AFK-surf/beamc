@@ -86,9 +86,15 @@ def NonNumeric : FullVal → Prop
 theorem add_rejects (process : Process Unit) (left right : FullVal)
     (nonNumeric : NonNumeric left ∨ NonNumeric right) :
     Prim.eval ClosureCall.runtime 31 process .add [left, right] = .failed badarith process [] := by
-  rcases nonNumeric with leftBad | rightBad
-  · cases left <;> first | contradiction | rfl
-  · cases left <;> first | rfl | (cases right <;> first | contradiction | rfl)
+  have bad : numberDouble left = none ∨ numberDouble right = none := by
+    rcases nonNumeric with leftBad | rightBad
+    · left
+      cases left <;> first | rfl | cases leftBad
+    · right
+      cases right <;> first | rfl | cases rightBad
+  have eval := Prim.eval_boxedPrim ClosureCall.runtime 31 process .add left right
+  rw [mixedArithmetic_none_of_nonNumber bad] at eval
+  exact eval
 
 def negative (value : Int) : Bool := decide (value < 0)
 def nonnegativeValue (value : Int) : Bool := decide (0 ≤ value)

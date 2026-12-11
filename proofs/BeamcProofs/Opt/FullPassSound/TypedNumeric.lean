@@ -89,19 +89,64 @@ theorem RegsTyped.commit_cmp {site : SourcePoint f} {equality : Bool} {dst lhs r
     exact ⟨_, ty, rep⟩
   | succ i => simp at hd
 
-/-- Results of the arithmetic primitives the lowering emits: `Term` arithmetic gives a boxed
-integer, `I64` arithmetic a raw one. -/
+private theorem boxed_result {o : I64Op} {runtime : Runtime World} {caller : Nat}
+    {process next : Process World} {trace : Trace} {args results : List FullVal}
+    (evaluated : Prim.eval runtime caller process o.boxedPrim args = .values results next trace) :
+    ∃ v, results = [v] ∧ ReprOf .Term v := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · cases o <;> cases evaluated
+  · cases o <;> cases evaluated
+  · rw [Prim.eval_boxedPrim] at evaluated
+    cases mixed : mixedArithmetic o.floatOp o.eval a b with
+    | none =>
+      rw [mixed] at evaluated
+      cases evaluated
+    | some v =>
+      rw [mixed] at evaluated
+      cases evaluated
+      refine ⟨v, rfl, ?_⟩
+      unfold mixedArithmetic at mixed
+      split at mixed
+      · cases mixed
+        trivial
+      · obtain ⟨⟨bits, rfl⟩, -, -⟩ := mixedFloat_some mixed
+        trivial
+  · cases o <;> cases evaluated
+
+private theorem fixnum_result {o : I64Op} {runtime : Runtime World} {caller : Nat}
+    {process next : Process World} {trace : Trace} {args results : List FullVal}
+    (evaluated : Prim.eval runtime caller process (.fixnumChecked o) args =
+      .values results next trace) :
+    ∃ v, results = [v] ∧ ReprOf .Term v := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · cases evaluated
+  · cases evaluated
+  · rw [Prim.eval_fixnumChecked] at evaluated
+    cases fast : fixnumArith o a b with
+    | none =>
+      rw [fast] at evaluated
+      cases evaluated
+    | some v =>
+      rw [fast] at evaluated
+      cases evaluated
+      obtain ⟨x, y, -, -, rfl, -⟩ := fixnumArith_some fast
+      exact ⟨_, rfl, trivial⟩
+  · cases evaluated
+
+/-- Results of the arithmetic primitives the lowering emits: `Term` arithmetic gives a term
+(an integer, or a float from mixed arithmetic), `I64` arithmetic a raw integer. -/
 theorem arith_result {op : Prim} {runtime : Runtime World} {caller : Nat}
     {process next : Process World} {trace : Trace} {args results : List FullVal}
     (evaluated : Prim.eval runtime caller process op args = .values results next trace) :
-    (op = .add ∨ op = .sub ∨ op = .mul → ∃ n, results = [.int n]) ∧
+    (op = .add ∨ op = .sub ∨ op = .mul ∨ (∃ o, op = .fixnumChecked o) →
+      ∃ v, results = [v] ∧ ReprOf .Term v) ∧
     (∀ o, op = .wrapI64 o ∨ op = .checkedI64 o → ∃ n, results = [.i64 n]) := by
   constructor
-  · rintro (rfl | rfl | rfl) <;>
-      rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> (try (cases evaluated)) <;>
-      (cases a <;> try solve | cases evaluated) <;>
-      (cases b <;> try solve | cases evaluated) <;>
-      exact ⟨_, ((PrimOutcome.values.inj evaluated).1).symm⟩
+  · rintro (rfl | rfl | rfl | ⟨o, rfl⟩)
+    · exact boxed_result (o := .add) evaluated
+    · exact boxed_result (o := .sub) evaluated
+    · exact boxed_result (o := .mul) evaluated
+    · exact fixnum_result evaluated
   · rintro o (rfl | rfl) <;>
       rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> (try (cases evaluated)) <;>
       (cases a <;> try solve | cases evaluated) <;>
@@ -122,7 +167,8 @@ theorem arith_lowering {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {pb 
     (compiled : CoreToFullSsa.instr f base entry opcode link = some (.prim pb)) :
     pb.replacements = [slot entry dst] ∧
       ((TyIs f dst .I64 ∧ ∃ o, pb.op = .wrapI64 o ∨ pb.op = .checkedI64 o) ∨
-        (¬ TyIs f dst .I64 ∧ (pb.op = .add ∨ pb.op = .sub ∨ pb.op = .mul))) := by
+        (¬ TyIs f dst .I64 ∧
+          (pb.op = .add ∨ pb.op = .sub ∨ pb.op = .mul ∨ ∃ o, pb.op = .fixnumChecked o))) := by
   have reps : pb.replacements = [slot entry dst] := by
     rw [(CoreToFullSsa.instr_prim_info compiled).1]
     rcases shape with rfl | rfl | rfl <;> rfl
@@ -171,10 +217,10 @@ theorem RegsTyped.commit_arith {sigs : Sigs} {site : SourcePoint f} {opcode : ss
     · obtain ⟨n, rfl⟩ := rawR o op
       cases Option.some.inj hv
       exact ⟨_, i64, trivial⟩
-    · obtain ⟨n, rfl⟩ := boxedR op
+    · obtain ⟨v, rfl, repr⟩ := boxedR op
       cases Option.some.inj hv
       rcases intLike with rfl | rfl
-      · exact ⟨_, tyDst, trivial⟩
+      · exact ⟨_, tyDst, repr⟩
       · exact absurd tyDst notI64
 
 /-- **F1: `BoxI64` / `UnboxI64`** keep the typing. -/

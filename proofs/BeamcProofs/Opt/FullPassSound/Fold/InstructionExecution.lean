@@ -134,7 +134,7 @@ private theorem arithmetic_unreachable_failure (runtime : Runtime World) (state 
       exact remove_unreachable_failure_wrap rfl safe
     · rename_i h
       simp only [h, Bool.false_eq_true, ite_false] at safe ⊢
-      exact remove_unreachable_failure safe
+      exact remove_unreachable_failure_boxed (by cases op <;> rfl) rfl safe
 
 /-- The actual folded instruction has the same reference transition after
 relocation when its reachable operands and results realize the facts. -/

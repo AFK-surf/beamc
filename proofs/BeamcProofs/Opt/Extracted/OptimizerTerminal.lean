@@ -32,7 +32,7 @@ private def primitiveHasNoTerminal : PrimOutcome World → Prop
 
 section
 open private evalIndependent consume arithmetic divRem mapGetMany mapPutMany floatArith consumeDecoded
-  bsGetFloatAt from BeamcProofs.Spec.FullPrim
+  bsGetFloatAt fixnumCheckedOutcome from BeamcProofs.Spec.FullPrim
 
 private theorem map_put_many_terminal (exactOnly : Bool) (process : Process World)
     (entries : List (FullVal × FullVal)) (args : List FullVal) :
@@ -57,8 +57,9 @@ private theorem eval_independent_terminal (runtime : Runtime World) (process : P
     | rfl
     | trivial
     | (unfold consume; repeat first | rfl | trivial | split)
-    | (unfold arithmetic; split <;> (first | rfl | trivial))
+    | (unfold arithmetic; repeat first | rfl | trivial | split)
     | (unfold divRem; repeat first | rfl | trivial | split)
+    | (unfold fixnumCheckedOutcome; repeat first | rfl | trivial | split)
     | (unfold mapGetMany; repeat first | rfl | trivial | split)
     | (unfold floatArith; dsimp only; repeat first | rfl | trivial | split)
     | (unfold consumeDecoded; repeat first | rfl | trivial | split)

@@ -551,6 +551,25 @@ theorem arith_proven_small_sound (op : Std.U8) (l r : VF) :
     · simp only [WP.spec_ok]; intro f hf; cases hf
     · split <;> simp only [WP.spec_ok] <;> intro f hf <;> cases hf
 
+/-- A proven-small result needs integer-range facts for both operands. -/
+theorem arith_proven_small_operands (op : Std.U8) (l r : VF) :
+    opt.facts.arith_proven_small op l r ⦃ res => ∀ f, res = some f →
+      (∃ lo hi, l = .SmallInt lo hi) ∧ (∃ lo hi, r = .SmallInt lo hi) ⦄ := by
+  by_cases hs : ∃ a0 a1 b0 b1, l = .SmallInt a0 a1 ∧ r = .SmallInt b0 b1
+  · obtain ⟨a0, a1, b0, b1, rfl, rfl⟩ := hs
+    apply WP.spec_mono (arith_proven_small_sound op _ _)
+    intro _ _ _ _
+    exact ⟨⟨_, _, rfl⟩, ⟨_, _, rfl⟩⟩
+  · unfold opt.facts.arith_proven_small
+    rw [int_range_eq, int_range_eq]
+    simp only [bind_tc_eq, bind_ok]
+    have : (match l with | .SmallInt lo hi => some (lo, hi) | _ => none) = none ∨
+        (match r with | .SmallInt lo hi => some (lo, hi) | _ => none) = none := by
+      cases l <;> cases r <;> first | exact absurd ⟨_, _, _, _, rfl, rfl⟩ hs | (left; rfl) | (right; rfl)
+    rcases this with h | h <;> rw [h]
+    · simp only [WP.spec_ok]; intro f hf; cases hf
+    · split <;> simp only [WP.spec_ok] <;> intro f hf <;> cases hf
+
 /-- Corollary: a proven-small arithmetic result fits a signed 64-bit integer. -/
 theorem arith_proven_small_no_i64_overflow (op : Std.U8) (l r : VF) :
     opt.facts.arith_proven_small op l r ⦃ res => ∀ f, res = some f →

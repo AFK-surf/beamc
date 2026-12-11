@@ -37,9 +37,12 @@ def PureOutcome.at (process : Process World) : PureOutcome → PrimOutcome World
 
 def badarithExc : Exception := ⟨.error, .atom atomBadarith, .nil⟩
 
-def pureArith (f : Int → Int → Int) : List FullVal → PureOutcome
-  | [.int a, .int b] => .values [.int (f a b)]
-  | [_, _] => .failed badarithExc
+/-- Mixed integer and float arithmetic, as `Spec.mixedArithmetic`. -/
+def pureArith (op : FloatOp) (f : Int → Int → Int) : List FullVal → PureOutcome
+  | [a, b] =>
+    match mixedArithmetic op f a b with
+    | some value => .values [value]
+    | none => .failed badarithExc
   | _ => .malformed
 
 def pureDivRem (rem raw : Bool) : List FullVal → PureOutcome
@@ -62,9 +65,9 @@ def pureDivRem (rem raw : Bool) : List FullVal → PureOutcome
 process. Every other primitive is `malformed` here. -/
 def pureEval : Prim → List FullVal → PureOutcome
   | .move, [value] => .values [value]
-  | .add, args => pureArith (· + ·) args
-  | .sub, args => pureArith (· - ·) args
-  | .mul, args => pureArith (· * ·) args
+  | .add, args => pureArith .add (· + ·) args
+  | .sub, args => pureArith .sub (· - ·) args
+  | .mul, args => pureArith .mul (· * ·) args
   | .intDiv raw, args => pureDivRem false raw args
   | .intRem raw, args => pureDivRem true raw args
   | .unboxI64, [.int value] =>
@@ -87,6 +90,10 @@ def pureEval : Prim → List FullVal → PureOutcome
     | none => .malformed
   | .consHead, [.cons head _] => .values [head]
   | .consTail, [.cons _ tail] => .values [tail]
+  | .fixnumChecked op, [a, b] =>
+    match fixnumArith op a b with
+    | some value => .values [value]
+    | none => .failed badarithExc
   | _, _ => .malformed
 
 /-- The primitive and argument list an `Op(o, a, b)` node stands for, given the values

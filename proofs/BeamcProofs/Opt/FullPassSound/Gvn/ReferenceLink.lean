@@ -168,17 +168,21 @@ private theorem primitive_body_arithmetic {f : ssa.SsaFunction} {base : Nat}
     (lowered : (do
       let exit ← continuationImpl f base failure
       let translated := if isI64Impl f dst then (if failure.isNone then .wrapI64 op else .checkedI64 op) else
-        match op with
-        | .add => .add
-        | .sub => .sub
-        | .mul => .mul
+        if failure.isNone then
+          match op with
+          | .add => .add
+          | .sub => .sub
+          | .mul => .mul
+        else .fixnumChecked op
       some (operationImpl entry translated dst [CoreToFullSsa.operand entry lhs,
         CoreToFullSsa.operand entry rhs] exit)) = some actual) :
     KeyedReferenceResult source entry actual := by
   apply primitive_body_from_continuation ?_ defined destination reads lowered
   split
   · split <;> rfl
-  · cases op <;> rfl
+  · split
+    · cases op <;> rfl
+    · rfl
 
 private theorem primitive_body_division {f : ssa.SsaFunction} {base : Nat}
     {source : ssa.SsaInstr} {entry : List ssa.ValId} {remainder : Bool}
@@ -320,13 +324,17 @@ private def isRawKeyType : Option ssa.ValType → Bool
   | _ => false
 
 /-- Raw arithmetic without an overflow exit wraps; with an exit it is checked.
-The key's `c` field records the exit (`gvn.rs` `exit_code`). -/
+`Term` arithmetic without an exit is the full Erlang operation; with an exit it
+is the fixnum fast path. The key's `c` field records the exit (`gvn.rs`
+`exit_code`). -/
 private def selectedArithmetic (ty : Option ssa.ValType) (exitFree : Bool) (op : I64Op) : Prim :=
   if isRawKeyType ty then (if exitFree then .wrapI64 op else .checkedI64 op) else
-    match op with
-    | .add => .add
-    | .sub => .sub
-    | .mul => .mul
+    if exitFree then
+      match op with
+      | .add => .add
+      | .sub => .sub
+      | .mul => .mul
+    else .fixnumChecked op
 
 private def keySmallValue (ty : Option ssa.ValType) (value : Int) : Option FullVal :=
   match ty with
@@ -374,7 +382,7 @@ def keyArgumentsAgree (op : Prim) (actual canonical : List Operand) : Prop :=
   actual = canonical ∨
     ∃ left right, actual = [left, right] ∧ canonical = [right, left] ∧
       op ∈ [Prim.add, .mul, .checkedI64 .add, .checkedI64 .mul, .cmpI64Eq, .cmpI64EqTerm,
-        .wrapI64 .add, .wrapI64 .mul]
+        .wrapI64 .add, .wrapI64 .mul, .fixnumChecked .add, .fixnumChecked .mul]
 
 private theorem widen_back (id : Std.U32) : UScalar.cast .U32 (UScalar.cast .U64 id) = id := by
   apply UScalar.eq_of_val_eq
@@ -747,11 +755,9 @@ private theorem boxed_swap (runtime : Runtime World) (modAtom : Nat) (process : 
     Prim.eval runtime modAtom process .add [left, right] =
       Prim.eval runtime modAtom process .add [right, left] ∧
     Prim.eval runtime modAtom process .mul [left, right] =
-      Prim.eval runtime modAtom process .mul [right, left] := by
-  cases left <;> cases right
-  all_goals first
-    | exact boxed_add_mul_operand_order runtime modAtom process _ _
-    | exact ⟨rfl, rfl⟩
+      Prim.eval runtime modAtom process .mul [right, left] :=
+  ⟨Prim.eval_add_swap runtime modAtom process left right,
+    Prim.eval_mul_swap runtime modAtom process left right⟩
 
 private theorem checked_swap (runtime : Runtime World) (modAtom : Nat) (process : Process World)
     (op : I64Op) (left right : FullVal) (commutative : op = .add ∨ op = .mul) :
@@ -805,7 +811,7 @@ theorem evaluateExpression_keyArgumentsAgree {op : Prim} {actual canonical : Lis
     some (op.eval runtime modAtom process [second, first])
   apply congrArg some
   simp only [List.mem_cons, List.not_mem_nil, or_false] at sorted
-  rcases sorted with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases sorted with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact (boxed_swap runtime modAtom process _ _).1
   · exact (boxed_swap runtime modAtom process _ _).2
   · exact checked_swap runtime modAtom process .add _ _ (.inl rfl)
@@ -814,6 +820,8 @@ theorem evaluateExpression_keyArgumentsAgree {op : Prim} {actual canonical : Lis
   · exact equality_swap true runtime modAtom process _ _
   · exact wrap_swap runtime modAtom process .add _ _ (.inl rfl)
   · exact wrap_swap runtime modAtom process .mul _ _ (.inr rfl)
+  · exact Prim.eval_fixnumChecked_swap runtime modAtom process (.inl rfl) _ _
+  · exact Prim.eval_fixnumChecked_swap runtime modAtom process (.inr rfl) _ _
 
 /-- Reference primitives with the same production key agree on every
 register file. Their result slots and continuation addresses may differ. -/

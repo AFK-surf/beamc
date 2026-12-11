@@ -178,17 +178,12 @@ theorem arithmetic_raise {runtime : Runtime World} {source : LiftGuard.SourcePro
       some (.reference (.prim ⟨LiftControl.arithmeticPrim op, targetArgs, [targetDst], none⟩)))
     (sourceRead : sourceArgs.mapM (FullBeam.Src.read s.frame.regs) = some [lhs, rhs])
     (targetRead : targetArgs.mapM (FullSsa.Operand.read t.frame.regs) = some [lhs, rhs])
-    (nonInteger : ∀ x y, lhs ≠ .int x ∨ rhs ≠ .int y) :
+    (fails : LiftControl.arithmeticResult op lhs rhs = none) :
     let exc : Exception := ⟨.error, .atom atomBadarith, .nil⟩
     LiftGuard.sourceStep runtime source s = s.raise exc ∧ LiftSsaExt.step runtime program t = t.raise exc := by
   have arithmetic := arithmetic_steps runtime source program s t op sourceArgs targetArgs
     sourceDst targetDst lhs rhs sourceAt targetAt sourceRead targetRead
-  cases lhs <;> first
-  | exact arithmetic
-  | rename_i x
-    cases rhs <;> first
-    | exact arithmetic
-    | rename_i y
-      exact False.elim ((nonInteger x y).elim (· rfl) (· rfl))
+  simp only [fails] at arithmetic
+  exact arithmetic
 
 end BeamcProofs.Sim.BeamToSsa.LiftReachableFrames

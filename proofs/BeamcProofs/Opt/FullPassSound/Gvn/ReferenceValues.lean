@@ -23,6 +23,7 @@ theorem numbered_success_is_quiet (op : Prim) (numbered : op.valueNumberable = t
   all_goals unfoldPrimitive evalIndependent at evaluated
   all_goals unfoldPrimitive arithmetic at evaluated
   all_goals unfoldPrimitive divRem at evaluated
+  all_goals unfoldPrimitive fixnumCheckedOutcome at evaluated
   all_goals repeat' first
     | contradiction
     | cases evaluated; exact ⟨rfl, rfl⟩

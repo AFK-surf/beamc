@@ -180,7 +180,7 @@ theorem by_fact_wrap_eq (hold : FactsHold table E) {o w : Nat} {op : I64Op}
 `SmallInt` fact on a `Term`-typed value, the value is a boxed integer. -/
 theorem term_arith_no_fail {o : Nat} (code : o = 1 ∨ o = 2 ∨ o = 13) (a b : Int) :
     failsOp o (.int a) (some (.int b)) = some false := by
-  rcases code with rfl | rfl | rfl <;> simp [failsOp, opRow, pureEval, pureArith]
+  rcases code with rfl | rfl | rfl <;> simp [failsOp, opRow, pureEval, pureArith, mixedArithmetic]
 
 /-- **Branch folding, raw condition.** A raw boolean whose fact is the atom `id` is
 `id = 1` (`ATOM_TRUE = 1`). -/

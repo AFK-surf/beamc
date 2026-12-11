@@ -23,6 +23,7 @@ local macro "unfoldPrimitive " helper:ident : tactic => do
 
 private abbrev consume := primitiveHelper% consume
 private abbrev arithmetic := primitiveHelper% arithmetic
+private abbrev fixnumCheckedOutcome := primitiveHelper% fixnumCheckedOutcome
 private abbrev divRem := primitiveHelper% divRem
 private abbrev mapGetMany := primitiveHelper% mapGetMany
 private abbrev mapPutMany := primitiveHelper% mapPutMany
@@ -51,13 +52,25 @@ private theorem consume_budget (process : Process World) (budget : Nat) (arg : F
   split <;> try rfl
   split <;> rfl
 
-private theorem arithmetic_budget (process : Process World) (budget : Nat)
+private theorem arithmetic_budget (process : Process World) (budget : Nat) (op : FloatOp)
     (operation : Int → Int → Int) (args : List FullVal) :
-    arithmetic operation { process with reds := budget } args =
-      outcomeBudget budget (arithmetic operation process args) := by
+    arithmetic op operation { process with reds := budget } args =
+      outcomeBudget budget (arithmetic op operation process args) := by
   unfold arithmetic
   unfoldPrimitive arithmetic
-  split <;> rfl
+  split
+  · split <;> rfl
+  · rfl
+
+private theorem fixnumChecked_budget (process : Process World) (budget : Nat) (op : I64Op)
+    (args : List FullVal) :
+    fixnumCheckedOutcome op { process with reds := budget } args =
+      outcomeBudget budget (fixnumCheckedOutcome op process args) := by
+  unfold fixnumCheckedOutcome
+  unfoldPrimitive fixnumCheckedOutcome
+  split
+  · split <;> rfl
+  · rfl
 
 private theorem divRem_budget (process : Process World) (budget : Nat) (rem raw : Bool)
     (args : List FullVal) :
@@ -134,6 +147,7 @@ private theorem independent_budget (runtime : Runtime World) (process : Process 
   all_goals first
     | rfl
     | apply arithmetic_budget
+    | apply fixnumChecked_budget
     | apply divRem_budget
     | apply mapGet_budget
     | apply mapPut_budget

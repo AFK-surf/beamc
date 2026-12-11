@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.ReferenceTransfers
 import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticExecution
 import BeamcProofs.Opt.FullPassSound.Fold.DivisionExecution
 import BeamcProofs.Opt.FullPassSound.Fold.FactMaterialization
+import BeamcProofs.Opt.FullPassSound.Fold.FactRanges
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -27,7 +28,8 @@ variable {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
   {left right learned : witness.ValFact}
 
 def loweredArithmetic (raw exitFree : Bool) (op : I64Op) : Prim :=
-  if raw then (if exitFree then .wrapI64 op else .checkedI64 op) else boxedArithmetic op
+  if raw then (if exitFree then .wrapI64 op else .checkedI64 op) else
+    if exitFree then boxedArithmetic op else .fixnumChecked op
 
 theorem loweredArithmetic_wrap {raw exitFree : Bool} {op op' : I64Op}
     (h : loweredArithmetic raw exitFree op = .wrapI64 op') : exitFree = true := by
@@ -39,12 +41,39 @@ theorem arithmetic_success {op : I64Op} {raw exitFree : Bool} {a b value : FullV
     ArithmeticValues op (loweredArithmetic raw exitFree op) [a, b] value ∧ after = before ∧ trace = [] := by
   cases raw with
   | false =>
-    cases op <;> cases a <;> try solve | cases eval
-    all_goals
-      cases b <;> try solve | cases eval
-    all_goals
-      cases eval
-      exact ⟨.boxed _ _, rfl, rfl⟩
+    cases exitFree with
+    | true =>
+      change (boxedArithmetic op).eval runtime caller before [a, b] = _ at eval
+      change ArithmeticValues op (boxedArithmetic op) [a, b] value ∧ _
+      have evaluated := eval
+      rw [boxedArithmetic_eq, Prim.eval_boxedPrim] at evaluated
+      by_cases ints : ∃ x y, a = .int x ∧ b = .int y
+      · obtain ⟨x, y, rfl, rfl⟩ := ints
+        change PrimOutcome.values [.int (op.eval x y)] before [] = _ at evaluated
+        cases evaluated
+        exact ⟨.boxed _ _, rfl, rfl⟩
+      · rw [mixedArithmetic_float ints] at evaluated
+        cases mixed : mixedFloat op.floatOp a b with
+        | none =>
+          rw [mixed] at evaluated
+          cases evaluated
+        | some result =>
+          rw [mixed] at evaluated
+          cases evaluated
+          exact ⟨.mixed _ _ _ ints mixed, rfl, rfl⟩
+    | false =>
+      change (Prim.fixnumChecked op).eval runtime caller before [a, b] = _ at eval
+      change ArithmeticValues op (.fixnumChecked op) [a, b] value ∧ _
+      rw [Prim.eval_fixnumChecked] at eval
+      cases fast : fixnumArith op a b with
+      | none =>
+        rw [fast] at eval
+        cases eval
+      | some result =>
+        rw [fast] at eval
+        cases eval
+        obtain ⟨x, y, rfl, rfl, rfl, fits⟩ := fixnumArith_some fast
+        exact ⟨.fixnum x y fits, rfl, rfl⟩
   | true =>
     cases exitFree with
     | true =>
@@ -109,12 +138,12 @@ theorem reference_unchecked_raw_body {link : CoreToFullSsa.Link} {entry : List s
   simp only [isRaw, ↓reduceIte] at calculation
   exact (Option.some.inj calculation).symm
 
-/-- The boxed operation being materialized uses the source boxed operands
-and writes the mathematical result. Its old continuation is unused. -/
+/-- The exit-free boxed operation being materialized uses the source boxed
+operands and writes the mathematical result. -/
 theorem boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
-    {op : I64Op} {failure : Option ssa.BlockId} {body : PrimBlock} {state : State World}
+    {op : I64Op} {body : PrimBlock} {state : State World}
     {a b : Int}
-    (compiled : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link =
+    (compiled : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs none) link =
       some (.prim body))
     (typed : f.val_types.val[dst.val]? = some .Term)
     (readLeft : (operand entry lhs).read state.frame.regs = some (.int a))
@@ -130,6 +159,31 @@ theorem boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : Li
   cases Block.prim.inj atBody
   exact ⟨[.int a, .int b], .int (op.eval a b), by simp [readLeft, readRight],
     boxed_arithmetic_eval op a b runtime _ _, typed⟩
+
+/-- A checked boxed operation whose overflow the fold cleared stays on the
+fixnum fast path: the certified operand facts are fixnum ranges. -/
+theorem checked_boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+    {op : I64Op} {failure : ssa.BlockId} {body : PrimBlock} {state : State World} {a b : Int}
+    (compiled : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs (some failure))
+      link = some (.prim body))
+    (typed : f.val_types.val[dst.val]? = some .Term)
+    (readLeft : (operand entry lhs).read state.frame.regs = some (.int a))
+    (readRight : (operand entry rhs).read state.frame.regs = some (.int b))
+    (certified : opt.facts.arith_proven_small (i64ArithmeticCode op) left right = ok (some learned))
+    (formedLeft : FactWellFormed left) (formedRight : FactWellFormed right)
+    (leftValid : gamma left (.int a)) (rightValid : gamma right (.int b)) :
+    ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+      body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
+      MaterializationRep f dst value := by
+  obtain ⟨exit, atBody⟩ := reference_arithmetic_body compiled
+  have isBoxed : (coreLowering% isI64) f dst = false := by
+    change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
+    rw [typed]
+  rw [isBoxed] at atBody
+  cases Block.prim.inj atBody
+  exact ⟨[.int a, .int b], .int (op.eval a b), by simp [readLeft, readRight],
+    fixnum_checked_eval op (fixnum_of_proven_small certified formedLeft formedRight leftValid rightValid)
+      runtime _ _, typed⟩
 
 /-- For raw arithmetic the production range proof is needed before the
 singleton result fact can be used. A checked primitive may otherwise fail

@@ -45,7 +45,8 @@ private def arithEvalI (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValI
     (op : I64Op) (dst lhs rhs : ssa.ValId) (fail : Option ssa.BlockId) : Option Block :=
   Option.bind (contEvalI f base fail) fun exit =>
     let pr := if isI64EvalI f dst then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op) else
-      match op with | .add => .add | .sub => .sub | .mul => .mul
+      if fail.isNone then (match op with | .add => .add | .sub => .sub | .mul => .mul)
+      else Prim.fixnumChecked op
     some (Block.prim ⟨pr, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
       [CoreToFullSsa.slot entry dst], exit⟩)
 
@@ -72,7 +73,8 @@ private theorem arithEvalI_spec {f : ssa.SsaFunction} {base : Nat} {entry : List
     ∃ ex, contEvalI f base fail = some ex ∧
       blk = Block.prim ⟨if isI64EvalI f dst
           then (if fail.isNone then Prim.wrapI64 op else Prim.checkedI64 op)
-          else match op with | .add => .add | .sub => .sub | .mul => .mul,
+          else if fail.isNone then (match op with | .add => .add | .sub => .sub | .mul => .mul)
+            else Prim.fixnumChecked op,
         [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
         [CoreToFullSsa.slot entry dst], ex⟩ := by
   unfold arithEvalI at h
@@ -297,20 +299,10 @@ private theorem termArith_eval_no_i64 {World : Type} {runtime : Runtime World}
     (heval : (match op with | .add => Prim.add | .sub => Prim.sub | .mul => Prim.mul).eval
       runtime m proc vals = .values results proc' tr)
     (hmem : v ∈ results) (hv : v = .i64 a) : False := by
-  have hres : ∃ z : Int, results = [.int z] := by
-    cases op <;> (
-      rcases vals with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-      · change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval
-      · cases x <;> (change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval)
-      · cases x <;> cases y <;> first
-          | (change PrimOutcome.failed _ _ = PrimOutcome.values results proc' tr at heval; cases heval)
-          | exact ⟨_, (PrimOutcome.values.inj heval).1.symm⟩
-      · cases x <;> (try (change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval))
-        cases y <;> (change PrimOutcome.malformed = PrimOutcome.values results proc' tr at heval; cases heval))
-  rcases hres with ⟨z, rfl⟩
+  obtain ⟨w, rfl, hw⟩ := Prim.eval_boxed_arith_values runtime m proc op heval
   simp only [List.mem_singleton] at hmem
-  rw [hmem] at hv
-  cases hv
+  subst hmem
+  rcases hw with ⟨z, rfl⟩ | ⟨bits, rfl⟩ <;> cases hv
 
 /-! ### Site Handler 4a: `unboxInts_site_aligned_instr` -/
 
@@ -851,7 +843,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
         have hvtD := env.after_valTypes_eq hdP.1
         obtain ⟨_, _, hS⟩ := arithEvalI_spec hprojS
         obtain ⟨_, _, hT⟩ := arithEvalI_spec hprojT
-        exact hprimS _ _ [dst] hS hT (by simp only [isI64EvalI, hvtD]; rfl)
+        exact hprimS _ _ [dst] hS hT (by simp only [isI64EvalI, hvtD])
           (by simpa using unboxIntsRegs_read_orig_list env hregs (us := [lhs, rhs]) (by simp [hlLt, hrLt]))
           rfl rfl (by simp [verifierDestinations])
       | IntDiv dst lhs rhs fail =>

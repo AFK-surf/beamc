@@ -30,11 +30,34 @@ theorem boxed_arithmetic_eval (op : I64Op) (left right : Int)
       .values [.int (op.eval left right)] process [] := by
   cases op <;> rfl
 
-/-- A range certificate supplies the successful integer evaluation for each
-representation of the production operation. -/
+theorem boxedArithmetic_eq (op : I64Op) : boxedArithmetic op = op.boxedPrim := by
+  cases op <;> rfl
+
+/-- The fast path of checked `Term` arithmetic on two fixnums with a fixnum
+result. -/
+theorem fixnum_checked_eval (op : I64Op) {left right : Int}
+    (fits : fixMin ≤ left ∧ left ≤ fixMax ∧ fixMin ≤ right ∧ right ≤ fixMax ∧
+      fixMin ≤ op.eval left right ∧ op.eval left right ≤ fixMax)
+    (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    Prim.eval runtime caller process (.fixnumChecked op) [.int left, .int right] =
+      .values [.int (op.eval left right)] process [] := by
+  rw [Prim.eval_fixnumChecked]
+  simp only [fixnumArith, if_pos fits]
+
+/-- The successful evaluations of the arithmetic primitives the lowering
+selects. -/
 inductive ArithmeticValues (op : I64Op) : Prim → List FullVal → FullVal → Prop where
   | boxed (left right : Int) :
       ArithmeticValues op (boxedArithmetic op) [.int left, .int right] (.int (op.eval left right))
+  /-- Exit-free boxed arithmetic with a float operand: OTP mixed arithmetic. -/
+  | mixed (a b value : FullVal) (notInts : ¬ ∃ x y, a = .int x ∧ b = .int y)
+      (eval : mixedFloat op.floatOp a b = some value) :
+      ArithmeticValues op (boxedArithmetic op) [a, b] value
+  /-- Checked `Term` arithmetic: the fixnum fast path. -/
+  | fixnum (left right : Int)
+      (fits : fixMin ≤ left ∧ left ≤ fixMax ∧ fixMin ≤ right ∧ right ≤ fixMax ∧
+        fixMin ≤ op.eval left right ∧ op.eval left right ≤ fixMax) :
+      ArithmeticValues op (.fixnumChecked op) [.int left, .int right] (.int (op.eval left right))
   | raw (left right : Int64) :
       ArithmeticValues op (.checkedI64 op) [.i64 left, .i64 right]
         (.i64 (Int64.ofInt (op.eval left.toInt right.toInt)))
@@ -56,6 +79,9 @@ theorem arithmetic_values_eval {op : I64Op} {primitive : Prim} {args : List Full
     Prim.eval runtime caller process primitive args = .values [value] process [] := by
   cases values with
   | boxed left right => exact boxed_arithmetic_eval op left right runtime caller process
+  | mixed a b value notInts eval =>
+    rw [boxedArithmetic_eq, Prim.eval_boxedPrim, mixedArithmetic_float notInts, eval]
+  | fixnum left right fits => exact fixnum_checked_eval op fits runtime caller process
   | raw left right =>
     exact checked_i64_eval_of_facts op left right certified (leftValid left right rfl)
       (rightValid left right rfl) runtime caller process
@@ -101,6 +127,29 @@ theorem remove_unreachable_failure_wrap {runtime : Runtime World} {s : State Wor
         body.op.eval runtime s.currentModule s.process args := by
       rw [isChecked]
       exact Prim.eval_wrapI64_of_not_failed (fun e p t => by
+        have := safe args e p t read
+        rwa [isChecked] at this)
+    simp only [same]
+    cases eval : body.op.eval runtime s.currentModule s.process args with
+    | values => simp only [eval]
+    | malformed => simp only [eval]
+    | failed => exact (safe args _ _ _ read eval).elim
+
+/-- Clearing the failure continuation of checked `Term` arithmetic that
+cannot take it here, and making it the full Erlang operation, keeps the step. -/
+theorem remove_unreachable_failure_boxed {runtime : Runtime World} {s : State World}
+    {body : PrimBlock} {op : I64Op} {boxed : Prim} (isBoxed : boxed = op.boxedPrim)
+    (isChecked : body.op = .fixnumChecked op) (safe : PrimitiveCannotFail runtime s body) :
+    execPrim runtime s { body with op := boxed, failBlock := none } = execPrim runtime s body := by
+  subst isBoxed
+  simp only [execPrim]
+  cases read : body.args.mapM (Operand.read s.frame.regs) with
+  | none => rfl
+  | some args =>
+    have same : Prim.eval runtime s.currentModule s.process op.boxedPrim args =
+        body.op.eval runtime s.currentModule s.process args := by
+      rw [isChecked]
+      exact Prim.eval_boxedPrim_of_not_failed (fun e p t => by
         have := safe args e p t read
         rwa [isChecked] at this)
     simp only [same]

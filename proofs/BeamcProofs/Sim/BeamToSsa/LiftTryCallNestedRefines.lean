@@ -47,7 +47,7 @@ private theorem raises (stage : Stage) (value : FullVal) (extra : Nat) :
     LiftSsaExt.step runtime (code stage) (target stage value extra (faultIndex stage)) =
       (target stage value extra (faultIndex stage)).raise badarith :=
   arithmetic_raise (op := .Add) (source_arithmetic value extra) (target_arithmetic stage value extra)
-    rfl (target_read stage value extra) (fun _ _ => .inl (by intro impossible; cases impossible))
+    rfl (target_read stage value extra) rfl
 
 theorem source_unwinds (_stage : Stage) (value : FullVal) (extra : Nat) :
     sourceStep runtime raw (source value extra 10) = .next [] (beamCaught value (extra + 1)) :=
