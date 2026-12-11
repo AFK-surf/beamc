@@ -8,9 +8,10 @@
   caller's resume op; that this address is where op `fr.retOp` is laid out is the layout witness's
   job (B2 V1.9), as for the call ops.
 * `retTop` / `xret` / `xretTop`: the same ISA run ends at `raOf arch m` with the return register
-  unchanged (`retTop`); `TailJmpInd` to `beamc_xret` reaches the trampoline with every register
-  unchanged (`xret` / `xretTop`), after which the trampoline (R-RT-XENTRY, trusted runtime code)
-  loads `x_regs[0]` and returns.
+  unchanged (`retTop`); `TailJmpInd` to `beamc_xret` reaches it with every register unchanged
+  (`xret` / `xretTop`). `beamc_xret` is compiled code in the same text, after the functions
+  (`encode_xret`: `mov rax, [r15 + X_REGS]; ret` on x86-64), not runtime code: its two
+  instructions load `x_regs[0]` and return.
 * `Trap` (`MachEvStep.trap`, `.fault`): the production `ud2` / `brk #0` leaves the ISA with no
   step at all.
 
