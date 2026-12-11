@@ -190,9 +190,96 @@ fn term_kind(t: &SsaTerm) -> String {
     format!("{t:?}").chars().take_while(|c| c.is_alphanumeric()).collect()
 }
 
+/// What a CFG-preserving rewrite did, by row (harness `shape` histogram for fold / peephole):
+/// the set of rewrite kinds found between `f` and `g` with the same value ids.
+fn shape_features(f: &SsaFunction, g: &SsaFunction) -> String {
+    use std::collections::{BTreeSet, HashMap};
+    let mut fdef: HashMap<u32, &SsaInstr> = HashMap::new();
+    for b in &f.blocks {
+        for r in &b.instrs {
+            let mut ds = Vec::new();
+            ir::instr_defs(r, &mut ds);
+            for d in ds {
+                fdef.insert(d.0, r);
+            }
+        }
+    }
+    let mut gdef: HashMap<u32, &SsaInstr> = HashMap::new();
+    for b in &g.blocks {
+        for r in &b.instrs {
+            let mut ds = Vec::new();
+            ir::instr_defs(r, &mut ds);
+            for d in ds {
+                gdef.insert(d.0, r);
+            }
+        }
+    }
+    let is_const = |v: &ValId| matches!(fdef.get(&v.0), Some(SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::ConstLiteral { .. } | SsaInstr::ConstFloatBits { .. }));
+    let mut out: BTreeSet<&'static str> = BTreeSet::new();
+    for (v, fr) in &fdef {
+        let gr = gdef.get(v);
+        match (fr, gr) {
+            (SsaInstr::UnboxI64 { src, .. }, Some(SsaInstr::ConstSmall { .. })) => {
+                out.insert(if is_const(src) { "unbox(lit)->const" } else { "unbox(x:fact)->const" });
+            }
+            (SsaInstr::BoxI64 { .. }, Some(SsaInstr::ConstSmall { .. })) => {
+                out.insert("box(x:fact)->const");
+            }
+            (SsaInstr::CallBif { .. }, Some(SsaInstr::Prim { .. })) => {
+                out.insert("CallBif->Prim Bif");
+            }
+            (SsaInstr::Prim { op: PrimOp::Cmp(_), .. }, Some(SsaInstr::CmpLt { .. } | SsaInstr::CmpEq { .. })) => {
+                out.insert("term Cmp->I64 Cmp on unboxed");
+            }
+            (SsaInstr::UnboxI64 { .. }, None) => {
+                out.insert("unbox removed (uses its source)");
+            }
+            (SsaInstr::Prim { op: PrimOp::FloatUnbox, .. }, None) => {
+                out.insert("FloatUnbox removed");
+            }
+            (SsaInstr::TupleGet { .. }, None) => {
+                out.insert("TupleGet removed (projection)");
+            }
+            (a, Some(b)) if format!("{a:?}") != format!("{b:?}") => {
+                out.insert("other row rewrite");
+            }
+            (_, None) => {
+                out.insert("other row removed");
+            }
+            _ => {}
+        }
+    }
+    for (b, fb) in f.blocks.iter().enumerate() {
+        let Some(gb) = g.blocks.get(b) else { continue };
+        if let (SsaTerm::Branch { cond, .. }, SsaTerm::Jump { .. }) = (&fb.term, &gb.term) {
+            let k = match fdef.get(&cond.0) {
+                Some(SsaInstr::Prim { op: PrimOp::Cmp(_), args, .. }) if args.len() == 2 && args[0] == args[1] => "branch pruned: x op x",
+                Some(SsaInstr::Prim { args, .. }) if !args.is_empty() && args.iter().all(is_const) => "branch pruned: test on literal",
+                Some(SsaInstr::Prim { .. }) => "branch pruned: test on value (fact)",
+                Some(SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. }) => "branch pruned: I64 compare (fact)",
+                _ => "branch pruned: other",
+            };
+            out.insert(k);
+        }
+        if let (SsaTerm::Switch { .. }, SsaTerm::Jump { .. }) = (&fb.term, &gb.term) {
+            out.insert("switch pruned");
+        }
+    }
+    out.into_iter().collect::<Vec<_>>().join(" + ")
+}
+
 /// Where the engine rejected, as a class key (harness `why` histogram).
 fn why_key(f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert, code: u8) -> String {
     let d = beamc_core::opt_verify::sim::check_paths_diag(f, g, c);
+    if code == 7 {
+        use beamc_core::ssa::verify::{verify_code, verify_code_reachable};
+        return format!(
+            "7 verify: g full {} g reachable {} f reachable {}",
+            verify_code(g),
+            verify_code_reachable(g),
+            verify_code_reachable(f)
+        );
+    }
     if d.code == 0 || d.code != code {
         return format!("{code} before paths (paths {})", d.code);
     }
@@ -881,6 +968,9 @@ impl Ctx {
                     let k = why_key(f, g, c, v);
                     dump_reject(&format!("{name}__{k}"), v, &self.module, f, g, c);
                     *cov.why.entry(k).or_default() += 1;
+                    if name.starts_with("fold") || name == "peephole" {
+                        *cov.why.entry(format!("shape: {}", shape_features(f, g))).or_default() += 1;
+                    }
                 } else {
                     dump_reject(name, v, &self.module, f, g, c);
                 }

@@ -716,6 +716,18 @@ pub fn cert_unroll(f: &SsaFunction, g: &SsaFunction, h: &Hints) -> Option<CutCer
     Some(cert)
 }
 
+fn find_eq_idx(eqs: &[(u32, ValExpr)], v: u32) -> u32 {
+    let mut i = 0;
+    let mut r = NONE;
+    while i < eqs.len() {
+        if eqs[i].0 == v && r == NONE {
+            r = i as u32;
+        }
+        i += 1;
+    }
+    r
+}
+
 /// The cuts of `cert` at whose `g` block `v` (defined in `g` block `def`: a parameter of it
 /// when `param`, else a row) is live in: a backward walk from every block using `v` over
 /// predecessors, not past `def` (a row's own block is never live-in).
@@ -961,29 +973,40 @@ pub fn cert_same_blocks(f: &SsaFunction, g: &SsaFunction, fv: Option<&FactView>)
         b += 1;
     }
     let mut c = build_with(f, g, &corr, fv)?;
-    let mut k = 0;
-    while k < c.cuts.len() {
-        let (gb, fb) = c.cuts[k];
-        if gb == fb {
-            c.inv[k].eqs = param_eqs(f, g, gb as usize);
-            // An unboxed / scalar-replaced param is only meaningful under its source's fact
-            // (`ValExpr` validity: fixnum for `UnboxI64`, float for `UnboxF64`, tuple arity for
-            // `TupleField`): state the stage input's fact of that source at the cut.
-            if let Some(fv) = fv {
-                let mut e = 0;
-                while e < c.inv[k].eqs.len() {
-                    let src = match &c.inv[k].eqs[e].1 {
-                        ValExpr::UnboxI64(v) | ValExpr::UnboxF64(v) | ValExpr::TupleField(v, _) => *v,
-                        _ => NONE,
-                    };
+    // Renamed block params (unbox / sroa_phis): each new g param holds an expression of the f
+    // param it replaced; state it at every cut where it is live (its own block's cut and, for
+    // a block dominating a loop, the cuts inside it), with its source's fact.
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let pe = param_eqs(f, g, b);
+        let mut e = 0;
+        while e < pe.len() {
+            let live = live_cuts(g, b, true, pe[e].0, &c);
+            let src = match &pe[e].1 {
+                ValExpr::UnboxI64(v) | ValExpr::UnboxF64(v) | ValExpr::TupleField(v, _) => *v,
+                _ => NONE,
+            };
+            let mut q = 0;
+            while q < live.len() {
+                let k = live[q] as usize;
+                if find_eq_idx(&c.inv[k].eqs, pe[e].0) == NONE {
+                    c.inv[k].eqs.push(pe[e].clone());
+                }
+                if let Some(fv) = fv {
                     if src != NONE && (src as usize) < fv.vals.len() && fv.vals[src as usize] != ValFact::Any {
                         let x = (src, fv.vals[src as usize]);
                         add_fact(&mut c.inv[k].facts, &x);
                     }
-                    e += 1;
                 }
+                q += 1;
             }
+            e += 1;
         }
+        b += 1;
+    }
+    let mut k = 0;
+    while k < c.inv.len() {
+        sort_eqs(&mut c.inv[k].eqs);
         k += 1;
     }
     Some(c)
