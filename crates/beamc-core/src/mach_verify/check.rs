@@ -2142,12 +2142,17 @@ impl<'a> Cx<'a> {
         while i < vs.len() {
             let v = vs[i];
             if self.konst[v.0 as usize] == NONE {
-                if let Some(PhysLoc::Reg(home)) = self.locs[v.0 as usize] {
-                    let m = st.regs[home as usize];
+                // Spike (P1): a spilled value's register copies too (home = its slot).
+                let home: usize = match self.locs[v.0 as usize] {
+                    Some(PhysLoc::Reg(h)) => h as usize,
+                    _ => 64,
+                };
+                let m = self.read_loc(st, v);
+                {
                     if m != NONE {
                         let mut r = 0;
                         while r < 64 {
-                            if r != home as usize && r != self.ri.ctx as usize && !self.is_csr(r) && st.regs[r] == m {
+                            if r != home && r != self.ri.ctx as usize && !self.is_csr(r) && st.regs[r] == m {
                                 out.push((r as u8, v.0));
                             }
                             r += 1;
@@ -3823,7 +3828,25 @@ impl<'a> Cx<'a> {
             if m == NONE || !self.equiv(st, m, args[i]) {
                 let sn = self.sem(st, args[i]);
                 let ssa = alloc::format!("sem {} def {:?}", self.dbg_node(sn, 4), self.def_of(args[i]).map(|(b, k)| alloc::format!("b{} i{} {:?}", b, k, self.f.blocks[b as usize].instrs[k as usize])));
-                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach {} ssa v{} -> {}]", i, args.len(), self.dbg_node(m, 4), args[i].0, ssa);
+                let ex = match self.def_of(args[i]) {
+                    Some((b, k)) => {
+                        let ins = self.f.blocks[b as usize].instrs[k as usize].clone();
+                        let e = self.expand(st, &ins);
+                        let mut us: Vec<ValId> = Vec::new();
+                        crate::lower_rt::instr_uses(&ins, &mut us);
+                        let mut t = alloc::format!(" expand {}", self.dbg_node(e, 4));
+                        let mut j = 0;
+                        while j < us.len() {
+                            let sj = self.sem(st, us[j]);
+                            t.push_str(&alloc::format!(" use v{}={}", us[j].0, self.dbg_node(sj, 3)));
+                            j += 1;
+                        }
+                        t.push_str(&alloc::format!(" hw {:?} heap {}", st.hwrites, self.dbg_node(st.regs[self.ri.heap as usize], 2)));
+                        t
+                    }
+                    None => String::new(),
+                };
+                let d = alloc::format!("call argument not in its ABI location [arg {} of {} mach {} ssa v{} -> {}{}]", i, args.len(), self.dbg_node(m, 4), args[i].0, ssa, ex);
                 return Err(self.err(st, &d));
             }
             i += 1;
