@@ -79,16 +79,21 @@ theorem rspImm_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
   have step := x86LTSR_step_of notExtern noReloc (x86_step hb hd hx)
   have det := x86LTSR_det_at (relocs := relocs) hb hd (by
     rintro ⟨d, r, rfl, -⟩
-    exact absurd hpfx (by decide))
+    exact absurd hpfx (by simp))
   have inText : x.pc < code.length := by
     unfold rspImmBytes at hb; split at hb <;> exact hb.lt_length
   exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) block⟩
 
 /-- The `MState` after `sub rsp, frame` / `add rsp, frame` with no CSR to save. -/
-def rspMState (m : MState) (sp : BitVec 64) : MState :=
-  { m with pc := m.pc + 1, regs := Function.update m.regs 4 sp, flags := none,
-    mulOverflow := none, xflags := none }
+def rspMState (m : MState) (sp : BitVec 64) : MState where
+  pc := m.pc + 1
+  regs := Function.update m.regs 4 sp
+  flags := none
+  mem := m.mem
+  mulOverflow := none
+  xflags := none
+  env := m.env
 
 theorem rspMState_regsRel {m : MState} {x : X86St} (hr : RegsRelX86 m x) (op : mach.AluOp)
     (v : BitVec 64) (len : Nat) :
@@ -138,7 +143,8 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     simp [m', rspMState, aluVal, hsp]
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true }
       ((t.cpu.alu .Sub 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 236#u8 frame.val).length) :=
-    IsaMachEvRelX86.moveSp (ms := { ms with entered := true }) rel frames
+    IsaMachEvRelX86.moveSp (ms := { ms with entered := true }) (W := W)
+      (show IsaMachEvRelX86 mabi prog { ms with entered := true } t.cpu from rel) frames
       ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
         rspMState_regsRel rel.match_.2 .Sub _ _⟩
       (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
