@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.LinksWitness
+import BeamcProofs.Top.F0.LinkAny
 import BeamcProofs.SsaSym.Typed
 import BeamcProofs.Top.F0.Compose
 
@@ -15,7 +16,9 @@ parameters (`BootOk.count`). This file proves that half on the F0 run (G3 / G4 o
 * `f0_exportId_cases`: the run's lowered program exports `f0:module_info/1`, `f0:module_info/0` and
   `f0:f/0` (atoms: 31 `f0`, 33 `module_info`, 32 `f`), nothing else;
 * `f0_entry_cert`: every call with a lowered entry starts a function of `certS` at its base, with
-  the arity of its entry parameters.
+  the arity of its entry parameters;
+* `f0_entry_at`: the lowered entry is the same under every linkage (`LinkAny.f0LoweredAt L`): the
+  imports fill only names the program does not export, and never with a function.
 
 The native half (which function the image entry starts, and the `MachEv` boot state there) is
 Front B's (G1 / G2).
@@ -44,6 +47,19 @@ theorem programExt_exports_none {p : ssa.SsaProgram} {ext : Exports} {q : FullSs
   obtain ⟨code, -, rfl⟩ := built
   dsimp only
   split <;> simp_all
+
+/-- A name the program exports resolves the same whatever the imports. -/
+theorem programExt_exports_congr {p : ssa.SsaProgram} {e e' : Exports} {q q' : FullSsa.Program}
+    (built : programExt p e = some q) (built' : programExt p e' = some q') {m n a : Nat}
+    {id : ssa.FuncId} (found : (programLink p).exportId m n a = some id) :
+    q.exports m n a = q'.exports m n a := by
+  unfold programExt at built built'
+  simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
+    Option.some.injEq] at built built'
+  obtain ⟨code, -, rfl⟩ := built
+  obtain ⟨code', -, rfl⟩ := built'
+  dsimp only
+  simp only [found]
 
 /-- The run's lowered program's export table. -/
 theorem pS_exports :
@@ -154,6 +170,29 @@ theorem f0_entry_cert {call : ExportedCall} {point : Point}
     · cases entered
   · cases entered
 
+/-- **The lowered entry under any linkage** is the run's: `f0LoweredAt L` and `f0Lowered` differ
+only in the imports, which fill names the program does not export, and never with a function. -/
+theorem f0_entry_at {L : Frontend.Linkage} {call : ExportedCall} {point : Point}
+    (entered : call.entry (LinkAny.f0LoweredAt L) = some point) :
+    call.entry f0Lowered = some point := by
+  unfold ExportedCall.entry at entered ⊢
+  split at entered
+  · rename_i accepted
+    simp only [accepted, ↓reduceIte]
+    split at entered
+    · rename_i pc exported
+      cases entered
+      cases found : (programLink pS).exportId call.modAtom call.funAtom call.args.length with
+      | none =>
+        rw [programExt_exports_none (LinkAny.f0_lowLinks_at L) found] at exported
+        simp only [linkExternal] at exported
+        split at exported <;> cases exported
+      | some id =>
+        rw [programExt_exports_congr (LinkAny.f0_lowLinks_at L) f0_lowLinks found] at exported
+        rw [exported]
+    · cases entered
+  · cases entered
+
 section Native
 
 open BeamcProofs.Sim (LaneRepr)
@@ -191,6 +230,15 @@ theorem bootStart_of_native
     native call process booted_native booted g fc hfc entered
   have hfunc : s0.func = g := init.1
   exact ⟨s0, g, fc, related, init, hfunc ▸ hfc, ⟨count, args, typed, world, mailbox⟩, rfl⟩
+
+/-- `BootStart` on `f0LoweredAt L`, for any linkage `L`, from the same native side. -/
+theorem bootStart_of_native_at (L : Frontend.Linkage)
+    {er : BitVec 64} {outer : FirstHop isa reds model obj abiS (progS er) thunkOfS unpackS exportOfS}
+    (native : BootNative er outer) :
+    BootStart model obj abiS (progS er) certS (LinkAny.f0LoweredAt L) thunkOfS unpackS exportOfS
+      outer := by
+  intro call process booted_native booted point entered
+  exact bootStart_of_native native call process booted_native booted point (f0_entry_at entered)
 
 end Native
 

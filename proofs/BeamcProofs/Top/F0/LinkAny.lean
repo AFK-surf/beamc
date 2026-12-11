@@ -17,8 +17,10 @@ they are defined does not depend on `external` (`program_isSome_congr`,
 * row 8', `liftProject`: `f0_liftProject_at`.
 
 At `L := f0Link` the values are the existing ones (`f0InputAt_f0Link`, `f0LoweredAt_f0Link`,
-`f0LiftedAt_f0Link`), so users of `LinksWitness.f0Input` / `f0Lowered` / `LiftWitness.f0Lifted`
-are unaffected.
+`f0LiftedAt_f0Link`). `f0_end_to_end` states its fields on `f0InputAt` / `f0LoweredAt` /
+`f0LiftedAt model.link` (no `linkF0`), so a witness of a field that mentions these programs must be
+given in that form for every `L` (or carried over from `f0Input` / `f0Lowered` / `f0Lifted`, as
+`BootEntry.f0_entry_at` and `HopAt.hopOkS_at` do).
 -/
 import BeamcProofs.Top.F0.LiftWitness
 
