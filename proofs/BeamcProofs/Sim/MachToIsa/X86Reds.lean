@@ -198,6 +198,65 @@ theorem x86_reduction_steps {code s c taken s'} (h : X86Reduction code s c taken
       x86_step hf hd (ExecX86.aluRI (by (intro h; cases h) : mach.AluOp.Sub ≠ .Mul) hval),
       x86_step hf' hd' he⟩
 
+/-- Where the check's `jle rel32` goes: the next instruction or the branch target. -/
+private theorem jle32_pc {n s s' d0 d1 d2 d3}
+    (he : ExecX86 n s ⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ s') :
+    s'.pc = s.pc + n ∨ x86Target s.pc n (le32val d0 d1 d2 d3) = some s'.pc := by
+  generalize hi : (⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ : Inst) = i at he
+  cases he with
+  | jccTaken _ _ ht =>
+    injection hi with _ _ _ _ _ himm
+    simp only [List.cons.injEq] at himm
+    obtain ⟨rfl, rfl, rfl, rfl, -⟩ := himm
+    exact Or.inr ht
+  | jccNot => exact Or.inl rfl
+  | movRI hm => rw [← hi] at hm; simp [movImm] at hm
+  | _ => simp at hi
+
+/-- Where the check's `jle rel8` goes: the next instruction or the branch target. -/
+private theorem jle8_pc {n s s' d0}
+    (he : ExecX86 n s ⟨0, false, [0x70 ||| 14], 0, none, [d0]⟩ s') :
+    s'.pc = s.pc + n ∨ x86Target s.pc n (d0.signExtend 32) = some s'.pc := by
+  generalize hi : (⟨0, false, [0x70 ||| 14], 0, none, [d0]⟩ : Inst) = i at he
+  cases he with
+  | jcc8Taken _ _ ht =>
+    injection hi with _ _ _ _ _ himm
+    simp only [List.cons.injEq] at himm
+    obtain ⟨rfl, -⟩ := himm
+    exact Or.inr ht
+  | jcc8Not => exact Or.inl rfl
+  | movRI hm => rw [← hi] at hm; simp [movImm] at hm
+  | _ => simp at hi
+
+/-- **The shape of a reduction check**: the debit is one decoded instruction at `s.pc` that ends
+at `mid.pc`, the branch one at `mid.pc`, and the check ends at the next instruction or at the
+branch's target. -/
+theorem x86_reduction_pcs {code s c taken s'} (h : X86Reduction code s c taken s') :
+    ∃ mid first second, X86BytesAt code s.pc first ∧
+      (∃ i, decodeX86 (first.map (·.bv)) = some i) ∧ mid.pc = s.pc + first.length ∧
+      X86BytesAt code mid.pc second ∧ (∃ i, decodeX86 (second.map (·.bv)) = some i) ∧
+      (x86LTS code).step s none mid ∧ (x86LTS code).step mid none s' ∧
+      (s'.pc = mid.pc + second.length ∨
+        (∃ d0 d1 d2 d3, decodeX86 (second.map (·.bv)) =
+            some ⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ ∧
+          x86Target mid.pc second.length (le32val d0 d1 d2 d3) = some s'.pc) ∨
+        (∃ d0, decodeX86 (second.map (·.bv)) = some ⟨0, false, [0x70 ||| 14], 0, none, [d0]⟩ ∧
+          x86Target mid.pc second.length (d0.signExtend 32) = some s'.pc)) := by
+  rcases h with ⟨first, second, opc, imm, d0, d1, d2, d3, _, hval, hf, hd, hf', hd', _, he⟩ |
+    ⟨first, second, opc, imm, d0, _, hval, hf, hd, hf', hd', _, he⟩
+  · refine ⟨x86Debit s c first.length, first, second, hf, ⟨_, hd⟩, rfl, hf', ⟨_, hd'⟩,
+      x86_step hf hd (ExecX86.aluRI (by (intro h; cases h) : mach.AluOp.Sub ≠ .Mul) hval),
+      x86_step hf' hd' he, ?_⟩
+    rcases jle32_pc he with h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl ⟨d0, d1, d2, d3, hd', h⟩)
+  · refine ⟨x86Debit s c first.length, first, second, hf, ⟨_, hd⟩, rfl, hf', ⟨_, hd'⟩,
+      x86_step hf hd (ExecX86.aluRI (by (intro h; cases h) : mach.AluOp.Sub ≠ .Mul) hval),
+      x86_step hf' hd' he, ?_⟩
+    rcases jle8_pc he with h | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inr ⟨d0, hd', h⟩)
+
 private theorem branch_keep_reds {n s s' d0 d1 d2 d3}
     (he : ExecX86 n s ⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ s') :
     s'.r 14 = s.r 14 := by
