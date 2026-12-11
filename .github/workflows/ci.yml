@@ -70,6 +70,8 @@ jobs:
           # crates/beamc-wasm-abi/tests/js_constants.rs, reads js/beamc-wasm/src/abi.ts.)
           while IFS= read -r -d '' path; do
             case "$path" in
+              # Its op literals are compared by a cargo test (backend_tests.rs, divguard_run_*).
+              proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*) exit 0 ;;
               examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
               proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
               *) exit 0 ;;

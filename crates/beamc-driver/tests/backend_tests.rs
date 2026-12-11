@@ -3974,3 +3974,91 @@ int main(void) {{
     run(Command::new("cc").arg(&src).arg(&obj).arg("-o").arg(&exe));
     run(&mut Command::new(&exe));
 }
+
+/// The Lean spelling of a `MachOp` (the extracted constructor applied to its fields in declaration
+/// order), as in `proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean`.
+fn lean_op(op: &mach::MachOp) -> String {
+    use mach::MachOp as M;
+    fn i32_(v: i32) -> String {
+        if v < 0 { format!("({v})#i32") } else { format!("{v}#i32") }
+    }
+    let sym = |s: &mach::SymRef| match s {
+        mach::SymRef::Literal(n) => format!("(mach.SymRef.Literal {n}#u32)"),
+        mach::SymRef::XEntry(n) => format!("(mach.SymRef.XEntry {n}#u32)"),
+        mach::SymRef::XRet => "mach.SymRef.XRet".to_string(),
+    };
+    match op {
+        M::Label(l) => format!(".Label {l}#u32"),
+        M::MovRR { dst, src } => format!(".MovRR {dst}#u8 {src}#u8"),
+        M::MovRI { dst, imm } => format!(".MovRI {dst}#u8 {imm}#u64"),
+        M::Load { dst, base, off } => format!(".Load {dst}#u8 {base}#u8 {}", i32_(*off)),
+        M::Store { src, base, off } => format!(".Store {src}#u8 {base}#u8 {}", i32_(*off)),
+        M::Lea { dst, base, off } => format!(".Lea {dst}#u8 {base}#u8 {}", i32_(*off)),
+        M::AluRR { op, dst, src } => format!(".AluRR mach.AluOp.{op:?} {dst}#u8 {src}#u8"),
+        M::AluRI { op, dst, imm } => format!(".AluRI mach.AluOp.{op:?} {dst}#u8 {}", i32_(*imm)),
+        M::MulOvf { dst, src } => format!(".MulOvf {dst}#u8 {src}#u8"),
+        M::Shift { op, dst, amt } => format!(".Shift mach.ShiftOp.{op:?} {dst}#u8 {amt}#u8"),
+        M::CmpRR { a, b } => format!(".CmpRR {a}#u8 {b}#u8"),
+        M::CmpRI { a, imm } => format!(".CmpRI {a}#u8 {}", i32_(*imm)),
+        M::SetCC { cond, dst } => format!(".SetCC mach.Cond.{cond:?} {dst}#u8"),
+        M::Jmp { label } => format!(".Jmp {label}#u32"),
+        M::Jcc { cond, label } => format!(".Jcc mach.Cond.{cond:?} {label}#u32"),
+        M::DivRem { rem } => format!(".DivRem {rem}"),
+        M::CallFunc { func, safepoint } => format!(".CallFunc {func}#u32 {safepoint}#u32"),
+        M::CallRt { sym, safepoint } => format!(".CallRt mach.RtSym.{sym:?} {safepoint}#u32"),
+        M::TailJmpFunc { func } => format!(".TailJmpFunc {func}#u32"),
+        M::GrowStack { frame } => format!(".GrowStack {frame}#u32"),
+        M::FrameEnter { frame } => format!(".FrameEnter {frame}#u32"),
+        M::FrameExit { frame } => format!(".FrameExit {frame}#u32"),
+        M::Ret => ".Ret".to_string(),
+        M::Trap => ".Trap".to_string(),
+        M::LeaSym { dst, sym: s } => format!(".LeaSym {dst}#u8 {}", sym(s)),
+        M::PrimDesc { dst, local } => format!(".PrimDesc {dst}#u8 {local}#u32"),
+        M::CallInd { reg, safepoint } => format!(".CallInd {reg}#u8 {safepoint}#u32"),
+        M::TailJmpInd { reg } => format!(".TailJmpInd {reg}#u8"),
+        M::LoadIdx { dst, base, index, size } => {
+            format!(".LoadIdx {dst}#u8 {base}#u8 {index}#u8 {size}#u8")
+        }
+        M::Bswap { dst, wide } => format!(".Bswap {dst}#u8 {wide}"),
+        M::RorRI { dst, amt } => format!(".RorRI {dst}#u8 {amt}#u8"),
+        M::FloatBin { op, dst, lhs, rhs } => {
+            format!(".FloatBin mach.FloatBin.{op:?} {dst}#u8 {lhs}#u8 {rhs}#u8")
+        }
+        M::FloatSqrt { dst, src } => format!(".FloatSqrt {dst}#u8 {src}#u8"),
+        M::FloatNeg { dst, src } => format!(".FloatNeg {dst}#u8 {src}#u8"),
+        M::IntToFloat { dst, src } => format!(".IntToFloat {dst}#u8 {src}#u8"),
+        M::FloatToInt { dst, src } => format!(".FloatToInt {dst}#u8 {src}#u8"),
+        M::FloatCmp { a, b } => format!(".FloatCmp {a}#u8 {b}#u8"),
+    }
+}
+
+/// R10 data check: `divmodOpsX86` / `divmodOpsA64` in
+/// `proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean` (the witness of `MState.divDefined`) are
+/// the final selected ops of `test_program`'s F6 (`divmod`, I64 `IntDiv` / `IntRem`) as this
+/// compiler produces them. A selector change that alters them fails here; regenerate the Lean
+/// literals from the `actual` this test prints and re-check the witness indices.
+#[test]
+fn divguard_run_lean_ops_match_selection() {
+    let lean_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.lean");
+    let lean = std::fs::read_to_string(&lean_path).expect("read DivGuardRun.lean");
+    let low = beamc_driver::pipeline::lower_program_par(&test_program()).unwrap();
+    for (target, name) in [(Target::LinuxX86_64, "divmodOpsX86"), (Target::LinuxAArch64, "divmodOpsA64")] {
+        let mach = beamc_driver::pipeline::select_program_par(&low, target, &[]).unwrap();
+        let f = mach
+            .functions
+            .iter()
+            .find(|f| f.id == FuncId(6))
+            .expect("divmod (F6) selected");
+        let actual = format!(
+            "[{}]",
+            f.ops.iter().map(lean_op).collect::<Vec<_>>().join(", ")
+        );
+        let head = format!("def {name} : List mach.MachOp :=");
+        let start = lean.find(&head).expect("Lean definition") + head.len();
+        let end = start + lean[start..].find("\n\n").expect("blank line after the literal");
+        let expected = lean[start..end].split_whitespace().collect::<Vec<_>>().join(" ");
+        let actual_norm = actual.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(expected, actual_norm, "{name} differs from {target:?} selection; actual:\n{actual}");
+    }
+}
