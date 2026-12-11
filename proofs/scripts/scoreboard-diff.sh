@@ -3,7 +3,7 @@
 # top_obligations.py reads the merge-base of BASE and HEAD and HEAD itself, so a PR that changes the
 # script is read the same way on both sides (if the merge-base predates the data files, its own
 # script is used and the output says so). Prints the headline lines (OPEN TOTAL and
-# OPEN TOTAL + DEFAULT-BUILD, ASSUMED-DRIVER / TCB, PREMISES, the witness and F0 lines) and the
+# OPEN TOTAL + DEFAULT-BUILD, ASSUMED-DRIVER / TCB, PREMISES, the witness and F0 lines, SCOPE, RUNTRACE FIELDS) and the
 # entries HEAD removes (scoreboard-removed.sh).
 # PR descriptions cite this output instead of hand-written baselines.
 #
@@ -32,7 +32,7 @@ census() {
     cp "$tmp/$2.own.py" "$dir/proofs/scripts/top_obligations.py"
     (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out"
   fi
-  grep -E '^(OPEN TOTAL|ASSUMED-DRIVER|TCB-UNTESTED|PREMISES|PROVED ROWS|F0 END TO END)' "$tmp/$2.out" > "$tmp/$2.head" || true
+  grep -E '^(OPEN TOTAL|ASSUMED-DRIVER|TCB-UNTESTED|PREMISES|PROVED ROWS|F0 END TO END|SCOPE|RUNTRACE FIELDS)' "$tmp/$2.out" > "$tmp/$2.head" || true
 }
 census "$mb" base
 census "$head" head

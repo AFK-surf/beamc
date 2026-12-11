@@ -86,7 +86,10 @@ no listed group stays under `DECODE-PROJ`.
 * **Condition**: `SafeFrom` — no source run gets stuck, across blocks and wake-ups (the resumed
   form of `SourceSafe`; see its docstring: the theorem gives no guarantee for a `.beam` file whose
   behavior the BEAM semantics leaves undefined).
-* **Conclusion**: `NativeRefines` against the resumed source, quantified over **every** native
+* **Conclusion**: `NativeRefinesObs`, `NativeRefines` against the resumed source with the stack
+  trace of every exit dropped on both sides (`SCOPE-STACKTRACE`, `Refine/Strip.lean`: beamrt
+  records the real frames, the source the raise operand; class and reason are still compared),
+  quantified over **every** native
   execution of the final bytes (`EventPath` of the ISA + runtime event semantics): its
   language-level events are a prefix of a source run's; a native exit or return is a source exit
   or return with the same events; the native machine never gets stuck (each reachable state
@@ -168,8 +171,8 @@ def EndToEndRefines {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa
     (∃ start, SourceBoot source call process start) ∧
     ∀ start, SourceBoot source call process start →
       SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-      NativeRefines (NativeEdge isa reds model obj) model.abi native
-        (resumeStep (LiftGuard.sourceStep model.runtime source)) start
+      NativeRefinesObs (NativeEdge isa reds model obj) model.abi native
+        (LiftGuard.sourceStep model.runtime source) start
 
 /-- **The runtime's atom table is the compiler's.** The reference front end resolves the module's
 atoms through `link` (`Frontend.atomId`), and the compiled program through its own atom table; the
@@ -221,8 +224,8 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
   have lift := obligations.liftHop plan rawSource names prepared projected call process native start
     booted entry
   obtain ⟨hop⟩ := SafeHop.trans lift chain safe
-  exact resumable_refines_safe hop safe
-    (sim.simulates call process native booted point lowEntry) (fun _ _ _ ended => ended)
+  exact resumable_refines_safe_obs hop safe
+    (sim.simulates call process native booted point lowEntry)
     (sim.progress call process native booted point lowEntry)
 
 /-- The architecture-independent statement: the driver turned the raw modules into `obj`. `isa`
@@ -281,8 +284,8 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-          NativeRefines (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
-            native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
+          NativeRefinesObs (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
+            native (LiftGuard.sourceStep model.runtime source) start :=
   ⟨fun _ process _ accepted found => by
       obtain ⟨b, booted⟩ := booting
       rw [booted]
@@ -311,8 +314,8 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-          NativeRefines (NativeEdge (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj) model.abi
-            native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
+          NativeRefinesObs (NativeEdge (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj) model.abi
+            native (LiftGuard.sourceStep model.runtime source) start :=
   ⟨fun _ process _ accepted found => by
       obtain ⟨b, booted⟩ := booting
       rw [booted]
