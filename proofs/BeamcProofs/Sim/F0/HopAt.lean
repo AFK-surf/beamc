@@ -14,7 +14,7 @@ for names `p` does not define (`programExt_blocks`, `programExt_exports_builtin`
 two are builtins (`linkBuiltins`, the same premise as `SourceWitness.lean:304`). Without it the
 statement is false: the `tail_mfa` rows of the F0 run call them.
 
-`WitnessStF0.lean` / `WitnessStF0A64.lean` are not touched (their hashes stay registered).
+`hopOkS_at` only transports `WitnessStF0.hopOkS` / `WitnessStF0A64.hopOkS`; it adds no premise.
 -/
 import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Sim.F0.WitnessStF0A64

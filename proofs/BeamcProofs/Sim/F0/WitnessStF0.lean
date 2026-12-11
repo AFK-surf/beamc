@@ -21,8 +21,9 @@ The certificate (boundaries, locations) is a hand-written witness, checked by th
 (`fcB`, `module_info/0`, is also pinned against Rust by the golden test
 `module_info0_selection_is_the_lean_witness`; `fcA` and `fcC` are not compared with Rust output).
 
-**Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
-PR), parameters of `hopOkS`.
+**Parameters of `hopOkS`, instantiated by `f0_end_to_end`:** `HeapViewWriteOutside`,
+`FullReprFunctional`, `FullReprNotNonValue`, with the theorems `f0_hv`, `f0_functional`,
+`f0_notNonValue` of `Sim/F0/HeapFacts.lean`.
 **Modelled, not the run's:** `thunkOfS` /
 `exportOfS` (the thunk id the code uses, no compiled exports), the `Prog` fields `consts`,
 `literals`, `funcAt` and `bifOfKey` (constant, registered as `F0-PROG-FUNCAT`; `funcAt`
@@ -986,7 +987,8 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS
             exact ⟨7, rfl, trivial, by er_decide⟩
           | j + 1, hj => simp [fcC] at hj }⟩⟩
 
-/-- **The premises of the hop hold for the whole F0 run** (x86-64), but for B3's three. -/
+/-- **The premises of the hop hold for the whole F0 run** (x86-64). The three heap facts are
+parameters, instantiated by `f0_end_to_end` with the theorems of `Sim/F0/HeapFacts.lean`. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) :
     HopOk W Arch.x86 abiS (progS er) certS pS codeS thunkOfS unpackS exportOfS where

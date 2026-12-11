@@ -587,7 +587,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "f2449dd666cb09c7a9dd1684b7185c6e0a7e3578087ad3394255ad0971ec98f6",
+    "sha256": "f6cf84efbd297220cef47670e92882ea28f97e13d8bf7b5ddb76d588f6d8db33",
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
