@@ -73,6 +73,44 @@ theorem exceptionTarget_some_of_handlers (handlers : ∀ e, handlerAt g e = hand
   | none => simp [h] at found
   | some k => exact ⟨_, rfl⟩
 
+theorem exceptionTarget_none_of_handlers (handlers : ∀ e, handlerAt g e = handlerAt f e)
+    {base base' : Nat} {e : ssa.BlockId}
+    (missing : exceptionTarget f base e = none) : exceptionTarget g base' e = none := by
+  unfold exceptionTarget at missing ⊢
+  rw [handlers]
+  cases h : handlerAt f e with
+  | none => rfl
+  | some k => simp [h] at missing
+
+/-- The fail-label BIF row translates by shape: it reads only the failure block's parameters. -/
+theorem SameShape.bifFailure_some (same : SameShape f g) {base base' : Nat} {entry : List ssa.ValId}
+    {ordinary : ssa.SsaInstr} {e : ssa.BlockId} {b : Block}
+    (found : bifFailure f base entry ordinary e = some b) :
+    ∃ b', bifFailure g base' entry ordinary e = some b' := by
+  unfold bifFailure at found ⊢
+  cases ordinary
+  case CallBif dst m n args fail =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at found
+    obtain ⟨failure, hc, -⟩ := found
+    obtain ⟨y, hy⟩ := same.exit_some (base' := base') hc
+    simp [hy]
+  case Prim dsts op args fail =>
+    cases op
+    case Bif kind m n =>
+      dsimp only at found ⊢
+      cases hd : dsts.val with
+      | nil => simp [hd] at found
+      | cons dst rest =>
+        cases rest with
+        | cons _ _ => simp [hd] at found
+        | nil =>
+          simp only [hd, Option.bind_eq_bind, Option.bind_eq_some_iff] at found
+          obtain ⟨failure, hc, -⟩ := found
+          obtain ⟨y, hy⟩ := same.exit_some (base' := base') hc
+          simp [hd, hy]
+    all_goals simp at found
+  all_goals simp at found
+
 /-- The call without its exception edge does not read the function, only its module. -/
 theorem SameShape.instr_call (same : SameShape f g) {i ordinary : ssa.SsaInstr} {e : ssa.BlockId}
     (call : callEdge i = some (ordinary, e)) (base base' : Nat) (entry : List ssa.ValId) (link : Link) :
@@ -152,21 +190,27 @@ theorem SameShape.instrExt_some (same : SameShape f g) (handlers : ∀ e, handle
     obtain ⟨ordinary, e⟩ := pair
     rw [call] at lowered
     try dsimp only at lowered ⊢
-    cases hi : instr f base entry ordinary link with
-    | none => rw [hi] at lowered; simp at lowered
-    | some x =>
-      rw [hi] at lowered
-      cases x with
-      | control c =>
-        obtain ⟨c', hc'⟩ := same.instr_call_covers (base' := base') cover call hi
-        rw [hc']
-        cases ht : exceptionTarget f base e with
-        | none => simp [ht] at lowered
-        | some t =>
-          obtain ⟨t', ht'⟩ := exceptionTarget_some_of_handlers handlers (base' := base') ht
-          simp [ht']
-      | prim _ => simp at lowered
-      | ext _ => simp at lowered
+    cases ht : exceptionTarget f base e with
+    | none =>
+      rw [ht] at lowered
+      rw [exceptionTarget_none_of_handlers handlers (base' := base') ht]
+      exact same.bifFailure_some lowered
+    | some t =>
+      rw [ht] at lowered
+      obtain ⟨t', ht'⟩ := exceptionTarget_some_of_handlers handlers (base' := base') ht
+      rw [ht']
+      try dsimp only at lowered ⊢
+      cases hi : instr f base entry ordinary link with
+      | none => rw [hi] at lowered; simp at lowered
+      | some x =>
+        rw [hi] at lowered
+        cases x with
+        | control c =>
+          obtain ⟨c', hc'⟩ := same.instr_call_covers (base' := base') cover call hi
+          rw [hc']
+          exact ⟨_, rfl⟩
+        | prim _ => simp at lowered
+        | ext _ => simp at lowered
   | none =>
     rw [call] at lowered
     try dsimp only at lowered ⊢

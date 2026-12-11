@@ -319,6 +319,36 @@ def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : ExtPrim) (args : Lis
   | some handler => .ext (.caughtPrimitive op args writes handler)
   | none => lowerPrimitive op args writes lowered
 
+/-- A BIF call whose failure edge is not a handler block: a `{f,L}` fail label, which the lifter
+reaches through a parameterless trampoline (`ssa/lift.rs`, `fail_edge`). The row is the BIF call
+itself with an ordinary failure exit, like the source `.exec (.callBif m f) srcs [dst] (some L)`:
+on a raised outcome it jumps to the edge and raises nothing. `ordinary` is the instruction with the
+edge removed (`callEdge`).
+
+The match is on the row's shape only, not on where the row came from. `lift.rs` also emits
+`CallBif` for an external call to an import (`call_ext`, `CallTarget::Import`), whose edge
+inside a try is `exc_edge`'s trampoline to the handler. Such a row does not reach this function
+only because `exceptionTarget` follows that trampoline to its `GetException` landing and
+`handlerAt` recognises it as a try handler, so `instrExt` takes the handler branch. If a landing
+ever stopped starting with `GetException`, such a call would be projected here as a direct BIF
+call with an ordinary jump instead of failing closed. A site lemma about this row must therefore
+take, as an explicit premise, that the row comes from a source `bif` / `gc_bif` instruction, and
+not infer that from the row's shape. -/
+def bifFailure (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (ordinary : ssa.SsaInstr)
+    (edge : ssa.BlockId) : Option Block :=
+  match ordinary with
+  | .CallBif dst modAtom funAtom args _ => do
+    let failure ← continuation f base (some edge)
+    return .prim ⟨.callBif modAtom.val funAtom.val, args.val.map (operand entry), [slot entry dst], failure⟩
+  | .Prim dsts (.Bif _ modAtom funAtom) args _ =>
+    match dsts.val with
+    | [dst] => do
+      let failure ← continuation f base (some edge)
+      return .prim ⟨.callBif modAtom.val funAtom.val, args.val.map (operand entry), [slot entry dst],
+        failure⟩
+    | _ => none
+  | _ => none
+
 /-! ## Instructions, terminators, blocks -/
 
 /-- One production instruction (`LiftSsaExt.instr`). `resume` is the edge of
@@ -327,10 +357,12 @@ A wait row needs it. -/
 def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : Link) (resume : Option Edge) : Option Block :=
   match callEdge i with
-  | some (ordinary, edge) => do
-    let .control call ← instr f base entry ordinary link | none
-    let handler ← exceptionTarget f base edge
-    return .ext (.caughtCall call handler)
+  | some (ordinary, edge) =>
+    match exceptionTarget f base edge with
+    | some handler => do
+      let .control call ← instr f base entry ordinary link | none
+      return .ext (.caughtCall call handler)
+    | none => bifFailure f base entry ordinary edge
   | none =>
     match instr f base entry i link with
     | some (.prim body) =>

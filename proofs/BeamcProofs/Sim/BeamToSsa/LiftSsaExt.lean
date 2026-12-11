@@ -289,10 +289,12 @@ private def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : Primitive)
 def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : CoreToFullSsa.Link) : Option Block :=
   match callEdge i with
-  | some (ordinary, edge) => do
-    let .control call ← CoreToFullSsa.instr f base entry ordinary link | none
-    let handler ← exceptionTarget f base edge
-    return .caughtCall call handler
+  | some (ordinary, edge) =>
+    match exceptionTarget f base edge with
+    | some handler => do
+      let .control call ← CoreToFullSsa.instr f base entry ordinary link | none
+      return .caughtCall call handler
+    | none => (CoreToFullSsa.bifFailure f base entry ordinary edge).map .reference
   | none =>
     match CoreToFullSsa.instr f base entry i link with
     | some (.prim body) =>

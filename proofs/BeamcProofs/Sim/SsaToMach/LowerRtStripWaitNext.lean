@@ -47,14 +47,18 @@ theorem instrExt_waits {names : List String} {f : ssa.SsaFunction} {base : Nat}
   · exfalso
     unfold instrExt at run
     split at run
-    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at run
-      obtain ⟨b, _, run⟩ := run
-      split at run
-      · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
-          Block.ext.injEq] at run
-        obtain ⟨_, _, rfl⟩ := run
-        exact waits
-      · cases run
+    · split at run
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+        obtain ⟨b, _, run⟩ := run
+        split at run
+        · simp only [Option.pure_def, Option.some.injEq, Block.ext.injEq] at run
+          subst run
+          exact waits
+        · cases run
+      · -- A fail-label BIF row is a primitive row, never a wait row.
+        unfold CoreToFullSsa.bifFailure at run
+        repeat' split at run
+        all_goals simp [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at run
     · split at run
       · exact primitiveBlock_not_wait (Option.some.inj run) waits
       · cases run
