@@ -13,6 +13,7 @@ compiles to the instruction the frontend lowers to that primitive.
 | `corpus/bif_answers.txt` | OTP 29.1.2's answers to the module-level corpus's BIF calls (`id k mod fun n args… \| outcome`, from `tools/diff-fuzz/bif_oracle.py`). Each answer names its request; the runner reports `ORACLE_DESYNC` when one no longer matches, and a grown corpus leaves `PEND` lines until the loop below extends the file. |
 | `corpus/known_module_v1.tsv` | The v1 section (ids from 100000) for `--count 1080 --v1-count 240`, used together with `known_module.tsv` (`--known` twice): its `#SF v1=240` line holds the executed/skipped counts and the skipped ids. It also records OTP/beamc mismatches of programs the runner skips (Lean column `null`), and beamc-only ones (Lean agrees with OTP), labelled with the runtime owner. |
 | `corpus/known.tsv` | Open spec discrepancies: id, prim, OTP / spec / beamc results, label. |
+| `corpus/switch_golden.tsv` | OTP 29.1.2 output (line count, sha256) of each dense-switch module of `scripts/specfuzz/switchgen.py`. |
 
 Prim keys `bif …` and `guard …` are BIFs the spec leaves to `Runtime.invokeBif`; they are
 compared between OTP and beamc only.
@@ -203,6 +204,39 @@ Events before the kill agree wherever the spec runs. The outcomes cannot: the ru
 has one process, `wait` only returns arrived/timedOut/blocked, and `spawn*`, `exit/2`, `link`,
 `monitor` and `process_flag` are not builtins of the runner. `exit(self(), _)` is the one
 single-process form.
+
+## Code-generation decision points
+
+**Rule: every code-generation decision point has at least one case that selects that path and
+executes each of its branches.** A decision point is a place where the compiler picks one of
+several lowerings for the same instruction: `switch_opt::select` choosing a dense jump table, a
+value table, a binary search table, a compare tree or linear compares; each bit-syntax read
+template; each inline BIF fast path. A corpus generated from the source language reaches only
+the paths its shapes happen to select. The module-level corpus never produced a `select_val`
+with six or more integer keys, so the dense jump table (`switch_opt::jump_table`) was never
+selected, and a peephole that dropped the table index (`MovRR s0, key` before `TailJmpInd`,
+whose implicit read of `s0` the liveness check did not count) miscompiled every such switch
+with smallest key 0 on raw bit-syntax integers and tuple arities without being seen. A new
+lowering, or a new condition on an existing one, comes with a generated corpus for it.
+
+### Dense switches
+
+`scripts/specfuzz/switchgen.py` writes one module per switch (350): key source (raw `bs_match`
+integer of 8, 16 or 32 bits, signed and little-endian included; plain integer; tuple arity;
+atom) x smallest key (0, positive, negative) x 5, 6, 7 or 12 clauses, and the one-hole variants
+of 6, 7 and 12. Raw keys also come as a body `case B of <<K:8, _/binary>>`, a parser loop
+`loop(<<K:8, R/binary>>, ...)` and an unaligned read after a 3-bit prefix. Each module runs
+every key ascending, descending, then shuffled together with the keys outside the table
+(smallest − 1, largest + 1, the hole, the width's extremes, and terms of another type).
+`scripts/specfuzz/switchdiff.sh` builds one executable per module, so a crash cannot hide the
+others, checks OTP's output against `corpus/switch_golden.tsv` and beamc's against OTP's byte
+for byte; any difference, crash or compile failure exits 1.
+
+```sh
+cargo build --release -p beamc-driver -p beamrt-static
+scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/release/libbeamrt.a
+scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/release/libbeamrt.a --no-opt
+```
 
 ## Mutation test
 
