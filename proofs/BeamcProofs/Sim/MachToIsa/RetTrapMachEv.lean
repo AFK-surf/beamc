@@ -88,8 +88,8 @@ theorem x86_retTop_machEv (code : List Std.U8) (s : X86St) (m : MState)
   exact hpost.2.1 _ (by decide) (by decide)
 
 /-- `MachEvStep.xret` / `xretTop` (x86-64): `TailJmpInd r` with `r` holding `beamc_xret` reaches
-the trampoline with the state otherwise unchanged; the trampoline is trusted runtime code
-(R-RT-XENTRY). -/
+`beamc_xret` with the state otherwise unchanged; `beamc_xret` is compiled code in the same text
+(`encode_xret`), its two instructions are `xretTop_plan`'s (`X86RunPlan`). -/
 theorem x86_xret_machEv (code : List Std.U8) (s : X86St) (m : MState) (r : Std.U8)
     (hr16 : r.val < 16) (bs : List Std.U8) (xret : BitVec 64) (hb : X86BytesAt code s.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)

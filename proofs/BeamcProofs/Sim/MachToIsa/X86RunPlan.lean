@@ -9,7 +9,8 @@
 * `frameEnter_plan` / `frameExit_plan`: `sub rsp, n` / `add rsp, n` with no CSR; the depth table
   moves between the boot SP and the boot SP less the frame.
 * `tailInd_plan`: `TailJmpInd` to a function, `jmp r64` to its entry, the `tailInd` edge.
-* `X86XretTopPlan`: OPEN named premise for `TailJmpInd` to `beamc_xret` at top level.
+* `xretTop_plan`: `TailJmpInd` to `beamc_xret` at top level: `jmp`, `mov rax, [r15 + X_REGS]`,
+  `ret` to the return landing.
 -/
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 
@@ -364,19 +365,6 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     rw [Function.update_of_ne (by decide)]; exact rax₂
   · show x₂.ret.mem = ms.m.mem
     simp only [X86St.ret, X86St.write]; exact mem₂
-
-variable (code relocs abi runtime reds costs mabi prog tbl ret dep) in
-/-- **OPEN (B4, to be closed by 22:00): the entry activation's tail jump to `beamc_xret`.**
-`beamc_xret` is compiled code in the same text (`encode_xret`: `mov rax, [r15 + X_REGS]; ret`),
-so this is provable: `x86_xret_machEv` to `beamc_xret`, its two instructions, the return landing.
-Until then it is a named premise of the first hop (scoreboard OPEN, not TCB). -/
-def X86XretTopPlan : Prop :=
-  ∀ {t : EventState X86St W} {ms : State W} {r : Std.U8}, ms.outcome = .running →
-    ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
-    TopRet mabi dep prog ms → prog.opAt ms.func ms.m.pc = some (.TailJmpInd r) →
-    ms.m.regs r.val = prog.xret →
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
 
 /-- **The running blocks from the ops**: labels are merged into the next op's block; every other
 op gives its plan (`other`). -/
