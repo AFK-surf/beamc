@@ -2178,6 +2178,25 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
     Ok(heap::make_tuple(p, args))
 }
 
+/// Spawns `{Module, Function, Args}` for a spawn request of a process of another node; see
+/// [`scheduler::spawn_compiled_remote`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_remote(
+    mfa: Eterm,
+    mut opts: SpawnOpts,
+    leader: Eterm,
+    setup: impl FnOnce(&mut Process),
+) -> Eterm {
+    let [module, function, args] = *mfa.tuple_elems() else {
+        unreachable!("a spawn request names {{Module, Function, Args}}");
+    };
+    let arity = args.proper_list_len().expect("spawn request arguments are a list");
+    opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
+    opts.initial_call = Some((module, function, arity as u32));
+    let entry = apply_entry as *const () as usize;
+    scheduler::spawn_compiled_remote(entry, &[mfa], opts, leader, setup)
+}
+
 /// Entry for `spawn*(Node, ...)` when `Node /= node()` and distribution cannot reach it:
 /// exits immediately with `noconnection`, delivering link/monitor signals like OTP.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2265,7 +2284,7 @@ pub fn b_spawn_monitor(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
         &[s.pid, s.monitor.unwrap_or(Eterm::NIL)],
     ))
 }
-fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
+pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
     let atom = crate::atom::atom;
     if term == atom("link") {
         opts.link = true;
@@ -2490,11 +2509,19 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
     ))
 }
 
-pub(crate) fn spawn_request_abandon(_: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+pub(crate) fn spawn_request_abandon(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     if !args[0].is_ref() {
         return Err(Exc::badarg());
     }
-    // Local requests complete before the caller receives their reference.
+    // Local requests complete before the caller receives their reference; a request to
+    // another node is pending until its reply.
+    #[cfg(not(target_arch = "wasm32"))]
+    if args[0].is_local_ref() && crate::dist::control::abandon_spawn(p.pid(), args[0].word(0)) {
+        scheduler::forget_spawn_monitor(p, args[0].word(0));
+        return Ok(Eterm::TRUE);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = p;
     Ok(Eterm::FALSE)
 }
 
