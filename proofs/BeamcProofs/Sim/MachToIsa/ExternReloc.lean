@@ -66,8 +66,16 @@ def externPc (off : Nat) : Nat := 2 ^ 64 + off
 /-- The width in bytes of the field a relocation of kind `k` patches (`Abs64`: 8; the PC-relative
 and AArch64 kinds: 4). -/
 def relocWidth : BeamcCore.Verify.encode.RelocKind → Nat
+  | .X86PcRel32 => 4
+  | .X86Pc32 => 4
+  | .AArch64Call26 => 4
+  | .AArch64AdrpPage21 => 4
+  | .AArch64AddLo12 => 4
   | .Abs64 => 8
-  | _ => 4
+
+/-- Every relocated field is at least one byte wide. -/
+theorem relocWidth_pos (k : BeamcCore.Verify.encode.RelocKind) : 1 ≤ relocWidth k := by
+  cases k <;> decide
 
 /-- No relocation of any kind patches a byte of `[pc, pc + len)`: every relocated field
 `[offset, offset + width)` lies wholly before or after it. Any other relocated instruction (a
