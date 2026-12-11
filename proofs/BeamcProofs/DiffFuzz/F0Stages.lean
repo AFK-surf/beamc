@@ -123,6 +123,15 @@ def traceFuncOffsets (trace : List String) (target : String) : List Nat :=
   | some l => ((l.drop (9 + target.length)).toString.splitOn ",").filter (· ≠ "") |>.map String.toNat!
   | none => []
 
+/-- `XRET <target> <offset> <size>`: the certified build's `beamc_xret` symbol, if exactly one line
+gives it. -/
+def traceXret (trace : List String) (target : String) : Option (Nat × Nat) :=
+  match trace.filterMap (fun l => match l.splitOn " " with
+      | ["XRET", t, off, size] => if t == target then some (off.toNat!, size.toNat!) else none
+      | _ => none) with
+  | [x] => some x
+  | _ => none
+
 /-- The steps of each function cover its Mach ops exactly, in order. -/
 def stepsCover (mach : BeamcCore.Mach.mach.PhysMachProgram) (steps : alloc.vec.Vec (alloc.vec.Vec Step)) :
     Bool :=

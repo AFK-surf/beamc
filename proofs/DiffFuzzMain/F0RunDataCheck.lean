@@ -39,6 +39,8 @@ def main : IO Unit := do
       ("stepsF0A64", toJson stepsF0A64 == toJson (traceSteps trace "a64" a64.mach.functions.val.length)),
       ("funcOffsetsF0", funcOffsetsF0 == traceFuncOffsets trace "x86"),
       ("funcOffsetsF0A64", funcOffsetsF0A64 == traceFuncOffsets trace "a64"),
+      ("xretOffF0", some xretOffF0 == (traceXret trace "x86").map (·.1)),
+      ("xretOffF0A64", some xretOffF0A64 == (traceXret trace "a64").map (·.1)),
       ("rust STEP covers stF0.mach ops", stepsCover stF0.mach stepsF0),
       ("rust STEP covers stF0A64.mach ops", stepsCover stF0A64.mach stepsF0A64),
       ("no STEP x86 line dropped", traceStepRows trace "x86" == stepsRows stepsF0),
