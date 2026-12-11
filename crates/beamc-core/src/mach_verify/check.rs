@@ -3315,7 +3315,7 @@ impl<'a> Cx<'a> {
             let params = &self.f.blocks[0].params;
             let mut i = 0;
             while i < params.len() {
-                args.push(params[i].0);
+                args.push(params[i]);
                 i += 1;
             }
             ends.push((alt, args));
