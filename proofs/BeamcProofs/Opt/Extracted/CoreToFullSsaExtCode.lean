@@ -165,7 +165,7 @@ private theorem flatten_rows {names : List String} {f : ssa.SsaFunction} {base :
           simp only [rowOffset, List.take_succ_cons, instructionCount_cons, width] at at' ⊢
           omega
 
-private theorem functionExt_run {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem functionExt_run {names : List String} {f : ssa.SsaFunction} {base : Nat}
     {link : Link} {compiled : Array Block} {entry : ssa.SsaBlock}
     (head : f.blocks.val.head? = some entry)
     (run : functionExt names f base link = some compiled) :

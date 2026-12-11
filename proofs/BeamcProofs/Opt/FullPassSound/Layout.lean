@@ -1403,14 +1403,16 @@ def blockOperands : Block → List Operand
   | .control term => controlOperands term
   | .ext body => extOperands body
 
-/-- A wait row resumes from the row after it, so a compaction keeps that row. -/
+/-- A wait row resumes from the row after it, so a compaction keeps that row. Only wait rows
+(`ExtBlock.waits`) constrain the compaction: no other row resumes at the next row. -/
 def WaitNextKept (keep : Nat → Nat → Bool) (program : Program) : Prop :=
-  ∀ m pc body, (program.blocks m)[pc]? = some (Block.ext body) → keep m pc = true → keep m (pc + 1) = true
+  ∀ m pc body, (program.blocks m)[pc]? = some (Block.ext body) → body.waits →
+    keep m pc = true → keep m (pc + 1) = true
 
 /-- A program without extended rows constrains no compaction. -/
 theorem WaitNextKept.of_no_ext {keep : Nat → Nat → Bool} {program : Program}
     (none : ∀ (m pc : Nat) (body : ExtBlock), (program.blocks m)[pc]? ≠ some (Block.ext body)) : WaitNextKept keep program :=
-  fun m pc body found _ => (none m pc body found).elim
+  fun m pc body found _ _ => (none m pc body found).elim
 
 theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (runtime : Runtime World) (program : Program) (state : State World)
@@ -1450,15 +1452,15 @@ theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand �
       change step runtime (apply keep use program) (layout.state state) =
         layout.result (step runtime program state)
       simp only [step, relocated, lookup, exec, rewriteBlock]
-      have nextKept := waitNext state.currentModule state.frame.point.pc body lookup retained
       apply layout.execExt runtime program (apply keep use program) state body _ rfl rfl
         (sameReads (.ext body) lookup)
       · intro _
         simp only [layout, position_next, retained, ite_true]
       · intro target _
         exact jump_direction (keep state.currentModule) _ target retained
-      · intro _ target
-        exact jump_direction (keep state.currentModule) _ target nextKept
+      · intro waits target
+        exact jump_direction (keep state.currentModule) _ target
+          (waitNext state.currentModule state.frame.point.pc body lookup waits retained)
 
 theorem kept_localPoint (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (program : Program) (state : State World)

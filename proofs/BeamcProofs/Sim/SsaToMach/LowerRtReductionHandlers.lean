@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.SsaToMach.LowerRtReductionLinkExt
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtShape
 
 /-!
 # Stripping reduction checks keeps the handler landings
@@ -8,6 +9,11 @@ import BeamcProofs.Sim.SsaToMach.LowerRtReductionLinkExt
 therefore keeps `handlerAt` (`handlerAt_strip`): this discharges the premises
 `handlersSource` / `handlersTarget` of `compactExt_eq_of_layout` for the reduction pass
 (`handlerAt_strip_reductions`).
+
+Stripping rows keeps the shape of a function and its rows up to checks
+(`strip_sameShape`, `strip_rowsUpToChecks`), so a function that translates still
+translates once its reduction checks are removed (`functionExt_strip_reductions`):
+the instance of `SameShape.functionExt_some` for the reduction pass.
 -/
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
@@ -15,7 +21,8 @@ namespace BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
 open Aeneas.Std BeamcCore.Opt
 open Spec FullMachine
 open Opt.Extracted
-open Opt.Extracted.CoreToFullSsa (handlerAt afterReductionHeader isReductionCheck)
+open Opt.Extracted.CoreToFullSsa (handlerAt afterReductionHeader isReductionCheck functionExt
+  SameShape RowsUpToChecks isWait functionExt_waits)
 open LowerRtPlacement (RuntimeCheck)
 
 /-- Removing rows that are reduction checks commutes with skipping the leading ones. -/
@@ -119,5 +126,72 @@ reduction pass. -/
 theorem handlerAt_strip_reductions (g : ssa.SsaFunction) (e : ssa.BlockId) :
     handlerAt (strip (checkFilter .reductions) g) e = handlerAt g e :=
   handlerAt_strip _ reductions_only g e
+
+/-- Dropping rows and then the last row keeps only rows that had a later row. -/
+theorem dropLast_filter_subset {α : Type} (p : α → Bool) :
+    ∀ (l : List α), ∀ x ∈ (l.filter p).dropLast, x ∈ l.dropLast
+  | [], x, member => by simp at member
+  | [a], x, member => by by_cases h : p a = true <;> simp [List.filter_cons, h] at member
+  | a :: b :: t, x, member => by
+    rw [List.dropLast_cons₂]
+    by_cases h : p a = true
+    · rw [List.filter_cons_of_pos h] at member
+      cases rest : (b :: t).filter p with
+      | nil => rw [rest] at member; simp at member
+      | cons y ys =>
+        rw [rest, List.dropLast_cons₂] at member
+        rcases List.mem_cons.mp member with rfl | member
+        · exact List.mem_cons_self ..
+        · exact List.mem_cons_of_mem _ (dropLast_filter_subset p (b :: t) x (by rw [rest]; exact member))
+    · rw [List.filter_cons_of_neg h] at member
+      exact List.mem_cons_of_mem _ (dropLast_filter_subset p (b :: t) x member)
+
+/-- Stripping rows keeps the shape of a function. -/
+theorem strip_sameShape (policy : RowFilter) (f : ssa.SsaFunction) : SameShape f (strip policy f) where
+  types _ := .inl rfl
+  modAtom := rfl
+  params j := by
+    rw [strip_rows, List.getElem?_map]
+    cases f.blocks.val[j]? <;> rfl
+
+/-- The stripped function has the rows of the original up to checks, when the original's
+waits end their blocks. -/
+theorem strip_rowsUpToChecks (policy : RowFilter) (f : ssa.SsaFunction)
+    (waits : ∀ (j : Nat) (b : ssa.SsaBlock), f.blocks.val[j]? = some b →
+      ∀ i ∈ b.instrs.val.dropLast, isWait i = false) :
+    RowsUpToChecks f (strip policy f) where
+  rows j rg found := by
+    rw [strip_rows, List.getElem?_map] at found
+    cases original : f.blocks.val[j]? with
+    | none => rw [original] at found; cases found
+    | some rf =>
+      rw [original, Option.map_some, Option.some.injEq] at found
+      subst found
+      refine ⟨rf, rfl, rfl, fun i member _ => ?_⟩
+      rw [strip_instrs] at member
+      exact (List.mem_filter.mp member).1
+  entry rf head := by
+    refine ⟨stripBlock policy rf, ?_, rfl⟩
+    rw [strip_rows, List.head?_map, head, Option.map_some]
+  waitsLast j rg found := by
+    rw [strip_rows, List.getElem?_map] at found
+    cases original : f.blocks.val[j]? with
+    | none => rw [original] at found; cases found
+    | some rf =>
+      rw [original, Option.map_some, Option.some.injEq] at found
+      subst found
+      intro i member
+      rw [strip_instrs] at member
+      exact waits j rf original i (dropLast_filter_subset _ _ i member)
+
+/-- **A function that translates still translates without its reduction checks**, at any
+base and under any covering link: the instance of `SameShape.functionExt_some` for the
+reduction pass. -/
+theorem functionExt_strip_reductions {names : List String} {f : ssa.SsaFunction} {base base' : Nat}
+    {link next : CoreToFullSsa.Link} (cover : CoreToFullSsa.LinkCovers link next)
+    {code : Array FullSsa.Block} (lowered : functionExt names f base link = some code) :
+    ∃ code', functionExt names (strip (checkFilter .reductions) f) base' next = some code' :=
+  (strip_sameShape _ f).functionExt_some (strip_rowsUpToChecks _ f (functionExt_waits lowered))
+    (handlerAt_strip_reductions f) cover lowered
 
 end BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
