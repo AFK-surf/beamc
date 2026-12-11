@@ -21,18 +21,39 @@ AENEAS_TAG="nightly-2026.11.30-b434e6e"
 AENEAS_REV="b434e6e"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="$HERE/.deps"
+# Per platform: the release asset, the target triple of its `lean-build-aeneas-*` asset, and
+# the sha256 of both (from the release API: `gh api repos/AeneasVerif/aeneas/releases/tags/<tag>
+# --jq '.assets[] | "\(.name) \(.digest)"'`). Bumping AENEAS_TAG means updating all of these,
+# including the macOS triple (the darwin version the release was built on: darwin24.6.0 for this tag).
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) ASSET=aeneas-linux-x86_64 LEAN_BUILD="x86_64-unknown-linux-gnu" ;;
-  Linux-aarch64) ASSET=aeneas-linux-aarch64 LEAN_BUILD="aarch64-unknown-linux-gnu" ;;
-  Darwin-arm64) ASSET=aeneas-macos-aarch64 LEAN_BUILD="arm64-apple-darwin24.6.0" ;;
+  Linux-x86_64) ASSET=aeneas-linux-x86_64 LEAN_BUILD="x86_64-unknown-linux-gnu"
+    SHA_ASSET=c53d0b3d90d6fc5b87aebbdb02c3bb1b62827eda8d40f9dbee0c9745e7cea0d9
+    SHA_LEAN=29574647f8e571221757af29d25de30b1e5bfcbe6a87d2fbb803714cbbda6a1a ;;
+  Linux-aarch64) ASSET=aeneas-linux-aarch64 LEAN_BUILD="aarch64-unknown-linux-gnu"
+    SHA_ASSET=118d1efc3673f7c4c25959b2c091fd582b56e473f3a4460c9eb5857fc0d4bdce
+    SHA_LEAN=52266b612f9f01ecd8ee8212039d67aac0f85fd0cecee833ee9a56236ef1be11 ;;
+  Darwin-arm64) ASSET=aeneas-macos-aarch64 LEAN_BUILD="arm64-apple-darwin24.6.0"
+    SHA_ASSET=cc55390e140b2a48e7fe9a219fce01bce1e4b6edfe1d25e5fa06b4956176747a
+    SHA_LEAN=b30ba6b482c0ae66ed0f48b71745eb0d1a4158d92291b05f7f34036754052947 ;;
   *) echo "setup-aeneas: no Aeneas release asset for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
 CACHE="${AENEAS_CACHE:-$HOME/.cache/shelf/aeneas-2026.11.30-$AENEAS_REV}"
 # Copy-on-write where the filesystem has it: GNU cp reflinks, macOS cp clones with -c.
-if cp --help 2>&1 | grep -q -- --reflink; then COPY=(cp -a --reflink=auto); else COPY=(cp -c -R -p); fi
+# (Chosen by OS, not by probing `cp --help | grep -q`: under pipefail grep's early exit can make
+# that pipeline fail with SIGPIPE and pick the macOS flags on Linux.)
+case "$(uname -s)" in Darwin) COPY=(cp -c -R -p) ;; *) COPY=(cp -a --reflink=auto) ;; esac
 export PATH="$HOME/.elan/bin:$PATH"
 
 mkdir -p "$DEPS"
+
+sha256_of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+check_sha() { # check_sha <file> <expected>
+  local got; got="$(sha256_of "$1")"
+  if [ "$got" != "$2" ]; then
+    echo "setup-aeneas: $(basename "$1"): sha256 $got, expected $2 (release asset changed?)" >&2
+    exit 1
+  fi
+}
 
 fetch_release() {
   # Release asset layout: aeneas-<os>-<arch>.tar.gz with charon, charon-driver, aeneas,
@@ -42,6 +63,7 @@ fetch_release() {
   tmp="$(mktemp -d)"
   local base="https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_TAG"
   curl -fsSL "$base/$ASSET.tar.gz" -o "$tmp/aeneas.tar.gz"
+  check_sha "$tmp/aeneas.tar.gz" "$SHA_ASSET"
   mkdir -p "$tmp/x"
   tar -xzf "$tmp/aeneas.tar.gz" -C "$tmp/x"
   local root
@@ -51,12 +73,17 @@ fetch_release() {
   cp -a "$root/." "$CACHE/"
   local lb="lean-build-aeneas-$LEAN_BUILD.tar.gz"
   if curl -fsSL "$base/$lb" -o "$tmp/$lb"; then
+    check_sha "$tmp/$lb" "$SHA_LEAN"
     mkdir -p "$CACHE/backends/lean/.lake/build"
     tar -xzf "$tmp/$lb" -C "$CACHE/backends/lean/.lake/build"
   fi
 }
 
-if [ ! -x "$DEPS/bin/aeneas" ] || [ ! -f "$DEPS/aeneas/lakefile.lean" ]; then
+# `.deps/bin/TAG` records which release (and asset) is installed: a different one, or an install
+# from before the stamp (e.g. a macOS one without `libs/`), is replaced.
+STAMP="$AENEAS_TAG $ASSET"
+if [ ! -x "$DEPS/bin/aeneas" ] || [ ! -f "$DEPS/aeneas/lakefile.lean" ] ||
+   [ "$(cat "$DEPS/bin/TAG" 2>/dev/null)" != "$STAMP" ]; then
   if [ ! -x "$CACHE/aeneas" ]; then
     echo "setup-aeneas: $CACHE missing, downloading $AENEAS_TAG" >&2
     fetch_release
@@ -71,6 +98,7 @@ if [ ! -x "$DEPS/bin/aeneas" ] || [ ! -f "$DEPS/aeneas/lakefile.lean" ]; then
   "${COPY[@]}" "$CACHE/backends/lean" "$DEPS/aeneas.tmp"
   rm -rf "$DEPS/aeneas"
   mv "$DEPS/aeneas.tmp" "$DEPS/aeneas"
+  echo "$STAMP" > "$DEPS/bin/TAG"
 fi
 
 if [ "$TOOLS_ONLY" -eq 1 ]; then

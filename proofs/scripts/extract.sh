@@ -661,7 +661,11 @@ extract_bsm_ext() {
 }
 
 # --- Toolchain. ---------------------------------------------------------------------------
-if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ]; then
+# (Re)install when missing or installed from another release (`.deps/bin/TAG`, written by
+# setup-aeneas.sh; CI writes it too, so CI never runs setup-aeneas.sh).
+WANT_TAG="$(sed -n 's/^AENEAS_TAG="\(.*\)"$/\1/p' "$HERE/scripts/setup-aeneas.sh")"
+if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ] ||
+   [ "$(cut -d' ' -f1 "$DEPS/bin/TAG" 2>/dev/null)" != "$WANT_TAG" ]; then
   bash "$HERE/scripts/setup-aeneas.sh" --tools-only
 fi
 CHANNEL="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$DEPS/rust-toolchain")"
