@@ -889,6 +889,7 @@ fn a64_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode
     let cur_at = c.cur;
     let at = super::sel_u32(outlined, stub_at, cur_at);
     bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
+    w.step_at.push((fi as u32, s.first, at));
     let cost = super::reds_cost(f, s, crate::mach::A64_REGS.reds);
     if cost != 0 {
         w.reds.push((at, cost));

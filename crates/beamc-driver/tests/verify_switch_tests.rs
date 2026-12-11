@@ -111,6 +111,11 @@ fn validator_on_and_off_produce_identical_objects() {
                             .map_err(|e| format!("{e:?}"))
                             .and_then(|p| {
                                 assert!(verify || p.reds_sites.is_empty(), "reds_sites without validation");
+                                assert_eq!(verify, !p.step_addrs.is_empty(), "step_addrs exactly with validation");
+                                assert!(
+                                    p.step_addrs.iter().flatten().all(|&a| (a as usize) <= p.text.len()),
+                                    "{target:?}: a step address past .text"
+                                );
                                 let sorted = p.reds_sites.windows(2).all(|w| w[0].0 < w[1].0);
                                 let inside = p.reds_sites.iter().all(|&(a, c)| (a as usize) < p.text.len() && c > 0);
                                 assert!(

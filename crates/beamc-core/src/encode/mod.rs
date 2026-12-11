@@ -139,6 +139,13 @@ pub struct CompiledProgram {
     /// Filled only by a validated encoding (`encode_program`, the driver with validation on);
     /// empty otherwise.
     pub reds_sites: Vec<(u32, u32)>,
+    /// The address of every step of the encoder's witness (`EncodeWitness::steps`), per function
+    /// and per step, as `verify_encoded` walked them: where the step's own bytes are (the
+    /// function body, or the stub an outlined step's bytes live in). An outlined step's address
+    /// is inside the stub shared by all its call sites, so the steps of several callers get the
+    /// same address. A zero-length step at a function's end has the function's end address.
+    /// Filled only by a validated encoding; empty otherwise.
+    pub step_addrs: Vec<Vec<u32>>,
 }
 
 /// Encode `prog` and validate the final `.text` and its metadata against `prog`
@@ -150,10 +157,11 @@ pub fn encode_program(
     target: Target,
 ) -> Result<CompiledProgram, CompileError> {
     match encode_program_witness(prog, target) {
-        Ok((out, w)) => match verify::verify_encoded_sites(prog, &out, &w) {
-            Ok(sites) => {
+        Ok((out, w)) => match verify::verify_encoded_layout(prog, &out, &w) {
+            Ok((sites, steps)) => {
                 let mut out = out;
                 out.reds_sites = sites;
+                out.step_addrs = steps;
                 Ok(out)
             }
             Err(e) => Err(e),
@@ -1269,6 +1277,7 @@ fn finish_program(
         pcln,
         reflection_atoms: Vec::new(),
         reds_sites: Vec::new(),
+        step_addrs: Vec::new(),
     })
 }
 

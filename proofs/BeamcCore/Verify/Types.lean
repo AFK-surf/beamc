@@ -156,6 +156,7 @@ structure encode.CompiledProgram where
   pcln : alloc.vec.Vec beamc_core.abi.PclnEntry
   reflection_atoms : alloc.vec.Vec String
   reds_sites : alloc.vec.Vec (Std.U32 × Std.U32)
+  step_addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)
 
 /-- [beamc_core::encode::verify::Step]
     Source: 'crates/beamc-core/src/encode/verify.rs'
@@ -234,6 +235,7 @@ structure encode.verify.Walk where
   prim_base : Std.Usize
   tails : alloc.vec.Vec (Std.U32 × Std.U32)
   reds : alloc.vec.Vec (Std.U32 × Std.U32)
+  step_at : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
   stub_at : alloc.vec.Vec (Std.U32 × Std.U32)
   stub_keys : alloc.vec.Vec (String × Std.I64)
   stats : Array Std.U64 32#usize

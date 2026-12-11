@@ -554,6 +554,7 @@ mod tests {
             pcln: Vec::new(),
             reflection_atoms: Vec::new(),
             reds_sites: Vec::new(),
+            step_addrs: Vec::new(),
         }
     }
 

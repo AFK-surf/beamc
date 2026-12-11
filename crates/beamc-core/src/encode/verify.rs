@@ -338,6 +338,9 @@ struct Walk {
     tails: Vec<(u32, u32)>,
     /// Reduction-check sites found by the walk: `(address of the `reds_left -= cost` op, cost)`.
     reds: Vec<(u32, u32)>,
+    /// Where the walk placed each step: `(function, first op, address)`. The address is where the
+    /// step's own bytes are: the function body, or the stub an outlined step's bytes live in.
+    step_at: Vec<(u32, u32, u32)>,
     /// Shared stubs already checked: an open-addressing table of `(t + 1, key index)` slots
     /// (a power-of-two length, at most half full) over `stub_keys`.
     stub_at: Vec<(u32, u32)>,
@@ -1514,6 +1517,7 @@ fn x86_step(
     let cur_at = c.cur;
     let at = sel_u32(outlined, stub_at, cur_at);
     bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
+    w.step_at.push((fi as u32, s.first, at));
     let cost = reds_cost(f, s, crate::mach::X86_REGS.reds);
     if cost != 0 {
         w.reds.push((at, cost));
@@ -1632,13 +1636,31 @@ pub fn verify_encoded_coverage(
 }
 
 /// `verify_encoded`, returning the reduction-check sites of the validated layout
-/// (`REDS-SITE`): `(address, cost)` sorted by address.
-#[allow(clippy::vec_init_then_push)]
+/// (`REDS-SITE`): `(address, cost)` sorted by address. The sites part of
+/// `verify_encoded_layout`.
 pub fn verify_encoded_sites(
     prog: &PhysMachProgram,
     out: &CompiledProgram,
     w: &super::EncodeWitness,
 ) -> Result<Vec<(u32, u32)>, CompileError> {
+    match verify_encoded_layout(prog, out, w) {
+        Ok((reds, _)) => Ok(reds),
+        Err(e) => Err(e),
+    }
+}
+
+/// `verify_encoded`, returning what the validated layout hands out: the reduction-check sites
+/// (`reds_sites`) and the address of every witness step (`step_addrs`, per function, per step:
+/// where the step's own bytes are, in the function body or in the stub of an outlined step; an
+/// outlined step lives in a stub shared by its callers, so every caller's step gets the same
+/// address inside that stub).
+#[allow(clippy::vec_init_then_push)]
+#[allow(clippy::type_complexity)]
+pub fn verify_encoded_layout(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<(Vec<(u32, u32)>, Vec<Vec<u32>>), CompileError> {
     let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
     let mut fi = 0;
     while fi < prog.functions.len() {
@@ -1649,7 +1671,7 @@ pub fn verify_encoded_sites(
     let mut chunks = Vec::with_capacity(1);
     chunks.push(chunk);
     match finish_walk_sites(prog, out, w, chunks) {
-        Ok((_, _, reds)) => Ok(reds),
+        Ok((_, _, reds, steps)) => Ok((reds, steps)),
         Err(e) => Err(e),
     }
 }
@@ -1884,6 +1906,7 @@ pub fn walk_chunk(
         prim_base,
         tails: Vec::new(),
         reds: Vec::new(),
+        step_at: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -1931,13 +1954,14 @@ pub fn finish_walk(
     chunks: Vec<WalkChunk>,
 ) -> Result<([u64; STATS], Vec<u8>), CompileError> {
     match finish_walk_sites(prog, out, wit, chunks) {
-        Ok((stats, cov, _)) => Ok((stats, cov)),
+        Ok((stats, cov, _, _)) => Ok((stats, cov)),
         Err(e) => Err(e),
     }
 }
 
-/// A checked walk: statistics, per-byte coverage and the reduction-check sites.
-pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>);
+/// A checked walk: statistics, per-byte coverage, the reduction-check sites and the address of
+/// every step (`step_addrs`).
+pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>, Vec<Vec<u32>>);
 
 /// `finish_walk`, also returning the reduction-check sites of the validated layout
 /// (`REDS-SITE`): `(address, cost)` of every `reds_left -= cost` op followed by its
@@ -1988,7 +2012,73 @@ pub fn finish_walk_sites(
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
     let reds = sort_sites(&w.reds)?;
-    Ok((w.stats, w.cov, reds))
+    let step_addrs = steps_by_function(&w.step_at, &wit.steps)?;
+    Ok((w.stats, w.cov, reds, step_addrs))
+}
+
+/// The walk's step placements as one address per witness step, per function (`step_addrs`):
+/// every step of `steps` placed exactly once, nothing else placed.
+fn steps_by_function(at: &[(u32, u32, u32)], steps: &[Vec<Step>]) -> Result<Vec<Vec<u32>>, CompileError> {
+    let mut keys: Vec<u64> = Vec::with_capacity(at.len());
+    let mut i = 0;
+    while i < at.len() {
+        keys.push((u64::from(at[i].0) << 32) | u64::from(at[i].1));
+        i += 1;
+    }
+    let order = meta::sort_idx(&keys);
+    let expected = step_keys(steps);
+    if expected.len() != order.len() {
+        return Err(verr("step placements do not match the steps"));
+    }
+    let mut ok = true;
+    let mut flat: Vec<u32> = Vec::with_capacity(order.len());
+    let mut j = 0;
+    while j < order.len() {
+        let e = at[order[j] as usize];
+        if keys[order[j] as usize] != expected[j] {
+            ok = false;
+        }
+        flat.push(e.2);
+        j += 1;
+    }
+    if !ok {
+        return Err(verr("step placements do not match the steps"));
+    }
+    Ok(split_rows(&flat, steps))
+}
+
+/// `(function << 32) | first op` of every step, in function then step order.
+fn step_keys(steps: &[Vec<Step>]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut fi = 0;
+    while fi < steps.len() {
+        let mut k = 0;
+        while k < steps[fi].len() {
+            out.push(((fi as u64) << 32) | u64::from(steps[fi][k].first));
+            k += 1;
+        }
+        fi += 1;
+    }
+    out
+}
+
+/// `flat` (one value per step, in function then step order) cut into one row per function.
+fn split_rows(flat: &[u32], steps: &[Vec<Step>]) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(steps.len());
+    let mut j = 0;
+    let mut fi = 0;
+    while fi < steps.len() {
+        let mut row: Vec<u32> = Vec::with_capacity(steps[fi].len());
+        let mut k = 0;
+        while k < steps[fi].len() {
+            row.push(flat[j]);
+            j += 1;
+            k += 1;
+        }
+        out.push(row);
+        fi += 1;
+    }
+    out
 }
 
 fn mark_range(seen: &mut [bool], lo: usize, hi: usize) -> bool {
@@ -2048,6 +2138,7 @@ fn empty_walk() -> Walk {
         prim_base: 0,
         tails: Vec::new(),
         reds: Vec::new(),
+        step_at: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -2080,6 +2171,7 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     a.pend.tables.extend_from_slice(&b.pend.tables);
     a.tails.extend_from_slice(&b.tails);
     a.reds.extend_from_slice(&b.reds);
+    a.step_at.extend_from_slice(&b.step_at);
     i = 0;
     while i < STATS {
         a.stats[i] += b.stats[i];

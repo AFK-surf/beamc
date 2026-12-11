@@ -705,6 +705,36 @@ mod tests {
         // `encode_program` hands the same sites out with the validated program.
         let validated = beamc_core::encode::encode_program(mach, target).expect("encode_program");
         assert_eq!(validated.reds_sites, sites, "{}: CompiledProgram.reds_sites", label(target));
+        // `step_addrs`: one address per witness step. A step in the function body lies inside
+        // the function; an outlined step lies past every function body (its shared stub); every
+        // reduction-check site is the address of the step that starts that check.
+        assert_eq!(validated.step_addrs.len(), wit.steps.len(), "{}: step_addrs per function", label(target));
+        let bodies_end = out.funcs.iter().map(|f| f.text_offset + f.text_len).max().unwrap_or(0);
+        let mut check_addrs = Vec::new();
+        for (fi, (ss, addrs)) in wit.steps.iter().zip(&validated.step_addrs).enumerate() {
+            assert_eq!(ss.len(), addrs.len(), "{}: f{fi}: one address per step", label(target));
+            let f = &out.funcs[fi];
+            for (s, &a) in ss.iter().zip(addrs) {
+                // `<=`: a zero-length step at a function's end sits at the function's end.
+                assert!((a as usize) <= out.text.len(), "{}: f{fi}: step address past .text", label(target));
+                if s.out == 0 {
+                    assert!(a >= f.text_offset && a <= f.text_offset + f.text_len, "{}: f{fi}: step {} at {a:#x} outside its function", label(target), s.first);
+                } else {
+                    assert!(a >= bodies_end, "{}: f{fi}: outlined step {} at {a:#x} inside the function bodies", label(target), s.first);
+                }
+                let ops = &mach.functions[fi].ops;
+                let k = s.first as usize;
+                if k + 1 < ops.len()
+                    && matches!(ops[k], MachOp::AluRI { op: beamc_core::mach::AluOp::Sub, dst, imm } if dst == (if target == Target::LinuxX86_64 { beamc_core::mach::X86_REGS.reds } else { beamc_core::mach::A64_REGS.reds }) && imm > 0)
+                    && matches!(ops[k + 1], MachOp::Jcc { cond: beamc_core::mach::Cond::Le, .. })
+                {
+                    check_addrs.push(a);
+                }
+            }
+        }
+        check_addrs.sort_unstable();
+        check_addrs.dedup();
+        assert_eq!(check_addrs, sites.iter().map(|s| s.0).collect::<Vec<_>>(), "{}: the sites are the addresses of the reduction-check steps", label(target));
         let reds = if target == Target::LinuxX86_64 { beamc_core::mach::X86_REGS.reds } else { beamc_core::mach::A64_REGS.reds };
         let pattern = mach
             .functions
