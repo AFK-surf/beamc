@@ -144,7 +144,8 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true }
       ((t.cpu.alu .Sub 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 236#u8 frame.val).length) :=
     IsaMachEvRelX86.moveSp (ms := { ms with entered := true })
-      (show IsaMachEvRelX86 mabi prog { ms with entered := true } t.cpu from rel) frames
+      { match_ := rel.match_, ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop,
+        sep := rel.sep, ret := rel.ret } frames
       ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
         rspMState_regsRel rel.match_.2 .Sub _ _⟩
       (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
@@ -153,7 +154,8 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have top' : TopRet mabi dep prog { ms with m := m', entered := true } :=
     ⟨b, hb', lo, hi, by
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
-      simp only [m', rspMState, up, ↓reduceIte, hsize, sp']⟩
+      have hpc : m'.pc = ms.m.pc + 1 := rfl
+      rw [hpc, up, if_pos rfl, hsize]; exact sp'⟩
   exact rspImm_plan quiet pcOf (.inl ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
 
@@ -199,7 +201,8 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
   have top' : TopRet mabi dep prog { ms with m := m' } :=
     ⟨b, hb', lo, hi, by
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
-      simp only [m', rspMState, down, Bool.false_eq_true, ↓reduceIte, sp']⟩
+      have hpc : m'.pc = ms.m.pc + 1 := rfl
+      rw [hpc, down, if_neg (by decide)]; exact sp'⟩
   exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top'⟩⟩
 
