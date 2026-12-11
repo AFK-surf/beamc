@@ -2,8 +2,12 @@
 # F0: the hop's premises hold for `module_info/0` (non-vacuity)
 
 `module_info() -> erlang:get_module_info(f0)` of the F0 sample (`tests/fixtures/f0/f0.beam`), from
-the shared F0 run data (`Top/F0/RunData.lean`, `stF0`: the certified build's stages, x86-64,
-checked against the Rust run by `proofs/scripts/f0-rundata.sh --check`):
+the shared F0 run data (`Top/F0/RunData.lean`, `stF0`: the certified build's stages for x86-64,
+computed by running the extracted stage functions outside the kernel).
+`proofs/scripts/f0-rundata.sh --check` regenerates `stF0` that way and compares it with the
+committed file. It does not compare the ops with the Rust run: against the Rust run it checks
+`extraF0`, the step coverage and the function offsets. That the selected ops are the Rust
+compiler's rests on the extraction and on the Rust golden test below.
 
 * the lowered SSA function (`fn0`, function 1 of `stF0.low`, at base row 4 of module `f0`:
   `b0: RedsCheck 1; Jump b1`, `b1: ConstAtom v1 'f0'; TailCallBif erlang:get_module_info/1 [v1]`),
@@ -30,13 +34,21 @@ evaluation is by `decide` / `rfl` (`native_decide` is banned by `audit.sh`).
 
 The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
 `xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8`).
+**Read from the run** (definitions over `stF0`, no transcription): `prog0.funcs`
+(`[mf0.ops]`), `frameSize` / `savedCsrMask` / `modAtom` (`mf0`'s fields), `stackRoots`
+(`rootsAt mf0`: the roots of the safepoint each `CallFunc` / `CallRt` names), the SSA program
+`p0`, and `code0` (`LinksWitness.f0Lowered`, the run's lowered program with its link). The
+transcriptions `ops0` / `fn0` the proofs case on are equal to the data by `rfl` (`mf0_ops`,
+`fn0_shared`).
 **Modelled, not the runtime's** (not instantiated from the real object):
 * `abi0.traceRepr`: the erased trace only (the trace decoding is opaque in Lean, R-RT-Raise);
-* `code0.exports`: every key `.builtin` (the lowered program's link is not modelled);
 * `thunkOf0` / `unpack0` / `exportOf0`: the thunk id and packed MFA the selected code uses, no
   compiled exports (F0: the builtin has none);
-* `prog0` holds `module_info/0`'s code alone (as function 0); its `consts`, `retAddr`,
-  `entryRet`, `literals`, `funcAt`, `xret`: unused by this function's code, chosen freely (`xret = 1 ≠ 0`, `funcAt` empty so `ProgOk.xret` holds);
+* `prog0` holds `module_info/0`'s code alone (as function 0); `bifOfKey` is `none` (the code
+  makes no direct BIF call); `consts`, `retAddr`, `entryRet`, `literals`, `funcAt` and `xret`
+  are unused by this function's code and chosen freely (`xret = 1 ≠ 0`, `funcAt` empty so `ProgOk.xret` holds);
+* `sigs0`, the callee signatures of `SsaSym.RowTyped`: empty (modelled; the rows call no SSA
+  function);
 * the boot state `s0`: SP, `stackLo`, `stackTop`, `ctx`, the young generation and
   `stack_limit` are chosen to satisfy `Init` (SP entry-aligned, `stack_limit` between the guard
   above `stackLo` and SP, `stackLo ≥ 2^31 + 64`, `ctx` and the young generation away from the
@@ -45,6 +57,7 @@ The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Top.F0.LinksWitness
 
 open Aeneas Aeneas.Std
 
@@ -121,18 +134,69 @@ theorem frame0_shared :
     (stF0.mach.functions.val[1]?).map (fun f => (f.frame_size.val, f.saved_csr_mask.val)) =
       some (8, 0) := rfl
 
+/-- `module_info/0` as the run selected it (function 1 of `stF0.mach`). -/
+def mf0 : BeamcCore.Mach.mach.PhysMachFunction := stF0.mach.functions.val[1]'(by decide)
+
+theorem mf0_ops : mf0.ops.val = ops0 := rfl
+
+/-- A `StackMap` root's location (`GcLocKind`): a register or a frame slot; the saved-CSR mask
+is metadata, not a location. -/
+def flocOf (r : beamc_core.abi.StackMapRoot) : Option FLoc :=
+  match r.loc_kind with
+  | .StackSlot => some (.slot r.reg_or_slot.val.toNat)
+  | .PhysReg => some (.reg r.reg_or_slot.val.toNat)
+  | .SavedCsrMask => none
+
+/-- The safepoint the call at op `k - 1` names. -/
+def callSafepoint (f : BeamcCore.Mach.mach.PhysMachFunction) : Nat → Option Std.U32
+  | 0 => none
+  | k + 1 => match f.ops.val[k]? with
+    | some (.CallFunc _ sp) => some sp
+    | some (.CallRt _ sp) => some sp
+    | _ => none
+
+/-- The `StackMap` row of the call returning to op `k` of `f`: the roots of the safepoint the
+call names. -/
+def rootsAt (f : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) : Option (List FLoc) := do
+  let sp ← callSafepoint f k
+  let row ← f.safepoints.val[sp.val]?
+  some (row.roots.val.filterMap flocOf)
+
+/-- Every frame-slot root of `f`'s safepoints lies in its slot area (x86-64). -/
+def slotsFitF (f : BeamcCore.Mach.mach.PhysMachFunction) : Bool :=
+  f.safepoints.val.all fun row => row.roots.val.all fun r =>
+    match flocOf r with
+    | some (.slot o) => decide (o + 8 + 8 * (savedCsrs Arch.x86.csrs f.saved_csr_mask.val).length ≤
+        f.frame_size.val)
+    | _ => true
+
+theorem rootsAt_fit {f : BeamcCore.Mach.mach.PhysMachFunction} (fits : slotsFitF f = true)
+    {k : Nat} {rs : List FLoc} (h : rootsAt f k = some rs) :
+    ∀ fl ∈ rs, ∀ off, fl = .slot off →
+      off + 8 + 8 * (savedCsrs Arch.x86.csrs f.saved_csr_mask.val).length ≤ f.frame_size.val := by
+  intro fl hfl off hoff
+  subst hoff
+  simp only [rootsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨sp, -, row, hrow, hrs⟩ := h
+  obtain rfl := (Option.some.inj hrs).symm
+  obtain ⟨r, hr, hfr⟩ := List.mem_filterMap.mp hfl
+  have all := List.all_eq_true.mp fits row (List.mem_of_getElem? hrow)
+  have fit := List.all_eq_true.mp all r hr
+  rw [hfr] at fit
+  simpa using fit
+
 def prog0 : Prog where
-  funcs := [ops0]
+  funcs := [mf0.ops.val]
   consts _ := {}
-  savedCsrMask _ := 0
-  frameSize g := if g = 0 then 8 else 0
+  savedCsrMask g := if g = 0 then mf0.saved_csr_mask.val else 0
+  frameSize g := if g = 0 then mf0.frame_size.val else 0
   funcAt _ := none
   xret := 1
   retAddr _ _ := 0
   entryRet := 7
   literals _ := none
-  stackRoots g k := if g = 0 ∧ (k = 8 ∨ k = 16) then some [] else none
-  modAtom _ := 31
+  stackRoots g k := if g = 0 then rootsAt mf0 k else none
+  modAtom _ := mf0.mod_atom.val
   bifOfKey _ := none
   atomName n := atomTable.getD n ""
 
@@ -165,11 +229,9 @@ def fc0 : FuncCert where
 
 def cert0 : Cert := ⟨fun g => if g = 0 then some fc0 else none⟩
 
-/-- The lowered program: module `f0`'s rows are its full-form lowering (`moduleCodeExt`, as
-`programExt` translates it); the exports are modelled. -/
-def code0 : FullSsa.Program where
-  blocks _ := ((moduleCodeExt p0 (programLink p0) 31).map Prod.snd).getD #[]
-  exports _ _ _ := .builtin
+/-- The lowered program: the run's lowered program in full form with the run's link
+(`LinksWitness.f0Lowered`, `BackendParts.lowered` on the F0 run, #1133). -/
+abbrev code0 : FullSsa.Program := BeamcProofs.Top.F0.LinksWitness.f0Lowered
 
 def rank0 (pc : Nat) : Nat := 10 - pc
 
@@ -236,7 +298,7 @@ theorem progOk0 : ProgOk prog0 where
       have := (List.getElem?_eq_some_iff.mp hops).1
       simp [prog0] at this; omega
     subst hg
-    simp only [prog0, List.getElem?_cons_zero, Option.some.injEq] at hops
+    simp only [prog0, List.getElem?_cons_zero, Option.some.injEq, mf0_ops] at hops
     subst hops
     intro l k k' h h'
     have hk := labelAt_lt h
@@ -250,7 +312,7 @@ theorem frameFits0 : prog0.FrameFits Arch.x86 := by
   by_cases h : f = 0
   · subst h
     right
-    simp [prog0, Prog.saved, savedCsrs, Arch.x86]
+    decide
   · left
     simp [prog0, h]
 
@@ -349,18 +411,18 @@ theorem redsOk0 : RedsRowOk Arch.x86 abi0 prog0 0 fc0 4 ops0 [] 1 where
 
 theorem callCertYield : CallCert Arch.x86 prog0 tbl0 0 15 (.rt .Yield) where
   align := .inl rfl
-  frameless h := by simp [prog0] at h
-  roots _ := by simp [prog0]
+  frameless h := absurd h (by decide)
+  roots _ := rfl
 
 theorem callCertMfa : CallCert Arch.x86 prog0 tbl0 0 7 (.thunk .applyMfaPacked) where
   align := .inr rfl
-  frameless h := by simp [prog0] at h
-  roots _ := by simp [prog0]
+  frameless h := absurd h (by decide)
+  roots _ := rfl
 
 theorem rootsInFrame0 : RootsInFrame Arch.x86 prog0 0 := by
   intro p rs h fl hfl off hoff
-  simp only [prog0] at h
-  split_ifs at h <;> simp_all
+  have fit := rootsAt_fit (f := mf0) (by decide) h fl hfl off hoff
+  simpa [saveBytes, Prog.saved, prog0, Arch.x86] using fit
 
 theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
     ops0[1 + ([] : List mach.MachOp).length]? = some (.AluRI .Sub reds imm) →
@@ -378,7 +440,7 @@ theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
         by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide,
-        rfl, by simp [prog0], callCertYield,
+        rfl, rfl, callCertYield,
         fun i h => absurd h (Nat.not_lt_zero _), fun op h => absurd h List.not_mem_nil,
         rfl, rfl, rfl, rfl, fun id l' h => by simp [fc0] at h⟩
       roots := rootsInFrame0
@@ -415,7 +477,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 7 25 34 [1#u32] un
       interval_cases i <;> rfl,
     by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0, abiReal]  <;> decide,
     rfl, rfl, rfl, by decide, by unfold IsGpr; decide, rfl, rfl, rfl,
-    .inr ⟨by simp [prog0], 8#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, rfl,
+    .inr ⟨by decide, 8#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, rfl,
     fun i a h => by
       match i, h with
       | 0, h =>
@@ -427,7 +489,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 tbl0 0 fc0 7 25 34 [1#u32] un
       rfl,
     by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide,
     by decide,
-    .inr ⟨by simp [prog0], 8#u32, rfl, rfl, rfl⟩, rfl, callCertMfa⟩
+    .inr ⟨by decide, 8#u32, rfl, rfl, rfl⟩, rfl, callCertMfa⟩
   roots := rootsInFrame0
   raFrame r h := by simp [Arch.x86] at h
 
@@ -455,7 +517,7 @@ theorem rows0 : F0Rows Arch.x86 abi0 prog0 tbl0 unpack0 code0 cert0 := by
 
 theorem entryOk0 : EntryBodyOk Arch.x86 abi0 prog0 0 fc0 ops0 [] 0 where
   funcs := rfl
-  frame := .inr ⟨by simp [prog0], ⟨8#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
+  frame := .inr ⟨by decide, ⟨8#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
   movesOk op h := absurd h List.not_mem_nil
   locs j id l h := by simp [fc0] at h
 
@@ -465,7 +527,7 @@ theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0
   split_ifs at h with hg
   cases h
   subst hg
-  exact ⟨ops0, [], rfl, .inl ⟨by simp [prog0, abi0, abiReal], entryOk0⟩⟩
+  exact ⟨ops0, [], rfl, .inl ⟨by decide, entryOk0⟩⟩
 
 /-- **The premises of the hop hold for `module_info/0`**, but for B3's three. -/
 theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)

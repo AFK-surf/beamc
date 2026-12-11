@@ -2,8 +2,10 @@
 # F0: the hop's premises hold for the whole F0 run (`stF0`, x86-64)
 
 `HopOk` for every function of the F0 sample (`tests/fixtures/f0/f0.beam`) as the certified build
-compiles it for x86-64: the shared run data (`Top/F0/RunData.lean`, `stF0`, checked against the
-Rust run by `proofs/scripts/f0-rundata.sh --check`). The program (`progS`) is `stF0.mach`'s
+compiles it for x86-64: the shared run data (`Top/F0/RunData.lean`, `stF0`, computed by running
+the extracted stage functions outside the kernel; `proofs/scripts/f0-rundata.sh --check`
+regenerates it and compares it with the committed file, and against the Rust run checks
+`extraF0`, the step coverage and the function offsets, not the ops). The program (`progS`) is `stF0.mach`'s
 functions; the certificate (`certS`) names `stF0.low`'s lowered functions. The data is read from
 `stF0` (`progS.funcs`, `certS`'s functions); the transcriptions below (`opsA` …, `fnA` …) are only
 the forms the proofs case on, each equal to the data by `rfl` (`funcs_eq`, `functions_eq`).
@@ -20,14 +22,21 @@ functions; it is a witness here, the hand-written mirrors (`*RowOk`) are checked
 
 **Not instantiated:** `HeapViewWriteOutside`, `FullReprFunctional`, `FullReprNotNonValue` (B3's
 PR), parameters of `hopOkS`.
-**Modelled, not the run's:** as `Witness.lean` (`code`'s exports, `thunkOf` / `exportOf`, the
-`Prog` fields no op of these functions reads: `consts`, `retAddr`, `entryRet`, `literals`,
-`funcAt`, `xret`, `bifOfKey`). `unpackS` is the decoding of `mach_verify::linear`'s packing
-(`matcher.rs:214`), `stackRootsS` is read from the functions' safepoints.
+**Modelled, not the run's:** `thunkOfS` /
+`exportOfS` (the thunk id the code uses, no compiled exports), the `Prog` fields no op of these
+functions reads (`consts`, `retAddr`, `entryRet`, `literals`, `funcAt`, `xret`; `bifOfKey`:
+none, no direct BIF call), `sigsS` (empty: the rows call no SSA function), `rankS`, and the
+certificate itself (`fcA` / `fcB` / `fcC`: the boundaries and locations `mach_verify::linear`
+computes, given here as a witness). Read from the run: `progS`'s ops, `frameSize`,
+`savedCsrMask`, `modAtom` and `stackRoots` (`stackRootsS`, the safepoints the calls name), the
+lowered functions, and `codeS` (`LinksWitness.f0Lowered`, the lowered program with the run's
+link). `unpackS` is the decoding of `mach_verify::linear`'s packing
+(`matcher.rs:214`).
 -/
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Top.F0.LinksWitness
 
 open Aeneas Aeneas.Std
 
@@ -101,10 +110,9 @@ abbrev tblS : AbiTable Unit := abiTable Arch.x86 thunkOfS unpackS exportOfS
 
 abbrev abiS : Abi := abiReal
 
-/-- Module `f0`'s rows: their full-form lowering; the exports are modelled. -/
-def codeS : FullSsa.Program where
-  blocks _ := ((moduleCodeExt pS (programLink pS) 31).map Prod.snd).getD #[]
-  exports _ _ _ := .builtin
+/-- Module `f0`'s rows: the run's lowered program in full form with the run's link
+(`LinksWitness.f0Lowered`, #1133). -/
+abbrev codeS : FullSsa.Program := BeamcProofs.Top.F0.LinksWitness.f0Lowered
 
 /-! ## The transcriptions the proofs case on -/
 
