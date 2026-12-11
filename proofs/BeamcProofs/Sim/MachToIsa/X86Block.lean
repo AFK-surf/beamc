@@ -179,7 +179,7 @@ theorem x86_imulRI_block {bs d imm bytes} (hd : d.val < 16)
   intro code s m hf hm _
   exact ⟨_, x86_run_one hf hdec (ExecX86.imulRI himm), rfl, x86_alu_rel hm .Mul d hd _ _⟩
 
-private theorem x86_cmp_rel {m s} (h : RegsRelX86 m s) (a : Std.U8)
+theorem x86_cmp_rel {m s} (h : RegsRelX86 m s) (a : Std.U8)
     (ha : a.val < 16) (b : BitVec 64) (n : Nat) :
     RegsRelX86 (effCmp a.val b m)
       (({ s with flags := x86SubFlags (s.r (a.bv.setWidth 4).toNat) b }).adv n) := by
