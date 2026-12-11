@@ -173,6 +173,23 @@ pub enum RemoteSignal {
         reason: OwnedTerm,
         link: bool,
     },
+    /// The answer to spawn request `ref_id` of the receiving process, OTP's spawn reply
+    /// signal (`erl_proc_sig_queue.c` `handle_dist_spawn_reply`): `result` is the new
+    /// process or the error reason. On success the process takes the link (`link`) and the
+    /// monitor (`monitor`) the request asked for, which the connection already holds, before
+    /// the reply message `{Tag, Ref, ok | error, Result}`. `tag` is `None` when the request
+    /// asked for no such message (`{reply, ...}`).
+    SpawnReply {
+        ref_id: u64,
+        result: OwnedTerm,
+        link: bool,
+        monitor: bool,
+        /// The request asked for a monitor (its tag and alias are to be forgotten when the
+        /// reply brings none).
+        monitor_requested: bool,
+        priority: bool,
+        tag: Option<OwnedTerm>,
+    },
 }
 
 struct Node {

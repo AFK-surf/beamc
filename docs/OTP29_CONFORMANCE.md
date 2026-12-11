@@ -137,6 +137,12 @@ The stock rerun left cases unrun after watchdog deadlines in `socket_SUITE` (33 
 
 Other failures span process semantics, exception and stacktrace formatting, regular expressions, Unicode and collection operations. A shared root cause has not been established for those cases. The timeout column includes testcase timetraps and watchdog deadlines. Its counts alone cannot distinguish runtime stalls from cases whose workloads exceed the configured limits.
 
+## Known distribution gaps
+
+| Status | Area | Difference from OTP 29.1.2 |
+| --- | --- | --- |
+| OPEN | `spawn/2,4`, `spawn_link/2,4`, `spawn_monitor/2,4`, `spawn_opt/3,5` with a remote `Node` | beamc starts a local process that exits at once with `noconnection` (`spawn_common` and `exit_noconnection_entry` in `crates/beamrt/src/exports.rs`), even while the node is connected. OTP sends a spawn request (`erlang:spawn/4` and the others go through `erts_internal:dist_spawn_request/4`), so the process runs on `Node`. `erlang:spawn_request/5` to a remote node already follows OTP. |
+
 ## On-load functions of a standalone program
 
 A program linked without `--keep-boot` runs the `-on_load` functions of its modules in its init process, before its entry, in the order of the on-load table, which is the order of the command line. OTP itself guarantees no order: `init`'s handler collects the modules by prepending (`on_load_loop/2`), and loading can run in parallel. Every module is loaded before any code runs, which corresponds to modules loaded at boot in OTP, not to modules loaded later by the code server. The rule therefore follows `init:run_on_load_handler/2` in OTP 29.1.2 (`lib/erts-17.1.1/src/init.erl` in an installation, `erts/preloaded/src/init.erl` in the source tree):

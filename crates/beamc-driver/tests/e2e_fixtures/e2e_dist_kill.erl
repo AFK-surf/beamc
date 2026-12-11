@@ -2,7 +2,7 @@
 %% from E2E_DIST_PORT_<name>): `b` connects to `a`. `b` then links to and monitors processes of
 %% `a` (and `a` to processes of `b`) and checks every way such a link or monitor ends: an exit,
 %% `unlink/1`, `demonitor/1`, `exit/2`, a process or name that does not exist, a message to an
-%% alias. Then `b` writes a control message `a` cannot act on: `a` takes the connection down,
+%% alias; and spawns a process on `a` linked to and monitored by it. Then `b` writes a control message `a` cannot act on: `a` takes the connection down,
 %% and `b` connects again. Last, `a` kills the connection's controller, and both see the connection end cleanly:
 %% the links and monitors left end with `noconnection`, `nodedown`, no node left, the processes
 %% that served it gone, a normal exit. `scripts/test-beamc-dist-kill.py` runs it; OTP 29.1.2
@@ -95,6 +95,17 @@ main(["b"]) ->
     M7 = monitor(process, P7),
     exit(P7, kill),
     io:format("b: exit/2 ~p~n", [down(M7, P7)]),
+    %% A spawn request to `a` with `link` and `monitor` (`DOP_SPAWN_REQUEST`, answered by
+    %% `DOP_SPAWN_REPLY`): the link and the monitor are between the new process and this one,
+    %% so its exit reaches this process twice, and no process of `a` is linked to it (`a`
+    %% keeps serving the connection, and counts its processes at the end). An option `a`
+    %% does not know: `badopt`.
+    R11 = spawn_request(A, erlang, exit, [spawned_boom], [link, monitor, {reply_tag, spawned}]),
+    S11 = receive {spawned, R11, ok, P11} -> P11 after ?WAIT -> exit(no_spawn_reply) end,
+    io:format("b: spawn link exit ~p~n", [exit_from(S11)]),
+    io:format("b: spawn down ~p~n", [down(R11, S11)]),
+    R12 = spawn_request(A, erlang, exit, [x], [{no_such_option, 1}]),
+    io:format("b: spawn ~p~n", [receive {spawn_reply, R12, error, E12} -> E12 after ?WAIT -> exit(no_badopt) end]),
     %% `a` links to and monitors a process of `b`.
     Q = spawn(fun worker/0),
     {a_main, A} ! {watch, Q, self()},
