@@ -1215,3 +1215,31 @@ fn local_record_creation_needs_a_declaration() {
     assert_eq!(e.stage, "ssa_lift");
     assert!(e.message.contains("undeclared local record"), "{}", e.message);
 }
+
+/// `131, LARGE_BIG_EXT, n:u32, sign, digits` (digits little-endian).
+fn large_big(n: usize, digits: &[u8]) -> Vec<u8> {
+    let mut v = vec![131, 111];
+    v.extend_from_slice(&(n as u32).to_be_bytes());
+    v.push(0);
+    v.extend_from_slice(digits);
+    v
+}
+
+#[test]
+fn bignum_literals_follow_otp_size_limit() {
+    use beamc_core::beam::etf::MAX_BIG_BYTES;
+    // The largest literal OTP loads: 65535 words, top byte non-zero.
+    let mut digits = vec![0u8; MAX_BIG_BYTES];
+    digits[MAX_BIG_BYTES - 1] = 1;
+    let t = decode_etf(&large_big(MAX_BIG_BYTES, &digits)).unwrap();
+    match &t.nodes[t.root as usize] {
+        EtfNode::BigInt { magnitude_le, .. } => assert_eq!(magnitude_le.len(), MAX_BIG_BYTES),
+        other => panic!("expected a bignum, got {other:?}"),
+    }
+    // One byte more is refused from the byte count alone, as OTP's `decoded_size` does, even
+    // when the extra byte is a leading zero.
+    digits.push(0);
+    assert!(decode_etf(&large_big(MAX_BIG_BYTES + 1, &digits)).is_err());
+    assert!(decode_etf(&large_big(MAX_BIG_BYTES + 1, &[])).is_err());
+    assert!(decode_etf(&large_big(u32::MAX as usize, &[])).is_err());
+}

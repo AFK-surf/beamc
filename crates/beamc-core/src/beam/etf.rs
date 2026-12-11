@@ -16,6 +16,16 @@ use alloc::vec::Vec;
 /// Maximum nesting depth accepted while decoding (guards the recursive decoder's stack).
 pub const MAX_ETF_DEPTH: u32 = 4096;
 
+/// Largest integer in 64-bit words, as OTP 29's `BIG_ARITY_MAX` on 64-bit targets
+/// (`erts/emulator/beam/erl_term.h:466`) and beamrt's `bignum::BIG_ARITY_MAX`.
+pub const BIG_ARITY_MAX: usize = 65535;
+
+/// Largest bignum magnitude in bytes a literal may encode. OTP's loader refuses a literal
+/// chunk whose `LARGE_BIG_EXT` byte count is larger, before looking at the digits
+/// (`external.c:6146` `decoded_size`: `n > BIG_ARITY_MAX*sizeof(ErtsDigit)` → error;
+/// `beam_file.c:1428-1429` literal chunk: `LoadAssert(term_size >= 0)`).
+pub const MAX_BIG_BYTES: usize = BIG_ARITY_MAX * 8;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EtfNode {
     /// Integer that fits in `i64`.
@@ -139,6 +149,9 @@ impl<'a> EtfReader<'a> {
     }
 
     fn big(&mut self, n: usize) -> Result<u32, CompileError> {
+        if n > MAX_BIG_BYTES {
+            return Err(etf_err("bignum exceeds the integer size limit"));
+        }
         let sign = self.u8()?;
         if sign > 1 {
             return Err(etf_err("invalid bignum sign"));

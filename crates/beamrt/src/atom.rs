@@ -634,4 +634,52 @@ mod tests {
         assert_eq!(lookup(pending), Some(id));
         assert_eq!(try_intern(pending), Ok(id));
     }
+
+    /// F0 row 24'' (premise `interned`, `RuntimeLinkedWitness.lean`): the ids the runtime gives
+    /// `erlang` and `load_nif` are the linked table's, or lie past it when the table lacks the
+    /// name. The table is the echo fixture's (`echoAtoms`, `LiftFixtureData.lean:276`): the
+    /// well-known atoms, the lifter seeds and `m`, `f`, `load_nif`. Ids are taken the way
+    /// [`try_intern`] takes them, after registration (`initialize_program` registers the
+    /// program table before anything interns a runtime atom).
+    #[test]
+    fn f0_echo_ids_of_erlang_and_load_nif_agree_with_the_table() {
+        // `echoAtoms` past the well-known atoms: the lifter seeds, then `m`, `f`, `load_nif`.
+        let tail = [
+            "erlang",
+            "!",
+            "try_clause",
+            "all",
+            "error_handler",
+            "undefined_function",
+            "m",
+            "f",
+            "load_nif",
+        ];
+        let echo: Vec<&'static str> = WELL_KNOWN_ATOMS.iter().copied().chain(tail).collect();
+        assert_eq!((WELL_KNOWN_ATOMS.len(), echo.len()), (25, 34));
+        let intern = |table: &AtomTable, name: &str| {
+            let hash = name_hash(name);
+            table
+                .find(name, hash)
+                .or_else(|| table.create(name, hash))
+                .unwrap()
+                .1
+        };
+
+        // The echo program calls `load_nif`: both ids are the table's.
+        let table = AtomTable::new();
+        table.register(echo.iter().copied()).unwrap();
+        assert_eq!(intern(&table, "erlang"), 25);
+        assert_eq!(intern(&table, "load_nif"), 33);
+
+        // Without the call the table is the first 33 names; `load_nif` is interned past it.
+        let without = &echo[..33];
+        let table = AtomTable::new();
+        table.register(without.iter().copied()).unwrap();
+        assert_eq!(intern(&table, "erlang"), 25);
+        let load_nif = intern(&table, "load_nif");
+        assert_eq!(load_nif, 33);
+        assert!(load_nif as usize >= without.len());
+        assert_eq!(intern(&table, "erlang"), 25);
+    }
 }
