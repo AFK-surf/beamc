@@ -78,6 +78,23 @@ theorem EnvInv.write {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List 
     rw [if_neg (fun h => same (slot_injective entry h).symm)]
     exact inv w s lt at'
 
+/-- Writing several defined values in order keeps the invariant (a barrier's results, each bound
+to its fresh symbol). -/
+theorem EnvInv.writeMany {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {fallback : Nat → Nat → Prop} :
+    ∀ {env : Nat → Option Nat} {regs : RegFile} (ds : List ssa.ValId) {ss : List Nat}
+      {vs : List FullVal},
+      EnvInv ar E f entry env fallback regs → ds.length = ss.length →
+      List.Forall₂ (fun s v => denote ar E s = some v) ss vs →
+      EnvInv ar E f entry ((ds.zip ss).foldl (fun e p => setEnv f e p.1 p.2) env) fallback
+        (((ds.map (slot entry)).zip vs).foldl (fun r p => r.write p.1 p.2) regs)
+  | _, _, [], [], [], inv, _, .nil => inv
+  | _, _, d :: ds, s :: ss, v :: vs, inv, len, .cons hv rest => by
+    simp only [List.zip_cons_cons, List.map_cons, List.foldl_cons]
+    exact EnvInv.writeMany ds (inv.write hv) (by simpa using len) rest
+  | _, _, [], _ :: _, _, _, len, _ => by simp at len
+  | _, _, _ :: _, [], _, _, len, _ => by simp at len
+
 /-! ## Rows -/
 
 /-- **A floating row** (one `instrSym` call on a prefix of the arena, of `FloatShape`, defining
