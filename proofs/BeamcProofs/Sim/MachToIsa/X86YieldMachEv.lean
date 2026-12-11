@@ -79,7 +79,7 @@ theorem x86_yield_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have hgpr7 : IsGpr 7#u8 := by unfold IsGpr; decide
   have hgpr15 : IsGpr 15#u8 := by unfold IsGpr; decide
   refine ⟨MachEvStep.localOp hrun hfn (MachStep.movRR hi hgpr7 hgpr15), ?_⟩
-  obtain ⟨t, hts, tpc, tr_, tmem⟩ := F0SiteWitness.f0_x86_yield_site hs ht hl hl2 hstub hrel
+  obtain ⟨t, hts, tpc, tr_, tmem, -⟩ := F0SiteWitness.f0_x86_yield_site hs ht hl hl2 hstub hrel
   refine ⟨t, hts, tpc, fun t' proc' tr c sem => ?_⟩
   -- The Mach state at the call op: registers as `ms`, `rdi` := `r15`.
   have m1regs : ∀ r, ms1.m.regs r = Function.update ms.m.regs 7 (ms.m.regs 15) r := fun _ => rfl

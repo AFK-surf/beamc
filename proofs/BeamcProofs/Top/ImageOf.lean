@@ -49,6 +49,8 @@ structure CompiledTables where
 and the x-entry of an export (`none` where it has none). -/
 def Image.ofCompiled (t : CompiledTables) : Image where
   text := t.text
+  -- WIP (B4 merge of main): the relocation table comes with #1164 (`relocsF0`).
+  relocs := []
   stackMap pc := t.stackMaps.find? (fun e => e.pc_offset.val == pc)
   redsSites pc := ((t.redsSites.getD []).find? (fun s => s.1 == pc)).map (·.2)
   entries m f a :=

@@ -123,6 +123,13 @@ from the certified AArch64 build's symbol table (not extracted). -/
 def xretOffF0A64 : Nat :=
   480
 
+/-- The certified image on AArch64 (`CompiledData.tablesF0A64`). -/
+def imgF0A64 : Image := Image.ofCompiled CompiledData.tablesF0A64
+
+/-- The object on AArch64, read back from its bytes (`CompiledData.tablesObjF0A64`; as on x86-64,
+export rows, atoms and reduction sites not read back yet). -/
+def objF0A64 : Image := Image.ofCompiled CompiledData.tablesObjF0A64
+
 /-- The AArch64 run shares every stage before selection with the x86-64 one. -/
 theorem stF0A64_low : stF0A64.low = stF0.low := rfl
 
