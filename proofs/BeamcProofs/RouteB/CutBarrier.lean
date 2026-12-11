@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.CutRow
+import BeamcProofs.Opt.FullPassSound.Licm.Budget
 
 /-!
 # Cut engine: a paired primitive barrier
@@ -127,5 +128,36 @@ theorem barrier_failed (runtime : Runtime World) (s : State World) (b : PrimBloc
       (match b.failBlock with
         | some target => jump runtime { s with process } target
         | none => ({ s with process } : State World).raise exception).prepend tr := rfl
+
+open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess) in
+open BeamcProofs.Opt.FullPassSound.Licm (outcomeBudget primitive_budget) in
+/-- **A paired primitive barrier, processes equal up to the reduction budget.** The two sides
+run different numbers of `RedsCheck` markers (stutters), so their processes agree only up to
+`reds` (`SameProcess`). The primitive machine does not read the budget (`primitive_budget`):
+the `f` side's outcome is the `g` side's with `f`'s own budget. -/
+theorem barrier_prim_same (runtime : Runtime World) {sg sf : State World} {bg bf : PrimBlock}
+    (op : bg.op = bf.op) (module : sg.currentModule = sf.currentModule)
+    (process : SameProcess sg.process sf.process)
+    (reads : bg.args.mapM (Operand.read sg.frame.regs) = bf.args.mapM (Operand.read sf.frame.regs)) :
+    ∃ o : Option (PrimOutcome World),
+      execPrim runtime sg bg = primStep runtime sg bg o ∧
+        execPrim runtime sf bf = primStep runtime sf bf (o.map (outcomeBudget sf.process.reds)) := by
+  have hf : sf.process = { sg.process with reds := sf.process.reds } := by
+    have h := process
+    simp only [SameProcess] at h
+    cases hsg : sg.process; cases hsf : sf.process
+    rw [hsg, hsf] at h
+    simp only [Process.mk.injEq] at h ⊢
+    obtain ⟨h1, -, h3, h4, h5⟩ := h
+    exact ⟨h1.symm, rfl, h3.symm, h4.symm, h5.symm⟩
+  refine ⟨(bg.args.mapM (Operand.read sg.frame.regs)).map
+    (bg.op.eval runtime sg.currentModule sg.process), execPrim_eq runtime sg bg, ?_⟩
+  rw [execPrim_eq, ← reads, ← op, ← module, Option.map_map]
+  congr 1
+  cases bg.args.mapM (Operand.read sg.frame.regs) with
+  | none => rfl
+  | some args =>
+    simp only [Option.map_some, Function.comp]
+    rw [hf, primitive_budget]
 
 end BeamcProofs.RouteB.Cut
