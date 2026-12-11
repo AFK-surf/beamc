@@ -86,8 +86,9 @@ The field `entries` asks, for every call the loader boots, that the call is vali
 an entry in it, and that `linkedStart` is the initial state there. The data is fixed here:
 `f0LinkedStart` is that initial state, and `f0_entries` gives the conclusion of the field for every
 call to one of the program's three exports (`f/0` at pc 0, `module_info/0` at 4,
-`module_info/1` at 8 of `f0Input`) whose arguments are terms valid for `f0Input`. That the loader
-boots only such calls is the loader model's side (`model.boot`, rows 5 / 11), not shown here. -/
+`module_info/1` at 8 of `f0Input`) whose arguments are terms valid for `f0Input`. Three hypotheses
+remain unproved for the field: that a booted call is one of the three exports, that its arguments
+are terms, and that they satisfy `ValidFor f0Input`. -/
 
 section Entries
 
@@ -106,9 +107,16 @@ theorem f0Input_export_f : f0Input.exports 31 32 0 = .function 0 := rfl
 theorem f0Input_export_module_info0 : f0Input.exports 31 33 0 = .function 4 := rfl
 theorem f0Input_export_module_info1 : f0Input.exports 31 33 1 = .function 8 := rfl
 
-/-- **`entries` on the F0 run, for the program's exports**: a call to one of the three exports with
-term arguments valid for `f0Input` has its entry in `f0Input`, and `f0LinkedStart` is the
-initial state there. -/
+/-- **The entries of the program's exports in `f0Input`** (data for `entries`, row 11). What this
+proves: each of the three exports has its entry in `f0Input` (pc 0 / 4 / 8,
+`f0Input_export_*`), so a call to one of them with term arguments has `entry = some s`. The other
+two parts of the conclusion are not proved here: `call.ValidFor f0Input` is the hypothesis `valid`
+passed through, and `f0LinkedStart … = State.initial s …` holds by the definition of
+`f0LinkedStart`.
+
+**Still unproved for the field** (which quantifies the calls `model.boot` starts): that a booted
+call is one of the three exports, that its arguments are terms, and that they satisfy
+`ValidFor f0Input` (the substantial part). These three are hypotheses here. -/
 theorem f0_entries (call : ExportedCall) (process : Process World)
     (exported : (call.modAtom, call.funAtom, call.args.length) = (31, 32, 0) ∨
       (call.modAtom, call.funAtom, call.args.length) = (31, 33, 0) ∨
