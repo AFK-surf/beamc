@@ -19,6 +19,8 @@ parameter fixed per target, the ISA's pc, not a field the model chooses):
 * every argument is a value of the program (`ValidEntryValue funs`, `funs` the signature table of
   the program, tied to the compiler's by the premise `FunsAgree`): `copy_args` copies terms, and in
   a closed world a fun a process holds names a function of this program;
+* the rest of the entry state is G1 for the target (`isa`, `entered_isa`: `BootEnteredX86` /
+  `BootEnteredA64`, `Sim/MachToIsa/BootEntered.lean`, each clause tied to beamrt's entry code);
 * such a state exists for every entry, every process and every argument list of such values the
   runtime accepts (at most `maxEntryArgs` = 255 arguments, `nonempty`).
 
@@ -55,9 +57,11 @@ def a64BootRet (s : A64St) : BitVec 64 := s.x 30
 
 /-- The native start of a process at an exported function, per target; `pc` is the target's
 program counter, `ret` its reading of the boot frame's return word, `funs` the program's function
-signatures and `bootRet` the return address of beamrt's boot trampoline. -/
+signatures, `bootRet` the return address of beamrt's boot trampoline and `isa` the target's
+reading of the rest of the entry state (G1: `BootEnteredX86` / `BootEnteredA64`,
+`Sim/MachToIsa/BootEntered.lean`). -/
 structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64) (funs : FunSignatures)
-    (bootRet : BitVec 64) where
+    (bootRet : BitVec 64) (isa : Nat → List FullVal → Process World → St → Prop) where
   /-- The machine state the runtime builds to run the code at address `entry` with `args` for
   `process` (registers, process stack, context). Trusted: `META-LOAD`. -/
   entered : (entry : Nat) → List FullVal → Process World → St → Prop
@@ -68,13 +72,18 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   /-- The arguments are values of the program. Trusted: `META-LOAD`. -/
   entered_valid : ∀ {entry args process s}, entered entry args process s →
     ∀ value ∈ args, ValidEntryValue funs value
+  /-- The entry state is G1 for the target: context and heap registers, stack bounds and
+  alignment, `stack_limit`, separation, the arguments in `ctx.x_regs`, the world and the mailbox
+  (`BootEntered.lean`, each clause tied to `beamrt_call_xentry`). Trusted: `META-LOAD`. -/
+  entered_isa : ∀ {entry args process s}, entered entry args process s → isa entry args process s
   /-- The runtime can start a process at an entry with any argument list of values it accepts. -/
   nonempty : ∀ entry args process, args.length ≤ maxEntryArgs →
     (∀ value ∈ args, ValidEntryValue funs value) → ∃ s, entered entry args process s
 
 /-- The boot relation of an `ExportBoot`: start at the image's entry for the called function. -/
 def ExportBoot.boot {St World : Type} {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures}
-    {bootRet : BitVec 64} (b : ExportBoot St World pc ret funs bootRet) :
+    {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
+    (b : ExportBoot St World pc ret funs bootRet isa) :
     Image → ExportedCall → Process World → EventState St World → Prop :=
   fun img call process native =>
     ∃ entry, img.entries call.modAtom call.funAtom call.args.length = some entry ∧
@@ -82,7 +91,8 @@ def ExportBoot.boot {St World : Type} {pc : St → Nat} {ret : St → BitVec 64}
 
 /-- A booted process starts at an entry of the image's export table, with the machine's pc there. -/
 theorem ExportBoot.boot_entry {St World : Type} {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures}
-    {bootRet : BitVec 64} {b : ExportBoot St World pc ret funs bootRet}
+    {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
+    {b : ExportBoot St World pc ret funs bootRet isa}
     {img : Image} {call : ExportedCall} {process : Process World} {native : EventState St World}
     (booted : b.boot img call process native) :
     ∃ entry, img.entries call.modAtom call.funAtom call.args.length = some entry ∧
@@ -92,7 +102,8 @@ theorem ExportBoot.boot_entry {St World : Type} {pc : St → Nat} {ret : St → 
 
 /-- Every exported entry of the image can be started with an argument list the runtime accepts. -/
 theorem ExportBoot.boot_nonempty {St World : Type} {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures}
-    {bootRet : BitVec 64} (b : ExportBoot St World pc ret funs bootRet)
+    {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
+    (b : ExportBoot St World pc ret funs bootRet isa)
     {img : Image} {call : ExportedCall} {entry : Nat} (process : Process World)
     (accepted : call.args.length ≤ maxEntryArgs) (valid : ∀ value ∈ call.args, ValidEntryValue funs value)
     (found : img.entries call.modAtom call.funAtom call.args.length = some entry) :
@@ -101,19 +112,22 @@ theorem ExportBoot.boot_nonempty {St World : Type} {pc : St → Nat} {ret : St �
   exact ⟨⟨s, process.world⟩, entry, found, entered, rfl⟩
 
 /-- **The model starts processes as the runtime does** (explicit premise of the top theorems):
-its `boot` is the boot relation of some `ExportBoot` for the target's program counter `pc` and
-return word `ret`, with arguments valid for `funs` and the boot frame returning to `bootRet`, an
+its `boot` is the boot relation of some `ExportBoot` for the target's program counter `pc`,
+return word `ret` and entry-state reading `isa` (G1), with arguments valid for `funs` and the boot
+frame returning to `bootRet`, an
 address past the object's text (`textLength`: the image's code is the text, beamrt lies outside
 it, `R-RT-BOOT-RET`). It rules out starts away from the image's export table; that the table is
 complete is `BOOT-ENTRY`, and what remains trusted is `ExportBoot.entered` (`META-LOAD`). -/
 def NativeModel.BootsAtExports {St World : Type} (model : NativeModel St World) (pc : St → Nat)
-    (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64) (textLength : Nat) : Prop :=
-  (∃ b : ExportBoot St World pc ret funs bootRet, model.boot = b.boot) ∧ textLength ≤ bootRet.toNat
+    (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
+    (isa : Nat → List FullVal → Process World → St → Prop) (textLength : Nat) : Prop :=
+  (∃ b : ExportBoot St World pc ret funs bootRet isa, model.boot = b.boot) ∧ textLength ≤ bootRet.toNat
 
 /-- A booted process starts with the boot frame returning to `bootRet`. -/
 theorem NativeModel.BootsAtExports.boot_ret {St World : Type} {model : NativeModel St World}
-    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64} {textLength : Nat}
-    (booting : model.BootsAtExports pc ret funs bootRet textLength) {img : Image} {call : ExportedCall}
+    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
+    {isa : Nat → List FullVal → Process World → St → Prop} {textLength : Nat}
+    (booting : model.BootsAtExports pc ret funs bootRet isa textLength) {img : Image} {call : ExportedCall}
     {process : Process World} {native : EventState St World} (booted : model.boot img call process native) :
     ret native.cpu = bootRet := by
   obtain ⟨⟨b, eq⟩, _⟩ := booting
@@ -123,13 +137,27 @@ theorem NativeModel.BootsAtExports.boot_ret {St World : Type} {model : NativeMod
 
 /-- A booted process starts with arguments valid for `funs`. -/
 theorem NativeModel.BootsAtExports.boot_valid {St World : Type} {model : NativeModel St World}
-    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64} {textLength : Nat}
-    (booting : model.BootsAtExports pc ret funs bootRet textLength) {img : Image} {call : ExportedCall}
+    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
+    {isa : Nat → List FullVal → Process World → St → Prop} {textLength : Nat}
+    (booting : model.BootsAtExports pc ret funs bootRet isa textLength) {img : Image} {call : ExportedCall}
     {process : Process World} {native : EventState St World} (booted : model.boot img call process native) :
     ∀ value ∈ call.args, ValidEntryValue funs value := by
   obtain ⟨⟨b, eq⟩, _⟩ := booting
   rw [eq] at booted
   obtain ⟨_, _, entered, _⟩ := booted
   exact b.entered_valid entered
+
+/-- A booted process starts in a G1 state for the target (`isa`). -/
+theorem NativeModel.BootsAtExports.boot_isa {St World : Type} {model : NativeModel St World}
+    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
+    {isa : Nat → List FullVal → Process World → St → Prop} {textLength : Nat}
+    (booting : model.BootsAtExports pc ret funs bootRet isa textLength) {img : Image} {call : ExportedCall}
+    {process : Process World} {native : EventState St World} (booted : model.boot img call process native) :
+    ∃ entry, img.entries call.modAtom call.funAtom call.args.length = some entry ∧
+      isa entry call.args process native.cpu := by
+  obtain ⟨⟨b, eq⟩, _⟩ := booting
+  rw [eq] at booted
+  obtain ⟨entry, found, entered, _⟩ := booted
+  exact ⟨entry, found, b.entered_isa entered⟩
 
 end BeamcProofs.Top

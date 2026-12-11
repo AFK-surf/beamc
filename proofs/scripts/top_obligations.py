@@ -529,19 +529,19 @@ def _binder_groups(text):
 # normalized): the run, the model and the premises. A change of any of them fails the census until
 # this list is updated with it in review.
 E2E_FIXED = {
-    "World : Type", "img obj : Image", "bootRet : BitVec 64", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
+    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
     "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
     "linkTable : model.link.names = stF0.core.atom_table.val",
     "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
-    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet obj.text.length",
+    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
 # own premises under another name; every other fixed binder must be in E2E_OPEN_PREMISES, so a
 # stronger premise added to E2E_FIXED alone fails instead of leaving the headline unchanged.
-E2E_STRUCTURAL = {"World", "img", "obj", "bootRet", "model", "prod", "trace"}
+E2E_STRUCTURAL = {"World", "img", "obj", "bootRet", "literals", "model", "prod", "trace"}
 E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned": "interned",
                    "linkTable": "linked", "_booting": "booting"}
 # Sub-parameters that no CLOSED line may close (lead ruling on #1157): they stay open whatever is
@@ -626,8 +626,12 @@ E2E_WITNESS_FILE = {
 }
 E2E_PINNED = [
     {"path": "BeamcProofs/Sim/F0/AbiWitness.lean",
-     "sha256": "b9ca1eff4f5a654397f08cdacc1ba17af581bdcfad1bdff2d4e5185fc8939650",
-     "imports": {"BeamcProofs.Sim.F0.Moves"}},
+     "sha256": "10de43eae90ad7eecaf8a9649371260dab7c2bd44c63c90faa923cc7087cf7dd",
+     "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
+    # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
+    {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",
+     "sha256": "03f6a587991af49c85ce8e784abfba8426a00537137d840225a8165d9f7277e0",
+     "imports": {"BeamcProofs.Sim.MachEv"}},
     # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
     # become constant 0 without touching the witness file).
     {"path": "BeamcProofs/Sim/F0/RetAddr.lean",
@@ -655,6 +659,7 @@ E2E_IMPORT_BASIS = {
     "BeamcProofs.Top.F0.RunDataA64": ("generated", "scripts/f0-rundata.sh --check"),
     "BeamcProofs.Sim.F0.Hop": ("proofs", "f0_hop / f0_simulates; brings the MachEv model types"),
     "BeamcProofs.Sim.F0.Moves": ("proofs", "AbiOk, proved of abiReal (abiOk_real)"),
+    "BeamcProofs.Sim.MachEv": ("model", "Abi / CtxField: the types abiReal (AbiReal.lean) fills"),
     "BeamcProofs.Top.F0.External": ("model", "linkExternal: the link's imports, as the fields "
                                     "inputLinks / lowLinks state them"),
     "BeamcProofs.Opt.Extracted.CoreToFullSsaExt": ("model", "programExt: the SSA -> FullSsa "

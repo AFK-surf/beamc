@@ -77,6 +77,7 @@ open RunData
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
+    {literals : Mem}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
@@ -88,7 +89,8 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     (linkTable : model.link.names = stF0.core.atom_table.val)
     (linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true)
     (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet
-      (funSignatures LinksWitness.f0Input.funs) bootRet obj.text.length)
+      (funSignatures LinksWitness.f0Input.funs) bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     -- OPEN-FIELDS-BEGIN
     -- CLOSED: inputLinks LinkAny.f0_inputLinks_at
     -- CLOSED: lowLinks LinkAny.f0_lowLinks_at
