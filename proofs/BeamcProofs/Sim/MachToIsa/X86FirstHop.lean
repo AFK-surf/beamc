@@ -182,6 +182,44 @@ theorem single_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     (runtime := runtime) (midEnds := MachEv.Ends Arch.x86 mabi prog tbl)
     (Block := X86Block code mabi prog ret) (.zero x) here step pos path rfl world block).2
 
+/-- **`Ret` of the entry function** (`frames = []`): one `ret` to the return landing, the
+`retTop` edge, and the landing block with `rax` returned. -/
+theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
+    (pending : ms.proc.pendingExit = none) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (hop : prog.opAt ms.func ms.m.pc = some .Ret) (frames : ms.frames = [])
+    (landing : prog.entryRet.toNat = ret)
+    (hra : ms.m.mem.read64 (ms.m.regs Arch.x86.spReg) = prog.entryRet)
+    (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
+    (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none) :
+    X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms t := by
+  obtain ⟨x, world⟩ := t
+  simp only at rel hb notExtern noReloc noSite
+  have decoded : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by
+    decide
+  have step : (x86LTSR code relocs).step x none x.ret :=
+    x86LTSR_step_of notExtern noReloc (x86_step hb decoded ExecX86.ret)
+  have det := x86LTSR_det_at (relocs := relocs) hb decoded (by
+    rintro ⟨d, r, heq, -⟩
+    simp only [Inst.mk.injEq] at heq
+    exact absurd heq.1 (by decide))
+  have regs := rel.match_.2
+  have sp : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
+  have rax : x.r 0 = ms.m.regs 0 := regs.tracked 0 (Or.inl (by decide))
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
+      { ms with outcome := .returned (ms.m.regs Arch.x86.retReg) } :=
+    MachEvStep.retTop running hop frames hra
+  refine single_exit quiet pcOf (by unfold retBytes at hb; exact hb.lt_length) noSite det step (k := 1) (by omega)
+    (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inr (Or.inl ⟨ms.m.regs Arch.x86.retReg, rfl, pending,
+      ?_, ?_, ?_⟩)⟩
+  · show (x.mem.read64 (x.r 4)).toNat = ret
+    rw [regs.mem, sp, ← landing]
+    exact congrArg BitVec.toNat hra
+  · show (x.ret.r 0) = ms.m.regs 0
+    simp [X86St.ret, X86St.write, rax]
+  · show x.ret.mem = ms.m.mem
+    simp [X86St.ret, X86St.write, regs.mem]
+
 variable (code relocs abi runtime reds costs mabi prog tbl ret) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
