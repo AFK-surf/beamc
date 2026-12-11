@@ -1095,7 +1095,7 @@ theorem term_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {t : s
     peel_try t ht
     peel_try u1 h1
     peel_try u2 h2
-    exact ⟨.inl (want_type_ok ht), by simpa using edge_ok h1, by simpa using edge_ok h2⟩
+    exact ⟨want_type_ok ht, by simpa using edge_ok h1, by simpa using edge_ok h2⟩
   | TailCallDirect c xs =>
     simp only [opt.wf.Ctx.term] at h
     peel_try uc hc

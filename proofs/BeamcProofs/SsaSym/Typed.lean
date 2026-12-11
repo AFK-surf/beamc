@@ -218,7 +218,7 @@ def TermTyped (sigs : Sigs) (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
   | .Return vs => List.Forall₂ (TyIs f) vs.val f.ret_types.val
   | .Jump t args => EdgeTyped f t args.val
   | .Branch c t ta e ea =>
-    (TyIs f c .Bool ∨ TyIs f c .Term) ∧ EdgeTyped f t ta.val ∧ EdgeTyped f e ea.val
+    TyIs f c .Bool ∧ EdgeTyped f t ta.val ∧ EdgeTyped f e ea.val
   | .Switch _ _ cases d da =>
     (∀ c ∈ cases.val, EdgeTyped f c.target c.args.val) ∧ EdgeTyped f d da.val
   | .TailCallDirect c xs =>
