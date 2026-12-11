@@ -14,13 +14,14 @@
 import BeamcProofs.Top.F0.LocalLayoutX86
 import BeamcProofs.Sim.MachToIsa.X86SitePlan
 import BeamcProofs.Top.F0.RedsSitesWitness
+import BeamcProofs.Sim.F0.AbiWitness
 
 open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Top.F0.FirstHopX86
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Sim BeamcProofs.Spec BeamcProofs.Spec.Mach
-open MachEv RunData CompiledData LocalLayoutX86
+open MachEv RunData CompiledData LocalLayoutX86 BeamcProofs.Sim.F0.AbiWitness
 open BeamcProofs.Top (Lane BlockExit RelSeg)
 
 set_option maxRecDepth 100000
@@ -203,6 +204,7 @@ structure ProgF0 (mabi : Abi) (prog : Prog) (ret : Nat) : Prop where
   funcAt : ∀ a, prog.funcAt a = none
   xoff : mabi.ctxOff (.xReg 0) = 104
   guard : 8 ≤ mabi.stackGuard
+  real : mabi = abiReal
 
 /-- The common shape of an F0 case: a running related block start at op `k` of `f`. -/
 structure AtF0 (prog : Prog) (mabi : Abi) (t : EventState X86St W) (ms : State W) (f k : Nat) :
@@ -416,6 +418,87 @@ theorem jmpBack_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
       (by decide) (by decide) (by decide) (by decide) (by decide)
   · exact jmp_f0 (K := 4) (l := 6#u32) quiet plain P (by decide) h (by rfl) (by rfl) (by decide)
       (by decide) (by decide) (by decide) (by decide) (by decide)
+
+theorem far_ctx (c : BitVec 64) : Far (c + BitVec.ofNat 64 8) (c + BitVec.ofNat 64 104) ∧
+    Far (c + BitVec.ofNat 64 8) (c + BitVec.ofNat 64 112) := by
+  unfold Far
+  have e1 : c + BitVec.ofNat 64 8 - (c + BitVec.ofNat 64 104) =
+      BitVec.ofNat 64 8 - BitVec.ofNat 64 104 := by ring
+  have e2 : c + BitVec.ofNat 64 8 - (c + BitVec.ofNat 64 112) =
+      BitVec.ofNat 64 8 - BitVec.ofNat 64 112 := by ring
+  rw [e1, e2]
+  decide
+
+/-- **`Store r → [r15 + 0x68 + 8 i]`** (a `ctx` x register) at op `k` of `f`. -/
+theorem storeCtx_f0_at (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k i : Nat}
+    {r : Std.U8} {off : Std.I32} (f3 : f < 3) (h : AtF0 prog mabi t ms f k)
+    (hop : (opsF0 f)[k]? = some (.Store r 15#u8 off)) (hr : r.val < 16)
+    (hi : i < 2) (hoff : off.bv.signExtend 64 = BitVec.ofNat 64 (104 + 8 * i))
+    (owned : ownF0 f k = true) (start' : startF0 f (k + 1) = true)
+    (zone : noSiteIn (addrF0 f k) (localEnd (addrF0 f) k) = true)
+    (body : localEnd (addrF0 f) k ≤ 117) (moves : addrF0 f (k + 1) ≠ addrF0 f k)
+    (depth : depF0 f (k + 1) = depF0 f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  have hk := h.hk
+  have hf := h.hf
+  obtain ⟨x, world⟩ := t
+  have rel := h.rel
+  have fn := funcs_opsF0 P.funcs (f := ms.func) (by rw [hf, f0_functions_x86]; exact f3)
+  have layout := f0_local_layout_x86 (f := ms.func) (by rw [hf, f0_functions_x86]; exact f3)
+  rw [← P.addr _ (by rw [hf]; exact f3)] at layout
+  have gpr : IsGpr r := by unfold IsGpr; omega
+  have gpr15 : IsGpr (15#u8) := by unfold IsGpr; decide
+  have mstep : MachStep (opsF0 ms.func) ms.m (ms.m.store64 r.val (15#u8).val off).adv :=
+    MachStep.store (by rw [hf, hk]; exact hop) gpr gpr15
+  have hreal := P.real
+  subst hreal
+  have haddr : ms.m.addr (15#u8).val off =
+      ms.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg i)) := by
+    unfold MState.addr
+    rw [hoff]
+    have := rel.ctx
+    simp only [Arch.x86] at this
+    rw [show (15#u8 : Std.U8).val = 15 from rfl, this]
+    rfl
+  have depth' : depF0 ms.func (ms.m.pc + 1) = depF0 ms.func ms.m.pc := by rw [hf, hk]; exact depth
+  have top' := TopRet.store (r := r.val) (b := (15#u8).val) (off := off) h.top depth'
+    (fun bs _ lo hi => by
+      rw [haddr]
+      exact apart_ctx rel.sep (show i < abiReal.xRegs by simp [abiReal]; omega) (by omega) hi)
+  have facts' : TopFacts depF0 prog { ms with m := (ms.m.store64 r.val (15#u8).val off).adv } :=
+    h.facts.keep rfl rfl depth'
+  have zone' : X86PlainZone codeF0 relocs costsF0 (opAddrOf prog ms.func ms.m.pc)
+      (localEnd (opAddrOf prog ms.func) ms.m.pc) := by
+    rw [P.addr _ (by rw [hf]; exact f3), hf, hk]; exact zoneF0 plain body zone
+  refine owned_plan quiet pcOfF0 h.running h.pending h.frames rel fn layout
+    (by rw [hf, hk]; exact owned) mstep top' facts'
+    (by show startF0 ms.func (ms.m.pc + 1) = true; rw [hf, hk]; exact start') zone'
+    (fun _ _ => rfl) ?_
+    (by show opAddrOf prog ms.func (ms.m.pc + 1) ≠ _
+        rw [P.addr _ (by rw [hf]; exact f3), hf, hk]; exact moves)
+  show (ms.m.mem.write64 (ms.m.addr (15#u8).val off) (ms.m.regs r.val)).read64 _ = _
+  rw [haddr]
+  apply read64_write64_far
+  have hc := far_ctx ms.proc.ctxAddr
+  interval_cases i
+  · exact hc.1
+  · exact hc.2
+
+theorem storeCtx_f0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {t : EventState X86St W} {ms : State W} {f k : Nat}
+    (hfk : (f = 1 ∧ k = 5) ∨ (f = 2 ∧ k = 6) ∨ (f = 2 ∧ k = 7)) (h : AtF0 prog mabi t ms f k) :
+    PlanF0 relocs abi runtime mabi prog tbl ret t ms := by
+  rcases hfk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact storeCtx_f0_at (i := 0) (r := 0#u8) (off := 104#i32) quiet plain P (by decide) h rfl
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)
+  · exact storeCtx_f0_at (i := 0) (r := 1#u8) (off := 104#i32) quiet plain P (by decide) h rfl
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)
+  · exact storeCtx_f0_at (i := 1) (r := 0#u8) (off := 112#i32) quiet plain P (by decide) h rfl
+      (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide)
 
 end
 
