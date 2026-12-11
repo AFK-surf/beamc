@@ -1308,6 +1308,29 @@ pub fn cert_licm(f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: &FactView) -> 
             }
             k += 1;
         }
+        // A preheader with params (several entries passing different values): each param is
+        // the header param it is passed to.
+        if cb >= nf {
+            if let crate::ssa::SsaTerm::Jump { target, args } = &g.blocks[cb].term {
+                let hp = &f.blocks[target.0 as usize].params;
+                let pp = &g.blocks[cb].params;
+                let mut q = 0;
+                while q < pp.len() {
+                    let mut a = 0;
+                    let mut hit = NONE;
+                    while a < args.len() && a < hp.len() {
+                        if args[a] == pp[q] && hit == NONE {
+                            hit = a as u32;
+                        }
+                        a += 1;
+                    }
+                    if hit != NONE && pp[q] != hp[hit as usize] {
+                        eqs.push((pp[q].0, ValExpr::Val(hp[hit as usize].0)));
+                    }
+                    q += 1;
+                }
+            }
+        }
         sort_eqs(&mut eqs);
         cert.inv[c].eqs = eqs;
         cert.inv[c].facts = facts;
