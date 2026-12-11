@@ -17,9 +17,10 @@ the image's `.text` once the slices are read off it (`objF0.text`, P3's `Top/F0/
 the target of a site's `rel32` field (the stub, resolved by the encoder) is a premise
 (`x86Target … = some …`). The call sites run on the pre-link machine (`x86LTSR`, B0a): the
 stub's `jmp` field is a relocation to the thunk (`RelocAtX86`), so they end at `externPc` of that
-field (neither the site's `call` nor the stub's first instruction holds a relocation); the return
-site stays on `x86LTS` (it branches to no external symbol). The results are what the Mach ops do:
-the register, flag and memory effects of the direct-branch encodings (`MovRI`, `CmpRI`, `MovRR`,
+field (neither the site's `call` nor the stub's first instruction holds a relocation); the cmp and
+return sites run on `x86LTSR` too (no byte of theirs is relocated, they branch to no external
+symbol), so every `STEP_SITES` step of the F0 run is stated on the one machine. The results
+are what the Mach ops do: the register, flag and memory effects of the direct-branch encodings (`MovRI`, `CmpRI`, `MovRR`,
 `FrameExit`, `Ret`) followed by the call / jump to the thunk; the return address a call site
 pushes is the instruction after the site (`s.pc + 5`).
 -/
@@ -42,11 +43,13 @@ theorem decode_testRax :
   decide
 
 /-- `test rax, rax` sets exactly the flags `cmp rax, 0` sets (`CmpRI r0 0` on the direct branch:
-`x86SubFlags (r0) 0`) and changes nothing else. -/
-theorem f0_x86_cmp_site {code : List Std.U8} {s : X86St}
-    (hb : X86BytesAt code s.pc testRaxBytes) :
-    Star (x86LTS code) s [] ({ s with flags := x86SubFlags (s.r 0) 0 }.adv 3) := by
-  have h := x86_run_one hb decode_testRax (ExecX86.testRR (n := testRaxBytes.length))
+`x86SubFlags (r0) 0`) and changes nothing else; its bytes hold no relocation, so it runs on
+`x86LTSR` as on `x86LTS`. -/
+theorem f0_x86_cmp_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
+    (hb : X86BytesAt code s.pc testRaxBytes) (hl : NoRelocIn relocs s.pc 3) :
+    Star (x86LTSR code relocs) s [] ({ s with flags := x86SubFlags (s.r 0) 0 }.adv 3) := by
+  have h := x86R_run_one (relocs := relocs) hl (by decide) hb decode_testRax
+    (ExecX86.testRR (n := testRaxBytes.length))
   have hf : x86AluFlags .And (s.r (0 : BitVec 4).toNat) (s.r (0 : BitVec 4).toNat) =
       x86SubFlags (s.r 0) 0 := by
     rw [x86_logic_flags .And (.inl rfl)]
@@ -214,41 +217,82 @@ theorem decode_movEax19 :
     decodeX86 (movEax19Bytes.map (·.bv)) = some ⟨0, false, [0xB8], 0, none, [0x13, 0, 0, 0]⟩ := by
   decide
 
-/-- The return site of `module_info/0` (`MovRI r0 19` + `FrameExit 8` + `Ret`, through a shared
-stub): the ISA ends at the return address on the stack after the frame (`[RSP + 8]`), with
-`r0` = 19 and RSP + 16. -/
-theorem f0_x86_return_site {code : List Std.U8} {s : X86St} {d : BitVec 32} {stub : Nat}
-    (hs : X86BytesAt code s.pc (jmp32Bytes d)) (ht : x86Target s.pc 5 d = some stub)
+/-- The first byte of the bytes at `pc`. -/
+theorem x86BytesAt_head {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : List Std.U8}
+    (h : X86BytesAt code pc (b :: bs)) : code[pc]? = some b := by
+  obtain ⟨pre, post, rfl, rfl⟩ := h
+  rw [List.append_assoc, List.getElem?_append_right (Nat.le_refl _)]
+  simp
+
+/-- One instruction at `s.pc` whose first byte is neither `call rel32` (`E8`) nor `jmp rel32`
+(`E9`), none of its bytes relocated, steps `x86LTSR` as it steps `x86LTS` (whatever its length:
+`ret` is one byte). -/
+theorem x86R_run_head {code : List Std.U8} {relocs : List Reloc} {s s' : X86St} {b : Std.U8}
+    {bs : List Std.U8} {i : Inst} (hn : NoRelocIn relocs s.pc (b :: bs).length)
+    (hb : b ≠ 232#u8 ∧ b ≠ 233#u8) (hf : X86BytesAt code s.pc (b :: bs))
+    (hd : decodeX86 ((b :: bs).map (·.bv)) = some i) (hx : ExecX86 (b :: bs).length s i s') :
+    Star (x86LTSR code relocs) s [] s' := by
+  refine star_one ⟨rfl, Or.inr ⟨?_, b :: bs, i, hf, hd, hn, hx⟩⟩
+  rintro ⟨-, -, h⟩
+  rw [x86BytesAt_head hf] at h
+  rcases h with h | h
+  · exact hb.1 (Option.some.inj h)
+  · exact hb.2 (Option.some.inj h)
+
+/-- The return site (`MovRI r0 19` + `FrameExit 8` + `Ret`, through a shared stub; both F0
+functions return through it): on `x86LTSR` (no byte of the site or the stub is relocated) the ISA
+ends at the return address on the stack after the frame (`[RSP + 8]`), with `r0` = 19, RSP + 16
+and memory unchanged. -/
+theorem f0_x86_return_site {code : List Std.U8} {relocs : List Reloc} {s : X86St} {d : BitVec 32}
+    {stub : Nat} (hs : X86BytesAt code s.pc (jmp32Bytes d)) (ht : x86Target s.pc 5 d = some stub)
+    (hl : NoRelocIn relocs s.pc 5) (hl2 : NoRelocIn relocs stub 10)
     (hstub : X86BytesAt code stub (movEax19Bytes ++ frameExitBytes 8 0 ++ retBytes)) :
-    ∃ t, Star (x86LTS code) s [] t ∧
+    ∃ t, Star (x86LTSR code relocs) s [] t ∧
       t.pc = (s.mem.read64 (s.r 4 + 8)).toNat ∧ t.r 0 = 19 ∧ t.r 4 = s.r 4 + 8 + 8 ∧
       (∀ k, k ≠ 0 → k ≠ 4 → t.r k = s.r k) ∧ t.mem = s.mem := by
-  have h1 := x86_tailJmpFunc_run code s d stub hs ht
+  have hfe : frameExitBytes 8 0 = rspImmBytes 196#u8 8 := by decide
+  rw [hfe] at hstub
+  have h1 : Star (x86LTSR code relocs) s [] { s with pc := stub } := by
+    refine x86R_run_one (by rw [jmp32Bytes_length]; exact hl) (by rw [jmp32Bytes_length]; decide)
+      hs (decode_jmp32 d) ?_
+    rw [jmp32Bytes_length]
+    simp only [le32, List.map_cons, List.map_nil]
+    apply ExecX86.jmp
+    convert ht using 2
+    exact le32val_le32 d
+  obtain ⟨n1, n23⟩ := noRelocIn_append (a := 5) (b := 5) hl2
+  obtain ⟨n2, n3⟩ := noRelocIn_append (a := 4) (b := 1) n23
   set u : X86St := { s with pc := stub } with hu
-  have hb1 : X86BytesAt code u.pc movEax19Bytes := bytesAt_left (bytesAt_left hstub)
-  have h2 := x86_run_one hb1 decode_movEax19 (ExecX86.movRI (n := 5) (d := 0) (v := 19) rfl (by decide))
+  have h2 := x86R_run_one (relocs := relocs) (s := u) (bs := movEax19Bytes) n1 (by decide)
+    (bytesAt_left (bytesAt_left hstub)) decode_movEax19
+    (ExecX86.movRI (n := 5) (d := 0) (v := 19) rfl (by decide))
   set u2 := (u.write 0 19).adv 5 with hu2
-  have hb2 : X86BytesAt code u2.pc (frameExitBytes 8 0) := by
-    have := bytesAt_right (bytesAt_left hstub); simpa [hu2, hu, X86St.adv, X86St.write, movEax19Bytes] using this
-  obtain ⟨u3, h3, u3pc, u3r, u3mem, -⟩ :=
-    x86_frameExit_run code u2 8 0 (by decide) (by decide) (by decide) hb2
-  have hb3 : X86BytesAt code u3.pc retBytes := by
+  obtain ⟨i3, hd3, hx3⟩ := rspImm_exec .Add 196#u8 (.inr ⟨rfl, rfl⟩) 8 (by decide) u2
+  have e4 : (rspImmBytes 196#u8 8).length = 4 := by decide
+  have h3 := x86R_run_one (relocs := relocs) (s := u2) (bs := rspImmBytes 196#u8 8)
+    (by rw [e4]; simpa [hu2, hu, X86St.adv, X86St.write] using n2) (by rw [e4]; decide)
+    (by have := bytesAt_right (bytesAt_left hstub)
+        simpa [hu2, hu, X86St.adv, X86St.write, movEax19Bytes] using this) hd3 hx3
+  set u3 := (u2.alu .Add 4 (BitVec.ofNat 64 8)).adv (rspImmBytes 196#u8 8).length with hu3
+  have hb4 : X86BytesAt code u3.pc retBytes := by
     have := bytesAt_right hstub
-    simp only [List.length_append, movEax19Bytes, List.length_cons, List.length_nil] at this
-    rw [u3pc]
-    show X86BytesAt code (stub + 5 + (frameExitBytes 8 0).length) retBytes
-    have e : ∀ L : List U8, stub + (0 + 1 + 1 + 1 + 1 + 1 + L.length) = stub + 5 + L.length := by
-      intro L; omega
-    rw [e] at this; exact this
-  obtain ⟨u4, h4, u4pc, u4r, u4mem, -⟩ := x86_ret_run code u3 hb3
+    have e : u3.pc = stub + (movEax19Bytes ++ rspImmBytes 196#u8 8).length := by
+      simp [hu3, hu2, hu, X86St.adv, X86St.alu, X86St.write, movEax19Bytes, rspImmBytes]
+    rw [e]; exact this
+  have h4 := x86R_run_head (relocs := relocs) (s := u3) (b := 195#u8) (bs := [])
+    (by have e : u3.pc = stub + 5 + 4 := by
+          simp [hu3, hu2, hu, X86St.adv, X86St.alu, X86St.write, rspImmBytes]
+        rw [e]; exact n3)
+    (by decide) hb4 (by decide) ExecX86.ret
   have r3 : u3.r = Function.update (Function.update s.r 0 19) 4 (s.r 4 + 8) := by
-    rw [u3r]; simp [hu2, hu, X86St.adv, X86St.write, popRegs, x86CsrSaved]
-  refine ⟨u4, x86_star_trans0 h1 (x86_star_trans0 h2 (x86_star_trans0 h3 h4)), ?_, ?_, ?_,
+    simp [hu3, hu2, hu, X86St.adv, X86St.alu, X86St.write, aluVal]
+  have m3 : u3.mem = s.mem := by simp [hu3, hu2, hu, X86St.adv, X86St.alu, X86St.write]
+  refine ⟨u3.ret, x86_star_trans0 h1 (x86_star_trans0 h2 (x86_star_trans0 h3 h4)), ?_, ?_, ?_,
     fun k h0 h4' => ?_, ?_⟩
-  · rw [u4pc, u3mem, r3]; simp [hu2, hu, X86St.adv, X86St.write]
-  · rw [u4r, r3]; simp [Function.update]
-  · rw [u4r, r3]; simp [Function.update]
-  · rw [u4r, r3]; simp [Function.update, h0, h4']
-  · rw [u4mem, u3mem]; simp [hu2, hu, X86St.adv, X86St.write]
+  · simp [X86St.ret, m3, r3]
+  · simp [X86St.ret, X86St.write, r3]
+  · simp [X86St.ret, X86St.write, r3]
+  · simp [X86St.ret, X86St.write, r3, Function.update, h0, h4']
+  · simp [X86St.ret, X86St.write, m3]
 
 end BeamcProofs.Sim.F0SiteWitness

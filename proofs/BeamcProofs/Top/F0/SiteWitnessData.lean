@@ -1,8 +1,9 @@
 /-
-**The F0 site lemmas on the image's bytes** (x86-64): `f0_x86_callImm_site` and
-`f0_x86_yield_site` (`Sim/MachToIsa/F0SiteWitness.lean`) instantiated at the F0 sample's call
-sites, with every byte, immediate, displacement and spill read from the certified image
-(`tablesF0`, `Top/F0/CompiledData.lean`) and the selected program (`stF0.mach`,
+**The F0 site lemmas on the image's bytes** (x86-64): `f0_x86_callImm_site`,
+`f0_x86_cmp_site`, `f0_x86_yield_site` and `f0_x86_return_site`
+(`Sim/MachToIsa/F0SiteWitness.lean`) instantiated at every `STEP_SITES` step of the F0 sample
+(`f0_ops_covered_x86`), with every byte, immediate, displacement and spill read from the
+certified image (`tablesF0`, `Top/F0/CompiledData.lean`) and the selected program (`stF0.mach`,
 `Top/F0/RunData.lean`) and checked by the kernel, so a change of the encoder's output breaks the
 build here instead of leaving a lemma about bytes the image no longer holds.
 
@@ -192,5 +193,106 @@ theorem f0_x86_yield_fn2 : X86YieldAt 2 16 101 341 [spillFn2] where
   hstub := by f0_bytes
   hr := by f0_reloc 0
   hops := by decide +kernel
+
+/-! ## Cmp: `test rax, rax` for `CmpRI r0, 0` -/
+
+/-- A `CmpRI r, imm` op as (r, imm). -/
+def cmpRI : mach.MachOp → Option (Nat × Int)
+  | .CmpRI r v => some (r.val, v.val)
+  | _ => none
+
+/-- The cmp site at `site` (op `k` of function `f`, `CmpRI r0 0`) on the image: `test rax, rax`,
+no byte of it relocated. -/
+structure X86CmpAt (f k site : Nat) : Prop where
+  hb : X86BytesAt textF0 site testRaxBytes
+  hl : NoRelocIn relocsTF0 site 3
+  hop : (opF0 f k).bind cmpRI = some (0, 0)
+
+theorem X86CmpAt.run {f k site : Nat} (c : X86CmpAt f k site) {s : X86St} (hpc : s.pc = site) :
+    Spec.Mach.Star (x86LTSR textF0 relocsTF0) s []
+      ({ s with flags := x86SubFlags (s.r 0) 0 }.adv 3) := by
+  subst hpc
+  exact f0_x86_cmp_site c.hb c.hl
+
+theorem f0_x86_cmp_fn1 : X86CmpAt 1 8 32 where
+  hb := by f0_bytes
+  hl := by decide +kernel
+  hop := by decide +kernel
+
+theorem f0_x86_cmp_fn2 : X86CmpAt 2 10 88 where
+  hb := by f0_bytes
+  hl := by decide +kernel
+  hop := by decide +kernel
+
+/-! ## Return: `jmp stub; stub: mov eax, 19; add rsp, 8; ret` -/
+
+/-- The return site at `site` (op `k` of function `f` the `MovRI r0 19`, then `FrameExit 8` and
+`Ret`, checked in `f0_ops_covered_x86`) with its stub at `stub`, on the image; no byte of the site
+or the stub is relocated. -/
+structure X86ReturnAt (f k site stub : Nat) : Prop where
+  hs : X86BytesAt textF0 site (jmp32Bytes (rel32At textF0 (site + 1)))
+  ht : x86Target site 5 (rel32At textF0 (site + 1)) = some stub
+  hl : NoRelocIn relocsTF0 site 5
+  hl2 : NoRelocIn relocsTF0 stub 10
+  hstub : X86BytesAt textF0 stub (movEax19Bytes ++ frameExitBytes 8 0 ++ retBytes)
+
+theorem X86ReturnAt.run {f k site stub : Nat} (c : X86ReturnAt f k site stub) {s : X86St}
+    (hpc : s.pc = site) :
+    ∃ t, Spec.Mach.Star (x86LTSR textF0 relocsTF0) s [] t ∧
+      t.pc = (s.mem.read64 (s.r 4 + 8)).toNat ∧ t.r 0 = 19 ∧ t.r 4 = s.r 4 + 8 + 8 ∧
+      (∀ k, k ≠ 0 → k ≠ 4 → t.r k = s.r k) ∧ t.mem = s.mem := by
+  subst hpc
+  exact f0_x86_return_site c.hs c.ht c.hl c.hl2 c.hstub
+
+/-- Both functions return through the one stub at 356. -/
+theorem f0_x86_return_fn1 : X86ReturnAt 1 18 52 356 where
+  hs := by f0_bytes
+  ht := by decide +kernel
+  hl := by decide +kernel
+  hl2 := by decide +kernel
+  hstub := by f0_bytes
+
+theorem f0_x86_return_fn2 : X86ReturnAt 2 22 112 356 where
+  hs := by f0_bytes
+  ht := by decide +kernel
+  hl := by decide +kernel
+  hl2 := by decide +kernel
+  hstub := by f0_bytes
+
+/-! ## Every `STEP_SITES` op is covered -/
+
+/-- The lemma instance of each `siteStepsF0` row (same order). -/
+def siteLemmasX86 : List String :=
+  ["f0_x86_callImm_fn1", "f0_x86_cmp_fn1", "f0_x86_yield_fn1", "f0_x86_return_fn1",
+   "f0_x86_callImm_fn2", "f0_x86_cmp_fn2", "f0_x86_yield_fn2", "f0_x86_return_fn2"]
+
+/-- Each row's ops are the ones its lemma speaks about: `MovRI rsi` + `CallFunc` (callImm),
+`CmpRI r0 0` (cmp), `Store [rsp + _]`* + `MovRR rdi r15` + `CallRt Yield` (yield),
+`MovRI r0 19` + `FrameExit 8` + `Ret` (return: the stub's `mov eax, 19` / `add rsp, 8`). -/
+def rowShapeX86 : String → List mach.MachOp → Bool
+  | "callImm", [.MovRI d _, .CallFunc _ _] => d.val == 6
+  | "cmp", [.CmpRI r v] => r.val == 0 && v.val == 0
+  | "yield", ops => match ops.reverse with
+    | .CallRt .Yield _ :: .MovRR d r :: sts =>
+      d.val == 7 && r.val == 15 && sts.all (fun o => (storeRsp o).isSome)
+    | _ => false
+  | "return", [.MovRI d v, .FrameExit n, .Ret] => d.val == 0 && v.val == 19 && n.val == 8
+  | _, _ => false
+
+def lemmaKindX86 (nm : String) : String :=
+  if nm.startsWith "f0_x86_callImm" then "callImm"
+  else if nm.startsWith "f0_x86_cmp" then "cmp"
+  else if nm.startsWith "f0_x86_yield" then "yield"
+  else "return"
+
+/-- `f0_ops_covered_x86`: every op of every `STEP_SITES` step of the F0 x86-64 run falls under
+the lemma instance listed for its step, of the shape that lemma states; with `siteStepsF0_eq`
+the steps are all the run's. -/
+theorem f0_ops_covered_x86 :
+    siteStepsF0.length = siteLemmasX86.length ∧
+    (List.zip siteStepsF0 siteLemmasX86).all (fun p =>
+      rowShapeX86 (lemmaKindX86 p.2)
+        ((List.range p.1.2.2.1).filterMap fun i => opF0 p.1.1 (p.1.2.1 + i))) = true := by
+  decide +kernel
 
 end BeamcProofs.Top.F0.SiteWitnessData
