@@ -213,7 +213,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
     ⟨plan, rawSource, names, prepared, projected, rfl⟩
   refine ⟨_, sourceOf, fun call process native booted => ⟨obligations.bootExported _ sourceOf call process
     native booted, fun start entry safe => ?_⟩⟩
-  have sim := obligations.compose obligations.backend obligations.backend.gcCovered agrees coherent
+  have sim := obligations.compose obligations.backend.gcCovered agrees coherent
   obtain ⟨point, lowEntry, chain⟩ := obligations.chain compiled.optimized interned linkTable booted
   have lift := obligations.liftHop plan rawSource names prepared projected call process native start
     booted entry
