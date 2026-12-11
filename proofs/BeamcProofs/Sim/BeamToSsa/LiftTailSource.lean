@@ -399,15 +399,16 @@ private theorem CallModes.returned {runtime : Runtime World} {source : LiftGuard
     exact return_progress events related' origin
 
 private theorem export_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {exports : Exports}
     {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}
     (events : Trace) (modes : CallModes source raw.frame rawMode foldedMode)
     (related : States source raw folded) (module function : Nat) (values : List FullVal)
     (origin : LiftGuard.sourceStep runtime source atInstruction =
-      (invokeExport runtime source.tables.exports raw module function values rawMode).prepend events) :
+      (invokeExport runtime exports raw module function values rawMode).prepend events) :
     Match (LiftGuard.sourceStep runtime source) (States source (World := World)) atInstruction
-      ((invokeExport runtime source.tables.exports folded module function values foldedMode).prepend events) := by
+      ((invokeExport runtime exports folded module function values foldedMode).prepend events) := by
   simp only [invokeExport] at origin ⊢
-  cases exported : source.tables.exports module function values.length <;>
+  cases exported : exports module function values.length <;>
     simp only [exported] at origin
   case function pc =>
     exact Results.matchProgress origin ((modes.enter related ⟨module, pc⟩ values).prepend events)
@@ -839,6 +840,39 @@ theorem match_folded_progress {runtime : Runtime World} {source : LiftGuard.Sour
           · rename_i readMod readFun readArgs
             exact (unread _ _ _ readMod readFun readArgs).elim
           · rfl
+      | nifStart m f args =>
+        have projected := folded_fetch (selected := selected) fetched
+        rw [LiftGuard.source_fetch_reference runtime _ _ projected]
+        have origin := LiftGuard.source_fetch_reference runtime _ _ (fetchedRaw fetched)
+        simp only [FullBeam.exec, related.frame, related.process, nifTarget] at origin ⊢
+        split
+        · rename_i loaded
+          simp only [loaded, ↓reduceIte] at origin
+          split
+          · rename_i empty
+            simp only [empty, ↓reduceIte] at origin
+            split
+            · rename_i values target read
+              simp only [Option.some.injEq, Prod.mk.injEq] at target
+              obtain ⟨rfl, rfl⟩ := target
+              rw [read] at origin
+              obtain ⟨same, charged⟩ := related.charge runtime 1
+              simp only [nifCall, FullMachine.apply, same] at origin
+              simp only [nifCall, FullMachine.apply]
+              simp only [prepend_append] at origin ⊢
+              exact export_matches _ (.same _) charged _ _ values origin
+            · refine Match.of_stuck ?_ rfl
+              first
+              | (rw [origin]; split <;> simp_all)
+              | simp_all
+          · rename_i nonempty
+            refine Match.of_stuck ?_ rfl
+            first
+            | simpa [nonempty] using origin
+            | simp_all
+        · rename_i loaded
+          simp only [loaded, Bool.false_eq_true, ↓reduceIte] at origin
+          exact Results.matchProgress origin (.next related.advance)
       | waitTimeout resume time =>
         have projected := folded_fetch (selected := selected) fetched
         rw [LiftGuard.source_fetch_reference runtime _ _ projected]

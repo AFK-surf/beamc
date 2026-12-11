@@ -216,6 +216,9 @@ theorem instrExt_relocated
                 | rfl
                 | (simp; done)
                 | (by_cases empty : dsts.val = [] <;> simp [empty, rewriteBlock] <;> done))
+            | (rcases xs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩ <;> cases fail <;>
+                by_cases empty : dsts.val = [] <;>
+                simp [empty, rewriteBlock, boolRep, ExtBlock.relocate, Option.map_map, Function.comp_def] <;> done)
         | some failure =>
           cases op
           case TypeTest t =>
@@ -226,6 +229,11 @@ theorem instrExt_relocated
               | (cases boolRep source dsts.val <;>
                   simp [Option.map_map, Function.comp_def, primitiveBlock_relocated moved handlers, testPrim] <;>
                   done)
+          case NifStart =>
+            rcases xs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩ <;> cases fail <;>
+              by_cases empty : dsts.val = [] <;>
+              simp [empty, rewriteBlock, boolRep, ExtBlock.relocate, Option.map_map, Function.comp_def,
+                primitiveWithOperands, primExt, prim] <;> done
           all_goals
             first
             | rfl
@@ -238,6 +246,9 @@ theorem instrExt_relocated
                 | rfl
                 | (simp [Option.map_map, Function.comp_def, primitiveBlock_relocated moved handlers]; done)
                 | (by_cases empty : dsts.val = [] <;> simp [empty, rewriteBlock] <;> done))
+            | (rcases xs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩ <;> cases fail <;>
+                by_cases empty : dsts.val = [] <;>
+                simp [empty, rewriteBlock, boolRep, ExtBlock.relocate, Option.map_map, Function.comp_def] <;> done)
       case RecvPeek msg flag =>
         rw [moved.valueTypes]
         split <;> rfl

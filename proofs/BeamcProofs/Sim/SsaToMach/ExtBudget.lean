@@ -272,5 +272,21 @@ theorem execExt_budget (runtime : Runtime World) (p : FullSsa.Program) (s : Stat
       · split <;> rfl
       · rfl
     · rfl
+  | nifStart modOp funOp arityOp args writes boxed =>
+    simp only [execExt]
+    unfold execNifStart
+    have hf : (withBudget s budget).frame = s.frame := rfl
+    have hw : (withBudget s budget).process.world = s.process.world := rfl
+    rw [hf, hw]
+    split
+    · split
+      · split
+        · split
+          · rw [nifCall_eq_execTerm runtime p, nifCall_eq_execTerm runtime p]
+            exact execTerm_budget_all runtime _ s budget _
+          · rfl
+        · rfl
+      · split <;> rfl
+    · rfl
 
 end BeamcProofs.Sim.SsaToMach.ExtBudget

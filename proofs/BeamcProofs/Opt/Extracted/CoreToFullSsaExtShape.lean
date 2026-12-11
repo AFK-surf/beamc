@@ -248,6 +248,9 @@ theorem SameShape.instrExt_some (same : SameShape f g) (handlers : ∀ e, handle
                  | some x =>
                    obtain ⟨y, hy⟩ := same.exit_some (base' := base') hc
                    simp [hp, hy]; done)
+            | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at lowered
+               obtain ⟨boxed, h2, -⟩ := lowered
+               simp [same.boolRep_some h2]; done)
             | (exfalso; simp_all; done)
             | (split <;> first
                 | exact ⟨_, rfl⟩

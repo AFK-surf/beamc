@@ -530,6 +530,40 @@ theorem execExt_congr' {R : Regs} {Rs : List Regs} (rel : RegRel R)
     simp only [ExtBlock.relocate, execExt]
     exact execWait_congr rel runtime pc rd₁ rd₂ _ _ resume h
       fun o m => reads o (by simp [blockReads, ExtBlock.operands, m])
+  | nifStart modOp funOp arityOp args writes boxed =>
+    have margs : (args.map rd₁).mapM (Operand.read s₁.frame.regs) =
+        (args.map rd₂).mapM (Operand.read s₂.frame.regs) :=
+      mapM_read_congr fun o m => reads o (by simp [blockReads, ExtBlock.operands, m])
+    simp only [ExtBlock.relocate, execExt, execNifStart]
+    rw [reads modOp (by simp [blockReads, ExtBlock.operands]),
+      reads funOp (by simp [blockReads, ExtBlock.operands]),
+      reads arityOp (by simp [blockReads, ExtBlock.operands]), margs]
+    obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
+    dsimp only
+    cases (rd₂ modOp).read r₂ <;> cases (rd₂ funOp).read r₂ <;> cases (rd₂ arityOp).read r₂
+    all_goals try exact .same trivial
+    rename_i modVal funVal arityVal
+    by_cases loaded : nifLoadedAt runtime pr.world modVal funVal arityVal = true <;>
+      by_cases empty : hs.isEmpty = true <;>
+      simp only [loaded, empty, Bool.false_eq_true, ↓reduceIte]
+    all_goals first
+      | exact .same trivial
+      | (cases nifTarget modVal funVal with
+          | none => exact .same trivial
+          | some target =>
+            obtain ⟨m, f⟩ := target
+            cases (args.map rd₂).mapM (Operand.read r₂) with
+            | none => exact .same trivial
+            | some values =>
+              exact apply_congr rel runtime nifExports _ _ values .tail (stateRelS_mk hr hst))
+      | (have hb := bindResults_congr rel writes (writes.map fun _ => nifFalse boxed) hr
+         revert hb
+         generalize bindResults r₁ writes (writes.map fun _ => nifFalse boxed) = b₁
+         generalize bindResults r₂ writes (writes.map fun _ => nifFalse boxed) = b₂
+         intro hb
+         cases hb with
+         | none => exact .same trivial
+         | some hrr => exact .same ⟨rfl, stateRelS_mk hrr hst⟩)
   | landing kind writes =>
     obtain ⟨pt, r₁, r₂, hs, c, st₁, st₂, pr, rfl, rfl, hr, hst⟩ := stateRelS_cases h
     simp only [ExtBlock.relocate, execExt]

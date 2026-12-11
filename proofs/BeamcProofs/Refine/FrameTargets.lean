@@ -528,6 +528,17 @@ theorem lands_execExt (runtime : Runtime World) {p : Program} (entries : Entries
   | recvWaitForever resume =>
     exact lands_execWait runtime mod fin hpc (hB _ (by simp [ExtBlock.targets]))
       (fun t ht => by cases ht) (hB _ (by simp [ExtBlock.targets]))
+  | nifStart modOp funOp arityOp args writes boxed =>
+    -- A loaded NIF is a tail `apply` under `nifExports`, which names no program entry.
+    have nifEntries : Entries C { p with exports := nifExports } :=
+      ⟨fun _ _ _ _ h => by simp [nifExports] at h, entries.funs⟩
+    simp only [fExecExt]
+    repeat' (first | split | dsimp only)
+    all_goals first
+      | trivial
+      | exact lands_ofState _ ⟨mod, hB (s.frame.point.pc + 1) (by simp [ExtBlock.targets]), fin⟩
+      | exact lands_apply (p := { p with exports := nifExports }) runtime nifEntries mod fin
+          (fun nt => absurd rfl nt)
 
 /-- **Where a frame step lands.** -/
 theorem frameStep_lands (runtime : Runtime World) {p : Program} (entries : Entries C p)

@@ -28,11 +28,12 @@ open FullMachine
 variable {World : Type}
 
 /-- The rows that run inside the active activation: every row but the calls, returns, the
-local re-entry and the protected call. -/
+local re-entry, the protected call and `nif_start` (a loaded NIF's call leaves the activation). -/
 def _root_.BeamcProofs.Spec.FullSsa.Block.isLocal : Block → Bool
   | .control (.callDirect ..) | .control (.reenterLocal ..) | .control (.callWorker ..)
   | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..)
-  | .control (.ret ..) | .control (.retMany ..) | .ext (.caughtCall ..) => false
+  | .control (.ret ..) | .control (.retMany ..) | .ext (.caughtCall ..)
+  | .ext (.nifStart ..) => false
   | _ => true
 
 -- The row-kind proofs share one `repeat' first | …` closer list; not every closer fires in every row.
@@ -567,6 +568,16 @@ inductive ExtTransition (runtime : Runtime World) (program : Program)
       after = ⟨{ next.frame with handlers := [] },
         next.stack.map (markCaught handler.handler) ++ before.stack, next.process⟩ →
       ExtTransition runtime program before after
+  /-- A `nif_start` row: no NIF is loaded (the next row, the stack and module kept), or the loaded
+  NIF's tail call (`nifCall`, an `apply` through `nifExports`) from a frame with no handler. -/
+  | nifStart {modOp funOp arityOp : Operand} {args : List Operand} {writes : List Nat} {boxed : Bool} :
+      (program.blocks before.currentModule)[before.frame.point.pc]? =
+        some (.ext (.nifStart modOp funOp arityOp args writes boxed)) →
+      (before.stack = after.stack ∧ before.currentModule = after.currentModule) ∨
+        (before.frame.handlers = [] ∧ ∃ modAtom funAtom values,
+          ApplyInvocation runtime nifExports (before.charge runtime 1).2 (.atom modAtom) (.atom funAtom)
+            values .tail after) →
+      ExtTransition runtime program before after
 
 private theorem local_call_enters {runtime : Runtime World} {before after : State World}
     {pc : Nat} {values : List FullVal} {mode : CallMode} {trace : Trace}
@@ -650,6 +661,12 @@ theorem ext_transition_next {runtime : Runtime World} {program : Program}
       | control term => exact control_transition fetched localBlock taken
       | ext body =>
         cases body <;> simp only [Block.isLocal, reduceCtorEq] at localBlock
+        case nifStart =>
+          simp only [exec, execExt] at taken
+          refine .nifStart fetched ?_
+          rcases execNifStart_next taken with ⟨-, regs, -, rfl⟩ | ⟨empty, modAtom, funAtom, values, call⟩
+          · exact .inl ⟨rfl, rfl⟩
+          · exact .inr ⟨empty, modAtom, funAtom, values, apply_next call⟩
         rename_i call handler
         simp only [exec, execExt] at taken
         split at taken
@@ -816,6 +833,16 @@ theorem ext_step_blocked {runtime : Runtime World} {program : Program}
           all_goals rw [inner] at known
           all_goals simp only [finishCaughtCall]
           all_goals exact known
+      case nifStart =>
+        refine never _ ?_ taken
+        simp only [exec, execExt]
+        unfold execNifStart
+        repeat' first
+          | trivial
+          | (rw [nifCall_eq_execTerm runtime program]
+             exact noBlock_execTerm _ _ _ (by intro _ _ impossible; cases impossible)
+               (by intro _ impossible; cases impossible))
+          | split
       all_goals refine never _ ?_ taken
       all_goals simp only [exec, execExt]
       all_goals

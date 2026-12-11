@@ -521,6 +521,12 @@ private theorem execExt_heap_mono (runtime : Runtime World) (p : Program) {s s' 
   | recvWaitForever resume =>
     simp only [execExt] at h
     exact execWait_heap_mono runtime h
+  | nifStart modOp funOp arityOp args writes boxed =>
+    simp only [execExt] at h
+    rcases execNifStart_next h with ⟨-, regs, -, rfl⟩ | ⟨-, _, _, _, call⟩
+    · exact Nat.le_refl _
+    · rw [nifCall_eq_execTerm runtime p] at call
+      exact execTerm_heap_mono runtime _ _ call
 
 /-- **Global `FullSsa.step` Heap Monotonicity (`step_heap_mono`):**
 Every continuing `FullSsa.step` preserves or grows `process.heap.size`. -/
