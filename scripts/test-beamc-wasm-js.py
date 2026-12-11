@@ -54,12 +54,13 @@ PLATFORM_SHARED = {"platform/node-tcp": ("platform/node", "platform/bun")}
 BROWSER_ENTRIES = ["index", "protocol", "rpc", "net/index", "platform/web", "platform/workers"]
 
 
-def run(command, timeout=600, stream=False, **kwargs):
-    """Runs a command. With stream, its stderr (the suite's progress) goes straight to ours."""
+def run(command, timeout=600, stream=False, check=True, **kwargs):
+    """Runs a command. With stream, its stderr (the suite's progress) goes straight to ours.
+    Without check, a failure is the caller's to report."""
     kwargs.setdefault("cwd", ROOT)
     out = subprocess.run([str(c) for c in command], timeout=timeout, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=None if stream else subprocess.PIPE, **kwargs)
-    if out.returncode != 0:
+    if check and out.returncode != 0:
         raise SystemExit(f"{' '.join(map(str, command))[:400]} exited {out.returncode}\n"
                          f"{out.stdout.decode(errors='replace')[-3000:]}\n"
                          f"{(out.stderr or b'').decode(errors='replace')[-6000:]}")
@@ -257,10 +258,23 @@ def main():
         # server's RSS (and live memory) sampled, Range, SSE disconnect, set-cookie (and
         # handleRequest on workerd).
         servers = [("node", nodes[0])] + ([("bun", bun)] if bun else []) + ([("workerd", workerd)] if workerd else [])
+        e2e_failures = []
         for server, binary in servers:
             out = run(["node", PACKAGE / "test/run-e2e.mjs", wasm, "--server", server, "--runtime", binary],
-                      timeout=900, stream=True)
-            report = json.loads(out.stdout.decode().strip().splitlines()[-1])
+                      timeout=900, stream=True, check=False)
+            lines = out.stdout.decode(errors="replace").strip().splitlines()
+            try:
+                report = json.loads(lines[-1])
+            except (IndexError, ValueError):
+                report = {"ok": False, "line": f"not ok {server} end to end: exited {out.returncode} without a report"}
+            if out.returncode != 0 or not report.get("ok"):
+                # run-e2e.mjs has printed its not ok line (the step and the error's cause) on
+                # the stderr passed through; only without a report is there none. Then the
+                # other servers go on.
+                if "server" not in report:
+                    print(report["line"])
+                e2e_failures.append(server)
+                continue
             results = report["results"]
             upload, download = results["upload"], results["download"]
             live = "".join(f", {name} live {r['live_baseline_mib']} -> {r['live_peak_mib']}"
@@ -278,6 +292,8 @@ def main():
                   f"(every 2 s)"
                   + (", handleRequest" if server == "workerd" else ""))
             passed.add(f"e2e-{server}")
+        if e2e_failures:
+            raise SystemExit(f"end to end failed on {', '.join(e2e_failures)}")
 
         run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"], cwd=EXAMPLE)
         run([erlc, "+deterministic", "-o", EXAMPLE, EXAMPLE / "guest.erl"])

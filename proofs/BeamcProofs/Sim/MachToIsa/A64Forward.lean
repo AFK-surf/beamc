@@ -9,7 +9,10 @@ namespace BeamcProofs.Sim
 open beamc_core BeamcProofs.A64 BeamcProofs.Spec.Mach
 
 /-- The byte layout after branch fixups, with a deferred move at the second
-source instruction of each fused pair. -/
+source instruction of each fused pair.
+Only satisfiable for op lists without call, return, frame or runtime ops: `straight` covers
+every `Straight` op and asks its bytes for the effect `effOp op`, the identity on those ops.
+For functions with such ops use the local layout (`LocalLayout.lean`). -/
 structure A64Layout (ops : List mach.MachOp) (code : List Std.U8)
     (addr : Nat → Nat) (pending : Nat → A64PendingMove) : Prop where
   label : ∀ i l, LabelAt ops l i →

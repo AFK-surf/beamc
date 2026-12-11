@@ -5,5 +5,5 @@
 ["linked", [null, "not instantiated: needs the atom table of a real compiled object against a loader model (C3 / RC)"]]
 ["booting", [null, "not instantiated: needs an ExportBoot for the target's register representation FullRepr (V2)"]]
 ["interned", ["BeamcProofs.Top.RuntimeLinkedWitness.echo_agrees", "the runtime ids of erlang / load_nif (25 / 33) on the echo fixture's real lifted atom table; no_load_nif_agrees for the table without load_nif (#1086); the runtime side (beamrt registers the program's atoms first) is RC's test, row 24'' of F0/closure.md"]]
-["fragment", [null, "not instantiated: E1 adds an InFragment witness on the decoded f0.beam outside the Top closure"]]
+["fragment", ["BeamcProofs.Sim.F0.FragmentWitness.f0_inFragment", "InFragment for every link and literal table on the decoded module of the F0 run (F0.RunData.stF0.modules[0], F0-RUN-TRACE), decided on that data (Sim/F0/FragmentWitness.lean, outside the Top closure)"]]
 ["SafeFrom", ["BeamcProofs.Top.F0Safe.f0Module_safeFrom", "on the reference projection of f0.beam (#1121, #1132): no run from an export gets stuck under every runtime; on the run's decoded module and linkage (RunData.stF0.modules[0], RunData.f0Link), pending identification of its projection with SourceOfModules's source (F0/rows.md row 4); the general part f0_safeFrom holds for every source with F0Shape"]]
