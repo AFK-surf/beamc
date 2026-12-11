@@ -1,0 +1,173 @@
+import BeamcProofs.Top.F0.RunTrace
+import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Top.F0.LinksWitness
+import BeamcProofs.Top.F0.LiftWitness
+import BeamcProofs.Top.F0.LiteralsWitness
+
+/-!
+# F0 end to end: the top theorem on one program, with what is still missing as parameters
+
+`f0_end_to_end` is `RunTrace.sound` for the F0 sample (`RunData`: `rawF0`, `witnessF0`, `stF0`)
+on x86-64. Its parameters are of three kinds:
+
+* **the run**, `F0-RUN-TRACE` (`trace`). It is at ASSUMED level, checked outside the kernel by
+  `proofs/scripts/f0-rundata.sh --check`;
+* **the premises of the top theorems** (`coherent`, `inFragment`, `interned`, `linkF0`, `booting`);
+* **the open fields** between the markers `OPEN-FIELDS-BEGIN` / `OPEN-FIELDS-END`. Each is one field
+  of `OpenObligations` or `BackendParts` that nothing constructs yet, stated on `stF0`.
+  - `top_obligations.py` counts them, and **their number is the headline** (0 = the F0 instance
+    is complete).
+  - A PR that closes a field on F0 deletes its parameter and passes the witness theorem in the
+    proof below instead.
+
+The `[W]` fields (the lifted and lowered programs, the GC and encoding witnesses) are parameters
+too, inside the marked block: they are what the open fields speak about, and an F0 witness
+supplies them along with the field that uses them. They are not counted: when the headline is 0,
+each `[W]` is either given by the theorem that closed its field or stays universally quantified,
+which costs nothing.
+
+The run (`trace`) and the premises of the top theorems (`coherent`, `inFragment`, `interned`,
+`booting`, not yet used by the proof but there for the fields about booted calls, and `linkF0`, which says the runtime's link is the run's `f0Link`: names are the
+compiler's atom table, builtins the run's imports; it gives `linkTable` and fixes the `external`
+the link fields are stated on) are not counted either, except `linkF0`: it is stronger than the
+top theorems' link premise (it pins the builtin table to the run's imports), so `top_obligations.py`
+counts it as one open item of the headline until it is weakened (`E2E_OPEN_PREMISES`): the run is the named premise `F0-RUN-TRACE`, and
+the premises are counted and witnessed apart (`PREMISES`, `PREMISE_EVIDENCE`).
+
+A field closed on F0 leaves the block: its parameter is deleted, the proof passes the witness
+theorem instead, and a line `-- CLOSED: <field> <theorem>` in the block records it.
+`top_obligations.py` checks that the open parameters and the `CLOSED` lines together are exactly the
+`[O]` / `[G]` fields of `OpenObligations` and `BackendParts`, that each closing theorem appears in
+the proof, and that the binder list holds nothing else.
+
+The optimizer field is not a parameter: the certified build does not run the optimizer
+(`certified_certifiedMode`).
+-/
+
+namespace BeamcProofs.Top.F0
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.EndToEnd
+open BeamcProofs.Opt.FullPassSound (ExportedCall ProgramReachable)
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Top
+open RunData
+
+/-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
+the open fields as parameters. -/
+theorem f0_end_to_end {World : Type} {img obj : Image}
+    (model : NativeModel (x86LTS obj.text).St World) {prod : Production}
+    -- the run (F0-RUN-TRACE)
+    (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj)
+    -- the premises of the top theorems
+    (coherent : model.Coherent)
+    (inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i))
+    (interned : model.InternedAtomsAgree)
+    (linkF0 : model.link = f0Link)
+    (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
+    -- OPEN-FIELDS-BEGIN
+    -- CLOSED: inputLinks LinksWitness.f0_inputLinks
+    -- CLOSED: lowLinks LinksWitness.f0_lowLinks
+    -- CLOSED: liftLinks LiftWitness.f0_liftLinks
+    -- CLOSED: liftProject LiftWitness.f0_liftProject
+    -- CLOSED: literalsTotal LiteralsWitness.f0_literalsTotal
+    (sourceProjects : ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare stF0.beam = ok (.Ok plan) →
+      (∀ i m, stF0.beam.modules.val[i]? = some m →
+        Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)) →
+      ∃ raw names, LiftSourceNames.projectModules model.link plan
+        (moduleLiterals model.link stF0.beam.modules.val) = some (raw, names))
+    (bootExported : ∀ source, SourceProgramOf model.link stF0.beam source →
+      ∀ call process native, model.boot obj call process native →
+        ∃ start, SourceBoot source call process start)
+    (exportsEntered : ∀ source, SourceProgramOf model.link stF0.beam source →
+      ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
+        ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry)
+    (linkedStart : ExportedCall → Process World → State World)
+    (liftHop : ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare stF0.beam = ok (.Ok plan) →
+      LiftSourceNames.projectModules model.link plan (moduleLiterals model.link stF0.beam.modules.val) =
+        some (raw, names) →
+      ∀ call process native start, model.boot obj call process native →
+        SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
+        SafeHop (FullSsa.step model.runtime (LiftVertical.project LiftWitness.f0Lifted))
+          (LiftGuard.sourceStep model.runtime (LiftSourceNames.canonicalModules names raw))
+          (linkedStart call process) start)
+    (entries : ∀ call process native, model.boot obj call process native →
+      ∃ s, call.ValidFor LinksWitness.f0Input ∧ call.entry LinksWitness.f0Input = some s ∧
+        linkedStart call process = State.initial s process call.args)
+    (lowHop : StageResumable model.runtime (linkExternal model.link) stF0.optimized (loweredProgram stF0.optimized stF0.low))
+    (fns : ssa.SsaFunction → Option SsaToMach.FunctionMaps)
+    (spAt : FullMachine.State World → Nat → Option (ssa.SsaFunction × Nat))
+    (place : FullMachine.State World → Nat → Nat → Option Spec.Mach.Loc)
+    (frameRA : FullMachine.State World → Nat → Option Nat)
+    (frames : FullMachine.State World → List beamc_core.abi.StackMapEntry)
+    (retAddr : ssa.SsaFunction → Nat → Option Nat)
+    (retained : ssa.SsaFunction → Nat → Bool)
+    (fnsPipeline : ∀ f fm, fns f = some fm → ∃ i : Nat, ∃ g : mach.PhysMachFunction,
+      stF0.low.functions.val[i]? = some fm.low ∧ fm.low.ssa = f ∧ stF0.mach.functions.val[i]? = some g ∧
+      fm.maps = g.safepoints ∧ fm.frame = g.frame_size)
+    (selectionRoots : ∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s →
+      SsaToMach.SelectionRootsSound (loweredProgram stF0.optimized stF0.low) s fns (spAt s) (place s))
+    (encodedRows : ∀ f fm, fns f = some fm →
+      SsaToMach.P_B2 img.stackMap (retAddr f) (retained f) fm.maps.val fm.frame.val)
+    (frameReturns : ∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s → ∀ d f i, spAt s d = some (f, i) →
+      retained f i = true ∧ ∃ pc, frameRA s d = some pc ∧ retAddr f i = some pc)
+    (collectorReads : ∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s → ∀ d pc, frameRA s d = some pc →
+      (frames s)[d]? = img.stackMap pc)
+    (opAddr : Nat → Nat → Nat)
+    (encodedOps : ∀ i f k op, stF0.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
+      EffectOp op → x86Block img.text (opAddr i k) op)
+    (redsSites : ∀ call process native, model.boot obj call process native →
+      ∀ trace reached, EventPath (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) native trace reached →
+        ∀ c, obj.redsSites ((x86RedsBackend obj.text).pc reached.cpu) = some c → ∃ taken t, (x86RedsBackend obj.text).check reached.cpu c taken t)
+    (compose : (∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s →
+        SsaToMach.CoversFull (loweredProgram stF0.optimized stF0.low) s (place s) (frames s)) →
+      DriverAgrees obj img → model.Coherent →
+      BackendSim (x86LTS obj.text) (x86RedsBackend obj.text) model obj LinksWitness.f0Lowered)
+    -- OPEN-FIELDS-END
+    :
+    ∃ source, SourceProgramOf model.link stF0.beam source ∧
+      EndToEndRefines (x86LTS obj.text) (x86RedsBackend obj.text) model obj source :=
+  RunTrace.sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block trace coherent
+    inFragment interned (by rw [linkF0]; rfl)
+    (let parts : BackendParts (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block stF0 img obj
+        (linkExternal model.link) :=
+      { lowered := LinksWitness.f0Lowered
+        lowLinks := by rw [linkF0]; exact LinksWitness.f0_lowLinks
+        lowHop := lowHop
+        fns := fns
+        spAt := spAt
+        place := place
+        frameRA := frameRA
+        frames := frames
+        retAddr := retAddr
+        retained := retained
+        fnsPipeline := fnsPipeline
+        selectionRoots := selectionRoots
+        encodedRows := encodedRows
+        frameReturns := frameReturns
+        collectorReads := collectorReads
+        opAddr := opAddr
+        encodedOps := encodedOps
+        redsSites := redsSites }
+    { literalsTotal := LiteralsWitness.f0_literalsTotal model.link
+      sourceProjects := sourceProjects
+      bootExported := bootExported
+      exportsEntered := exportsEntered
+      lifted := LiftWitness.f0Lifted
+      liftLinks := by rw [linkF0]; exact LiftWitness.f0_liftLinks
+      linkedStart := linkedStart
+      liftHop := liftHop
+      input := LinksWitness.f0Input
+      inputLinks := by rw [linkF0]; exact LinksWitness.f0_inputLinks
+      liftProject := LiftWitness.f0_liftProject
+      entries := entries
+      optimizer := fun h => (by simp [certified_certifiedMode] at h)
+      backend := parts
+      compose := fun gc agrees coh => compose gc agrees coh })
+
+end BeamcProofs.Top.F0
