@@ -64,7 +64,8 @@ FunT index / label, export keys and record names are unique, which the decoder c
 (`validate_module`'s `check_conformance`; the rows go once that check is proved to imply them),
 and its atom names are unique, which neither the decoder nor OTP requires (a repeated name is
 harmless; the reference front end is to stop requiring it) (`SCOPE-FRAGMENT`); and (4)
-`model.link` is the compiler's atom table, an explicit premise (`LinkAgrees`). Condition (3),
+`model.link` is the compiler's atom table: the loader's (the premise `loadsAtoms`, `META-LOAD`)
+is the image's (`DriverAgrees`), which is the compiler's (`ATOMS-ENCODED`). Condition (3),
 and condition (1) for the opcode groups `Top/Fragment.lean`
 lists, are the explicit premise `InFragmentAll` (one field per `SCOPE-FRAGMENT` row); an opcode in
 no listed group stays under `DECODE-PROJ`.
@@ -132,8 +133,9 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   the runtime's fail-stop exits; that the instance really ends there (rather than hangs) still
   has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
   reaches a fail-stop state (`FAILSTOP-SCOPE`);
-* `link` is not the compiler's atom table: the source program's atoms mean something else (an
-  empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
+* `link` is not the atom table the loader reads from the image: the source program's atoms mean
+  something else (an empty `link` makes every atom unresolvable); hence the premise `loadsAtoms`
+  (beamrt registers the image's `beamc_atom_table` at ids from 0, `META-LOAD`);
 * the runtime's ids of `erlang` / `load_nif` name other atoms of the program: caller-sensitive
   dispatch would then see the wrong call; hence the premise `InternedAtomsAgree`.
 `META-LOAD` therefore requires `ExportBoot.entered` to be the state every spawn of `beamrt` at an
@@ -167,20 +169,6 @@ def EndToEndRefines {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa
       SafeFrom (LiftGuard.sourceStep model.runtime source) start →
       NativeRefines (NativeEdge isa reds model obj) model.abi native
         (resumeStep (LiftGuard.sourceStep model.runtime source)) start
-
-/-- **The runtime's atom table is the compiler's.** The reference front end resolves the module's
-atoms through `link` (`Frontend.atomId`), and the compiled program through its own atom table; the
-two meanings agree only if they are the same table. `model.link` is a parameter of the theorem,
-so this is an explicit premise (like `NativeModel.Coherent`), guaranteed by the loader /
-runtime model, not an open obligation; `top-obligations.sh` lists it with the other premises.
-It is satisfiable for every `extra` at once: `st.core` is `lift_program` of the decoded
-modules (`CompileSpec.decoded` / `.program` / `.lifted`, all deterministic), which `extra` does not
-enter, so every `CompileSpec` of one raw input has the same atom table. The proof does not use it
-yet: it restricts the theorem to models in which the source's atoms mean what the compiler's do,
-and the derivation of `BOOT-EXPORT` (E1) will use it. -/
-def LinkAgrees (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
-    (witness : witness.ProgramWitness) : Prop :=
-  ∀ mode extra st, CompileSpec mode raw target witness extra st → link.names = st.core.atom_table.val
 
 /-- **The program lies in the modelled fragment.** Every module the compiler decodes satisfies
 `Fragment.InFragment`: its instructions lower under the reference front end and its tables are
@@ -231,7 +219,7 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
     (ran : prod.driver raw target witness = some obj) (coherent : model.Coherent)
-    (linked : LinkAgrees model.link (prod.canonicalOrder raw) target witness)
+    (loadsAtoms : model.link.names = obj.atoms)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target witness)
     (interned : model.InternedAtomsAgree)
     (obligations : EndToEndObligations isa reds model block prod raw target witness obj) :
@@ -240,9 +228,9 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
+  have open_ := obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
-    (fragment _ _ st spec) interned (linked _ _ st spec)
-    (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees)
+    (fragment _ _ st spec) interned (loadsAtoms.trans (agrees.atoms.trans open_.atomsEncoded)) open_
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
 /-- The bytes at `pc` implement the straight-line effect of `op` on x86-64. -/
@@ -264,7 +252,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
-    (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
+    (loadsAtoms : model.link.names = obj.atoms)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (interned : model.InternedAtomsAgree)
     (booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
@@ -285,7 +273,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
       rw [booted]
       exact b.boot_nonempty process accepted found,
     compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod ran
-      coherent linked fragment interned obligations⟩
+      coherent loadsAtoms fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics over the object's relocations (`a64LTSR`, reduction checks by `a64RedsBackend`). -/
@@ -294,7 +282,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}
     (ran : prod.driver raw target.1 witness = some obj) (coherent : model.Coherent)
-    (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
+    (loadsAtoms : model.link.names = obj.atoms)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (interned : model.InternedAtomsAgree)
     (booting : model.BootsAtExports (a64RedsBackend obj.text).pc)
@@ -315,6 +303,6 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
       rw [booted]
       exact b.boot_nonempty process accepted found,
     compile_program_sound (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod ran
-      coherent linked fragment interned obligations⟩
+      coherent loadsAtoms fragment interned obligations⟩
 
 end BeamcProofs.Top

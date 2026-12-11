@@ -32,7 +32,7 @@ sub-obligation each goes to:
   exports for an F0 builtin): the assembly of `simulates`, from the certificate and the
   `programExt` link; `f0` (`F0Builtin`): the certificate (`VERIFY-LINEAR-ROWS`,
   `SCOPE-VERIFY-F0-BUILTINS`); `bifOnly` (`F0ApplyBifOnly`, the resolver runs the BIF itself):
-  the runtime contract `R-RT-ApplyMfaPacked` with the link premise `LinkAgrees`; `xretNe`
+  the runtime contract `R-RT-ApplyMfaPacked` with the loader premise `loadsAtoms`; `xretNe`
   (`beamc_xret` is not at address 0): the layout witness of the ISA hop (B2);
 * `raise_top` ends for every trace the recorded words denote (`Abi.traceRepr` is opaque);
   progress needs one such trace: an `Abi` premise (`R-RT-Raise`), open for the assembly;

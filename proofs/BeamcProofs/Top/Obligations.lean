@@ -184,7 +184,8 @@ theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
 `compile_program`: it runs `pipeline.rs` (parallel per-function stages), the `v3_cache` and
 `backend_cache` caches, and repacks stack maps, `pcln`, literals and boot tables in `obj_*`
 (about 9k lines, not extracted). Removed by B2's `verify_object_tables` (V1.7d), which decodes
-the final section bytes and compares them with the `compile_program` image. The caches are
+the final section bytes and compares them with the `compile_program` image, the atom table
+included (`check_atoms`, `encode/verify/meta.rs:974`). The caches are
 outside the certified build (`SCOPE-NOCACHE`), so no cache-key argument is needed.
 
 The loaded text is the image's text followed by padding (`img.text ++ pad`): the object writer pads
@@ -206,7 +207,12 @@ that lie wholly in the padding (`img.text.length ≤ offset`): the driver's entr
 on every executable. -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
-    ∃ extra, obj.relocs = img.relocs ++ extra ∧ ∀ r ∈ extra, img.text.length ≤ r.offset.val
+    (∃ extra, obj.relocs = img.relocs ++ extra ∧ ∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
+    obj.atoms = img.atoms
+
+/-- The loaded atom table is the image's. -/
+theorem DriverAgrees.atoms {obj img : Image} (agrees : DriverAgrees obj img) : obj.atoms = img.atoms :=
+  agrees.2.2.2.2
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
@@ -289,6 +295,18 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (mode : Std.U64)
     (st : Stages) (plan : witness.ProgramWitness) (img obj : Image) : Type where
+  /-- [O] `ATOMS-ENCODED` (B2): the image's atom table is the compiler's (`st.core`'s, the lifter's
+  table the code's atom immediates index). With the loader premise `loadsAtoms` (the runtime's
+  table is the loaded one) and `DriverAgrees`, this gives `model.link.names =
+  st.core.atom_table`, formerly the premise `LinkAgrees` (a move: the encoder fact that premise
+  hid is now an obligation). Closing route: the encoder's verifier `check_atoms`
+  (`crates/beamc-core/src/encode/verify/meta.rs:974`) compares the written `beamc_atom_table` with
+  `PhysMachProgram.atom_table` (`st.mach`'s); `lower_rt` and selection copy the table unchanged
+  (`lower_rt.rs:3490` / `:3511`, `mach.rs:11595`: `prog.atom_table.clone()`; the only `push` is in a
+  test module), so `st.mach.atom_table = st.core.atom_table` (on the F0 run,
+  `F0.InternedAtoms.f0_atoms_core_mach`, `rfl`); what remains is `check_atoms`' soundness, as
+  `ENCODE` / `P-B2`. -/
+  atomsEncoded : img.atoms = st.core.atom_table.val
   -- Front end and lifter (Front C, lifter line)
   /-- [O] `DECODE-LIT-TOTAL` (E1): every literal of every module converts to a value. A
   non-vacuity obligation: the proof does not use it, but a literal that converts to `none` is a
@@ -358,7 +376,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   receive) needs the L1 equivalence. Weight 1 pending Front C's split of L1. -/
   liftProject : LiftVertical.project lifted = input
   -- The lifter output's atom table agrees with the runtime's (`FullSsa.Program.RuntimeLinked`):
-  -- `runtimeLinked_of_interned` from the premises `LinkAgrees` and `InternedAtomsAgree` (F0 row 10,
+  -- `runtimeLinked_of_interned` from `model.link.names = st.core.atom_table` (the premise `loadsAtoms` with `ATOMS-ENCODED`) and `InternedAtomsAgree` (F0 row 10,
   -- which discharges the former `OPT-RTLINK`).
   /-- [O] `OPT-ENTRY` (Front K / loader model): a booted call is a valid exported call of the
   lifter output, and the linked entry state is the initial state at that entry. -/
@@ -470,7 +488,8 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (obj : Image) : Type where
   /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables`): what the driver wrote is
   what the orchestration returns in the certified build mode on the driver's module order
-  (`DriverAgrees`, which also covers `P-OBJ`). -/
+  (`DriverAgrees`, which also covers `P-OBJ`; since `ATOMS-ENCODED` it compares the atom table
+  too, covered by `verify_object_tables`' `check_atoms`). -/
   driver : prod.driver raw target witness = some obj →
     ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img

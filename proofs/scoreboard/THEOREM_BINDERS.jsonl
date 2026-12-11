@@ -7,7 +7,7 @@
 ["ran", ["hypothesis", "the driver produced obj: what the theorem is about"]]
 ["obligations", ["open", "EndToEndObligations: OPEN TOTAL"]]
 ["coherent", ["premise", "NativeModel.Coherent: the model's message / call events agree with the runtime oracle (guaranteed by the trusted model)"]]
-["linked", ["premise", "LinkAgrees: model.link is the compiler's atom table (guaranteed by the loader / runtime model)"]]
+["loadsAtoms", ["premise", "model.link.names = obj.atoms: the runtime's atom table is the one the loader reads from the image (beamrt's register_program registers beamc_atom_table at ids from 0, program.rs:408 / :413; META-LOAD). Replaces LinkAgrees, whose encoder half is now the [O] row ATOMS-ENCODED"]]
 ["booting", ["premise", "NativeModel.BootsAtExports at the ISA's pc: the model's boot is an ExportBoot (Top/Boot.lean): processes start only at the image's export entries with the pc there, and every entry can be started; what stays trusted is ExportBoot.entered (META-LOAD)"]]
 ["fragment", ["premise", "InFragmentAll: every decoded module lies in the modelled fragment (Top/Fragment.lean; what remains to widen it is the SCOPE-FRAGMENT layer)"]]
 ["interned", ["premise", "NativeModel.InternedAtomsAgree: beamrt interns the caller-sensitive atoms erlang / load_nif after the loader's table: at their index in model.link.names when the program has them, past the table otherwise (META-RT class: guaranteed by the runtime loader, not proved)"]]

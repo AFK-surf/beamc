@@ -34,7 +34,8 @@
 | 22 | `progress` | no | no | — | as 21 | V2 | 21 |
 | 23 | compose premises | GC bridge | no | — | image and GC witness bindings | V2, B2, Front B | 17, 19 |
 | 24 | premise `fragment` (`InFragmentAll`) | — | **in #1111** (`f0_inFragment`) | — | merge #1111; `CompileSpec.beam_unique` for the wiring | E1, after #1111's review P0 | — |
-| 24' | premise `linked` (`LinkAgrees`) | — | no | — | the program's atom table against a loader model built from `link.names` | LV, after #1070 (interface set and reviewed by V5) | — |
+| 24' | premise `loadsAtoms` (`model.link.names = obj.atoms`, replaces `LinkAgrees`) | — | no: definitionally satisfiable (take `link.names := obj.atoms`), the trust is `META-LOAD` (`register_program`, `program.rs:408` / `:413`); an instance once `objF0.atoms` is read from the real object | n/a (loader) | the encoder half is the [O] row `ATOMS-ENCODED` (`imgF0.atoms = stF0.core.atom_table.val`), B2 with 17 / 5; on the F0 run `f0_linkTable` (`rfl`) and `f0_interned` (`Top/F0/InternedAtomsWitness.lean`) | LV (premise, done); B2 (`ATOMS-ENCODED`) | 17 |
+| 24''' | joint satisfiability of the premises on the F0 object | — | no | — | `loadsAtoms`, `interned`, `fragment`, `coherent` and `booting` hold together for one model on `objF0` (each alone can hold vacuously); given by V5's assembled instance theorem | V5 (assembly); LV (`f0_interned`, `f0_linkTable`) | 24, 24', 24'', 26, 27 |
 | 25 | premise `SafeFrom` | — | no | — | no source run of `f/0` / `module_info/0` gets stuck: one evaluation of the reference semantics | P4 | 4 |
 | 26 | premise `coherent` | — | no | — | `silentAbi_coherent` covers the fragment's model; needs a `NativeModel` instance | V5, with 27 | 27 |
 | 27 | premise `booting` | — | no | — | an `ExportBoot` for `FullRepr` (V2's representation) | V5 + V2 | 21 |

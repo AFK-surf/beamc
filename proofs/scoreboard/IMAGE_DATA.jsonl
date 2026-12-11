@@ -1,3 +1,3 @@
 # Outside the theorem: compiler output not in Image (owner open).
 #kind scalar
-"IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites and the export entries (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, atom table, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
+"IMAGE-DATA (owner to be named): Image has text, stackMap, redsSites, the export entries and the atom table (Top/Pipeline.lean), and DriverAgrees compares only those; the literal pool, FunT and prim descriptors are compiler output outside the theorem, today absorbed by META-LOAD. Close by extending Image to every data section the loader reads and stating them in DriverAgrees / the encode obligations"
