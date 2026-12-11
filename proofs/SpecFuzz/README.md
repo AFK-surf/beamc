@@ -85,7 +85,14 @@ records (ids from 101000) and receive shapes (ids from 102000: no clause / hit /
 `after 0`, `after 5`, a variable timeout, `infinity`; selective, guarded, nested, in a loop),
 each with 0, 1 or 3 messages sent to self first, the mailbox drained and reported afterwards.
 A timeout racing a message from another process needs the multi-process world and is not
-covered.
+covered. Shape programs follow (ids from 103000), added where the mutation test below found
+the generators blind: type tests on edge values (`{}`, `[]`, `<<>>`, `<<1:1>>`, `#{}`, `-0.0`,
+`''`, a fun; written as guards of an exported helper called through `?MODULE:`, so that erlc
+emits test instructions and not BIF calls), `case` and `=` on 3- and 4-tuples, map updates of
+existing keys (`=>`, `:=`, and `:=` on a missing key), a receive after a timeout, and
+`erlang:get_module_info/1,2` (`module`, `exports`, an invalid key). The runner answers
+`get_module_info` from the program's own modules and export tables, the F0 contract
+(`Spec/F0Builtins.lean`); OTP's answer is not used for it.
 
 Pure BIFs, and the stdlib functions of `stdlibPure` (`DiffFuzz/BeamRunner.lean`), which the
 linkage makes builtins, are answered by OTP itself: the runner answers a call it has no OTP
@@ -125,3 +132,45 @@ python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --lean-out 
 The OTP dispatcher loads a program's modules before calling it (OTP loads modules on first
 call, and creating another module's native record needs that module loaded); map iteration
 order is unspecified, so the generated programs sort `maps:keys`/`maps:to_list` results.
+
+Stack traces are not compared: the spec's stack trace is always empty while OTP's is the call
+stack, and the comparison (`norm_term_for_compare` in `diff_beam.py`) drops the stack of
+`{'EXIT', {Reason, Stack}}`. This is the open SPEC-OTP row `STACKTRACE-NIL`
+(`proofs/scoreboard/SPEC_OTP_PENDING.jsonl`). The F0 hop premise `F0-STACKTRACE` is a different
+item: a proof premise of the F0 hop, not this differential's scope.
+
+## Mutation test
+
+The mutation test checks the differential itself: a single-point change of the reference
+semantics should be caught by at least one layer. `scripts/specfuzz/mutate.py` holds the
+mutations; `scripts/specfuzz/mutate-loop.sh` (run inside `proofs/`) applies each alone,
+replaces the proofs it breaks by `sorry` (the runners execute definitions only), and runs the
+primitive corpus and the module-level stream; `scripts/specfuzz/mutate-report.py` compares each
+mutation's outputs with the unmutated baseline. Mutations are never committed: the loop
+restores the sources on any exit, and refuses to start unless `BeamcProofs/` matches the
+commit (so an interrupted run is noticed, not built on).
+
+```sh
+python3 tools/diff-fuzz/diff_beam.py --count 1080 --v1-count 240 ... --dump-decoded decoded.txt
+(cd proofs && DECODED=../decoded.txt bash ../scripts/specfuzz/mutate-loop.sh M00_base M01_add …)
+python3 scripts/specfuzz/mutate-report.py proofs/.lake/mut
+```
+
+| Mutation | Change | Primitive cases changed | Module programs changed | Module programs changed only before normalisation |
+|---|---|---|---|---|
+| M01_add | `+` adds 1 when both operands are equal | 4 | 32 | 0 |
+| M02_cmp_lt | `<` also holds on equal terms | 44 | 3 | 0 |
+| M03_is_tuple | type test `tuple` fails on `{}` | 1 | 0 | 0 |
+| M04_tuple_get | `tupleGet` reads 3-tuples reversed | 8 | 2 | 0 |
+| M05_map_put | `=>` on an existing key keeps the old value | 75 | 2 | 0 |
+| M06_exc_class | raised class `exit` read as `error` | 0 | 3 | 0 |
+| M07_catch_exit | `catch` of an `exit` loses the `'EXIT'` wrapper | 0 | 7 | 0 |
+| M08_stacktrace | `catch` of an `error` drops the stack trace | 0 | 0 (equivalent: the spec's stack trace is already empty, see `STACKTRACE-NIL` above) | 0 |
+| M09_recv_order | messages enqueued in reverse order | 0 | 5 | 0 |
+| M10_timeout_reset | a timeout does not reset the mailbox cursor | 0 | 0 (equivalent: erlc always follows `wait_timeout` with `timeout`, which resets it) | 0 |
+| M11_select_val | `select_val` skips its first arm | 0 | 17 | 0 |
+| M12_bs_signed | signed integer segments matched as unsigned | 14 | 33 | 0 |
+| M13_record_vis | record field read ignores visibility | 42 | 15 | 0 |
+
+All 11 non-equivalent mutations are caught; 5 by one layer only, so both layers stay. No mutation changes a
+result only before normalisation (`mutate-report.py` "hidden by normalisation": 0 for each).

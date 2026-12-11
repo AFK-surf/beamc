@@ -684,6 +684,9 @@ class A(str):
     """An atom argument."""
 
 
+A_ = A
+
+
 def erl_lit(v) -> str:
     if isinstance(v, A):
         return "'" + v + "'"
@@ -848,6 +851,75 @@ run(Sink, X) ->
 mk(X) -> #hid{{a = X}}.
 """
     return mod, f"v1_private_record_{['local_get', 'remote_get', 'update'][form]}", src, [(hlp, hsrc)], [pick_int(rng)]
+
+
+# Shapes the mutation test found missing (ids from V1_SHAPES): type tests on edge values,
+# tuple destructuring, map updates of existing keys, a receive after a timed-out receive, and
+# erlang:get_module_info (F0's builtin; keys every runtime agrees on: module, exports).
+V1_SHAPES = V1_BASE + 3000
+V1_SHAPE_PROGRAMS = [
+    ("typetest_edges", "Vs = [{}, [], <<>>, <<1:1>>, #{}, 0, 0.0, -0.0, '', true, fun() -> ok end, {a, b, c}, [x]],\n"
+     "    R = [[?MODULE:g(T, V) || T <- [tuple, list, binary, bitstring, map, integer, float, number, atom,\n"
+     "                                  boolean, function, function0, nonempty, nil, tagged]]\n"
+     "         ++ [?MODULE:tsize(V)] || V <- Vs],\n"
+     "    Sink ! {n, X}, R", [0]),
+    ("tuple_case", "case X of {A, B, C} -> Sink ! {three, C, A}, {B, A}; "
+     "{A, _, C, D} -> Sink ! four, {D, C, A}; _ -> other end", [(1, 2, 3)]),
+    ("tuple_case", None, [(A_("a"), A_("b"), A_("c"), A_("d"))]),
+    ("tuple_case", None, [(A_("x"),)]),
+    ("tuple_match", "{P, Q, R} = X, Sink ! P, {R, Q}", [(1, 2, 3)]),
+    ("tuple_match", None, [(1, 2)]),
+    ("map_update", "M = #{a => 1, b => 2}, M1 = M#{a => X}, M2 = M1#{b := X}, M3 = M2#{c => X},\n"
+     "    Sink ! {M1, M2, M3},\n"
+     "    E = try M#{c := X} of V -> {ok, V} catch error:Err -> {caught, Err} end,\n"
+     "    {map_size(M3), maps:get(a, M2), E}", [7]),
+    ("map_update", None, [A_("k")]),
+    ("receive_rescan", "self() ! {m, 1}, self() ! {m, 2},\n"
+     "    R1 = receive {other} -> x after 5 -> t end,\n"
+     "    R2 = receive {m, N} -> N after 0 -> none end,\n"
+     "    R3 = receive {m, N2} -> N2 after 5 -> none end,\n"
+     "    R4 = receive {m, N3} -> N3 after 0 -> none end,\n"
+     "    Sink ! {X, R1}, {R2, R3, R4}", [0]),
+    ("module_info", "case X of exports -> lists:sort(?MODULE:module_info(exports));\n"
+     "               _ -> try ?MODULE:module_info(X) catch error:E -> {caught, E} end end", [A_("module")]),
+    ("module_info", None, [A_("exports")]),
+    ("module_info", None, [A_("nonsense")]),
+]
+
+
+def gen_v1_shape_cases():
+    out, body = [], None
+    for i, (name, b, args) in enumerate(V1_SHAPE_PROGRAMS):
+        body = b if b is not None else body
+        mod = f"df_t_{i:04d}"
+        src = f"""-module({mod}).
+-export([run/2, extra/1, g/2, tsize/1]).
+run(Sink, X) ->
+    {body}.
+extra(Y) -> Y.
+tsize(V) when is_tuple(V) -> tuple_size(V);
+tsize(_) -> none.
+%% Guard type tests (the test instructions, not the BIFs: a clause answering true/false
+%% would compile to the BIF).
+g(tuple, V) when is_tuple(V) -> yes;
+g(list, V) when is_list(V) -> yes;
+g(binary, V) when is_binary(V) -> yes;
+g(bitstring, V) when is_bitstring(V) -> yes;
+g(map, V) when is_map(V) -> yes;
+g(integer, V) when is_integer(V) -> yes;
+g(float, V) when is_float(V) -> yes;
+g(number, V) when is_number(V) -> yes;
+g(atom, V) when is_atom(V) -> yes;
+g(boolean, V) when is_boolean(V) -> yes;
+g(function, V) when is_function(V) -> yes;
+g(function0, V) when is_function(V, 0) -> yes;
+g(nonempty, [_ | _]) -> yes;
+g(nil, []) -> yes;
+g(tagged, {{a, _, _}}) -> yes;
+g(_, _) -> no.
+"""
+        out.append((V1_SHAPES + i, mod, f"v1_shape_{name}", src, [], args))
+    return out
 
 
 # Native records across two modules: module A exports `pt` and keeps `hid` private; the
@@ -1210,7 +1282,8 @@ def main():
             modules.append((idx, mod, cat, src))
             cat_counts[cat] += 1
         for idx, mod, cat, src, helpers, v1args in (
-                gen_v1_record_cases() + gen_v1_receive_cases() if args.v1_count else []):
+                gen_v1_record_cases() + gen_v1_receive_cases() + gen_v1_shape_cases()
+                if args.v1_count else []):
             (tmp / f"{mod}.erl").write_text(src)
             for hmod, hsrc in helpers:
                 (tmp / f"{hmod}.erl").write_text(hsrc)

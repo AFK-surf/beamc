@@ -294,7 +294,32 @@ def gen(seed, scale, structural=True):
         gen_floats_bits_tuples(random.Random(seed + 1), scale, add)
         gen_records(random.Random(seed + 2), scale, add)
         gen_private_records(add)
+        gen_edges(random.Random(seed + 6), scale, add)
     return cases
+
+
+def gen_edges(rng, scale, add):
+    """Edge values the mutation test found missing: type tests on {}, [], <<>> and friends,
+    and map updates of keys already present (assoc and exact, repeated keys)."""
+    from sfterm import Map, Float
+    edges = [Tup([]), NIL, Bits(0, b""), Bits(1, b"\x80"), Map([]), 0, Float.of(0.0), Float.of(-0.0),
+             Atom(""), Atom("true"), Atom("false"), Tup([Atom("a"), Atom("b"), Atom("c")])]
+    tests = ["integer", "float", "number", "binary", "list", "boolean", "bitstring", "atom", "nil",
+             "nonEmptyList", "tuple", "map"]
+    for v in edges:
+        for t in tests:
+            add(f"typeTest {t}", [v])
+        add("typeTest taggedTuple:0:a", [v])
+    for n in range(1, 6):
+        add(f"tupleGet {n - 1}", [Tup([rand_term(rng, 0) for _ in range(n)])])
+    for _ in range(20 * scale):
+        keys = [rand_term(rng, 0) for _ in range(rng.randint(1, 3))]
+        m = Map([(k, rand_term(rng, 0)) for k in keys])
+        k = rng.choice(keys)
+        add("putMapAssoc", [m, k, rand_term(rng, 0)])
+        add("putMapExact", [m, k, rand_term(rng, 0)])
+        add("putMapAssoc", [m, k, 1, k, 2])
+        add("putMapExact", [m, k, 1, k, 2])
 
 
 def map_term(rng):
