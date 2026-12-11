@@ -56,7 +56,7 @@ private theorem checked (runtime : Runtime Unit) (cpu : X86St)
   change Edge runtime ⟨cpu, ()⟩ (yieldTrace false) ⟨debitCPU cpu, ()⟩
   apply EventEdge.reduction (cost := 1) price
   change X86Reduction bytes cpu 1 false (debitCPU cpu)
-  refine ⟨debit, yieldBranch, 0x83, [1], 0, 0, 0, 0, by decide, rfl, first, ?_,
+  refine Or.inl ⟨debit, yieldBranch, 0x83, [1], 0, 0, 0, 0, by decide, rfl, first, ?_,
     second, ?_, branch, ?_⟩
   · with_unfolding_all rfl
   · with_unfolding_all rfl

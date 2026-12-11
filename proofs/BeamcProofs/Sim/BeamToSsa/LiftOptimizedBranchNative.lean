@@ -58,7 +58,7 @@ private theorem charge (runtime : Runtime Unit) (hit : Bool) :
   change Edge runtime (state hit 0) (yieldTrace false) (state hit 1)
   apply EventEdge.reduction (cost := 1) rfl
   change X86Reduction bytes (initialCPU hit) 1 false (checked hit)
-  refine ⟨debit, yieldBranch, 0x83, [1], 0, 0, 0, 0, by decide, rfl,
+  refine Or.inl ⟨debit, yieldBranch, 0x83, [1], 0, 0, 0, 0, by decide, rfl,
     ⟨[], yieldBranch ++ enter ++ compare ++ choose ++ constant 159#u8 ++ ret ++ constant 127#u8 ++ ret, rfl, rfl⟩, ?_,
     ⟨debit, enter ++ compare ++ choose ++ constant 159#u8 ++ ret ++ constant 127#u8 ++ ret, rfl, rfl⟩, ?_, ?_, ?_⟩
   · with_unfolding_all rfl

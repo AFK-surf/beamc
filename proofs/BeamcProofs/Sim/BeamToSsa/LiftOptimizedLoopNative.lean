@@ -97,7 +97,7 @@ private theorem charged (runtime : Runtime Unit) {pc target : Nat} {second : Lis
     simp [cpu, X86St.alu, X86St.write, X86St.adv, x86AluFlags, aluVal, Function.update_idem]
   have taken : x86CondHolds (cpu (pc + 4) 0).flags 14 = some true := by
     change x86CondHolds (x86SubFlags 1 1) 14 = some true; decide
-  refine ⟨debit, second, 0x83, [1], d0, d1, d2, d3, by decide, rfl, atDebit, ?_, atBranch, decoded, ?_, ?_⟩
+  refine Or.inl ⟨debit, second, 0x83, [1], d0, d1, d2, d3, by decide, rfl, atDebit, ?_, atBranch, decoded, ?_, ?_⟩
   · with_unfolding_all rfl
   · change x86CondHolds (((cpu pc 1).alu .Sub 14 1).adv 4).flags 14 = some true
     rw [debited]
