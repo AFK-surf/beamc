@@ -12,6 +12,14 @@ private def signedBytes (bytes : List U8) : Option Int := do
     return (value : Int) - (256 : Int) ^ bytes.length
   else return (value : Int)
 
+/-- A nonempty byte string always converts. -/
+theorem signedBytes_isSome {bytes : List U8} (h : bytes ≠ []) : (signedBytes bytes).isSome := by
+  cases bytes with
+  | nil => exact absurd rfl h
+  | cons b rest =>
+    unfold signedBytes
+    by_cases c : 128 ≤ b.val <;> simp [c]
+
 private def littleMagnitude (bytes : List U8) : Nat :=
   bytes.foldr (fun b n => n * 256 + b.val) 0
 
