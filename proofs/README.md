@@ -48,6 +48,21 @@ The JSON report also includes any `DiffFuzzMain` runner targets. Build those wit
 `lake build` from `proofs/` when affected. The preflight compares module headers.
 Lake verifies declaration availability, elaboration, and the actual build.
 
+## Scoreboard merges
+
+`proofs/scoreboard/*.jsonl` (one entry per line, each with an id) is merged entry by entry by the
+`jsonl-id` merge driver (`.gitattributes`). Set it up once per clone before a rebase or merge:
+
+```sh
+python3 proofs/scripts/jsonl-id-merge.py --install
+```
+
+It keeps the additions of both sides and merges edits of neighbouring entries; two different edits
+of one entry, or a delete on one side and an edit on the other, are a conflict (conflict markers in
+the file, as an ordinary merge). Without it git does an ordinary text merge. GitHub ignores merge
+drivers: rebase locally, never with the web "Update branch".
+`python3 proofs/scripts/test_jsonl_id_merge.py` runs its tests.
+
 ## Layout
 
 | Path | Content |

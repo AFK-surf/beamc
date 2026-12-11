@@ -21,17 +21,18 @@ import sys
 
 # The scoreboard's data (every list, table and text the layers below count or print) lives in
 # proofs/scoreboard/<NAME>.jsonl, one entry per line, so that two PRs adding entries touch
-# different lines: .gitattributes merges these files with `union` (local git only: GitHub's merge
-# and conflict check ignore it, so rebase locally and never use the web "Update branch").
+# different lines: .gitattributes merges these files by entry id with the `jsonl-id` driver
+# (proofs/scripts/jsonl-id-merge.py; local git only: GitHub's merge and conflict check ignore it,
+# so rebase locally and never use the web "Update branch").
 # A file starts with comment lines ('#') and a '#kind' line:
 #   `scalar`       one JSON value;
 #   `list`         one token per line (no spaces): the token is the entry's id;
 #   `list keyed`   one [id, text] per line: the value is the text;
 #   `list tuple`   one array per line, read as a tuple: its first element is the id;
 #   `dict` / `dict tuple`   one [key, value] per line (value read as a tuple with `tuple`).
-# Every entry has an id. The loader fails closed on what a union merge of two edits of one entry
-# leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
-# (SCOREBOARD_FILES). A union merge can also bring back a line one side deleted; that is caught
+# Every entry has an id. The loader fails closed on what a line-wise merge of two edits of one
+# entry leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
+# (SCOREBOARD_FILES). A line-wise merge can also bring back a line one side deleted; that is caught
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
