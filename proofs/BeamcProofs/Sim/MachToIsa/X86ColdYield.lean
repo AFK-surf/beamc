@@ -147,6 +147,7 @@ theorem RegsRelX86.of_mem {m m' : MState} {s : X86St} (h : RegsRelX86 m s)
 variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X86St W}
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
   {prog : Prog} {tbl : AbiTable W} {ret : Nat} {dep : Nat → Nat → Bool}
+  {start : Nat → Nat → Bool}
 
 /-- **The copies run**: from a stub state `y` at the copies (SP the Mach SP less the pushed return
 address, the other registers the Mach ones, the memory the Mach memory with `ra` pushed), the
@@ -265,13 +266,14 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
         (ctxAt mabi msn g).toNat + 8 ≤ (ctxAt mabi msn f).toNat)
     (next : opAddrOf prog ms.func (msn.m.pc + 2) = t.cpu.pc + 5)
     (depth : dep ms.func (msn.m.pc + 2) = dep ms.func msn.m.pc)
+    (startNext : start ms.func (msn.m.pc + 2) = true)
     (bootSafe : ∀ b : BitVec 64, msn.m.regs 4 =
       (if dep msn.func msn.m.pc then b - BitVec.ofNat 64 (prog.frameSize msn.func) else b) →
       ∀ a, InWord b a → ¬ InWord (msn.m.regs 4 - 8) a ∧
         ¬ RtWritable Arch.x86 mabi prog yieldRow
           { msn with m := (msn.m.set 7 (msn.m.regs 15)).adv } a) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
   simp only at rel hs ht zone hpc next
   have regs := rel.match_.2
@@ -377,13 +379,13 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     rw [limit]; exact sep
   have kept : ∀ (r : Nat), (storesM ms.m cs).regs r = ms.m.regs r := fun r => by rw [regsN]
   have tail := yield_tail (code := code) (relocs := relocs) (abi := abi) (runtime := runtime)
-    (reds := reds) (costs := costs) (ret := ret) (dep := dep) htbl
+    (reds := reds) (costs := costs) (ret := ret) (dep := dep) (start := start) htbl
     (ms := { ms with m := storesM ms.m cs }) (s := s) (x := x) (x₃ := x₃) (world := world)
     run running pending frames regsS sepN (by rw [kept]; exact rel.ctx)
     (by rw [kept]; exact rel.stackLo) (by rw [kept]; exact rel.stackTop) topN hfn hi hcall hrel
     (by show externPc (y₂.pc + 1) = _; rw [pc₂]) tr_ tmem hpc thunk kill (by show (storesM ms.m cs).env = _; rw [envN]; exact henv)
     (by rw [kept]; exact hlo) (by rw [kept]; exact halign) hentered hmap hroots hdisj next depth
-    bootSafe
+    startNext bootSafe
   obtain ⟨n, u, lane, exit⟩ := tail
   exact ⟨n, u, lane, BlockExit.prefix cpath rfl exit⟩
 

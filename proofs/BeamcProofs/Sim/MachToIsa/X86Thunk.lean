@@ -201,6 +201,7 @@ theorem x86R_externJmp_step {code : List Std.U8} {relocs : List Reloc} {s : X86S
 variable {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X86St W}
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
   {prog : Prog} {tbl : AbiTable W} {ret : Nat} {dep : Nat → Nat → Bool}
+  {start : Nat → Nat → Bool}
 
 /-- A state in the text at a decoded instruction with no prefix and no site is a quiet point. -/
 theorem quietPoint_pfx0 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -253,13 +254,14 @@ theorem yield_tail
         (ctxAt mabi ms g).toNat + 8 ≤ (ctxAt mabi ms f).toNat)
     (next : opAddrOf prog ms.func (ms.m.pc + 2) = s.pc + 5)
     (depth : dep ms.func (ms.m.pc + 2) = dep ms.func ms.m.pc)
+    (startNext : start ms.func (ms.m.pc + 2) = true)
     (bootSafe : ∀ b : BitVec 64, ms.m.regs 4 =
       (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
       ∀ a, InWord b a → ¬ InWord (ms.m.regs 4 - 8) a ∧
         ¬ RtWritable Arch.x86 mabi prog yieldRow
           { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv } a) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   subst htbl
   have hreg : ∀ r, r < 16 → s.r r = ms.m.regs r := fun r h => regs.regs r h
   refine ⟨n, ⟨x₃, world⟩, lane_of_quiet (runtime := runtime) run world, ?_⟩
@@ -348,7 +350,7 @@ theorem yield_tail
       · show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
         rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
     refine ⟨2, [] ++ (tr ++ []), ms₂, [], by omega, RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _)),
-      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂⟩⟩, ?_⟩
+      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂, startNext⟩⟩, ?_⟩
     simp only [List.nil_append, List.append_nil]
     rw [erased, htr]; rfl
   · cases ended with
@@ -397,13 +399,14 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
         (ctxAt mabi ms g).toNat + 8 ≤ (ctxAt mabi ms f).toNat)
     (next : opAddrOf prog ms.func (ms.m.pc + 2) = t.cpu.pc + 5)
     (depth : dep ms.func (ms.m.pc + 2) = dep ms.func ms.m.pc)
+    (startNext : start ms.func (ms.m.pc + 2) = true)
     (bootSafe : ∀ b : BitVec 64, ms.m.regs 4 =
       (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
       ∀ a, InWord b a → ¬ InWord (ms.m.regs 4 - 8) a ∧
         ¬ RtWritable Arch.x86 mabi prog yieldRow
           { ms with m := (ms.m.set 7 (ms.m.regs 15)).adv } a) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u := by
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   subst htbl
   obtain ⟨x, world⟩ := t
   simp only at rel hs ht hl hpc siteCost next
@@ -444,11 +447,12 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     simp [x₃, x₂, x₁, X86St.adv, X86St.write, X86St.call]
   exact yield_tail (htbl := rfl) run running pending frames regs rel.sep rel.ctx rel.stackLo
     rel.stackTop top hfn hi hcall hrel rfl tr_ tmem hpc thunk kill henv hlo halign hentered hmap
-    hroots hdisj next depth bootSafe
+    hroots hdisj next depth startNext bootSafe
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
   (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
-  (prog : Prog) (tbl : AbiTable W) (ret : Nat) (dep : Nat → Nat → Bool) in
+  (prog : Prog) (tbl : AbiTable W) (ret : Nat) (dep : Nat → Nat → Bool)
+  (start : Nat → Nat → Bool) in
 /-- **OPEN (`ApplyPlanX86`, scoreboard, not TCB)**: a running block at the start of a call group
 to a native thunk (`MovRI d v; CallFunc g sp`, one site of the encoder: F0 loads the packed MFA
 into `r6` and calls `ApplyMfaPacked`) has a plan (its lane and exit). Closed by `applyClass`
@@ -457,10 +461,11 @@ def ApplyPlanX86 : Prop :=
   ∀ (t : EventState X86St W) (ms : State W) (d : Std.U8) (v : Std.U64) (g sp : Std.U32)
     (k : ThunkKind),
     ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
-    IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+    IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → start ms.func ms.m.pc = true →
+    Guard Arch.x86 mabi prog tbl ms →
     prog.opAt ms.func ms.m.pc = some (.MovRI d v) →
     prog.opAt ms.func (ms.m.pc + 1) = some (.CallFunc g sp) → tbl.thunkOf g.val = some k →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u
 
 end BeamcProofs.Sim
