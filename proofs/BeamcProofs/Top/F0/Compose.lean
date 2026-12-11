@@ -1,0 +1,129 @@
+import BeamcProofs.Top
+import BeamcProofs.Sim.F0.Hop
+import BeamcProofs.Sim.F0.NoStackExit
+
+/-!
+# F0: the backend composition from the two hops
+
+`BACKEND-COMPOSE` on F0 (B6): the `BackendSim` deliverables (`simulates`, `progress`) of the
+lowered program, built from
+
+* the **second hop** (V2, `Sim/F0/Hop.lean`): `MachEv` into the resumed lowered program,
+  `f0_simulates` / `f0_progress`, under its premises `HopOk`, `ExitStacktraceErased`,
+  `TraceReprTotal` (x86-64: `FrameEnterTotal` from `HopOk.fits`, `frameEnterTotal_x86`);
+* the **first hop** (native edges into `MachEv`, Front B / K2), as three premises:
+  - `outer`: a `RankedSimulationRel` of the native edges into `MachEv` whose guard is the call-site
+    guard `MachEv.Guard`;
+  - `bootStart` (F0-BOOT): every booted native state is related, with nothing owed, to a `MachEv`
+    boot state (`MachEv.Init`, `BootOk`) of the function the lowered entry starts;
+  - `local_`: its local progress. A native state related to a `MachEv` state that steps, ends or is
+    an instance-level fail-stop (`MachEv.Halts`) steps, ends or is at `failStopAt`.
+
+**Terminals.** The finals are the same on all three levels (`Final`): `outer.finished` maps a native
+`EventFinal` to a `MachEv.Ends` with the same final, the second hop maps that to the source's. The
+middle terminals without a final are `MachEv.Halts` (mapped to `failStopAt` by `local_`) and
+`MachEv.StackExit`, which F0 never reaches: its selected functions contain no `GrowStack`
+(`f0_stackExit_absent`, from `prog.funcs = f0Funcs`). So `local_` needs no `StackExit` case and
+the top level no `StackExit` slot on F0.
+-/
+
+namespace BeamcProofs.Top.F0
+
+open Aeneas Aeneas.Std
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (Arch Abi Prog ThunkKind abiTable Init Halts StackExit Guard Ends)
+open BeamcProofs.Sim.MachRel (Cert)
+open BeamcProofs.Sim.F0 (HopOk BootOk ExitStacktraceErased TraceReprTotal MidStop f0Funcs
+  f0_stackExit_absent f0_simulates f0_progress frameEnterTotal_x86)
+open BeamcProofs.Opt.FullPassSound (ExportedCall)
+
+variable {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+  {model : NativeModel isa.St World} {obj : Image} {abi : Abi} {prog : Prog} {cert : Cert}
+  {p : BeamcCore.Opt.ssa.SsaProgram} {lowered : FullSsa.Program}
+  {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+  {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+
+/-- The first hop's relation: native edges into `MachEv` on x86-64, guarded by the call-site
+guard. -/
+abbrev FirstHop (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image) (abi : Abi) (prog : Prog)
+    (thunkOf : Nat → Option ThunkKind) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) :=
+  RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
+    (MachEvStep Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf)
+      model.runtime)
+    (Ends Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf))
+    (Guard Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf))
+
+/-- **F0-BOOT**: a booted native state is related to a `MachEv` boot state of the function the
+lowered entry of the call starts. -/
+abbrev BootStart (model : NativeModel isa.St World) (obj : Image) (abi : Abi) (prog : Prog)
+    (cert : Cert) (lowered : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64))
+    (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf) : Prop :=
+  ∀ call process native, model.boot obj call process native → ∀ point,
+    call.entry lowered = some point →
+    ∃ s0 f fc, outer.related native s0 [] ∧ Init Arch.x86 abi prog f s0 ∧
+      cert.funcs s0.func = some fc ∧ BootOk Arch.x86 abi prog s0 fc process call.args ∧
+      point = ⟨fc.modAtom, fc.base⟩
+
+/-- **The first hop's local progress** on F0: the middle terminals are the instance-level
+fail-stops `MachEv.Halts` alone (no `StackExit`, `f0_stackExit_absent`). -/
+abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf) : Prop :=
+  ∀ {t m owed}, outer.related t m owed →
+    Guard Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m →
+    ((∃ trace m', MachEvStep Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack
+        exportOf) model.runtime m trace m') ∨
+      (∃ last final, Ends Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack
+        exportOf) m last final) ∨
+      Halts Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m) →
+    (∃ events t', NativeEdge isa reds model obj t events t') ∨
+      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu
+
+/-- **`BackendSim.simulates` on F0**, from the two hops. -/
+theorem f0_backend_simulates
+    (ok : HopOk World Arch.x86 abi prog cert p lowered thunkOf unpack exportOf)
+    (erased : ExitStacktraceErased abi)
+    (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
+    (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer) :
+    ∀ call process native, model.boot obj call process native → ∀ point,
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
+          (resumeStep (FullSsa.step model.runtime lowered)),
+        sim.related native (State.initial point process call.args) [] := by
+  intro call process native booted point entry safe
+  obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
+  exact f0_simulates ok erased outer related init hfc boot safe
+
+/-- **`BackendSim.progress` on F0** (in the shape of `simulates`: from the lowered entry, under the
+lowered program's safety), from the two hops. -/
+theorem f0_backend_progress
+    (ok : HopOk World Arch.x86 abi prog cert p lowered thunkOf unpack exportOf)
+    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    (funcs : prog.funcs = f0Funcs)
+    (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf)
+    (bootStart : BootStart model obj abi prog cert lowered thunkOf unpack exportOf outer)
+    (local_ : FirstHopLocal outer) :
+    ∀ call process native, model.boot obj call process native → ∀ point,
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
+        (∃ events next, NativeEdge isa reds model obj reached events next) ∨
+          (∃ last final, EventFinal model.abi reached last final) ∨
+          model.abi.failStopAt reached.cpu := by
+  intro call process native booted point entry safe
+  obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
+  refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok erased traces
+    (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot safe
+  intro t m owed rel guard live
+  refine local_ rel guard ?_
+  rcases live with step | ended | halts | ⟨trace, exit⟩
+  · exact .inl step
+  · exact .inr (.inl ended)
+  · exact .inr (.inr halts)
+  · exact absurd exit (f0_stackExit_absent funcs)
+
+end BeamcProofs.Top.F0
