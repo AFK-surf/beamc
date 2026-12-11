@@ -1,0 +1,195 @@
+/-
+**The first hop on x86-64 (B4)**: the native edges of an image's code on `x86LTSR`, as a ranked
+simulation into `MachEv` (`RankedSimulationRel`, `BlockCover.sim`).
+
+The blocks: a native state `t` and a `MachEv` state `ms`, nothing owed, are a block start when
+* `ms` runs and `IsaMachEvRelX86` relates it to `t` (`pendingExit` empty);
+* `ms` has returned `w` from the entry function and `t` stands at the return landing `ret` with
+  `w` in `rax` and the same memory;
+* `ms` faulted and `t` stands at a `ud2`.
+
+The two terminal blocks are proved here from the runtime model's premises (`CodeQuietX86`,
+`ReturnLandingX86`, V5's wording; their home is `Top/Pipeline.lean`). A running block's lane and
+exit (`RunningPlan`) come from the op at `ms`'s pc: the local ops (`MachEvLocal`), the reduction
+group, Front B's frame / ret / trap edges and the runtime-call edges.
+-/
+import BeamcProofs.Sim.MachToIsa.NativeLane
+import BeamcProofs.Sim.MachToIsa.F0EdgesX86
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
+open BeamcProofs.Top (Lane BlockExit BlockCover RelSeg RankedSimulationRel)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+
+variable {W : Type}
+
+/-- **META-RT, code section** (B4 local form of V5's `NativeModel.CodeQuiet`): inside the text the
+runtime model declares no event, no exit or return, and fail-stop exactly at `ud2`. -/
+def CodeQuietX86 (code : List Std.U8) (abi : EventABI X86St W) : Prop :=
+  ∀ s : X86St, s.pc < code.length →
+    abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
+    (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧
+    (∀ exception, ¬ abi.exitAt s exception) ∧ (∀ value, ¬ abi.returnAt s value) ∧
+    (abi.failStopAt s ↔ X86BytesAt code s.pc [15#u8, 11#u8])
+
+/-- **META-RT / META-LOAD, return landing** (B4 local form of V5's `NativeModel.ReturnLanding`,
+the directions B4 uses): the landing `ret` lies outside the text and every thunk address; there
+the model's only event is the return, and a returned value is the term `rax` represents in the
+returning state's heap. -/
+structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (prog : Prog)
+    (ret : Nat) : Prop where
+  outside : code.length ≤ ret
+  notThunk : ∀ off, ret ≠ externPc off
+  noBif : ∀ s : X86St, s.pc = ret → abi.bifAt s = none
+  noGc : ∀ s : X86St, s.pc = ret → ∀ words t, ¬ abi.gcAt s words t
+  noOther : ∀ s : X86St, s.pc = ret → ∀ event world next t, ¬ abi.otherEvent s event world next t
+  noExit : ∀ s : X86St, s.pc = ret → ∀ exception, ¬ abi.exitAt s exception
+  /-- Used by `finished`: what the runtime returns is what `rax` represents. -/
+  repr : ∀ (ms : State W) (s : X86St) value, abi.returnAt s value → s.mem = ms.m.mem →
+    ∀ w, s.r 0 = w → ms.outcome = .returned w → FullRepr (heapView Arch.x86 prog ms) w value
+
+/-- No `x86LTSR` step from outside the text (and outside the thunk addresses' extern sites). -/
+theorem x86LTSR_no_step_outside {code : List Std.U8} {relocs : List Reloc} {s s' : X86St}
+    {e : Option Obs} (outside : code.length ≤ s.pc) : ¬ (x86LTSR code relocs).step s e s' := by
+  rintro ⟨-, ⟨⟨-, fits, -⟩, -⟩ | ⟨-, bs, i, at_, decoded, -, -⟩⟩
+  · omega
+  · obtain ⟨pre, post, rfl, hpre⟩ := at_
+    cases bs with
+    | nil => simp [decodeX86] at decoded
+    | cons b rest => simp at outside; omega
+
+/-- No `x86LTSR` step at a `ud2`. -/
+theorem x86LTSR_no_step_ud2 {code : List Std.U8} {relocs : List Reloc} {s s' : X86St}
+    {e : Option Obs} (hb : X86BytesAt code s.pc [15#u8, 11#u8]) :
+    ¬ (x86LTSR code relocs).step s e s' := by
+  rintro ⟨-, ⟨⟨-, -, h0⟩, -⟩ | ⟨-, bs, i, hb', hd, -, hx⟩⟩
+  · obtain ⟨pre, post, rfl, hpre⟩ := hb
+    have : (pre ++ [15#u8, 11#u8] ++ post)[s.pc]? = some 15#u8 := by rw [← hpre]; simp
+    rcases h0 with h0 | h0 <;> rw [this] at h0 <;> cases h0
+  · exact x86_trap_stuck code s hb none s' ⟨rfl, bs, i, hb', hd, hx⟩
+
+theorem X86BytesAt.lt_length {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : List Std.U8}
+    (at_ : X86BytesAt code pc (b :: bs)) : pc < code.length := by
+  obtain ⟨pre, post, rfl, hpre⟩ := at_
+  simp; omega
+
+section Blocks
+
+variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
+  (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
+  (prog : Prog) (tbl : AbiTable W) (ret : Nat)
+
+/-- The native edges of the code on the relocation-aware machine. -/
+abbrev X86Edge := EventEdge (x86LTSR code relocs) abi runtime reds costs
+
+/-- The block starts of the first hop (nothing is ever owed: every native event is matched by the
+`MachEv` edge that emits it). -/
+def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
+  owed = [] ∧
+  ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ IsaMachEvRelX86 mabi prog ms t.cpu) ∨
+   (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
+      t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
+   (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]))
+
+/-- The exit of a block of the first hop. -/
+abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
+  BlockExit (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+    (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
+    (X86Block code mabi prog ret) ms [] u
+
+variable {code relocs abi runtime reds costs mabi prog tbl ret}
+
+/-- **The return landing is a terminal block**: no native edge leaves it; its end is the entry
+function's return, with the value `rax` represents. -/
+theorem returned_exit (land : ReturnLandingX86 code abi prog ret) (pcOf : ∀ s, reds.pc s = s.pc)
+    (noSite : costs ret = none) {t : EventState X86St W} {ms : State W} {w : BitVec 64}
+    (returned : ms.outcome = .returned w) (pending : ms.proc.pendingExit = none)
+    (atRet : t.cpu.pc = ret) (rax : t.cpu.r 0 = w) (mem : t.cpu.mem = ms.m.mem) :
+    X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms t := by
+  obtain ⟨cpu, world⟩ := t
+  simp only at atRet rax mem
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  · exfalso
+    have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
+      stepped
+    cases stepped with
+    | instruction _ step => exact x86LTSR_no_step_outside (by rw [atRet]; exact land.outside) step
+    | reduction site _ => rw [pcOf, atRet, noSite] at site; cases site
+    | «bif» at_ _ _ _ => rw [land.noBif _ atRet] at at_; cases at_
+    | gc at_ => exact land.noGc _ atRet _ _ at_
+    | observable _ at_ => exact land.noOther _ atRet _ _ _ _ at_
+  · cases ended with
+    | exited at_ => exact absurd at_ (land.noExit _ atRet _)
+    | @returned value at_ =>
+      exact ⟨0, [], ms, [.evReturn value], .nil ms,
+        MachEv.Ends.returned returned pending (land.repr ms cpu value at_ mem w rax returned), rfl⟩
+
+/-- **A `ud2` after a `Trap` is a terminal block**: no native edge leaves it and it does not end
+(the instance fail-stops there, `CodeQuietX86`). -/
+theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none)
+    {t : EventState X86St W} {ms : State W} (ud2 : X86BytesAt code t.cpu.pc [15#u8, 11#u8]) :
+    X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms t := by
+  obtain ⟨cpu, world⟩ := t
+  simp only at ud2
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet cpu ud2.lt_length
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  · exfalso
+    have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
+      stepped
+    cases stepped with
+    | instruction _ step => exact x86LTSR_no_step_ud2 ud2 step
+    | reduction site _ => rw [pcOf, trapNoSite _ ud2] at site; cases site
+    | «bif» at_ _ _ _ => rw [noBif] at at_; cases at_
+    | gc at_ => exact noGc _ _ at_
+    | observable _ at_ => exact noOther _ _ _ _ at_
+  · exfalso
+    cases ended with
+    | exited at_ => exact noExit _ at_
+    | returned at_ => exact noReturn _ at_
+
+variable (code relocs abi runtime reds costs mabi prog tbl ret) in
+/-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
+and an exit. -/
+def RunningPlan : Prop :=
+  ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
+    ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
+    Guard Arch.x86 mabi prog tbl ms →
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms u
+
+/-- **The blocks of the first hop cover the code**, given the running blocks' plans. -/
+def x86Cover (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret)
+    (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi prog ret)
+    (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
+    (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
+    BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+      (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
+      (Guard Arch.x86 mabi prog tbl) where
+  Block := X86Block code mabi prog ret
+  plan := by
+    rintro t ms owed ⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨-, ud2⟩⟩ guarded
+    · obtain ⟨outcome, pending, related⟩ := runs
+      exact running outcome pending related guarded
+    · exact ⟨0, t, .zero t, returned_exit land pcOf noSite returned pending atRet rax mem⟩
+    · exact ⟨0, t, .zero t, fault_exit quiet pcOf trapNoSite ud2⟩
+  realize := by
+    rintro t ms owed ⟨rfl, -⟩ _ nonempty
+    exact absurd rfl nonempty
+
+/-- **The first hop on x86-64**: the ranked simulation of the blocks. -/
+noncomputable def x86FirstHop (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret)
+    (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi prog ret)
+    (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
+    (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
+    RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
+      (MachEvStep Arch.x86 mabi prog tbl runtime) (MachEv.Ends Arch.x86 mabi prog tbl)
+      (Guard Arch.x86 mabi prog tbl) :=
+  (x86Cover running quiet land pcOf noSite trapNoSite).sim
+
+end Blocks
+
+end BeamcProofs.Sim
