@@ -26,6 +26,7 @@
 // Aeneas-subset style (explicit `match`, plain argument lists) over clippy's idioms, as in `opt`.
 #![allow(clippy::match_like_matches_macro, clippy::single_match, clippy::too_many_arguments)]
 
+pub mod cut;
 pub mod derive;
 pub mod hints;
 pub mod shape;
