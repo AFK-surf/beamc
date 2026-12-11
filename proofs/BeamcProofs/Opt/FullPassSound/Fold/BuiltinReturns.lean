@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PrimitiveTransfer
+import BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome
 import BeamcProofs.Opt.FullPassSound.ProgramPassUnder
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -7,16 +8,65 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Gvn Extracted
 
-/-- Successful oracle calls satisfy the return classes used by Fold's fact
-transfer. The extracted builtin table identifies each contracted function. -/
+/-- The inline BIF contract: a call of a function the extracted builtin table identifies as an
+inline BIF has the reference outcome `inlineBifOutcome`, success and error alike (OTP 29.1.2).
+This is a trusted assumption about `beamrt` (part of `TCB-ORACLE`: `runtime.invokeBif` is
+faithful), and the premise `validRuntime` of the optimizer stage theorems (`All12/Decode.lean`,
+`All12/Native.lean`). No differential checks `inlineBifOutcome` against OTP yet (see
+`InlineBifOutcome.lean`). Only the successful values have a consumer: Fold's fact transfer reads
+them through `inlineBifOutcome_result`; no proof consumes the error outcomes yet. -/
 def BuiltinReturns (atoms : Slice String) : ProgramPassContract :=
   fun runtime => ∀ {intrinsic : ssa.InlineBif} {caller : Nat} {moduleName functionName : U32}
-    {arity : Usize} {arguments : List FullVal} {world nextWorld} {value : FullVal},
+    {arity : Usize} {arguments : List FullVal} {world nextWorld} {outcome : BifOutcome},
     opt.fold.inline_bif_of atoms moduleName functionName arity = ok (some intrinsic) →
     arity.val = arguments.length →
     runtime.invokeBif world (BifRequest.at runtime.atoms caller moduleName.val functionName.val arguments) =
-      (.returned value, nextWorld) →
-    BifCallResult intrinsic arguments value
+      (outcome, nextWorld) →
+    outcome = inlineBifOutcome intrinsic arguments
+
+/-- The key `(module, function, arity, intrinsic)` of a request the builtin table identifies as
+an inline BIF. -/
+def InlineBifKey (atoms : Slice String) (request : BifRequest)
+    (key : U32 × U32 × Usize × ssa.InlineBif) : Prop :=
+  key.1.val = request.modAtom ∧ key.2.1.val = request.funAtom ∧
+    key.2.2.1.val = request.args.length ∧
+    opt.fold.inline_bif_of atoms key.1 key.2.1 key.2.2.1 = ok (some key.2.2.2)
+
+/-- An oracle that answers every inline BIF call with its reference outcome (the intrinsic is
+the one the builtin table gives for the request; other calls are unconstrained by the contract).
+It does not depend on the world. -/
+noncomputable def inlineBifOracle (atoms : Slice String) : BifOracle World := fun world request =>
+  (inlineBifOutcome
+    (@Classical.epsilon _ ⟨(0#u32, 0#u32, 0#usize, .Element)⟩ (InlineBifKey atoms request)).2.2.2
+    request.args, world)
+
+theorem inlineBifOracle_at {atoms : Slice String} {callerAtoms : CallerSensitiveAtoms}
+    {intrinsic : ssa.InlineBif} {caller : Nat} {moduleName functionName : U32} {arity : Usize}
+    {arguments : List FullVal} (world : World)
+    (selected : opt.fold.inline_bif_of atoms moduleName functionName arity = ok (some intrinsic))
+    (width : arity.val = arguments.length) :
+    inlineBifOracle atoms world (BifRequest.at callerAtoms caller moduleName.val functionName.val arguments) =
+      (inlineBifOutcome intrinsic arguments, world) := by
+  let request := BifRequest.at callerAtoms caller moduleName.val functionName.val arguments
+  have found : ∃ key, InlineBifKey atoms request key :=
+    ⟨(moduleName, functionName, arity, intrinsic), rfl, rfl, width, selected⟩
+  obtain ⟨moduleAt, functionAt, arityAt, chosen⟩ :=
+    @Classical.epsilon_spec _ (InlineBifKey atoms request) found
+  change _ = moduleName.val at moduleAt
+  change _ = functionName.val at functionAt
+  change _ = arguments.length at arityAt
+  rw [UScalar.eq_of_val_eq moduleAt, UScalar.eq_of_val_eq functionAt,
+    UScalar.eq_of_val_eq (arityAt.trans width.symm), selected] at chosen
+  show (inlineBifOutcome _ arguments, world) = _
+  rw [← Option.some.inj (Aeneas.Std.Result.ok_injective chosen)]
+
+/-- R10 for the contract: every atom table has a runtime that satisfies it, one whose oracle is
+`inlineBifOracle`. -/
+theorem BuiltinReturns.of_inlineBifOracle {atoms : Slice String} {runtime : Runtime World}
+    (oracle : runtime.invokeBif = inlineBifOracle atoms) : BuiltinReturns atoms runtime := by
+  intro intrinsic caller moduleName functionName arity arguments world nextWorld outcome selected width ran
+  rw [oracle, inlineBifOracle_at world selected width] at ran
+  exact (Prod.mk.inj ran).1.symm
 
 theorem BuiltinReturns.callBif {atoms : Slice String} {runtime : Runtime World}
     (contract : BuiltinReturns atoms runtime)
@@ -33,7 +83,7 @@ theorem BuiltinReturns.callBif {atoms : Slice String} {runtime : Runtime World}
       (BifRequest.at runtime.atoms caller moduleName.val functionName.val arguments) with
   | mk outcome world =>
     have observed : outcome = .returned value := (congrArg Prod.fst ran).symm.trans outcomeAt
-    exact contract builtin width (observed ▸ ran)
+    exact inlineBifOutcome_result ((contract builtin width ran).symm.trans observed)
 
 /-- A normally completing, linked builtin writes the value certified
 by the oracle contract into the saved destination of the actual call. -/

@@ -497,32 +497,39 @@ example : ¬ BifFactResult .TupleSize (.atom 1) := by
   rintro ⟨_, incompatible, _, _⟩
   cases incompatible
 
+-- The contract has a model on this atom table: the runtime whose oracle gives the reference
+-- outcome of every inline BIF.
+example : BuiltinReturns tupleSizeAtoms.deref
+    ({ runtime with invokeBif := inlineBifOracle tupleSizeAtoms.deref } : Runtime Unit) :=
+  BuiltinReturns.of_inlineBifOracle rfl
+
+-- A runtime that answers `tuple_size({})` with `0` for every argument breaks it: `tuple_size/1`
+-- of a one-element tuple is 1.
 example (tupleSizeBuiltin :
     opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize = .ok (some .TupleSize)) :
-    BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.int 0)) := by
-  intro intrinsic caller moduleName functionName arity arguments world nextWorld value selected width returned
-  simp only [tupleSizeRuntime, BifRequest.at] at returned
-  split at returned
-  · rename_i identify
-    have moduleAt : moduleName = 27#u32 := UScalar.eq_of_val_eq identify.1
-    have functionAt : functionName = 28#u32 := UScalar.eq_of_val_eq identify.2.1
-    have arityAt : arity = 1#usize := UScalar.eq_of_val_eq (width.trans identify.2.2)
-    subst moduleName functionName arity
-    rw [tupleSizeBuiltin] at selected
-    cases Option.some.inj (Aeneas.Std.Result.ok_injective selected)
-    have valueAt := BifOutcome.returned.inj (congrArg Prod.fst returned)
-    subst value
-    exact ⟨0, rfl, by decide, by decide⟩
-  · cases returned
+    ¬ BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.int 0)) := by
+  intro contract
+  have result := contract (caller := 25) (arguments := [.tuple [.nil]]) (world := ())
+    tupleSizeBuiltin rfl rfl
+  have one : inlineBifOutcome .TupleSize [.tuple [.nil]] = .returned (.int 1) := by
+    simp only [inlineBifOutcome, tupleSizeOutcome, sizeOutcome]
+    rw [if_pos (by decide), intOutcome_of_fits (Spec.intFits_of_lt (by decide))]
+    rfl
+  rw [one] at result
+  simp at result
 
 example (tupleSizeBuiltin :
     opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize = .ok (some .TupleSize)) :
     ¬ BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.atom 1)) := by
   intro contract
-  have result : BifFactResult .TupleSize (.atom 1) :=
-    contract (caller := 25) (arguments := [.tuple []]) (world := ()) tupleSizeBuiltin rfl rfl
-  obtain ⟨n, impossible, _, _⟩ := result
-  cases impossible
+  have result := contract (caller := 25) (arguments := [.tuple []]) (world := ())
+    tupleSizeBuiltin rfl rfl
+  have zero : inlineBifOutcome .TupleSize [.tuple []] = .returned (.int 0) := by
+    simp only [inlineBifOutcome, tupleSizeOutcome, sizeOutcome]
+    rw [if_pos (by decide), intOutcome_of_fits (Spec.intFits_of_lt (by decide))]
+    rfl
+  rw [zero] at result
+  cases result
 
 #guard match foldedTupleSize (.int 0) with
   | some ([.evBif none 27 28 [.tuple []] (.returned (.int 0)), .evReturn (.int 0)],
