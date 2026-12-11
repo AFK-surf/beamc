@@ -1,0 +1,252 @@
+//! The F0 sample's compiled tables as Lean literals (`proofs/BeamcProofs/Top/F0/CompiledData.lean`):
+//! the certified image of `tests/fixtures/f0/f0.beam` read as `CompiledTables`
+//! (`Top/ImageOf.lean`: text, stack-map rows, reduction sites, export rows, atoms), and each
+//! safepoint's return address as the encode validator's walk found it (the `retAddr` witness of
+//! F0 closure table row 17). The Lean file is generated here and checked byte for byte on every
+//! run.
+//!
+//! Regenerate with `BEAMC_F0_REGEN=1 cargo test -p beamc-driver --test f0_compiled_data`.
+
+use beamc_core::abi::{GcLocKind, GcRootKind, StackMapEntry, StackMapRoot};
+use beamc_core::mach::PhysMachProgram;
+use beamc_core::{beam, encode, lower_rt, mach, module_reflection, opt, ssa, witness, Target};
+use std::fmt::Write;
+use std::path::Path;
+
+/// What the certified build computes for `raw`, stage by stage, as `compile_program_with` does
+/// in `CERTIFIED` mode at the production ends (`crates/beamc-core/src/lib.rs`: no optimizer).
+/// The selected program, the image, each function's safepoint return addresses and the
+/// reduction sites.
+type Stages = (PhysMachProgram, encode::CompiledProgram, Vec<Vec<u32>>, Vec<(u32, u32)>);
+
+fn stages(raw: &[u8], target: Target) -> Stages {
+    let w = witness::ProgramWitness::default();
+    let mut module = beam::decode_module(raw).expect("decode");
+    let (attributes, compile) = beam::take_reflection_chunks(&mut module);
+    let reflection = vec![module_reflection::ModuleReflection::from_parts(&module, attributes, compile, raw)];
+    let program = beam::BeamProgram { modules: vec![module] };
+    let core = ssa::lift_program(&program).expect("lift");
+    // Certified build: the optimizer does not run, only its IR contract check.
+    opt::wf::check_program(&core).expect("wf");
+    let low = lower_rt::lower_program(&core, target).expect("lower");
+    let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
+    let machp = mach::select_and_validate_with_external(&low, target, &w.regalloc, &extra).expect("select");
+    let (mut out, wit) = encode::encode_program_witness(&machp, target).expect("encode");
+    let returns = encode::verify::verify_encoded_safepoints(&machp, &out, &wit).expect("verify_encoded");
+    let sites = encode::verify::verify_encoded_sites(&machp, &out, &wit).expect("verify_encoded");
+    module_reflection::attach(&mut out, reflection).expect("attach");
+    (machp, out, returns, sites)
+}
+
+fn root(r: &StackMapRoot) -> String {
+    let loc = match r.loc_kind {
+        GcLocKind::PhysReg => "PhysReg",
+        GcLocKind::StackSlot => "StackSlot",
+        GcLocKind::SavedCsrMask => "SavedCsrMask",
+    };
+    let kind = match r.root_kind {
+        GcRootKind::TaggedTerm => "TaggedTerm",
+        GcRootKind::RawHeapPtr => "RawHeapPtr",
+        GcRootKind::BinaryMatchBase => "BinaryMatchBase",
+    };
+    format!("{{ loc_kind := .{loc}, root_kind := .{kind}, reg_or_slot := {}#i16 }}", r.reg_or_slot)
+}
+
+fn roots(rs: &[StackMapRoot]) -> String {
+    let items: Vec<String> = rs.iter().map(root).collect();
+    format!("alloc.vec.Vec.from [{}] (by scalar_tac)", items.join(", "))
+}
+
+fn row(e: &StackMapEntry) -> String {
+    format!(
+        "{{ pc_offset := {}#u32, frame_size := {}#u16, roots := {} }}",
+        e.pc_offset, e.frame_size, roots(&e.roots)
+    )
+}
+
+/// `(module, function, arity, xentry)` of each row of the export table (`beamc_export_table`:
+/// `[count, CODE_OFFSET_TABLE]` then 24-byte rows `m, f, arity, text_offset, cabi, xentry`).
+fn exports(out: &encode::CompiledProgram) -> Vec<(u32, u32, u32, u32)> {
+    let sym = out.symbols.iter().find(|d| d.name == beamc_core::abi::SYM_EXPORT_TABLE).expect("export table");
+    let t = &out.rodata[sym.offset as usize..(sym.offset + sym.size) as usize];
+    let word = |at: usize| u32::from_le_bytes(t[at..at + 4].try_into().unwrap());
+    (0..word(0) as usize)
+        .map(|k| {
+            let r = 8 + 24 * k;
+            (word(r), word(r + 4), word(r + 8), word(r + 20))
+        })
+        .collect()
+}
+
+fn lean_string(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if c.is_ascii_graphic() || c == ' ' => o.push(c),
+            c => o.push_str(&format!("\\u{:04x}", c as u32)),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// What the written object (`write_object`, ELF on both Linux targets) holds, read back from its
+/// bytes alone: the code (the whole `.text` section: the writer pads the code with no-ops to
+/// `TEXT_ALIGN`, and the object does not record the unpadded length), the stack-map rows (decoded by the extracted
+/// `objtab::decode_stack_maps`, as `verify_object_tables` reads a descriptor-less object), and the
+/// export rows (`beamc_export_table`).
+struct ObjTables {
+    text: Vec<u8>,
+    rows: Vec<StackMapEntry>,
+    /// `None`: the writer packed the export table (`CODE_EXPORT_COMPACT_ENTRIES`), not decoded
+    /// here yet (V1.7d-b checks the packed startup tables).
+    exports: Option<Vec<(u32, u32, u32, u32)>>,
+}
+
+fn read_object(obj: &[u8]) -> ObjTables {
+    let u16_at = |at: usize| u16::from_le_bytes(obj[at..at + 2].try_into().unwrap()) as usize;
+    let u32_at = |at: usize| u32::from_le_bytes(obj[at..at + 4].try_into().unwrap()) as usize;
+    let u64_at = |at: usize| u64::from_le_bytes(obj[at..at + 8].try_into().unwrap()) as usize;
+    let (shoff, shnum, shstrndx) = (u64_at(0x28), u16_at(0x3c), u16_at(0x3e));
+    let sh = |i: usize| shoff + 64 * i;
+    let names = u64_at(sh(shstrndx) + 0x18);
+    let name = |i: usize| {
+        let at = names + u32_at(sh(i));
+        let end = obj[at..].iter().position(|&b| b == 0).unwrap();
+        std::str::from_utf8(&obj[at..at + end]).unwrap().to_string()
+    };
+    let text_idx = (0..shnum).find(|&i| name(i) == ".text").expect(".text");
+    let (text_off, text_size) = (u64_at(sh(text_idx) + 0x18), u64_at(sh(text_idx) + 0x20));
+    let text = obj[text_off..text_off + text_size].to_vec();
+    let found = |sym: &str| match beamc_core::encode::verify::objfile::locate(obj, sym) {
+        beamc_core::encode::verify::objfile::Find::Found(l) => l,
+        _ => panic!("{sym}: no unique global definition in the object"),
+    };
+    let sm = found(beamc_core::abi::SYM_STACKMAP_TABLE);
+    // A descriptor-less object is read with neither packed nor compact stack maps
+    // (`verify_object_tables`, `abi_names::desc_mode`).
+    let rows = beamc_core::encode::verify::objtab::decode_stack_maps(&sm.section[sm.offset..], false, false)
+        .expect("stack-map table decodes")
+        .into_iter()
+        .map(|r| StackMapEntry {
+            pc_offset: r.pc,
+            frame_size: r.frame_size,
+            roots: r
+                .roots
+                .iter()
+                .map(|&(loc, kind, slot)| StackMapRoot {
+                    loc_kind: match loc {
+                        0 => GcLocKind::PhysReg,
+                        1 => GcLocKind::StackSlot,
+                        _ => GcLocKind::SavedCsrMask,
+                    },
+                    root_kind: match kind {
+                        0 => GcRootKind::TaggedTerm,
+                        1 => GcRootKind::RawHeapPtr,
+                        _ => GcRootKind::BinaryMatchBase,
+                    },
+                    reg_or_slot: slot,
+                })
+                .collect(),
+        })
+        .collect();
+    let ex = found(beamc_core::abi::SYM_EXPORT_TABLE);
+    let t = &ex.section[ex.offset..];
+    let word = |at: usize| u32::from_le_bytes(t[at..at + 4].try_into().unwrap());
+    let exports = (word(4) == beamc_core::abi_names::tables::CODE_OFFSET_TABLE).then(|| {
+        (0..word(0) as usize)
+            .map(|k| {
+                let r = 8 + 24 * k;
+                (word(r), word(r + 4), word(r + 8), word(r + 20))
+            })
+            .collect()
+    });
+    ObjTables { text, rows, exports }
+}
+
+fn lean(raw: &[u8]) -> String {
+    let mut s = String::new();
+    s.push_str(
+        "/-\nGENERATED by `crates/beamc-driver/tests/f0_compiled_data.rs` from `tests/fixtures/f0/f0.beam`;\n\
+         do not edit. The test checks this file byte for byte against the compiler's output on every\n\
+         run.\n\
+         \n\
+         `tablesF0` / `tablesF0A64`: the certified image of the F0 sample as `CompiledTables`\n\
+         (`Top/ImageOf.lean`), x86-64 / AArch64. `returnsF0` / `returnsF0A64`: per selected function,\n\
+         each safepoint's return address as the encode validator's walk found it\n\
+         (`encode::verify::verify_encoded_safepoints`; `4294967295`: no row emitted).\n-/\n",
+    );
+    s.push_str("import BeamcProofs.Top.ImageOf\n\nnamespace BeamcProofs.Top.F0.CompiledData\n\n");
+    s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top\n\nset_option maxRecDepth 100000\n\n");
+    for (target, suffix) in [(Target::LinuxX86_64, "F0"), (Target::LinuxAArch64, "F0A64")] {
+        let (_machp, out, returns, sites) = stages(raw, target);
+        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default())
+            .expect("certified build");
+        assert_eq!(out.stack_maps, certified.stack_maps, "{target:?}: the stages reproduce the certified image's table");
+        assert_eq!(out.text, certified.text, "{target:?}: the stages reproduce the certified image's text");
+        assert_eq!(out.rodata, certified.rodata, "{target:?}: the stages reproduce the certified image's rodata");
+        assert_eq!(out.atom_table, certified.atom_table, "{target:?}: the stages reproduce the certified image's atoms");
+        let text: Vec<String> = out.text.iter().map(|b| format!("{b}#u8")).collect();
+        let rows: Vec<String> = out.stack_maps.iter().map(row).collect();
+        let sites: Vec<String> = sites.iter().map(|(a, c)| format!("({a}, {c})")).collect();
+        let exps: Vec<String> = exports(&out).iter().map(|(m, f, a, x)| format!("({m}, {f}, {a}, {x})")).collect();
+        let atoms: Vec<String> = out.atom_table.iter().map(|a| lean_string(a)).collect();
+        writeln!(s, "/-- {target:?}: the certified image of the F0 sample. -/").unwrap();
+        writeln!(s, "def tables{suffix} : CompiledTables where").unwrap();
+        writeln!(s, "  text := [{}]", text.join(", ")).unwrap();
+        writeln!(s, "  stackMaps := [\n    {}]", rows.join(",\n    ")).unwrap();
+        writeln!(s, "  redsSites := some [{}]", sites.join(", ")).unwrap();
+        writeln!(s, "  exports := some [{}]", exps.join(", ")).unwrap();
+        writeln!(s, "  atoms := some [{}]\n", atoms.join(", ")).unwrap();
+        // The object the driver writes for the same image, read back from its bytes.
+        let obj = beamc_driver::write_object(&out).expect("write_object");
+        let back = read_object(&obj);
+        let otext: Vec<String> = back.text.iter().map(|b| format!("{b}#u8")).collect();
+        let orows: Vec<String> = back.rows.iter().map(row).collect();
+        let oexps = match &back.exports {
+            Some(rows) => format!(
+                "some [{}]",
+                rows.iter().map(|(m, f, a, x)| format!("({m}, {f}, {a}, {x})")).collect::<Vec<_>>().join(", ")
+            ),
+            None => String::from("none"),
+        };
+        writeln!(s, "/-- {target:?}: the object `write_object` writes for that image, read back from its bytes")
+            .unwrap();
+        writeln!(s, "(the whole `.text` section, decoded stack-map rows). `none`: not read back. The reduction").unwrap();
+        writeln!(s, "sites are not object data (the validated layout's, a model annotation); the atoms, and the").unwrap();
+        writeln!(s, "export rows where the writer packed the export table, are open (F0 rows.md). -/").unwrap();
+        writeln!(s, "def tablesObj{suffix} : CompiledTables where").unwrap();
+        writeln!(s, "  text := [{}]", otext.join(", ")).unwrap();
+        writeln!(s, "  stackMaps := [\n    {}]", orows.join(",\n    ")).unwrap();
+        writeln!(s, "  redsSites := none").unwrap();
+        writeln!(s, "  exports := {oexps}").unwrap();
+        writeln!(s, "  atoms := none\n").unwrap();
+        let rets: Vec<String> = returns
+            .iter()
+            .map(|r| format!("[{}]", r.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")))
+            .collect();
+        writeln!(s, "/-- {target:?}: per selected function, each safepoint's return address. -/").unwrap();
+        writeln!(s, "def returns{suffix} : List (List Nat) := [{}]\n", rets.join(", ")).unwrap();
+    }
+    s.push_str("end BeamcProofs.Top.F0.CompiledData\n");
+    s
+}
+
+#[test]
+fn f0_compiled_data_is_the_compilers_output() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let raw = std::fs::read(root.join("tests/fixtures/f0/f0.beam")).expect("f0.beam");
+    let generated = lean(&raw);
+    let path = root.join("proofs/BeamcProofs/Top/F0/CompiledData.lean");
+    if std::env::var_os("BEAMC_F0_REGEN").is_some() {
+        std::fs::write(&path, &generated).expect("write");
+    }
+    let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        on_disk == generated,
+        "{} is stale: regenerate with BEAMC_F0_REGEN=1 cargo test -p beamc-driver --test f0_compiled_data",
+        path.display()
+    );
+}
