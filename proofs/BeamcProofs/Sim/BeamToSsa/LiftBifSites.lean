@@ -16,6 +16,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcProofs.Opt.Extracted
+open BeamcProofs.Ssa (bind_eq_ok cast_usize sidx_ok)
 
 /-- The edge-free row of a non-arithmetic `bif`: the import call of the same builtin. -/
 theorem bif_call_projection (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
@@ -55,5 +56,17 @@ theorem LinkedLift.bif_call_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (bif_call_projection f base entry.params.val (CoreToFullSsa.programLink core) emitted).1
     noException] at translated
   exact ⟨_, entry.params.val, (Option.some.inj translated).symm ▸ placed⟩
+
+/-- Block compaction renames the edge of a `CallBif` through the dense-index table and keeps the
+rest of the row. -/
+theorem set_instr_edge_callBif {ids : Slice U32} {dst : ssa.ValId} {m n : U32}
+    {args : alloc.vec.Vec ssa.ValId} {e : ssa.BlockId} {after : ssa.SsaInstr}
+    (run : ssa.verify.set_instr_edge (.CallBif dst m n args (some e)) ids = ok after) :
+    ∃ new, after = .CallBif dst m n args (some new) ∧ ids.val[e.val]? = some new := by
+  simp only [ssa.verify.set_instr_edge, lift, bind_ok] at run
+  obtain ⟨new, read, result⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, rfl⟩ := sidx_ok _ _ _ read
+  exact ⟨_, (Result.ok_injective result).symm,
+    by simpa only [cast_usize] using List.getElem?_eq_getElem inside⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
