@@ -10,6 +10,7 @@ record tables are duplicate-free.
 -/
 import BeamcProofs.Top.Fragment
 import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Top.FragmentDecide
 
 namespace BeamcProofs.Sim.F0.FragmentWitness
 
@@ -77,5 +78,15 @@ fragment for every atom namespace and literal list. -/
 theorem f0_inFragment (link : Frontend.Linkage) (literals : List (Option FullVal)) :
     InFragment link f0Module literals :=
   inFragment_of_check f0Module_check link literals
+
+/-- **R10 witness of the premise `InFragmentAll`** (`Top.InFragmentRest`, the fields the
+certified build does not decide): on the F0 module, projected from `f0_inFragment`. -/
+theorem f0_inFragmentRest (link : Frontend.Linkage) (literals : List (Option FullVal)) :
+    BeamcProofs.Top.InFragmentRest link f0Module literals :=
+  have h := f0_inFragment link literals
+  { floats := h.floats, tupleRecord := h.tupleRecord, bits := h.bits, metadata := h.metadata,
+    startMatch := h.startMatch, bitFlags := h.bitFlags, createBin := h.createBin,
+    bsMatch := h.bsMatch, putRecord := h.putRecord, fieldLists := h.fieldLists,
+    atomsUnique := h.atomsUnique }
 
 end BeamcProofs.Sim.F0.FragmentWitness
