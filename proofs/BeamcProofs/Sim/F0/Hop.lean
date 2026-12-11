@@ -13,7 +13,7 @@
   `MachEv.Guard`, giving `BackendSim.simulates`' shape;
 * `f0_hop_live` (**row 22**): the same hop, whose related states each step, end, or are at a
   permitted middle terminal (`MachEv.Halts`, `MachEv.StackExit`): the `deadEnd` premise of
-  `progress_of_hops`; `f0_progress` gives native progress from the first hop's local progress
+  `progress_of_hops_avoid`; `f0_progress` gives native progress from the first hop's local progress
   and the source's safety.
 
 Premises: `HopOk` (`Sim/F0/HopRows.lean`), the boot facts of `entry_body` (the arguments in the
@@ -335,10 +335,34 @@ theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
   exact init_flight ok erased hHalt hTrace
     (fun u fr hf hfr => .inr (by rw [hfr]; exact enters _ _ hf)) init hfc boot safe
 
-/-- **F0 row 22, composed** (`BackendSim.progress`' shape, through `progress_of_hops`): with any
-first hop into `MachEv` whose guard is the call-site guard and whose local progress maps the
+/-- A `fault` state (after a `Trap`: `ud2` / `brk #0`) is dead: every `MachEvStep` and every
+`Ends` constructor needs `outcome = .running` or `.returned`, and so do `Halts` and `StackExit`
+(`progress_of_hops_avoid`'s `badDead`). -/
+theorem fault_dead {tbl : AbiTable W} {s : MachEv.State W} (h : s.outcome = .fault) :
+    (¬ ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s') ∧
+      (¬ ∃ last final, MachEv.Ends arch abi prog tbl s last final) ∧
+      ¬ MidStop arch abi prog tbl s := by
+  refine ⟨?_, ?_, ?_⟩
+  · rintro ⟨_, _, step⟩
+    cases step <;> simp_all
+  · rintro ⟨_, _, ends⟩
+    cases ends <;> simp_all
+  · rintro (⟨running, _⟩ | ⟨_, running, _⟩) <;> simp_all
+
+/-- No `MachEv` path from `m` reaches a `fault` state (lead ruling 12-11 08:56, `ud2` (ii)): the
+second hop supplies it for every state it relates (`hop_noBadAhead` with `fault_dead`), so the first
+hop's local progress may assume it. -/
+abbrev NoFaultAhead (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
+    (m : MachEv.State W) : Prop :=
+  ∀ k tr m', RelSeg (MachEvStep arch abi prog tbl runtime) m k tr m' → m'.outcome ≠ .fault
+
+/-- **F0 row 22, composed** (`BackendSim.progress`' shape, through `progress_of_hops_avoid`): with
+any first hop into `MachEv` whose guard is the call-site guard and whose local progress maps the
 middle terminals to permitted target terminals, every state the target reaches from the boot
-state steps, ends, or is at a permitted terminal, given that the source is safe from its entry. -/
+state steps, ends, or is at a permitted terminal, given that the source is safe from its entry.
+The first hop's local progress is asked only of middle states with no `fault` ahead
+(`NoFaultAhead`): the second hop replays a path to a `fault` state into a stuck source run
+(`fault_dead`), which `safe` excludes. -/
 theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
     (failStop : T → Prop)
     (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
@@ -350,6 +374,7 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
       (MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)))
     (local_ : ∀ {t m owed}, outer.related t m owed →
       MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
+      NoFaultAhead arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime m →
       ((∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
           runtime m trace m') ∨
         (∃ last final, MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
@@ -365,8 +390,8 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
     ∀ trace t, EventPath edge t₀ trace t →
       (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t := by
   obtain ⟨hop, start, guard, deadEnd⟩ := f0_hop_live ok erased traces enters init hfc boot safe
-  exact progress_of_hops failStop
-    (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)) outer hop guard
-    local_ deadEnd startOuter start safe
+  exact progress_of_hops_avoid failStop
+    (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
+    (fun m => m.outcome = .fault) fault_dead outer hop guard local_ deadEnd startOuter start safe
 
 end BeamcProofs.Sim.F0

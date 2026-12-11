@@ -16,8 +16,9 @@ lowered program, built from
     guard `MachEv.Guard`;
   - `bootStart` (F0-BOOT): every booted native state is related, with nothing owed, to a `MachEv`
     boot state (`MachEv.Init`, `BootOk`) of the function the lowered entry starts;
-  - `local_`: its local progress. A native state related to a `MachEv` state that steps, ends or is
-    an instance-level fail-stop (`MachEv.Halts`) steps, ends or is at `failStopAt`.
+  - `local_`: its local progress. A native state related to a `MachEv` state with no `fault` ahead
+    (`NoFaultAhead`) that steps, ends or is an instance-level fail-stop (`MachEv.Halts`) steps, ends
+    or is at `failStopAt`.
 
 **Terminals.** The finals are the same on all three levels (`Final`): `outer.finished` maps a native
 `EventFinal` to a `MachEv.Ends` with the same final, the second hop maps that to the source's. The
@@ -80,10 +81,15 @@ abbrev BootStart (model : NativeModel isa.St World) (obj : Image) (abi : Abi) (p
       point = ⟨fc.modAtom, fc.base⟩
 
 /-- **The first hop's local progress** on F0: the middle terminals are the instance-level
-fail-stops `MachEv.Halts` alone (no `StackExit`, `f0_stackExit_absent`). -/
+fail-stops `MachEv.Halts` alone (no `StackExit`, `f0_stackExit_absent`). The `MachEv` state has
+no `fault` ahead (`NoFaultAhead`, lead ruling 12-11 08:56, `ud2` (ii)), for all three cases: the
+second hop supplies it (`hop_noBadAhead` with `fault_dead`, in `progress_of_hops_avoid`), so a
+target state whose middle state is only silent steps before a `Trap` needs no first-hop progress. -/
 abbrev FirstHopLocal (outer : FirstHop isa reds model obj abi prog thunkOf unpack exportOf) : Prop :=
   ∀ {t m owed}, outer.related t m owed →
     Guard Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) m →
+    Sim.F0.NoFaultAhead Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack exportOf)
+      model.runtime m →
     ((∃ trace m', MachEvStep Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack
         exportOf) model.runtime m trace m') ∨
       (∃ last final, Ends Arch.x86 abi prog (abiTable (W := World) Arch.x86 thunkOf unpack
@@ -128,8 +134,8 @@ theorem f0_backend_progress
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
   refine f0_progress (fun t => model.abi.failStopAt t.cpu) ok erased traces
     (frameEnterTotal_x86 ok.fits) outer ?_ related init hfc boot safe
-  intro t m owed rel guard live
-  refine local_ rel guard ?_
+  intro t m owed rel guard noFault live
+  refine local_ rel guard noFault ?_
   rcases live with step | ended | halts | ⟨trace, exit⟩
   · exact .inl step
   · exact .inr (.inl ended)
