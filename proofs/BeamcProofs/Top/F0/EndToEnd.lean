@@ -203,9 +203,12 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
       compose := fun _ _ _ =>
-        { simulates := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased firstHop
-            (BootEntry.bootStart_of_native_at model.link bootNative)
+        { simulates := fun call process native boot point entry safe => by
+            obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
+              (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
+              erased firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
+              point entry safe
+            exact ⟨sim.strip, NativeSimulation.strip_related sim related⟩
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
             (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased traces rfl firstHop
             (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal } })
