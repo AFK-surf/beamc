@@ -11,9 +11,8 @@ whenever that of a function of the same shape does. This is the same fact for
 row of the same block of `f`, and a wait row of `g` ends its block, as it does in
 any `f` that translates (`functionExt_waits`). Checks always translate
 (`instrExt_check`). A row that names an exception edge also needs `handlerAt` to
-agree, which `handlerAt_strip` gives for the reduction checks. For the heap
-checks the `handlers` premise has no instance yet: it is the open row
-`L-EXT-HANDLERS-HEAP`.
+agree, which `handlerAt_strip` gives for the reduction checks and
+`handlerAt_strip_heap` for the heap checks.
 
 `SameShape.functionExt_some` is the domain fact for inserting or removing
 checks: if `functionExt f base link` is defined, so is `functionExt g base' next`
@@ -26,11 +25,6 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
 open Internal
-
-/-- The runtime checks that `lower_rt` inserts and removes. -/
-def isRuntimeCheck : ssa.SsaInstr → Bool
-  | .RedsCheck _ | .HeapCheck _ => true
-  | _ => false
 
 /-- A receive wait, which needs the resume edge of its block. -/
 def isWait : ssa.SsaInstr → Bool
@@ -340,8 +334,8 @@ theorem RowsUpToChecks.refl_of_lowered {names : List String} {base : Nat} {link 
 so does a function `g` of the same shape whose rows are those of `f` up to
 runtime checks and whose handler landings are those of `f`, at any base and
 under any link that covers the original one. The `handlers` premise has an
-instance for the reduction strip policy (`handlerAt_strip_reductions`); for the heap
-policy it has none yet (`L-EXT-HANDLERS-HEAP`). -/
+instance for the reduction strip policy (`handlerAt_strip_reductions`) and for
+the heap policy (`handlerAt_strip_heap`). -/
 theorem SameShape.functionExt_some (same : SameShape f g) (rows : RowsUpToChecks f g)
     (handlers : ∀ e, handlerAt g e = handlerAt f e) {link next : Link} (cover : LinkCovers link next)
     {names : List String} {base base' : Nat}

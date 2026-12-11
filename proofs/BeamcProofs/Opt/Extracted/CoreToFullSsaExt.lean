@@ -36,16 +36,22 @@ def exceptionClass (tag : U64) : Option ExcClass :=
   | 3 => some .exit
   | _ => none
 
-/-- A reduction check row (`RedsCheck`). -/
-@[simp] def isReductionCheck : ssa.SsaInstr → Bool
-  | .RedsCheck _ => true
+/-- A runtime check row that `lower_rt` inserts or removes: a reduction check (`RedsCheck`) or a
+heap check (`HeapCheck`). -/
+@[simp] def isRuntimeCheck : ssa.SsaInstr → Bool
+  | .RedsCheck _ | .HeapCheck _ => true
   | _ => false
 
-/-- The compactor may put reduction checks in front of a landing row: the landing is the first
-row after every leading reduction check. Skipping all of them (not just one) makes the decoder
-blind to reduction checks, so removing them (`LowerRtReductionLink.strip`) keeps `handlerAt`. -/
+/-- The compactor and `lower_rt` may put runtime checks in front of a landing row: the landing is
+the first row after every leading runtime check. `lift` does not keep a `HeapCheck` out of that
+header: a `test_heap` between a handler label and its `try_case` lifts to a `HeapCheck` before the
+`GetException` (`ssa/lift.rs`, `OP_TEST_HEAP` and `OP_TRY_CASE`). Skipping
+all of them makes the decoder blind to runtime checks, so removing them
+(`LowerRtReductionLink.strip`) keeps `handlerAt`. A heap check before `GetException` is a GC
+safepoint: it only advances the pc and the current exception is a GC root, so the landing reads
+the same exception. -/
 def afterReductionHeader (body : List ssa.SsaInstr) : List ssa.SsaInstr :=
-  body.dropWhile isReductionCheck
+  body.dropWhile isRuntimeCheck
 
 /-- A catch edge reads the exception in its own trampoline. A try edge may
 instead go through a trampoline that only jumps to a row starting with

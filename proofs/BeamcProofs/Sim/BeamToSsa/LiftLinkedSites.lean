@@ -439,8 +439,8 @@ theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram}
 
 private theorem split_landing_header (body : List ssa.SsaInstr) :
     ∃ header, body = header ++ LiftSsaExt.afterReductionHeader body ∧
-      ∀ i ∈ header, LiftSsaExt.isReductionCheck i = true :=
-  ⟨body.takeWhile LiftSsaExt.isReductionCheck,
+      ∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true :=
+  ⟨body.takeWhile LiftSsaExt.isRuntimeCheck,
     (List.takeWhile_append_dropWhile ..).symm, fun _ m => List.all_eq_true.mp List.all_takeWhile _ m⟩
 
 private theorem linked_checks {core : ssa.SsaProgram} {f : ssa.SsaFunction}
@@ -448,7 +448,7 @@ private theorem linked_checks {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (linked : LinkedBody program core f base index entry row) :
     ∀ (header : List ssa.SsaInstr) (k : Nat) (frame : Frame),
       (∀ j (i : ssa.SsaInstr), header[j]? = some i → row.instrs.val[k + j]? = some i) →
-      (∀ i ∈ header, LiftSsaExt.isReductionCheck i = true) →
+      (∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true) →
       frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + k⟩ →
       LandingPrefix program frame
         { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + k + header.length⟩ }
@@ -478,6 +478,28 @@ private theorem linked_checks {core : ssa.SsaProgram} {f : ssa.SsaFunction}
         simp only [List.length_cons]; omega
       rw [length] at next
       exact next
+    | HeapCheck words =>
+      have here := rows 0 _ rfl
+      rw [Nat.add_zero] at here
+      obtain ⟨actual, lowered, fetched⟩ := linked k _ here
+      rw [LiftSsaExt.Program.lower_reference (target := program) rfl rfl] at lowered
+      obtain rfl := Option.some.inj lowered
+      have entered : program.fetch frame.point =
+          some (.reference (.prim ⟨.gcSafepoint words.val, [], [], none⟩)) := by
+        rw [atEntry]; exact fetched
+      refine .safepoint entered ?_
+      have next := linked_checks linked rest (k + 1)
+        { frame with point := { frame.point with pc := frame.point.pc + 1 } }
+        (fun j i h => by
+          have := rows (j + 1) i (by simpa using h)
+          rwa [show k + 1 + j = k + (j + 1) by omega])
+        (fun i m => checks i (List.mem_cons_of_mem _ m))
+        (by rw [atEntry]; rfl)
+      have length : CoreToFullSsa.blockPc f base index + (k + 1) + rest.length =
+          CoreToFullSsa.blockPc f base index + k + (ssa.SsaInstr.HeapCheck words :: rest).length := by
+        simp only [List.length_cons]; omega
+      rw [length] at next
+      exact next
     | _ => simp at isCheck
 
 private theorem linked_header_path {core : ssa.SsaProgram} {f : ssa.SsaFunction}
@@ -485,7 +507,7 @@ private theorem linked_header_path {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     {header : List ssa.SsaInstr}
     (linked : LinkedBody program core f base index entry row)
     (split : row.instrs.val = header ++ LiftSsaExt.afterReductionHeader row.instrs.val)
-    (layout : ∀ i ∈ header, LiftSsaExt.isReductionCheck i = true)
+    (layout : ∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true)
     (frame : Frame) (atEntry : frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index⟩) :
     LandingPrefix program frame
       { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + header.length⟩ } := by
