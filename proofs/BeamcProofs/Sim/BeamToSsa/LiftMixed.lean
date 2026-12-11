@@ -1734,6 +1734,119 @@ theorem matched_bif_call {runtime : Runtime World} {core : ssa.SsaProgram}
     .inl resume, agreement.saved, process⟩
   rw [eraseRuntimeEvents_append, charge_events runtime t, List.nil_append]
 
+/-- The source step of a `bif` instruction (`.exec (.callBif m f) srcs [dst] fail`): it calls
+`Runtime.callBif` on the uncharged process, records the BIF event and, on a return, writes the
+value and falls through; on a raise it jumps to `fail` or raises. -/
+theorem bif_source_step {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
+    {m f dst : Nat} {srcs : List FullBeam.Src} {fail : Option Nat} {args : List FullVal}
+    {outcome : BifOutcome} {world : World}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [dst] fail)))
+    (sourceArgs : srcs.mapM (FullBeam.Src.read s.frame.regs) = some args)
+    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
+      (outcome, world)) :
+    let event := (BifRequest.at runtime.atoms s.currentModule m f args).event outcome
+    LiftGuard.sourceStep runtime source s = match outcome with
+      | .returned value =>
+        .next [event] { s.advance.withRegs (s.frame.regs.write dst value) with
+          process := { s.process with world } }
+      | .raised exc =>
+        TracedStep.prepend [event] (match fail with
+          | some pc => jump runtime { s with process := { s.process with world } } pc
+          | none => ({ s with process := { s.process with world } } : State World).raise exc) := by
+  intro event
+  have sourceCall : runtime.callBif s.process s.currentModule m f args =
+      (outcome, { s.process with world }, event) := by
+    change (let (result, next) := runtime.invokeBif s.process.world
+              (BifRequest.at runtime.atoms s.currentModule m f args)
+            (result, { s.process with world := next },
+              (BifRequest.at runtime.atoms s.currentModule m f args).event result)) = _
+    rw [invoked]
+  rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+  cases outcome with
+  | returned value =>
+    have eval : Prim.eval runtime s.currentModule s.process (.callBif m f) args =
+        .values [value] { s.process with world } [event] := by
+      simp only [Prim.eval, sourceCall]
+    simp only [FullBeam.exec, sourceArgs, eval, RegFile.writeMany] <;> rfl
+  | raised exc =>
+    have eval : Prim.eval runtime s.currentModule s.process (.callBif m f) args =
+        .failed exc { s.process with world } [event] := by
+      simp only [Prim.eval, sourceCall]
+    simp only [FullBeam.exec, sourceArgs, eval] <;> rfl
+
+/-- **A source `bif` instruction inside a try against the lifted caught import call (G4 bif
+family).** The lifter gives a `bif` with fail label 0 inside a try the try's exception edge, so its
+row is `.caughtCall (.callImport m f operands (.keep targetDst)) edge`. On a return both sides fall
+through; on a raise the source unwinds to its innermost handler and the target takes the edge to
+the paired landing. The target's reduction charge only adds erasable events. -/
+theorem matched_bif_caught {runtime : Runtime World} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
+    {m f sourceDst targetDst : Nat} {srcs : List FullBeam.Src} {operands : List FullSsa.Operand}
+    {args : List FullVal} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler} {outer : List Handler}
+    {outcome : BifOutcome} {world : World}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [sourceDst] none)))
+    (targetAt : program.fetch t.frame.point =
+      some (.caughtCall (.callImport m f operands (.keep targetDst)) edge))
+    (sourceArgs : srcs.mapM (FullBeam.Src.read s.frame.regs) = some args)
+    (targetArgs : operands.mapM (FullSsa.Operand.read t.frame.regs) = some args)
+    (agreement : StatesAgree core program s t)
+    (sameModule : s.currentModule = t.currentModule)
+    (targetBuiltin : program.tables.exports m f args.length = .builtin)
+    (sourceHandler : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
+    (kind : handler.kind = edge.kind)
+    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
+      (outcome, world))
+    (resume : ∀ value, outcome = .returned value →
+      FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
+        (t.advance.withRegs (t.frame.regs.write targetDst value)).frame) :
+    let event := (BifRequest.at runtime.atoms s.currentModule m f args).event outcome
+    ∃ s' t', LiftGuard.sourceStep runtime source s = .next [event] s' ∧
+      ObservedSteps core runtime source program s t [event] ((t.charge runtime 1).1 ++ [event]) s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t ((t.charge runtime 1).1 ++ [event]) t' ∧
+      StatesAgree core program s' t' := by
+  intro event
+  let sourceProcess : Process World := { s.process with world }
+  let targetProcess : Process World := { (t.charge runtime 1).2.process with world }
+  obtain ⟨_, targetCall, _⟩ := paired_sync_bif agreement sameModule invoked
+  have process : { sourceProcess with reds := 0 } = { targetProcess with reds := 0 } :=
+    congrArg (fun (p : Process World) => { p with world }) agreement.process
+  have sourceRun := bif_source_step (dst := sourceDst) (fail := none) sourceAt sourceArgs invoked
+  have targetRun := LiftSsaExt.caught_export_builtin runtime program t
+    (LiftSsaExt.ExportCallSite.imported (m := m) (f := f) (mode := .keep targetDst) operands targetArgs)
+    targetAt targetClear targetBuiltin targetCall
+  have observed : eraseRuntimeEvents [event] = eraseRuntimeEvents ((t.charge runtime 1).1 ++ [event]) := by
+    rw [eraseRuntimeEvents_append, charge_events runtime t, List.nil_append]
+  cases outcome with
+  | returned value =>
+    let next : State World :=
+      { s.advance.withRegs (s.frame.regs.write sourceDst value) with process := sourceProcess }
+    have ran : LiftGuard.sourceStep runtime source s = .next [event] next := sourceRun
+    have landed : LiftSsaExt.step runtime program t = .next ((t.charge runtime 1).1 ++ [event])
+        { t.advance.withRegs (t.frame.regs.write targetDst value) with process := targetProcess } := by
+      simpa only [List.append_nil] using targetRun
+    exact ⟨next, _, ran, ObservedSteps.pair_step ran landed observed, .single landed,
+      .inl (resume value rfl), agreement.saved, process⟩
+  | raised exception =>
+    let next : State World :=
+      ⟨LiftSsaExt.handlerLanding s.frame handler outer exception, s.stack, sourceProcess⟩
+    let arrived : State World :=
+      ⟨LiftSsaExt.handlerLanding t.frame edge.handler [] exception, t.stack, targetProcess⟩
+    have raised : ({ s with process := sourceProcess } : State World).raise exception = .next [] next := by
+      rw [State.raise, unwind.eq_def]
+      dsimp only
+      rw [show s.frame.handlers = handler :: outer from sourceHandler]
+      rfl
+    have ran : LiftGuard.sourceStep runtime source s = .next [event] next := by
+      change _ = TracedStep.prepend [event] (({ s with process := sourceProcess } : State World).raise exception)
+        at sourceRun
+      rw [raised] at sourceRun
+      simpa only [TracedStep.prepend, List.append_nil] using sourceRun
+    have landed : LiftSsaExt.step runtime program t = .next ((t.charge runtime 1).1 ++ [event]) arrived := by
+      simpa [LiftSsaExt.exceptionEdge, LiftSsaExt.handlerLanding, LiftSsaExt.ExceptionTarget.handler,
+        State.atPc, TracedStep.prepend, targetClear, arrived] using targetRun
+    exact ⟨next, arrived, ran, ObservedSteps.pair_step ran landed observed, .single landed,
+      .inr (.inl ⟨handler, edge.handler, exception, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, process⟩
+
 /-- An unprotected synchronous BIF exception can reach a saved handler.
 The target consumes the paired saved handler and preserves the BIF event,
 including when the target used named apply fallback. -/
@@ -3585,6 +3698,24 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       (∀ value, LiftSsaExt.landingValues runtime .catchHandler exc = [value] →
         FrameSite core { s.advance.frame with regs := s.frame.regs.write 0 value, caught := none } resumed) →
       ContinuingSite runtime source program core s t
+  /-- G4 bif family: a source `bif` / `gc_bif` with fail label 0 inside a try, whose lifted row is
+  the caught import call of the same builtin (`matched_bif_caught`). -/
+  | bifCaught {m f sourceDst targetDst : Nat} {srcs : List FullBeam.Src} {operands : List FullSsa.Operand}
+      {args : List FullVal} {edge : LiftSsaExt.ExceptionTarget} {handler : Handler} {outer : List Handler}
+      {outcome : BifOutcome} {world : World} :
+      source.fetch s.frame.point = some (.reference (.exec (.callBif m f) srcs [sourceDst] none)) →
+      program.fetch t.frame.point = some (.caughtCall (.callImport m f operands (.keep targetDst)) edge) →
+      srcs.mapM (FullBeam.Src.read s.frame.regs) = some args →
+      operands.mapM (FullSsa.Operand.read t.frame.regs) = some args →
+      s.currentModule = t.currentModule →
+      program.tables.exports m f args.length = .builtin →
+      s.frame.handlers = handler :: outer → t.frame.handlers = [] → handler.kind = edge.kind →
+      runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
+        (outcome, world) →
+      (∀ value, outcome = .returned value →
+        FrameSite core (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
+          (t.advance.withRegs (t.frame.regs.write targetDst value)).frame) →
+      ContinuingSite runtime source program core s t
 
 /-- Plain immediate faults can pass through any matched saved stack.
 Source and target modes are immaterial because dispatch has failed. -/
@@ -3752,6 +3883,13 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     rw [ran] at step
     cases step
     exact ⟨raw, targetFinish, matched, .emitted span, next, trivial⟩
+  | bifCaught sourceAt targetAt sourceArgs targetArgs sameModule targetBuiltin sourceHandler clear kind
+      invoked resume =>
+    obtain ⟨_, targetFinish, ran, matched, span, next⟩ := matched_bif_caught sourceAt targetAt sourceArgs
+      targetArgs agreement sameModule targetBuiltin sourceHandler clear kind invoked resume
+    rw [ran] at step
+    cases step
+    exact ⟨_, targetFinish, matched, .emitted span, next, trivial⟩
 
 theorem ContinuingSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t s' : State World} {trace : Trace} {width : Option Nat}
