@@ -83,6 +83,82 @@ fn mismatch(e: Fail) -> LinearVerdict {
     }
 }
 
+/// Decimal digits of `n` (no `format!` in the extracted core).
+fn push_decimal(out: &mut alloc::string::String, n: u64) {
+    let mut digits = [0u8; 20];
+    let mut len = 0usize;
+    let mut v = n;
+    if v == 0 {
+        out.push('0');
+        return;
+    }
+    while v != 0 {
+        digits[len] = b'0' + (v % 10) as u8;
+        v /= 10;
+        len += 1;
+    }
+    while len != 0 {
+        len -= 1;
+        out.push(digits[len] as char);
+    }
+}
+
+/// **The strict linear check of a whole program** (the certified build): every function of
+/// `mach` must be `Accepted` by [`linear_check`] against function `i` of `low`, with the
+/// match-context parameter mask the selector used (`match_ctx[i]`). The first function that is
+/// not is an error, as the driver's `BEAMC_LINEAR_CHECK=strict` (`linear_check_labelled`,
+/// `crates/beamc-driver/src/pipeline.rs`): `Uncovered` names the function and the reason,
+/// `Mismatch` the function, block, instruction and op.
+pub fn check_program_strict(
+    low: &LowProgram,
+    target: Target,
+    mach: &crate::mach::PhysMachProgram,
+    match_ctx: &[u64],
+) -> Result<(), crate::CompileError> {
+    if mach.functions.len() != low.functions.len() || match_ctx.len() != low.functions.len() {
+        return Err(crate::CompileError::new(
+            "linear_check",
+            alloc::string::String::from("program shape differs from the lowered program"),
+        ));
+    }
+    let mut i = 0usize;
+    while i < mach.functions.len() {
+        let verdict = linear_check(low, i, target, &mach.functions[i], match_ctx[i]);
+        match verdict {
+            LinearVerdict::Accepted(_) => {}
+            LinearVerdict::Uncovered(why) => {
+                let mut m = alloc::string::String::from("function ");
+                push_decimal(&mut m, i as u64);
+                m.push_str(" outside the linear-check fragment (");
+                m.push_str(why);
+                m.push(')');
+                return Err(crate::CompileError::new("linear_check", m));
+            }
+            LinearVerdict::Mismatch {
+                why,
+                pc,
+                block,
+                instr,
+            } => {
+                let mut m = alloc::string::String::from("linear_check: ");
+                m.push_str(why);
+                m.push_str(" (function ");
+                push_decimal(&mut m, i as u64);
+                m.push_str(" block ");
+                push_decimal(&mut m, block as u64);
+                m.push_str(" instr ");
+                push_decimal(&mut m, instr as u64);
+                m.push_str(" op ");
+                push_decimal(&mut m, pc as u64);
+                m.push(')');
+                return Err(crate::CompileError::new("linear_check", m));
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 /// Check function `fi` of `prog`, selected for `target` as `mf` (the final Mach).
 /// `entry_match_ctx` is the interprocedural match-context parameter mask the selector used
 /// (functions with match-context parameters are outside F0).
