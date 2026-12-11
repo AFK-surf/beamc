@@ -549,6 +549,8 @@ struct Cx<'a> {
     stamp_tag: u32,
     why: &'static str,
     why_b: u32,
+    /// Spike (P1) diagnostics: the last undecided SSA branch.
+    why_dbg: String,
     deny: Vec<(u32, u32)>,
     retry: bool,
 }
@@ -683,6 +685,7 @@ pub fn verify_selection_fn(
         stamp_tag: 0,
         why: "",
         why_b: 0,
+        why_dbg: String::new(),
         deny: Vec::new(),
         retry: false,
     };
@@ -3389,6 +3392,7 @@ impl<'a> Cx<'a> {
             m.push_str(self.why);
             m.push_str(" at b");
             push_num(&mut m, self.why_b as u64);
+            m.push_str(&self.why_dbg);
             return Err(self.err(st, &m));
         }
         let mut e = 0;
@@ -3466,6 +3470,20 @@ impl<'a> Cx<'a> {
                                 self.why = "undecidable non-predicate condition";
                                 self.why_b = s.b;
                                 return false;
+                            }
+                            {
+                                let mut d = alloc::format!(" [undecided b{} cond v{} node {}={:?}", s.b, cond.0, node, self.ar.get(node));
+                                let mut fs = String::new();
+                                let mut i = 0;
+                                while i < s.facts.len() && i < 12 {
+                                    let ft = s.facts[i];
+                                    fs.push_str(&alloc::format!(" {:?}({}={:?},{}={:?})", ft.cond, ft.a, self.ar.get(ft.a), ft.b, self.ar.get(ft.b)));
+                                    i += 1;
+                                }
+                                d.push_str(" facts:");
+                                d.push_str(&fs);
+                                d.push_str("]");
+                                self.why_dbg = d;
                             }
                             let mut yes = s.clone();
                             yes.hyps.push((node, true));
