@@ -379,6 +379,8 @@ fn has_sorted(xs: &[u32], v: u32) -> bool {
 struct Bar {
     block: u32,
     row: u32,
+    /// The row's step index on the `g` path (`St::cur_step`).
+    step: u32,
     args: Vec<u32>,
     raised: bool,
     outs: Vec<u32>,
@@ -388,6 +390,8 @@ struct Bar {
 struct SwLit {
     scrut: u32,
     block: u32,
+    /// The switch terminator's step index on the `g` path.
+    step: u32,
     arm: u32,
 }
 
@@ -421,6 +425,61 @@ struct St {
     ctx_mode: Vec<Vec<bool>>,
     /// A claim a path end could not establish: (cut, entry); `(NONE, NONE)` otherwise.
     demote: (u32, u32),
+    /// Certificate trace (E⁺ emission, untrusted): where each entry of `lits` came from
+    /// (`LIT_*`, step or contract entry), the step index of the row being run on the current
+    /// side (row of the concatenated path blocks, terminators counted), the barrier pairs
+    /// (`g` step, `f` step) and the `f` decisions of the current path, the decision an owed
+    /// exit is still to discharge, and the traces of the accepted paths.
+    lit_src: Vec<(u8, u32)>,
+    cur_step: u32,
+    pairs: Vec<(u32, u32)>,
+    decs: Vec<Decision>,
+    /// `g` rows decided by earlier `g` literals (a raising row run as not raising): (step, how).
+    tdecs: Vec<(u32, Decision)>,
+    owe_dec: u32,
+    traces: Vec<PathTrace>,
+}
+
+/// Where a literal of `St::lits` came from.
+const LIT_TGT_FAILS: u8 = 0;
+const LIT_TGT_COND: u8 = 1;
+const LIT_CONTRACT: u8 = 3;
+const LIT_RESUME: u8 = 4;
+
+/// `Decision::kind` (P1 `certfmt` r1 `Decision`): `a` / `b` per kind.
+/// An absent step in a `Decision` (`NONE`).
+pub const NONE_STEP: u32 = NONE;
+pub const DEC_CONST: u8 = 0;
+/// `a`: `g` step of the fallible row.
+pub const DEC_TGT_FAILS: u8 = 1;
+/// `a`: `g` step of the `Branch` terminator.
+pub const DEC_TGT_COND: u8 = 2;
+/// `a`: `g` step of the `Switch` terminator, `b`: the arm.
+pub const DEC_TGT_SWITCH: u8 = 3;
+/// `a`: the owed failure target block, `b`: the `f` step that discharges it.
+pub const DEC_OWED: u8 = 4;
+/// `a`: index of the start contract's `eqs` entry.
+pub const DEC_CONTRACT: u8 = 6;
+pub const DEC_RESUME: u8 = 7;
+
+/// How one `f` decision of a path is justified (certificate trace; P1 r1 `Decision`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decision {
+    pub kind: u8,
+    pub a: u32,
+    pub b: u32,
+    pub polarity: bool,
+    pub negated: bool,
+}
+
+/// What the symbolic run of one accepted path contributes to its certificate entry: barrier
+/// pairs (`g` step, `f` step) in order and the `f` decisions in walk order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathTrace {
+    pub pairs: Vec<(u32, u32)>,
+    pub decisions: Vec<Decision>,
+    /// `PathCert.tgt_decisions` (P1 final draft): `g` steps decided on the `g` path itself.
+    pub tgt_decisions: Vec<(u32, Decision)>,
 }
 
 /// How a block's run left it.
@@ -477,34 +536,58 @@ fn set_sym(st: &mut St, role: Role, v: u32, s: u32) {
     }
 }
 
-/// `g` records the literal; `f` must find it decided.
-fn literal(ar: &Arena, st: &mut St, role: Role, cond: u32, holds: bool) -> bool {
+/// `g` records the literal (`kind`: `LIT_TGT_FAILS` / `LIT_TGT_COND`, at `St::cur_step`); `f`
+/// must find it decided (and records how).
+fn literal(ar: &Arena, st: &mut St, role: Role, cond: u32, holds: bool, kind: u8) -> bool {
     match role {
         Role::G => {
             st.lits.push((cond, holds));
+            st.lit_src.push((kind, st.cur_step));
             true
         }
-        Role::F => decided(ar, st, cond, holds),
+        Role::F => {
+            let (ok, d) = decide(ar, st, cond, holds);
+            if ok {
+                st.decs.push(d);
+            }
+            ok
+        }
     }
 }
 
 fn decided(ar: &Arena, st: &St, cond: u32, holds: bool) -> bool {
-    let by_const = match ar.get(cond) {
+    decide(ar, st, cond, holds).0
+}
+
+/// Is `cond == holds` decided (a constant, or a literal of the path, directly or by the
+/// complementary compare), and by what?
+fn decide(ar: &Arena, st: &St, cond: u32, holds: bool) -> (bool, Decision) {
+    let mut d = Decision { kind: DEC_CONST, a: NONE, b: NONE, polarity: holds, negated: false };
+    let mut found = match ar.get(cond) {
         Node::BoolC(b) => b == holds,
         _ => false,
     };
-    let mut found = by_const;
     let mut i = 0;
     while i < st.lits.len() && !found {
         let (n, h) = st.lits[i];
-        if n == cond && h == holds {
+        let direct = n == cond && h == holds;
+        let neg = !direct && h != holds && negated_cmp(ar.get(n), ar.get(cond));
+        if direct || neg {
             found = true;
-        } else if h != holds && negated_cmp(ar.get(n), ar.get(cond)) {
-            found = true;
+            let (k, x) = if i < st.lit_src.len() { st.lit_src[i] } else { (LIT_RESUME, NONE) };
+            d.kind = match k {
+                LIT_TGT_FAILS => DEC_TGT_FAILS,
+                LIT_TGT_COND => DEC_TGT_COND,
+                LIT_CONTRACT => DEC_CONTRACT,
+                _ => DEC_RESUME,
+            };
+            d.a = x;
+            d.polarity = h;
+            d.negated = neg;
         }
         i += 1;
     }
-    found
+    (found, d)
 }
 
 /// Are `a` and `b` complementary term comparisons of the same operands (`=:=` / `=/=`,
@@ -587,7 +670,8 @@ fn barrier(
                 }
                 d += 1;
             }
-            st.bars.push(Bar { block: b as u32, row: k as u32, args, raised, outs });
+            let step = st.cur_step;
+            st.bars.push(Bar { block: b as u32, row: k as u32, step, args, raised, outs });
             VALID
         }
         Role::F => {
@@ -605,6 +689,8 @@ fn barrier(
             {
                 return REJECT_SYNC;
             }
+            let gstep = st.bars[i].step;
+            st.pairs.push((gstep, st.cur_step));
             let mut d = 0;
             while d < defs.len() {
                 if !raised {
@@ -768,6 +854,7 @@ fn run_row(
     if resumes {
         if let Some(r) = &start {
             st.lits.push((r.fails, false));
+            st.lit_src.push((LIT_RESUME, NONE));
         }
     }
     let s = match start {
@@ -792,6 +879,16 @@ fn run_row(
             Role::G => decided(ar, st, s.fails, false),
             Role::F => !pairs_next(g, st, ins, &args) && decided(ar, st, s.fails, false),
         };
+    if guarded {
+        let (_, d) = decide(ar, st, s.fails, false);
+        match role {
+            Role::F => st.decs.push(d),
+            Role::G => {
+                let step = st.cur_step;
+                st.tdecs.push((step, d));
+            }
+        }
+    }
     // bsm guards (LV G1, `matchCtx_barrier`): a `g` start that succeeded is the last heap
     // effect of its path; an `f` start that succeeds is the first one of its path.
     if st.bs_float {
@@ -822,11 +919,13 @@ fn run_row(
         // Stutter on both sides.
         (VALID, false)
     } else if floating {
-        if s.fails != NONE && !literal(ar, st, role, s.fails, takes) {
+        if s.fails != NONE && !literal(ar, st, role, s.fails, takes, LIT_TGT_FAILS) {
             // Same-exit rule: `f` may run an undecided fallible row as not failing when its
             // failure edge enters the block a later row of this block leaves through.
             if role == Role::F && !takes && has_edge && (st.owe == NONE || st.owe == edge_t) {
                 st.owe = edge_t;
+                st.owe_dec = st.decs.len() as u32;
+                st.decs.push(Decision { kind: DEC_OWED, a: edge_t, b: NONE, polarity: false, negated: false });
                 set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
                 (VALID, false)
             } else {
@@ -834,7 +933,11 @@ fn run_row(
             }
         } else if takes {
             if st.owe == NONE || st.owe == edge_t {
+                if st.owe != NONE && (st.owe_dec as usize) < st.decs.len() {
+                    st.decs[st.owe_dec as usize].b = st.cur_step;
+                }
                 st.owe = NONE;
+                st.owe_dec = NONE;
                 (VALID, true)
             } else {
                 (REJECT_DECIDE, false)
@@ -853,6 +956,7 @@ fn run_row(
         let code = barrier(ar, f, g, st, role, b, k, args, takes);
         if raising && role == Role::G && code == VALID {
             st.lits.push((s.fails, false));
+            st.lit_src.push((LIT_TGT_FAILS, st.cur_step));
         }
         (code, takes)
     }
@@ -880,6 +984,7 @@ fn run_block(
     role: Role,
     b: usize,
     arm: u32,
+    base: u32,
 ) -> Out {
     let fun = match role {
         Role::G => g,
@@ -913,6 +1018,7 @@ fn run_block(
                 Some(t) => t.0,
                 None => NONE,
             };
+            st.cur_step = base + k as u32;
             let r = run_row(ar, f, g, st, role, b, k, args, takes, et);
             code = r.0;
             left = r.1;
@@ -939,6 +1045,7 @@ fn run_block(
         st.at = (b as u32, NONE, role == Role::F);
         return Out::Bad(REJECT_DECIDE);
     }
+    st.cur_step = base + blk.instrs.len() as u32;
     run_term(ar, f, g, st, c, ci, role, &blk.term, arm - edge_no)
 }
 
@@ -968,7 +1075,7 @@ fn run_term(
             let a = syms_of(ar, f, g, st, c, ci, role, args);
             if cs == NONE || any_none(&a) {
                 Out::Bad(REJECT_UNDEF)
-            } else if !literal(ar, st, role, cs, arm == 0) {
+            } else if !literal(ar, st, role, cs, arm == 0, LIT_TGT_COND) {
                 Out::Bad(REJECT_DECIDE)
             } else {
                 Out::Edge(tgt, a)
@@ -998,18 +1105,24 @@ fn switch_literal(g: &SsaFunction, st: &mut St, role: Role, t: &SsaTerm, scrut: 
     match role {
         Role::G => {
             // `g`'s block is recorded by the caller through `cur_block`.
-            st.sws.push(SwLit { scrut, block: NONE, arm });
+            let step = st.cur_step;
+            st.sws.push(SwLit { scrut, block: NONE, step, arm });
             true
         }
         Role::F => {
             let mut found = false;
+            let mut step = NONE;
             let mut i = 0;
             while i < st.sws.len() && !found {
                 let w = &st.sws[i];
                 if w.scrut == scrut && w.arm == arm && w.block != NONE {
                     found = same_switch(t, &g.blocks[w.block as usize].term);
+                    step = w.step;
                 }
                 i += 1;
+            }
+            if found {
+                st.decs.push(Decision { kind: DEC_TGT_SWITCH, a: step, b: arm, polarity: true, negated: false });
             }
             found
         }
@@ -1081,12 +1194,14 @@ fn run_side(
         Role::F => f,
     };
     let mut last = Out::Bad(REJECT_UNDEF);
+    let mut base: u32 = 0;
     let mut i = 0;
     let mut stop = false;
     while i < blocks.len() && !stop {
         let b = blocks[i] as usize;
         let n_sw = st.sws.len();
-        let o = run_block(ar, f, g, st, c, ci, role, b, arms[i]);
+        let o = run_block(ar, f, g, st, c, ci, role, b, arms[i], base);
+        base += fun.blocks[b].instrs.len() as u32 + 1;
         // Tag the switch literal `g` just recorded with its block.
         if role == Role::G && st.sws.len() > n_sw {
             st.sws[n_sw].block = b as u32;
@@ -1642,11 +1757,16 @@ fn f_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutC
 fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCert, p: &PathCert) -> u8 {
     let ci = find_cut(&c.cuts, p.g_blocks[0]) as usize;
     st.lits = Vec::new();
+    st.lit_src = Vec::new();
     st.sws = Vec::new();
     st.bars = Vec::new();
     st.next_bar = 0;
     st.g_start = false;
     st.f_heap = false;
+    st.pairs = Vec::new();
+    st.decs = Vec::new();
+    st.tdecs = Vec::new();
+    st.owe_dec = NONE;
     // A cut relating `g`'s value to `MatchCtx(x)` of `f`'s says `f`'s start on `x` succeeds.
     let eqs = &c.inv[ci].eqs;
     let mut e = 0;
@@ -1655,6 +1775,7 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCe
             let x = f_sym(ar, f, &st.sf, *u);
             let fl = ar.intern(Node::Fails(OP_BS_START, x, NONE));
             st.lits.push((fl, false));
+            st.lit_src.push((LIT_CONTRACT, e as u32));
             if st.ctx_mode[ci][e] {
                 // Claimed: `u` is a context, so it is its own start.
                 let s = start_sym(ar, x);
@@ -1849,12 +1970,21 @@ pub struct Diag {
 
 /// `check_paths` with the place of a rejection (reporting only; the code is the decision).
 pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
+    check_paths_trace(f, g, c).0
+}
+
+/// `check_paths_diag` plus what an accepted run contributes to the E⁺ certificate (untrusted;
+/// the small checker re-checks it): one `PathTrace` per path of `c` (parallel to `c.paths`,
+/// complete only when the code is `VALID`), and per cut, per `eqs` entry, whether its
+/// `MatchCtx` context claim survived the fixpoint (`Contract.claims`; a dropped `MatchCtx`
+/// entry is a `pending` start).
+pub fn check_paths_trace(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (Diag, Vec<PathTrace>, Vec<Vec<bool>>) {
     let mut d = Diag { code: VALID, path: NONE, block: NONE, row: NONE, f_side: false };
     let av = match avail_info(f) {
         Some(a) => a,
         None => {
             d.code = super::REJECT_VERIFY;
-            return d;
+            return (d, Vec::new(), Vec::new());
         }
     };
     let sf = env_new(f);
@@ -1862,7 +1992,7 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
     let live = live_at_cuts(g, &sg, c);
     let bs_float = uses_match_ctx(c);
     let ctx_mode = ctx_modes(c);
-    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE, bs_float, g_start: false, f_heap: false, ctx_mode, demote: (NONE, NONE) };
+    let mut st = St { sf, sg, live, lits: Vec::new(), sws: Vec::new(), bars: Vec::new(), next_bar: 0, at: (NONE, NONE, false), owe: NONE, bs_float, g_start: false, f_heap: false, ctx_mode, demote: (NONE, NONE), lit_src: Vec::new(), cur_step: 0, pairs: Vec::new(), decs: Vec::new(), tdecs: Vec::new(), owe_dec: NONE, traces: Vec::new() };
     let base = cuts_avail(f, g, &av, &st, c);
     let mut ar = Arena::new();
     let mut code = base;
@@ -1872,6 +2002,7 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
     let mut again = true;
     while again {
         again = false;
+        st.traces = Vec::new();
         code = base;
         if code == VALID {
             code = entry_ok(&mut ar, f, g, &st, c);
@@ -1887,7 +2018,9 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
         code = REJECT_SIZE;
     }
     d.code = code;
-    d
+    let traces = core::mem::take(&mut st.traces);
+    let modes = core::mem::take(&mut st.ctx_mode);
+    (d, traces, modes)
 }
 
 /// The initial context claims: every `MatchCtx` entry, except at the entry cut (no path
@@ -1920,6 +2053,12 @@ fn paths_all(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &
         env_reset(&mut st.sg);
         st.at = (NONE, NONE, false);
         code = path(ar, f, g, st, c, &c.paths[p]);
+        if code == VALID {
+            let pairs = core::mem::take(&mut st.pairs);
+            let decisions = core::mem::take(&mut st.decs);
+            let tgt_decisions = core::mem::take(&mut st.tdecs);
+            st.traces.push(PathTrace { pairs, decisions, tgt_decisions });
+        }
         if code != VALID {
             d.path = p as u32;
             d.block = st.at.0;

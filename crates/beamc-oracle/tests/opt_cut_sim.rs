@@ -97,11 +97,43 @@ fn arith_dst(i: &SsaInstr) -> beamc_core::ssa::ValId {
 
 type Pass = fn(&mut SsaFunction);
 
+/// The certificate trace of an accepted run (E⁺ emission): one entry per path, barrier pairs
+/// strictly increasing on both sides, every owed exit discharged, every decision but a constant
+/// or a resume naming its source.
+fn trace_ok(c: &mut Count, f: &SsaFunction, g: &SsaFunction, cert: &CutCert) {
+    let (d, traces, _) = sim::check_paths_trace(f, g, cert);
+    let mut bad = d.code != VALID || traces.len() != cert.paths.len();
+    for t in &traces {
+        for w in t.pairs.windows(2) {
+            bad |= w[0].0 >= w[1].0 || w[0].1 >= w[1].1;
+        }
+        for dec in &t.decisions {
+            bad |= match dec.kind {
+                sim::DEC_CONST | sim::DEC_RESUME => false,
+                sim::DEC_OWED => dec.b == sim::NONE_STEP,
+                _ => dec.a == sim::NONE_STEP,
+            };
+        }
+        for (step, dec) in &t.tgt_decisions {
+            bad |= *step == sim::NONE_STEP || dec.a == sim::NONE_STEP || dec.a >= *step;
+        }
+        *c.codes.entry(("trace tgt decisions".to_string(), 0)).or_default() += t.tgt_decisions.len() as u64;
+        *c.codes.entry(("trace pairs".to_string(), 0)).or_default() += t.pairs.len() as u64;
+        *c.codes.entry(("trace decisions".to_string(), 0)).or_default() += t.decisions.len() as u64;
+    }
+    if bad && c.misses.len() < 30 {
+        c.misses.push(format!("trace f{}: {:?}", f.id.0, traces.first()));
+    }
+}
+
 fn one(c: &mut Count, f: &SsaFunction) {
     c.funcs += 1;
     let id = cut::identity_cert(f);
     let r = check(f, f, &id);
     tally(c, "identity", r);
+    if r == VALID {
+        trace_ok(c, f, f, &id);
+    }
     if r != VALID && c.notes.len() < 30 {
         c.notes.push(format!("identity f{} ({} blocks) rejected {r}", f.id.0, f.blocks.len()));
     }
@@ -356,6 +388,9 @@ fn bsm_hoist_and_heap_guards() {
             };
             let r = check(&f, &g, &cert);
             tally(&mut c, "bsm", r);
+            if r == VALID {
+                trace_ok(&mut c, &f, &g, &cert);
+            }
             // g: a heap row right after a hoisted start (a start row `g` has and `f`'s block lacks).
             'g: for (b, blk) in g.blocks.iter().enumerate() {
                 for (k, ins) in blk.instrs.iter().enumerate() {
