@@ -458,23 +458,14 @@ theorem apart_ctx {ms : State W} {g : CtxField} {bs : BitVec 64}
 /-- A word `[rsp + o]` inside the frame (`o + 8 ≤ frame`) while the frame is up lies below the
 boot SP, apart from the boot return slot. -/
 theorem apart_frame {sp bs o : BitVec 64} {fs : Nat} (hsp : sp = bs - BitVec.ofNat 64 fs)
-    (room : fs ≤ bs.toNat) (ho : o.toNat + 8 ≤ fs) :
+    (room : fs ≤ bs.toNat) (hbs : bs.toNat + 8 ≤ 2 ^ 64) (ho : o.toNat + 8 ≤ fs) :
     Far bs (sp + o) := by
-  have hfs : fs < 2 ^ 64 := by have := bs.isLt; omega
-  have e : bs - (sp + o) = BitVec.ofNat 64 (fs - o.toNat) := by
-    subst hsp
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt hfs]
-    have := o.isLt
-    rw [Nat.mod_eq_of_lt (show fs - o.toNat < 2 ^ 64 by omega)]
-    rw [show 2 ^ 64 - fs + bs.toNat = (bs.toNat - fs) + 2 ^ 64 by omega, Nat.add_mod_right,
-      Nat.mod_eq_of_lt (show bs.toNat - fs < 2 ^ 64 by omega),
-      Nat.mod_eq_of_lt (show bs.toNat - fs + o.toNat < 2 ^ 64 by omega),
-      show 2 ^ 64 - (bs.toNat - fs + o.toNat) + bs.toNat = (fs - o.toNat) + 2 ^ 64 by omega,
-      Nat.add_mod_right]
+  have hfs : fs < 2 ^ 64 := by omega
+  have hf : (BitVec.ofNat 64 fs).toNat = fs := by
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hfs]
+  subst hsp
   unfold Far
-  rw [e, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-  omega
+  have := o.isLt
+  bv_omega
 
 end BeamcProofs.Sim

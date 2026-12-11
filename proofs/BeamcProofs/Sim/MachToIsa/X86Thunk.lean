@@ -14,6 +14,9 @@
 * `YieldKillEnd` (OPEN, scoreboard, not TCB): the process terminated at the yield thunk ends the
   `MachEv` run. `MachEv.Ends` has no such end yet (`MachEv.lean:865-867`, Front C's
   `exitedDuring`); it closes with that constructor.
+* `ApplyPlanX86` (OPEN for the 20:00 cut, scoreboard, not TCB): the block of a `CallFunc` to a
+  native thunk (F0: `ApplyMfaPacked`). Closed at 22:00 by an `applyClass` instance of
+  `ThunkReturnX86` and Front B's apply bridge, as `yield_plan` closes the yield block.
 * `yield_plan`: the yield block: the call and the stub's two instructions are the lane, the thunk
   entry the exit; each return is `x86_yield_machEv`'s two edges, each termination `YieldKillEnd`.
 -/
@@ -389,5 +392,19 @@ theorem yield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
       refine ⟨k + 1, [] ++ before, m', last, RelSeg.cons edge₁ path, ends, ?_⟩
       simpa using same
     | returned h => exact absurd h (noReturn _)
+
+variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
+  (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
+  (prog : Prog) (tbl : AbiTable W) (ret : Nat) (dep : Nat → Nat → Bool) in
+/-- **OPEN (`ApplyPlanX86`, scoreboard, not TCB)**: a running block at a `CallFunc` to a native
+thunk has a plan (its lane and exit). Closed by `applyClass` (`ThunkReturnX86`) and Front B's apply
+bridge, the same way `yield_plan` gives the yield block. -/
+def ApplyPlanX86 : Prop :=
+  ∀ (t : EventState X86St W) (ms : State W) (g sp : Std.U32) (k : ThunkKind),
+    ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
+    IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+    prog.opAt ms.func ms.m.pc = some (.CallFunc g sp) → tbl.thunkOf g.val = some k →
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep ms u
 
 end BeamcProofs.Sim
