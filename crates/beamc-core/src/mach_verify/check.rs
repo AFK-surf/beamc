@@ -553,6 +553,9 @@ struct Cx<'a> {
     why_dbg: String,
     deny: Vec<(u32, u32)>,
     retry: bool,
+    /// Spike (P1, M2): nesting of merged-label continuations, and a covered=false abort.
+    inline_depth: u32,
+    abort: bool,
 }
 
 const MAX_PATHS_PER_FN: u32 = 1 << 16;
@@ -688,6 +691,8 @@ pub fn verify_selection_fn(
         why_dbg: String::new(),
         deny: Vec::new(),
         retry: false,
+        inline_depth: 0,
+        abort: false,
     };
     let _ = &webs_unused(&webs);
     cx.prepare()?;
@@ -865,6 +870,8 @@ impl<'a> Cx<'a> {
             i += 1;
         }
         self.tasks.clear();
+        self.abort = false;
+        self.inline_depth = 0;
         self.sp_pairs.clear();
         self.cmp_calls.clear();
         let mut i = 0;
@@ -1980,7 +1987,7 @@ impl<'a> Cx<'a> {
             let st = self.block_state(b);
             ok = self.explore_from(st)?;
         }
-        Ok(ok && !self.ar.overflow)
+        Ok(ok && !self.ar.overflow && !self.abort)
     }
 
     fn blank_state(&mut self) -> St {
@@ -2484,6 +2491,9 @@ impl<'a> Cx<'a> {
                             return Err(self.err(st, "reduction budget exhausted without a yield"));
                         }
                         self.arrive(st, l)?;
+                        if self.abort {
+                            return Ok(false);
+                        }
                         going = false;
                     } else if st.pc != first && !((l as usize) < self.f.blocks.len()) {
                         let pc = st.pc;
@@ -3387,7 +3397,24 @@ impl<'a> Cx<'a> {
                 i += 1;
             }
             ends.push((alt, args));
-        } else if !self.ssa_paths(start, l, 0, &mut ends) || ends.is_empty() {
+        } else if !self.ssa_paths(start.clone(), l, 0, &mut ends) || ends.is_empty() {
+            // Spike rule (P1, M2, V2 14:06): the selector merged an identical successor, so the
+            // machine jumps to another SSA block's label while the SSA stays in its own block.
+            // The merged label is not a cut: run the machine code from the label with the SSA
+            // state unchanged until the next common cut (return, tail call, a label the SSA
+            // enters). Bounded by the nesting cap; beyond it the function is not covered.
+            if self.why == "terminator does not continue" && self.inline_depth < 4 && self.label_pc(l) != usize::MAX {
+                let mut alt = start;
+                alt.pc = self.label_pc(l);
+                alt.start = l;
+                self.inline_depth += 1;
+                let ok = self.explore_from(alt)?;
+                self.inline_depth -= 1;
+                if !ok {
+                    self.abort = true;
+                }
+                return Ok(());
+            }
             let mut m = String::from("path enters a block the SSA cannot reach on this path: ");
             m.push_str(self.why);
             m.push_str(" at b");
