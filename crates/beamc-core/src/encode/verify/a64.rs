@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::super::aarch64::{self as a64, A64Emitter};
+use super::super::native::flow::{self, Flow};
 use super::super::{CompiledProgram, RelocKind, Relocation};
 use super::{
     bind_label, claim_reloc, op_label, claim_stub_relocs, cover, find_reloc, label_inside,
@@ -138,7 +139,7 @@ fn is_stub_symbol(s: &str) -> bool {
 struct State {
     copies: a64::cold_moves::Sites,
     cold_start: usize,
-    flow: super::super::native::flow::Flow,
+    flow: Flow,
 }
 
 fn expect_step(
@@ -350,9 +351,51 @@ fn rule_sites(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut Sta
 
 fn rule_pair(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut State, wide: bool) -> Result<usize, CompileError> {
     let first = step.first as usize;
-    Ok(super::super::native::a64_pairs::emit_pair(
+    let c = super::super::native::a64_pairs::emit_pair(
         &mut em.e, &mut em.st, &mut em.tbz, &f.ops, first, &state.flow, first >= state.cold_start,
-    ))
+    );
+    if c > 0 && !pair_dead_ok(&f.ops, &state.flow, first, c) {
+        return Err(verr("aarch64: fused pair with live flags or scratch register"));
+    }
+    Ok(c)
+}
+
+/// The liveness an AArch64 fused pair of `count` ops at `first` is taken under, checked by the
+/// validator itself (extracted `flow`), not trusted from `emit_pair`. A pair that drops a
+/// `cmp #0` (`cbz` / `tbz` / `ands` / `subs`) needs the flags dead after the op that reads
+/// them: the step's last op if it is the branch, else the next op (the `b.cond` / `cset` the
+/// fusion keeps). A pair that ends in the branch after an AND (`tbz` / `tbnz`) also drops the
+/// write of the tested register, which must be a scratch register dead after the branch.
+/// Frame and load / store pairs drop nothing. Same queries as `emit_pair` makes, so no
+/// encoding it produces is rejected.
+pub(super) fn pair_dead_ok(ops: &[MachOp], flow: &Flow, first: usize, count: usize) -> bool {
+    if count == 0 || first + count > ops.len() {
+        return false;
+    }
+    let last = first + count - 1;
+    let mut cmp = false;
+    let mut j = first;
+    while j <= last {
+        if let MachOp::CmpRI { .. } = &ops[j] {
+            cmp = true;
+        }
+        j += 1;
+    }
+    let ends_jcc = match &ops[last] {
+        MachOp::Jcc { .. } => true,
+        _ => false,
+    };
+    let k = if ends_jcc { last } else { last + 1 };
+    let flags_ok = if cmp { flow::flags_dead_after(ops, flow, false, k) } else { true };
+    let reg_ok = if cmp && ends_jcc && count >= 3 {
+        match &ops[last - 1] {
+            MachOp::CmpRI { a, .. } => flow::reg_dead_after(ops, flow, false, *a, last),
+            _ => false,
+        }
+    } else {
+        true
+    };
+    flags_ok & reg_ok
 }
 
 fn rule_rt(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut State, wide: bool) -> Result<usize, CompileError> {
@@ -777,7 +820,7 @@ pub(super) fn prepare(prog: &PhysMachProgram, prims: &crate::encode::PrimTable, 
     let mut state = State {
         copies: a64::cold_moves::Sites::new(f.frame_size, outline),
         cold_start: super::super::native::a64_cold_start(&f.ops),
-        flow: super::super::native::flow::Flow::new(&f.ops, f.num_labels, &f.jump_tables),
+        flow: Flow::new(&f.ops, f.num_labels, &f.jump_tables),
     };
     let mut out: Vec<Option<Expect>> = Vec::with_capacity(steps.len());
     let mut run_ok = true;
@@ -1049,5 +1092,69 @@ pub(super) fn local_target(out: &CompiledProgram, pos: u32, width: u8) -> i64 {
     match rd32(&out.text, pos as usize) {
         Some(word) => branch_target(word, pos, width),
         None => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pair_dead_ok;
+    use crate::encode::aarch64::{A64Emitter, OpsState};
+    use crate::encode::native::a64_pairs::emit_pair;
+    use crate::encode::native::flow::Flow;
+    use crate::mach::{AluOp, Cond, MachOp, A64_REGS};
+    use alloc::vec::Vec;
+
+    /// What `emit_pair` takes at the start of `ops` (no jump tables), and whether the
+    /// validator's own check accepts a pair of `count` ops there.
+    fn both(ops: &[MachOp], count: usize) -> (usize, bool) {
+        let flow = Flow::of_ops(ops, &[]);
+        let mut st = OpsState {
+            labels: Vec::new(),
+            fix_pos: Vec::new(),
+            fix_label: Vec::new(),
+            fix_kind: Vec::new(),
+            sp_pcs: Vec::new(),
+            relocs: Vec::new(),
+            func_fixups: Vec::new(),
+            saved_csr_mask: 0,
+            bad: false,
+        };
+        let taken = emit_pair(&mut A64Emitter::new(), &mut st, &mut Vec::new(), ops, 0, &flow, false);
+        (taken, pair_dead_ok(ops, &flow, 0, count))
+    }
+
+    /// The validator re-checks the liveness every fusion is taken under: it accepts each pair
+    /// `emit_pair` takes and rejects the same group where the flags or the dropped scratch
+    /// write are live on some path.
+    #[test]
+    fn pair_dead_ok_rechecks_every_fusion() {
+        let (s0, reds) = (A64_REGS.s0, A64_REGS.reds);
+        let cmp = MachOp::CmpRI { a: 5, imm: 0 };
+        let jeq = MachOp::Jcc { cond: Cond::Eq, label: 1 };
+        // `cbz`: flags written again at the target / read at the target.
+        let dead = [cmp.clone(), jeq.clone(), MachOp::Ret, MachOp::Label(1), MachOp::CmpRI { a: 2, imm: 3 }, MachOp::SetCC { cond: Cond::Lt, dst: 2 }, MachOp::Ret];
+        assert_eq!(both(&dead, 2), (2, true));
+        let live = [cmp.clone(), jeq.clone(), MachOp::Ret, MachOp::Label(1), MachOp::SetCC { cond: Cond::Lt, dst: 2 }, MachOp::Ret];
+        assert_eq!(both(&live, 2), (0, false));
+        // `tbz`: the tested register must be a scratch register dead after the branch.
+        let and = |r: u8| MachOp::AluRI { op: AluOp::And, dst: r, imm: 1 };
+        let tbz = |r: u8, tail: MachOp| {
+            [and(r), MachOp::CmpRI { a: r, imm: 0 }, jeq.clone(), MachOp::Ret, MachOp::Label(1), tail, MachOp::Ret]
+        };
+        assert_eq!(both(&tbz(s0, MachOp::Ret), 3), (3, true));
+        assert_eq!(both(&tbz(2, MachOp::Ret), 3), (0, false));
+        assert_eq!(both(&tbz(s0, MachOp::MovRR { dst: 3, src: s0 }), 3), (0, false));
+        // `subs`: the flags read by the kept `b.le` must be dead after it.
+        let sub = MachOp::AluRI { op: AluOp::Sub, dst: reds, imm: 1 };
+        let rcmp = MachOp::CmpRI { a: reds, imm: 0 };
+        let jle = MachOp::Jcc { cond: Cond::Le, label: 1 };
+        let subs = [sub.clone(), rcmp.clone(), jle.clone(), MachOp::Ret, MachOp::Label(1), MachOp::Ret];
+        assert_eq!(both(&subs, 2), (2, true));
+        let reread = [sub, rcmp, jle, MachOp::SetCC { cond: Cond::Lt, dst: 2 }, MachOp::Ret, MachOp::Label(1), MachOp::Ret];
+        assert_eq!(both(&reread, 2), (0, false));
+        // A load pair drops nothing; a count past the ops fails closed.
+        let ldp = [MachOp::Load { dst: 3, base: 12, off: 504 }, MachOp::Load { dst: 4, base: 12, off: 512 }];
+        assert_eq!(both(&ldp, 2), (2, true));
+        assert!(!both(&ldp, 3).1);
     }
 }

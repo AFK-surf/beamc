@@ -460,7 +460,7 @@ fn x86_ends_in_call(b: &[u8], base: usize) -> bool {
 fn prepare_x86(prog: &PhysMachProgram, prims: &super::PrimTable, fi: usize, steps: &[Step]) -> Result<Vec<Option<Expect>>, CompileError> {
     let f = &prog.functions[fi];
     let mut relocs: Vec<super::Relocation> = Vec::new();
-    let mut sites = super::native::cold_copies::Sites::with_tables(f.frame_size, f.saved_csr_mask, &f.jump_tables);
+    let mut sites = super::native::cold_copies::Sites::with_tables(f.frame_size, f.saved_csr_mask, f.num_labels, &f.jump_tables);
     let mut out: Vec<Option<Expect>> = Vec::with_capacity(steps.len());
     let mut run_ok = true;
     let mut run_err = verr("");

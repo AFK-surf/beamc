@@ -24,14 +24,6 @@ fn tbz_op(ne: bool, rt: u8, bit: u32) -> u32 {
         | u32::from(rt)
 }
 
-/// `reg` is a scratch register (`s0` / `s1`) dead after op `k` on every path.
-fn scratch_dead_after(all: &[MachOp], flow: &Flow, reg: u8, k: usize) -> bool {
-    if reg != A64_REGS.s0 && reg != A64_REGS.s1 {
-        return false;
-    }
-    reg_dead_after(all, flow, reg, k)
-}
-
 /// The fused pair at `all[at..]` (`flow`: the function's labels and jump tables). A fusion that
 /// drops or changes the compare's flags, or drops a scratch register write, is taken only when
 /// the flags (and the register) are dead after it on every path (`flow`).
@@ -70,7 +62,7 @@ pub(in crate::encode) fn emit_pair(
             && *src < SP
             && *amt < 64
             && flags_dead_after(all, flow, false, at + 4)
-            && scratch_dead_after(all, flow, *dst, at + 4) =>
+            && reg_dead_after(all, flow, false, *dst, at + 4) =>
         {
             tbz_fixups.push((e.pos(), *label));
             e.w(tbz_op(*cond == Cond::Ne, *src, u32::from(*amt)));
@@ -87,7 +79,7 @@ pub(in crate::encode) fn emit_pair(
             && *dst < SP
             && *amt < 64
             && flags_dead_after(all, flow, false, at + 3)
-            && scratch_dead_after(all, flow, *dst, at + 3) =>
+            && reg_dead_after(all, flow, false, *dst, at + 3) =>
         {
             tbz_fixups.push((e.pos(), *label));
             e.w(tbz_op(*cond == Cond::Ne, *dst, u32::from(*amt)));
@@ -106,7 +98,7 @@ pub(in crate::encode) fn emit_pair(
             && *imm > 0
             && (*imm as u32).is_power_of_two()
             && flags_dead_after(all, flow, false, at + 3)
-            && scratch_dead_after(all, flow, *dst, at + 3) =>
+            && reg_dead_after(all, flow, false, *dst, at + 3) =>
         {
             tbz_fixups.push((e.pos(), *label));
             e.w(tbz_op(*cond == Cond::Ne, *src, (*imm as u32).trailing_zeros()));
@@ -122,7 +114,7 @@ pub(in crate::encode) fn emit_pair(
             && *imm > 0
             && (*imm as u32).is_power_of_two()
             && flags_dead_after(all, flow, false, at + 2)
-            && scratch_dead_after(all, flow, *dst, at + 2) =>
+            && reg_dead_after(all, flow, false, *dst, at + 2) =>
         {
             tbz_fixups.push((e.pos(), *label));
             e.w(tbz_op(*cond == Cond::Ne, *dst, (*imm as u32).trailing_zeros()));

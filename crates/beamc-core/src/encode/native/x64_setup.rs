@@ -201,14 +201,6 @@ pub(in crate::encode) fn emit(
     site.consumed
 }
 
-/// `reg` is a scratch register (`s0` / `s1`) dead from position `start` on every path.
-fn is_x64_scratch_dead_after(ops: &[MachOp], start: usize, reg: u8, flow: &Flow) -> bool {
-    if reg != X86_REGS.s0 && reg != X86_REGS.s1 {
-        return false;
-    }
-    reg_dead_from(ops, flow, reg, start)
-}
-
 /// `dec` / `inc` for the `sub` / `add $1` at `next - 1`: CF is unobserved. A following `Jcc` on a
 /// condition without CF reads the other flags (equal for both forms); after it, and otherwise
 /// after the op, the flags are dead on every path.
@@ -236,7 +228,7 @@ pub(super) fn emit_mem_pair(
                 && *base != *dst
                 && *dst < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             if let Ok(imm32) = i32::try_from(*imm as i64) {
                 e.op_mem(true, &[0xC7], 0, *base, *off);
@@ -249,7 +241,7 @@ pub(super) fn emit_mem_pair(
             if dst == a
                 && *dst < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             if (-128..=127).contains(imm) {
                 e.op_mem(true, &[0x83], 7, *base, *off);
@@ -268,7 +260,7 @@ pub(super) fn emit_mem_pair(
                 && *base < FPR_BASE
                 && *a < FPR_BASE
                 && *b < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             if *dst == *a {
                 e.op_mem(true, &[0x39], *b, *base, *off);
@@ -284,7 +276,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *base < FPR_BASE
                 && *adst < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             let opcode: &[u8] = match op {
                 AluOp::Add => &[0x03],
@@ -307,7 +299,7 @@ pub(super) fn emit_mem_pair(
             && *dst < FPR_BASE
             && *src < FPR_BASE
             && (1..=0x7F).contains(imm)
-            && is_x64_scratch_dead_after(ops, i + 2, *dst, flow)
+            && reg_dead_from(ops, flow, true, *dst, i + 2)
             && flags_dead_after(ops, flow, true, i + 2) =>
         {
             let m = *imm as u8;
@@ -347,7 +339,7 @@ pub(super) fn emit_mem_pair(
             && *dst < FPR_BASE
             && *base < FPR_BASE
             && (1..=0x7F).contains(imm)
-            && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+            && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             e.op_mem(false, &[0xF6], 0, *base, *off);
             e.buf.push(*imm as u8);
@@ -370,7 +362,7 @@ pub(super) fn emit_mem_pair(
                 && dst != src
                 && *dst < FPR_BASE
                 && *src < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             if *imm == 0 {
                 e.op_rr(true, &[0x85], *src, *src, false);
@@ -388,7 +380,7 @@ pub(super) fn emit_mem_pair(
                 && *src < FPR_BASE
                 && *a < FPR_BASE
                 && *b < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             let (na, nb) = if *dst == *a { (*src, *b) } else { (*a, *src) };
             e.cmp_rr(na, nb);
@@ -402,7 +394,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *src < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             e.store(*src, *base, *off);
             return 2;
@@ -414,7 +406,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *mdst < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             e.load(*mdst, *base, *off);
             return 2;
@@ -427,7 +419,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *src < FPR_BASE
                 && *adst < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
+                && reg_dead_from(ops, flow, true, *dst, i + 2) =>
         {
             e.alu_rr(*op, *adst, *src);
             return 2;

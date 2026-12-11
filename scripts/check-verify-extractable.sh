@@ -18,6 +18,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Modules inside an OPAQUE item that are extracted all the same (`--include`, the more specific
+# pattern wins): the all-paths liveness `flow` the validator re-runs on every AArch64 fused pair.
+INCLUDE=(
+  crate::encode::native::flow
+)
 # Production encoder code the validator calls but that is not extracted yet (V1.7c turns these
 # into checker-owned canonical sequences or extracted definitions; every item backs a row of
 # OPAQUE_RULES below).
@@ -40,7 +45,7 @@ OPAQUE_RULES=(
   "a64-sites|AArch64 cold-copy call sites (STEP_SITES)|encode.aarch64.cold_moves.Sites encode.aarch64.cold_moves.Sites.new encode.aarch64.cold_moves.Sites.emit_cold encode.native.switch_stubs.emit_a64_site encode.native.a64_cold_start|crate::encode::native crate::encode::aarch64::cold_moves"
   "a64-setup|AArch64 frame setup groups (STEP_A64_SETUP)|encode.native.a64_setup.emit|crate::encode::native"
   "grow|AArch64 stack growth GrowStack (STEP_GROW; x86-64 records none)|encode.native.a64_setup.emit_grow_stack|crate::encode::native"
-  "a64-pair|AArch64 fused pairs incl. cbz/tbz (STEP_A64_PAIR), with the all-paths flags-dead search they are taken under|encode.native.a64_pairs.emit_pair encode.native.flow.Flow encode.native.flow.Flow.new|crate::encode::native"
+  "a64-pair|AArch64 fused pairs incl. cbz/tbz (STEP_A64_PAIR); the flags-dead / scratch-dead liveness they are taken under is the validator's own extracted check (pair_dead_ok)|encode.native.a64_pairs.emit_pair|crate::encode::native"
   "a64-prim-site|AArch64 primitive call sites (STEP_A64_PRIM_SITE)|encode.native.a64_setup.prim_site encode.native.a64_setup.emit_prim encode.native.a64_setup.emit_prim_opcode|crate::encode::native"
   "x64-shared-stubs|x86-64 shared stubs (cold copies, setup, switch helpers)|encode.native.stub_kind encode.native.expected_x64_stub|crate::encode::native"
   "a64-shared-stubs|AArch64 shared stubs (cold copies, setup, switch helpers, cold moves, cold pool)|encode.native.stub_kind encode.native.expected_a64_stub|crate::encode::native crate::encode::aarch64::cold_pool"
@@ -74,6 +79,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
 for p in "${OPAQUE[@]}"; do args+=(--opaque "$p"); done
+for p in "${INCLUDE[@]}"; do args+=(--include "$p"); done
 
 ( cd "$ROOT/crates/beamc-core" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
     --dest-file "$WORK/verify.llbc" ) >"$WORK/charon.log" 2>&1 || {
@@ -93,4 +99,4 @@ if grep -q 'Error' "$WORK/aeneas.log"; then
   echo "check-verify-extractable: Aeneas errors outside the validator" >&2
   exit 1
 fi
-echo "check-verify-extractable: OK (0 Aeneas errors, ${#OPAQUE[@]} opaque items backing ${#OPAQUE_RULES[@]} opaque rules)"
+echo "check-verify-extractable: OK (0 Aeneas errors, ${#OPAQUE[@]} opaque items backing ${#OPAQUE_RULES[@]} opaque rules, ${#INCLUDE[@]} included)"

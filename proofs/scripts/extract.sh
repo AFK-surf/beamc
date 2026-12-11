@@ -604,7 +604,7 @@ extract_mach() {
 
 # The post-encoding validator (`encode::verify::verify_encoded`, V1.7c). Its `--opaque` items
 # (production encoder code it still calls) are the OPAQUE array of
-# `scripts/check-verify-extractable.sh`, the single source also counted by the scoreboard. The
+# `scripts/check-verify-extractable.sh` (its INCLUDE array: modules inside them extracted anyway), the single source also counted by the scoreboard. The
 # slice reuses the ABI, Encode, Opt, LowerRt and Mach models: `project-verify.py` keeps only
 # the declarations no earlier slice emits; the externals are the hand-written
 # `BeamcCore/Verify/{FunsExternal,TypesExternal}.lean` (std definitions, `opaque` production
@@ -615,6 +615,9 @@ extract_verify() {
   local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
   while IFS= read -r item; do args+=(--opaque "$item"); done < <(
     awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
+      "$REPO/scripts/check-verify-extractable.sh")
+  while IFS= read -r item; do args+=(--include "$item"); done < <(
+    awk '/^INCLUDE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
       "$REPO/scripts/check-verify-extractable.sh")
   ( cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
       --dest-file "$llbc" ) >"$log" 2>&1 || { cat "$log" >&2; echo "extract.sh: charon failed on 'verify'" >&2; return 1; }

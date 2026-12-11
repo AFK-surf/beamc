@@ -186,6 +186,14 @@ structure encode.EncodeWitness where
   steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)
   prims : encode.prim_table.PrimTable
 
+/-- [beamc_core::encode::native::flow::Flow]
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+structure encode.native.flow.Flow where
+  label_pos : alloc.vec.Vec Std.Usize
+  dispatch_at : alloc.vec.Vec Std.Usize
+  targets : alloc.vec.Vec (alloc.vec.Vec Std.U32)
+  poisoned : Bool
+
 /-- [beamc_core::encode::verify::a64::Field]
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 @[discriminant isize]

@@ -107,25 +107,28 @@ pub(in crate::encode) struct Sites {
     saved_csr_mask: u8,
     in_cold: bool,
     cold_start: usize,
-    /// The function's jump tables (successors for the liveness checks).
+    /// The function's label count and jump tables (successors for the liveness checks).
+    num_labels: u32,
     tables: Vec<JumpTable>,
     flow: super::flow::Flow,
     relocs: Vec<Relocation>,
 }
 
 impl Sites {
+    /// Tests only: a function of at most 64 labels and no jump tables.
     #[cfg(test)]
     pub(in crate::encode) fn new(frame: u32, saved_csr_mask: u8) -> Self {
-        Self::with_tables(frame, saved_csr_mask, &[])
+        Self::with_tables(frame, saved_csr_mask, 64, &[])
     }
 
-    /// Sites of a function with jump tables `tables`.
-    pub(in crate::encode) fn with_tables(frame: u32, saved_csr_mask: u8, tables: &[JumpTable]) -> Self {
+    /// Sites of a function with `num_labels` labels and jump tables `tables`.
+    pub(in crate::encode) fn with_tables(frame: u32, saved_csr_mask: u8, num_labels: u32, tables: &[JumpTable]) -> Self {
         Self {
             frame,
             saved_csr_mask,
             in_cold: false,
             cold_start: usize::MAX,
+            num_labels,
             tables: tables.to_vec(),
             flow: super::flow::Flow::empty(),
             relocs: Vec::new(),
@@ -158,7 +161,7 @@ impl Sites {
     /// Update the label index and the cold-section flag for a step starting at `i`.
     pub(in crate::encode) fn sync(&mut self, ops: &[MachOp], i: usize) {
         if i == 0 {
-            self.flow = super::flow::Flow::of_ops(ops, &self.tables);
+            self.flow = super::flow::Flow::new(ops, self.num_labels, &self.tables);
         }
         if !self.in_cold {
             if i == 0 {

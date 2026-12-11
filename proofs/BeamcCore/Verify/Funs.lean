@@ -1837,6 +1837,1103 @@ def encode.payload_free_prim_opcode
     else ok none
   else ok none
 
+/-- [beamc_core::encode::native::flow::BUDGET]
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[global_simps, irreducible]
+def encode.native.flow.BUDGET : Std.Usize := 64#usize
+
+/-- [beamc_core::encode::native::flow::END]
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[global_simps, irreducible]
+def encode.native.flow.END : Std.Usize := core.num.Usize.MAX
+
+/-- [beamc_core::encode::native::flow::LIVE]
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[global_simps, irreducible]
+def encode.native.flow.LIVE : Result Std.Usize := core.num.Usize.MAX - 1#usize
+
+/-- [beamc_core::encode::native::flow::label_of]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.label_of (op : mach.MachOp) : Result Std.Usize := do
+  match op with
+  | mach.MachOp.Label l => ok (UScalar.cast .Usize l)
+  | mach.MachOp.MovRR _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.MovRI _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.Load _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.Store _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.Lea _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.AluRR _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.AluRI _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.MulOvf _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.Shift _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.CmpRR _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.CmpRI _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.SetCC _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.Jmp _ => ok core.num.Usize.MAX
+  | mach.MachOp.Jcc _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.DivRem _ => ok core.num.Usize.MAX
+  | mach.MachOp.CallFunc _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.CallRt _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.TailJmpFunc _ => ok core.num.Usize.MAX
+  | mach.MachOp.GrowStack _ => ok core.num.Usize.MAX
+  | mach.MachOp.FrameEnter _ => ok core.num.Usize.MAX
+  | mach.MachOp.FrameExit _ => ok core.num.Usize.MAX
+  | mach.MachOp.Ret => ok core.num.Usize.MAX
+  | mach.MachOp.Trap => ok core.num.Usize.MAX
+  | mach.MachOp.LeaSym _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.PrimDesc _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.CallInd _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.TailJmpInd _ => ok core.num.Usize.MAX
+  | mach.MachOp.LoadIdx _ _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.Bswap _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.RorRI _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.FloatBin _ _ _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.FloatSqrt _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.FloatNeg _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.IntToFloat _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.FloatToInt _ _ => ok core.num.Usize.MAX
+  | mach.MachOp.FloatCmp _ _ => ok core.num.Usize.MAX
+
+/-- [beamc_core::encode::native::flow::bind_pos]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.bind_pos
+  (pos : Slice Std.Usize) (li : Std.Usize) (k : Std.Usize) :
+  Result (Slice Std.Usize)
+  := do
+  let i := Slice.len pos
+  if li < i
+  then Slice.update pos li k
+  else ok pos
+
+/-- [beamc_core::encode::native::flow::label_positions]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop_body]
+def encode.native.flow.label_positions_loop.body
+  (ops : Slice mach.MachOp) (pos : alloc.vec.Vec Std.Usize) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Std.Usize) (alloc.vec.Vec
+    Std.Usize))
+  := do
+  let i := Slice.len ops
+  if k < i
+  then
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut pos)
+    let mo ← Slice.index_usize ops k
+    let i1 ← encode.native.flow.label_of mo
+    let s1 ← encode.native.flow.bind_pos s i1 k
+    let k1 ← k + 1#usize
+    let pos1 := deref_mut_back s1
+    ok (cont (pos1, k1))
+  else ok (done pos)
+
+/-- [beamc_core::encode::native::flow::label_positions]: loop 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop]
+def encode.native.flow.label_positions_loop
+  (ops : Slice mach.MachOp) (pos : alloc.vec.Vec Std.Usize) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  loop
+    (fun (pos1, k1) => encode.native.flow.label_positions_loop.body ops pos1
+      k1)
+    (pos, k)
+
+/-- [beamc_core::encode::native::flow::label_positions]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.label_positions
+  (ops : Slice mach.MachOp) (num_labels : Std.U32) :
+  Result (alloc.vec.Vec Std.Usize)
+  := do
+  let i ← lift (UScalar.cast .Usize num_labels)
+  let pos := alloc.vec.Vec.with_capacity Std.Usize i
+  let i1 ← lift (UScalar.cast .Usize num_labels)
+  let pos1 ←
+    alloc.vec.Vec.resize core.clone.CloneUsize pos i1 core.num.Usize.MAX
+  encode.native.flow.label_positions_loop ops pos1 0#usize
+
+/-- [beamc_core::encode::native::flow::{beamc_core::encode::native::flow::Flow}::new]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.native.flow.Flow.new_loop.body
+  (ops : Slice mach.MachOp) (tables : Slice mach.JumpTable)
+  (label_pos : alloc.vec.Vec Std.Usize) (dispatch_at : alloc.vec.Vec Std.Usize)
+  (targets : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (poisoned : Bool)
+  (t : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × (alloc.vec.Vec
+    (alloc.vec.Vec Std.U32)) × Bool × Std.Usize) ((alloc.vec.Vec Std.Usize)
+    × (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × Bool))
+  := do
+  let i := Slice.len tables
+  if t < i
+  then
+    let jt ← Slice.index_usize tables t
+    let d ← lift (UScalar.cast .Usize jt.dispatch)
+    let i1 := alloc.vec.Vec.len label_pos
+    let «at» ←
+      if d < i1
+      then
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+            label_pos d
+        if i2 != core.num.Usize.MAX
+        then i2 + 1#usize
+        else ok core.num.Usize.MAX
+      else ok core.num.Usize.MAX
+    let i2 := Slice.len ops
+    let poisoned1 ←
+      if «at» >= i2
+      then ok true
+      else
+        do
+        let mo ← Slice.index_usize ops «at»
+        let b ←
+          match mo with
+          | mach.MachOp.Label _ => ok false
+          | mach.MachOp.MovRR _ _ => ok false
+          | mach.MachOp.MovRI _ _ => ok false
+          | mach.MachOp.Load _ _ _ => ok false
+          | mach.MachOp.Store _ _ _ => ok false
+          | mach.MachOp.Lea _ _ _ => ok false
+          | mach.MachOp.AluRR _ _ _ => ok false
+          | mach.MachOp.AluRI _ _ _ => ok false
+          | mach.MachOp.MulOvf _ _ => ok false
+          | mach.MachOp.Shift _ _ _ => ok false
+          | mach.MachOp.CmpRR _ _ => ok false
+          | mach.MachOp.CmpRI _ _ => ok false
+          | mach.MachOp.SetCC _ _ => ok false
+          | mach.MachOp.Jmp _ => ok false
+          | mach.MachOp.Jcc _ _ => ok false
+          | mach.MachOp.DivRem _ => ok false
+          | mach.MachOp.CallFunc _ _ => ok false
+          | mach.MachOp.CallRt _ _ => ok false
+          | mach.MachOp.TailJmpFunc _ => ok false
+          | mach.MachOp.GrowStack _ => ok false
+          | mach.MachOp.FrameEnter _ => ok false
+          | mach.MachOp.FrameExit _ => ok false
+          | mach.MachOp.Ret => ok false
+          | mach.MachOp.Trap => ok false
+          | mach.MachOp.LeaSym _ _ => ok false
+          | mach.MachOp.PrimDesc _ _ => ok false
+          | mach.MachOp.CallInd _ _ => ok false
+          | mach.MachOp.TailJmpInd _ => ok true
+          | mach.MachOp.LoadIdx _ _ _ _ => ok false
+          | mach.MachOp.Bswap _ _ => ok false
+          | mach.MachOp.RorRI _ _ => ok false
+          | mach.MachOp.FloatBin _ _ _ _ => ok false
+          | mach.MachOp.FloatSqrt _ _ => ok false
+          | mach.MachOp.FloatNeg _ _ => ok false
+          | mach.MachOp.IntToFloat _ _ => ok false
+          | mach.MachOp.FloatToInt _ _ => ok false
+          | mach.MachOp.FloatCmp _ _ => ok false
+        if b
+        then ok poisoned
+        else ok true
+    let dispatch_at1 ← alloc.vec.Vec.push dispatch_at «at»
+    let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 jt.targets
+    let targets1 ← alloc.vec.Vec.push targets v
+    let t1 ← t + 1#usize
+    ok (cont (dispatch_at1, targets1, poisoned1, t1))
+  else ok (done (dispatch_at, targets, poisoned))
+
+/-- [beamc_core::encode::native::flow::{beamc_core::encode::native::flow::Flow}::new]: loop 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.native.flow.Flow.new_loop
+  (ops : Slice mach.MachOp) (tables : Slice mach.JumpTable)
+  (label_pos : alloc.vec.Vec Std.Usize) (dispatch_at : alloc.vec.Vec Std.Usize)
+  (targets : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (poisoned : Bool)
+  (t : Std.Usize) :
+  Result ((alloc.vec.Vec Std.Usize) × (alloc.vec.Vec (alloc.vec.Vec Std.U32))
+    × Bool)
+  := do
+  loop
+    (fun (dispatch_at1, targets1, poisoned1, t1) =>
+      encode.native.flow.Flow.new_loop.body ops tables label_pos dispatch_at1
+      targets1 poisoned1 t1)
+    (dispatch_at, targets, poisoned, t)
+
+/-- [beamc_core::encode::native::flow::{beamc_core::encode::native::flow::Flow}::new]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs'
+    Visibility: public -/
+def encode.native.flow.Flow.new
+  (ops : Slice mach.MachOp) (num_labels : Std.U32)
+  (tables : Slice mach.JumpTable) :
+  Result encode.native.flow.Flow
+  := do
+  let label_pos ← encode.native.flow.label_positions ops num_labels
+  let i := Slice.len tables
+  let dispatch_at := alloc.vec.Vec.with_capacity Std.Usize i
+  let i1 := Slice.len tables
+  let targets := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U32) i1
+  let (dispatch_at1, targets1, poisoned) ←
+    encode.native.flow.Flow.new_loop ops tables label_pos dispatch_at targets
+      false 0#usize
+  ok { label_pos, dispatch_at := dispatch_at1, targets := targets1, poisoned }
+
+/-- [beamc_core::encode::native::flow::dispatch_table]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop_body]
+def encode.native.flow.dispatch_table_loop.body
+  (flow : encode.native.flow.Flow) (k : Std.Usize) (found : Std.Usize)
+  (t : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i := alloc.vec.Vec.len flow.dispatch_at
+  if t < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        flow.dispatch_at t
+    let found1 ← if i1 = k
+                   then ok t
+                   else ok found
+    let t1 ← t + 1#usize
+    ok (cont (found1, t1))
+  else ok (done found)
+
+/-- [beamc_core::encode::native::flow::dispatch_table]: loop 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop]
+def encode.native.flow.dispatch_table_loop
+  (flow : encode.native.flow.Flow) (k : Std.Usize) (found : Std.Usize)
+  (t : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (found1, t1) => encode.native.flow.dispatch_table_loop.body flow k
+      found1 t1)
+    (found, t)
+
+/-- [beamc_core::encode::native::flow::dispatch_table]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[reducible]
+def encode.native.flow.dispatch_table
+  (flow : encode.native.flow.Flow) (k : Std.Usize) : Result Std.Usize := do
+  encode.native.flow.dispatch_table_loop flow k core.num.Usize.MAX 0#usize
+
+/-- [beamc_core::encode::native::flow::enqueue_label]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.enqueue_label
+  (flow : encode.native.flow.Flow) (l : Std.U32)
+  (queue : alloc.vec.Vec Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.Usize))
+  := do
+  let li ← lift (UScalar.cast .Usize l)
+  let i := alloc.vec.Vec.len flow.label_pos
+  if li < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        flow.label_pos li
+    if i1 != core.num.Usize.MAX
+    then let queue1 ← alloc.vec.Vec.push queue i1
+         ok (true, queue1)
+    else ok (false, queue)
+  else ok (false, queue)
+
+/-- [beamc_core::encode::native::flow::enqueue_table]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop_body]
+def encode.native.flow.enqueue_table_loop.body
+  (flow : encode.native.flow.Flow) (t : Std.Usize)
+  (queue : alloc.vec.Vec Std.Usize) (ok1 : Bool) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × Bool × Std.Usize) (Bool ×
+    (alloc.vec.Vec Std.Usize)))
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) flow.targets t
+  let i := alloc.vec.Vec.len v
+  if j < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v j
+    let (b, queue1) ← encode.native.flow.enqueue_label flow i1 queue
+    let ok2 ← if b
+                then ok ok1
+                else ok false
+    let j1 ← j + 1#usize
+    ok (cont (queue1, ok2, j1))
+  else ok (done (ok1, queue))
+
+/-- [beamc_core::encode::native::flow::enqueue_table]: loop 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop]
+def encode.native.flow.enqueue_table_loop
+  (flow : encode.native.flow.Flow) (t : Std.Usize)
+  (queue : alloc.vec.Vec Std.Usize) (ok1 : Bool) (j : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.Usize))
+  := do
+  loop
+    (fun (queue1, ok2, j1) => encode.native.flow.enqueue_table_loop.body flow t
+      queue1 ok2 j1)
+    (queue, ok1, j)
+
+/-- [beamc_core::encode::native::flow::enqueue_table]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[reducible]
+def encode.native.flow.enqueue_table
+  (flow : encode.native.flow.Flow) (t : Std.Usize)
+  (queue : alloc.vec.Vec Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.Usize))
+  := do
+  encode.native.flow.enqueue_table_loop flow t queue true 0#usize
+
+/-- [beamc_core::encode::native::flow::visited]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop_body]
+def encode.native.flow.visited_loop.body
+  (seen : Slice Std.Usize) (k : Std.Usize) (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len seen
+  if j < i
+  then
+    let i1 ← Slice.index_usize seen j
+    let found1 ← if i1 = k
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::encode::native::flow::visited]: loop 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop]
+def encode.native.flow.visited_loop
+  (seen : Slice Std.Usize) (k : Std.Usize) (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => encode.native.flow.visited_loop.body seen k found1 j1)
+    (found, j)
+
+/-- [beamc_core::encode::native::flow::visited]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[reducible]
+def encode.native.flow.visited
+  (seen : Slice Std.Usize) (k : Std.Usize) : Result Bool := do
+  encode.native.flow.visited_loop seen k false 0#usize
+
+/-- [beamc_core::encode::native::flow::flags_effect]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.flags_effect
+  (op : mach.MachOp) (x86 : Bool) : Result Std.U8 := do
+  match op with
+  | mach.MachOp.Label _ => ok 0#u8
+  | mach.MachOp.MovRR _ _ => ok 0#u8
+  | mach.MachOp.MovRI _ _ => ok 0#u8
+  | mach.MachOp.Load _ _ _ => ok 0#u8
+  | mach.MachOp.Store _ _ _ => ok 0#u8
+  | mach.MachOp.Lea _ _ _ => ok 0#u8
+  | mach.MachOp.AluRR op1 _ _ =>
+    if x86
+    then ok 2#u8
+    else
+      match op1 with
+      | mach.AluOp.Add => ok 2#u8
+      | mach.AluOp.Sub => ok 2#u8
+      | mach.AluOp.And => ok 0#u8
+      | mach.AluOp.Or => ok 0#u8
+      | mach.AluOp.Xor => ok 0#u8
+      | mach.AluOp.Mul => ok 0#u8
+  | mach.MachOp.AluRI op1 _ _ =>
+    if x86
+    then ok 2#u8
+    else
+      match op1 with
+      | mach.AluOp.Add => ok 2#u8
+      | mach.AluOp.Sub => ok 2#u8
+      | mach.AluOp.And => ok 0#u8
+      | mach.AluOp.Or => ok 0#u8
+      | mach.AluOp.Xor => ok 0#u8
+      | mach.AluOp.Mul => ok 0#u8
+  | mach.MachOp.MulOvf _ _ => ok 2#u8
+  | mach.MachOp.Shift _ _ amt =>
+    if x86
+    then let i ← lift (amt &&& 63#u8)
+         if i != 0#u8
+         then ok 2#u8
+         else ok 0#u8
+    else ok 0#u8
+  | mach.MachOp.CmpRR _ _ => ok 2#u8
+  | mach.MachOp.CmpRI _ _ => ok 2#u8
+  | mach.MachOp.SetCC _ _ => ok 1#u8
+  | mach.MachOp.Jmp _ => ok 0#u8
+  | mach.MachOp.Jcc _ _ => ok 1#u8
+  | mach.MachOp.DivRem _ => ok 0#u8
+  | mach.MachOp.CallFunc _ _ => ok 2#u8
+  | mach.MachOp.CallRt _ _ => ok 2#u8
+  | mach.MachOp.TailJmpFunc _ => ok 0#u8
+  | mach.MachOp.GrowStack _ => ok 2#u8
+  | mach.MachOp.FrameEnter _ => ok 0#u8
+  | mach.MachOp.FrameExit _ => ok 0#u8
+  | mach.MachOp.Ret => ok 0#u8
+  | mach.MachOp.Trap => ok 0#u8
+  | mach.MachOp.LeaSym _ _ => ok 0#u8
+  | mach.MachOp.PrimDesc _ _ => ok 0#u8
+  | mach.MachOp.CallInd _ _ => ok 2#u8
+  | mach.MachOp.TailJmpInd _ => ok 0#u8
+  | mach.MachOp.LoadIdx _ _ _ _ => ok 0#u8
+  | mach.MachOp.Bswap _ _ => ok 0#u8
+  | mach.MachOp.RorRI _ _ => ok 0#u8
+  | mach.MachOp.FloatBin _ _ _ _ => ok 0#u8
+  | mach.MachOp.FloatSqrt _ _ => ok 0#u8
+  | mach.MachOp.FloatNeg _ _ => ok 0#u8
+  | mach.MachOp.IntToFloat _ _ => ok 0#u8
+  | mach.MachOp.FloatToInt _ _ => ok 0#u8
+  | mach.MachOp.FloatCmp _ _ => ok 2#u8
+
+/-- [beamc_core::encode::native::flow::reads_reg]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.reads_reg
+  (op : mach.MachOp) (r : Std.U8) : Result Bool := do
+  match op with
+  | mach.MachOp.Label _ => ok false
+  | mach.MachOp.MovRR _ src => ok (src = r)
+  | mach.MachOp.MovRI _ _ => ok false
+  | mach.MachOp.Load _ base _ => ok (base = r)
+  | mach.MachOp.Store src base _ => if src = r
+                                    then ok true
+                                    else ok (base = r)
+  | mach.MachOp.Lea _ base _ => ok (base = r)
+  | mach.MachOp.AluRR _ dst src => if dst = r
+                                   then ok true
+                                   else ok (src = r)
+  | mach.MachOp.AluRI _ dst _ => ok (dst = r)
+  | mach.MachOp.MulOvf dst src => if dst = r
+                                  then ok true
+                                  else ok (src = r)
+  | mach.MachOp.Shift _ dst _ => ok (dst = r)
+  | mach.MachOp.CmpRR a b => if a = r
+                             then ok true
+                             else ok (b = r)
+  | mach.MachOp.CmpRI a _ => ok (a = r)
+  | mach.MachOp.SetCC _ _ => ok false
+  | mach.MachOp.Jmp _ => ok false
+  | mach.MachOp.Jcc _ _ => ok false
+  | mach.MachOp.DivRem _ => ok true
+  | mach.MachOp.CallFunc _ _ => ok false
+  | mach.MachOp.CallRt _ _ => ok false
+  | mach.MachOp.TailJmpFunc _ => ok false
+  | mach.MachOp.GrowStack _ => ok false
+  | mach.MachOp.FrameEnter _ => ok true
+  | mach.MachOp.FrameExit _ => ok false
+  | mach.MachOp.Ret => ok false
+  | mach.MachOp.Trap => ok false
+  | mach.MachOp.LeaSym _ _ => ok false
+  | mach.MachOp.PrimDesc _ _ => ok false
+  | mach.MachOp.CallInd reg _ => ok (reg = r)
+  | mach.MachOp.TailJmpInd _ => ok true
+  | mach.MachOp.LoadIdx _ base index _ =>
+    if base = r
+    then ok true
+    else ok (index = r)
+  | mach.MachOp.Bswap dst _ => ok (dst = r)
+  | mach.MachOp.RorRI dst _ => ok (dst = r)
+  | mach.MachOp.FloatBin _ _ lhs rhs =>
+    if lhs = r
+    then ok true
+    else ok (rhs = r)
+  | mach.MachOp.FloatSqrt _ src => ok (src = r)
+  | mach.MachOp.FloatNeg _ src => ok (src = r)
+  | mach.MachOp.IntToFloat _ src => ok (src = r)
+  | mach.MachOp.FloatToInt _ src => ok (src = r)
+  | mach.MachOp.FloatCmp a b => if a = r
+                                then ok true
+                                else ok (b = r)
+
+/-- [beamc_core::encode::native::flow::writes_reg]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.writes_reg
+  (op : mach.MachOp) (r : Std.U8) : Result Bool := do
+  match op with
+  | mach.MachOp.Label _ => ok false
+  | mach.MachOp.MovRR dst _ => ok (dst = r)
+  | mach.MachOp.MovRI dst _ => ok (dst = r)
+  | mach.MachOp.Load dst _ _ => ok (dst = r)
+  | mach.MachOp.Store _ _ _ => ok false
+  | mach.MachOp.Lea dst _ _ => ok (dst = r)
+  | mach.MachOp.AluRR _ _ _ => ok false
+  | mach.MachOp.AluRI _ _ _ => ok false
+  | mach.MachOp.MulOvf _ _ => ok false
+  | mach.MachOp.Shift _ _ _ => ok false
+  | mach.MachOp.CmpRR _ _ => ok false
+  | mach.MachOp.CmpRI _ _ => ok false
+  | mach.MachOp.SetCC _ dst => ok (dst = r)
+  | mach.MachOp.Jmp _ => ok false
+  | mach.MachOp.Jcc _ _ => ok false
+  | mach.MachOp.DivRem _ => ok false
+  | mach.MachOp.CallFunc _ _ => ok true
+  | mach.MachOp.CallRt _ _ => ok true
+  | mach.MachOp.TailJmpFunc _ => ok false
+  | mach.MachOp.GrowStack _ => ok true
+  | mach.MachOp.FrameEnter _ => ok false
+  | mach.MachOp.FrameExit _ => ok false
+  | mach.MachOp.Ret => ok false
+  | mach.MachOp.Trap => ok false
+  | mach.MachOp.LeaSym dst _ => ok (dst = r)
+  | mach.MachOp.PrimDesc dst _ => ok (dst = r)
+  | mach.MachOp.CallInd reg _ => ok (reg != r)
+  | mach.MachOp.TailJmpInd _ => ok false
+  | mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | mach.MachOp.Bswap _ _ => ok false
+  | mach.MachOp.RorRI _ _ => ok false
+  | mach.MachOp.FloatBin _ _ _ _ => ok false
+  | mach.MachOp.FloatSqrt _ _ => ok false
+  | mach.MachOp.FloatNeg _ _ => ok false
+  | mach.MachOp.IntToFloat _ _ => ok false
+  | mach.MachOp.FloatToInt _ _ => ok false
+  | mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::encode::native::flow::visit]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.visit
+  (ops : Slice mach.MachOp) (flow : encode.native.flow.Flow) (x86 : Bool)
+  (reg : Std.U8) (k : Std.Usize) (queue : alloc.vec.Vec Std.Usize) :
+  Result (Std.Usize × (alloc.vec.Vec Std.Usize))
+  := do
+  let op ← Slice.index_usize ops k
+  if reg = core.num.U8.MAX
+  then
+    let fx ← encode.native.flow.flags_effect op x86
+    if fx = 1#u8
+    then let i ← encode.native.flow.LIVE
+         ok (i, queue)
+    else
+      if fx = 2#u8
+      then ok (encode.native.flow.END, queue)
+      else
+        match op with
+        | mach.MachOp.Label _ => let i ← k + 1#usize
+                                 ok (i, queue)
+        | mach.MachOp.MovRR _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.MovRI _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.Load _ _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.Store _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.Lea _ _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.AluRR _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.AluRI _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.MulOvf _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.Shift _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.CmpRR _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.CmpRI _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.SetCC _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.Jmp label =>
+          let (b, queue1) ← encode.native.flow.enqueue_label flow label queue
+          if b
+          then ok (encode.native.flow.END, queue1)
+          else let i ← encode.native.flow.LIVE
+               ok (i, queue1)
+        | mach.MachOp.Jcc _ label =>
+          let (b, queue1) ← encode.native.flow.enqueue_label flow label queue
+          if b
+          then let i ← k + 1#usize
+               ok (i, queue1)
+          else let i ← encode.native.flow.LIVE
+               ok (i, queue1)
+        | mach.MachOp.DivRem _ => let i ← k + 1#usize
+                                  ok (i, queue)
+        | mach.MachOp.CallFunc _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.CallRt _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.TailJmpFunc _ => ok (encode.native.flow.END, queue)
+        | mach.MachOp.GrowStack _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.FrameEnter _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.FrameExit _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.Ret => ok (encode.native.flow.END, queue)
+        | mach.MachOp.Trap => ok (encode.native.flow.END, queue)
+        | mach.MachOp.LeaSym _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.PrimDesc _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.CallInd _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.TailJmpInd _ =>
+          let t ← encode.native.flow.dispatch_table flow k
+          if t = core.num.Usize.MAX
+          then ok (encode.native.flow.END, queue)
+          else
+            let (b, queue1) ← encode.native.flow.enqueue_table flow t queue
+            if b
+            then ok (encode.native.flow.END, queue1)
+            else let i ← encode.native.flow.LIVE
+                 ok (i, queue1)
+        | mach.MachOp.LoadIdx _ _ _ _ => let i ← k + 1#usize
+                                         ok (i, queue)
+        | mach.MachOp.Bswap _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.RorRI _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.FloatBin _ _ _ _ => let i ← k + 1#usize
+                                          ok (i, queue)
+        | mach.MachOp.FloatSqrt _ _ => let i ← k + 1#usize
+                                       ok (i, queue)
+        | mach.MachOp.FloatNeg _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.IntToFloat _ _ => let i ← k + 1#usize
+                                        ok (i, queue)
+        | mach.MachOp.FloatToInt _ _ => let i ← k + 1#usize
+                                        ok (i, queue)
+        | mach.MachOp.FloatCmp _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+  else
+    let b ← encode.native.flow.reads_reg op reg
+    if b
+    then let i ← encode.native.flow.LIVE
+         ok (i, queue)
+    else
+      let b1 ← encode.native.flow.writes_reg op reg
+      if b1
+      then ok (encode.native.flow.END, queue)
+      else
+        match op with
+        | mach.MachOp.Label _ => let i ← k + 1#usize
+                                 ok (i, queue)
+        | mach.MachOp.MovRR _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.MovRI _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.Load _ _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.Store _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.Lea _ _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.AluRR _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.AluRI _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.MulOvf _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.Shift _ _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.CmpRR _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.CmpRI _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.SetCC _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.Jmp label =>
+          let (b2, queue1) ←
+            encode.native.flow.enqueue_label flow label queue
+          if b2
+          then ok (encode.native.flow.END, queue1)
+          else let i ← encode.native.flow.LIVE
+               ok (i, queue1)
+        | mach.MachOp.Jcc _ label =>
+          let (b2, queue1) ←
+            encode.native.flow.enqueue_label flow label queue
+          if b2
+          then let i ← k + 1#usize
+               ok (i, queue1)
+          else let i ← encode.native.flow.LIVE
+               ok (i, queue1)
+        | mach.MachOp.DivRem _ => let i ← k + 1#usize
+                                  ok (i, queue)
+        | mach.MachOp.CallFunc _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.CallRt _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.TailJmpFunc _ => ok (encode.native.flow.END, queue)
+        | mach.MachOp.GrowStack _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.FrameEnter _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.FrameExit _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.Ret => ok (encode.native.flow.END, queue)
+        | mach.MachOp.Trap => ok (encode.native.flow.END, queue)
+        | mach.MachOp.LeaSym _ _ => let i ← k + 1#usize
+                                    ok (i, queue)
+        | mach.MachOp.PrimDesc _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.CallInd _ _ => let i ← k + 1#usize
+                                     ok (i, queue)
+        | mach.MachOp.TailJmpInd _ =>
+          let t ← encode.native.flow.dispatch_table flow k
+          if t = core.num.Usize.MAX
+          then ok (encode.native.flow.END, queue)
+          else
+            let (b2, queue1) ← encode.native.flow.enqueue_table flow t queue
+            if b2
+            then ok (encode.native.flow.END, queue1)
+            else let i ← encode.native.flow.LIVE
+                 ok (i, queue1)
+        | mach.MachOp.LoadIdx _ _ _ _ => let i ← k + 1#usize
+                                         ok (i, queue)
+        | mach.MachOp.Bswap _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.RorRI _ _ => let i ← k + 1#usize
+                                   ok (i, queue)
+        | mach.MachOp.FloatBin _ _ _ _ => let i ← k + 1#usize
+                                          ok (i, queue)
+        | mach.MachOp.FloatSqrt _ _ => let i ← k + 1#usize
+                                       ok (i, queue)
+        | mach.MachOp.FloatNeg _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+        | mach.MachOp.IntToFloat _ _ => let i ← k + 1#usize
+                                        ok (i, queue)
+        | mach.MachOp.FloatToInt _ _ => let i ← k + 1#usize
+                                        ok (i, queue)
+        | mach.MachOp.FloatCmp _ _ => let i ← k + 1#usize
+                                      ok (i, queue)
+
+/-- [beamc_core::encode::native::flow::search]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop_body]
+def encode.native.flow.search_loop.body
+  (ops : Slice mach.MachOp) (v : alloc.vec.Vec Std.Usize)
+  (v1 : alloc.vec.Vec Std.Usize) (v2 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (live : Bool) (x86 : Bool) (reg : Std.U8) (queue : alloc.vec.Vec Std.Usize)
+  (seen : alloc.vec.Vec Std.Usize) (qi : Std.Usize) (k : Std.Usize)
+  (live1 : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec Std.Usize) × (alloc.vec.Vec Std.Usize)
+    × Std.Usize × Std.Usize × Bool) ((alloc.vec.Vec Std.Usize) × Bool))
+  := do
+  if live1
+  then ok (done (queue, live1))
+  else
+    if k != encode.native.flow.END
+    then
+      let (qi1, k1) ←
+        if k = encode.native.flow.END
+        then
+          do
+          let k2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              Std.Usize) queue qi
+          let qi2 ← qi + 1#usize
+          ok (qi2, k2)
+        else ok (qi, k)
+      let i := Slice.len ops
+      if k1 >= i
+      then ok (cont (queue, seen, qi1, k1, true))
+      else
+        let s := alloc.vec.Vec.deref seen
+        let b ← encode.native.flow.visited s k1
+        if b
+        then ok (cont (queue, seen, qi1, encode.native.flow.END, live1))
+        else
+          let i1 := alloc.vec.Vec.len seen
+          if i1 >= encode.native.flow.BUDGET
+          then ok (cont (queue, seen, qi1, k1, true))
+          else
+            let seen1 ← alloc.vec.Vec.push seen k1
+            let (next, queue1) ←
+              encode.native.flow.visit ops
+                {
+                  label_pos := v,
+                  dispatch_at := v1,
+                  targets := v2,
+                  poisoned := live
+                } x86 reg k1 queue
+            let i2 ← encode.native.flow.LIVE
+            if next = i2
+            then ok (cont (queue1, seen1, qi1, k1, true))
+            else ok (cont (queue1, seen1, qi1, next, live1))
+    else
+      let i := alloc.vec.Vec.len queue
+      if qi < i
+      then
+        let (qi1, k1) ←
+          if k = encode.native.flow.END
+          then
+            do
+            let k2 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.Usize) queue qi
+            let qi2 ← qi + 1#usize
+            ok (qi2, k2)
+          else ok (qi, k)
+        let i1 := Slice.len ops
+        if k1 >= i1
+        then ok (cont (queue, seen, qi1, k1, true))
+        else
+          let s := alloc.vec.Vec.deref seen
+          let b ← encode.native.flow.visited s k1
+          if b
+          then ok (cont (queue, seen, qi1, encode.native.flow.END, live1))
+          else
+            let i2 := alloc.vec.Vec.len seen
+            if i2 >= encode.native.flow.BUDGET
+            then ok (cont (queue, seen, qi1, k1, true))
+            else
+              let seen1 ← alloc.vec.Vec.push seen k1
+              let (next, queue1) ←
+                encode.native.flow.visit ops
+                  {
+                    label_pos := v,
+                    dispatch_at := v1,
+                    targets := v2,
+                    poisoned := live
+                  } x86 reg k1 queue
+              let i3 ← encode.native.flow.LIVE
+              if next = i3
+              then ok (cont (queue1, seen1, qi1, k1, true))
+              else ok (cont (queue1, seen1, qi1, next, live1))
+      else ok (done (queue, live1))
+
+/-- [beamc_core::encode::native::flow::search]: loop 0:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+@[rust_loop]
+def encode.native.flow.search_loop
+  (ops : Slice mach.MachOp) (v : alloc.vec.Vec Std.Usize)
+  (v1 : alloc.vec.Vec Std.Usize) (v2 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (live : Bool) (x86 : Bool) (reg : Std.U8) (queue : alloc.vec.Vec Std.Usize)
+  (seen : alloc.vec.Vec Std.Usize) (qi : Std.Usize) (k : Std.Usize)
+  (live1 : Bool) :
+  Result ((alloc.vec.Vec Std.Usize) × Bool)
+  := do
+  loop
+    (fun (queue1, seen1, qi1, k1, live2) => encode.native.flow.search_loop.body
+      ops v v1 v2 live x86 reg queue1 seen1 qi1 k1 live2)
+    (queue, seen, qi, k, live1)
+
+/-- [beamc_core::encode::native::flow::search]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.search
+  (ops : Slice mach.MachOp) (flow : encode.native.flow.Flow) (x86 : Bool)
+  (reg : Std.U8) (queue : alloc.vec.Vec Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.Usize))
+  := do
+  let (queue1, live) ←
+    encode.native.flow.search_loop ops flow.label_pos flow.dispatch_at
+      flow.targets flow.poisoned x86 reg queue (alloc.vec.Vec.new Std.Usize)
+      0#usize encode.native.flow.END flow.poisoned
+  ok (¬ live, queue1)
+
+/-- [beamc_core::encode::native::flow::successors]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.successors
+  (ops : Slice mach.MachOp) (flow : encode.native.flow.Flow) (k : Std.Usize)
+  (queue : alloc.vec.Vec Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.Usize))
+  := do
+  let mo ← Slice.index_usize ops k
+  match mo with
+  | mach.MachOp.Label _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.MovRR _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.MovRI _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Load _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Store _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Lea _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.AluRR _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.AluRI _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.MulOvf _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Shift _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.CmpRR _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.CmpRI _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.SetCC _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Jmp _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Jcc _ label =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    encode.native.flow.enqueue_label flow label queue1
+  | mach.MachOp.DivRem _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.CallFunc _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.CallRt _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.TailJmpFunc _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.GrowStack _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FrameEnter _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FrameExit _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Ret =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Trap =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.LeaSym _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.PrimDesc _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.CallInd _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.TailJmpInd _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.LoadIdx _ _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.Bswap _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.RorRI _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FloatBin _ _ _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FloatSqrt _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FloatNeg _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.IntToFloat _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FloatToInt _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+  | mach.MachOp.FloatCmp _ _ =>
+    let i ← k + 1#usize
+    let queue1 ← alloc.vec.Vec.push queue i
+    ok (true, queue1)
+
+/-- [beamc_core::encode::native::flow::flags_dead_after]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.flags_dead_after
+  (ops : Slice mach.MachOp) (flow : encode.native.flow.Flow) (x86 : Bool)
+  (k : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len ops
+  if k >= i
+  then ok false
+  else
+    let (b, queue) ←
+      encode.native.flow.successors ops flow k (alloc.vec.Vec.new Std.Usize)
+    if b
+    then
+      let (b1, _) ←
+        encode.native.flow.search ops flow x86 core.num.U8.MAX queue
+      ok b1
+    else ok false
+
+/-- [beamc_core::encode::native::flow::is_scratch]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.is_scratch
+  (x86 : Bool) (reg : Std.U8) : Result Bool := do
+  if x86
+  then if reg = mach.X86_REGS.s0
+       then ok true
+       else ok (reg = mach.X86_REGS.s1)
+  else if reg = mach.A64_REGS.s0
+       then ok true
+       else ok (reg = mach.A64_REGS.s1)
+
+/-- [beamc_core::encode::native::flow::reg_dead_after]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.reg_dead_after
+  (ops : Slice mach.MachOp) (flow : encode.native.flow.Flow) (x86 : Bool)
+  (reg : Std.U8) (k : Std.Usize) :
+  Result Bool
+  := do
+  let b ← encode.native.flow.is_scratch x86 reg
+  if b
+  then
+    let i := Slice.len ops
+    if k >= i
+    then ok false
+    else
+      let (b1, queue) ←
+        encode.native.flow.successors ops flow k (alloc.vec.Vec.new Std.Usize)
+      if b1
+      then
+        let (b2, _) ← encode.native.flow.search ops flow x86 reg queue
+        ok b2
+      else ok false
+  else ok false
+
 /-- [beamc_core::encode::thunk_calls::thunk_call]:
     Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
 def encode.thunk_calls.thunk_call
@@ -3214,6 +4311,189 @@ def encode.verify.a64.rule_rt
   | mach.MachOp.FloatToInt _ _ => ok (core.result.Result.Ok 0#usize, em, state)
   | mach.MachOp.FloatCmp _ _ => ok (core.result.Result.Ok 0#usize, em, state)
 
+/-- [beamc_core::encode::verify::a64::pair_dead_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+@[rust_loop_body]
+def encode.verify.a64.pair_dead_ok_loop.body
+  (ops : Slice mach.MachOp) (last : Std.Usize) (cmp : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if j <= last
+  then
+    let mo ← Slice.index_usize ops j
+    let cmp1 ←
+      match mo with
+      | mach.MachOp.Label _ => ok cmp
+      | mach.MachOp.MovRR _ _ => ok cmp
+      | mach.MachOp.MovRI _ _ => ok cmp
+      | mach.MachOp.Load _ _ _ => ok cmp
+      | mach.MachOp.Store _ _ _ => ok cmp
+      | mach.MachOp.Lea _ _ _ => ok cmp
+      | mach.MachOp.AluRR _ _ _ => ok cmp
+      | mach.MachOp.AluRI _ _ _ => ok cmp
+      | mach.MachOp.MulOvf _ _ => ok cmp
+      | mach.MachOp.Shift _ _ _ => ok cmp
+      | mach.MachOp.CmpRR _ _ => ok cmp
+      | mach.MachOp.CmpRI _ _ => ok true
+      | mach.MachOp.SetCC _ _ => ok cmp
+      | mach.MachOp.Jmp _ => ok cmp
+      | mach.MachOp.Jcc _ _ => ok cmp
+      | mach.MachOp.DivRem _ => ok cmp
+      | mach.MachOp.CallFunc _ _ => ok cmp
+      | mach.MachOp.CallRt _ _ => ok cmp
+      | mach.MachOp.TailJmpFunc _ => ok cmp
+      | mach.MachOp.GrowStack _ => ok cmp
+      | mach.MachOp.FrameEnter _ => ok cmp
+      | mach.MachOp.FrameExit _ => ok cmp
+      | mach.MachOp.Ret => ok cmp
+      | mach.MachOp.Trap => ok cmp
+      | mach.MachOp.LeaSym _ _ => ok cmp
+      | mach.MachOp.PrimDesc _ _ => ok cmp
+      | mach.MachOp.CallInd _ _ => ok cmp
+      | mach.MachOp.TailJmpInd _ => ok cmp
+      | mach.MachOp.LoadIdx _ _ _ _ => ok cmp
+      | mach.MachOp.Bswap _ _ => ok cmp
+      | mach.MachOp.RorRI _ _ => ok cmp
+      | mach.MachOp.FloatBin _ _ _ _ => ok cmp
+      | mach.MachOp.FloatSqrt _ _ => ok cmp
+      | mach.MachOp.FloatNeg _ _ => ok cmp
+      | mach.MachOp.IntToFloat _ _ => ok cmp
+      | mach.MachOp.FloatToInt _ _ => ok cmp
+      | mach.MachOp.FloatCmp _ _ => ok cmp
+    let j1 ← j + 1#usize
+    ok (cont (cmp1, j1))
+  else ok (done cmp)
+
+/-- [beamc_core::encode::verify::a64::pair_dead_ok]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+@[rust_loop]
+def encode.verify.a64.pair_dead_ok_loop
+  (ops : Slice mach.MachOp) (last : Std.Usize) (cmp : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (cmp1, j1) => encode.verify.a64.pair_dead_ok_loop.body ops last cmp1
+      j1)
+    (cmp, j)
+
+/-- [beamc_core::encode::verify::a64::pair_dead_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+def encode.verify.a64.pair_dead_ok
+  (ops : Slice mach.MachOp) (flow : encode.native.flow.Flow)
+  (first : Std.Usize) (count : Std.Usize) :
+  Result Bool
+  := do
+  if count = 0#usize
+  then ok false
+  else
+    let i ← first + count
+    let i1 := Slice.len ops
+    if i > i1
+    then ok false
+    else
+      let last ← i - 1#usize
+      let cmp ← encode.verify.a64.pair_dead_ok_loop ops last false first
+      let mo ← Slice.index_usize ops last
+      let ends_jcc ←
+        match mo with
+        | mach.MachOp.Label _ => ok false
+        | mach.MachOp.MovRR _ _ => ok false
+        | mach.MachOp.MovRI _ _ => ok false
+        | mach.MachOp.Load _ _ _ => ok false
+        | mach.MachOp.Store _ _ _ => ok false
+        | mach.MachOp.Lea _ _ _ => ok false
+        | mach.MachOp.AluRR _ _ _ => ok false
+        | mach.MachOp.AluRI _ _ _ => ok false
+        | mach.MachOp.MulOvf _ _ => ok false
+        | mach.MachOp.Shift _ _ _ => ok false
+        | mach.MachOp.CmpRR _ _ => ok false
+        | mach.MachOp.CmpRI _ _ => ok false
+        | mach.MachOp.SetCC _ _ => ok false
+        | mach.MachOp.Jmp _ => ok false
+        | mach.MachOp.Jcc _ _ => ok true
+        | mach.MachOp.DivRem _ => ok false
+        | mach.MachOp.CallFunc _ _ => ok false
+        | mach.MachOp.CallRt _ _ => ok false
+        | mach.MachOp.TailJmpFunc _ => ok false
+        | mach.MachOp.GrowStack _ => ok false
+        | mach.MachOp.FrameEnter _ => ok false
+        | mach.MachOp.FrameExit _ => ok false
+        | mach.MachOp.Ret => ok false
+        | mach.MachOp.Trap => ok false
+        | mach.MachOp.LeaSym _ _ => ok false
+        | mach.MachOp.PrimDesc _ _ => ok false
+        | mach.MachOp.CallInd _ _ => ok false
+        | mach.MachOp.TailJmpInd _ => ok false
+        | mach.MachOp.LoadIdx _ _ _ _ => ok false
+        | mach.MachOp.Bswap _ _ => ok false
+        | mach.MachOp.RorRI _ _ => ok false
+        | mach.MachOp.FloatBin _ _ _ _ => ok false
+        | mach.MachOp.FloatSqrt _ _ => ok false
+        | mach.MachOp.FloatNeg _ _ => ok false
+        | mach.MachOp.IntToFloat _ _ => ok false
+        | mach.MachOp.FloatToInt _ _ => ok false
+        | mach.MachOp.FloatCmp _ _ => ok false
+      let k ← if ends_jcc
+                then ok last
+                else last + 1#usize
+      let flags_ok ←
+        if cmp
+        then encode.native.flow.flags_dead_after ops flow false k
+        else ok true
+      let reg_ok ←
+        if cmp
+        then
+          if ends_jcc
+          then
+            if count >= 3#usize
+            then
+              do
+              let i2 ← last - 1#usize
+              let mo1 ← Slice.index_usize ops i2
+              match mo1 with
+              | mach.MachOp.Label _ => ok false
+              | mach.MachOp.MovRR _ _ => ok false
+              | mach.MachOp.MovRI _ _ => ok false
+              | mach.MachOp.Load _ _ _ => ok false
+              | mach.MachOp.Store _ _ _ => ok false
+              | mach.MachOp.Lea _ _ _ => ok false
+              | mach.MachOp.AluRR _ _ _ => ok false
+              | mach.MachOp.AluRI _ _ _ => ok false
+              | mach.MachOp.MulOvf _ _ => ok false
+              | mach.MachOp.Shift _ _ _ => ok false
+              | mach.MachOp.CmpRR _ _ => ok false
+              | mach.MachOp.CmpRI a _ =>
+                encode.native.flow.reg_dead_after ops flow false a last
+              | mach.MachOp.SetCC _ _ => ok false
+              | mach.MachOp.Jmp _ => ok false
+              | mach.MachOp.Jcc _ _ => ok false
+              | mach.MachOp.DivRem _ => ok false
+              | mach.MachOp.CallFunc _ _ => ok false
+              | mach.MachOp.CallRt _ _ => ok false
+              | mach.MachOp.TailJmpFunc _ => ok false
+              | mach.MachOp.GrowStack _ => ok false
+              | mach.MachOp.FrameEnter _ => ok false
+              | mach.MachOp.FrameExit _ => ok false
+              | mach.MachOp.Ret => ok false
+              | mach.MachOp.Trap => ok false
+              | mach.MachOp.LeaSym _ _ => ok false
+              | mach.MachOp.PrimDesc _ _ => ok false
+              | mach.MachOp.CallInd _ _ => ok false
+              | mach.MachOp.TailJmpInd _ => ok false
+              | mach.MachOp.LoadIdx _ _ _ _ => ok false
+              | mach.MachOp.Bswap _ _ => ok false
+              | mach.MachOp.RorRI _ _ => ok false
+              | mach.MachOp.FloatBin _ _ _ _ => ok false
+              | mach.MachOp.FloatSqrt _ _ => ok false
+              | mach.MachOp.FloatNeg _ _ => ok false
+              | mach.MachOp.IntToFloat _ _ => ok false
+              | mach.MachOp.FloatToInt _ _ => ok false
+              | mach.MachOp.FloatCmp _ _ => ok false
+            else ok true
+          else ok true
+        else ok true
+      ok (flags_ok && reg_ok)
+
 /-- [beamc_core::encode::verify::a64::rule_pair]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 def encode.verify.a64.rule_pair
@@ -3225,10 +4505,26 @@ def encode.verify.a64.rule_pair
   := do
   let first ← lift (UScalar.cast .Usize step.first)
   let s := alloc.vec.Vec.deref f.ops
-  let (i, ae, os, v) ←
+  let (c, ae, os, v) ←
     encode.native.a64_pairs.emit_pair em.e em.st em.tbz s first state.flow
       (first >= state.cold_start)
-  ok (core.result.Result.Ok i, { em with e := ae, st := os, tbz := v }, state)
+  if c > 0#usize
+  then
+    let s1 := alloc.vec.Vec.deref f.ops
+    let b ← encode.verify.a64.pair_dead_ok s1 state.flow first c
+    if b
+    then
+      ok (core.result.Result.Ok c, { em with e := ae, st := os, tbz := v },
+        state)
+    else
+      let ce ←
+        encode.verify.verr (toStr
+          "aarch64: fused pair with live flags or scratch register")
+      ok (core.result.Result.Err ce, { em with e := ae, st := os, tbz := v },
+        state)
+  else
+    ok (core.result.Result.Ok c, { em with e := ae, st := os, tbz := v },
+      state)
 
 /-- [beamc_core::encode::verify::a64::rule_sites]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -23243,7 +24539,8 @@ def encode.verify.prepare_x86
       mach.PhysMachFunction) prog.functions fi
   let s := alloc.vec.Vec.deref f.jump_tables
   let sites ←
-    encode.native.cold_copies.Sites.with_tables f.frame_size f.saved_csr_mask s
+    encode.native.cold_copies.Sites.with_tables f.frame_size f.saved_csr_mask
+      f.num_labels s
   let i := Slice.len steps
   let out := alloc.vec.Vec.with_capacity (Option encode.verify.Expect) i
   let run_err ← encode.verify.verr (toStr "")

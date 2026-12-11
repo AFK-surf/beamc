@@ -11,5 +11,3 @@ opaque encode.aarch64.cold_moves.Sites : Type
 /-- [beamc_core::encode::native::cold_copies::Sites] -/
 opaque encode.native.cold_copies.Sites : Type
 
-/-- [beamc_core::encode::native::flow::Flow] -/
-opaque encode.native.flow.Flow : Type

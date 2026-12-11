@@ -150,12 +150,7 @@ opaque encode.native.a64_setup.emit
 /-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::with_tables]:
     Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 123:4-133:5 -/
 opaque encode.native.cold_copies.Sites.with_tables
-  : Std.U32 → Std.U8 → Slice mach.JumpTable → Result encode.native.cold_copies.Sites
-
-/-- [beamc_core::encode::native::flow::{beamc_core::encode::native::flow::Flow}::new]:
-    Source: 'crates/beamc-core/src/encode/native/flow.rs', lines 52:4-65:5 -/
-opaque encode.native.flow.Flow.new
-  : Slice mach.MachOp → Std.U32 → Slice mach.JumpTable → Result encode.native.flow.Flow
+  : Std.U32 → Std.U8 → Std.U32 → Slice mach.JumpTable → Result encode.native.cold_copies.Sites
 
 /-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::sync]:
     Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 150:4-171:5 -/

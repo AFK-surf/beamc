@@ -1024,7 +1024,7 @@ fn encode_function(
     {
         use super::native::x64_outline::{FLAG_COLD, FLAG_IN_LOOP, FLAG_TAIL};
         let mut copies =
-            super::native::cold_copies::Sites::with_tables(f.frame_size, f.saved_csr_mask, &f.jump_tables);
+            super::native::cold_copies::Sites::with_tables(f.frame_size, f.saved_csr_mask, f.num_labels, &f.jump_tables);
         let ops = &f.ops;
         let tables = &f.jump_tables;
         let mut i = 0;

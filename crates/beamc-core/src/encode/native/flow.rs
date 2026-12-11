@@ -8,11 +8,16 @@
 //! the targets of a jump-table dispatch) until the value is written or the path leaves the
 //! function. A read, an unknown label, a path past the last op, a table whose dispatch cannot be
 //! found (`Flow::poisoned`), more than `BUDGET` visited ops, or (for a register) an op that may
-//! read it, is "live". Written in the Aeneas subset.
+//! read it, is "live". A register query is only answered for the target's scratch registers
+//! (`s0` / `s1`); any other register is live.
+//!
+//! Written in the Aeneas subset and extracted with the `verify` slice: `verify_encoded` calls
+//! `flags_dead_after` / `reg_dead_after` itself on every AArch64 fused pair
+//! (`verify::a64::pair_dead_ok`).
 
 use alloc::vec::Vec;
 
-use crate::mach::{AluOp, JumpTable, MachOp};
+use crate::mach::{AluOp, JumpTable, MachOp, A64_REGS, X86_REGS};
 
 /// Ops visited per query before giving up (live).
 const BUDGET: usize = 64;
@@ -35,18 +40,29 @@ pub(in crate::encode) struct Flow {
     pub poisoned: bool,
 }
 
+/// The label `op` binds (`usize::MAX`: none).
+fn label_of(op: &MachOp) -> usize {
+    match op {
+        MachOp::Label(l) => *l as usize,
+        _ => usize::MAX,
+    }
+}
+
+/// Record that label `li` is at `k`, if it has a slot (kept out of the loop of
+/// `label_positions`: Aeneas does not join a conditional write inside it).
+fn bind_pos(pos: &mut [usize], li: usize, k: usize) {
+    if li < pos.len() {
+        pos[li] = k;
+    }
+}
+
 /// The position of each label of `ops` (`num_labels` slots).
 fn label_positions(ops: &[MachOp], num_labels: u32) -> Vec<usize> {
     let mut pos: Vec<usize> = Vec::with_capacity(num_labels as usize);
     pos.resize(num_labels as usize, usize::MAX);
     let mut k = 0;
     while k < ops.len() {
-        if let MachOp::Label(l) = &ops[k] {
-            let li = *l as usize;
-            if li < pos.len() {
-                pos[li] = k;
-            }
-        }
+        bind_pos(&mut pos, label_of(&ops[k]), k);
         k += 1;
     }
     pos
@@ -72,17 +88,17 @@ impl Flow {
         Flow { label_pos, dispatch_at, targets, poisoned }
     }
 
-    /// `new` with as many label slots as the highest bound label needs.
+    /// Tests only: `new` with as many label slots as the highest bound label needs (a
+    /// `Label(u32::MAX)` stays unbound, i.e. live).
+    #[cfg(test)]
     pub fn of_ops(ops: &[MachOp], tables: &[JumpTable]) -> Flow {
         let mut n: u32 = 0;
-        let mut k = 0;
-        while k < ops.len() {
-            if let MachOp::Label(l) = &ops[k] {
-                if *l >= n {
-                    n = if *l == u32::MAX { *l } else { *l + 1 };
+        for op in ops {
+            if let MachOp::Label(l) = op {
+                if *l != u32::MAX && *l >= n {
+                    n = *l + 1;
                 }
             }
-            k += 1;
         }
         Flow::new(ops, n, tables)
     }
@@ -369,21 +385,32 @@ pub(in crate::encode) fn flags_dead_from(ops: &[MachOp], flow: &Flow, x86: bool,
     search(ops, flow, x86, u8::MAX, &mut queue)
 }
 
-/// Register `reg` is dead from position `k` on every path.
-pub(in crate::encode) fn reg_dead_from(ops: &[MachOp], flow: &Flow, reg: u8, k: usize) -> bool {
+/// `reg` is a scratch register (`s0` / `s1`) of the target (`x86`: x86-64, else AArch64): the
+/// only registers whose write a fusion may drop.
+fn is_scratch(x86: bool, reg: u8) -> bool {
+    if x86 {
+        reg == X86_REGS.s0 || reg == X86_REGS.s1
+    } else {
+        reg == A64_REGS.s0 || reg == A64_REGS.s1
+    }
+}
+
+/// Register `reg`, a scratch register of the target, is dead from position `k` on every path.
+pub(in crate::encode) fn reg_dead_from(ops: &[MachOp], flow: &Flow, x86: bool, reg: u8, k: usize) -> bool {
     let mut queue: Vec<usize> = Vec::new();
-    if reg == u8::MAX {
+    if !is_scratch(x86, reg) {
         return false;
     }
     queue.push(k);
-    search(ops, flow, false, reg, &mut queue)
+    search(ops, flow, x86, reg, &mut queue)
 }
 
-/// Register `reg` is dead after op `k` (its successors) on every path.
-pub(in crate::encode) fn reg_dead_after(ops: &[MachOp], flow: &Flow, reg: u8, k: usize) -> bool {
+/// Register `reg`, a scratch register of the target, is dead after op `k` (its successors) on
+/// every path.
+pub(in crate::encode) fn reg_dead_after(ops: &[MachOp], flow: &Flow, x86: bool, reg: u8, k: usize) -> bool {
     let mut queue: Vec<usize> = Vec::new();
-    if reg == u8::MAX || k >= ops.len() || !successors(ops, flow, k, &mut queue) {
+    if !is_scratch(x86, reg) || k >= ops.len() || !successors(ops, flow, k, &mut queue) {
         return false;
     }
-    search(ops, flow, false, reg, &mut queue)
+    search(ops, flow, x86, reg, &mut queue)
 }
