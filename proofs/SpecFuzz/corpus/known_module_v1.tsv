@@ -1,6 +1,6 @@
 # diff_beam.py --seed 20261201 --count 1080 --v1-count 240: accepted mismatches of the v1 section (OTP 29.1.2);
 # the v0 section is known_module.tsv. Rows where Lean agrees with OTP are beamc discrepancies (RT-OTP).
-#SF v1=240 executed=1386 skipped=2 skipped_ids=102019,102020
+#SF v1=240 executed=1388 skipped=0 skipped_ids=-
 # id	OTP	Lean	beamc	label
 102001	["RET", "T(A:74696d656f7574,C(T(A:726573756c74,A:74696d656f7574),C(T(A:6c656674,C(T(A:6d,I:1),[])),[])))"]	["RET", "T(A:74696d656f7574,C(T(A:726573756c74,A:74696d656f7574),C(T(A:6c656674,[]),[])))"]	["RET", "T(A:74696d656f7574,C(T(A:726573756c74,A:74696d656f7574),C(T(A:6c656674,C(T(A:6d,I:1),[])),[])))"]	selective receive: after 0 never polls the world (spec, Front C, #1118)
 102002	["RET", "T(A:74696d656f7574,C(T(A:726573756c74,A:74696d656f7574),C(T(A:6c656674,C(T(A:6d,I:1),C(T(A:6d,I:2),C(T(A:6d,I:3),[])))),[])))"]	["RET", "T(A:74696d656f7574,C(T(A:726573756c74,A:74696d656f7574),C(T(A:6c656674,[]),[])))"]	["RET", "T(A:74696d656f7574,C(T(A:726573756c74,A:74696d656f7574),C(T(A:6c656674,C(T(A:6d,I:1),C(T(A:6d,I:2),C(T(A:6d,I:3),[])))),[])))"]	selective receive: after 0 never polls the world (spec, Front C, #1118)

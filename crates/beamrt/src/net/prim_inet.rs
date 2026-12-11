@@ -7348,10 +7348,13 @@ mod tests {
             match outcome {
                 SendSyncOutcome::Ok => {
                     expected.extend_from_slice(&buf);
-                    if !driver.wr().out.is_empty() {
+                    // Check and read the queue under one guard: the poller may finish writing
+                    // the remainder and dequeue it as soon as the socket becomes writable.
+                    let queued_who = driver.wr().out.front().map(|e| e.who);
+                    if let Some(who) = queued_who {
                         saw_queued_partial = true;
                         // Queued partial write must use silent `who = Eterm::NIL`.
-                        assert_eq!(driver.wr().out.front().unwrap().who, Eterm::NIL);
+                        assert_eq!(who, Eterm::NIL);
                         break;
                     }
                 }
@@ -7367,10 +7370,16 @@ mod tests {
             !expected.is_empty(),
             "must have sent at least one chunk before buffer filled"
         );
-        // If we hit a queued partial write, the next send_sync must fall back while wr.out is non-empty.
+        // If we hit a queued partial write, the next send_sync must fall back while wr.out is
+        // non-empty. The poller may have drained the queue in the meantime, in which case a direct
+        // write is correct; the byte-for-byte check below then proves it did not jump the queue.
         if saw_queued_partial {
             let tiny = crate::heap::make_binary(p, b"x");
-            assert_eq!(driver.send_sync(tiny, false), SendSyncOutcome::Fallback);
+            match driver.send_sync(tiny, false) {
+                SendSyncOutcome::Fallback => {}
+                SendSyncOutcome::Ok => expected.push(b'x'),
+                SendSyncOutcome::Error(e) => panic!("unexpected send_sync error: {e}"),
+            }
         }
 
         // Drain all accepted bytes on peer and verify exact byte-for-byte match (zero duplication).

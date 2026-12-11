@@ -219,7 +219,8 @@ bignum_case() ->
     A = (1 bsl (40000 + binary:decode_unsigned(<<201>>))) + 19,
     B = (1 bsl (36000 + binary:decode_unsigned(<<121>>))) + 11,
     Text = digits(17000, []),
-    Bits = byte_size(binary:copy(<<0>>, 6000000)),
+    %% Under the 64 * 65535 bits an integer may have (OTP's BIG_ARITY_MAX).
+    Bits = byte_size(binary:copy(<<0>>, 4000000)),
     start(bignum),
     Product = A * B,
     A = Product div B,

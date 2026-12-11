@@ -71,6 +71,9 @@ theorem exec_plain (runtime : Runtime World) (p : Program) (s : State World) (in
     split
     · exact plain_waitTimeout runtime s resume _ plain
     · trivial
+  | wait resume =>
+    simp only [exec]
+    exact plain_waitTimeout runtime s resume _ plain
   | redsCheck cost =>
     simp only [exec]
     show Plain (s.charge runtime cost).2.stack

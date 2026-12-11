@@ -12,8 +12,8 @@
 //!    flag-setting ALU/shift ops.
 
 use super::{
-    negate_cond, op_writes, register_allowed, skip_labels, AluOp, Cond, JumpTable, MachOp, RegInfo,
-    FPR_BASE, REG_LIMIT,
+    negate_cond, op_writes, register_allowed, skip_labels, tail_jump_reads, AluOp,
+    Cond, JumpTable, MachOp, RegInfo, FPR_BASE, REG_LIMIT,
 };
 use crate::Target;
 use alloc::vec;
@@ -646,8 +646,9 @@ impl LocalState {
     }
 }
 
-/// Conservative check: returns `true` if `op` may read register `r`.
-fn op_reads_reg(op: &MachOp, r: u8) -> bool {
+/// Conservative check: returns `true` if `op` may read register `r` (`s0` is the scratch
+/// register a dense jump-table dispatch reads as its index).
+fn op_reads_reg(op: &MachOp, r: u8, s0: u8) -> bool {
     match op {
         MachOp::MovRI { .. }
         | MachOp::LeaSym { .. }
@@ -672,14 +673,16 @@ fn op_reads_reg(op: &MachOp, r: u8) -> bool {
         MachOp::CmpRI { a, .. } => *a == r,
         MachOp::LoadIdx { base, index, .. } => *base == r || *index == r,
         MachOp::FloatBin { lhs, rhs, .. } => *lhs == r || *rhs == r,
-        MachOp::TailJmpInd { reg } | MachOp::CallInd { reg, .. } => *reg == r,
+        MachOp::TailJmpInd { reg } => tail_jump_reads(*reg, s0, r),
+        MachOp::CallInd { reg, .. } => *reg == r,
         _ => true,
     }
 }
 
 /// Straight-line liveness check: returns `true` if scratch GPR `r` is overwritten or
 /// reaches an exit/call/trap without being read within 12 ops (skipping `Label`/`FrameExit`).
-fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8) -> bool {
+/// `s0` is the scratch register a dense jump-table dispatch reads as its index.
+fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8, s0: u8) -> bool {
     let limit = if start + 12 < ops.len() {
         start + 12
     } else {
@@ -694,7 +697,8 @@ fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8) -> bool {
             | MachOp::TailJmpFunc { .. }
             | MachOp::CallFunc { .. }
             | MachOp::CallRt { .. } => return true,
-            MachOp::TailJmpInd { reg } | MachOp::CallInd { reg, .. } => return *reg != r,
+            MachOp::TailJmpInd { reg } => return !tail_jump_reads(*reg, s0, r),
+            MachOp::CallInd { reg, .. } => return *reg != r,
             MachOp::Jmp { .. }
             | MachOp::Jcc { .. }
             | MachOp::SetCC { .. }
@@ -702,7 +706,7 @@ fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8) -> bool {
             | MachOp::FrameEnter { .. }
             | MachOp::DivRem { .. } => return false,
             other => {
-                if op_reads_reg(other, r) {
+                if op_reads_reg(other, r, s0) {
                     return false;
                 }
                 let mut all = false;
@@ -746,26 +750,27 @@ fn scratch_dead_after(
             | MachOp::TailJmpFunc { .. }
             | MachOp::CallFunc { .. }
             | MachOp::CallRt { .. } => return true,
-            MachOp::TailJmpInd { reg } | MachOp::CallInd { reg, .. } => return *reg != r,
+            MachOp::TailJmpInd { reg } => return !tail_jump_reads(*reg, ri.s0, r),
+            MachOp::CallInd { reg, .. } => return *reg != r,
             MachOp::Jmp { label } => {
                 let lu = *label as usize;
                 return lu < label_pos.len()
                     && label_pos[lu] != usize::MAX
-                    && scratch_dead_straight(ops, label_pos[lu] + 1, r);
+                    && scratch_dead_straight(ops, label_pos[lu] + 1, r, ri.s0);
             }
             MachOp::Jcc { label, .. } => {
                 let lu = *label as usize;
                 return lu < label_pos.len()
                     && label_pos[lu] != usize::MAX
-                    && scratch_dead_straight(ops, k + 1, r)
-                    && scratch_dead_straight(ops, label_pos[lu] + 1, r);
+                    && scratch_dead_straight(ops, k + 1, r, ri.s0)
+                    && scratch_dead_straight(ops, label_pos[lu] + 1, r, ri.s0);
             }
             MachOp::SetCC { .. }
             | MachOp::GrowStack { .. }
             | MachOp::FrameEnter { .. }
             | MachOp::DivRem { .. } => return false,
             other => {
-                if op_reads_reg(other, r) {
+                if op_reads_reg(other, r, ri.s0) {
                     return false;
                 }
                 let mut all = false;
@@ -1043,7 +1048,7 @@ fn dead_pure_write(ops: &[MachOp], i: usize, ri: PeepholeRegs, label_pos: &[usiz
         return false;
     }
     let next = &ops[i + 1];
-    if op_reads_reg(next, dst) {
+    if op_reads_reg(next, dst, ri.s0) {
         return false;
     }
     let mut all = false;
@@ -2135,6 +2140,36 @@ mod tests {
         assert_eq!(out[0], MachOp::Label(0));
         assert_eq!(out[1], MachOp::TailJmpInd { reg: ri.s0 });
         assert!(out.iter().any(|op| matches!(op, MachOp::CallFunc { func: 0, safepoint: 0 })));
+    }
+
+    #[test]
+    fn keeps_the_dense_jump_table_index_copy() {
+        // A dense dispatch reads `s0` as its index: the copy of the key into `s0` must
+        // survive even when no explicit op reads `s0` before the `TailJmpInd`.
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let ri = reg_info(target);
+            let key = ri.alloc[0];
+            let ops = vec![
+                MachOp::MovRR { dst: ri.s0, src: key },
+                MachOp::CmpRI { a: ri.s0, imm: 10 },
+                MachOp::Jcc { cond: Cond::Ugt, label: 1 },
+                MachOp::Label(0),
+                MachOp::TailJmpInd { reg: ri.s1 },
+                MachOp::Label(1),
+                MachOp::Ret,
+                MachOp::Label(2),
+                MachOp::MovRI { dst: ri.rets[0], imm: 7 },
+                MachOp::Ret,
+            ];
+            let mut targets = vec![1; 10];
+            targets.push(2);
+            let mut tables = vec![JumpTable::dense(0, targets)];
+            let mut nl = 3;
+            let out = run(&ops, &mut tables, &mut nl, &ri, target);
+            let dispatch = out.iter().position(|op| *op == MachOp::Label(0)).unwrap();
+            let copy = MachOp::MovRR { dst: ri.s0, src: key };
+            assert!(out[..dispatch].contains(&copy), "{target:?}: {out:?}");
+        }
     }
 
     #[test]

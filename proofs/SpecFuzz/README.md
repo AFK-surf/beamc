@@ -139,6 +139,53 @@ stack, and the comparison (`norm_term_for_compare` in `diff_beam.py`) drops the 
 (`proofs/scoreboard/SPEC_OTP_PENDING.jsonl`). The F0 hop premise `F0-STACKTRACE` is a different
 item: a proof premise of the F0 hop, not this differential's scope.
 
+## Inline-BIF check
+
+`SpecFuzz/BifCheck.lean` checks OTP's answers for the BIFs beamc inlines against the Lean
+definitions the proofs assume: `BifCallResult` (`Opt/FullPassSound/Fold/BitwiseFacts.lean`) for
+`band`/`bor`/`bxor`/`bnot`/`bsl`/`bsr`, and the spec's `Prim.eval` for `div`/`rem`. Its input
+(`scripts/specfuzz/bifcheck-gen.py`) is the integer answers of `corpus/bif_answers.txt`, edge
+cases and non-integer operands, each evaluated by OTP.
+
+```sh
+scripts/specfuzz/bifcheck.sh <OTP 29.1.2 root>   # exit 0: all AGREE or UNCONSTRAINED; 1: otherwise; 2: bad or empty input
+```
+
+Verdicts: `AGREE`; `MISMATCH`; `UNCONSTRAINED` (OTP raises, and `BifCallResult` describes
+successful returns only); `NOT-EVALUATED` (a left shift of a non-zero operand by more than 2^21
+bits: OTP raises `system_limit` for every such case in the corpus; none should reach this verdict,
+so it fails the check like `MISMATCH`). An input with no `AGREE` verdict is an error (exit 2). Shifts are computed by
+`shift` (`Int.shiftRight`, and the `Nat` power for left shifts), proved equal to
+`erlangShiftLeft` by `shift_sound` in the same file. This check is the acceptance test for
+moving these definitions and their error paths into `Spec/`, where `UNCONSTRAINED` should become
+`AGREE`.
+
+The `element`, `tl`, `byte_size` and `trunc` shape programs (103012-103015) do not test the
+spec: on the Lean side these are BIF calls answered by OTP. They test beamc's inlined code
+against OTP and the exception control flow around the calls.
+
+## Processes killed by a signal
+
+`kill/sfk.erl` kills a process while it waits in `receive` (with and without `after`, trapping
+exits or not) or while it runs a long loop, plus `exit(self(), normal)` and `exit(self(), kill)` (trapping exits or not): `kill/otp.txt` and
+`kill/beamc.txt` are its results on OTP 29.1.2 and beamc (equal except a pid). The spec has no
+outcome for a process killed by a signal, so the victims' bodies run alone on the Lean side
+(`scripts/specfuzz/kill-victims.py`, programs 105000-105005, answers `kill/answers.txt`):
+`kill/lean-main.txt` on main, `kill/lean-wait25.txt` with `wait` 25 (receive without `after`).
+
+| Victim | OTP = beamc | Lean |
+|---|---|---|
+| `receive` without `after` | events [ready]; `killed` / custom reason; `normal` is ignored | blocked after [ready] (main: skipped, opcode 25) |
+| `receive ... after` (2000 in `sfk.erl`, 5000 in the victim program) | events [ready]; `killed` | [ready, timeout], returns: the runner times out at once |
+| trap_exit, then `receive` | custom: gets `{'EXIT', _, custom}`; `kill`: `killed` | `error:undef` before any event: `process_flag` is not a builtin (main: skipped, opcode 25) |
+| long loop | events [a]; `killed` / custom reason, no b | [a, b], returns (one yield) |
+| `exit(self(), normal \| kill)` | events [before]; exits `normal` / `killed` (`kill` also when trapping exits) | [before], then `error:undef`: `exit/2` is not a builtin |
+
+Events before the kill agree wherever the spec runs. The outcomes cannot: the runner's world
+has one process, `wait` only returns arrived/timedOut/blocked, and `spawn*`, `exit/2`, `link`,
+`monitor` and `process_flag` are not builtins of the runner. `exit(self(), _)` is the one
+single-process form.
+
 ## Mutation test
 
 The mutation test checks the differential itself: a single-point change of the reference

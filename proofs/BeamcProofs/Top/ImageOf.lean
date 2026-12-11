@@ -29,9 +29,10 @@ Every address is **relative to the start of `text`** (the code start, `beamc_cod
 (an object whose packed export table or atom table is not decoded yet). The `Image` then has no
 site and no entry, so an agreement with the compiler's image cannot hold by `rfl`.
 
-Do not instantiate `obj` with an object-side `Image` (`Image.ofCompiled tablesObjF0*`) before the
-object's export table is read back: its `entries` are all `none`, so under `BootsAtExports` no
-call can start and every "for each started call" field would hold vacuously.
+An object-side `Image` (`Image.ofCompiled tablesObjF0*`) reads its export rows back from the
+object (`f0_obj_entries`); a table that gives `exports := none` has no entries, and then under
+`BootsAtExports` no call can start and every "for each started call" field holds vacuously: do not
+instantiate `obj` with such a table.
 -/
 import BeamcProofs.Top.Pipeline
 

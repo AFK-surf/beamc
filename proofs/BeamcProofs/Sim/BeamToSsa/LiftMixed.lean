@@ -1854,12 +1854,16 @@ theorem matched_guard (runtime : Runtime World) {core : ssa.SsaProgram}
     exact active
 
 /-- Silent linked instructions before a function body or around an exception
-reader. The path follows inserted reductions checks and transfers edge
-arguments to the next block's parameters, preserving any pending exception. -/
+reader. The path follows inserted reduction checks and heap-check GC safepoints, and
+transfers edge arguments to the next block's parameters, preserving any pending exception. -/
 inductive LandingPrefixAt (program : LiftSsaExt.Program) : Frame → Frame → Nat → Prop
   | done (frame : Frame) : LandingPrefixAt program frame frame 0
   | check {frame final : Frame} {cost count : Nat} :
       program.fetch frame.point = some (.reference (.control (.checkReductions cost))) →
+      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
+      LandingPrefixAt program frame final (count + 1)
+  | safepoint {frame final : Frame} {words count : Nat} :
+      program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) →
       LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
       LandingPrefixAt program frame final (count + 1)
   | jump {frame final : Frame} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {count : Nat} :
@@ -1885,6 +1889,13 @@ theorem LandingPrefix.check {program : LiftSsaExt.Program} {frame final : Frame}
   obtain ⟨count, rest⟩ := rest
   exact ⟨count + 1, .check fetched rest⟩
 
+theorem LandingPrefix.safepoint {program : LiftSsaExt.Program} {frame final : Frame} {words : Nat}
+    (fetched : program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)))
+    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .safepoint fetched rest⟩
+
 theorem LandingPrefix.jump {program : LiftSsaExt.Program} {frame final : Frame}
     {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
     (fetched : program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
@@ -1901,7 +1912,7 @@ theorem LandingPrefix.caught {program : LiftSsaExt.Program} {frame final : Frame
   obtain ⟨_, path⟩ := path
   induction path with
   | done => rfl
-  | check _ _ ih | jump _ _ _ ih => exact ih
+  | check _ _ ih | safepoint _ _ ih | jump _ _ _ ih => exact ih
 
 theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
     (path : LandingPrefixAt program frame final count) (runtime : Runtime World)
@@ -1926,6 +1937,21 @@ theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame}
     · rw [eraseRuntimeEvents_append, silent]
       simp only [State.charge, Spec.charge]
       split <;> rfl
+    · exact process
+  | @safepoint frame final words count fetched rest ih =>
+    have atSafepoint : program.fetch state.frame.point =
+        some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) := by
+      rwa [start]
+    have first : LiftSsaExt.step runtime program state = .next [.evGcSafepoint words] state.advance := by
+      rw [LiftSsaExt.step_of_fetch runtime program state atSafepoint]
+      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Prim.eval, FullSsa.bindResults, State.advance,
+        State.withRegs, State.atPc]
+    have frameAt : state.advance.frame = { frame with point := { frame.point with pc := frame.point.pc + 1 } } := by
+      rw [State.advance, State.atPc, start]
+    obtain ⟨tail, finish, steps, silent, placed, stack, process⟩ := ih state.advance frameAt
+    refine ⟨_, finish, .cons first steps, ?_, placed, stack, ?_⟩
+    · rw [eraseRuntimeEvents_append, silent]
+      rfl
     · exact process
   | @jump frame final edge writes count fetched arguments rest ih =>
     have atJump : program.fetch state.frame.point =
@@ -1975,6 +2001,7 @@ theorem LandingPrefix.append {program : LiftSsaExt.Program} {first middle last :
   induction left with
   | done => exact right
   | check atCheck _ ih => exact LandingPrefix.check atCheck (ih right)
+  | safepoint atSafepoint _ ih => exact LandingPrefix.safepoint atSafepoint (ih right)
   | jump atJump arguments _ ih => exact LandingPrefix.jump atJump arguments (ih right)
 
 theorem LandingPrefixAt.frame_fields {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
@@ -1982,7 +2009,7 @@ theorem LandingPrefixAt.frame_fields {program : LiftSsaExt.Program} {frame final
     final.handlers = frame.handlers ∧ final.caught = frame.caught := by
   induction path with
   | done => exact ⟨rfl, rfl⟩
-  | check _ _ ih | jump _ _ _ ih => exact ih
+  | check _ _ ih | safepoint _ _ ih | jump _ _ _ ih => exact ih
 
 /-- A silent target prefix extended by a landing path stays silent and keeps
 the saved frames, the process world and the handler state. -/

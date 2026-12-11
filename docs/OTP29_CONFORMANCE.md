@@ -247,6 +247,26 @@ A broken invariant of the runtime is reported the same way, as an internal error
 `libbeamrt.a`, the archive every program links, carries the runtime's global allocator. The archive is built by `crates/beamrt-static` (`cargo build --profile runtime -p beamrt-static`). The runtime library itself (`crates/beamrt`, a Rust library) defines none, so Rust hosts that link it keep their own allocator. Those hosts are the compiler's tests and the benchmarks, and in them a failed allocation is Rust's default abort.
 
 
+## Integer size limit
+
+No integer has more than 65535 64-bit digits (OTP's `BIG_ARITY_MAX` on 64-bit,
+`beamrt::bignum::BIG_ARITY_MAX`). Every operation whose integer result would need more raises
+`system_limit`, as OTP's `big_norm` makes it: `+ - *`, `bsl`/`bsr`, `band`/`bor`/`bxor`/`bnot`,
+`binary_to_integer`, `list_to_integer` (with OTP's order of text checks: a text of more than
+4194304 characters, or 1262611 in a base of 10 or more, is `system_limit` before its digits are
+looked at, then a non-digit is `badarg`; a list's first `digits_per_small + 1` digits are read
+as a small first) and `binary:decode_unsigned`; `binary_to_term` of a larger bignum is
+`badarg`, an integer segment of a binary match that would be larger fails the match, and
+`erlang:convert_time_unit/3` and `erlang:time_offset/1` raise `badarg` when the product
+`To * Time` they compute first is past the limit. `crates/beamc-driver/tests/float_fixtures/big_limit.erl` checks this against
+OTP 29.1.2. Where OTP 29.1.2 itself does not hold the limit, beamc does:
+
+| Expression (`W = 64 * 65535`, `Max = 2^W - 1`) | OTP 29.1.2 | beamc |
+| --- | --- | --- |
+| `binary:decode_unsigned(<<1, 0:W>>)` | an integer of 65536 digits (it prints and compares, but `X band X` is `[]` and `binary_to_term(term_to_binary(X))` is `badarg`) | `system_limit` |
+| `(-Max) band -2` | a malformed term (`X < 0` is `false`) | `system_limit` |
+| `<<X:(W + 1)>> = <<1:1, 0:W>>` | segmentation fault | the match fails |
+
 ## Runtime failures (panics, stack overflow)
 
 A broken invariant of the runtime ends the whole instance, as OTP's `erl_exit`/`ERTS_ABORT_EXIT`

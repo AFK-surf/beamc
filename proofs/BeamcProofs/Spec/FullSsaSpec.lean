@@ -51,6 +51,8 @@ inductive Term where
   | callClosure (funOperand : Operand) (args : List Operand) (mode : CallMode)
   | callApply (modOperand funOperand : Operand) (args : List Operand) (mode : CallMode)
   | recvWait (resume : Nat) (timeout : Operand)
+  /-- A receive wait without a timeout: the runtime's `infinity`. -/
+  | recvWaitForever (resume : Nat)
   | checkReductions (cost : Nat)
   | ret (operand : Operand)
   | retMany (operands : List Operand)
@@ -426,6 +428,7 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     match timeout.read s.frame.regs with
     | some val => waitTimeout runtime s resume val
     | none => .stuck
+  | .recvWaitForever resume => waitTimeout runtime s resume (.atom runtime.infinityAtom)
   | .checkReductions cost =>
     let (tr, next) := s.charge runtime cost
     .next tr next.advance

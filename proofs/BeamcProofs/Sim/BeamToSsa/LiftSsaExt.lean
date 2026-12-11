@@ -33,7 +33,7 @@ inductive Primitive where
 /-! The production helpers shared with `CoreToFullSsa.programExt` have one
 definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
 export BeamcProofs.Opt.Extracted.CoreToFullSsa (exceptionClass createBinSegment utfBinSegment
-  createBinWithUtf flagEndian utfEncoding getFloat switchKey isReductionCheck afterReductionHeader handlerAt exceptionTarget callEdge
+  createBinWithUtf flagEndian utfEncoding getFloat switchKey isRuntimeCheck afterReductionHeader handlerAt exceptionTarget callEdge
   rawFailure rawFailure_eq matchStringBits testPrim boolRep)
 export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 

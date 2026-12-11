@@ -14,6 +14,7 @@ import BeamcProofs.Sim.SsaToMach.GCBridge
 import BeamcProofs.Top.F0.RunData
 import BeamcProofs.Top.F0.RunDataA64
 import BeamcProofs.Top.F0.CompiledData
+import BeamcProofs.Top.Obligations
 
 namespace BeamcProofs.Top.F0.EncodedRows
 
@@ -97,8 +98,8 @@ theorem f0_encodedRows_nonvacuous :
 /-- The written object, read back from its bytes (`tablesObjF0`), against the image, x86-64: its
 `.text` section is the image's code followed by the writer's no-op padding to `TEXT_ALIGN` (64
 bytes of alignment, `0x90`), and its stack-map rows are the image's, so `stackMap` agrees. The text
-is unrelocated on both sides (`META-IMAGE` / `TCB-LINK` unchanged). `DriverAgrees` asks
-`obj.text = img.text`, which the real object does not meet because of the padding. -/
+is unrelocated on both sides (`META-IMAGE` / `TCB-LINK` unchanged). `DriverAgrees` takes the
+padding as its `∃ pad` (`f0_obj_driverAgrees`). -/
 theorem f0_obj_agrees_upto_padding :
     tablesObjF0.text.take tablesF0.text.length = tablesF0.text ∧
     (tablesObjF0.text.drop tablesF0.text.length).all (fun b => b == 0x90#u8) = true ∧
@@ -117,6 +118,47 @@ theorem f0_obj_agrees_upto_padding_a64 :
     (Image.ofCompiled tablesObjF0A64).stackMap = (Image.ofCompiled tablesF0A64).stackMap := by
   have hs : tablesObjF0A64.stackMaps = tablesF0A64.stackMaps := by decide
   exact ⟨by decide, by decide, by decide, by simp only [Image.ofCompiled, hs]⟩
+
+/-- The written object's export rows, decoded from its packed export table, are the image's, so
+its `entries` agree (F0 rows.md, 5a). -/
+theorem f0_obj_entries :
+    (Image.ofCompiled tablesObjF0).entries = (Image.ofCompiled tablesF0).entries := by
+  have he : tablesObjF0.exports = tablesF0.exports := by decide
+  simp only [Image.ofCompiled, he]
+
+/-- The same on AArch64. -/
+theorem f0_obj_entries_a64 :
+    (Image.ofCompiled tablesObjF0A64).entries = (Image.ofCompiled tablesF0A64).entries := by
+  have he : tablesObjF0A64.exports = tablesF0A64.exports := by decide
+  simp only [Image.ofCompiled, he]
+
+/-- **`DriverAgrees` on the real object, x86-64**: the object `write_object` writes, read back from
+its bytes (`tablesObjF0`: `.text`, stack-map rows, export rows, `.rela.text`), agrees with the
+compiler's image (`tablesF0`) in every field: its text is the image's followed by the writer's
+padding, its stack-map rows and export entries are the image's, and its relocations are the
+image's with no extra row. -/
+theorem f0_obj_driverAgrees :
+    DriverAgrees (Image.ofCompiled tablesObjF0) (Image.ofCompiled tablesF0) := by
+  refine ⟨⟨tablesObjF0.text.drop tablesF0.text.length, ?_⟩, f0_obj_agrees_upto_padding.2.2.2.2,
+    f0_obj_entries, ⟨[], ?_, by simp⟩⟩
+  · show tablesObjF0.text = tablesF0.text ++ tablesObjF0.text.drop tablesF0.text.length
+    conv_lhs => rw [← List.take_append_drop tablesF0.text.length tablesObjF0.text]
+    rw [f0_obj_agrees_upto_padding.1]
+  · show tablesObjF0.relocs = tablesF0.relocs ++ []
+    rw [List.append_nil]
+    rfl
+
+/-- The same on AArch64. -/
+theorem f0_obj_driverAgrees_a64 :
+    DriverAgrees (Image.ofCompiled tablesObjF0A64) (Image.ofCompiled tablesF0A64) := by
+  refine ⟨⟨tablesObjF0A64.text.drop tablesF0A64.text.length, ?_⟩, f0_obj_agrees_upto_padding_a64.2.2.2,
+    f0_obj_entries_a64, ⟨[], ?_, by simp⟩⟩
+  · show tablesObjF0A64.text = tablesF0A64.text ++ tablesObjF0A64.text.drop tablesF0A64.text.length
+    conv_lhs => rw [← List.take_append_drop tablesF0A64.text.length tablesObjF0A64.text]
+    rw [f0_obj_agrees_upto_padding_a64.1]
+  · show tablesObjF0A64.relocs = tablesF0A64.relocs ++ []
+    rw [List.append_nil]
+    rfl
 
 /-- Row 5, the encoder's part, x86-64: every export of the selected program (`stF0.mach.exports`)
 has an entry in the image, the x-entry the runtime starts a process at. -/

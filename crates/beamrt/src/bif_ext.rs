@@ -1613,12 +1613,8 @@ pub fn binary_decode_unsigned(p: &mut Process, x: &[Eterm]) -> BifResult {
         le.reverse();
     }
     charge(p, le.len());
-    Ok(crate::bignum::from_twos_complement_le(
-        p,
-        &le,
-        le.len() as u64 * 8,
-        false,
-    ))
+    crate::bignum::from_twos_complement_le(p, &le, le.len() as u64 * 8, false)
+        .ok_or_else(Exc::system_limit)
 }
 
 /// `binary:bin_to_list/1,2,3`: the preemptible `binary_to_list/3` walk over the range.

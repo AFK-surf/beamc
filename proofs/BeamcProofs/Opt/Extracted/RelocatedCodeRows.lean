@@ -16,7 +16,7 @@ def HasFallthrough : Block → Prop
   | .prim _
   | .control (.installHandler ..) | .control (.removeTry ..)
   | .control (.landingPad ..) | .control (.finishCatch ..)
-  | .control (.checkReductions ..) | .control (.recvWait ..)
+  | .control (.checkReductions ..) | .control (.recvWait ..) | .control (.recvWaitForever ..)
   | .control (.callDirect ..) | .control (.callWorker ..)
   | .control (.callImport ..) | .control (.callClosure ..) | .control (.callApply ..)
   | .ext _ => True
@@ -27,7 +27,8 @@ preserve the forward-versus-backward distinction. -/
 def JumpTarget (row : Block) (destination : Nat) : Prop :=
   match row with
   | .prim body => destination ∈ body.failBlock
-  | .control (.branch target) | .control (.recvWait target _) => destination = target
+  | .control (.branch target) | .control (.recvWait target _)
+  | .control (.recvWaitForever target) => destination = target
   | .control (.condBr _ yes no) => destination = yes.target ∨ destination = no.target
   | .ext _ => True
   | _ => False
@@ -120,6 +121,9 @@ theorem exec_relocated {World : Type} (layout : PcLayout) (runtime : Runtime Wor
       cases timeout.read state.frame.regs
       · rfl
       · exact layout.waitTimeout runtime state resume _ (adjacent trivial) (direction resume rfl)
+    | recvWaitForever resume =>
+      simp only [exec, rewriteBlock, execTerm, rewriteControl, id_eq, regs]
+      exact layout.waitTimeout runtime state resume _ (adjacent trivial) (direction resume rfl)
     | checkReductions cost =>
       exact congrArg (TracedStep.next (state.charge runtime cost).1)
         (layout.advance (state.charge runtime cost).2 (adjacent trivial))

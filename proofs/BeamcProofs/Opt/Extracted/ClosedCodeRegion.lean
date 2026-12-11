@@ -66,7 +66,7 @@ def ClosedInstruction (inside : Point → Prop) (source target : Program) (point
         LocalLookup inside source.funs target.funs m index args.length captures.length) ∧
       (∀ m n captures, OperandMayRead operand (.fn (.exported m n args.length) captures) →
         ExportLookup inside source.exports target.exports m n args.length)
-  | .control (.recvWait resume _) =>
+  | .control (.recvWait resume _) | .control (.recvWaitForever resume) =>
     inside (pointAt point resume) ∧ inside (pointAt point (point.pc + 1))
   | .control (.installHandler _ target _) =>
     inside (pointAt point (point.pc + 1)) ∧ inside (pointAt point target)
@@ -251,6 +251,10 @@ private theorem control_checked {World : Type} {runtime : Runtime World} {source
     split
     · exact started.waitTimeout runtime resume _ closed.1 closed.2
     · trivial
+  | recvWaitForever resume =>
+    refine ⟨rfl, ?_⟩
+    simp only [execTerm]
+    exact started.waitTimeout runtime resume _ closed.1 closed.2
   | installHandler slot pc kind => exact ⟨rfl, started.pushHandler slot pc kind closed.1 closed.2⟩
   | removeTry slot => exact ⟨rfl, started.tryEnd slot closed⟩
   | landingPad slot => exact ⟨rfl, started.tryCase slot closed⟩
