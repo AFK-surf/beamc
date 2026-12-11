@@ -120,6 +120,30 @@ struct ObjTables {
     exports: Option<Vec<(u32, u32, u32, u32)>>,
     /// The `.rela.text` rows: offset, symbol name, ELF type read back as a `RelocKind`, addend.
     relocs: Vec<encode::Relocation>,
+    /// The atom names of `beamc_atom_table`, as the runtime reads them.
+    atoms: Vec<String>,
+}
+
+/// The atom names of the atom table `t` as the runtime reads them at start-up
+/// (`beamrt::program::read_atoms`, which itself takes the plain rows or the packed ones the writer
+/// may turn them into, `obj_startup::pack_atoms`). First checks that every byte it reads lies in
+/// `t`, so the unchecked reader stays inside the object.
+fn atom_names(t: &[u8]) -> Vec<String> {
+    use beamc_core::abi_names::tables::{PACKED_ATOMS, PACKED_ATOMS_DEFLATED_DIR};
+    let word = |at: usize| u32::from_le_bytes(t[at..at + 4].try_into().unwrap()) as usize;
+    let (count, extra) = (word(0), word(4) as u32);
+    let end = match extra {
+        0 => {
+            let blob = 8 + 8 * count;
+            (0..count).map(|k| blob + word(8 + 8 * k) + word(12 + 8 * k)).max().unwrap_or(blob)
+        }
+        PACKED_ATOMS => 16 + word(8) + word(12),
+        PACKED_ATOMS_DEFLATED_DIR => 20 + word(8) + word(12),
+        _ => panic!("atom table format {extra:#x}"),
+    };
+    assert!(end <= t.len(), "the atom table ({end} bytes) runs past its section ({} bytes)", t.len());
+    // SAFETY: a table of one of the runtime's formats, every byte it addresses inside `t`.
+    unsafe { beamrt::program::read_atoms(t.as_ptr() as usize) }
 }
 
 /// The rows `(module, function, arity, xentry)` of an export table as the runtime reads it: the
@@ -241,7 +265,9 @@ fn read_object(obj: &[u8], target: Target) -> ObjTables {
     let ex = found(beamc_core::abi::SYM_EXPORT_TABLE);
     let t = &ex.section[ex.offset..];
     let exports = export_rows(t);
-    ObjTables { text, rows, exports, relocs }
+    let at = found(beamc_core::abi::SYM_ATOM_TABLE);
+    let atoms = atom_names(&at.section[at.offset..]);
+    ObjTables { text, rows, exports, relocs, atoms }
 }
 
 fn lean(raw: &[u8]) -> String {
@@ -288,6 +314,10 @@ fn lean(raw: &[u8]) -> String {
         assert_eq!(back.relocs, out.relocs, "{target:?}: the object's .rela.text is the image's relocations");
         // The object's export rows, decoded from its (packed) export table, are the image's.
         assert_eq!(back.exports.as_ref(), Some(&exports(&out)), "{target:?}: the object's export rows are the image's");
+        // The object's atoms, as the runtime reads them from its atom table, are the image's, name
+        // for name.
+        assert_eq!(back.atoms, out.atom_table, "{target:?}: the object's atoms are the image's");
+        let oatoms: Vec<String> = back.atoms.iter().map(|a| lean_string(a)).collect();
         let otext: Vec<String> = back.text.iter().map(|b| format!("{b}#u8")).collect();
         let orows: Vec<String> = back.rows.iter().map(row).collect();
         let oexps = match &back.exports {
@@ -300,14 +330,14 @@ fn lean(raw: &[u8]) -> String {
         writeln!(s, "/-- {target:?}: the object `write_object` writes for that image, read back from its bytes")
             .unwrap();
         writeln!(s, "(the whole `.text` section, decoded stack-map rows, export rows decoded from the packed").unwrap();
-        writeln!(s, "export table). `none`: not read back. The reduction sites are not object data (the validated").unwrap();
-        writeln!(s, "layout's, a model annotation); the atoms are open (F0 rows.md, 5b). -/").unwrap();
+        writeln!(s, "export table, the atoms as the runtime reads them). `none`: not read back. The reduction sites").unwrap();
+        writeln!(s, "are not object data (the validated layout's, a model annotation). -/").unwrap();
         writeln!(s, "def tablesObj{suffix} : CompiledTables where").unwrap();
         writeln!(s, "  text := [{}]", otext.join(", ")).unwrap();
         writeln!(s, "  stackMaps := [\n    {}]", orows.join(",\n    ")).unwrap();
         writeln!(s, "  redsSites := none").unwrap();
         writeln!(s, "  exports := {oexps}").unwrap();
-        writeln!(s, "  atoms := none").unwrap();
+        writeln!(s, "  atoms := some [{}]", oatoms.join(", ")).unwrap();
         writeln!(s, "  relocs := {}\n", relocs(&back.relocs)).unwrap();
         let rets: Vec<String> = returns
             .iter()

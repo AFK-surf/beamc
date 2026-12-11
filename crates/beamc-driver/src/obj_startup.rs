@@ -589,6 +589,49 @@ mod tests {
     }
 
     #[test]
+    fn pack_atoms_plain_dir_roundtrip() {
+        // 4096 bytes or more (packed), with a directory under 1024 bytes (not deflated); names
+        // sharing prefixes and suffixes, so the directory has aliases.
+        let mut names = Vec::with_capacity(300);
+        for i in 0..300usize {
+            names.push(match i % 3 {
+                0 => format!("name_{i:04}_tail"),
+                1 => format!("name_{:04}", i - 1),
+                _ => format!("{:04}_tail", i - 2),
+            });
+        }
+        let mut raw = Vec::new();
+        TableHeader {
+            count: names.len() as u32,
+            extra: 0,
+        }
+        .write_to(&mut raw);
+        let mut blob = Vec::new();
+        for name in &names {
+            let offset = blob.len() as u32;
+            let len = name.len() as u32;
+            AtomTableEntry { offset, len }.write_to(&mut raw);
+            blob.extend_from_slice(name.as_bytes());
+        }
+        raw.extend_from_slice(&blob);
+        let raw_size = raw.len() as u32;
+        assert!(raw_size >= 4096);
+        raw.resize(raw.len().next_multiple_of(8), 0);
+
+        let mut prog = dummy_program(SYM_ATOM_TABLE, raw, raw_size);
+        assert!(pack_atoms(&mut prog).is_some());
+        assert_eq!(
+            word(&prog.rodata, offset_of!(TableHeader, extra)),
+            Some(PACKED_ATOMS),
+            "expected the packed atom directory format, not deflated"
+        );
+
+        let aligned = aligned_buf(&prog.rodata);
+        let decoded = unsafe { beamrt::program::read_atoms(aligned.as_ptr() as usize) };
+        assert_eq!(decoded, names);
+    }
+
+    #[test]
     fn pack_atoms_deflated_dir_roundtrip() {
         let mut names = Vec::with_capacity(2400);
         for i in 0..2400usize {

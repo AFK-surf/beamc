@@ -132,6 +132,34 @@ theorem f0_obj_entries_a64 :
   have he : tablesObjF0A64.exports = tablesF0A64.exports := by decide
   simp only [Image.ofCompiled, he]
 
+/-- The written object's atoms, as the runtime reads them from its `beamc_atom_table`, are the
+image's, name for name (F0 rows.md, 5b). Stated on `CompiledTables`, so it holds whatever `Image`
+reads from the field: with `Image.ofCompiled`'s `atoms := t.atoms.getD []` it gives
+`(Image.ofCompiled tablesObjF0).atoms = (Image.ofCompiled tablesF0).atoms` by rewriting. -/
+theorem f0_obj_atoms : tablesObjF0.atoms = tablesF0.atoms := rfl
+
+/-- The same on AArch64. -/
+theorem f0_obj_atoms_a64 : tablesObjF0A64.atoms = tablesF0A64.atoms := rfl
+
+/-- Non-vacuity: both sides carry the 35 atom names of the F0 image, not `none` or `[]`. -/
+theorem f0_obj_atoms_nonvacuous :
+    tablesObjF0.atoms.map List.length = some 35 ∧ tablesObjF0A64.atoms.map List.length = some 35 := by
+  decide
+
+/-- `ATOMS-ENCODED` on F0, x86-64: the image's atoms are the lifted program's atom table, name for
+name (the instance of #1126's `atomsEncoded : img.atoms = st.core.atom_table.val` at
+`Image.ofCompiled tablesF0` and `stF0`, after `Image.ofCompiled`'s `getD`), by `decide` on two
+exports of runs on `tests/fixtures/f0/f0.beam` (R16): `tablesF0.atoms` is the Rust certified build's
+`CompiledProgram::atom_table` (`compile_program_certified`, x86-64, exported by
+`crates/beamc-driver/tests/f0_compiled_data.rs`, checked byte for byte on every run of that test);
+`stF0.core` is the extracted `lift_program` evaluated on `rawF0` (`proofs/scripts/f0-rundata.sh`,
+whose `--check` also compares the Rust trace's `ATOMS` with `stF0.mach.atom_table`). The general
+statement, for any program, is the soundness of `check_atoms` (`encode/verify/meta.rs`). -/
+theorem f0_atoms_encoded : tablesF0.atoms = some stF0.core.atom_table.val := by decide
+
+/-- The same on AArch64 (`tablesF0A64`: the AArch64 certified build; `stF0A64.core = stF0.core`). -/
+theorem f0_atoms_encoded_a64 : tablesF0A64.atoms = some stF0A64.core.atom_table.val := by decide
+
 /-- **`DriverAgrees` on the real object, x86-64**: the object `write_object` writes, read back from
 its bytes (`tablesObjF0`: `.text`, stack-map rows, export rows, `.rela.text`), agrees with the
 compiler's image (`tablesF0`) in every field: its text is the image's followed by the writer's

@@ -428,10 +428,10 @@ compiler's output (`Top/F0/CompiledData.lean`, `crates/beamc-driver/tests/f0_com
 def imgF0 : Image := Image.ofCompiled CompiledData.tablesF0
 
 /-- The object the driver writes on x86-64, read back from its bytes (`CompiledData.tablesObjF0`):
-the `.text` section and the stack-map rows; the export rows, atoms and reduction sites are not
-read back yet (`none`, so `objF0.entries` is empty). Not for `RunTrace`'s `obj` before the export
-table is read back: with no entry no call starts under `BootsAtExports`, and every "for each
-started call" field would hold vacuously. -/
+the `.text` section, the stack-map rows, the export rows (decoded from the packed export table)
+and the atoms (as the runtime reads them), with its `.rela.text`. The reduction sites are not object
+data (`none`: the validated layout's, a model annotation). `F0.EncodedRows.f0_obj_driverAgrees`:
+`DriverAgrees objF0 imgF0`. -/
 def objF0 : Image := Image.ofCompiled CompiledData.tablesObjF0
 
 /-- `CompileSpec.program`. -/

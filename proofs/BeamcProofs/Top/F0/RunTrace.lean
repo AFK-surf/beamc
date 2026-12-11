@@ -38,7 +38,7 @@ no line is not checked by `--check`; the reason is given. A PR that adds a field
 |---|---|---|
 | `ran` | none | the driver is not run by `--check`; the object it writes is read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
 | `compiled` | `rawF0`, `witnessF0`, `extraF0`, `stF0` (each `CompileSpec` stage is the extracted function's result on `rawF0`) | `finish`'s output `img`: see `image` |
-| `agrees` | none | a proof obligation (`agreesF0`), not data: waits for the read-back of the object's export table |
+| `agrees` | none | a proof obligation, not data: on F0 `F0.EncodedRows.f0_obj_driverAgrees` / `_a64`, for the object read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
 | `image` | `CompiledData.tablesF0.text = rust TEXT`, `.stackMaps = rust STACKMAP rows (pc, frame size, roots)`, `.redsSites = rust REDS x86`, `.relocs = rust RELOC rows`, `.exports = rust FUNC (module, function, arity, xentry)`, `.atoms = stF0.mach.atom_table` | every part of `enc` that `Image.ofCompiled` reads |
 | `prepared` | `planF0` (`lift_prepare stF0.beam`, re-evaluated with the extracted function, compared with `RunData.planF0` as JSON) | the kernel cannot evaluate `lift_prepare` (`Aeneas.Std.loop` is a `partial_fixpoint`); row 4 (`F0.SourceWitness`, wired into `f0_end_to_end`'s `sourceProjects`) reads it as `trace.prepared`; row 5 will read it the same way (#1206) |
 
