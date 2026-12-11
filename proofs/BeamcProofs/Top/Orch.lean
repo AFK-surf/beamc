@@ -279,25 +279,57 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         rename_i mach
         simp only [branch_ok, bind_ok] at hy
         try simp only [lift, bind_ok] at hy
-        try split at hy
-        try (
-          rw [bind_eq_ok] at hy
-          obtain ⟨_, -, hy⟩ := hy
-          rw [bind_eq_ok] at hy
-          obtain ⟨rs, -, hy⟩ := hy
-          cases rs
-          case Err e => simp [branch_err, bind_ok, residual_err] at hy
-          simp only [branch_ok, bind_ok] at hy)
-        all_goals
-          rw [bind_eq_ok] at hy
-          obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-          simp at hy
-          obtain ⟨rfl, rfl⟩ := hy
-          have hopt : OptimizeStep mode w core core := by
-            unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
-          exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-            ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3⟩,
-            hextra, hfin⟩
+        by_cases hc3 : certified mode = true
+        · first
+          | exact absurd hc3 hc
+          | exact absurd hc3 (by simpa [certified] using hc)
+          | (have hc3' := hc3
+             unfold certified at hc3'
+             try simp only [hc3', ↓reduceIte] at hy
+             rw [bind_eq_ok] at hy
+             obtain ⟨mc, hmc, hy⟩ := hy
+             rw [bind_eq_ok] at hy
+             obtain ⟨rs, hrs, hy⟩ := hy
+             cases rs
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i u
+             cases u
+             simp only [branch_ok, bind_ok] at hy
+             have strict : certified mode = true → ∃ mc,
+              BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                (alloc.vec.Vec.deref extra) = ok mc ∧
+              BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ => ⟨mc, hmc, hrs⟩
+             rw [bind_eq_ok] at hy
+             obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             simp at hy
+             obtain ⟨rfl, rfl⟩ := hy
+             have hopt : OptimizeStep mode w core core := by
+               unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
+             exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict⟩,
+               hextra, hfin⟩)
+        · first
+          | exact absurd hc hc3
+          | exact absurd (by simpa [certified] using hc) hc3
+          | (have hc3' := hc3
+             unfold certified at hc3'
+             try simp only [Bool.not_eq_true] at hc3'
+             try simp only [hc3', Bool.false_eq_true, ↓reduceIte] at hy
+             have strict : certified mode = true → ∃ mc,
+                 BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                   (alloc.vec.Vec.deref extra) = ok mc ∧
+                 BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                   (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun c => absurd c hc3
+             rw [bind_eq_ok] at hy
+             obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             simp at hy
+             obtain ⟨rfl, rfl⟩ := hy
+             have hopt : OptimizeStep mode w core core := by
+               unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
+             exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict⟩,
+               hextra, hfin⟩)
       · rename_i hc
         rw [bind_eq_ok] at hy
         obtain ⟨r1, hr1, hy⟩ := hy
@@ -323,25 +355,57 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         rename_i mach
         simp only [branch_ok, bind_ok] at hy
         try simp only [lift, bind_ok] at hy
-        try split at hy
-        try (
-          rw [bind_eq_ok] at hy
-          obtain ⟨_, -, hy⟩ := hy
-          rw [bind_eq_ok] at hy
-          obtain ⟨rs, -, hy⟩ := hy
-          cases rs
-          case Err e => simp [branch_err, bind_ok, residual_err] at hy
-          simp only [branch_ok, bind_ok] at hy)
-        all_goals
-          rw [bind_eq_ok] at hy
-          obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
-          simp at hy
-          obtain ⟨rfl, rfl⟩ := hy
-          have hopt : OptimizeStep mode w core optd := by
-            unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
-          exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-            ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3⟩,
-            hextra, hfin⟩
+        by_cases hc3 : certified mode = true
+        · first
+          | exact absurd hc3 hc
+          | exact absurd hc3 (by simpa [certified] using hc)
+          | (have hc3' := hc3
+             unfold certified at hc3'
+             try simp only [hc3', ↓reduceIte] at hy
+             rw [bind_eq_ok] at hy
+             obtain ⟨mc, hmc, hy⟩ := hy
+             rw [bind_eq_ok] at hy
+             obtain ⟨rs, hrs, hy⟩ := hy
+             cases rs
+             case Err e => simp [branch_err, bind_ok, residual_err] at hy
+             rename_i u
+             cases u
+             simp only [branch_ok, bind_ok] at hy
+             have strict : certified mode = true → ∃ mc,
+              BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                (alloc.vec.Vec.deref extra) = ok mc ∧
+              BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun _ => ⟨mc, hmc, hrs⟩
+             rw [bind_eq_ok] at hy
+             obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             simp at hy
+             obtain ⟨rfl, rfl⟩ := hy
+             have hopt : OptimizeStep mode w core optd := by
+               unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
+             exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict⟩,
+               hextra, hfin⟩)
+        · first
+          | exact absurd hc hc3
+          | exact absurd (by simpa [certified] using hc) hc3
+          | (have hc3' := hc3
+             unfold certified at hc3'
+             try simp only [Bool.not_eq_true] at hc3'
+             try simp only [hc3', Bool.false_eq_true, ↓reduceIte] at hy
+             have strict : certified mode = true → ∃ mc,
+                 BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external low
+                   (alloc.vec.Vec.deref extra) = ok mc ∧
+                 BeamcCore.Orch.mach_verify.linear.check_program_strict low target mach
+                   (alloc.vec.Vec.deref mc) = ok (.Ok ()) := fun c => absurd c hc3
+             rw [bind_eq_ok] at hy
+             obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
+             simp at hy
+             obtain ⟨rfl, rfl⟩ := hy
+             have hopt : OptimizeStep mode w core optd := by
+               unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
+             exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict⟩,
+               hextra, hfin⟩)
     · intro x' hx
       rw [bind_eq_ok] at hx
       obtain ⟨r, -, hx⟩ := hx
