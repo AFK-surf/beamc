@@ -78,9 +78,6 @@ theorem X86BytesAt.lt_length {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : 
   obtain ⟨pre, post, rfl, hpre⟩ := at_
   simp; omega
 
-/-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
-same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no
-ghost frame. -/
 /-- The relation after a step of the entry activation that may move SP inside the stack. -/
 theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
     {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
@@ -104,6 +101,9 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
   · intro fr member
     simp [frames] at member
 
+/-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
+same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no
+ghost frame. -/
 theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
     {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
     (matched : X86Match (opAddrOf prog ms.func) m' x')
