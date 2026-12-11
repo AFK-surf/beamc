@@ -154,6 +154,7 @@ def switchMach : mach.PhysMachFunction :=
     nparams := 1#u32, nrets := 1#u32, frame_size := 0#u32, saved_csr_mask := 0#u8, num_labels := 8#u32
     ops := fixtureVec switchFinalCode (by change 24 ≤ Usize.max; scalar_tac)
     jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
+    safepoint_owners := alloc.vec.Vec.new _
     regalloc := switchAssignment, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
 
 section

@@ -5666,8 +5666,9 @@ def encode.verify.a64.prepare_loop.body
   (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.U8) (i7 : Std.U32) (v6 : alloc.vec.Vec mach.MachOp)
   (v7 : alloc.vec.Vec mach.JumpTable) (v8 : alloc.vec.Vec mach.MachSafepoint)
-  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v9 : alloc.vec.Vec ssa.PrimOp) (state : encode.verify.a64.State)
+  (v9 : alloc.vec.Vec Std.U64) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : mach.RegAllocSource) (v10 : alloc.vec.Vec ssa.PrimOp)
+  (state : encode.verify.a64.State)
   (out : alloc.vec.Vec (Option encode.verify.a64.Expect)) (run_ok : Bool)
   (s : Str) (s1 : String) (k : Std.Usize) :
   Result (ControlFlow (encode.verify.a64.State × (alloc.vec.Vec (Option
@@ -5704,9 +5705,10 @@ def encode.verify.a64.prepare_loop.body
             ops := v6,
             jump_tables := v7,
             safepoints := v8,
+            safepoint_owners := v9,
             regalloc := fraw,
             regalloc_source := ras,
-            prims := v9
+            prims := v10
           } s2 state
       let (out1, run_ok1, s3, s4) ←
         match r with
@@ -5732,8 +5734,9 @@ def encode.verify.a64.prepare_loop
   (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.U8) (i7 : Std.U32) (v6 : alloc.vec.Vec mach.MachOp)
   (v7 : alloc.vec.Vec mach.JumpTable) (v8 : alloc.vec.Vec mach.MachSafepoint)
-  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v9 : alloc.vec.Vec ssa.PrimOp) (state : encode.verify.a64.State)
+  (v9 : alloc.vec.Vec Std.U64) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : mach.RegAllocSource) (v10 : alloc.vec.Vec ssa.PrimOp)
+  (state : encode.verify.a64.State)
   (out : alloc.vec.Vec (Option encode.verify.a64.Expect)) (run_ok : Bool)
   (s : Str) (s1 : String) (k : Std.Usize) :
   Result ((alloc.vec.Vec (Option encode.verify.a64.Expect)) × Bool × Str ×
@@ -5742,7 +5745,7 @@ def encode.verify.a64.prepare_loop
   loop
     (fun (state1, out1, run_ok1, s2, s3, k1) =>
       encode.verify.a64.prepare_loop.body v v1 v2 v3 v4 v5 prims steps fi i i1
-      i2 i3 i4 i5 i6 i7 v6 v7 v8 fraw ras v9 state1 out1 run_ok1 s2 s3 k1)
+      i2 i3 i4 i5 i6 i7 v6 v7 v8 v9 fraw ras v10 state1 out1 run_ok1 s2 s3 k1)
     (state, out, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::a64::prepare]:
@@ -5778,9 +5781,10 @@ def encode.verify.a64.prepare
     encode.verify.a64.prepare_loop prog.atom_table prog.functions prog.exports
       prog.literals prog.on_load prog.records prims steps f.id f.mod_atom
       f.fun_atom f.arity f.nparams f.nrets f.frame_size f.saved_csr_mask
-      f.num_labels f.ops f.jump_tables f.safepoints f.regalloc
-      f.regalloc_source f.prims { copies := s, cold_start := i, flow := f1 }
-      out true run_err.stage run_err.message 0#usize
+      f.num_labels f.ops f.jump_tables f.safepoints f.safepoint_owners
+      f.regalloc f.regalloc_source f.prims
+      { copies := s, cold_start := i, flow := f1 } out true run_err.stage
+      run_err.message 0#usize
   if run_ok
   then ok (core.result.Result.Ok out1)
   else ok (core.result.Result.Err { stage := s4, message := s5 })
@@ -12905,9 +12909,10 @@ def encode.verify.meta.expect_rows_loop.body
   (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32)
   (i5 : Std.U32) (i6 : Std.U8) (i7 : Std.U32) (v : alloc.vec.Vec mach.MachOp)
   (v1 : alloc.vec.Vec mach.JumpTable) (v2 : alloc.vec.Vec mach.MachSafepoint)
-  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v3 : alloc.vec.Vec ssa.PrimOp) (any : alloc.vec.Vec Bool)
-  (needed : alloc.vec.Vec Bool) (sm : alloc.vec.Vec encode.verify.meta.SmRow)
+  (v3 : alloc.vec.Vec Std.U64) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : mach.RegAllocSource) (v4 : alloc.vec.Vec ssa.PrimOp)
+  (any : alloc.vec.Vec Bool) (needed : alloc.vec.Vec Bool)
+  (sm : alloc.vec.Vec encode.verify.meta.SmRow)
   (ln : alloc.vec.Vec encode.verify.meta.LnRow) (ok1 : Bool) (si : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec encode.verify.meta.SmRow) ×
     (alloc.vec.Vec encode.verify.meta.LnRow) × Bool × Std.Usize)
@@ -12939,9 +12944,10 @@ def encode.verify.meta.expect_rows_loop.body
           ops := v,
           jump_tables := v1,
           safepoints := v2,
+          safepoint_owners := v3,
           regalloc := fraw,
           regalloc_source := ras,
-          prims := v3
+          prims := v4
         } si pc ((¬ b) || b1) sm ln
     let si1 ← si + 1#usize
     ok (cont (sm1, ln1, ok1 && (pc != core.num.U32.MAX), si1))
@@ -12957,16 +12963,17 @@ def encode.verify.meta.expect_rows_loop
   (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.U8) (i7 : Std.U32) (v : alloc.vec.Vec mach.MachOp)
   (v1 : alloc.vec.Vec mach.JumpTable) (v2 : alloc.vec.Vec mach.MachSafepoint)
-  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v3 : alloc.vec.Vec ssa.PrimOp) (any : alloc.vec.Vec Bool)
-  (needed : alloc.vec.Vec Bool) (ok1 : Bool) (si : Std.Usize) :
+  (v3 : alloc.vec.Vec Std.U64) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : mach.RegAllocSource) (v4 : alloc.vec.Vec ssa.PrimOp)
+  (any : alloc.vec.Vec Bool) (needed : alloc.vec.Vec Bool) (ok1 : Bool)
+  (si : Std.Usize) :
   Result ((alloc.vec.Vec encode.verify.meta.SmRow) × (alloc.vec.Vec
     encode.verify.meta.LnRow) × Bool)
   := do
   loop
     (fun (sm1, ln1, ok2, si1) => encode.verify.meta.expect_rows_loop.body
-      sp_pcs sp_base fi i i1 i2 i3 i4 i5 i6 i7 v v1 v2 fraw ras v3 any needed
-      sm1 ln1 ok2 si1)
+      sp_pcs sp_base fi i i1 i2 i3 i4 i5 i6 i7 v v1 v2 v3 fraw ras v4 any
+      needed sm1 ln1 ok2 si1)
     (sm, ln, ok1, si)
 
 /-- [beamc_core::encode::verify::meta::expect_rows]:
@@ -13023,7 +13030,8 @@ def encode.verify.meta.expect_rows
             encode.verify.meta.expect_rows_loop sp_pcs sp_base sm ln1
               f.id f.mod_atom f.fun_atom f.arity f.nparams f.nrets f.frame_size
               f.saved_csr_mask f.num_labels f.ops f.jump_tables f.safepoints
-              f.regalloc f.regalloc_source f.prims any needed true 0#usize
+              f.safepoint_owners f.regalloc f.regalloc_source f.prims any
+              needed true 0#usize
           if ok1
           then ok (core.result.Result.Ok (), sm1, ln2)
           else
@@ -22738,8 +22746,9 @@ def encode.verify.prepare_x86_loop.body
   (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.U8) (i7 : Std.U32) (v6 : alloc.vec.Vec mach.MachOp)
   (v7 : alloc.vec.Vec mach.JumpTable) (v8 : alloc.vec.Vec mach.MachSafepoint)
-  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v9 : alloc.vec.Vec ssa.PrimOp) (relocs : alloc.vec.Vec encode.Relocation)
+  (v9 : alloc.vec.Vec Std.U64) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : mach.RegAllocSource) (v10 : alloc.vec.Vec ssa.PrimOp)
+  (relocs : alloc.vec.Vec encode.Relocation)
   (sites : encode.native.cold_copies.Sites)
   (out : alloc.vec.Vec (Option encode.verify.Expect)) (run_ok : Bool)
   (s : Str) (s1 : String) (k : Std.Usize) :
@@ -22777,9 +22786,10 @@ def encode.verify.prepare_x86_loop.body
             ops := v6,
             jump_tables := v7,
             safepoints := v8,
+            safepoint_owners := v9,
             regalloc := fraw,
             regalloc_source := ras,
-            prims := v9
+            prims := v10
           } s2 sites relocs
       let (out1, run_ok1, s3, s4) ←
         match r with
@@ -22805,8 +22815,9 @@ def encode.verify.prepare_x86_loop
   (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
   (i6 : Std.U8) (i7 : Std.U32) (v6 : alloc.vec.Vec mach.MachOp)
   (v7 : alloc.vec.Vec mach.JumpTable) (v8 : alloc.vec.Vec mach.MachSafepoint)
-  (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v9 : alloc.vec.Vec ssa.PrimOp) (relocs : alloc.vec.Vec encode.Relocation)
+  (v9 : alloc.vec.Vec Std.U64) (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (ras : mach.RegAllocSource) (v10 : alloc.vec.Vec ssa.PrimOp)
+  (relocs : alloc.vec.Vec encode.Relocation)
   (sites : encode.native.cold_copies.Sites)
   (out : alloc.vec.Vec (Option encode.verify.Expect)) (run_ok : Bool)
   (s : Str) (s1 : String) (k : Std.Usize) :
@@ -22816,8 +22827,8 @@ def encode.verify.prepare_x86_loop
   loop
     (fun (relocs1, sites1, out1, run_ok1, s2, s3, k1) =>
       encode.verify.prepare_x86_loop.body v v1 v2 v3 v4 v5 prims steps fi i i1
-      i2 i3 i4 i5 i6 i7 v6 v7 v8 fraw ras v9 relocs1 sites1 out1 run_ok1 s2 s3
-      k1)
+      i2 i3 i4 i5 i6 i7 v6 v7 v8 v9 fraw ras v10 relocs1 sites1 out1 run_ok1 s2
+      s3 k1)
     (relocs, sites, out, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::prepare_x86]:
@@ -22841,9 +22852,9 @@ def encode.verify.prepare_x86
     encode.verify.prepare_x86_loop prog.atom_table prog.functions prog.exports
       prog.literals prog.on_load prog.records prims steps f.id f.mod_atom
       f.fun_atom f.arity f.nparams f.nrets f.frame_size f.saved_csr_mask
-      f.num_labels f.ops f.jump_tables f.safepoints f.regalloc
-      f.regalloc_source f.prims (alloc.vec.Vec.new encode.Relocation) sites out
-      true run_err.stage run_err.message 0#usize
+      f.num_labels f.ops f.jump_tables f.safepoints f.safepoint_owners
+      f.regalloc f.regalloc_source f.prims (alloc.vec.Vec.new
+      encode.Relocation) sites out true run_err.stage run_err.message 0#usize
   if run_ok
   then ok (core.result.Result.Ok out1)
   else ok (core.result.Result.Err { stage := s1, message := s2 })

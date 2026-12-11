@@ -213,6 +213,7 @@ def subtractMach : mach.PhysMachFunction :=
         .AluRR .Sub 0#u8 2#u8, .Ret, .Trap]
       (by scalar_tac)
     jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
+    safepoint_owners := alloc.vec.Vec.new _
     regalloc := subtractFinal, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
 
 def SubtractFixture.subtractPlan : mach.Plan :=

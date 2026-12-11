@@ -444,6 +444,12 @@ pub struct PhysMachFunction {
     pub jump_tables: Vec<JumpTable>,
     /// Indexed by the `safepoint` field of `CallFunc` / `CallRt`.
     pub safepoints: Vec<MachSafepoint>,
+    /// The Low instruction (or terminator) each retained safepoint belongs to, indexed like
+    /// `safepoints`: `block << 32 | instr` of its `LowFunction::safepoints` entry
+    /// (`instr == instrs.len()` is the terminator). Selection may skip safepoints (an elided
+    /// entry reduction check, a slow call proved unreachable) and then compacts the rest
+    /// (`omit_safepoints`), so `safepoints[j]` is not `LowFunction::safepoints[j]` in general.
+    pub safepoint_owners: Vec<u64>,
     pub regalloc: FuncRegAllocWitness,
     pub regalloc_source: RegAllocSource,
     /// Primitive descriptors referenced by `MachOp::PrimDesc { local }`.
@@ -2337,21 +2343,17 @@ fn next_safepoint(s: &mut Sel) -> u32 {
 
 /// `Sel::sp_owner[i]` is the `(block << 32) | instr` whose selection allocated safepoint index
 /// `i` (`u64::MAX` = not allocated); `select_function` checks it against
-/// `LowFunction::safepoints`.
+/// `LowFunction::safepoints`. A block or instruction index that does not fit below `u32::MAX`
+/// is recorded as `u64::MAX`, which `safepoint_owners_match` rejects, so the packing never
+/// aliases two owners and the selection fails instead.
 fn record_safepoint_owner(s: &mut Sel, i: u32) {
     let index = i as usize;
     if index < s.sp_owner.len() {
-        s.sp_owner[index] = safepoint_owner(s.cur_b, s.cur_k);
-    }
-}
-
-/// Re-attribute the safepoint just allocated to instruction `instr` of the current block
-/// (for a fused instruction selected together with the terminator).
-fn attribute_last_safepoint(s: &mut Sel, instr: usize) {
-    if s.sp_next > 0 {
-        let index = (s.sp_next - 1) as usize;
-        if index < s.sp_owner.len() {
-            s.sp_owner[index] = safepoint_owner(s.cur_b, instr);
+        let limit = u32::MAX as usize;
+        if s.cur_b < limit && s.cur_k < limit {
+            s.sp_owner[index] = safepoint_owner(s.cur_b, s.cur_k);
+        } else {
+            s.sp_owner[index] = u64::MAX;
         }
     }
 }
@@ -2378,7 +2380,7 @@ fn safepoint_owners_match(owners: &[u64], safepoints: &[crate::lower_rt::Safepoi
     let mut ok = true;
     while i < owners.len() {
         let sp = &safepoints[i];
-        if owners[i] != safepoint_owner(sp.block as usize, sp.instr as usize) {
+        if owners[i] == u64::MAX || owners[i] != safepoint_owner(sp.block as usize, sp.instr as usize) {
             ok = false;
         }
         i += 1;
@@ -8545,9 +8547,11 @@ fn emit_fused_branch(
             Ok(None)
         }
         FusedBranch::RecvPeek(dst) => {
+            // The peek's safepoint belongs to the fused instruction, not the terminator;
+            // `recv_peek_message` reads `cur_k` only through `next_safepoint`.
+            s.cur_k = fk;
             let cret = branch_fusion::recv_peek_message(s, dst)?;
-            // The peek's safepoint belongs to the fused instruction, not the terminator.
-            attribute_last_safepoint(s, fk);
+            s.cur_k = f.blocks[s.cur_b].instrs.len();
             emit(s, MachOp::CmpRI { a: cret, imm: TERM_THE_NON_VALUE as i32 });
             Ok(Some(Cond::Ne))
         }
@@ -10473,6 +10477,10 @@ pub fn select_function_with_match_ctx(
     let mut all = merge_function_ops(frame, grow_hot_start, s.ops, s.cold);
     append_propagation(&mut all, s.propagate_used, s.propagate, ri.rets[0], frame);
     omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
+    let safepoint_owners = retained_safepoint_owners(&s.sp_owner, &s.skipped_safepoints);
+    if safepoint_owners.len() != safepoints.len() {
+        return Err(err("internal: retained safepoint owner count"));
+    }
     let (frame, all) = finish_frame_ops(target, content, saved_csr_mask, frame, all);
     let pre = peephole::elide_fallthrough_jmps(&all);
     let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
@@ -10491,6 +10499,7 @@ pub fn select_function_with_match_ctx(
         ops,
         jump_tables: s.jump_tables,
         safepoints,
+        safepoint_owners,
         regalloc: wit,
         regalloc_source: source,
         prims: s.prims,
@@ -11756,6 +11765,30 @@ impl JumpTable {
             targets,
         }
     }
+}
+
+/// The owners of the safepoints `omit_safepoints` keeps, in its (index) order: `owners` (one per
+/// allocated index, checked against `LowFunction::safepoints` by `safepoint_owners_match`)
+/// without the skipped indices.
+fn retained_safepoint_owners(owners: &[u64], skipped: &[u32]) -> Vec<u64> {
+    let mut keep = alloc::vec![true; owners.len()];
+    let mut k = 0;
+    while k < skipped.len() {
+        let index = skipped[k] as usize;
+        if index < keep.len() {
+            keep[index] = false;
+        }
+        k += 1;
+    }
+    let mut out = Vec::with_capacity(owners.len());
+    let mut i = 0;
+    while i < owners.len() {
+        if keep[i] {
+            out.push(owners[i]);
+        }
+        i += 1;
+    }
+    out
 }
 
 fn skip_safepoint(s: &mut Sel) {

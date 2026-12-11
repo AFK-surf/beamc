@@ -365,7 +365,8 @@ private def heapTupleMach : mach.PhysMachFunction :=
     regalloc := heapTupleAssignment
     num_labels := 6#u32
     ops := fixtureVec heapTupleFinalCode (by simp [heapTupleFinalCode, heapTupleOps]; scalar_tac)
-    safepoints := fixtureVec [⟨0#u32, fixtureVec [⟨.StackSlot, .TaggedTerm, 0#i16⟩]⟩] }
+    safepoints := fixtureVec [⟨0#u32, fixtureVec [⟨.StackSlot, .TaggedTerm, 0#i16⟩]⟩]
+    safepoint_owners := fixtureVec [0#u64] }
 
 private def heapTupleRejoin : alloc.vec.Vec (U32 × U64) := fixtureVec [(5#u32, 1#u64)]
 

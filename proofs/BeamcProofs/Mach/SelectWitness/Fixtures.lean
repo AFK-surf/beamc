@@ -240,6 +240,7 @@ def answerMach : mach.PhysMachFunction :=
     ops := alloc.vec.Vec.from
       [.MovRI 0#u8 687#u64, .Ret, .Trap] (by scalar_tac)
     jump_tables := alloc.vec.Vec.new _, safepoints := alloc.vec.Vec.new _
+    safepoint_owners := alloc.vec.Vec.new _
     regalloc := answerAssignment, regalloc_source := .Witness, prims := alloc.vec.Vec.new _ }
 
 namespace WitnessFixture

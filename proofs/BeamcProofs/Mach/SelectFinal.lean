@@ -278,7 +278,7 @@ theorem select_function_final_refines
       out.ops.val[last.pc]? = some (.FrameExit out.frame_size) ∧
       out.ops.val[last.pc + 1]? = some .Ret ∧ Q last.regs last.mem := by
   obtain ⟨s, prologue, selected, start, count, live, offsets, merged, safepoints,
-    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
+    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post, -⟩ :=
     select_function_stages run
   obtain ⟨pcMap, rawLast, layout, trace, exitAt, retAt, result⟩ :=
     body s prologue selected start count live offsets merged safepoints init prog targetAt empty cold hot bound

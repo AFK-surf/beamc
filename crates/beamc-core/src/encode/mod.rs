@@ -2110,6 +2110,7 @@ mod align_tests {
             ops,
             jump_tables,
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(0),
                 frame_size: 24,

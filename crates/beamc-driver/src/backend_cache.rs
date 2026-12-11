@@ -1446,6 +1446,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
             })
             .collect(),
         safepoints: Vec::new(),
+        safepoint_owners: Vec::new(),
         regalloc: FuncRegAllocWitness {
             func: id,
             frame_size: 0,
@@ -2316,6 +2317,7 @@ mod tests {
             ops: Vec::new(),
             jump_tables: vec![JumpTable::dense(6, vec![1, 0, 4, 1])],
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(9),
                 frame_size: 0,

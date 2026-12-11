@@ -1243,6 +1243,7 @@ fn aarch64_long_calls_and_tail_branches_use_branch_islands() {
                 ops: vec![MachOp::Ret],
                 jump_tables: Vec::new(),
                 safepoints: Vec::new(),
+                safepoint_owners: Vec::new(),
                 regalloc: FuncRegAllocWitness {
                     func: FuncId(id),
                     frame_size: 0,
