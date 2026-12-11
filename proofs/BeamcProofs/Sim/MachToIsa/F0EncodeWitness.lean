@@ -19,7 +19,8 @@ record from `encode_program_witness`):
 * AArch64: direct `emit_op` for `AluRI Sub x27 1`, `MovRI x0 1995`, `Store x0 [x28+104]` and
   `TailJmpInd x0` (`br`); a pair step (`a64_pairs`) for `FrameEnter 16` (`stp`), `CmpRI x0 0` +
   `Jcc Eq` (`cbz`) and `FrameExit 16` (`ldp`); a setup site for `MovRI x1` + `CallFunc`,
-  `MovRR x0 x28` + `CallRt Yield` and `MovRI x0 19` + `FrameExit` + `Ret` (`F0SiteWitnessA64`).
+  `MovRR x0 x28` + `CallRt Yield` and `MovRI x0 19` + `FrameExit` + `Ret`
+  (`F0SiteWitnessA64Reloc`: `f0_a64_pair_site`, `f0_a64_cbz_site` and the site lemmas).
 The per-row witnesses (`EVIDENCE` keys `ENCODE <isa> AluRI / MovRI / Store`) are given for the
 direct-branch ops, and `f0_x86_direct_steps` / `f0_a64_direct_steps` check on the encoder's
 `Step` records that those ops are each one kind-0 (`STEP_OP`) step; the others are
