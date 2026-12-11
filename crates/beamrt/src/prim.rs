@@ -12,7 +12,7 @@
 
 use crate::bif::Exc;
 use crate::binary::{self, BadArg, BsMatchState, BsSegment};
-use crate::exports::fail;
+use crate::exports::{fail, record_exception, ExcTrace};
 use crate::heap;
 use crate::process::{from_ctx, Process, ProcessCtx};
 use crate::term::{self, Eterm};
@@ -492,9 +492,7 @@ fn re_raise_raw(p: &mut Process, class_override: Option<u64>, raw: Eterm, reason
                         .iter()
                         .map(|c| u64::from_ne_bytes(*c) as usize),
                 );
-                p.ctx.exc_class = class;
-                p.ctx.exc_reason = reason.0;
-                p.ctx.exc_trace = Eterm::NIL.0;
+                record_exception(p, class, reason, ExcTrace::Raw);
                 return 0;
             }
             return raise_with(p, class, reason, st);
@@ -505,14 +503,12 @@ fn re_raise_raw(p: &mut Process, class_override: Option<u64>, raw: Eterm, reason
 }
 
 fn raise_with(p: &mut Process, class: u64, reason: Eterm, stack: Eterm) -> u64 {
-    p.ctx.exc_class = class;
-    p.ctx.exc_reason = reason.0;
-    p.ctx.exc_trace = stack.0;
-    if stack.is_nil() {
-        gc::record_exception_trace(p);
+    let trace = if stack.is_nil() {
+        ExcTrace::Capture
     } else {
-        p.raw_trace.clear();
-    }
+        ExcTrace::Built(stack)
+    };
+    record_exception(p, class, reason, trace);
     0
 }
 
