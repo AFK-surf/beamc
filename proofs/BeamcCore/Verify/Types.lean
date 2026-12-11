@@ -155,6 +155,7 @@ structure encode.CompiledProgram where
   stack_maps : alloc.vec.Vec beamc_core.abi.StackMapEntry
   pcln : alloc.vec.Vec beamc_core.abi.PclnEntry
   reflection_atoms : alloc.vec.Vec String
+  reds_sites : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [beamc_core::encode::verify::Step]
     Source: 'crates/beamc-core/src/encode/verify.rs'
@@ -242,6 +243,7 @@ structure encode.verify.Walk where
 structure encode.verify.a64.State where
   copies : encode.aarch64.cold_moves.Sites
   cold_start : Std.Usize
+  flow : encode.native.flow.Flow
 
 /-- [beamc_core::encode::verify::a64::A64Em]
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/

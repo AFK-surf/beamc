@@ -138,6 +138,7 @@ fn is_stub_symbol(s: &str) -> bool {
 struct State {
     copies: a64::cold_moves::Sites,
     cold_start: usize,
+    flow: super::super::native::flow::Flow,
 }
 
 fn expect_step(
@@ -350,7 +351,7 @@ fn rule_sites(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut Sta
 fn rule_pair(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut State, wide: bool) -> Result<usize, CompileError> {
     let first = step.first as usize;
     Ok(super::super::native::a64_pairs::emit_pair(
-        &mut em.e, &mut em.st, &mut em.tbz, &f.ops[first..], first >= state.cold_start,
+        &mut em.e, &mut em.st, &mut em.tbz, &f.ops, first, &state.flow, first >= state.cold_start,
     ))
 }
 
@@ -776,6 +777,7 @@ pub(super) fn prepare(prog: &PhysMachProgram, prims: &crate::encode::PrimTable, 
     let mut state = State {
         copies: a64::cold_moves::Sites::new(f.frame_size, outline),
         cold_start: super::super::native::a64_cold_start(&f.ops),
+        flow: super::super::native::flow::Flow::new(&f.ops, f.num_labels, &f.jump_tables),
     };
     let mut out: Vec<Option<Expect>> = Vec::with_capacity(steps.len());
     let mut run_ok = true;

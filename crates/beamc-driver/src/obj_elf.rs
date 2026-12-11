@@ -701,6 +701,7 @@ mod tests {
             funcs: Vec::new(),
             atom_table: Vec::new(),
             reflection_atoms: Vec::new(),
+            reds_sites: Vec::new(),
             literal_bss_size: 0,
         };
         let seq =
@@ -810,6 +811,7 @@ mod tests {
                 funcs: Vec::new(),
                 atom_table: Vec::new(),
                 reflection_atoms: Vec::new(),
+                reds_sites: Vec::new(),
                 literal_bss_size: 0,
             };
             prune_executable_symbols(&mut prog);

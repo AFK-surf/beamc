@@ -29,6 +29,7 @@ pub(super) mod x64_setup;
 pub(super) mod x86_relax;
 pub(super) mod a64_outline;
 pub(super) mod a64_pairs;
+pub(super) mod flow;
 pub(super) mod a64_setup;
 pub(super) mod a64_relax;
 

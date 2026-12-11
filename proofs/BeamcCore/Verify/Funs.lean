@@ -3224,12 +3224,10 @@ def encode.verify.a64.rule_pair
     encode.verify.a64.A64Em × encode.verify.a64.State)
   := do
   let first ← lift (UScalar.cast .Usize step.first)
-  let s ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
-      mach.MachOp) f.ops { start := first }
+  let s := alloc.vec.Vec.deref f.ops
   let (i, ae, os, v) ←
-    encode.native.a64_pairs.emit_pair em.e em.st em.tbz s (first >=
-      state.cold_start)
+    encode.native.a64_pairs.emit_pair em.e em.st em.tbz s first state.flow
+      (first >= state.cold_start)
   ok (core.result.Result.Ok i, { em with e := ae, st := os, tbz := v }, state)
 
 /-- [beamc_core::encode::verify::a64::rule_sites]:
@@ -5770,19 +5768,22 @@ def encode.verify.a64.prepare
   let s ← encode.aarch64.cold_moves.Sites.new f.frame_size outline
   let s1 := alloc.vec.Vec.deref f.ops
   let i ← encode.native.a64_cold_start s1
+  let s2 := alloc.vec.Vec.deref f.ops
+  let s3 := alloc.vec.Vec.deref f.jump_tables
+  let f1 ← encode.native.flow.Flow.new s2 f.num_labels s3
   let i1 := Slice.len steps
   let out := alloc.vec.Vec.with_capacity (Option encode.verify.a64.Expect) i1
   let run_err ← encode.verify.verr (toStr "")
-  let (out1, run_ok, s2, s3) ←
+  let (out1, run_ok, s4, s5) ←
     encode.verify.a64.prepare_loop prog.atom_table prog.functions prog.exports
       prog.literals prog.on_load prog.records prims steps f.id f.mod_atom
       f.fun_atom f.arity f.nparams f.nrets f.frame_size f.saved_csr_mask
       f.num_labels f.ops f.jump_tables f.safepoints f.regalloc
-      f.regalloc_source f.prims { copies := s, cold_start := i } out true
-      run_err.stage run_err.message 0#usize
+      f.regalloc_source f.prims { copies := s, cold_start := i, flow := f1 }
+      out true run_err.stage run_err.message 0#usize
   if run_ok
   then ok (core.result.Result.Ok out1)
-  else ok (core.result.Result.Err { stage := s2, message := s3 })
+  else ok (core.result.Result.Err { stage := s4, message := s5 })
 
 /-- [beamc_core::encode::verify::a64::check_ret]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -5808,24 +5809,19 @@ def encode.verify.a64.check_ret
       encode.verify.verr (toStr "aarch64: outlined call stub without ret")
     ok (core.result.Result.Err ce, w)
 
-/-- [beamc_core::encode::verify::reds_cost]:
+/-- [beamc_core::encode::verify::reds_site_cost]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
-def encode.verify.reds_cost
-  (f : mach.PhysMachFunction) (s : encode.verify.Step) (reds : Std.U8) :
+def encode.verify.reds_site_cost
+  (ops : Slice mach.MachOp) (k : Std.Usize) (reds : Std.U8) :
   Result Std.U32
   := do
-  let k ← lift (UScalar.cast .Usize s.first)
   let i ← k + 1#usize
-  let i1 := alloc.vec.Vec.len f.ops
+  let i1 := Slice.len ops
   if i >= i1
   then ok 0#u32
   else
-    let mo ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
-        f.ops k
-    let mo1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
-        f.ops i
+    let mo ← Slice.index_usize ops k
+    let mo1 ← Slice.index_usize ops i
     match mo with
     | mach.MachOp.Label _ => ok 0#u32
     | mach.MachOp.MovRR _ _ => ok 0#u32
@@ -5930,6 +5926,16 @@ def encode.verify.reds_cost
     | mach.MachOp.IntToFloat _ _ => ok 0#u32
     | mach.MachOp.FloatToInt _ _ => ok 0#u32
     | mach.MachOp.FloatCmp _ _ => ok 0#u32
+
+/-- [beamc_core::encode::verify::reds_cost]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.reds_cost
+  (f : mach.PhysMachFunction) (s : encode.verify.Step) (reds : Std.U8) :
+  Result Std.U32
+  := do
+  let s1 := alloc.vec.Vec.deref f.ops
+  let i ← lift (UScalar.cast .Usize s.first)
+  encode.verify.reds_site_cost s1 i reds
 
 /-- [beamc_core::encode::verify::bind_label]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -6526,8 +6532,9 @@ def encode.verify.a64.walk_function_loop.body
   (v12 : alloc.vec.Vec encode.Relocation)
   (v13 : alloc.vec.Vec encode.DefinedSymbol)
   (v14 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v15 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v16 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (fi : Std.Usize) (steps : Slice encode.verify.Step)
+  (v16 : alloc.vec.Vec String) (v17 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (fi : Std.Usize)
+  (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.a64.Expect)) (w : encode.verify.Walk)
   (c : encode.verify.Cursor) (run_ok : Bool) (s : Str) (s1 : String)
   (k : Std.Usize) :
@@ -6565,7 +6572,8 @@ def encode.verify.a64.walk_function_loop.body
             symbols := v13,
             stack_maps := v14,
             pcln := v15,
-            reflection_atoms := v16
+            reflection_atoms := v16,
+            reds_sites := v17
           } prims w fi step c o
       let (run_ok1, s2, s3) ←
         match r with
@@ -6591,8 +6599,9 @@ def encode.verify.a64.walk_function_loop
   (v12 : alloc.vec.Vec encode.Relocation)
   (v13 : alloc.vec.Vec encode.DefinedSymbol)
   (v14 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v15 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v16 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) (fi : Std.Usize) (steps : Slice encode.verify.Step)
+  (v16 : alloc.vec.Vec String) (v17 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  (fi : Std.Usize) (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.a64.Expect)) (c : encode.verify.Cursor)
   (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
   Result (encode.verify.Walk × encode.verify.Cursor × Bool × Str × String)
@@ -6600,7 +6609,8 @@ def encode.verify.a64.walk_function_loop
   loop
     (fun (w1, c1, run_ok1, s2, s3, k1) =>
       encode.verify.a64.walk_function_loop.body v v1 v2 v3 v4 v5 t v6 v7 v8 v9
-      v10 v11 i v12 v13 v14 v15 v16 prims fi steps pre w1 c1 run_ok1 s2 s3 k1)
+      v10 v11 i v12 v13 v14 v15 v16 v17 prims fi steps pre w1 c1 run_ok1 s2 s3
+      k1)
     (w, c, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::a64::walk_function]:
@@ -6648,7 +6658,7 @@ def encode.verify.a64.walk_function
             prog.exports prog.literals prog.on_load prog.records out.target
             out.atom_table out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-            out.pcln out.reflection_atoms prims w fi steps pre
+            out.pcln out.reflection_atoms out.reds_sites prims w fi steps pre
             {
               cur := cf.text_offset,
               stub := 0#u32,
@@ -6864,9 +6874,10 @@ def encode.verify.a64.check_entry_loop.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  («at» : Std.U32) (bytes : Slice Std.U8) (fixups : Slice encode.FuncFixup)
-  (n : Std.Usize) (w : encode.verify.Walk) (ok1 : Bool) (p : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) («at» : Std.U32)
+  (bytes : Slice Std.U8) (fixups : Slice encode.FuncFixup) (n : Std.Usize)
+  (w : encode.verify.Walk) (ok1 : Bool) (p : Std.Usize) :
   Result (ControlFlow (encode.verify.Walk × Bool × Std.Usize)
     (encode.verify.Walk × Bool))
   := do
@@ -6887,7 +6898,8 @@ def encode.verify.a64.check_entry_loop.body
           symbols := v7,
           stack_maps := v8,
           pcln := v9,
-          reflection_atoms := v10
+          reflection_atoms := v10,
+          reds_sites := v11
         } prims w «at» bytes fixups p
     let ok2 ← if b
                 then ok ok1
@@ -6907,15 +6919,15 @@ def encode.verify.a64.check_entry_loop
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) («at» : Std.U32) (bytes : Slice Std.U8)
-  (fixups : Slice encode.FuncFixup) (n : Std.Usize) (ok1 : Bool)
-  (p : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  («at» : Std.U32) (bytes : Slice Std.U8) (fixups : Slice encode.FuncFixup)
+  (n : Std.Usize) (ok1 : Bool) (p : Std.Usize) :
   Result (encode.verify.Walk × Bool)
   := do
   loop
     (fun (w1, ok2, p1) => encode.verify.a64.check_entry_loop.body prog t v v1
-      v2 v3 v4 v5 i v6 v7 v8 v9 v10 prims «at» bytes fixups n w1 ok2 p1)
+      v2 v3 v4 v5 i v6 v7 v8 v9 v10 v11 prims «at» bytes fixups n w1 ok2 p1)
     (w, ok1, p)
 
 /-- [beamc_core::encode::verify::a64::check_entry]:
@@ -6945,8 +6957,8 @@ def encode.verify.a64.check_entry
         encode.verify.a64.check_entry_loop prog out.target out.atom_table
           out.text out.relocs out.funcs out.rodata out.relro
           out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-          out.pcln out.reflection_atoms prims w «at» bytes fixups n true
-          0#usize
+          out.pcln out.reflection_atoms out.reds_sites prims w «at» bytes
+          fixups n true 0#usize
       if ok1
       then ok (core.result.Result.Ok (), w1)
       else
@@ -10899,9 +10911,10 @@ def encode.verify.lits.check_loop0.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (lits : alloc.vec.Vec ssa.LitNode)
-  (pure : Std.U32) (c : encode.verify.lits.Check) (seen : alloc.vec.Vec Bool)
-  (ok1 : Bool) (i1 : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (lits : alloc.vec.Vec ssa.LitNode) (pure : Std.U32)
+  (c : encode.verify.lits.Check) (seen : alloc.vec.Vec Bool) (ok1 : Bool)
+  (i1 : Std.Usize) :
   Result (ControlFlow (encode.verify.lits.Check × (alloc.vec.Vec Bool) × Bool
     × Std.Usize) (encode.verify.lits.Check × (alloc.vec.Vec Bool) × Bool))
   := do
@@ -10927,7 +10940,8 @@ def encode.verify.lits.check_loop0.body
             symbols := v7,
             stack_maps := v8,
             pcln := v9,
-            reflection_atoms := v10
+            reflection_atoms := v10,
+            reds_sites := v11
           } c s1 i1 pure
       let i3 ← i1 + 1#usize
       let seen1 := deref_mut_back s2
@@ -10946,14 +10960,14 @@ def encode.verify.lits.check_loop0
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (lits : alloc.vec.Vec ssa.LitNode)
-  (c : encode.verify.lits.Check) (seen : alloc.vec.Vec Bool) (pure : Std.U32)
-  (ok1 : Bool) (i1 : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (lits : alloc.vec.Vec ssa.LitNode) (c : encode.verify.lits.Check)
+  (seen : alloc.vec.Vec Bool) (pure : Std.U32) (ok1 : Bool) (i1 : Std.Usize) :
   Result (encode.verify.lits.Check × (alloc.vec.Vec Bool) × Bool)
   := do
   loop
     (fun (c1, seen1, ok2, i2) => encode.verify.lits.check_loop0.body t v v1 v2
-      v3 v4 v5 i v6 v7 v8 v9 v10 lits pure c1 seen1 ok2 i2)
+      v3 v4 v5 i v6 v7 v8 v9 v10 v11 lits pure c1 seen1 ok2 i2)
     (c, seen, ok1, i1)
 
 /-- [beamc_core::encode::verify::lits::check]: loop body 2:
@@ -11151,7 +11165,7 @@ def encode.verify.lits.check
         encode.verify.lits.check_loop0 out.target out.atom_table out.text
           out.relocs out.funcs out.rodata out.relro out.literal_bss_size
           out.relro_relocs out.symbols out.stack_maps out.pcln
-          out.reflection_atoms prog.literals
+          out.reflection_atoms out.reds_sites prog.literals
           { areas := val, place := v, work := (alloc.vec.Vec.new Std.U32) }
           seen ds.offset true 0#usize
       let ok2 ←
@@ -13187,9 +13201,9 @@ def encode.verify.meta.check_symbols_loop.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (entries : encode.verify.Entries)
-  (sizes : alloc.vec.Vec Std.U32) (ok1 : Bool) (fi : Std.Usize)
-  (i1 : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (entries : encode.verify.Entries) (sizes : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (fi : Std.Usize) (i1 : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize × Std.Usize) (Bool × Std.Usize))
   := do
   let i2 := alloc.vec.Vec.len v7
@@ -13211,7 +13225,8 @@ def encode.verify.meta.check_symbols_loop.body
           symbols := v7,
           stack_maps := v8,
           pcln := v9,
-          reflection_atoms := v10
+          reflection_atoms := v10,
+          reds_sites := v11
         } entries s i1 fi
     let ok2 ← if good
                 then ok ok1
@@ -13231,14 +13246,14 @@ def encode.verify.meta.check_symbols_loop
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (entries : encode.verify.Entries)
-  (sizes : alloc.vec.Vec Std.U32) (ok1 : Bool) (fi : Std.Usize)
-  (i1 : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (entries : encode.verify.Entries) (sizes : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (fi : Std.Usize) (i1 : Std.Usize) :
   Result (Bool × Std.Usize)
   := do
   loop
     (fun (ok2, fi1, i2) => encode.verify.meta.check_symbols_loop.body t v v1 v2
-      v3 v4 v5 i v6 v7 v8 v9 v10 entries sizes ok2 fi1 i2)
+      v3 v4 v5 i v6 v7 v8 v9 v10 v11 entries sizes ok2 fi1 i2)
     (ok1, fi, i1)
 
 /-- [beamc_core::encode::verify::meta::check_symbols]:
@@ -13253,7 +13268,7 @@ def encode.verify.meta.check_symbols
     encode.verify.meta.check_symbols_loop out.target out.atom_table out.text
       out.relocs out.funcs out.rodata out.relro out.literal_bss_size
       out.relro_relocs out.symbols out.stack_maps out.pcln out.reflection_atoms
-      entries sizes true 0#usize 0#usize
+      out.reds_sites entries sizes true 0#usize 0#usize
   if ok1
   then
     if fi != n
@@ -14449,9 +14464,10 @@ def encode.verify.meta.check_pcln_loop1.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (ln : Slice encode.verify.meta.LnRow)
-  (order : alloc.vec.Vec Std.U32) (k : Std.Usize) (ok1 : Bool)
-  (dedup : alloc.vec.Vec encode.verify.meta.LnRow) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (ln : Slice encode.verify.meta.LnRow) (order : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) (ok1 : Bool) (dedup : alloc.vec.Vec encode.verify.meta.LnRow)
+  :
   Result (ControlFlow (Std.Usize × Bool × (alloc.vec.Vec
     encode.verify.meta.LnRow)) (Bool × (alloc.vec.Vec
     encode.verify.meta.LnRow)))
@@ -14479,7 +14495,8 @@ def encode.verify.meta.check_pcln_loop1.body
           symbols := v7,
           stack_maps := v8,
           pcln := v9,
-          reflection_atoms := v10
+          reflection_atoms := v10,
+          reds_sites := v11
         } want k
     let ok2 ← if b
                 then ok ok1
@@ -14525,14 +14542,15 @@ def encode.verify.meta.check_pcln_loop1
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (ln : Slice encode.verify.meta.LnRow)
-  (k : Std.Usize) (order : alloc.vec.Vec Std.U32) (ok1 : Bool)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (ln : Slice encode.verify.meta.LnRow) (k : Std.Usize)
+  (order : alloc.vec.Vec Std.U32) (ok1 : Bool)
   (dedup : alloc.vec.Vec encode.verify.meta.LnRow) :
   Result (Bool × (alloc.vec.Vec encode.verify.meta.LnRow))
   := do
   loop
     (fun (k1, ok2, dedup1) => encode.verify.meta.check_pcln_loop1.body t v v1
-      v2 v3 v4 v5 i v6 v7 v8 v9 v10 ln order k1 ok2 dedup1)
+      v2 v3 v4 v5 i v6 v7 v8 v9 v10 v11 ln order k1 ok2 dedup1)
     (k, ok1, dedup)
 
 /-- [beamc_core::encode::verify::meta::check_pcln]:
@@ -14560,7 +14578,7 @@ def encode.verify.meta.check_pcln
       encode.verify.meta.check_pcln_loop1 out.target out.atom_table out.text
         out.relocs out.funcs out.rodata out.relro out.literal_bss_size
         out.relro_relocs out.symbols out.stack_maps out.pcln
-        out.reflection_atoms ln 0#usize order true dedup
+        out.reflection_atoms out.reds_sites ln 0#usize order true dedup
     if ok1
     then
       let r ← encode.verify.meta.table out beamc_core.abi.SYM_PCLN_TABLE
@@ -15066,8 +15084,8 @@ def encode.verify.meta.check_stack_maps_loop1.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (sm : Slice encode.verify.meta.SmRow)
-  (order : alloc.vec.Vec Std.U32)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (sm : Slice encode.verify.meta.SmRow) (order : alloc.vec.Vec Std.U32)
   (got : alloc.vec.Vec encode.verify.meta.SmRow) (k : Std.Usize) (ok1 : Bool) :
   Result (ControlFlow (Std.Usize × Bool) Bool)
   := do
@@ -15094,7 +15112,8 @@ def encode.verify.meta.check_stack_maps_loop1.body
           symbols := v7,
           stack_maps := v8,
           pcln := v9,
-          reflection_atoms := v10
+          reflection_atoms := v10,
+          reds_sites := v11
         } sm s i3 k
     let ok2 ← if b
                 then ok ok1
@@ -15114,14 +15133,15 @@ def encode.verify.meta.check_stack_maps_loop1
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (sm : Slice encode.verify.meta.SmRow)
-  (k : Std.Usize) (order : alloc.vec.Vec Std.U32)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (sm : Slice encode.verify.meta.SmRow) (k : Std.Usize)
+  (order : alloc.vec.Vec Std.U32)
   (got : alloc.vec.Vec encode.verify.meta.SmRow) (ok1 : Bool) :
   Result Bool
   := do
   loop
     (fun (k1, ok2) => encode.verify.meta.check_stack_maps_loop1.body t v v1 v2
-      v3 v4 v5 i v6 v7 v8 v9 v10 sm order got k1 ok2)
+      v3 v4 v5 i v6 v7 v8 v9 v10 v11 sm order got k1 ok2)
     (k, ok1)
 
 /-- [beamc_core::encode::verify::meta::check_stack_maps]:
@@ -15157,7 +15177,8 @@ def encode.verify.meta.check_stack_maps
           encode.verify.meta.check_stack_maps_loop1 out.target out.atom_table
             out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-            out.pcln out.reflection_atoms sm 0#usize order val true
+            out.pcln out.reflection_atoms out.reds_sites sm 0#usize order val
+            true
         if ok1
         then ok (core.result.Result.Ok ())
         else
@@ -22642,7 +22663,14 @@ def encode.verify.prepare_x86_step
         f.ops first
     let b ← encode.verify.op_is_branch mo
     if (s.kind = encode.verify.STEP_OP) && b
-    then ok (core.result.Result.Ok none, sites1, relocs)
+    then
+      if s.count != 1#u32
+      then
+        let ce ←
+          encode.verify.verr (toStr
+            "x86-64: branch step with more than one op")
+        ok (core.result.Result.Err ce, sites1, relocs)
+      else ok (core.result.Result.Ok none, sites1, relocs)
     else
       if s.out = encode.verify.OUT_CALL_FIRST
       then
@@ -22778,12 +22806,13 @@ def encode.verify.prepare_x86
   let f ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
       mach.PhysMachFunction) prog.functions fi
+  let s := alloc.vec.Vec.deref f.jump_tables
   let sites ←
-    encode.native.cold_copies.Sites.new f.frame_size f.saved_csr_mask
+    encode.native.cold_copies.Sites.with_tables f.frame_size f.saved_csr_mask s
   let i := Slice.len steps
   let out := alloc.vec.Vec.with_capacity (Option encode.verify.Expect) i
   let run_err ← encode.verify.verr (toStr "")
-  let (out1, run_ok, s, s1) ←
+  let (out1, run_ok, s1, s2) ←
     encode.verify.prepare_x86_loop prog.atom_table prog.functions prog.exports
       prog.literals prog.on_load prog.records prims steps f.id f.mod_atom
       f.fun_atom f.arity f.nparams f.nrets f.frame_size f.saved_csr_mask
@@ -22792,7 +22821,7 @@ def encode.verify.prepare_x86
       true run_err.stage run_err.message 0#usize
   if run_ok
   then ok (core.result.Result.Ok out1)
-  else ok (core.result.Result.Err { stage := s, message := s1 })
+  else ok (core.result.Result.Err { stage := s1, message := s2 })
 
 /-- [beamc_core::encode::verify::x86_symbol_class]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -23268,10 +23297,10 @@ def encode.verify.check_bytes_loop0.body
   (v5 : alloc.vec.Vec encode.Relocation)
   (v6 : alloc.vec.Vec encode.DefinedSymbol)
   (v7 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v8 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v9 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  («at» : Std.U32) (v10 : alloc.vec.Vec Std.U8)
-  (v11 : alloc.vec.Vec encode.verify.Field) (n : Std.U32)
-  (w : encode.verify.Walk) (ok1 : Bool) (p : Std.U32) :
+  (v9 : alloc.vec.Vec String) (v10 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) («at» : Std.U32)
+  (v11 : alloc.vec.Vec Std.U8) (v12 : alloc.vec.Vec encode.verify.Field)
+  (n : Std.U32) (w : encode.verify.Walk) (ok1 : Bool) (p : Std.U32) :
   Result (ControlFlow (encode.verify.Walk × Bool × Std.U32)
     (encode.verify.Walk × Bool))
   := do
@@ -23279,7 +23308,7 @@ def encode.verify.check_bytes_loop0.body
   then
     if ok1
     then
-      let s := alloc.vec.Vec.deref v11
+      let s := alloc.vec.Vec.deref v12
       let fw ← encode.verify.field_at s p
       if fw != 0#u32
       then
@@ -23299,7 +23328,8 @@ def encode.verify.check_bytes_loop0.body
               symbols := v6,
               stack_maps := v7,
               pcln := v8,
-              reflection_atoms := v9
+              reflection_atoms := v9,
+              reds_sites := v10
             } prims w i1 fw encode.verify.COV_FIELD
         let ok2 ← if b
                     then ok ok1
@@ -23315,7 +23345,7 @@ def encode.verify.check_bytes_loop0.body
         let i4 ← lift (UScalar.cast .Usize p)
         let i5 ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-            v10 i4
+            v11 i4
         let ok2 ← if i3 != i5
                     then ok false
                     else ok ok1
@@ -23332,8 +23362,8 @@ def encode.verify.check_bytes_loop0.body
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
             Std.U8) w.cov i9
         let p1 ← p + 1#u32
-        let v12 := index_mut_back i8
-        ok (cont ({ w with cov := v12 }, ok2, p1))
+        let v13 := index_mut_back i8
+        ok (cont ({ w with cov := v13 }, ok2, p1))
     else ok (done (w, ok1))
   else ok (done (w, ok1))
 
@@ -23348,15 +23378,16 @@ def encode.verify.check_bytes_loop0
   (v5 : alloc.vec.Vec encode.Relocation)
   (v6 : alloc.vec.Vec encode.DefinedSymbol)
   (v7 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v8 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v9 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) («at» : Std.U32) (v10 : alloc.vec.Vec Std.U8)
-  (v11 : alloc.vec.Vec encode.verify.Field) (n : Std.U32) (ok1 : Bool)
+  (v9 : alloc.vec.Vec String) (v10 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  («at» : Std.U32) (v11 : alloc.vec.Vec Std.U8)
+  (v12 : alloc.vec.Vec encode.verify.Field) (n : Std.U32) (ok1 : Bool)
   (p : Std.U32) :
   Result (encode.verify.Walk × Bool)
   := do
   loop
     (fun (w1, ok2, p1) => encode.verify.check_bytes_loop0.body prog t v text v1
-      v2 v3 v4 i v5 v6 v7 v8 v9 prims «at» v10 v11 n w1 ok2 p1)
+      v2 v3 v4 i v5 v6 v7 v8 v9 v10 prims «at» v11 v12 n w1 ok2 p1)
     (w, ok1, p)
 
 /-- [beamc_core::encode::verify::check_bytes]: loop body 1:
@@ -23370,21 +23401,21 @@ def encode.verify.check_bytes_loop1.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (fi : Std.Usize) («at» : Std.U32) (v11 : alloc.vec.Vec encode.verify.Field)
-  (w : encode.verify.Walk) (run_ok : Bool) (s : Str) (s1 : String)
-  (k : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (fi : Std.Usize) («at» : Std.U32)
+  (v12 : alloc.vec.Vec encode.verify.Field) (w : encode.verify.Walk)
+  (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
   Result (ControlFlow (encode.verify.Walk × Bool × Str × String ×
     Std.Usize) (encode.verify.Walk × Bool × Str × String))
   := do
-  let i1 := alloc.vec.Vec.len v11
+  let i1 := alloc.vec.Vec.len v12
   if k < i1
   then
     if run_ok
     then
       let f ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.verify.Field) v11 k
+          encode.verify.Field) v12 k
       let (r, w1) ←
         encode.verify.check_field prog
           {
@@ -23400,7 +23431,8 @@ def encode.verify.check_bytes_loop1.body
             symbols := v7,
             stack_maps := v8,
             pcln := v9,
-            reflection_atoms := v10
+            reflection_atoms := v10,
+            reds_sites := v11
           } prims w fi «at» f
       let (run_ok1, s2, s3) ←
         match r with
@@ -23422,16 +23454,16 @@ def encode.verify.check_bytes_loop1
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) (fi : Std.Usize) («at» : Std.U32)
-  (v11 : alloc.vec.Vec encode.verify.Field) (run_ok : Bool) (s : Str)
-  (s1 : String) (k : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  (fi : Std.Usize) («at» : Std.U32) (v12 : alloc.vec.Vec encode.verify.Field)
+  (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
   Result (encode.verify.Walk × Bool × Str × String)
   := do
   loop
     (fun (w1, run_ok1, s2, s3, k1) => encode.verify.check_bytes_loop1.body prog
-      t v v1 v2 v3 v4 v5 i v6 v7 v8 v9 v10 prims fi «at» v11 w1 run_ok1 s2 s3
-      k1)
+      t v v1 v2 v3 v4 v5 i v6 v7 v8 v9 v10 v11 prims fi «at» v12 w1 run_ok1
+      s2 s3 k1)
     (w, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::check_bytes]: loop body 2:
@@ -23445,10 +23477,10 @@ def encode.verify.check_bytes_loop2.body
   (v5 : alloc.vec.Vec encode.Relocation)
   (v6 : alloc.vec.Vec encode.DefinedSymbol)
   (v7 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v8 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v9 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  («at» : Std.U32) (v10 : alloc.vec.Vec Std.U8)
-  (v11 : alloc.vec.Vec encode.verify.Field) (n : Std.U32)
-  (w : encode.verify.Walk) (ok1 : Bool) (p : Std.U32) :
+  (v9 : alloc.vec.Vec String) (v10 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) («at» : Std.U32)
+  (v11 : alloc.vec.Vec Std.U8) (v12 : alloc.vec.Vec encode.verify.Field)
+  (n : Std.U32) (w : encode.verify.Walk) (ok1 : Bool) (p : Std.U32) :
   Result (ControlFlow (encode.verify.Walk × Bool × Std.U32)
     (encode.verify.Walk × Bool))
   := do
@@ -23456,7 +23488,7 @@ def encode.verify.check_bytes_loop2.body
   then
     if ok1
     then
-      let s := alloc.vec.Vec.deref v11
+      let s := alloc.vec.Vec.deref v12
       let fw ← encode.verify.field_at s p
       if fw != 0#u32
       then
@@ -23476,7 +23508,8 @@ def encode.verify.check_bytes_loop2.body
               symbols := v6,
               stack_maps := v7,
               pcln := v8,
-              reflection_atoms := v9
+              reflection_atoms := v9,
+              reds_sites := v10
             } prims w i1 fw encode.verify.COV_FIELD
         let ok2 ← if b
                     then ok ok1
@@ -23492,7 +23525,7 @@ def encode.verify.check_bytes_loop2.body
         let i4 ← lift (UScalar.cast .Usize p)
         let i5 ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-            v10 i4
+            v11 i4
         let ok2 ← if i3 != i5
                     then ok false
                     else ok ok1
@@ -23509,8 +23542,8 @@ def encode.verify.check_bytes_loop2.body
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
             Std.U8) w.cov i9
         let p1 ← p + 1#u32
-        let v12 := index_mut_back i8
-        ok (cont ({ w with cov := v12 }, ok2, p1))
+        let v13 := index_mut_back i8
+        ok (cont ({ w with cov := v13 }, ok2, p1))
     else ok (done (w, ok1))
   else ok (done (w, ok1))
 
@@ -23525,15 +23558,16 @@ def encode.verify.check_bytes_loop2
   (v5 : alloc.vec.Vec encode.Relocation)
   (v6 : alloc.vec.Vec encode.DefinedSymbol)
   (v7 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v8 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v9 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) («at» : Std.U32) (v10 : alloc.vec.Vec Std.U8)
-  (v11 : alloc.vec.Vec encode.verify.Field) (n : Std.U32) (ok1 : Bool)
+  (v9 : alloc.vec.Vec String) (v10 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  («at» : Std.U32) (v11 : alloc.vec.Vec Std.U8)
+  (v12 : alloc.vec.Vec encode.verify.Field) (n : Std.U32) (ok1 : Bool)
   (p : Std.U32) :
   Result (encode.verify.Walk × Bool)
   := do
   loop
     (fun (w1, ok2, p1) => encode.verify.check_bytes_loop2.body prog t v text v1
-      v2 v3 v4 i v5 v6 v7 v8 v9 prims «at» v10 v11 n w1 ok2 p1)
+      v2 v3 v4 i v5 v6 v7 v8 v9 v10 prims «at» v11 v12 n w1 ok2 p1)
     (w, ok1, p)
 
 /-- [beamc_core::encode::verify::check_bytes]: loop body 3:
@@ -23547,21 +23581,21 @@ def encode.verify.check_bytes_loop3.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (fi : Std.Usize) («at» : Std.U32) (v11 : alloc.vec.Vec encode.verify.Field)
-  (w : encode.verify.Walk) (run_ok : Bool) (s : Str) (s1 : String)
-  (k : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (fi : Std.Usize) («at» : Std.U32)
+  (v12 : alloc.vec.Vec encode.verify.Field) (w : encode.verify.Walk)
+  (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
   Result (ControlFlow (encode.verify.Walk × Bool × Str × String ×
     Std.Usize) (encode.verify.Walk × Bool × Str × String))
   := do
-  let i1 := alloc.vec.Vec.len v11
+  let i1 := alloc.vec.Vec.len v12
   if k < i1
   then
     if run_ok
     then
       let f ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.verify.Field) v11 k
+          encode.verify.Field) v12 k
       let (r, w1) ←
         encode.verify.check_field prog
           {
@@ -23577,7 +23611,8 @@ def encode.verify.check_bytes_loop3.body
             symbols := v7,
             stack_maps := v8,
             pcln := v9,
-            reflection_atoms := v10
+            reflection_atoms := v10,
+            reds_sites := v11
           } prims w fi «at» f
       let (run_ok1, s2, s3) ←
         match r with
@@ -23599,16 +23634,16 @@ def encode.verify.check_bytes_loop3
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) (fi : Std.Usize) («at» : Std.U32)
-  (v11 : alloc.vec.Vec encode.verify.Field) (run_ok : Bool) (s : Str)
-  (s1 : String) (k : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  (fi : Std.Usize) («at» : Std.U32) (v12 : alloc.vec.Vec encode.verify.Field)
+  (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
   Result (encode.verify.Walk × Bool × Str × String)
   := do
   loop
     (fun (w1, run_ok1, s2, s3, k1) => encode.verify.check_bytes_loop3.body prog
-      t v v1 v2 v3 v4 v5 i v6 v7 v8 v9 v10 prims fi «at» v11 w1 run_ok1 s2 s3
-      k1)
+      t v v1 v2 v3 v4 v5 i v6 v7 v8 v9 v10 v11 prims fi «at» v12 w1 run_ok1
+      s2 s3 k1)
     (w, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::check_bytes]:
@@ -23664,8 +23699,8 @@ def encode.verify.check_bytes
           encode.verify.check_bytes_loop0 prog out.target out.atom_table
             out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-            out.pcln out.reflection_atoms prims w «at» ex.bytes ex.fields n
-            true 0#u32
+            out.pcln out.reflection_atoms out.reds_sites prims w «at»
+            ex.bytes ex.fields n true 0#u32
         if ok1
         then
           let run_err ← encode.verify.verr (toStr "")
@@ -23673,8 +23708,8 @@ def encode.verify.check_bytes
             encode.verify.check_bytes_loop1 prog out.target out.atom_table
               out.text out.relocs out.funcs out.rodata out.relro
               out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-              out.pcln out.reflection_atoms prims w1 fi «at» ex.fields true
-              run_err.stage run_err.message 0#usize
+              out.pcln out.reflection_atoms out.reds_sites prims w1 fi «at»
+              ex.fields true run_err.stage run_err.message 0#usize
           if run_ok
           then
             let s2 := alloc.vec.Vec.deref ex.sps
@@ -23700,8 +23735,8 @@ def encode.verify.check_bytes
         encode.verify.check_bytes_loop2 prog out.target out.atom_table
           out.text out.relocs out.funcs out.rodata out.relro
           out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-          out.pcln out.reflection_atoms prims w «at» ex.bytes ex.fields n
-          true 0#u32
+          out.pcln out.reflection_atoms out.reds_sites prims w «at»
+          ex.bytes ex.fields n true 0#u32
       if ok1
       then
         let run_err ← encode.verify.verr (toStr "")
@@ -23709,8 +23744,8 @@ def encode.verify.check_bytes
           encode.verify.check_bytes_loop3 prog out.target out.atom_table
             out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-            out.pcln out.reflection_atoms prims w1 fi «at» ex.fields true
-            run_err.stage run_err.message 0#usize
+            out.pcln out.reflection_atoms out.reds_sites prims w1 fi «at»
+            ex.fields true run_err.stage run_err.message 0#usize
         if run_ok
         then
           let s2 := alloc.vec.Vec.deref ex.sps
@@ -24084,19 +24119,25 @@ def encode.verify.x86_branch_len
     let ce ← encode.verify.verr (toStr "x86-64: outlined branch")
     ok (core.result.Result.Err ce, w)
   else
-    let i ← Array.index_usize w.stats encode.verify.STAT_RULE
-    let i1 ← i + 1#u64
-    let a ← Array.update w.stats encode.verify.STAT_RULE i1
-    let pmf ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        mach.PhysMachFunction) prog.functions fi
-    let i2 ← lift (UScalar.cast .Usize s.first)
-    let mo ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
-        pmf.ops i2
-    let op ← mach.MachOp.Insts.CoreCloneClone.clone mo
-    encode.verify.check_x86_branch prog out prims { w with stats := a } fi
-      «at» op
+    if s.count != 1#u32
+    then
+      let ce ←
+        encode.verify.verr (toStr "x86-64: branch step with more than one op")
+      ok (core.result.Result.Err ce, w)
+    else
+      let i ← Array.index_usize w.stats encode.verify.STAT_RULE
+      let i1 ← i + 1#u64
+      let a ← Array.update w.stats encode.verify.STAT_RULE i1
+      let pmf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          mach.PhysMachFunction) prog.functions fi
+      let i2 ← lift (UScalar.cast .Usize s.first)
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+          pmf.ops i2
+      let op ← mach.MachOp.Insts.CoreCloneClone.clone mo
+      encode.verify.check_x86_branch prog out prims { w with stats := a } fi
+        «at» op
 
 /-- [beamc_core::encode::verify::x86_place]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -24632,8 +24673,9 @@ def encode.verify.walk_function_loop.body
   (v12 : alloc.vec.Vec encode.Relocation)
   (v13 : alloc.vec.Vec encode.DefinedSymbol)
   (v14 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v15 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v16 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (fi : Std.Usize) (steps : Slice encode.verify.Step)
+  (v16 : alloc.vec.Vec String) (v17 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (fi : Std.Usize)
+  (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.Expect)) (w : encode.verify.Walk)
   (c : encode.verify.Cursor) (run_ok : Bool) (s : Str) (s1 : String)
   (k : Std.Usize) :
@@ -24671,7 +24713,8 @@ def encode.verify.walk_function_loop.body
             symbols := v13,
             stack_maps := v14,
             pcln := v15,
-            reflection_atoms := v16
+            reflection_atoms := v16,
+            reds_sites := v17
           } prims w fi step c o
       let (run_ok1, s2, s3) ←
         match r with
@@ -24697,15 +24740,16 @@ def encode.verify.walk_function_loop
   (v12 : alloc.vec.Vec encode.Relocation)
   (v13 : alloc.vec.Vec encode.DefinedSymbol)
   (v14 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v15 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v16 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) (fi : Std.Usize) (steps : Slice encode.verify.Step)
+  (v16 : alloc.vec.Vec String) (v17 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  (fi : Std.Usize) (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.Expect)) (c : encode.verify.Cursor)
   (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
   Result (encode.verify.Walk × encode.verify.Cursor × Bool × Str × String)
   := do
   loop
     (fun (w1, c1, run_ok1, s2, s3, k1) => encode.verify.walk_function_loop.body
-      v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10 v11 i v12 v13 v14 v15 v16 prims fi
+      v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10 v11 i v12 v13 v14 v15 v16 v17 prims fi
       steps pre w1 c1 run_ok1 s2 s3 k1)
     (w, c, run_ok, s, s1, k)
 
@@ -24753,7 +24797,7 @@ def encode.verify.walk_function
             prog.exports prog.literals prog.on_load prog.records out.target
             out.atom_table out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-            out.pcln out.reflection_atoms prims w fi steps pre
+            out.pcln out.reflection_atoms out.reds_sites prims w fi steps pre
             {
               cur := cf.text_offset,
               stub := 0#u32,
@@ -25445,9 +25489,10 @@ def encode.verify.check_entry_bytes_loop.body
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  («at» : Std.U32) (fixups : Slice encode.FuncFixup) (w : encode.verify.Walk)
-  (ok1 : Bool) (fx : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) («at» : Std.U32)
+  (fixups : Slice encode.FuncFixup) (w : encode.verify.Walk) (ok1 : Bool)
+  (fx : Std.Usize) :
   Result (ControlFlow (encode.verify.Walk × Bool × Std.Usize)
     (encode.verify.Walk × Bool))
   := do
@@ -25472,7 +25517,8 @@ def encode.verify.check_entry_bytes_loop.body
           symbols := v7,
           stack_maps := v8,
           pcln := v9,
-          reflection_atoms := v10
+          reflection_atoms := v10,
+          reds_sites := v11
         } prims w p 4#u32 encode.verify.COV_FIELD
     let i2 := alloc.vec.Vec.len v3
     let (w2, ok2) ←
@@ -25507,7 +25553,8 @@ def encode.verify.check_entry_bytes_loop.body
                 symbols := v7,
                 stack_maps := v8,
                 pcln := v9,
-                reflection_atoms := v10
+                reflection_atoms := v10,
+                reds_sites := v11
               } w1.rel p
           let b1 := core.option.Option.is_some o1
           let b2 ← if b1
@@ -25529,14 +25576,15 @@ def encode.verify.check_entry_bytes_loop
   (v6 : alloc.vec.Vec encode.Relocation)
   (v7 : alloc.vec.Vec encode.DefinedSymbol)
   (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v10 : alloc.vec.Vec String) (prims : encode.prim_table.PrimTable)
-  (w : encode.verify.Walk) («at» : Std.U32) (fixups : Slice encode.FuncFixup)
-  (ok1 : Bool) (fx : Std.Usize) :
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  («at» : Std.U32) (fixups : Slice encode.FuncFixup) (ok1 : Bool)
+  (fx : Std.Usize) :
   Result (encode.verify.Walk × Bool)
   := do
   loop
     (fun (w1, ok2, fx1) => encode.verify.check_entry_bytes_loop.body prog t v
-      v1 v2 v3 v4 v5 i v6 v7 v8 v9 v10 prims «at» fixups w1 ok2 fx1)
+      v1 v2 v3 v4 v5 i v6 v7 v8 v9 v10 v11 prims «at» fixups w1 ok2 fx1)
     (w, ok1, fx)
 
 /-- [beamc_core::encode::verify::check_entry_bytes]:
@@ -25569,7 +25617,8 @@ def encode.verify.check_entry_bytes
         encode.verify.check_entry_bytes_loop prog out.target out.atom_table
           out.text out.relocs out.funcs out.rodata out.relro
           out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
-          out.pcln out.reflection_atoms prims w1 «at» fixups true 0#usize
+          out.pcln out.reflection_atoms out.reds_sites prims w1 «at» fixups
+          true 0#usize
       if ok1
       then ok (core.result.Result.Ok (), w2)
       else
@@ -26484,7 +26533,7 @@ def encode.verify.sort_sites_loop1.body
   (v : Slice (Std.U32 × Std.U32)) (order : alloc.vec.Vec Std.U32)
   (i : Std.Usize) (out : alloc.vec.Vec (Std.U32 × Std.U32)) :
   Result (ControlFlow (Std.Usize × (alloc.vec.Vec (Std.U32 × Std.U32)))
-    (alloc.vec.Vec (Std.U32 × Std.U32)))
+    (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32)) BeamcCore.Opt.CompileError))
   := do
   let i1 := alloc.vec.Vec.len order
   if i < i1
@@ -26493,11 +26542,36 @@ def encode.verify.sort_sites_loop1.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) order
         i
     let i3 ← lift (UScalar.cast .Usize i2)
-    let p ← Slice.index_usize v i3
-    let out1 ← alloc.vec.Vec.push out p
-    let i4 ← i + 1#usize
-    ok (cont (i4, out1))
-  else ok (done out)
+    let site ← Slice.index_usize v i3
+    let n := alloc.vec.Vec.len out
+    if n = 0#usize
+    then
+      let out1 ← alloc.vec.Vec.push out site
+      let i4 ← i + 1#usize
+      ok (cont (i4, out1))
+    else
+      let i4 ← n - 1#usize
+      let (i5, _) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          Std.U32)) out i4
+      let (i6, i7) := site
+      if i5 != i6
+      then
+        let out1 ← alloc.vec.Vec.push out site
+        let i8 ← i + 1#usize
+        ok (cont (i8, out1))
+      else
+        let (_, i8) ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
+            × Std.U32)) out i4
+        if i8 != i7
+        then
+          let ce ←
+            encode.verify.verr (toStr "reduction-check site with two costs")
+          ok (done (core.result.Result.Err ce))
+        else let i9 ← i + 1#usize
+             ok (cont (i9, out))
+  else ok (done (core.result.Result.Ok out))
 
 /-- [beamc_core::encode::verify::sort_sites]: loop 1:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -26505,7 +26579,7 @@ def encode.verify.sort_sites_loop1.body
 def encode.verify.sort_sites_loop1
   (v : Slice (Std.U32 × Std.U32)) (i : Std.Usize)
   (order : alloc.vec.Vec Std.U32) (out : alloc.vec.Vec (Std.U32 × Std.U32)) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  Result (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32)) BeamcCore.Opt.CompileError)
   := do
   loop
     (fun (i1, out1) => encode.verify.sort_sites_loop1.body v order i1 out1)
@@ -26515,7 +26589,7 @@ def encode.verify.sort_sites_loop1
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.sort_sites
   (v : Slice (Std.U32 × Std.U32)) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  Result (core.result.Result (alloc.vec.Vec (Std.U32 × Std.U32)) BeamcCore.Opt.CompileError)
   := do
   let i := Slice.len v
   let keys := alloc.vec.Vec.with_capacity Std.U64 i
@@ -26685,8 +26759,16 @@ def encode.verify.finish_walk_sites
                   match cf6 with
                   | core.ops.control_flow.ControlFlow.Continue _ =>
                     let s4 := alloc.vec.Vec.deref m1.reds
-                    let reds ← encode.verify.sort_sites s4
-                    ok (core.result.Result.Ok (m1.stats, m1.cov, reds))
+                    let r7 ← encode.verify.sort_sites s4
+                    let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r7
+                    match cf7 with
+                    | core.ops.control_flow.ControlFlow.Continue val1 =>
+                      ok (core.result.Result.Ok (m1.stats, m1.cov, val1))
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
+                        (alloc.vec.Vec (Std.U32 × Std.U32)))
+                        (core.convert.FromSame BeamcCore.Opt.CompileError) residual
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       ((Array Std.U64 32#usize) × (alloc.vec.Vec Std.U8) ×
@@ -27137,8 +27219,9 @@ def encode.verify.walk_chunk_loop1.body
   (v12 : alloc.vec.Vec encode.Relocation)
   (v13 : alloc.vec.Vec encode.DefinedSymbol)
   (v14 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v15 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v16 : alloc.vec.Vec String) (pre : Slice encode.verify.PreparedFunc)
-  (hi : Std.Usize) (steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step))
+  (v16 : alloc.vec.Vec String) (v17 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (pre : Slice encode.verify.PreparedFunc) (hi : Std.Usize)
+  (steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step))
   (prims : encode.prim_table.PrimTable) (is_a64 : Bool)
   (label_bases : alloc.vec.Vec Std.Usize) (sp_bases : alloc.vec.Vec Std.Usize)
   (fi : Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32) (w : encode.verify.Walk)
@@ -27183,7 +27266,8 @@ def encode.verify.walk_chunk_loop1.body
             symbols := v13,
             stack_maps := v14,
             pcln := v15,
-            reflection_atoms := v16
+            reflection_atoms := v16,
+            reds_sites := v17
           } prims w fi s2 i1 i2 s3 is_a64 pf
       let (run_ok1, s5, s6) ←
         match r with
@@ -27211,8 +27295,9 @@ def encode.verify.walk_chunk_loop1
   (v12 : alloc.vec.Vec encode.Relocation)
   (v13 : alloc.vec.Vec encode.DefinedSymbol)
   (v14 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v15 : alloc.vec.Vec beamc_core.abi.PclnEntry)
-  (v16 : alloc.vec.Vec String) (pre : Slice encode.verify.PreparedFunc)
-  (hi : Std.Usize) (steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step))
+  (v16 : alloc.vec.Vec String) (v17 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (pre : Slice encode.verify.PreparedFunc) (hi : Std.Usize)
+  (steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step))
   (prims : encode.prim_table.PrimTable) (is_a64 : Bool)
   (label_bases : alloc.vec.Vec Std.Usize) (sp_bases : alloc.vec.Vec Std.Usize)
   (fi : Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32) (w : encode.verify.Walk)
@@ -27223,8 +27308,8 @@ def encode.verify.walk_chunk_loop1
   loop
     (fun (fi1, sp_pcs1, w1, run_ok1, s2, s3) =>
       encode.verify.walk_chunk_loop1.body v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10
-      v11 i v12 v13 v14 v15 v16 pre hi steps prims is_a64 label_bases sp_bases
-      fi1 sp_pcs1 w1 run_ok1 s2 s3)
+      v11 i v12 v13 v14 v15 v16 v17 pre hi steps prims is_a64 label_bases
+      sp_bases fi1 sp_pcs1 w1 run_ok1 s2 s3)
     (fi, sp_pcs, w, run_ok, s, s1)
 
 /-- [beamc_core::encode::verify::walk_chunk]: loop body 2:
@@ -27349,8 +27434,9 @@ def encode.verify.walk_chunk
                   prog.exports prog.literals prog.on_load prog.records
                   out.target out.atom_table out.text out.relocs out.funcs
                   out.rodata out.relro out.literal_bss_size out.relro_relocs
-                  out.symbols out.stack_maps out.pcln out.reflection_atoms pre
-                  hi wit.steps wit.prims is_a64 label_bases sp_bases lo sp_pcs
+                  out.symbols out.stack_maps out.pcln out.reflection_atoms
+                  out.reds_sites pre hi wit.steps wit.prims is_a64 label_bases
+                  sp_bases lo sp_pcs
                   {
                     rel := ri,
                     cov,

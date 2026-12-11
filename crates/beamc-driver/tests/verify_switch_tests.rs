@@ -95,6 +95,8 @@ fn validator_on_and_off_produce_identical_objects() {
     let jobs: Vec<(usize, Target)> =
         (0..raws.len()).flat_map(|i| TARGETS.into_iter().map(move |t| (i, t))).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    // Reduction-check sites the validated builds hand out (`CompiledProgram.reds_sites`).
+    let sites = std::sync::atomic::AtomicUsize::new(0);
     let run_all = |verify: bool| -> Vec<Result<Vec<u8>, String>> {
         beamc_driver::set_verify_encoded(verify);
         let mut results: Vec<Option<Result<Vec<u8>, String>>> = vec![None; jobs.len()];
@@ -102,11 +104,40 @@ fn validator_on_and_off_produce_identical_objects() {
             let chunk = jobs.len().div_ceil(threads);
             for (slots, work) in results.chunks_mut(chunk).zip(jobs.chunks(chunk)) {
                 let raws = &raws;
+                let sites = &sites;
                 scope.spawn(move || {
                     for (slot, &(i, target)) in slots.iter_mut().zip(work) {
                         let r = beamc_driver::compile_beams(&[&raws[i]], target, true)
                             .map_err(|e| format!("{e:?}"))
-                            .and_then(|p| beamc_driver::write_object(&p));
+                            .and_then(|p| {
+                                assert!(verify || p.reds_sites.is_empty(), "reds_sites without validation");
+                                let sorted = p.reds_sites.windows(2).all(|w| w[0].0 < w[1].0);
+                                let inside = p.reds_sites.iter().all(|&(a, c)| (a as usize) < p.text.len() && c > 0);
+                                assert!(
+                                    sorted && inside,
+                                    "{target:?}: reds_sites out of order or outside .text (text {} B): {:?}",
+                                    p.text.len(),
+                                    p.reds_sites.windows(2).find(|w| w[0].0 >= w[1].0).or(p.reds_sites.iter().find(|&&(a, c)| a as usize >= p.text.len() || c == 0).map(|x| [*x, *x]).as_ref().map(|x| &x[..]))
+                                );
+                                // REDS-SITE shape: every site is the plain decrement the Lean reduction
+                                // models read (`X86Reduction`: `sub r14, imm`; `A64Reduction`:
+                                // `subs x27, x27, #imm`), never a rewritten form.
+                                for &(a, c) in &p.reds_sites {
+                                    let b = &p.text[a as usize..];
+                                    let ok = if target == Target::LinuxX86_64 {
+                                        (b.len() >= 4 && b[..3] == [0x49, 0x83, 0xEE] && u32::from(b[3]) == c)
+                                            || (b.len() >= 7
+                                                && b[..3] == [0x49, 0x81, 0xEE]
+                                                && u32::from_le_bytes(b[3..7].try_into().unwrap()) == c)
+                                    } else {
+                                        let w = u32::from_le_bytes(b[..4].try_into().unwrap());
+                                        w & 0xFFC0_03FF == 0xF100_037B && (w >> 10) & 0xFFF == c
+                                    };
+                                    assert!(ok, "{target:?}: reds site {a:#x} (cost {c}) is not the plain decrement: {:02x?}", &b[..b.len().min(8)]);
+                                }
+                                sites.fetch_add(p.reds_sites.len(), std::sync::atomic::Ordering::Relaxed);
+                                beamc_driver::write_object(&p)
+                            });
                         *slot = Some(r);
                     }
                 });
@@ -118,6 +149,7 @@ fn validator_on_and_off_produce_identical_objects() {
     let before = beamc_driver::verified_outputs();
     let on = run_all(true);
     let ran = beamc_driver::verified_outputs() - before;
+    assert!(sites.load(std::sync::atomic::Ordering::Relaxed) > 0, "no reduction-check sites from the validated builds");
     let mut checked = 0usize;
     let mut failures = Vec::new();
     for (k, &(i, target)) in jobs.iter().enumerate() {

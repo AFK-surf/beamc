@@ -5,11 +5,13 @@ use alloc::{string::String, vec::Vec};
 
 use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::{NativeThunk, X86_GROW_FRAME};
-use crate::mach::{tail_jump_reads, AluOp, Cond, MachOp, FPR_BASE, X86_REGS};
+use crate::mach::{AluOp, Cond, MachOp, FPR_BASE, X86_REGS};
 use crate::CompileError;
 
 use super::super::x86_64::{emit_primitive_id, X86Emitter};
 use super::super::{enc_err, patch_u32, PrimFixup, RelocKind, Relocation};
+use super::super::verify::reds_site_cost;
+use super::flow::{flags_dead_after, flags_dead_from, reg_dead_from, Flow};
 use super::setup::{match_site, MatchCfg, Setup, PREFIX};
 
 fn record(setup: Setup, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) {
@@ -199,160 +201,24 @@ pub(in crate::encode) fn emit(
     site.consumed
 }
 
-fn is_x64_scratch_dead_depth(
-    ops: &[MachOp],
-    start: usize,
-    reg: u8,
-    label_pos: &[usize],
-    depth: u8,
-) -> bool {
-    let limit = ops.len().min(start + 48);
-    let mut k = start;
-    while k < limit {
-        match &ops[k] {
-            MachOp::FrameEnter { .. } | MachOp::FrameExit { .. } | MachOp::Label(_) => {}
-            MachOp::Ret
-            | MachOp::Trap
-            | MachOp::TailJmpFunc { .. }
-            | MachOp::CallFunc { .. }
-            | MachOp::CallRt { .. }
-            | MachOp::GrowStack { .. } => return true,
-            MachOp::TailJmpInd { reg: target } => return !tail_jump_reads(*target, X86_REGS.s0, reg),
-            MachOp::CallInd { reg: target, .. } => return *target != reg,
-            MachOp::Jmp { label } => {
-                if depth == 0 {
-                    return false;
-                }
-                let lu = *label as usize;
-                return lu < label_pos.len()
-                    && label_pos[lu] != usize::MAX
-                    && is_x64_scratch_dead_depth(ops, label_pos[lu] + 1, reg, label_pos, depth - 1);
-            }
-            MachOp::Jcc { label, .. } => {
-                if depth == 0 {
-                    return false;
-                }
-                let lu = *label as usize;
-                return lu < label_pos.len()
-                    && label_pos[lu] != usize::MAX
-                    && is_x64_scratch_dead_depth(ops, k + 1, reg, label_pos, depth - 1)
-                    && is_x64_scratch_dead_depth(ops, label_pos[lu] + 1, reg, label_pos, depth - 1);
-            }
-            MachOp::MovRI { dst, .. }
-            | MachOp::PrimDesc { dst, .. }
-            | MachOp::SetCC { dst, .. } => {
-                if *dst == reg {
-                    return true;
-                }
-            }
-            MachOp::MovRR { dst, src } => {
-                if *src == reg {
-                    return false;
-                }
-                if *dst == reg {
-                    return true;
-                }
-            }
-            MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. } => {
-                if *base == reg {
-                    return false;
-                }
-                if *dst == reg {
-                    return true;
-                }
-            }
-            MachOp::Store { src, base, .. } => {
-                if *src == reg || *base == reg {
-                    return false;
-                }
-            }
-            MachOp::CmpRI { a, .. } => {
-                if *a == reg {
-                    return false;
-                }
-            }
-            MachOp::CmpRR { a, b } => {
-                if *a == reg || *b == reg {
-                    return false;
-                }
-            }
-            MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } => {
-                if *dst == reg {
-                    return false;
-                }
-            }
-            MachOp::AluRR { dst, src, .. } => {
-                if *dst == reg || *src == reg {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-        k += 1;
-    }
-    false
-}
-
-fn is_x64_scratch_dead_after(ops: &[MachOp], start: usize, reg: u8, label_pos: &[usize]) -> bool {
+/// `reg` is a scratch register (`s0` / `s1`) dead from position `start` on every path.
+fn is_x64_scratch_dead_after(ops: &[MachOp], start: usize, reg: u8, flow: &Flow) -> bool {
     if reg != X86_REGS.s0 && reg != X86_REGS.s1 {
         return false;
     }
-    is_x64_scratch_dead_depth(ops, start, reg, label_pos, 2)
+    reg_dead_from(ops, flow, reg, start)
 }
 
-fn flags_dead_after(ops: &[MachOp], start: usize) -> bool {
-    let limit = ops.len().min(start + 16);
-    let mut k = start;
-    while k < limit {
-        match &ops[k] {
-            MachOp::Jcc { .. } | MachOp::SetCC { .. } => return false,
-            MachOp::CmpRI { .. }
-            | MachOp::CmpRR { .. }
-            | MachOp::AluRI { .. }
-            | MachOp::AluRR { .. }
-            | MachOp::FloatCmp { .. }
-            | MachOp::CallFunc { .. }
-            | MachOp::CallRt { .. }
-            | MachOp::CallInd { .. }
-            | MachOp::TailJmpFunc { .. }
-            | MachOp::TailJmpInd { .. }
-            | MachOp::Ret
-            | MachOp::Trap
-            | MachOp::GrowStack { .. }
-            | MachOp::FrameEnter { .. }
-            | MachOp::FrameExit { .. } => return true,
-            MachOp::Shift { amt, .. } if (*amt & 63) != 0 => return true,
-            MachOp::Shift { .. } => {}
-            MachOp::MovRI { .. }
-            | MachOp::MovRR { .. }
-            | MachOp::Load { .. }
-            | MachOp::Store { .. }
-            | MachOp::Lea { .. }
-            | MachOp::PrimDesc { .. } => {}
-            _ => return false,
-        }
-        k += 1;
-    }
-    false
-}
-
-fn dec_inc_flags_ok(ops: &[MachOp], next: usize, label_pos: &[usize]) -> bool {
+/// `dec` / `inc` for the `sub` / `add $1` at `next - 1`: CF is unobserved. A following `Jcc` on a
+/// condition without CF reads the other flags (equal for both forms); after it, and otherwise
+/// after the op, the flags are dead on every path.
+fn dec_inc_flags_ok(ops: &[MachOp], next: usize, flow: &Flow) -> bool {
     match ops.get(next) {
         Some(MachOp::Jcc {
             cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
-            label,
-        }) => {
-            let lu = *label as usize;
-            flags_dead_after(ops, next + 1)
-                && lu < label_pos.len()
-                && label_pos[lu] != usize::MAX
-                && flags_dead_after(ops, label_pos[lu] + 1)
-        }
-        Some(MachOp::SetCC {
-            cond: Cond::Eq | Cond::Ne | Cond::Lt | Cond::Le | Cond::Gt | Cond::Ge,
             ..
-        }) => flags_dead_after(ops, next + 1),
-        _ => flags_dead_after(ops, next),
+        }) => flags_dead_after(ops, flow, true, next),
+        _ => flags_dead_from(ops, flow, true, next),
     }
 }
 
@@ -361,7 +227,7 @@ pub(super) fn emit_mem_pair(
     e: &mut X86Emitter,
     ops: &[MachOp],
     i: usize,
-    label_pos: &[usize],
+    flow: &Flow,
 ) -> usize {
     match &ops[i..] {
         // `mov $imm32, s; mov s, [base+off]` -> `movq $imm32, [base+off]` (C7 /0)
@@ -370,7 +236,7 @@ pub(super) fn emit_mem_pair(
                 && *base != *dst
                 && *dst < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             if let Ok(imm32) = i32::try_from(*imm as i64) {
                 e.op_mem(true, &[0xC7], 0, *base, *off);
@@ -383,7 +249,7 @@ pub(super) fn emit_mem_pair(
             if dst == a
                 && *dst < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             if (-128..=127).contains(imm) {
                 e.op_mem(true, &[0x83], 7, *base, *off);
@@ -402,7 +268,7 @@ pub(super) fn emit_mem_pair(
                 && *base < FPR_BASE
                 && *a < FPR_BASE
                 && *b < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             if *dst == *a {
                 e.op_mem(true, &[0x39], *b, *base, *off);
@@ -418,7 +284,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *base < FPR_BASE
                 && *adst < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             let opcode: &[u8] = match op {
                 AluOp::Add => &[0x03],
@@ -441,8 +307,8 @@ pub(super) fn emit_mem_pair(
             && *dst < FPR_BASE
             && *src < FPR_BASE
             && (1..=0x7F).contains(imm)
-            && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos)
-            && flags_dead_after(ops, i + 3) =>
+            && is_x64_scratch_dead_after(ops, i + 2, *dst, flow)
+            && flags_dead_after(ops, flow, true, i + 2) =>
         {
             let m = *imm as u8;
             match *src {
@@ -462,7 +328,7 @@ pub(super) fn emit_mem_pair(
             && dst != src
             && *dst < FPR_BASE
             && *src < FPR_BASE
-            && flags_dead_after(ops, i + 2) =>
+            && flags_dead_from(ops, flow, true, i + 2) =>
         {
             let disp = if *op == AluOp::Add { Some(*imm) } else { imm.checked_neg() };
             if let Some(disp) = disp {
@@ -481,7 +347,7 @@ pub(super) fn emit_mem_pair(
             && *dst < FPR_BASE
             && *base < FPR_BASE
             && (1..=0x7F).contains(imm)
-            && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+            && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             e.op_mem(false, &[0xF6], 0, *base, *off);
             e.buf.push(*imm as u8);
@@ -504,7 +370,7 @@ pub(super) fn emit_mem_pair(
                 && dst != src
                 && *dst < FPR_BASE
                 && *src < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             if *imm == 0 {
                 e.op_rr(true, &[0x85], *src, *src, false);
@@ -522,7 +388,7 @@ pub(super) fn emit_mem_pair(
                 && *src < FPR_BASE
                 && *a < FPR_BASE
                 && *b < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             let (na, nb) = if *dst == *a { (*src, *b) } else { (*a, *src) };
             e.cmp_rr(na, nb);
@@ -536,7 +402,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *src < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             e.store(*src, *base, *off);
             return 2;
@@ -548,7 +414,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *mdst < FPR_BASE
                 && *base < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             e.load(*mdst, *base, *off);
             return 2;
@@ -561,7 +427,7 @@ pub(super) fn emit_mem_pair(
                 && *dst < FPR_BASE
                 && *src < FPR_BASE
                 && *adst < FPR_BASE
-                && is_x64_scratch_dead_after(ops, i + 2, *dst, label_pos) =>
+                && is_x64_scratch_dead_after(ops, i + 2, *dst, flow) =>
         {
             e.alu_rr(*op, *adst, *src);
             return 2;
@@ -573,15 +439,19 @@ pub(super) fn emit_mem_pair(
         }
         // `mov $0, r32` (5-6 B) -> `xor r32, r32` (2-3 B) when RFLAGS are dead.
         [MachOp::MovRI { dst, imm: 0 }, ..]
-            if *dst < FPR_BASE && flags_dead_after(ops, i + 1) =>
+            if *dst < FPR_BASE && flags_dead_from(ops, flow, true, i + 1) =>
         {
             e.op_rr(false, &[0x31], *dst, *dst, false);
             return 1;
         }
         // `sub/add $1, r64` (4 B) -> `dec/inc r64` (3 B) when CF is unobserved.
         // `DEC`/`INC` set OF, SF, ZF, AF, PF identically to `SUB`/`ADD $1`, leaving CF untouched.
+        // Never a reduction-check site (`reds_site_cost`, the sites `verify_encoded` records): a
+        // site keeps `sub r14, imm; jle rel32`, the shape of the Lean `X86Reduction`.
         [MachOp::AluRI { op: op @ (AluOp::Add | AluOp::Sub), dst, imm: 1 }, ..]
-            if *dst < FPR_BASE && dec_inc_flags_ok(ops, i + 1, label_pos) =>
+            if *dst < FPR_BASE
+                && reds_site_cost(ops, i, X86_REGS.reds) == 0
+                && dec_inc_flags_ok(ops, i + 1, flow) =>
         {
             let digit = if *op == AluOp::Add { 0 } else { 1 };
             e.op_rr(true, &[0xFF], digit, *dst, false);
@@ -661,6 +531,40 @@ mod tests {
         (start as i64 + 5 + i64::from(disp)) as usize
     }
 
+
+    /// `emit_mem_pair` in a function of `ops` alone (no jump tables).
+    fn mem_pair(e: &mut X86Emitter, ops: &[MachOp], i: usize) -> usize {
+        emit_mem_pair(e, ops, i, &super::super::flow::Flow::of_ops(ops, &[]))
+    }
+
+    /// The liveness behind the scratch fusions fails closed: a dense table dispatch reads its
+    /// index in `s0` although its operand is `s1`; a table whose dispatch cannot be found makes
+    /// every query live; a path past the last op is live.
+    #[test]
+    fn mem_pair_scratch_liveness_fails_closed() {
+        use crate::mach::JumpTable;
+        let (s0, s1, rbx) = (X86_REGS.s0, X86_REGS.s1, 3);
+        let fused = |ops: &[MachOp], tables: &[JumpTable]| {
+            emit_mem_pair(&mut X86Emitter::new(), ops, 0, &super::super::flow::Flow::of_ops(ops, tables))
+        };
+        // `mov s0, rbx; cmp $5, s0; ja L2; L1: dispatch` (a dense table, index `s0`).
+        let dense = [
+            MachOp::MovRR { dst: s0, src: rbx },
+            MachOp::CmpRI { a: s0, imm: 5 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 2 },
+            MachOp::Label(1),
+            MachOp::TailJmpInd { reg: s1 },
+            MachOp::Label(2),
+            MachOp::Ret,
+        ];
+        assert_eq!(fused(&dense, &[JumpTable::dense(1, alloc::vec![2])]), 0);
+        let store = [MachOp::MovRI { dst: s0, imm: 7 }, MachOp::Store { src: s0, base: rbx, off: 8 }, MachOp::Ret];
+        assert_eq!(fused(&store, &[]), 2);
+        // A table whose dispatch label is not bound.
+        assert_eq!(fused(&store, &[JumpTable::dense(9, Vec::new())]), 0);
+        // No terminator: the path runs past the last op.
+        assert_eq!(fused(&store[..2], &[]), 0);
+    }
     #[test]
     fn growth_and_propagation_keep_distinct_frame_contracts() {
         let mut e = X86Emitter::new();
@@ -771,6 +675,52 @@ mod tests {
     }
 
     #[test]
+    fn flag_changing_forms_need_dead_flags_on_every_path() {
+        let mut e = X86Emitter::new();
+        let s0 = X86_REGS.s0;
+        // `xor` for `mov $0` writes the flags; they are read at the `Jmp` target.
+        let xor_target_reads = [
+            MachOp::MovRI { dst: 1, imm: 0 },
+            MachOp::Jmp { label: 0 },
+            MachOp::Label(0),
+            MachOp::SetCC { cond: Cond::Lt, dst: 2 },
+            MachOp::Ret,
+        ];
+        assert_eq!(mem_pair(&mut e, &xor_target_reads, 0), 0);
+        // `dec` keeps CF, read at the `Jcc` target (a `jb` after the fall-through `je`).
+        let dec_cf_at_target = [
+            MachOp::AluRI { op: AluOp::Sub, dst: 1, imm: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 0 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Jcc { cond: Cond::Ult, label: 1 },
+            MachOp::Label(1),
+            MachOp::Ret,
+        ];
+        assert_eq!(mem_pair(&mut e, &dec_cf_at_target, 0), 0);
+        // `testb` for `and` leaves other flags; one is read at the `Jcc` target.
+        let testb_target_reads = [
+            MachOp::MovRR { dst: s0, src: 2 },
+            MachOp::AluRI { op: AluOp::And, dst: s0, imm: 4 },
+            MachOp::Jcc { cond: Cond::Ne, label: 0 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::SetCC { cond: Cond::Lt, dst: 2 },
+            MachOp::Ret,
+        ];
+        assert_eq!(mem_pair(&mut e, &testb_target_reads, 0), 0);
+        let testb_dead = [
+            MachOp::MovRR { dst: s0, src: 2 },
+            MachOp::AluRI { op: AluOp::And, dst: s0, imm: 4 },
+            MachOp::Jcc { cond: Cond::Ne, label: 0 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Ret,
+        ];
+        assert_eq!(mem_pair(&mut e, &testb_dead, 0), 2);
+    }
+
+    #[test]
     fn mem_pair_fuses_dead_scratch_store_imm_and_mem_compares() {
         let mut e = X86Emitter::new();
         let store_imm = [
@@ -778,7 +728,7 @@ mod tests {
             MachOp::Store { src: X86_REGS.s0, base: X86_REGS.heap, off: 0 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &store_imm, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e, &store_imm, 0), 2);
         assert_eq!(&e.buf, &[0x49, 0xC7, 0x45, 0x00, 0x80, 0x00, 0x00, 0x00]);
 
         let store_live = [
@@ -786,7 +736,7 @@ mod tests {
             MachOp::Store { src: X86_REGS.s0, base: X86_REGS.heap, off: 0 },
             MachOp::MovRR { dst: X86_REGS.rets[0], src: X86_REGS.s0 },
         ];
-        assert_eq!(emit_mem_pair(&mut e, &store_live, 0, &[]), 0);
+        assert_eq!(mem_pair(&mut e, &store_live, 0), 0);
 
         let jcc_live_target = [
             MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.ctx, off: 8 },
@@ -796,7 +746,7 @@ mod tests {
             MachOp::Label(0),
             MachOp::MovRR { dst: X86_REGS.rets[0], src: X86_REGS.s0 },
         ];
-        assert_eq!(emit_mem_pair(&mut e, &jcc_live_target, 0, &[4]), 0);
+        assert_eq!(mem_pair(&mut e, &jcc_live_target, 0), 0);
 
         e.buf.clear();
         let load_cmpi8 = [
@@ -804,7 +754,7 @@ mod tests {
             MachOp::CmpRI { a: X86_REGS.s0, imm: 0x13 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &load_cmpi8, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e, &load_cmpi8, 0), 2);
         assert_eq!(&e.buf, &[0x49, 0x83, 0x7F, 0x08, 0x13]);
 
         e.buf.clear();
@@ -813,7 +763,7 @@ mod tests {
             MachOp::CmpRR { a: X86_REGS.s0, b: X86_REGS.s1 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &load_cmpr_b, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e, &load_cmpr_b, 0), 2);
         assert_eq!(&e.buf, &[0x4D, 0x3B, 0x57, 0x18]);
 
         e.buf.clear();
@@ -822,66 +772,64 @@ mod tests {
             MachOp::AluRR { op: AluOp::And, dst: X86_REGS.rets[0], src: X86_REGS.s0 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &load_and, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e, &load_and, 0), 2);
         assert_eq!(&e.buf, &[0x48, 0x23, 0x44, 0x24, 0x08]);
 
         e.buf.clear();
-        assert_eq!(emit_mem_pair(&mut e, &[MachOp::CmpRI { a: 0, imm: 0 }], 0, &[]), 1);
+        assert_eq!(mem_pair(&mut e, &[MachOp::CmpRI { a: 0, imm: 0 }], 0), 1);
         assert_eq!(&e.buf, &[0x48, 0x85, 0xC0]);
 
         e.buf.clear();
-        assert_eq!(emit_mem_pair(&mut e, &[MachOp::MovRI { dst: 0, imm: 0 }, MachOp::Ret], 0, &[]), 1);
+        assert_eq!(mem_pair(&mut e, &[MachOp::MovRI { dst: 0, imm: 0 }, MachOp::Ret], 0), 1);
         assert_eq!(&e.buf, &[0x31, 0xC0]);
         assert_eq!(
-            emit_mem_pair(
-                &mut e,
-                &[
+            mem_pair(&mut e, &[
                     MachOp::MovRI { dst: 0, imm: 0 },
                     MachOp::Shift { op: crate::mach::ShiftOp::Shl, dst: 1, amt: 0 },
                     MachOp::Jcc { cond: Cond::Eq, label: 0 },
-                ],
-                0,
-                &[]
-            ),
+                ], 0),
             0
         );
 
         e.buf.clear();
         assert_eq!(
-            emit_mem_pair(
-                &mut e,
-                &[
+            mem_pair(&mut e, &[
                     MachOp::MovRR { dst: X86_REGS.s0, src: 0 },
                     MachOp::AluRI { op: AluOp::And, dst: X86_REGS.s0, imm: 0x30 },
                     MachOp::Jcc { cond: Cond::Eq, label: 0 },
                     MachOp::Ret,
                     MachOp::Label(0),
                     MachOp::Ret,
-                ],
-                0,
-                &[4],
-            ),
+                ], 0),
             2
         );
         assert_eq!(&e.buf, &[0xA8, 0x30]);
 
         e.buf.clear();
         assert_eq!(
-            emit_mem_pair(
-                &mut e,
-                &[
+            mem_pair(&mut e, &[
                     MachOp::MovRR { dst: 0, src: 7 },
                     MachOp::AluRI { op: AluOp::Sub, dst: 0, imm: 16 },
                     MachOp::Ret,
-                ],
-                0,
-                &[],
-            ),
+                ], 0),
             2
         );
         assert_eq!(&e.buf, &[0x48, 0x8D, 0x47, 0xF0]);
 
-        // `sub r14, 1; jle` -> `dec r14` (49 FF CE) when both fallthrough and target kill flags.
+        // `sub rbx, 1; jle` -> `dec rbx` (48 FF CB) when both fallthrough and target kill flags.
+        e.buf.clear();
+        let dec = [
+            MachOp::AluRI { op: AluOp::Sub, dst: 3, imm: 1 },
+            MachOp::Jcc { cond: Cond::Le, label: 0 },
+            MachOp::Ret,
+            MachOp::Label(0),
+            MachOp::Ret,
+        ];
+        assert_eq!(mem_pair(&mut e, &dec, 0), 1);
+        assert_eq!(&e.buf, &[0x48, 0xFF, 0xCB]);
+
+        // The same shape on the reductions register is a reduction-check site (`reds_site_cost`):
+        // never rewritten, it stays `sub r14, 1; jle` (the Lean `X86Reduction` shape).
         e.buf.clear();
         let reds = [
             MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
@@ -890,13 +838,13 @@ mod tests {
             MachOp::Label(0),
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &reds, 0, &[3]), 1);
-        assert_eq!(&e.buf, &[0x49, 0xFF, 0xCE]);
+        assert_eq!(mem_pair(&mut e, &reds, 0), 0);
+        assert!(e.buf.is_empty());
 
         // If the `Jcc` target reads CF (`Ult`), preserve `sub`.
         e.buf.clear();
         let target_reads_cf = [
-            MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+            MachOp::AluRI { op: AluOp::Sub, dst: 3, imm: 1 },
             MachOp::Jcc { cond: Cond::Le, label: 0 },
             MachOp::Ret,
             MachOp::Label(0),
@@ -904,17 +852,17 @@ mod tests {
             MachOp::Label(1),
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &target_reads_cf, 0, &[3, 5]), 0);
+        assert_eq!(mem_pair(&mut e, &target_reads_cf, 0), 0);
 
         e.buf.clear();
         let unsigned_sub = [
-            MachOp::AluRI { op: AluOp::Sub, dst: 14, imm: 1 },
+            MachOp::AluRI { op: AluOp::Sub, dst: 3, imm: 1 },
             MachOp::Jcc { cond: Cond::Ult, label: 0 },
             MachOp::Ret,
             MachOp::Label(0),
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e, &unsigned_sub, 0, &[3]), 0);
+        assert_eq!(mem_pair(&mut e, &unsigned_sub, 0), 0);
 
         // `Prim` (both 4-op and 3-op production forms) with fail flag in bit 32 (`(1 << 32) | 2`)
         // share a single `$beamc.s2.i1` stub.
@@ -1014,7 +962,7 @@ mod tests {
             MachOp::Label(0),
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e2, &load_and, 0, &[4]), 2);
+        assert_eq!(mem_pair(&mut e2, &load_and, 0), 2);
         assert_eq!(&e2.buf, &[0xF6, 0x44, 0x24, 0x10, 0x0F]);
 
         // Verify `MovRR + Load` -> `Load(src)`
@@ -1024,7 +972,7 @@ mod tests {
             MachOp::Load { dst: X86_REGS.s0, base: X86_REGS.s0, off: 8 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e3, &mov_load, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e3, &mov_load, 0), 2);
         let mut expected = X86Emitter::new();
         expected.load(X86_REGS.s0, X86_REGS.args[0], 8);
         assert_eq!(e3.buf, expected.buf);
@@ -1036,7 +984,7 @@ mod tests {
             MachOp::CmpRI { a: X86_REGS.s0, imm: 0 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e4, &mov_cmp_ri, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e4, &mov_cmp_ri, 0), 2);
         let mut exp4 = X86Emitter::new();
         exp4.op_rr(true, &[0x85], X86_REGS.args[0], X86_REGS.args[0], false);
         assert_eq!(e4.buf, exp4.buf);
@@ -1047,7 +995,7 @@ mod tests {
             MachOp::CmpRR { a: X86_REGS.s0, b: X86_REGS.args[1] },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e5, &mov_cmp_rr, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e5, &mov_cmp_rr, 0), 2);
         let mut exp5 = X86Emitter::new();
         exp5.cmp_rr(X86_REGS.args[0], X86_REGS.args[1]);
         assert_eq!(e5.buf, exp5.buf);
@@ -1058,7 +1006,7 @@ mod tests {
             MachOp::Store { src: X86_REGS.s0, base: X86_REGS.sp, off: 24 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e6, &mov_store, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e6, &mov_store, 0), 2);
         let mut exp6 = X86Emitter::new();
         exp6.store(X86_REGS.args[0], X86_REGS.sp, 24);
         assert_eq!(e6.buf, exp6.buf);
@@ -1069,7 +1017,7 @@ mod tests {
             MachOp::MovRR { dst: X86_REGS.args[1], src: X86_REGS.s0 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e7, &load_mov, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e7, &load_mov, 0), 2);
         let mut exp7 = X86Emitter::new();
         exp7.load(X86_REGS.args[1], X86_REGS.sp, 32);
         assert_eq!(e7.buf, exp7.buf);
@@ -1080,7 +1028,7 @@ mod tests {
             MachOp::AluRR { op: AluOp::Add, dst: X86_REGS.args[1], src: X86_REGS.s0 },
             MachOp::Ret,
         ];
-        assert_eq!(emit_mem_pair(&mut e8, &mov_alu_rr, 0, &[]), 2);
+        assert_eq!(mem_pair(&mut e8, &mov_alu_rr, 0), 2);
         let mut exp8 = X86Emitter::new();
         exp8.alu_rr(AluOp::Add, X86_REGS.args[1], X86_REGS.args[0]);
         assert_eq!(e8.buf, exp8.buf);

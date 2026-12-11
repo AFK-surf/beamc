@@ -99,11 +99,11 @@ opaque encode.sym_ref_name
   : mach.PhysMachProgram → mach.SymRef → Result String
 
 /-- [beamc_core::encode::native::a64_pairs::emit_pair]:
-    Source: 'crates/beamc-core/src/encode/native/a64_pairs.rs', lines 84:0-287:1 -/
+    Source: 'crates/beamc-core/src/encode/native/a64_pairs.rs', lines 38:0-244:1 -/
 opaque encode.native.a64_pairs.emit_pair
   :
   encode.aarch64.A64Emitter → encode.aarch64.OpsState → alloc.vec.Vec
-    (Std.U32 × Std.U32) → Slice mach.MachOp → Bool → Result (Std.Usize
+    (Std.U32 × Std.U32) → Slice mach.MachOp → Std.Usize → encode.native.flow.Flow → Bool → Result (Std.Usize
     × encode.aarch64.A64Emitter × encode.aarch64.OpsState × (alloc.vec.Vec
     (Std.U32 × Std.U32)))
 
@@ -147,10 +147,15 @@ opaque encode.native.a64_setup.emit
     encode.aarch64.A64Emitter × (alloc.vec.Vec encode.Relocation) × (Slice
     Std.U32))
 
-/-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::new]:
-    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 115:4-124:5 -/
-opaque encode.native.cold_copies.Sites.new
-  : Std.U32 → Std.U8 → Result encode.native.cold_copies.Sites
+/-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::with_tables]:
+    Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 123:4-133:5 -/
+opaque encode.native.cold_copies.Sites.with_tables
+  : Std.U32 → Std.U8 → Slice mach.JumpTable → Result encode.native.cold_copies.Sites
+
+/-- [beamc_core::encode::native::flow::{beamc_core::encode::native::flow::Flow}::new]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs', lines 52:4-65:5 -/
+opaque encode.native.flow.Flow.new
+  : Slice mach.MachOp → Std.U32 → Slice mach.JumpTable → Result encode.native.flow.Flow
 
 /-- [beamc_core::encode::native::cold_copies::{beamc_core::encode::native::cold_copies::Sites}::sync]:
     Source: 'crates/beamc-core/src/encode/native/cold_copies.rs', lines 150:4-171:5 -/

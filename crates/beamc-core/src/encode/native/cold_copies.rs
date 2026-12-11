@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::abi_names::native_thunk::NativeThunk;
-use crate::mach::{MachOp, RtSym, FPR_BASE, X86_REGS};
+use crate::mach::{JumpTable, MachOp, RtSym, FPR_BASE, X86_REGS};
 use crate::CompileError;
 
 use super::super::{enc_err, patch_u32, x86_64::X86Emitter, PrimFixup, RelocKind, Relocation};
@@ -107,18 +107,27 @@ pub(in crate::encode) struct Sites {
     saved_csr_mask: u8,
     in_cold: bool,
     cold_start: usize,
-    label_pos: Vec<usize>,
+    /// The function's jump tables (successors for the liveness checks).
+    tables: Vec<JumpTable>,
+    flow: super::flow::Flow,
     relocs: Vec<Relocation>,
 }
 
 impl Sites {
+    #[cfg(test)]
     pub(in crate::encode) fn new(frame: u32, saved_csr_mask: u8) -> Self {
+        Self::with_tables(frame, saved_csr_mask, &[])
+    }
+
+    /// Sites of a function with jump tables `tables`.
+    pub(in crate::encode) fn with_tables(frame: u32, saved_csr_mask: u8, tables: &[JumpTable]) -> Self {
         Self {
             frame,
             saved_csr_mask,
             in_cold: false,
             cold_start: usize::MAX,
-            label_pos: Vec::new(),
+            tables: tables.to_vec(),
+            flow: super::flow::Flow::empty(),
             relocs: Vec::new(),
         }
     }
@@ -149,16 +158,7 @@ impl Sites {
     /// Update the label index and the cold-section flag for a step starting at `i`.
     pub(in crate::encode) fn sync(&mut self, ops: &[MachOp], i: usize) {
         if i == 0 {
-            self.label_pos.clear();
-            for (idx, op) in ops.iter().enumerate() {
-                if let MachOp::Label(l) = *op {
-                    let lu = l as usize;
-                    if lu >= self.label_pos.len() {
-                        self.label_pos.resize(lu + 1, usize::MAX);
-                    }
-                    self.label_pos[lu] = idx;
-                }
-            }
+            self.flow = super::flow::Flow::of_ops(ops, &self.tables);
         }
         if !self.in_cold {
             if i == 0 {
@@ -226,7 +226,7 @@ impl Sites {
         if setup != 0 {
             return setup;
         }
-        super::x64_setup::emit_mem_pair(e, ops, i, &self.label_pos)
+        super::x64_setup::emit_mem_pair(e, ops, i, &self.flow)
     }
 
     fn emit_copies(

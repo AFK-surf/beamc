@@ -457,7 +457,7 @@ fn x86_ends_in_call(b: &[u8], base: usize) -> bool {
 fn prepare_x86(prog: &PhysMachProgram, prims: &super::PrimTable, fi: usize, steps: &[Step]) -> Result<Vec<Option<Expect>>, CompileError> {
     let f = &prog.functions[fi];
     let mut relocs: Vec<super::Relocation> = Vec::new();
-    let mut sites = super::native::cold_copies::Sites::new(f.frame_size, f.saved_csr_mask);
+    let mut sites = super::native::cold_copies::Sites::with_tables(f.frame_size, f.saved_csr_mask, &f.jump_tables);
     let mut out: Vec<Option<Expect>> = Vec::with_capacity(steps.len());
     let mut run_ok = true;
     let mut run_err = verr("");
@@ -493,6 +493,10 @@ fn prepare_x86_step(
     }
     sites.sync(&f.ops, first);
     if (s.kind == STEP_OP) & op_is_branch(&f.ops[first]) {
+        // The walk decodes a branch step alone: it must be exactly that one op.
+        if s.count != 1 {
+            return Err(verr("x86-64: branch step with more than one op"));
+        }
         return Ok(None);
     }
     let ex = expect_x86(prog, f, s, sites, relocs, s.out == OUT_CALL_FIRST || s.out == OUT_CALL_NEXT)?;
@@ -1550,6 +1554,9 @@ fn x86_branch_len(
     if outlined {
         return Err(verr("x86-64: outlined branch"));
     }
+    if s.count != 1 {
+        return Err(verr("x86-64: branch step with more than one op"));
+    }
     w.stats[STAT_RULE] += 1;
     let op = prog.functions[fi].ops[s.first as usize].clone();
     check_x86_branch(prog, out, prims, w, fi, at, op)
@@ -1684,8 +1691,30 @@ pub fn verify_encoded_safepoints(
     Ok(per)
 }
 
-/// Sites sorted by address (stable merge sort of the walk order by address).
-fn sort_sites(v: &[(u32, u32)]) -> Vec<(u32, u32)> {
+/// The reduction-check sites as the walk visits them, in walk order and before `sort_sites`
+/// merges them: one row per walked step that starts a reduction check (`reds_site_cost`), so an
+/// outlined step walked from several callers appears once per caller. For tests that relate the
+/// merged `reds_sites` to the Mach program's checks.
+#[allow(clippy::vec_init_then_push)]
+pub fn verify_encoded_site_visits(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<Vec<(u32, u32)>, CompileError> {
+    let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        pre.push(prepare_function(prog, w, out.target, fi)?);
+        fi += 1;
+    }
+    let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
+    Ok(chunk.w.reds)
+}
+
+/// The walk's reduction-check sites by address, one row per address: an outlined step shared by
+/// several call sites is walked once per caller at the same stub address, so the same
+/// `(address, cost)` is recorded more than once. Two costs at one address are an error.
+fn sort_sites(v: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, CompileError> {
     let mut keys: Vec<u64> = Vec::with_capacity(v.len());
     let mut i = 0;
     while i < v.len() {
@@ -1696,20 +1725,33 @@ fn sort_sites(v: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::with_capacity(v.len());
     i = 0;
     while i < order.len() {
-        out.push(v[order[i] as usize]);
+        let site = v[order[i] as usize];
+        let n = out.len();
+        if n == 0 || out[n - 1].0 != site.0 {
+            out.push(site);
+        } else if out[n - 1].1 != site.1 {
+            return Err(verr("reduction-check site with two costs"));
+        }
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 /// The cost of a reduction check starting at step `s` of `f` (`reds_left -= cost` on the
 /// pinned reductions register, then `jle` to the yield path), or 0.
 fn reds_cost(f: &PhysMachFunction, s: &Step, reds: u8) -> u32 {
-    let k = s.first as usize;
-    if k + 1 >= f.ops.len() {
+    reds_site_cost(&f.ops, s.first as usize, reds)
+}
+/// REDS-SITE: the cost of the reduction check `reds -= cost; jle yield` that starts at op `k`
+/// (`AluRI Sub reds, cost > 0` followed by `Jcc Le`), `0` when op `k` starts none. The one
+/// definition of a reduction-check site: `verify_encoded` records a site exactly where this is
+/// non-zero (`reds_sites`), and no encoder rewrite applies to an op where it is non-zero, so every
+/// site keeps the plain `sub` / `jle` shape the Lean reduction models read (`X86Reduction`).
+pub(in crate::encode) fn reds_site_cost(ops: &[MachOp], k: usize, reds: u8) -> u32 {
+    if k + 1 >= ops.len() {
         return 0;
     }
-    match (&f.ops[k], &f.ops[k + 1]) {
+    match (&ops[k], &ops[k + 1]) {
         (MachOp::AluRI { op: crate::mach::AluOp::Sub, dst, imm }, MachOp::Jcc { cond: crate::mach::Cond::Le, .. }) => {
             if *dst == reds && *imm > 0 {
                 *imm as u32
@@ -1945,7 +1987,7 @@ pub fn finish_walk_sites(
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
-    let reds = sort_sites(&w.reds);
+    let reds = sort_sites(&w.reds)?;
     Ok((w.stats, w.cov, reds))
 }
 

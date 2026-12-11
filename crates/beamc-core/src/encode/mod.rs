@@ -134,6 +134,11 @@ pub struct CompiledProgram {
     /// `module_info/1`) yields at run time beyond `atom_table`, recorded by
     /// `module_reflection::attach`.
     pub reflection_atoms: Vec<String>,
+    /// The reduction-check sites of `.text` (`REDS-SITE`): `(address, cost)` of every
+    /// `reds_left -= cost` + `jle yield` pair `verify::verify_encoded` walked, sorted by address.
+    /// Filled only by a validated encoding (`encode_program`, the driver with validation on);
+    /// empty otherwise.
+    pub reds_sites: Vec<(u32, u32)>,
 }
 
 /// Encode `prog` and validate the final `.text` and its metadata against `prog`
@@ -145,8 +150,12 @@ pub fn encode_program(
     target: Target,
 ) -> Result<CompiledProgram, CompileError> {
     match encode_program_witness(prog, target) {
-        Ok((out, w)) => match verify::verify_encoded(prog, &out, &w) {
-            Ok(_) => Ok(out),
+        Ok((out, w)) => match verify::verify_encoded_sites(prog, &out, &w) {
+            Ok(sites) => {
+                let mut out = out;
+                out.reds_sites = sites;
+                Ok(out)
+            }
             Err(e) => Err(e),
         },
         Err(e) => Err(e),
@@ -1259,6 +1268,7 @@ fn finish_program(
         stack_maps,
         pcln,
         reflection_atoms: Vec::new(),
+        reds_sites: Vec::new(),
     })
 }
 

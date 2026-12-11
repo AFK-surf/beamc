@@ -553,6 +553,7 @@ mod tests {
             stack_maps: Vec::new(),
             pcln: Vec::new(),
             reflection_atoms: Vec::new(),
+            reds_sites: Vec::new(),
         }
     }
 

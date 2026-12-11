@@ -1987,7 +1987,7 @@ pub(crate) fn assemble_verified(
     options: beamc_core::encode::AssemblyOptions<'_>,
     t: &mut Timings,
 ) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
-    use beamc_core::encode::verify::{finish_walk, prepare_function, walk_chunk};
+    use beamc_core::encode::verify::{finish_walk_sites, prepare_function, walk_chunk};
     let n = codes.len();
     let unverified = beamc_core::encode::unverified_functions(&codes);
     let (out, witness) =
@@ -2023,9 +2023,11 @@ pub(crate) fn assemble_verified(
         chunks.push(c?);
     }
     t.mark("V6.verify.walk");
-    let checked = finish_walk(prog, &out, &witness, chunks);
+    let checked = finish_walk_sites(prog, &out, &witness, chunks);
     crate::drop_in_background((pre, witness));
-    checked?;
+    let (_, _, sites) = checked?;
+    let mut out = out;
+    out.reds_sites = sites;
     VERIFIED_OUTPUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     t.mark("V6.verify.finish");
     Ok(out)
