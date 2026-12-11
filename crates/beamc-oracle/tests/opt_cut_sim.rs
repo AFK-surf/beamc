@@ -101,8 +101,13 @@ type Pass = fn(&mut SsaFunction);
 /// strictly increasing on both sides, every owed exit discharged, every decision but a constant
 /// or a resume naming its source.
 fn trace_ok(c: &mut Count, f: &SsaFunction, g: &SsaFunction, cert: &CutCert) {
-    let (d, traces, _) = sim::check_paths_trace(f, g, cert);
-    let mut bad = d.code != VALID || traces.len() != cert.paths.len();
+    let (d, traces, _, frames) = sim::check_paths_trace_frames(f, g, cert);
+    let mut bad = d.code != VALID || traces.len() != cert.paths.len() || frames.len() != cert.cuts.len();
+    for (live, avail) in &frames {
+        bad |= live.windows(2).any(|w| w[0] >= w[1]) || avail.windows(2).any(|w| w[0] >= w[1]);
+        *c.codes.entry(("frame live".to_string(), 0)).or_default() += live.len() as u64;
+        *c.codes.entry(("frame avail".to_string(), 0)).or_default() += avail.len() as u64;
+    }
     for t in &traces {
         for w in t.pairs.windows(2) {
             bad |= w[0].0 >= w[1].0 || w[0].1 >= w[1].1;

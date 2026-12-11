@@ -1997,6 +1997,121 @@ pub fn check_paths_diag(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> Diag {
 /// `MatchCtx` context claim survived the fixpoint (`Contract.claims`; a dropped `MatchCtx`
 /// entry is a `pending` start).
 pub fn check_paths_trace(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (Diag, Vec<PathTrace>, Vec<Vec<bool>>) {
+    let (d, t, m, _) = check_paths_trace_frames(f, g, c);
+    (d, t, m)
+}
+
+/// `check_paths_trace` plus, per cut, `(live, avail)` (P1 checker): the sorted non-constant
+/// `g` values live into the cut's `g` block (`live_at_cuts`), and the sorted non-constant `f`
+/// values the cut's relation reads at its `f` block (every `f` value its `eqs` refer to, and
+/// the same-numbered `f` value of every live `g` value it does not list); at the entry cut
+/// `avail` is exactly `f` block 0's parameters.
+pub fn check_paths_trace_frames(
+    f: &SsaFunction,
+    g: &SsaFunction,
+    c: &CutCert,
+) -> (Diag, Vec<PathTrace>, Vec<Vec<bool>>, Vec<CutFrame>) {
+    let (d, t, m) = check_paths_trace_run(f, g, c);
+    let sf = env_new(f);
+    let sg = env_new(g);
+    let live = live_at_cuts(g, &sg, c);
+    let frames = cut_frames(f, &sf, c, live);
+    (d, t, m, frames)
+}
+
+/// One cut's `(live g values, f values its relation reads)`, both sorted.
+pub type CutFrame = (Vec<u32>, Vec<u32>);
+
+/// `(live, avail)` per cut (`check_paths_trace_frames`).
+fn cut_frames(f: &SsaFunction, sf: &Env, c: &CutCert, live: Vec<Vec<u32>>) -> Vec<CutFrame> {
+    let entry = find_cut(&c.cuts, 0);
+    let n = f.val_types.len();
+    let mut out: Vec<CutFrame> = Vec::with_capacity(c.cuts.len());
+    let mut i = 0;
+    while i < c.cuts.len() {
+        let mut mark: Vec<bool> = Vec::new();
+        mark.resize(n, false);
+        if i as u32 == entry {
+            if !f.blocks.is_empty() {
+                let ps = &f.blocks[0].params;
+                let mut k = 0;
+                while k < ps.len() {
+                    if (ps[k].0 as usize) < n {
+                        mark[ps[k].0 as usize] = true;
+                    }
+                    k += 1;
+                }
+            }
+        } else {
+            let eqs = &c.inv[i].eqs;
+            let mut k = 0;
+            while k < eqs.len() {
+                mark_expr(sf, c, &eqs[k].1, &mut mark);
+                k += 1;
+            }
+            if i < live.len() {
+                k = 0;
+                while k < live[i].len() {
+                    let v = live[i][k];
+                    if find_eq(eqs, v) == NONE && (v as usize) < n && !is_konst(sf, v) {
+                        mark[v as usize] = true;
+                    }
+                    k += 1;
+                }
+            }
+        }
+        let mut avail: Vec<u32> = Vec::new();
+        let mut v = 0;
+        while v < n {
+            if mark[v] {
+                avail.push(v as u32);
+            }
+            v += 1;
+        }
+        let lv = if i < live.len() { live[i].clone() } else { Vec::new() };
+        out.push((lv, avail));
+        i += 1;
+    }
+    out
+}
+
+/// Mark the non-constant `f` values `e` reads.
+fn mark_expr(sf: &Env, c: &CutCert, e: &ValExpr, mark: &mut [bool]) {
+    let u = match e {
+        ValExpr::Val(u)
+        | ValExpr::UnboxI64(u)
+        | ValExpr::BoxI64(u)
+        | ValExpr::UnboxF64(u)
+        | ValExpr::BoxF64(u)
+        | ValExpr::TupleField(u, _)
+        | ValExpr::MatchCtx(u) => *u,
+        ValExpr::Const(_) => NONE,
+        ValExpr::Pure(nn) => {
+            let mut k = 0;
+            while k <= *nn as usize && k < c.pure.len() {
+                if let Leaf::FVal(x) = &c.pure[k].a {
+                    mark_val(sf, *x, mark);
+                }
+                if let Leaf::FVal(x) = &c.pure[k].b {
+                    mark_val(sf, *x, mark);
+                }
+                k += 1;
+            }
+            NONE
+        }
+    };
+    if u != NONE {
+        mark_val(sf, u, mark);
+    }
+}
+
+fn mark_val(sf: &Env, u: u32, mark: &mut [bool]) {
+    if (u as usize) < mark.len() && !is_konst(sf, u) {
+        mark[u as usize] = true;
+    }
+}
+
+fn check_paths_trace_run(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (Diag, Vec<PathTrace>, Vec<Vec<bool>>) {
     let mut d = Diag { code: VALID, path: NONE, block: NONE, row: NONE, f_side: false };
     let av = match avail_info(f) {
         Some(a) => a,
