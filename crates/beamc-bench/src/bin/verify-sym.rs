@@ -170,71 +170,66 @@ fn gc_mutants(f: &PhysMachFunction, t: Target) -> Vec<(PhysMachFunction, &'stati
 }
 
 
-/// Classification only (not trusted): `dst` is overwritten on the straight-line path after
-/// op `j` before any read, so deleting the write at `j` is an equivalent mutant.
+/// Classification only (not trusted): on every path from op `j` (both sides of each `Jcc`,
+/// through `Jmp`), `d` is overwritten before any read, so deleting the write at `j` is an
+/// equivalent mutant. Binary arithmetic BIF thunks read only `args[0..3]` (ctx, a, b).
 fn dead_after(f: &PhysMachFunction, j: usize, d: u8, t: Target) -> bool {
     let ri = mach::reg_info(t);
-    let mut k = j;
-    while k < f.ops.len() {
-        match &f.ops[k] {
-            MachOp::MovRR { dst, src } => {
-                if *src == d {
-                    return false;
-                }
-                if *dst == d {
-                    return true;
-                }
+    let mut label_pc = vec![usize::MAX; f.num_labels as usize + 1];
+    for (i, op) in f.ops.iter().enumerate() {
+        if let MachOp::Label(l) = op {
+            if (*l as usize) < label_pc.len() {
+                label_pc[*l as usize] = i;
             }
-            MachOp::MovRI { dst, .. } | MachOp::LeaSym { dst, .. } | MachOp::PrimDesc { dst, .. } => {
-                if *dst == d {
-                    return true;
-                }
-            }
-            MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. } => {
-                if *base == d {
-                    return false;
-                }
-                if *dst == d {
-                    return true;
-                }
-            }
-            MachOp::Store { src, base, .. } => {
-                if *src == d || *base == d {
-                    return false;
-                }
-            }
-            MachOp::AluRR { dst, src, .. } => {
-                if *dst == d || *src == d {
-                    return false;
-                }
-            }
-            MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } => {
-                if *dst == d {
-                    return false;
-                }
-            }
-            MachOp::CmpRR { a, b } => {
-                if *a == d || *b == d {
-                    return false;
-                }
-            }
-            MachOp::CmpRI { a, .. } => {
-                if *a == d {
-                    return false;
-                }
-            }
-            MachOp::Jcc { .. } => {}
-            MachOp::CallRt { .. } | MachOp::CallFunc { .. } => {
-                if ri.args.contains(&d) || d == ri.s0 || d == ri.s1 {
-                    return false;
-                }
-                return d == ri.cret;
-            }
-            _ => return false,
         }
-        k += 1;
     }
-    false
+    let mut seen = vec![false; f.ops.len()];
+    let mut work = vec![j];
+    while let Some(mut k) = work.pop() {
+        loop {
+            if k >= f.ops.len() {
+                return false;
+            }
+            if seen[k] {
+                break;
+            }
+            seen[k] = true;
+            let r = |x: u8| x == d;
+            let done: Option<bool> = match &f.ops[k] {
+                MachOp::Label(_) => None,
+                MachOp::MovRR { dst, src } => if r(*src) { Some(false) } else if r(*dst) { Some(true) } else { None },
+                MachOp::MovRI { dst, .. } | MachOp::LeaSym { dst, .. } | MachOp::PrimDesc { dst, .. } => if r(*dst) { Some(true) } else { None },
+                MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. } => if r(*base) { Some(false) } else if r(*dst) { Some(true) } else { None },
+                MachOp::Store { src, base, .. } => if r(*src) || r(*base) { Some(false) } else { None },
+                MachOp::AluRR { dst, src, .. } => if r(*dst) || r(*src) { Some(false) } else { None },
+                MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } => if r(*dst) { Some(false) } else { None },
+                MachOp::CmpRR { a, b } => if r(*a) || r(*b) { Some(false) } else { None },
+                MachOp::CmpRI { a, .. } => if r(*a) { Some(false) } else { None },
+                MachOp::Jcc { label, .. } => {
+                    let t = label_pc.get(*label as usize).copied().unwrap_or(usize::MAX);
+                    if t == usize::MAX { Some(false) } else { work.push(t); None }
+                }
+                MachOp::Jmp { label } => {
+                    let t = label_pc.get(*label as usize).copied().unwrap_or(usize::MAX);
+                    if t == usize::MAX { Some(false) } else { work.push(t); Some(true) }
+                }
+                MachOp::CallRt { sym, .. } => {
+                    let n = match sym {
+                        mach::RtSym::BifAdd | mach::RtSym::BifSub | mach::RtSym::BifMul => 3,
+                        _ => ri.args.len(),
+                    };
+                    if ri.args[..n].contains(&d) || d == ri.s0 || d == ri.s1 { Some(false) } else if d == ri.cret || ri.args.contains(&d) { Some(true) } else { Some(false) }
+                }
+                _ => Some(false),
+            };
+            match done {
+                Some(false) => return false,
+                Some(true) => break,
+                None => k += 1,
+            }
+        }
+    }
+    true
 }
 
 /// `--linear` mutations: the classic ones, plus adjacent-op swaps and register-operand
