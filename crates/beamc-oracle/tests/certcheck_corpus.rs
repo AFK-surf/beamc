@@ -166,7 +166,25 @@ fn beams(root: &Path) -> Vec<std::path::PathBuf> {
             return String::from_utf8(o.stdout).unwrap().lines().map(|l| root.join(l)).collect();
         }
     }
-    Vec::new()
+    let mut out = Vec::new();
+    let mut work = vec![root.to_path_buf()];
+    while let Some(d) = work.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if p.is_dir() {
+                if name != "target" && !name.starts_with('.') {
+                    work.push(p);
+                }
+            } else if name.ends_with(".beam") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 #[test]
