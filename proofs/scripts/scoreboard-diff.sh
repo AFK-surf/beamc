@@ -22,8 +22,15 @@ census() {
     script=$dir/proofs/scripts/top_obligations.py
     echo "(note: $(git rev-parse --short "$rev") predates proofs/scoreboard; read with its own script)"
   fi
+  cp "$dir/proofs/scripts/top_obligations.py" "$tmp/$2.own.py" 2>/dev/null || true
   mkdir -p "$dir/proofs/scripts" && cp "$script" "$dir/proofs/scripts/top_obligations.py"
-  (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out"
+  if ! (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out" 2> "$tmp/$2.err"; then
+    # HEAD's script may need files this side does not have yet (e.g. a module the PR adds):
+    # read this side with its own script and say so.
+    echo "(note: HEAD's script fails on $(git rev-parse --short "$rev"): $(tail -1 "$tmp/$2.err"); read with its own script)"
+    cp "$tmp/$2.own.py" "$dir/proofs/scripts/top_obligations.py"
+    (cd "$dir" && python3 proofs/scripts/top_obligations.py proofs/BeamcProofs/Top/Obligations.lean) > "$tmp/$2.out"
+  fi
   grep -E '^(OPEN TOTAL|ASSUMED-DRIVER|PREMISES|PROVED ROWS|F0 END TO END)' "$tmp/$2.out" > "$tmp/$2.head" || true
 }
 census "$mb" base
