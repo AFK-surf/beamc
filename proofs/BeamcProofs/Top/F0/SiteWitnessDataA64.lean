@@ -1,7 +1,7 @@
 /-
 **The AArch64 F0 site lemmas on the image's words** (B0c): `f0_a64_callImm_site`,
 `f0_a64_yield_site`, `f0_a64_return_site` and `f0_a64_reload_site`
-(`Sim/MachToIsa/F0SiteWitnessA64.lean`) instantiated at every `STEP_A64_SETUP` and
+(`Sim/MachToIsa/F0SiteWitnessA64Reloc.lean`) instantiated at every `STEP_A64_SETUP` and
 `STEP_SITES` step of the F0 AArch64 run. The words are read off the certified image
 (`tablesF0A64.text`, `wordsAt`) and their decodings decided by the kernel; immediates, spill slots
 and frame sizes are compared with the selected program's ops (`stF0A64.mach`); the site

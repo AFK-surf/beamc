@@ -57,7 +57,7 @@ runtime-owned memory (`hown`, R-RT-SEPARATED), the R-GROW / yield / apply thunk 
 | `x86_trap_machEv` | `ud2` bytes | none |
 | `x86_growStack_machEv` | site/stub bytes, `Separated`, `hslot`, `htop`, `hapart`, `hown`, ctx in r15 | `sep`, `stack` (`htop`), `ctx`; `hslot` from `stack` + the frame-entry SP bound; `hapart` from `AbiOk` (+ ctx address bound) |
 | `F0SiteWitness` (x86 sites) | site/stub bytes | `match_` gives the pc; the effects compose with the edges above |
-| A64 counterparts (`a64_*_machEv`, `a64_growStack_machEv`, `F0SiteWitnessA64`) | the same with `RegsRel`, x28, `A64GrowStub` | as above |
+| A64 counterparts (`a64_*_machEv`, `a64_growStack_machEv`, `F0SiteWitnessA64Reloc`) | the same with `RegsRel`, x28, `A64GrowStub` | as above |
 
 **External relocation sites (`ENC-EXTERN-RELOC`, META-IMAGE; B0a / B0b).** The pc clause is
 over the pre-link text, so the ISA side of the first hop is `x86LTSR code relocs` /
