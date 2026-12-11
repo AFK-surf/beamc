@@ -229,4 +229,28 @@ theorem marker_row (runtime : Runtime World) (code : Program) (s : State World)
   obtain ⟨tr, process, h⟩ := sound
   exact ⟨tr, process, h s rfl⟩
 
+theorem denoteAll_forall₂ {ar : Arena} {E : Env} :
+    ∀ {syms : List Nat} {vals : List FullVal}, denoteAll ar E syms = some vals →
+      List.Forall₂ (fun s v => denote ar E s = some v) syms vals
+  | [], vals, h => by
+    simp only [denoteAll, List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact .nil
+  | s :: ss, vals, h => by
+    simp only [denoteAll, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at h
+    obtain ⟨v, hv, vs, hvs, rfl⟩ := h
+    exact .cons hv (denoteAll_forall₂ (by simpa [denoteAll] using hvs))
+
+/-- **An edge into a block** binds the block's parameters to the edge's argument symbols; with
+the arguments denoting `vals`, the invariant holds in the target block (the validator's `bind`). -/
+theorem EnvInv.edge {ar : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {env : Nat → Option Nat} {fallback : Nat → Nat → Prop} {regs : RegFile}
+    (inv : EnvInv ar E f entry env fallback regs) (params : List ssa.ValId) {args : List Nat}
+    {vals : List FullVal} (len : params.length = args.length)
+    (denoted : denoteAll ar E args = some vals) :
+    EnvInv ar E f entry ((params.zip args).foldl (fun e p => setEnv f e p.1 p.2) env) fallback
+      (((params.map (slot entry)).zip vals).foldl (fun r p => r.write p.1 p.2) regs) :=
+  EnvInv.writeMany params inv len (denoteAll_forall₂ denoted)
+
 end BeamcProofs.RouteB.Cut
