@@ -438,6 +438,322 @@ fn distribution_process_controller_io_and_generation() {
     assert_eq!(beamrt::term::local_node(), atom("nonode@nohost"));
 }
 
+/// A spawn request over a connection: the link and the monitor are between the new
+/// process and the requester, on both sides (`erl_create_process`, `handle_dist_spawn_reply`),
+/// never with the process that reads the connection, which builds nothing on its own heap.
+#[test]
+fn distribution_spawn_request_links_and_monitors_the_requester() {
+    beamrt::bif::link_all_bif_families();
+    use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
+    use beamrt::nif::heap::{self as nh, Heap};
+    use beamrt::term::{eq_exact, ext_pid_parts};
+
+    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = scheduler::spawn_and_wait(
+        |p| {
+            let who = p.pid();
+            let local = atom("spawn_local@localhost");
+            let remote = atom("spawn_remote@localhost");
+            assert!(scheduler::register_name(atom("net_kernel"), who));
+            p.call_bif("erlang", "setnode", &[local, Eterm::small(31)])
+                .unwrap();
+            p.call_bif("erts_internal", "new_connection", &[remote])
+                .unwrap();
+            let opts = p.tuple(&[Eterm::small(BEAMRT_DFLAGS as i64), Eterm::small(32)]);
+            let connected = p
+                .call_bif("erts_internal", "create_dist_channel", &[remote, who, opts])
+                .unwrap();
+            let handle = connected.tuple_elems()[1];
+            p.call_bif("erlang", "dist_ctrl_input_handler", &[handle, who])
+                .unwrap();
+            p.call_bif(
+                "erlang",
+                "dist_ctrl_set_opt",
+                &[handle, atom("get_size"), Eterm::TRUE],
+            )
+            .unwrap();
+            let mut arena = Heap::new();
+            // The control messages the node sent since the last call, in order.
+            let sent = |p: &mut Proc, arena: &mut Heap| {
+                let mut out = Vec::new();
+                loop {
+                    let data = p
+                        .call_bif("erlang", "dist_ctrl_get_data", &[handle])
+                        .unwrap();
+                    if data == atom("none") {
+                        return out;
+                    }
+                    let body = beamrt::binary::as_bytes(data.tuple_elems()[1].head()).unwrap();
+                    let (ctrl, used) = etf::decode_prefix(&body[1..], arena, false).unwrap();
+                    let payload = (1 + used < body.len())
+                        .then(|| etf::decode(&body[1 + used..], arena).unwrap());
+                    out.push((Control::from_term(ctrl).unwrap(), payload));
+                }
+            };
+            let put = |p: &mut Proc, arena: &mut Heap, control: Control, payload: Option<nh::Term>| {
+                let mut body = vec![112];
+                body.extend(etf::encode(control.to_term(arena)).unwrap());
+                if let Some(payload) = payload {
+                    body.extend(etf::encode(payload).unwrap());
+                }
+                let body = p.binary(&body);
+                assert_eq!(
+                    p.call_bif("erlang", "dist_ctrl_put_data", &[handle, body])
+                        .unwrap(),
+                    Eterm::OK
+                );
+            };
+            // Lets the other processes run (this one's scheduler would not, sleeping).
+            let settle = |p: &mut Proc| {
+                p.receive(|_| false, Some(Duration::from_millis(100)));
+            };
+
+            // 1. Served here: a process of the other node spawns `erlang:exit(boom)` with
+            // `link` and `monitor`. The reply comes first, with both flags; the new
+            // process's exit then reaches the requester as a link exit and a 'DOWN', and
+            // the reading process (this one, not trapping exits) is not linked to it.
+            let requester = arena.ext_pid(remote.0, 7, 0, 32);
+            let req_id = arena.ext_ref(remote.0, 32, &[1, 2, 3]);
+            let mfa = (atom("erlang").0, atom("exit").0, 1);
+            let options = arena.list(&[atom("link").0, atom("monitor").0]);
+            let args = arena.list(&[atom("boom").0]);
+            let request = Control::SpawnRequest {
+                req_id,
+                from: requester,
+                group_leader: who.0,
+                mfa,
+                opts: options,
+            };
+            let mut body = vec![112];
+            body.extend(etf::encode(request.to_term(&mut arena)).unwrap());
+            body.extend(etf::encode(args).unwrap());
+            let body = p.binary(&body);
+            let free = p.process().heap_free();
+            p.call_bif("erlang", "dist_ctrl_put_data", &[handle, body])
+                .unwrap();
+            assert_eq!(p.process().heap_free(), free, "built on the reader's heap");
+            settle(p);
+            let frames = sent(p, &mut arena);
+            let [(Control::SpawnReply { req_id: r, to, flags, result }, None), rest @ ..] =
+                frames.as_slice()
+            else {
+                panic!("the reply comes first: {}", frames.len());
+            };
+            let same = |a: nh::Term, b: nh::Term| eq_exact(Eterm(a), Eterm(b));
+            assert!(same(*r, req_id) && same(*to, requester) && *flags == 3);
+            let child = Eterm(*result);
+            assert!(child.is_local_pid());
+            let mut exit = false;
+            let mut down = false;
+            let mut frames: Vec<_> = rest.iter().map(|(frame, _)| frame.clone()).collect();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while frames.len() < 2 && std::time::Instant::now() < deadline {
+                settle(p);
+                frames.extend(sent(p, &mut arena).into_iter().map(|(frame, _)| frame));
+            }
+            for frame in frames {
+                match frame {
+                    Control::Exit { from, to, reason } => {
+                        assert!(from == child.0 && same(to, requester) && reason == atom("boom").0);
+                        exit = true;
+                    }
+                    Control::MonitorPExit { from_proc, to, reference, reason } => {
+                        assert!(from_proc == child.0 && same(to, requester));
+                        assert!(reason == atom("boom").0 && same(reference, req_id));
+                        down = true;
+                    }
+                    _ => panic!("unexpected frame"),
+                }
+            }
+            assert!(exit && down, "link exit {exit}, down {down}");
+
+            // 2. Sent from here: `link`, `monitor` and a reply tag. The other node gets
+            // plain `link` and `monitor`; its reply brings the link, the monitor and the
+            // tagged message.
+            let peer = arena.ext_pid(remote.0, 3, 4, 32);
+            let target = p.list(&[atom("x")]);
+            let target = p.tuple(&[atom("erlang"), atom("is_atom"), target]);
+            let tag = p.tuple(&[atom("reply_tag"), atom("spawned")]);
+            let options = p.list(&[atom("link"), atom("monitor"), tag]);
+            let reference = p
+                .call_bif(
+                    "erts_internal",
+                    "dist_spawn_request",
+                    &[remote, target, options, atom("spawn_request")],
+                )
+                .unwrap();
+            let frames = sent(p, &mut arena);
+            let [(Control::SpawnRequest { req_id, opts, .. }, Some(_))] = frames.as_slice() else {
+                panic!("expected one spawn request");
+            };
+            assert_eq!(
+                nh::list_to_vec(*opts),
+                Some(vec![atom("link").0, atom("monitor").0])
+            );
+            let req_id = *req_id;
+            let reply = Control::SpawnReply { req_id, to: who.0, flags: 3, result: peer };
+            put(p, &mut arena, reply, None);
+            let message = p
+                .receive(
+                    |m| m.is_tuple() && m.tuple_elems()[0] == atom("spawned"),
+                    Some(Duration::from_secs(1)),
+                )
+                .expect("the reply message");
+            let fields = message.tuple_elems();
+            assert!(eq_exact(fields[1], reference));
+            assert_eq!(fields[2], Eterm::OK);
+            assert_eq!(ext_pid_parts(fields[3]), (remote, 3, 4, 32));
+            let spawned = fields[3];
+            let links = p
+                .call_bif("erlang", "process_info", &[who, atom("links")])
+                .unwrap()
+                .tuple_elems()[1];
+            assert!(links.list_iter().any(|l| eq_exact(l, spawned)), "linked");
+            let down = Control::MonitorPExit {
+                from_proc: peer,
+                to: who.0,
+                reference: req_id,
+                reason: atom("gone").0,
+            };
+            put(p, &mut arena, down, None);
+            let down = p
+                .receive(
+                    |m| m.is_tuple() && m.tuple_elems()[0] == atom("DOWN"),
+                    Some(Duration::from_secs(1)),
+                )
+                .expect("the monitor's 'DOWN'");
+            assert!(eq_exact(down.tuple_elems()[1], reference));
+            assert_eq!(down.tuple_elems()[4], atom("gone"));
+            let unlink = p.call_bif("erlang", "unlink", &[spawned]).unwrap();
+            assert_eq!(unlink, Eterm::TRUE);
+            sent(p, &mut arena);
+
+            // 3. Abandoned before the reply: `true`, no message; the reply ends the link the
+            // new process holds with `abandoned`, and its monitor.
+            let options = p.list(&[atom("link"), atom("monitor")]);
+            let reference = p
+                .call_bif(
+                    "erts_internal",
+                    "dist_spawn_request",
+                    &[remote, target, options, atom("spawn_request")],
+                )
+                .unwrap();
+            let frames = sent(p, &mut arena);
+            let [(Control::SpawnRequest { req_id, .. }, _)] = frames.as_slice() else {
+                panic!("expected one spawn request");
+            };
+            let req_id = *req_id;
+            assert_eq!(
+                p.call_bif("erlang", "spawn_request_abandon", &[reference])
+                    .unwrap(),
+                Eterm::TRUE
+            );
+            let reply = Control::SpawnReply { req_id, to: who.0, flags: 3, result: peer };
+            put(p, &mut arena, reply, None);
+            let frames = sent(p, &mut arena);
+            let ended: Vec<_> = frames
+                .iter()
+                .map(|(frame, _)| match *frame {
+                    Control::Exit { from, to, reason } => {
+                        assert!(from == who.0 && same(to, peer));
+                        reason
+                    }
+                    Control::DemonitorP { from, to_proc, reference } => {
+                        assert!(from == who.0 && same(to_proc, peer));
+                        assert!(same(reference, req_id));
+                        atom("demonitor").0
+                    }
+                    _ => panic!("unexpected frame"),
+                })
+                .collect();
+            assert_eq!(ended, [atom("abandoned").0, atom("demonitor").0]);
+            let about = |m: Eterm| {
+                m.is_tuple() && m.tuple_elems().iter().any(|&e| eq_exact(e, reference))
+            };
+            let left = p.receive(about, Some(Duration::from_millis(100)));
+            assert!(left.is_none(), "{}", left.unwrap());
+            assert_eq!(
+                p.call_bif("erlang", "spawn_request_abandon", &[reference])
+                    .unwrap(),
+                Eterm::FALSE
+            );
+
+            // 4. A monitor asked for with an alias, and the other node answers with an error:
+            // no monitor comes, so its alias goes with it (`{alias, demonitor}`), and a
+            // message to the request's reference reaches no one.
+            let alias = p.tuple(&[atom("alias"), atom("demonitor")]);
+            let alias = p.list(&[alias]);
+            let monitor = p.tuple(&[atom("monitor"), alias]);
+            let options = p.list(&[monitor]);
+            let reference = p
+                .call_bif(
+                    "erts_internal",
+                    "dist_spawn_request",
+                    &[remote, target, options, atom("spawn_request")],
+                )
+                .unwrap();
+            let frames = sent(p, &mut arena);
+            let [(Control::SpawnRequest { req_id, .. }, _)] = frames.as_slice() else {
+                panic!("expected one spawn request");
+            };
+            let reply = Control::SpawnReply {
+                req_id: *req_id,
+                to: who.0,
+                flags: 0,
+                result: atom("badarg").0,
+            };
+            put(p, &mut arena, reply, None);
+            let message = p
+                .receive(
+                    |m| m.is_tuple() && eq_exact(m.tuple_elems()[1], reference),
+                    Some(Duration::from_secs(1)),
+                )
+                .expect("the error reply");
+            assert_eq!(message.tuple_elems()[2], Eterm::ERROR);
+            assert_eq!(message.tuple_elems()[3], atom("badarg"));
+            p.call_bif("erlang", "send", &[reference, atom("to_the_alias")])
+                .unwrap();
+            let left = p.receive(|m| m == atom("to_the_alias"), Some(Duration::from_millis(100)));
+            assert!(left.is_none(), "the alias outlived the monitor that never came");
+
+            // 5. Served here: a peer that sends `{monitor, Opts}` gets a plain monitor, as in
+            // OTP (`erts_parse_spawn_opts` accepts it; the tag acts on the requester's node).
+            let req_id = arena.ext_ref(remote.0, 32, &[4, 5, 6]);
+            let tag = arena.tuple(&[atom("tag").0, atom("t").0]);
+            let monitor_opts = arena.list(&[tag]);
+            let monitor = arena.tuple(&[atom("monitor").0, monitor_opts]);
+            let request = Control::SpawnRequest {
+                req_id,
+                from: requester,
+                group_leader: who.0,
+                mfa,
+                opts: arena.list(&[monitor]),
+            };
+            let mut body = vec![112];
+            body.extend(etf::encode(request.to_term(&mut arena)).unwrap());
+            body.extend(etf::encode(arena.list(&[atom("bye").0])).unwrap());
+            let body = p.binary(&body);
+            p.call_bif("erlang", "dist_ctrl_put_data", &[handle, body])
+                .unwrap();
+            let mut frames = Vec::new();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while frames.len() < 2 && std::time::Instant::now() < deadline {
+                settle(p);
+                frames.extend(sent(p, &mut arena).into_iter().map(|(frame, _)| frame));
+            }
+            let [Control::SpawnReply { req_id: r, flags, result, .. }, Control::MonitorPExit { from_proc, reason, .. }] =
+                frames.as_slice()
+            else {
+                panic!("expected the reply and the 'DOWN': {}", frames.len());
+            };
+            assert!(same(*r, req_id) && *flags == 2, "monitor only: {flags}");
+            assert!(*from_proc == *result && *reason == atom("bye").0);
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(outcome.term, Eterm::NORMAL, "{}", outcome.term);
+}
+
 #[test]
 fn distribution_tcp_port_uses_inet_packet_four() {
     beamrt::bif::link_all_bif_families();

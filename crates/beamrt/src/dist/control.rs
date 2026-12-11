@@ -48,6 +48,9 @@ struct Entry {
     links: Vec<RemoteLink>,
     monitors: Vec<RemoteMonitor>,
     monitored: Vec<Monitored>,
+    // Spawn requests of local processes to this node not answered yet: OTP's pending spawn
+    // monitors, which the connection going down answers with `noconnection`.
+    spawns: Vec<PendingSpawn>,
 }
 
 /// A link between local process `local` and process `remote` of the entry's node.
@@ -60,6 +63,43 @@ struct RemoteLink {
 struct RemoteMonitor {
     watcher: Eterm,
     ref_id: u64,
+}
+
+/// Spawn request `ref_id` of local process `requester` to the entry's node.
+struct PendingSpawn {
+    requester: Eterm,
+    ref_id: u64,
+    link: bool,
+    monitor: bool,
+    /// What the request asked for; `monitor` becomes what the reply brings.
+    monitor_requested: bool,
+    priority: bool,
+    /// The tag of the reply message on success and on failure, `None` for none (`{reply, _}`).
+    on_success: Option<OwnedTerm>,
+    on_error: Option<OwnedTerm>,
+    /// Set once the requester is gone: the exit reason its link to the new process ends with,
+    /// `abandoned` after `spawn_request_abandon/1`.
+    ended: Option<OwnedTerm>,
+}
+
+impl PendingSpawn {
+    /// The reply signal for `result`, the new process or the reason the spawn failed.
+    fn reply(self, result: OwnedTerm) -> RemoteSignal {
+        let tag = if result.term.is_pid() {
+            self.on_success
+        } else {
+            self.on_error
+        };
+        RemoteSignal::SpawnReply {
+            ref_id: self.ref_id,
+            result,
+            link: self.link,
+            monitor: self.monitor,
+            monitor_requested: self.monitor_requested,
+            priority: self.priority,
+            tag,
+        }
+    }
 }
 
 /// A monitor of process `watcher` of the entry's node on local process `target`. `watched`
@@ -77,6 +117,7 @@ struct Monitored {
 struct Broken {
     links: Vec<RemoteLink>,
     monitors: Vec<RemoteMonitor>,
+    spawns: Vec<PendingSpawn>,
 }
 
 impl Broken {
@@ -95,6 +136,14 @@ impl Broken {
         for monitor in self.monitors {
             let reason = OwnedTerm::immediate(reason);
             scheduler::remote_monitor_down(monitor.watcher, monitor.ref_id, reason);
+        }
+        for spawn in self.spawns {
+            if spawn.ended.is_some() {
+                scheduler::forget_monitor_tag(spawn.ref_id);
+                continue;
+            }
+            let requester = spawn.requester;
+            scheduler::deliver_remote(requester, spawn.reply(OwnedTerm::immediate(reason)));
         }
     }
 }
@@ -304,6 +353,7 @@ impl Entry {
         Broken {
             links: old.links,
             monitors: old.monitors,
+            spawns: old.spawns,
         }
     }
 
@@ -597,7 +647,7 @@ fn read_connection(
                 {
                     entry.received = entry.received.saturating_add(1);
                 }
-                if receive_frame(proc.process(), node, &bytes).is_err() {
+                if receive_frame(node, &bytes).is_err() {
                     return true;
                 }
             }
@@ -1050,7 +1100,7 @@ pub(crate) fn put_data(p: &mut Process, a: &[Eterm]) -> BifResult {
     // A frame this runtime cannot act on takes the connection down here, whatever the
     // controller does with the result: the call itself returns `ok`, as OTP's
     // `dist_ctrl_put_data/2` ignores `erts_net_message` failures after killing the connection.
-    if receive_frame(p, node, &bytes).is_err() {
+    if receive_frame(node, &bytes).is_err() {
         kill_connection(p.pid(), node, key);
     }
     Ok(Eterm::OK)
@@ -1058,7 +1108,10 @@ pub(crate) fn put_data(p: &mut Process, a: &[Eterm]) -> BifResult {
 
 /// Acts on one frame from `node`. `Err` for a frame this runtime cannot decode or act on, as
 /// OTP's `erts_net_message` `invalid_message`: the caller then takes the connection down.
-fn receive_frame(p: &mut Process, node: Eterm, bytes: &[u8]) -> BifResult {
+/// Acts on one frame from `node`. Nothing is built on the heap of the process that reads
+/// the connection (the reader of a port connection is a Rust process, which never collects):
+/// what a frame carries goes, copied, to the processes it is for.
+fn receive_frame(node: Eterm, bytes: &[u8]) -> BifResult {
     if bytes.is_empty() {
         return Ok(Eterm::OK);
     }
@@ -1233,45 +1286,30 @@ fn receive_frame(p: &mut Process, node: Eterm, bytes: &[u8]) -> BifResult {
         Control::SpawnRequest {
             req_id,
             from,
+            group_leader,
             mfa: (m, f, arity),
             opts,
-            ..
         } => {
-            let result = packet
-                .payload
-                .and_then(nh::list_to_vec)
-                .filter(|a| a.len() == usize::from(arity))
-                .map_or(atom("badarg"), |args| {
-                    let terms: Vec<_> = args.into_iter().map(|a| from_nif(a, p)).collect();
-                    let terms = heap::make_list(p, &terms);
-                    let opts = from_nif(opts, p);
-                    match crate::exports::b_spawn_opt(p, &[Eterm(m), Eterm(f), terms, opts]) {
-                        Ok(pid) if pid.is_local_pid() => pid,
-                        Ok(t) if t.is_tuple() => t.tuple_elems()[0],
-                        _ => atom("badarg"),
-                    }
-                });
-            transmit(
+            if !of_node(from) || !Eterm(req_id).is_ref() || !Eterm(group_leader).is_pid() {
+                return Err(invalid());
+            }
+            let args = packet.payload.map(Eterm).filter(|a| a.is_list() || a.is_nil());
+            let request = RemoteSpawn {
                 node,
-                &Control::SpawnReply {
-                    req_id,
-                    to: from,
-                    flags: 0,
-                    result: result.0,
-                },
-                None,
-            );
+                req_id,
+                from,
+                leader: group_leader,
+                mfa: (Eterm(m), Eterm(f), arity),
+                args: args.ok_or_else(invalid)?,
+            };
+            request.spawn(Eterm(opts)).ok_or_else(invalid)?;
         }
         Control::SpawnReply {
-            req_id, to, result, ..
-        } if Eterm(to).is_local_pid() => {
-            scheduler::send_external(Eterm(to), |f| {
-                let reference = from_nif(req_id, f);
-                let result = from_nif(result, f);
-                let outcome = atom(if result.is_pid() { "ok" } else { "error" });
-                heap::make_tuple(f, &[atom("spawn_reply"), reference, outcome, result])
-            });
-        }
+            req_id,
+            to,
+            flags,
+            result,
+        } => spawn_reply(node, Eterm(req_id), Eterm(to), flags, owned(result))?,
         _ => return Err(Exc::error(atom("notsup"))),
     }
     Ok(Eterm::OK)
@@ -1332,6 +1370,210 @@ fn remote_down(
     Ok(())
 }
 
+/// `DOP_SPAWN_REQUEST` `req_id` from process `from` of `node`: spawn `M:F(Args)` here.
+struct RemoteSpawn {
+    node: Eterm,
+    req_id: u64,
+    from: u64,
+    leader: u64,
+    mfa: (Eterm, Eterm, u8),
+    args: Eterm,
+}
+
+impl RemoteSpawn {
+    /// Spawns the process and sends the reply: the new process and the
+    /// `ERTS_DIST_SPAWN_FLAG_*` of the link and monitor it holds with `from`, or the error
+    /// reason. `None` for options that are not a list, which make the frame invalid
+    /// (`dist.c`: `erts_parse_spawn_opts` > 1).
+    ///
+    /// As in `erl_create_process`, the link and the monitor are with the requester `from`,
+    /// set up before the process first runs and kept on the connection, so that its going
+    /// down ends them (`noconnection`); the reply goes out before the process first runs, so
+    /// that nothing the process sends overtakes it. Nothing is built on the heap of the
+    /// process that reads the connection: the arguments are copied once, into the new process.
+    fn spawn(self, options: Eterm) -> Option<()> {
+        options.proper_list_len()?;
+        let mut opts = scheduler::SpawnOpts::default();
+        let mut badopt = false;
+        for option in options.list_iter() {
+            badopt |= !matches!(crate::exports::spawn_option(&mut opts, option), Ok(true));
+        }
+        if let Some(max_heap_raw) = opts.max_heap_raw {
+            let max_heap = crate::max_heap::MaxHeap::from_raw(max_heap_raw);
+            badopt |= max_heap.size() != 0 && max_heap.size() < opts.min_heap;
+        }
+        // Monitor options are the requester's: OTP sends plain `monitor`, and a peer that sends
+        // `{monitor, Opts}` gets it accepted as `monitor` (`erts_parse_spawn_opts` takes it;
+        // the tag and the alias would act on the requester's node only). What `spawn_option`
+        // parsed from them points into the frame's heap: none of it stays in `opts`.
+        let (link, monitor) = (opts.link, opts.monitor);
+        (opts.link, opts.monitor) = (false, false);
+        (opts.monitor_tag, opts.monitor_alias, opts.monitor_priority) = (None, None, false);
+        let reply = |result: Eterm, flags: i64| {
+            let to = self.from;
+            let req_id = self.req_id;
+            transmit(self.node, &Control::SpawnReply { req_id, to, flags, result: result.0 }, None)
+        };
+        if badopt {
+            reply(atom("badopt"), 0);
+            return Some(());
+        }
+        let (m, f, arity) = self.mfa;
+        if self.args.proper_list_len() != Some(usize::from(arity)) {
+            reply(atom("badarg"), 0);
+            return Some(());
+        }
+        let link_flag = if link { SPAWN_FLAG_LINK } else { 0 };
+        let monitor_flag = if monitor { SPAWN_FLAG_MONITOR } else { 0 };
+        let mfa = OwnedTerm::build(|h| {
+            let args = heap::copy_term(self.args, h);
+            heap::make_tuple(h, &[m, f, args])
+        });
+        let from = Eterm(self.from);
+        let mut connected = false;
+        let child = crate::exports::spawn_remote(mfa.term, opts, Eterm(self.leader), |child| {
+            let me = child.pid();
+            if link {
+                let OwnedTerm { term, frag } = OwnedTerm::copy_of(from);
+                child.attach_frag(frag);
+                child.add_link(term, None);
+            }
+            let mut table = table();
+            let Some(entry) = table.peers.get_mut(&self.node).filter(|e| e.usable()) else {
+                return;
+            };
+            connected = true;
+            if link {
+                let remote = OwnedTerm::copy_of(from);
+                entry.links.push(RemoteLink { local: me, remote });
+            }
+            if monitor {
+                entry.monitored.push(Monitored {
+                    target: me,
+                    watched: OwnedTerm::immediate(me),
+                    watcher: OwnedTerm::copy_of(from),
+                    reference: OwnedTerm::copy_of(Eterm(self.req_id)),
+                });
+            }
+            drop(table);
+            reply(me, link_flag | monitor_flag);
+        });
+        if link && !connected {
+            // The connection went down as the process was made: the link it took ends.
+            let signal = RemoteSignal::Exit {
+                from: OwnedTerm::copy_of(from),
+                reason: OwnedTerm::immediate(atom("noconnection")),
+                link: true,
+            };
+            scheduler::deliver_remote(child, signal);
+        }
+        Some(())
+    }
+}
+
+/// `ERTS_DIST_SPAWN_FLAG_LINK` and `ERTS_DIST_SPAWN_FLAG_MONITOR` (`dist.h`): the link and
+/// the monitor the new process of a spawn reply holds with the requester.
+const SPAWN_FLAG_LINK: i64 = 1;
+const SPAWN_FLAG_MONITOR: i64 = 2;
+
+/// `DOP_SPAWN_REPLY`: the answer of `node` to spawn request `reference` of local `to`.
+fn spawn_reply(
+    node: Eterm,
+    reference: Eterm,
+    to: Eterm,
+    flags: i64,
+    result: OwnedTerm,
+) -> Result<(), Exc> {
+    let invalid = || Exc::error(atom("notsup"));
+    let spawned = pid_node(result.term) == Some(node);
+    // `dist.c` takes flags below 2^27, and acts on the two it knows.
+    if !reference.is_ref() || !(spawned || result.term.is_atom()) || !(0..1 << 27).contains(&flags) {
+        return Err(invalid());
+    }
+    if !to.is_local_pid() {
+        return if pid_node(to).is_some_and(is_own_name) {
+            Ok(())
+        } else {
+            Err(invalid())
+        };
+    }
+    if !reference.is_local_ref() {
+        return Err(invalid());
+    }
+    let ref_id = reference.word(0);
+    let mut table = table();
+    // With no such request (the connection that carried it is gone, and its going down
+    // answered it) the reply is stale, as in `handle_dist_spawn_reply`.
+    let Some(entry) = table.peers.get_mut(&node) else {
+        return Ok(());
+    };
+    let Some(i) = entry
+        .spawns
+        .iter()
+        .position(|s| s.requester == to && s.ref_id == ref_id)
+    else {
+        return Ok(());
+    };
+    let mut spawn = entry.spawns.swap_remove(i);
+    let (link, monitor) = (
+        spawned && spawn.link && flags & SPAWN_FLAG_LINK != 0,
+        spawned && spawn.monitor && flags & SPAWN_FLAG_MONITOR != 0,
+    );
+    if let Some(reason) = spawn.ended.take() {
+        // The requester is gone, or abandoned the request: what the new process holds with
+        // it ends (OTP `handle_dist_spawn_reply_exiting`, and the `abandoned` exit).
+        drop(table);
+        scheduler::forget_monitor_tag(ref_id);
+        if link {
+            send_control(node, |h| Control::Exit {
+                from: to.0,
+                to: to_nif(result.term, h),
+                reason: to_nif(reason.term, h),
+            });
+        }
+        if monitor {
+            send_control(node, |h| Control::DemonitorP {
+                from: to.0,
+                to_proc: to_nif(result.term, h),
+                reference: to_nif(reference, h),
+            });
+        }
+        return Ok(());
+    }
+    if link {
+        let remote = OwnedTerm::copy_of(result.term);
+        entry.links.push(RemoteLink { local: to, remote });
+    }
+    if monitor {
+        entry.monitors.push(RemoteMonitor { watcher: to, ref_id });
+    }
+    drop(table);
+    (spawn.link, spawn.monitor) = (link, monitor);
+    // Should `to` exit before it takes the signal, its exit ends the link and the monitor.
+    scheduler::deliver_remote(to, spawn.reply(result));
+    Ok(())
+}
+
+/// `spawn_request_abandon/1` of spawn request `ref_id` of `requester` to another node: `true`
+/// when it is still pending. Its reply then ends the link the new process holds with
+/// `abandoned`, and brings no message.
+pub(crate) fn abandon_spawn(requester: Eterm, ref_id: u64) -> bool {
+    let Some(table) = TABLE.get() else {
+        return false;
+    };
+    let mut table = table.lock().unwrap_or_else(|e| e.into_inner());
+    table
+        .peers
+        .values_mut()
+        .flat_map(|entry| entry.spawns.iter_mut())
+        .find(|s| s.requester == requester && s.ref_id == ref_id && s.ended.is_none())
+        .map(|s| s.ended = Some(OwnedTerm::immediate(atom("abandoned"))))
+        .is_some()
+}
+
+/// `erts_internal:dist_spawn_request/4`: spawn request of `p` to another node. The reply
+/// (or the connection going down) brings the link and the monitor asked for and the reply
+/// message, as OTP's spawn reply signal does (`dist.c` `erts_internal_dist_spawn_request_4`).
 pub(crate) fn spawn_request(p: &mut Process, a: &[Eterm]) -> BifResult {
     let badarg = atom("badarg");
     let spawn_opt = a[3] == atom("spawn_opt");
@@ -1348,71 +1590,172 @@ pub(crate) fn spawn_request(p: &mut Process, a: &[Eterm]) -> BifResult {
     let Some(arity) = args.proper_list_len().and_then(|n| u8::try_from(n).ok()) else {
         return Ok(badarg);
     };
-    if !module.is_atom() || !function.is_atom() || a[2].proper_list_len().is_none() {
+    if !module.is_atom() || !function.is_atom() {
         return Ok(badarg);
     }
-    let id = scheduler::new_ref_id();
-    let Some((flag, tag)) = spawn_options(a[2]) else {
+    let Some(options) = SpawnRequestOptions::parse(a[2], !spawn_opt) else {
         return Ok(badarg);
     };
+    let id = scheduler::new_ref_id();
     let from = p.pid();
-    let error = match ensure_peer(a[0]) {
+    let owner = if options.monitor { p.id } else { 0 };
+    let reference = heap::make_ref(p, id, owner);
+    if options.monitor {
+        if let Some(tag) = options.monitor_tag {
+            scheduler::install_monitor_tag(id, tag);
+        }
+        if let Some(mode) = options.monitor_alias {
+            scheduler::install_monitor_alias(p, id, mode, options.monitor_priority);
+        }
+    }
+    let tag = OwnedTerm::copy_of(options.tag);
+    let pending = PendingSpawn {
+        requester: from,
+        ref_id: id,
+        link: options.link,
+        monitor: options.monitor,
+        monitor_requested: options.monitor,
+        priority: options.monitor_priority,
+        on_success: options.on_success.then(|| OwnedTerm::copy_of(tag.term)),
+        on_error: options.on_error.then(|| OwnedTerm::copy_of(tag.term)),
+        ended: None,
+    };
+    let refused = match ensure_peer(a[0]) {
         None => Some("noconnection"),
         Some(flags) if flags != 0 && flags & DFLAG_SPAWN == 0 => Some("notsup"),
         _ => None,
     };
-    let local_failure = if let Some(error) = error {
-        Some(error)
-    } else {
-        let mut h = nh::Heap::new();
-        let req_id = h.local_ref(&[id as u32, (id >> 32) as u32]);
-        let ctrl = Control::SpawnRequest {
-            req_id,
-            from: from.0,
-            group_leader: to_nif(crate::stdio::group_leader_of(p), &mut h),
-            mfa: (module.0, function.0, arity),
-            opts: to_nif(a[2], &mut h),
-        };
-        let payload = to_nif(*args, &mut h);
-        (!transmit(a[0], &ctrl, Some(payload))).then_some("noconnection")
+    let failure = match refused {
+        Some(reason) => Some((pending, reason)),
+        None => send_spawn_request(p, a[0], pending, reference, &options, (module, function, arity), *args),
     };
-    if let Some(reason) = local_failure {
-        scheduler::send_external(from, |f| {
-            let reference = heap::make_ref(f, id, 0);
-            let tag = heap::copy_term(tag, f);
-            heap::make_tuple(f, &[tag, reference, Eterm::ERROR, atom(reason)])
-        });
+    if let Some((pending, reason)) = failure {
+        // The process's own signal queue keeps the reply after the request returns.
+        scheduler::deliver_remote(from, pending.reply(OwnedTerm::immediate(atom(reason))));
     }
-    let reference = heap::make_ref(p, id, 0);
     Ok(if spawn_opt {
-        heap::make_tuple(p, &[reference, Eterm::from_bool(flag)])
+        heap::make_tuple(p, &[reference, Eterm::from_bool(options.monitor)])
     } else {
         reference
     })
 }
 
-fn spawn_options(options: Eterm) -> Option<(bool, Eterm)> {
-    let mut monitored = false;
-    let mut tag = atom("spawn_reply");
-    for option in options.list_iter() {
-        if option == atom("monitor") {
-            monitored = true;
-        } else if option == atom("link") {
-            continue;
-        } else if option.is_tuple() && option.tuple_elems().len() == 2 {
-            let fields = option.tuple_elems();
-            if fields[0] == atom("reply_tag") {
-                tag = fields[1];
-            } else if fields[0] == atom("monitor") && fields[1].proper_list_len().is_some() {
-                monitored = true;
-            } else {
-                return None;
-            }
-        } else {
-            return None;
-        }
+/// Records `pending` on the connection to `node` and sends the request; on failure, the
+/// request to answer at once and its reason.
+fn send_spawn_request(
+    p: &mut Process,
+    node: Eterm,
+    pending: PendingSpawn,
+    reference: Eterm,
+    options: &SpawnRequestOptions,
+    (module, function, arity): (&Eterm, &Eterm, u8),
+    args: Eterm,
+) -> Option<(PendingSpawn, &'static str)> {
+    let (from, id) = (pending.requester, pending.ref_id);
+    let mut pending = Some(pending);
+    on_connection(node, |entry| entry.spawns.extend(pending.take()));
+    if let Some(pending) = pending {
+        return Some((pending, "noconnection"));
     }
-    Some((monitored, tag))
+    let mut h = nh::Heap::new();
+    let ctrl = Control::SpawnRequest {
+        req_id: to_nif(reference, &mut h),
+        from: from.0,
+        group_leader: to_nif(crate::stdio::group_leader_of(p), &mut h),
+        mfa: (module.0, function.0, arity),
+        opts: options.wire(&mut h),
+    };
+    let payload = to_nif(args, &mut h);
+    if transmit(node, &ctrl, Some(payload)) {
+        return None;
+    }
+    // Not sent: take the request back, unless the connection going down answered it.
+    let mut table = table();
+    let spawns = &mut table.peers.get_mut(&node)?.spawns;
+    let i = spawns.iter().position(|s| s.requester == from && s.ref_id == id)?;
+    Some((spawns.swap_remove(i), "noconnection"))
+}
+
+/// The options of a spawn request this node sends (`erts_internal_dist_spawn_request_4`):
+/// `reply_tag`, `reply` and the options of the monitor and the link are the requester's;
+/// the rest go to the other node with a plain `link` and `monitor`.
+struct SpawnRequestOptions {
+    link: bool,
+    monitor: bool,
+    monitor_tag: Option<Eterm>,
+    monitor_alias: Option<crate::process::AliasMode>,
+    monitor_priority: bool,
+    tag: Eterm,
+    on_success: bool,
+    on_error: bool,
+    rest: Vec<Eterm>,
+}
+
+impl SpawnRequestOptions {
+    /// `None` for a bad option list. `reply` options belong to `spawn_request` only.
+    fn parse(options: Eterm, request: bool) -> Option<Self> {
+        options.proper_list_len()?;
+        let mut parsed = Self {
+            link: false,
+            monitor: false,
+            monitor_tag: None,
+            monitor_alias: None,
+            monitor_priority: false,
+            tag: atom("spawn_reply"),
+            on_success: true,
+            on_error: true,
+            rest: Vec::new(),
+        };
+        for option in options.list_iter() {
+            let (key, value) = match option.is_tuple().then(|| option.tuple_elems()) {
+                Some(&[key, value]) => (key, value),
+                _ => (Eterm::NIL, Eterm::NIL),
+            };
+            if option == atom("link") {
+                parsed.link = true;
+            } else if option == atom("monitor") {
+                parsed.monitor = true;
+            } else if key == atom("reply_tag") {
+                parsed.tag = value;
+            } else if key == atom("reply") {
+                if !request {
+                    return None;
+                }
+                (parsed.on_success, parsed.on_error) = match value {
+                    v if v == atom("yes") => (true, true),
+                    v if v == atom("no") => (false, false),
+                    v if v == atom("error_only") => (false, true),
+                    v if v == atom("success_only") => (true, false),
+                    _ => return None,
+                };
+            } else if key == atom("monitor") {
+                let (alias, tag, priority) = crate::bif_apps::parse_monitor_options(value).ok()?;
+                parsed.monitor = true;
+                (parsed.monitor_alias, parsed.monitor_tag) = (alias, tag);
+                parsed.monitor_priority = priority;
+            } else if key == atom("link") && value.is_nil() {
+                parsed.link = true;
+            } else if key == atom("link") {
+                // Link options (`priority`) are not supported on links across nodes.
+                return None;
+            } else {
+                parsed.rest.push(option);
+            }
+        }
+        Some(parsed)
+    }
+
+    /// The option list the other node gets.
+    fn wire(&self, h: &mut nh::Heap) -> nh::Term {
+        let mut options: Vec<_> = self.rest.iter().map(|&o| to_nif(o, h)).collect();
+        if self.link {
+            options.push(atom("link").0);
+        }
+        if self.monitor {
+            options.push(atom("monitor").0);
+        }
+        h.list(&options)
+    }
 }
 
 /// `erlang:system_info(dist_ctrl)`: `{Node, Controller}` (a port or a pid) for every connected
@@ -1550,6 +1893,11 @@ pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
         entry.links = kept;
         links.extend(ended.into_iter().map(|link: RemoteLink| (node, link.remote)));
         entry.monitors.retain(|monitor| monitor.watcher != who);
+        // A reply still to come ends the link and the monitor it brings (OTP
+        // `handle_dist_spawn_reply_exiting`).
+        for spawn in entry.spawns.iter_mut().filter(|s| s.requester == who) {
+            spawn.ended.get_or_insert_with(|| OwnedTerm::copy_of(reason));
+        }
         let (ended, kept): (Vec<_>, _) = std::mem::take(&mut entry.monitored)
             .into_iter()
             .partition(|monitor| monitor.target == who);

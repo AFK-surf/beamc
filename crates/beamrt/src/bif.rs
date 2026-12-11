@@ -806,6 +806,9 @@ pub(crate) const BIF_COMMON_AFFIX: usize = 31;
 /// A port BIF waiting on an op a busy reactor host port queued (`port.rs` `HostQueue`).
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 pub(crate) const BIF_HOST_PORT_WAIT: usize = 32;
+/// `spawn*(Node, ...)` waiting for the reply of its spawn request (`exports.rs` `spawn_on_node`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const BIF_REMOTE_SPAWN: usize = 33;
 
 struct SuspendTrap {
     ref_id: u64,

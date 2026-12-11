@@ -2178,26 +2178,185 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
     Ok(heap::make_tuple(p, args))
 }
 
-/// Entry for `spawn*(Node, ...)` when `Node /= node()` and distribution cannot reach it:
-/// exits immediately with `noconnection`, delivering link/monitor signals like OTP.
+/// Spawns `{Module, Function, Args}` for a spawn request of a process of another node; see
+/// [`scheduler::spawn_compiled_remote`].
 #[cfg(not(target_arch = "wasm32"))]
-extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx) -> u64 {
+pub(crate) fn spawn_remote(
+    mfa: Eterm,
+    mut opts: SpawnOpts,
+    leader: Eterm,
+    setup: impl FnOnce(&mut Process),
+) -> Eterm {
+    let [module, function, args] = *mfa.tuple_elems() else {
+        unreachable!("a spawn request names {{Module, Function, Args}}");
+    };
+    let arity = args.proper_list_len().expect("spawn request arguments are a list");
+    opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
+    opts.initial_call = Some((module, function, arity as u32));
+    let entry = apply_entry as *const () as usize;
+    scheduler::spawn_compiled_remote(entry, &[mfa], opts, leader, setup)
+}
+
+/// Entry of the process `spawn*(Node, ...)` returns when the spawn on `Node` fails with
+/// `noconnection` (or `notsup`): exits at once with that reason (its `x0`), delivering the
+/// link and monitor signals, as OTP's `erts_internal:crasher/6` does.
+#[cfg(not(target_arch = "wasm32"))]
+extern "C" fn crasher_entry(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    fail(p, Exc::exit(crate::atom!("noconnection")));
+    let reason = p.x(0);
+    fail(p, Exc::exit(reason));
     NON_VALUE
 }
 
 #[cfg(target_arch = "wasm32")]
-extern "C" fn exit_noconnection_entry(ctx: *mut ProcessCtx, sp: u32) -> i32 {
+extern "C" fn crasher_entry(ctx: *mut ProcessCtx, sp: u32) -> i32 {
     let p = unsafe { from_ctx(ctx) };
-    fail(p, Exc::exit(crate::atom!("noconnection")));
+    let reason = p.x(0);
+    fail(p, Exc::exit(reason));
     unsafe { crate::wasm::continue_term(ctx, sp, NON_VALUE) }
+}
+
+fn spawn_crasher(p: &mut Process, reason: Eterm, opts: SpawnOpts) -> scheduler::Spawned {
+    debug_assert!(reason.is_atom());
+    scheduler::spawn_compiled(crasher_entry as *const () as usize, &[reason], opts, Some(p))
+}
+
+/// Which `spawn*` BIF asks: the options it sends with a spawn on another node.
+#[derive(Clone, Copy)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // Wasm has no distribution.
+enum RemoteSpawn {
+    Plain,
+    Link,
+    Monitor,
+    /// `spawn_opt`: the caller's option list.
+    Options(Eterm),
+}
+
+impl RemoteSpawn {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn options(self, p: &mut Process) -> Eterm {
+        match self {
+            RemoteSpawn::Plain => Eterm::NIL,
+            RemoteSpawn::Link => heap::make_list(p, &[crate::atom!("link")]),
+            RemoteSpawn::Monitor => heap::make_list(p, &[crate::atom!("monitor")]),
+            RemoteSpawn::Options(options) => options,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct RemoteSpawnTrap {
+    ref_id: u64,
+}
+
+/// `spawn*(Node, ...)` with `Node /= node()`: a spawn request to `Node`, then waiting for its
+/// reply, as `erlang:spawn_opt/5` and `erlang:spawn_monitor/4` do in OTP (`erlang.erl`). The
+/// BIF waits (`EXC_WAIT`) and is called again with the same arguments until the reply is in.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_on_node(
+    p: &mut Process,
+    node: Eterm,
+    target: Eterm,
+    opts: SpawnOpts,
+    remote: RemoteSpawn,
+) -> Result<scheduler::Spawned, Exc> {
+    let mfa = |p: &mut Process| {
+        if target.is_fun() {
+            let args = heap::make_list(p, &[target, Eterm::NIL]);
+            heap::make_tuple(p, &[crate::atom!("erlang"), crate::atom!("apply"), args])
+        } else {
+            target
+        }
+    };
+    let ref_id = match bif::take_trap::<RemoteSpawnTrap>(p, bif::BIF_REMOTE_SPAWN) {
+        Some(trap) => trap.ref_id,
+        None => {
+            let mfa = mfa(p);
+            let options = remote.options(p);
+            let request = crate::dist::control::spawn_request(
+                p,
+                &[node, mfa, options, crate::atom!("spawn_opt")],
+            )?;
+            // `{Ref, MonitorOpt}`, or `badarg` for an option list the request refuses.
+            if !request.is_tuple() {
+                return Err(Exc::badarg());
+            }
+            request.tuple_elems()[0].word(0)
+        }
+    };
+    scheduler::fetch_signals(p);
+    p.mbox.reset();
+    let mut reply = None;
+    while let Some(msg) = p.mbox.peek() {
+        if let (true, &[tag, reference, outcome, result]) = (msg.is_tuple(), msg.tuple_elems()) {
+            if tag == crate::atom!("spawn_reply")
+                && reference.is_local_ref()
+                && reference.word(0) == ref_id
+            {
+                let _ = scheduler::recv_remove(p);
+                reply = Some((reference, outcome, result));
+                break;
+            }
+        }
+        p.mbox.advance();
+    }
+    p.mbox.reset();
+    let Some((reference, outcome, result)) = reply else {
+        let mut trap = bif::set_trap(p, bif::BIF_REMOTE_SPAWN, RemoteSpawnTrap { ref_id });
+        trap.class = bif::EXC_WAIT;
+        return Err(trap);
+    };
+    if outcome == Eterm::OK && result.is_pid() {
+        return Ok(scheduler::Spawned {
+            pid: result,
+            monitor: opts.monitor.then_some(reference),
+        });
+    }
+    let monitor_call = matches!(remote, RemoteSpawn::Monitor);
+    match crate::atom::name(result.atom_id()).filter(|_| result.is_atom()) {
+        Some("badopt") => Err(Exc::badarg()),
+        // `spawn_monitor/4` raises `notsup`; `spawn_opt/5` (and through it `spawn/4` and
+        // `spawn_link/4`) starts the crasher.
+        Some("notsup") if monitor_call => Err(Exc::error(result)),
+        Some("noconnection" | "notsup") => {
+            let mfa = mfa(p);
+            let options = remote.options(p);
+            Ok(spawn_remote_crasher(p, node, mfa, options, result, opts))
+        }
+        _ => Err(Exc::error(result)),
+    }
+}
+
+/// The process a failed `spawn*(Node, ...)` returns: OTP's `erts_internal:crasher/6`, which
+/// logs `** Can not start M:F,A on Node **` and exits with `reason`, when the program has it;
+/// otherwise one that only exits with `reason`.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_remote_crasher(
+    p: &mut Process,
+    node: Eterm,
+    mfa: Eterm,
+    options: Eterm,
+    reason: Eterm,
+    mut opts: SpawnOpts,
+) -> scheduler::Spawned {
+    let (module, function) = (crate::atom!("erts_internal"), crate::atom!("crasher"));
+    if lookup_export(module, function, 6).is_none() {
+        return spawn_crasher(p, reason, opts);
+    }
+    let [m, f, a] = *mfa.tuple_elems() else {
+        unreachable!("a spawn names {{Module, Function, Args}}");
+    };
+    let args = heap::make_list(p, &[node, m, f, a, options, reason]);
+    let target = heap::make_tuple(p, &[module, function, args]);
+    opts.initial_call = Some((module, function, 6));
+    scheduler::spawn_compiled(apply_entry as *const () as usize, &[target], opts, Some(p))
 }
 
 fn spawn_common(
     p: &mut Process,
     args: &[Eterm],
     mut opts: SpawnOpts,
+    remote: RemoteSpawn,
 ) -> Result<scheduler::Spawned, Exc> {
     let local_node = crate::term::local_node();
     let (node, target_args) = match args.len() {
@@ -2212,12 +2371,13 @@ fn spawn_common(
     };
     let target = spawn_target(p, target_args, &mut opts)?;
     if node != local_node {
-        return Ok(scheduler::spawn_compiled(
-            exit_noconnection_entry as *const () as usize,
-            &[],
-            opts,
-            Some(p),
-        ));
+        #[cfg(not(target_arch = "wasm32"))]
+        return spawn_on_node(p, node, target, opts, remote);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = remote;
+            return Ok(spawn_crasher(p, crate::atom!("noconnection"), opts));
+        }
     }
     Ok(scheduler::spawn_compiled(
         apply_entry as *const () as usize,
@@ -2238,7 +2398,7 @@ fn fun_arity_of(f: Eterm) -> Option<u32> {
 }
 
 pub fn b_spawn(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
-    Ok(spawn_common(p, a, SpawnOpts::default())?.pid)
+    Ok(spawn_common(p, a, SpawnOpts::default(), RemoteSpawn::Plain)?.pid)
 }
 pub fn b_spawn_link(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
     Ok(spawn_common(
@@ -2248,6 +2408,7 @@ pub fn b_spawn_link(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
             link: true,
             ..Default::default()
         },
+        RemoteSpawn::Link,
     )?
     .pid)
 }
@@ -2259,13 +2420,14 @@ pub fn b_spawn_monitor(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
             monitor: true,
             ..Default::default()
         },
+        RemoteSpawn::Monitor,
     )?;
     Ok(heap::make_tuple(
         p,
         &[s.pid, s.monitor.unwrap_or(Eterm::NIL)],
     ))
 }
-fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
+pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
     let atom = crate::atom::atom;
     if term == atom("link") {
         opts.link = true;
@@ -2337,7 +2499,7 @@ pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
             return Err(Exc::badarg());
         }
     }
-    let spawned = spawn_common(p, target, opts)?;
+    let spawned = spawn_common(p, target, opts, RemoteSpawn::Options(options[0]))?;
     Ok(match spawned.monitor {
         Some(reference) => heap::make_tuple(p, &[spawned.pid, reference]),
         None => spawned.pid,
@@ -2490,11 +2652,19 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
     ))
 }
 
-pub(crate) fn spawn_request_abandon(_: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+pub(crate) fn spawn_request_abandon(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     if !args[0].is_ref() {
         return Err(Exc::badarg());
     }
-    // Local requests complete before the caller receives their reference.
+    // Local requests complete before the caller receives their reference; a request to
+    // another node is pending until its reply.
+    #[cfg(not(target_arch = "wasm32"))]
+    if args[0].is_local_ref() && crate::dist::control::abandon_spawn(p.pid(), args[0].word(0)) {
+        scheduler::forget_spawn_monitor(p, args[0].word(0));
+        return Ok(Eterm::TRUE);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = p;
     Ok(Eterm::FALSE)
 }
 
@@ -2503,7 +2673,7 @@ pub(crate) fn spawn_system_process(p: &mut Process, args: &[Eterm]) -> Result<Et
         system: true,
         ..SpawnOpts::default()
     };
-    Ok(spawn_common(p, args, options)?.pid)
+    Ok(spawn_common(p, args, options, RemoteSpawn::Plain)?.pid)
 }
 pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
     let n = a[2].as_small().ok_or_else(Exc::badarg)?;

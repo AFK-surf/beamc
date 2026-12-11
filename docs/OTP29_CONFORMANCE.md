@@ -137,6 +137,12 @@ The stock rerun left cases unrun after watchdog deadlines in `socket_SUITE` (33 
 
 Other failures span process semantics, exception and stacktrace formatting, regular expressions, Unicode and collection operations. A shared root cause has not been established for those cases. The timeout column includes testcase timetraps and watchdog deadlines. Its counts alone cannot distinguish runtime stalls from cases whose workloads exceed the configured limits.
 
+## Known distribution gaps
+
+| Status | Area | Difference from OTP 29.1.2 |
+| --- | --- | --- |
+| FOLLOWS OTP | `spawn/2,4`, `spawn_link/2,4`, `spawn_monitor/2,4`, `spawn_opt/3,5` with a remote `Node` | As in OTP (`erlang:spawn_opt/5` and `erlang:spawn_monitor/4` in `erlang.erl`), the call sends a spawn request to `Node` and waits for its reply (`spawn_on_node` in `crates/beamrt/src/exports.rs`; the BIF waits and is called again until the reply is in). The process runs on `Node`. A refused option raises `badarg`. When `Node` cannot be reached (`noconnection`, or `notsup` except for `spawn_monitor`, which raises it), the call returns a local process that runs `erts_internal:crasher/6` when the program contains it, and otherwise one that only exits with that reason. On Wasm, which has no distribution, the call always returns such a process with `noconnection`. Checked against OTP 29.1.2 in `scripts/test-beamc-dist-kill.py`. |
+
 ## On-load functions of a standalone program
 
 A program linked without `--keep-boot` runs the `-on_load` functions of its modules in its init process, before its entry, in the order of the on-load table, which is the order of the command line. OTP itself guarantees no order: `init`'s handler collects the modules by prepending (`on_load_loop/2`), and loading can run in parallel. Every module is loaded before any code runs, which corresponds to modules loaded at boot in OTP, not to modules loaded later by the code server. The rule therefore follows `init:run_on_load_handler/2` in OTP 29.1.2 (`lib/erts-17.1.1/src/init.erl` in an installation, `erts/preloaded/src/init.erl` in the source tree):
