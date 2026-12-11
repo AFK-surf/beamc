@@ -749,6 +749,25 @@ fn bit_syntax_sizes_match_otp() {
     assert_matches_otp("bs_size", &out);
 }
 
+/// Integers past `BIG_ARITY_MAX` (65535 digits) behave as in OTP 29: `system_limit` from every
+/// operation whose result would need more digits, on the direct and the resumable paths,
+/// `badarg` for a bad digit first and from `binary_to_term`, and results of exactly 65535
+/// digits valid.
+#[test]
+fn bignum_size_limit_matches_otp() {
+    let out = run_fixture("big_limit", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("big_limit", &out);
+}
+
+/// `list_to_integer` of texts of a million characters or more at the same limit, in OTP 29's
+/// order of checks (a non-digit among the first `digits_per_small + 1` is `badarg`, then the
+/// size limits, then the digits).
+#[test]
+fn bignum_list_text_limit_matches_otp() {
+    let out = run_fixture("big_limit_list", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("big_limit_list", &out);
+}
+
 /// Track 12A: every `band`/`bor`/`bxor`/`bnot`/`bsl`/`bsr` of the fixture is an inline
 /// `PrimOp::Bif` (no `CallBif` left), `mandelbrot`'s pixel packing (`Bits bsl 1`) and
 /// `fannkuchredux`'s `Index band 1` are inline too, and the program prints exactly what OTP 29
@@ -798,7 +817,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web", "float_seg", "bs_size"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web", "float_seg", "bs_size", "big_limit", "big_limit_list"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }

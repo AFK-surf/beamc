@@ -2126,7 +2126,9 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
             if size_bits > rem {
                 return None;
             }
-            let v = read_integer(a, ms.base(), ms.offset, size_bits, little, signed);
+            // An integer past `BIG_ARITY_MAX` limbs fails the match, as OTP's
+            // `erts_bs_get_integer_2` means to (`erl_bits.c`).
+            let v = read_integer(a, ms.base(), ms.offset, size_bits, little, signed)?;
             ms.offset += size_bits;
             Some(v)
         }
@@ -2277,20 +2279,20 @@ fn read_integer<A: TermAlloc + ?Sized>(
     n: u64,
     little: bool,
     signed: bool,
-) -> Eterm {
+) -> Option<Eterm> {
     if n == 0 {
-        return Eterm::small(0);
+        return Some(Eterm::small(0));
     }
     if n <= 64 && !little {
         let v = read_bits(base, off, n as u32);
         if signed && n < 64 && (v >> (n - 1)) & 1 == 1 {
             let sv = (v | (!0u64 << n)) as i64;
-            return heap::make_int(a, sv);
+            return Some(heap::make_int(a, sv));
         }
         if signed && n == 64 {
-            return heap::make_int(a, v as i64);
+            return Some(heap::make_int(a, v as i64));
         }
-        return heap::make_uint(a, v);
+        return Some(heap::make_uint(a, v));
     }
     // General path: gather little-endian bytes of the value.
     let full = (n / 8) as usize;

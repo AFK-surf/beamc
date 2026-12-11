@@ -1156,6 +1156,11 @@ impl<'a, 'h> Decoder<'a, 'h> {
                     } else {
                         self.u32()? as usize
                     };
+                    // OTP checks the byte count before trimming high zero bytes
+                    // (`external.c`, `decoded_size`).
+                    if n > crate::bignum::BIG_ARITY_MAX * 8 {
+                        return Err(EtfError::BadTag(tag));
+                    }
                     let neg = self.u8()? != 0;
                     let end = self.checked_end(n)?;
                     state.leaf = Some(DecodeLeaf::Big {

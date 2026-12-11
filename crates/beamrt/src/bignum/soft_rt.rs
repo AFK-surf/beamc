@@ -49,6 +49,9 @@ pub(crate) fn arithmetic(p: &mut Process, x: Eterm, y: Eterm, op: Operation) -> 
                 if a.is_empty() || b.is_empty() {
                     return Ok(Eterm::small(0));
                 }
+                if super::product_exceeds_limit(a.len(), b.len()) {
+                    return Err(Exc::system_limit());
+                }
                 if bounded_kernel(p, a.len().max(b.len()), a.len().saturating_mul(b.len())) {
                     return crate::bif::mul(p, x, y);
                 }
@@ -95,7 +98,7 @@ pub(crate) fn arithmetic(p: &mut Process, x: Eterm, y: Eterm, op: Operation) -> 
                 if a.is_empty() || shift == 0 {
                     return Ok(x);
                 }
-                if shift > (1 << 26) {
+                if shift > 0 && super::shift_exceeds_limit(a.len(), shift as u64) {
                     return Err(Exc::system_limit());
                 }
                 if a.len() <= 8 && shift <= 512 {
@@ -137,8 +140,8 @@ pub(crate) fn arithmetic(p: &mut Process, x: Eterm, y: Eterm, op: Operation) -> 
             Calc::Divide(div) => div.step(job.x.mag(), job.y.mag(), &mut job.output.limbs),
             Calc::Shift(shift) => shift.step(job.x.mag(), job.x.neg, &mut job.output.limbs),
             Calc::Result => {
-                if let Some(term) = job.output.step(p) {
-                    return Ok(term);
+                if let Some(result) = job.output.step(p) {
+                    return result;
                 }
                 false
             }
@@ -181,15 +184,19 @@ impl Magnitude {
         }
     }
 
-    fn step(&mut self, p: &mut Process) -> Option<Eterm> {
+    /// One bounded step of building the result; `system_limit` once the trimmed result
+    /// has more than `BIG_ARITY_MAX` limbs.
+    fn step(&mut self, p: &mut Process) -> Option<BifResult> {
         if let Some(builder) = &mut self.builder {
             if builder.extend(&self.limbs) {
-                return self.builder.take().map(BignumBuilder::finish);
+                return self.builder.take().map(|b| Ok(b.finish()));
             }
         } else if self.limbs.last() == Some(&0) {
             self.limbs.pop();
+        } else if self.limbs.len() > super::BIG_ARITY_MAX {
+            return Some(Err(Exc::system_limit()));
         } else if self.limbs.len() <= 1 {
-            return Some(heap::make_bignum(p, self.negative, &self.limbs));
+            return Some(Ok(heap::make_bignum(p, self.negative, &self.limbs)));
         } else {
             self.builder = Some(BignumBuilder::new(p, self.negative, self.limbs.len()));
         }
@@ -530,14 +537,27 @@ pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
 }
 
 struct Parse {
+    /// The digits after any sign.
+    digits: Eterm,
     list: Eterm,
     radix: u64,
     digit: Option<u128>,
     limb: usize,
     output: Magnitude,
     seen: bool,
+    /// Elements after the leading zeros, counted while every element is checked first.
+    significant: u64,
+    /// Where among them the first that is not a digit of `radix` is.
+    first_bad: Option<u64>,
+    checked: bool,
 }
 
+/// `list_to_integer/1,2` as OTP 29 (`erlang.erl`): an element that is not a byte, or an
+/// improper list, is `badarg`; so is a non-digit among the first `digits_per_small + 1`
+/// after the sign and the leading zeros (OTP reads those as a small first). Past them the
+/// text is parsed as `binary_to_integer/2` does (`Int::parse`): its size limits
+/// (`system_limit`), then any other non-digit (`badarg`), then the integer's own limit, each
+/// before computing.
 pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult {
     let mut state = if let Some(state) = take_trap::<Parse>(p, RADIX_TRAP) {
         *state
@@ -545,18 +565,57 @@ pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult 
         let sign = list.is_cons().then(|| list.head().as_small()).flatten();
         let negative = sign == Some(i64::from(b'-'));
         let signed = negative || sign == Some(i64::from(b'+'));
+        let digits = if signed { list.tail() } else { list };
         Parse {
-            list: if signed { list.tail() } else { list },
+            digits,
+            list: digits,
             radix: u64::from(radix),
             digit: None,
             limb: 0,
             output: Magnitude::new(negative),
             seen: false,
+            significant: 0,
+            first_bad: None,
+            checked: false,
         }
     };
     let mut work = 0;
     loop {
-        if let Some(carry) = state.digit.take() {
+        if !state.checked {
+            if state.list.is_cons() {
+                let byte = state
+                    .list
+                    .head()
+                    .as_small()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(Exc::badarg)?;
+                let digit = char::from(byte).to_digit(radix);
+                state.list = state.list.tail();
+                state.seen = true;
+                if state.significant != 0 || digit != Some(0) {
+                    if digit.is_none() && state.first_bad.is_none() {
+                        state.first_bad = Some(state.significant);
+                    }
+                    state.significant += 1;
+                }
+            } else if !state.list.is_nil()
+                || !state.seen
+                || state
+                    .first_bad
+                    .is_some_and(|i| i <= super::digits_per_small(radix))
+            {
+                return Err(Exc::badarg());
+            } else if super::text_size_exceeds(state.significant, radix) {
+                return Err(Exc::system_limit());
+            } else if state.first_bad.is_some() {
+                return Err(Exc::badarg());
+            } else if super::digits_exceed_limit(state.significant, radix) {
+                return Err(Exc::system_limit());
+            } else {
+                state.checked = true;
+                state.list = state.digits;
+            }
+        } else if let Some(carry) = state.digit.take() {
             if let Some(limb) = state.output.limbs.get_mut(state.limb) {
                 let value = u128::from(*limb) * u128::from(state.radix) + carry;
                 *limb = value as u64;
@@ -574,13 +633,10 @@ pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult 
                 .and_then(|byte| char::from(byte).to_digit(radix))
                 .ok_or_else(Exc::badarg)?;
             state.list = state.list.tail();
-            state.seen = true;
             state.limb = 0;
             state.digit = Some(u128::from(digit));
-        } else if !state.list.is_nil() || !state.seen {
-            return Err(Exc::badarg());
-        } else if let Some(term) = state.output.step(p) {
-            return Ok(term);
+        } else if let Some(result) = state.output.step(p) {
+            return result;
         }
         if budget_chunk(p, &mut work) {
             return Err(set_trap(p, RADIX_TRAP, state));

@@ -1145,8 +1145,9 @@ fn etf_rejects_hostile_lengths_without_allocating() {
             "tag {tag}"
         );
     }
+    // A bignum of more than BIG_ARITY_MAX digits is refused by its length alone, as in OTP.
     let big = [131, 111, 0xFF, 0xFF, 0xFF, 0xFF, 0];
-    assert_eq!(etf::decode(&big, &mut h), Err(etf::EtfError::Truncated));
+    assert_eq!(etf::decode(&big, &mut h), Err(etf::EtfError::BadTag(111)));
     // Compressed header claiming a 4 GiB payload: inflate is bounded by the declared size and fails cleanly.
     let z = [
         131, 80, 0xFF, 0xFF, 0xFF, 0xFF, 0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01,

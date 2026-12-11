@@ -182,6 +182,7 @@ FLOAT_CASES = [float_case(test, module) for test, module in [
     ("t9a_bs_web_escape_mark_survives_union", "bs_web"),
     ("float_segments_round_as_otp", "float_seg"),
     ("bit_syntax_sizes_match_otp", "bs_size"),
+    ("bignum_size_limit_matches_otp", "big_limit"),
 ]]
 FLOAT_CASES += [float_case("t10a_eex_like_and_wide_ops_e2e_match_otp", module, TESTS / "t10a_fixtures", flags)
                 for module in ("eex_like", "wide_ops") for flags in ((), NO_OPT)]
@@ -257,6 +258,9 @@ SKIPS = {
     },
 }
 SKIPS["float_opt"]["t9a_inline_bif_e2e_aarch64_qemu"] = "QEMU repeats the same fixtures under native AArch64"
+SKIPS["float_opt"]["bignum_list_text_limit_matches_otp"] = (
+    "lists of 10^6 characters need more linear memory than either Wasm target's host gives (out of memory "
+    "allocating 45623096 bytes on wasm32-wasip1 and wasm32-unknown-unknown); big_limit covers the kernels")
 PARTIAL_SKIPS = {
     "e2e_hibernate_with_otp_preloaded_erlang": "idle CPU is individually bounded, not byte-compared",
     "e2e_standalone_with_static_nif_omits_cabi_wrappers": "native C wrappers and exports; static NIF loading covered",

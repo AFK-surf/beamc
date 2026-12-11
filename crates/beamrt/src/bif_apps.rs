@@ -193,15 +193,28 @@ pub(crate) fn native_time_in(p: &mut Process, ns: i128, unit: Option<Eterm>) -> 
     convert_time_unit(p, &[t, crate::atom!("native"), unit])
 }
 
-/// `floor(t * to / from)` (OTP: `(To * T - (From - 1)) div From` for negative `T`).
-fn convert(t: &Int, from: &Int, to: &Int) -> Int {
+/// `floor(t * to / from)` as OTP 29 computes it (`erlang:convert_time_unit/3`,
+/// `erlang.erl`): `(To * T - (From - 1)) div From` for a negative `T`, `To * T div From`
+/// otherwise, `badarg` when `To * T` or that difference has more than `BIG_ARITY_MAX` limbs
+/// (OTP's `system_limit` there becomes `badarg`), even if the quotient would fit. A product
+/// that has more limbs whatever its value is refused before multiplying.
+fn convert(t: &Int, from: &Int, to: &Int) -> Result<Int, Exc> {
+    if !t.is_zero()
+        && !to.is_zero()
+        && crate::bignum::product_exceeds_limit(t.mag.len(), to.mag.len())
+    {
+        return Err(Exc::badarg());
+    }
     let prod = to.mul(t);
     let num = if t.cmp_int(&Int::zero()) == core::cmp::Ordering::Less {
         prod.sub(&from.sub(&Int::from_i64(1)))
     } else {
         prod
     };
-    num.divrem(from).map(|(q, _)| q).unwrap_or_else(Int::zero)
+    if !crate::bignum::fits(&num.mag) {
+        return Err(Exc::badarg());
+    }
+    Ok(num.divrem(from).map(|(q, _)| q).unwrap_or_else(Int::zero))
 }
 
 /// `erlang:convert_time_unit(Time, FromUnit, ToUnit)`.
@@ -223,10 +236,9 @@ pub fn convert_time_unit(p: &mut Process, x: &[Eterm]) -> BifResult {
     else {
         return Err(Exc::badarg());
     };
-    if from.cmp_int(&to) == core::cmp::Ordering::Equal {
-        return Ok(x[0]);
-    }
-    Ok(convert(&t, &from, &to).to_term(p))
+    // No shortcut for equal units: OTP multiplies first, so `To * Time` past the limit is
+    // `badarg` even then.
+    convert(&t, &from, &to)?.to_term_checked(p).map_err(|_| Exc::badarg())
 }
 
 fn now_ns() -> i128 {
@@ -241,8 +253,11 @@ pub fn time_offset(p: &mut Process, x: &[Eterm]) -> BifResult {
         Some(&u) => unit_ticks(u).ok_or_else(Exc::badarg)?,
         None => return Ok(heap::make_int_i128(p, off)),
     };
+    // As OTP, a unit so large that the result is past `BIG_ARITY_MAX` limbs is `badarg`.
     let t = Int::from_i64(off as i64);
-    Ok(convert(&t, &Int::from_i64(1_000_000_000), &to).to_term(p))
+    convert(&t, &Int::from_i64(1_000_000_000), &to)?
+        .to_term_checked(p)
+        .map_err(|_| Exc::badarg())
 }
 
 /// Proleptic Gregorian civil date of a day count since 1970-01-01.
@@ -1899,7 +1914,8 @@ mod tests {
     fn time_unit_conversion_floors() {
         let c = |t: i64, f: i64, to: i64| {
             convert(&Int::from_i64(t), &Int::from_i64(f), &Int::from_i64(to))
-                .to_i64()
+                .ok()
+                .and_then(|v| v.to_i64())
                 .unwrap()
         };
         // erl: convert_time_unit(1500, millisecond, second) = 1; -1500 -> -2; ...
