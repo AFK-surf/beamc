@@ -1326,6 +1326,44 @@ noncomputable def firstHopF0 (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlai
   x86FirstHop (invF0 prog) (fun ha e => invF0_closed P T ha e)
     (runningPlanF0 quiet plain P T yrel thunk kill apply) quiet land pcOfF0 noSite trapNoSiteF0
 
+/-! ## The boot state is related -/
+
+theorem boot_tables : ∀ f, f < 3 → depF0 f 0 = false ∧ startF0 f 0 = true ∧ critF0 f 0 = false := by
+  decide
+
+/-- **A boot state is a block start of `firstHopF0`** (F0-BOOT, for B3's `BootNative`): a `MachEv`
+initial state of an F0 function (`MachEv.Init`: op 0, no frames, running, the boot return address
+on top of the stack, the stack bounds and `stack_limit`, `Separated`) related to the native state by
+`IsaMachEvRelX86` is related to it by the first hop, with nothing owed. -/
+theorem firstHopF0_related_init (quiet : CodeQuietX86 codeF0 abi) (plain : BodyPlain relocs)
+    (P : ProgF0 mabi prog ret) {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (T : TblF0 (W := W) tbl thunkOf unpack exportOf)
+    (yrel : RelocAtX86 relocs 350 "beamrt_yield_thunk")
+    (thunk : ThunkReturnX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0
+      (yieldClass mabi prog runtime tbl))
+    (kill : YieldKillEnd abi runtime mabi prog tbl)
+    (apply : ApplyPlanX86 codeF0 relocs abi runtime (x86RedsBackend codeF0) costsF0 mabi prog tbl ret
+      depF0 startF0)
+    (land : ReturnLandingX86 codeF0 abi prog ret) (noSite : costsF0 ret = none)
+    {f : Nat} (f3 : f < 3) {t : EventState X86St W} {s0 : State W}
+    (init : MachEv.Init Arch.x86 mabi prog f s0) (rel : IsaMachEvRelX86 mabi prog s0 t.cpu) :
+    (firstHopF0 quiet plain P T yrel thunk kill apply land noSite).related t s0 [] := by
+  obtain ⟨hf, hpc, hfr, hrun, -, hra, henv, -, hpend, -, -, hhi, hal, hlim1, hlim2, -⟩ := init
+  obtain ⟨d0, s0', c0⟩ := boot_tables f f3
+  simp only [Arch.x86] at hra hhi hal hlim1 hlim2
+  have top : TopRet mabi depF0 prog s0 :=
+    ⟨s0.m.regs 4, by simpa [raOf, Arch.x86] using hra, by omega, hhi, by rw [hf, hpc, d0]; rfl⟩
+  have facts : TopFacts depF0 prog s0 := by
+    unfold TopFacts
+    refine ⟨by rw [hf]; exact henv, fun h => ?_, by omega⟩
+    rw [hf, hpc, d0] at h; cases h
+  have inv : invF0 prog s0 :=
+    invF0_of_out (fun x hx => by rw [hfr] at hx; cases hx) (by rw [hf, hpc]; exact c0)
+  exact BlockCover.related_of_block _
+    ⟨⟨rfl, Or.inl ⟨hrun, hpend, hfr, rel, top, facts, by rw [hf, hpc]; exact s0'⟩⟩, inv⟩
+
 end
 
 end BeamcProofs.Top.F0.FirstHopX86
