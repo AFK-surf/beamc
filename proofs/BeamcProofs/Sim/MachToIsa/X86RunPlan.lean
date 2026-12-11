@@ -11,6 +11,9 @@
 * `tailInd_plan`: `TailJmpInd` to a function, `jmp r64` to its entry, the `tailInd` edge.
 * `xretTop_plan`: `TailJmpInd` to `beamc_xret` at top level: `jmp`, `mov rax, [r15 + X_REGS]`,
   `ret` to the return landing.
+* `TopRet.store`: a `Store` whose word is apart from the boot return slot keeps `TopRet`; the two
+  F0 forms: `apart_ctx` (a real `ctx` field, outside the stack by `Separated`) and `apart_frame`
+  (`[rsp + off]` inside the frame, below the boot SP).
 -/
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 
@@ -416,5 +419,62 @@ theorem runningPlan_of
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
         (by simp only [MState.adv]; omega) running pending frames rel' top' guard')
     · exact other running pending frames rel top guard fun l hl => isLabel ⟨l, hl⟩
+
+/-- **A store apart from the boot return slot keeps `TopRet`** (SP and the depth kept). -/
+theorem TopRet.store {ms : State W} {r b : Nat} {off : Std.I32} (top : TopRet mabi dep prog ms)
+    (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc)
+    (away : ∀ bs : BitVec 64, ms.m.regs 4 =
+      (if dep ms.func ms.m.pc then bs - BitVec.ofNat 64 (prog.frameSize ms.func) else bs) →
+      mabi.stackGuard + ms.stackLo.toNat ≤ bs.toNat → bs.toNat + 8 ≤ ms.stackTop.toNat →
+      Far bs (ms.m.addr b off)) :
+    TopRet mabi dep prog { ms with m := (ms.m.store64 r b off).adv } := by
+  obtain ⟨bs, hb, lo, hi, hsp⟩ := top
+  refine ⟨bs, ?_, lo, hi, ?_⟩
+  · show (ms.m.mem.write64 (ms.m.addr b off) (ms.m.regs r)).read64 bs = _
+    rw [read64_write64_far _ _ _ _ (away bs hsp (by omega) hi)]; exact hb
+  · show ms.m.regs 4 = if dep ms.func (ms.m.pc + 1) then _ else _
+    rw [depth]; exact hsp
+
+/-- Two words that do not overlap as numbers (and do not wrap) are `Far`. -/
+theorem far_of_sep {a b : BitVec 64} (h : a.toNat + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ a.toNat)
+    (ha : a.toNat + 8 ≤ 2 ^ 64) (hb : b.toNat + 8 ≤ 2 ^ 64) : Far a b := by
+  unfold Far
+  rw [BitVec.toNat_sub]
+  rcases h with h | h
+  · rw [Nat.mod_eq_of_lt (by omega)]; omega
+  · rw [show 2 ^ 64 - b.toNat + a.toNat = (a.toNat - b.toNat) + 2 ^ 64 by omega,
+      Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    omega
+
+/-- A real `ctx` word is apart from any word of the stack (`Separated`). -/
+theorem apart_ctx {ms : State W} {g : CtxField} {bs : BitVec 64}
+    (sep : Separated Arch.x86 mabi ms) (real : CtxReal mabi g)
+    (lo : ms.stackLo.toNat ≤ bs.toNat) (hi : bs.toNat + 8 ≤ ms.stackTop.toNat) :
+    Far bs (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff g)) := by
+  obtain ⟨wrap, -, stk⟩ := (sep.2.2 g real)
+  have := ms.stackTop.isLt
+  exact far_of_sep (by omega) (by omega) wrap
+
+/-- A word `[rsp + o]` inside the frame (`o + 8 ≤ frame`) while the frame is up lies below the
+boot SP, apart from the boot return slot. -/
+theorem apart_frame {sp bs o : BitVec 64} {fs : Nat} (hsp : sp = bs - BitVec.ofNat 64 fs)
+    (room : fs ≤ bs.toNat) (ho : o.toNat + 8 ≤ fs) :
+    Far bs (sp + o) := by
+  have hfs : fs < 2 ^ 64 := by have := bs.isLt; omega
+  have e : bs - (sp + o) = BitVec.ofNat 64 (fs - o.toNat) := by
+    subst hsp
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt hfs]
+    have := o.isLt
+    rw [Nat.mod_eq_of_lt (show fs - o.toNat < 2 ^ 64 by omega)]
+    rw [show 2 ^ 64 - fs + bs.toNat = (bs.toNat - fs) + 2 ^ 64 by omega, Nat.add_mod_right,
+      Nat.mod_eq_of_lt (show bs.toNat - fs < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show bs.toNat - fs + o.toNat < 2 ^ 64 by omega),
+      show 2 ^ 64 - (bs.toNat - fs + o.toNat) + bs.toNat = (fs - o.toNat) + 2 ^ 64 by omega,
+      Nat.add_mod_right]
+  unfold Far
+  rw [e, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  omega
 
 end BeamcProofs.Sim
