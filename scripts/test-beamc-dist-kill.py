@@ -38,7 +38,10 @@ EXPECTED = {
     "b": ["b: pong", "b: link exit boom", "b: down bye", "b: name down named_bye",
           "b: no name down noproc", "b: dead link exit noproc", "b: after unlink none",
           "b: exit/2 killed", "b: spawn link exit spawned_boom", "b: spawn down spawned_boom",
-          "b: spawn badopt", "b: alias ok", "b: bad frame link exit noconnection",
+          "b: spawn badopt", "b: spawn_link/4 true linked_boom",
+          "b: spawn_monitor/4 true monitored_boom", "b: spawn/4 true",
+          "b: spawn_opt/5 true opt_boom", "b: spawn_opt/5 badarg",
+          "b: spawn_link/4 nonode true noconnection", "b: alias ok", "b: bad frame link exit noconnection",
           "b: bad frame nodedown", "b: pong again", "b: connection link exit noconnection",
           "b: connection down noconnection", "b: nodedown", "b: noconnect noconnect", "b: done"],
 }

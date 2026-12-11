@@ -141,7 +141,7 @@ Other failures span process semantics, exception and stacktrace formatting, regu
 
 | Status | Area | Difference from OTP 29.1.2 |
 | --- | --- | --- |
-| OPEN | `spawn/2,4`, `spawn_link/2,4`, `spawn_monitor/2,4`, `spawn_opt/3,5` with a remote `Node` | beamc starts a local process that exits at once with `noconnection` (`spawn_common` and `exit_noconnection_entry` in `crates/beamrt/src/exports.rs`), even while the node is connected. OTP sends a spawn request (`erlang:spawn/4` and the others go through `erts_internal:dist_spawn_request/4`), so the process runs on `Node`. `erlang:spawn_request/5` to a remote node already follows OTP. |
+| FOLLOWS OTP | `spawn/2,4`, `spawn_link/2,4`, `spawn_monitor/2,4`, `spawn_opt/3,5` with a remote `Node` | As in OTP (`erlang:spawn_opt/5` and `erlang:spawn_monitor/4` in `erlang.erl`), the call sends a spawn request to `Node` and waits for its reply (`spawn_on_node` in `crates/beamrt/src/exports.rs`; the BIF waits and is called again until the reply is in). The process runs on `Node`. A refused option raises `badarg`. When `Node` cannot be reached (`noconnection`, or `notsup` except for `spawn_monitor`, which raises it), the call returns a local process that runs `erts_internal:crasher/6` when the program contains it, and otherwise one that only exits with that reason. On Wasm, which has no distribution, the call always returns such a process with `noconnection`. Checked against OTP 29.1.2 in `scripts/test-beamc-dist-kill.py`. |
 
 ## On-load functions of a standalone program
 
