@@ -69,4 +69,53 @@ theorem set_instr_edge_callBif {ids : Slice U32} {dst : ssa.ValId} {m n : U32}
   exact ⟨_, (Result.ok_injective result).symm,
     by simpa only [cast_usize] using List.getElem?_eq_getElem inside⟩
 
+/-- **The two evaluations of a fail-label `bif` row** (the premises of F-A's `fallibleValues` /
+`fallibleJump`, #1268). The source evaluates `op`, which behaves as `.callBif m f` (`asBif`; `rfl` for
+the bif family, `arith_bif_agree` for an `erlang:+ - *` with an edge); the `bifFailure` row evaluates
+`.callBif m f`. Both call `Runtime.callBif` on the uncharged process of their side, so they give the
+same outcome with the same event, and processes equal up to reductions. -/
+theorem bif_prim_evals {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    {program : LiftSsaExt.Program} {s t : State World} {op : Prim} {m f : Nat} {args : List FullVal}
+    {outcome : BifOutcome} {world : World}
+    (agreement : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
+    (asBif : Prim.eval runtime s.currentModule s.process op args =
+      Prim.eval runtime s.currentModule s.process (.callBif m f) args)
+    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
+      (outcome, world)) :
+    let event := (BifRequest.at runtime.atoms s.currentModule m f args).event outcome
+    let sourceProcess : Process World := { s.process with world }
+    let targetProcess : Process World := { t.process with world }
+    (match outcome with
+      | .returned value =>
+        op.eval runtime s.currentModule s.process args = .values [value] sourceProcess [event] ∧
+          Prim.eval runtime t.currentModule t.process (.callBif m f) args =
+            .values [value] targetProcess [event]
+      | .raised exc =>
+        op.eval runtime s.currentModule s.process args = .failed exc sourceProcess [event] ∧
+          Prim.eval runtime t.currentModule t.process (.callBif m f) args =
+            .failed exc targetProcess [event]) ∧
+    { sourceProcess with reds := 0 } = { targetProcess with reds := 0 } := by
+  intro event sourceProcess targetProcess
+  have worldEq : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
+  have sourceCall : runtime.callBif s.process s.currentModule m f args =
+      (outcome, sourceProcess, event) := by
+    change (let (result, next) := runtime.invokeBif s.process.world
+              (BifRequest.at runtime.atoms s.currentModule m f args)
+            (result, { s.process with world := next },
+              (BifRequest.at runtime.atoms s.currentModule m f args).event result)) = _
+    rw [invoked]
+  have targetCall : runtime.callBif t.process t.currentModule m f args =
+      (outcome, targetProcess, event) := by
+    change (let (result, next) := runtime.invokeBif t.process.world
+              (BifRequest.at runtime.atoms t.currentModule m f args)
+            (result, { t.process with world := next },
+              (BifRequest.at runtime.atoms t.currentModule m f args).event result)) = _
+    rw [worldEq, ← sameModule, invoked]
+  refine ⟨?_, congrArg (fun (p : Process World) => { p with world }) agreement.process⟩
+  cases outcome with
+  | returned value =>
+    exact ⟨by rw [asBif]; simp only [Prim.eval, sourceCall], by simp only [Prim.eval, targetCall]⟩
+  | raised exc =>
+    exact ⟨by rw [asBif]; simp only [Prim.eval, sourceCall], by simp only [Prim.eval, targetCall]⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
