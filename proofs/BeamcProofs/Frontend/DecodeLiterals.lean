@@ -11,28 +11,28 @@ namespace BeamcProofs.Frontend
 
 open Aeneas Aeneas.Std Result beamc_core beam
 
-private theorem bind_ok_iff {α β} (x : Result α) (g : α → Result β) (y : β) :
+theorem bind_ok_iff {α β} (x : Result α) (g : α → Result β) (y : β) :
     Std.bind x g = ok y ↔ ∃ a, x = ok a ∧ g a = ok y := by
   cases x with
   | ret a => simp
   | vis e k => simp
   | div => simp
 
-private theorem bind_tc_ok_iff {α β} (x : Result α) (g : α → Result β) (y : β) :
+theorem bind_tc_ok_iff {α β} (x : Result α) (g : α → Result β) (y : β) :
     (x >>= g) = ok y ↔ ∃ a, x = ok a ∧ g a = ok y :=
   bind_ok_iff x g y
 
-private theorem add_one_val {i next : Usize} (advance : i + 1#usize = ok next) :
+theorem add_one_val {i next : Usize} (advance : i + 1#usize = ok next) :
     next.val = i.val + 1 := by
   have arithmetic := UScalar.add_equiv i 1#usize
   rw [advance] at arithmetic
   simpa using arithmetic.2.1
 
-private theorem branch_continue_iff {T E} (r : core.result.Result T E) (v : T) :
+theorem branch_continue_iff {T E} (r : core.result.Result T E) (v : T) :
     core.result.Result.Insts.CoreOpsTry.branch r = ok (.Continue v) ↔ r = .Ok v := by
   cases r <;> simp [core.result.Result.Insts.CoreOpsTry.branch]
 
-private theorem from_residual_ne_ok {T E F} (inst : core.convert.From F E)
+theorem from_residual_ne_ok {T E F} (inst : core.convert.From F E)
     (r : core.result.Result Never E) (x : T) :
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual T inst r ≠
       ok (.Ok x) := by
@@ -122,7 +122,7 @@ theorem decode_module_validated {bytes : Slice U8} {m : BeamModule}
       cases core.result.Result.Ok.inj (Result.ok_injective h)
       exact hv
 
-private theorem deref_eq_slice {α} (v : alloc.vec.Vec α) : v.deref = v.slice := by
+theorem deref_eq_slice {α} (v : alloc.vec.Vec α) : v.deref = v.slice := by
   apply Slice.ext
   show (Slice.from v.val v.property).val = v.slice.val
   rw [Slice.from_val]
