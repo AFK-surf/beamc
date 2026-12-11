@@ -256,18 +256,19 @@ def a64Block (code : List Std.U8) (pc : Nat) (op : beamc_core.mach.MachOp) : Pro
 /-- **End-to-end correctness for Linux x86-64.** If the production driver turns the raw `.beam`
 bytes into the loaded image `obj` for target `LinuxX86_64` and the open obligations hold, then
 for the BEAM program the raw modules denote, every process the loader starts runs an exported
-function, and every execution of `obj.text` on the x86-64 semantics (`x86LTS`, reduction checks
-by `x86RedsBackend`) under the runtime model refines the source from the same entry, whenever the
+function, and every execution of `obj.text` on the x86-64 semantics over the object's relocations
+(`x86LTSR`: branches to external symbols go to the runtime's `externPc`, other relocated
+instructions are stuck; reduction checks by `x86RedsBackend`) under the runtime model refines the source from the same entry, whenever the
 source has defined behavior there. -/
 theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
-    (model : NativeModel (x86LTS obj.text).St World) (prod : Production)
+    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (interned : model.InternedAtomsAgree)
     (booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
-    (obligations : EndToEndObligations (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block
+    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -277,19 +278,19 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-          NativeRefines (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) model.abi
+          NativeRefines (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   ⟨fun _ process _ accepted found => by
       obtain ⟨b, booted⟩ := booting
       rw [booted]
       exact b.boot_nonempty process accepted found,
-    compile_program_sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block prod ran
+    compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod ran
       coherent linked fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
-semantics (`a64LTS`, reduction checks by `a64RedsBackend`). -/
+semantics over the object's relocations (`a64LTSR`, reduction checks by `a64RedsBackend`). -/
 theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
-    (model : NativeModel (a64LTS obj.text).St World) (prod : Production)
+    (model : NativeModel (a64LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}
     (ran : prod.driver raw target.1 witness = some obj) (coherent : model.Coherent)
@@ -297,7 +298,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (interned : model.InternedAtomsAgree)
     (booting : model.BootsAtExports (a64RedsBackend obj.text).pc)
-    (obligations : EndToEndObligations (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block
+    (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -307,13 +308,13 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
         (∃ start, SourceBoot source call process start) ∧
         ∀ start, SourceBoot source call process start →
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
-          NativeRefines (NativeEdge (a64LTS obj.text) (a64RedsBackend obj.text) model obj) model.abi
+          NativeRefines (NativeEdge (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
   ⟨fun _ process _ accepted found => by
       obtain ⟨b, booted⟩ := booting
       rw [booted]
       exact b.boot_nonempty process accepted found,
-    compile_program_sound (a64LTS obj.text) (a64RedsBackend obj.text) model a64Block prod ran
+    compile_program_sound (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod ran
       coherent linked fragment interned obligations⟩
 
 end BeamcProofs.Top

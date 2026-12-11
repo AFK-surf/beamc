@@ -60,7 +60,7 @@ open RunData
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image}
-    (model : NativeModel (x86LTS obj.text).St World) {prod : Production}
+    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 img obj)
     -- the premises of the top theorems
@@ -122,19 +122,19 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (encodedOps : ∀ i f k op, stF0.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
       EffectOp op → x86Block img.text (opAddr i k) op)
     (redsSites : ∀ call process native, model.boot obj call process native →
-      ∀ trace reached, EventPath (NativeEdge (x86LTS obj.text) (x86RedsBackend obj.text) model obj) native trace reached →
+      ∀ trace reached, EventPath (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) native trace reached →
         ∀ c, obj.redsSites ((x86RedsBackend obj.text).pc reached.cpu) = some c → ∃ taken t, (x86RedsBackend obj.text).check reached.cpu c taken t)
     (compose : (∀ s, ProgramReachable model.runtime LinksWitness.f0Lowered s →
         SsaToMach.CoversFull (loweredProgram stF0.optimized stF0.low) s (place s) (frames s)) →
       DriverAgrees obj img → model.Coherent →
-      BackendSim (x86LTS obj.text) (x86RedsBackend obj.text) model obj LinksWitness.f0Lowered)
+      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj LinksWitness.f0Lowered)
     -- OPEN-FIELDS-END
     :
     ∃ source, SourceProgramOf model.link stF0.beam source ∧
-      EndToEndRefines (x86LTS obj.text) (x86RedsBackend obj.text) model obj source :=
-  RunTrace.sound (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block trace coherent
+      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source :=
+  RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace coherent
     inFragment interned (by rw [linkF0]; rfl)
-    (let parts : BackendParts (x86LTS obj.text) (x86RedsBackend obj.text) model x86Block stF0 img obj
+    (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block stF0 img obj
         (linkExternal model.link) :=
       { lowered := LinksWitness.f0Lowered
         lowLinks := by rw [linkF0]; exact LinksWitness.f0_lowLinks

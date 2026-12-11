@@ -21,6 +21,7 @@ import BeamcProofs.Sim.SsaToMach.StackMapCheck.Lowering
 import BeamcProofs.Sim.SsaToMach.MachLowerStackMap
 import BeamcProofs.Sim.MachToIsa.X86EmitOp
 import BeamcProofs.Sim.MachToIsa.A64EmitOp
+import BeamcProofs.Sim.MachToIsa.ExternRelocAgree
 import BeamcProofs.Frontend.DecodeLiterals
 import BeamcProofs.Frontend.StripReflection
 import BeamcCore.Orch.Funs
@@ -129,10 +130,11 @@ def loweredProgram (q : ssa.SsaProgram) (low : lower_rt.LowProgram) : ssa.SsaPro
   { q with functions := alloc.vec.Vec.from (low.functions.val.map (·.ssa)) (by simp) }
 
 /-- A compiled program as it is loaded. Addresses are offsets from the start of the code section:
-the ISA semantics' pc (`x86LTS` / `a64LTS` index `text` from 0) and every address in `stackMap`,
+the ISA semantics' pc (`x86LTSR` / `a64LTSR` index `text` from 0) and every address in `stackMap`,
 `redsSites` and `entries` are such offsets (the model places the section at 0; the real load
-address only shifts them, `TCB-LINK`). `text` is the code with its relocations resolved as the
-linker and loader do, `stackMap` the stack-map row the collector reads at a return-address
+address only shifts them, `TCB-LINK`). `text` is the code before linking (placeholder bytes at
+relocation sites, `relocs`, which `x86LTSR` / `a64LTSR` never read; the reduction edge still does,
+`ENC-REDS-RELOC`), `stackMap` the stack-map row the collector reads at a return-address
 offset, `redsSites` the model's annotation of the reduction-check sites with their cost (chosen
 with the proof, checked by `[G] redsSites`, not compared with the object). An `Image` read from a
 written object or a Rust `CompiledProgram` (`Image.ofCompiled`) holds the bytes before linking;
@@ -146,6 +148,12 @@ structure Image where
   `module:function/arity` (atom indices of the image's atom table), the address the runtime jumps
   to when it starts a process there. The first data section `Image` carries (`IMAGE-DATA`). -/
   entries : Nat → Nat → Nat → Option Nat
+  /-- The object's own relocation table (`CompiledProgram.relocs`, the written object's text
+  relocations): the native semantics run `text` on `x86LTSR text relocs` / `a64LTSR text relocs`,
+  so a branch to an external symbol goes to that symbol (`externPc`) instead of running the
+  linker's placeholder bytes, and any other relocated instruction is stuck (fail-closed). Read
+  from the object, never chosen by a proof (`DriverAgrees` ties it to the compiled image). -/
+  relocs : List BeamcProofs.Sim.Reloc
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`

@@ -199,9 +199,14 @@ model's annotation of where the event semantics sees a reduction check, not a se
 reads (the object stores no such table), so an equation with the image's sites would hold by
 construction and check nothing. It is chosen with the proof, and `[G] redsSites` makes every
 annotated site of `obj` a real check sequence on the loaded text. `entries` (and the atom table)
-are compared, and an `obj` must take them from the written object, not copy the image's. -/
+are compared, and an `obj` must take them from the written object, not copy the image's.
+`relocs`: the image's relocations are the object's, in order, followed by relocations `extra`
+that lie wholly in the padding (`img.text.length ≤ offset`): the driver's entry glue
+(`DRIVER-ENTRY-GLUE`) calls the runtime through relocations of its own, so equality would be false
+on every executable. -/
 def DriverAgrees (obj img : Image) : Prop :=
-  (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries
+  (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
+    ∃ extra, obj.relocs = img.relocs ++ extra ∧ ∀ r ∈ extra, img.text.length ≤ r.offset.val
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
