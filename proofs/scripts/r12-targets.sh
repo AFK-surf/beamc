@@ -5,16 +5,26 @@
 # A change to a generated module (proofs/BeamcCore/**) pulls in its importers the same way. A
 # deleted module has no target, but its former importers that remain are listed.
 #
+# A change to the build configuration (lean-toolchain, lakefile.toml, lake-manifest.json) lists every
+# module (BeamcProofs BeamcProofsExtra BeamcCore). A PR that changes Spec/** also lists the
+# executables whose roots import it (lake_exe targets such as spec_fuzz, beam_diff_runner).
+#
 #   bash proofs/scripts/r12-targets.sh BASE [HEAD]     # HEAD defaults to the working tree
-#   lake build $(bash scripts/r12-targets.sh origin/main)   # from proofs/
+#   t=$(bash scripts/r12-targets.sh origin/main) && lake build $t   # from proofs/ (fails if the list fails)
 set -euo pipefail
 base=$1; head=${2:-}
 cd "$(git rev-parse --show-toplevel)"
 mb=$(git merge-base "$base" "${head:-HEAD}")
 if [ -n "$head" ]; then
-  changed=$(git diff --name-only "$mb" "$head" -- 'proofs/*.lean')
+  changed=$(git diff --no-renames --name-only "$mb" "$head" -- 'proofs/*.lean')
+  config=$(git diff --no-renames --name-only "$mb" "$head" -- proofs/lean-toolchain proofs/lakefile.toml proofs/lake-manifest.json)
 else
-  changed=$( { git diff --name-only "$mb" -- 'proofs/*.lean'; git ls-files --others --exclude-standard -- 'proofs/*.lean'; } | sort -u)
+  changed=$( { git diff --no-renames --name-only "$mb" -- 'proofs/*.lean'; git ls-files --others --exclude-standard -- 'proofs/*.lean'; } | sort -u)
+  config=$(git diff --no-renames --name-only "$mb" -- proofs/lean-toolchain proofs/lakefile.toml proofs/lake-manifest.json)
+fi
+if [ -n "$config" ]; then
+  printf 'BeamcProofs\nBeamcProofsExtra\nBeamcCore\n'
+  exit 0
 fi
 python3 - "$changed" ${head:+"$head"} <<'PY'
 import os, re, subprocess, sys
@@ -35,12 +45,10 @@ def read(p):
     return open(p, encoding="utf-8").read()
 def mod(p):
     return p[len("proofs/"):-len(".lean")].replace("/", ".")
-imp = re.compile(r"^\s*import\s+(\S+)", re.M)
+imp = re.compile(r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import\s+(?:all\s+)?(\S+)", re.M)
 mods = {}
 for p in files():
     m = mod(p)
-    if m.split(".")[0] not in ("BeamcProofs", "BeamcCore"):
-        continue   # executables' roots (DiffFuzzMain, SpecFuzz, ...) are built by their own targets
     head = read(p).split("\nnamespace", 1)[0]
     mods[m] = set(imp.findall(head))
 rdeps = {}
@@ -55,6 +63,22 @@ while todo:
         continue
     seen.add(m)
     todo += rdeps.get(m, ())
-out = ["BeamcProofs"] + sorted(m for m in seen if m in mods and m != "BeamcProofs")
+lib = lambda m: m.split(".")[0] in ("BeamcProofs", "BeamcCore")
+out = ["BeamcProofs"] + sorted(m for m in seen if m in mods and m != "BeamcProofs" and lib(m))
+# Executables: a reached module outside the two libraries is an executable's root or one of its
+# modules; list the lake_exe whose root it is (lakefile.toml: name / root).
+exes = {}
+try:
+    cfg = open("proofs/lakefile.toml", encoding="utf-8").read() if not rev else subprocess.run(
+        ["git", "show", "%s:proofs/lakefile.toml" % rev], capture_output=True, text=True, check=True).stdout
+    for blk in re.split(r"^\[\[", cfg, flags=re.M):
+        if blk.startswith("lean_exe]]"):
+            n = re.search(r'^name\s*=\s*"([^"]+)"', blk, re.M)
+            r = re.search(r'^root\s*=\s*"([^"]+)"', blk, re.M)
+            if n:
+                exes[r.group(1) if r else n.group(1)] = n.group(1)
+except subprocess.CalledProcessError:
+    pass
+out += sorted({exes[m] for m in seen if m in exes})
 print("\n".join(out))
 PY
