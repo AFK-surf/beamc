@@ -142,6 +142,7 @@ requires `abi` to mark exactly the runtime's exits, returns and runtime-call sit
 else.
 -/
 import BeamcProofs.Top.Obligations
+import BeamcProofs.Top.LiftHopGeneric
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 

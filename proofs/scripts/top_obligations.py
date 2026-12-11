@@ -36,7 +36,7 @@ import sys
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
-SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
+SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LIFT_REAL_NONEMPTY', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
 TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -968,6 +968,7 @@ def main(obligations_file):
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
         (LIFT_L4B.split(" (")[0] + ": lift refines the landed F groups (split from liftHop L4)", 1, "non-mechanical"),
+        (LIFT_REAL_NONEMPTY.split(":")[0] + ": a real lifter output inhabits the generic liftHop's antecedent (gates every *All row)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
@@ -1111,6 +1112,7 @@ def main(obligations_file):
     print("  " + LIFT_BRIDGE)
     print("  " + LIFT_COVER_NEW)
     print("  " + LIFT_L4B)
+    print("  " + LIFT_REAL_NONEMPTY)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
