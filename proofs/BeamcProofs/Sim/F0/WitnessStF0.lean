@@ -59,14 +59,16 @@ def flocOf (r : beamc_core.abi.StackMapRoot) : Option FLoc :=
 
 /-- The `StackMap` row of the call returning to op `k` of function `g`: the roots of the safepoint
 the call names. -/
+def callSafepoint (f : BeamcCore.Mach.mach.PhysMachFunction) : Nat → Option Std.U32
+  | 0 => none
+  | k + 1 => match f.ops.val[k]? with
+    | some (.CallFunc _ sp) => some sp
+    | some (.CallRt _ sp) => some sp
+    | _ => none
+
 def stackRootsS (g k : Nat) : Option (List FLoc) := do
   let f ← mfs[g]?
-  let sp ← match k with
-    | 0 => none
-    | k + 1 => match f.ops.val[k]? with
-      | some (.CallFunc _ sp) => some sp
-      | some (.CallRt _ sp) => some sp
-      | _ => none
+  let sp ← callSafepoint f k
   let row ← f.safepoints.val[sp.val]?
   some (row.roots.val.filterMap flocOf)
 
@@ -153,10 +155,11 @@ def fnB : ssa.SsaFunction :=
     alloc.vec.Vec.from [.Term] (by scalar_tac), alloc.vec.Vec.from [blkB0, blkB1] (by scalar_tac),
     alloc.vec.Vec.from [.Term, .Term] (by scalar_tac)⟩
 
+def argsC : alloc.vec.Vec ssa.ValId := alloc.vec.Vec.from [0#u32] (by scalar_tac)
+
 def blkC0 : ssa.SsaBlock :=
   ⟨0#u32, alloc.vec.Vec.from [0#u32] (by scalar_tac),
-    alloc.vec.Vec.from [.RedsCheck 1#u32] (by scalar_tac),
-    .Jump 1#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac))⟩
+    alloc.vec.Vec.from [.RedsCheck 1#u32] (by scalar_tac), .Jump 1#u32 argsC⟩
 def blkC1 : ssa.SsaBlock :=
   ⟨1#u32, alloc.vec.Vec.from [1#u32] (by scalar_tac),
     alloc.vec.Vec.from [.ConstAtom 3#u32 31#u32] (by scalar_tac),
@@ -294,7 +297,7 @@ theorem rootsInFrameS (g : Nat) : RootsInFrame Arch.x86 progS g := by
   subst hoff
   simp only [progS, stackRootsS, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨f, hf, sp, -, row, hrow, hrs⟩ := h
-  cases hrs
+  obtain rfl := (Option.some.inj hrs).symm
   obtain ⟨r, hr, hfr⟩ := List.mem_filterMap.mp hfl
   have all := List.all_eq_true.mp slotsFit_true f (List.mem_of_getElem? hf)
   have all2 := List.all_eq_true.mp all row (List.mem_of_getElem? hrow)
@@ -386,7 +389,7 @@ theorem rowsC_cases {pc : Nat} :
     (∀ {ins}, fcC.InstrAt pc ins →
       (pc = 8 ∧ ins = .RedsCheck 1#u32) ∨ (pc = 10 ∧ ins = .ConstAtom 3#u32 31#u32)) ∧
     (∀ {term}, fcC.TermAt pc term →
-      (pc = 9 ∧ term = .Jump 1#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac))) ∨
+      (pc = 9 ∧ term = .Jump 1#u32 argsC) ∨
         (pc = 11 ∧
           term = .TailCallBif 25#u32 34#u32 (alloc.vec.Vec.from [3#u32, 1#u32] (by scalar_tac)))) := by
   refine ⟨fun h => ?_, fun h => ?_⟩
@@ -435,7 +438,7 @@ theorem termB7 :
   ⟨1, blkB1, rfl, rfl, rfl⟩
 
 theorem instrC8 : fcC.InstrAt 8 (.RedsCheck 1#u32) := ⟨0, blkC0, 0, rfl, rfl, rfl⟩
-theorem termC9 : fcC.TermAt 9 (.Jump 1#u32 (alloc.vec.Vec.from [0#u32] (by scalar_tac))) :=
+theorem termC9 : fcC.TermAt 9 (.Jump 1#u32 argsC) :=
   ⟨0, blkC0, rfl, rfl, rfl⟩
 theorem instrC10 : fcC.InstrAt 10 (.ConstAtom 3#u32 31#u32) := ⟨1, blkC1, 0, rfl, rfl, rfl⟩
 theorem termC11 :
@@ -586,7 +589,7 @@ theorem wfC : fcC.WellFormed Arch.x86 progS pS codeS 2 where
     rcases rowsC_cases.1 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [instrOperands] at hid
   usesTerm pc term h id hid := by
     rcases rowsC_cases.2 h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · simp [termUses] at hid
+    · simp [termUses, argsC] at hid
       subst hid
       simp [fcC]
     · simp [termUses] at hid
@@ -678,7 +681,7 @@ theorem silentA : SilentRowOk fcA 2 (.ConstSmall 1#u32 42#i64) where
     simp only [fcA] at hl
     simp at hl
     subst hl
-    exact ⟨687, rfl, .inl ⟨rfl, by decide, by decide⟩⟩
+    exact ⟨687, rfl, .inl ⟨rfl, by unfold IsFixnum fixMin fixMax; decide, by decide⟩⟩
 
 theorem returnA : ReturnRowOk Arch.x86 abiS progS 0 fcA 3 1#u32 where
   term := rfl
@@ -814,8 +817,10 @@ theorem coldC : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
           split_ifs at h with h1 h2 h3
           · cases h
             obtain ⟨-, rfl⟩ := h1
+            have back : movesSrc Arch.x86 [.Store 0#u8 4#u8 0#i32, .MovRR 7#u8 15#u8] (.slot 0) =
+                .reg 0 := by decide
             refine ⟨.at (.reg 0), .slot 0, rfl, trivial, by decide, ?_, ?_, trivial,
-              by decide, by decide⟩
+              fun r hr => by rw [back] at hr; cases hr; decide, by decide⟩
             · exact ⟨by decide, fun _ => by simp, fun h => absurd rfl h⟩
             · simp [SrcOk, SlotIn, saveBytes, Prog.saved, savedCsrs, Arch.x86]; decide
           · simp at h2
@@ -894,8 +899,8 @@ theorem rowsS : F0Rows Arch.x86 abiS progS tblS unpackS codeS certS := by
         fun reds imm cold kc h1 => by simp [opsA] at h1, fun _ => by decide⟩))
     · exact .inr (.inr (.inr (.inl ⟨1#u32, alloc.vec.Vec.new _, blkA1, true, termA1, rfl,
         jumpA, List.nodup_nil, List.Forall₂.nil, fun _ => by decide⟩)))
-    · exact .inr (.inl ⟨1#u32, .ConstSmall 1#u32 42#i64, sigsS, .inl ⟨42#i64, rfl⟩, rfl,
-        instrA2, silentA, by decide⟩)
+    · exact .inr (.inl ⟨1#u32, .ConstSmall 1#u32 42#i64, sigsS, .inl ⟨42#i64, rfl⟩,
+        ⟨.Term, .inl rfl, rfl⟩, instrA2, silentA, by decide⟩)
     · exact .inr (.inr (.inr (.inr (.inl ⟨_, 1#u32, termA3, rfl, returnA⟩))))
   · simp only [fcB] at hk
     split_ifs at hk with h4 h5
@@ -915,7 +920,7 @@ theorem rowsS : F0Rows Arch.x86 abiS progS tblS unpackS codeS certS := by
       exact .inr (.inr (.inl ⟨1#u32, opsC, [], 2, instrC8, redsC, coldC,
         fun h => by simp [fcC] at h⟩))
     · rcases h9 with rfl | rfl | rfl
-      · exact .inr (.inr (.inr (.inl ⟨1#u32, alloc.vec.Vec.from [0#u32] (by scalar_tac), blkC1,
+      · exact .inr (.inr (.inr (.inl ⟨1#u32, argsC, blkC1,
           true, termC9, rfl, jumpC, by simp [blkC1],
           List.Forall₂.cons ⟨.Term, rfl, rfl⟩ List.Forall₂.nil, fun _ => by decide⟩)))
       · exact .inr (.inl ⟨3#u32, .ConstAtom 3#u32 31#u32, sigsS, .inr (.inl ⟨31#u32, rfl⟩), rfl,
@@ -945,11 +950,14 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.x86 abiS
           rfl⟩
         movesOk := by simp [MoveOk, IsGpr, pinned, Arch.x86] <;> decide
         locs := fun j id l hj hl => by
-          simp [fcC] at hj
-          obtain ⟨rfl, rfl⟩ := hj
-          simp [fcC] at hl
-          subst hl
-          exact ⟨7, rfl, trivial, by decide⟩ }⟩⟩
+          match j, hj with
+          | 0, hj =>
+            simp only [fcC, List.getElem?_cons_zero, Option.some.injEq] at hj
+            subst hj
+            simp [fcC] at hl
+            subst hl
+            exact ⟨7, rfl, trivial, by decide⟩
+          | j + 1, hj => simp [fcC] at hj }⟩⟩
 
 /-- **The premises of the hop hold for the whole F0 run** (x86-64), but for B3's three. -/
 theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
