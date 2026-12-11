@@ -855,7 +855,8 @@ mk(X) -> #hid{{a = X}}.
 
 # Shapes the mutation test found missing (ids from V1_SHAPES): type tests on edge values,
 # tuple destructuring, map updates of existing keys, a receive after a timed-out receive, and
-# erlang:get_module_info (F0's builtin; keys every runtime agrees on: module, exports).
+# erlang:get_module_info (F0's builtin; keys every runtime agrees on: module, exports), and the
+# inline BIFs the corpus never called (element, tl, byte_size, trunc).
 V1_SHAPES = V1_BASE + 3000
 V1_SHAPE_PROGRAMS = [
     ("typetest_edges", "Vs = [{}, [], <<>>, <<1:1>>, #{}, 0, 0.0, -0.0, '', true, fun() -> ok end, {a, b, c}, [x]],\n"
@@ -884,6 +885,21 @@ V1_SHAPE_PROGRAMS = [
      "               _ -> try ?MODULE:module_info(X) catch error:E -> {caught, E} end end", [A_("module")]),
     ("module_info", None, [A_("exports")]),
     ("module_info", None, [A_("nonsense")]),
+    # element/tl/byte_size/trunc (BIFs beamc inlines) on operands the compiler cannot see
+    # through, including the failing ones.
+    ("inline_bifs", "T = fun(F) -> try F() catch error:Er -> {caught, Er} end end,\n"
+     "    Y = ?MODULE:extra(X),\n"
+     "    R = [T(fun() -> element(I, Y) end) || I <- [0, 1, 2, 4]]\n"
+     "        ++ [T(fun() -> tl(Y) end), T(fun() -> byte_size(Y) end), T(fun() -> trunc(Y) end),\n"
+     "            T(fun() -> trunc(Y / 4) end),\n"
+     "            T(fun() -> byte_size(?MODULE:extra(<<1, 2, 3, 4, 5>>)) end),\n"
+     "            T(fun() -> byte_size(?MODULE:extra(<<1:3>>)) end),\n"
+     "            T(fun() -> trunc(?MODULE:extra(-2.5)) end),\n"
+     "            T(fun() -> trunc(?MODULE:extra(1.0e20)) end)],\n"
+     "    Sink ! {n, length(R)}, R", [(1, 2, 3)]),
+    ("inline_bifs", None, [[A_("a"), A_("b")]]),
+    ("inline_bifs", None, [-7]),
+    ("inline_bifs", None, [A_("x")]),
 ]
 
 
@@ -1011,6 +1027,81 @@ rev([], Acc) -> Acc;
 rev([H | T], Acc) -> rev(T, [H | Acc]).
 """
             out.append((V1_RECEIVE + i, mod, f"v1_receive_{name}", src, [], [n]))
+    return out
+
+# Hand-written BEAM assembly (`erlc +from_asm`): shapes erlc does not emit but that pass
+# beam_validator and run on OTP, so they are inside the top-level theorem (it quantifies over
+# any module `compile_program` accepts, not over erlc's output). Helper modules whose name is
+# in ASM_MODS are written as `<mod>.S` and compiled with `from_asm`.
+V1_ASM = V1_BASE + 4000
+ASM_MODS: set = set()
+
+# `test_heap` between the handler label and `try_case` (erlc always puts it after
+# `try_case`). Measured over OTP 29.1.2's 1321 modules (4671 handlers) and 11 option sets:
+# never emitted. Moving it before `try_case` without keeping the one after is rejected by
+# beam_validator, so only this form is here.
+ASM_TRY_HEAP_BEFORE_TRY_CASE = """{{module, {m}}}.
+{{exports, [{{a,1}},{{module_info,0}},{{module_info,1}}]}}.
+{{attributes, []}}.
+{{labels, 8}}.
+
+{{function, a, 1, 2}}.
+  {{label,1}}.
+    {{func_info,{{atom,{m}}},{{atom,a}},1}}.
+  {{label,2}}.
+    {{allocate,2,1}}.
+    {{move,{{x,0}},{{y,0}}}}.
+    {{'try',{{y,1}},{{f,3}}}}.
+    {{call_fun,0}}.
+    {{try_end,{{y,1}}}}.
+    {{deallocate,2}}.
+    return.
+  {{label,3}}.
+    {{test_heap,6,0}}.
+    {{try_case,{{y,1}}}}.
+    {{test_heap,6,3}}.
+    {{put_list,{{y,0}},nil,{{x,2}}}}.
+    {{put_tuple2,{{x,0}},{{list,[{{x,0}},{{x,1}},{{x,2}}]}}}}.
+    {{deallocate,2}}.
+    return.
+
+{{function, module_info, 0, 5}}.
+  {{label,4}}.
+    {{func_info,{{atom,{m}}},{{atom,module_info}},0}}.
+  {{label,5}}.
+    {{move,{{atom,{m}}},{{x,0}}}}.
+    {{call_ext_only,1,{{extfunc,erlang,get_module_info,1}}}}.
+
+{{function, module_info, 1, 7}}.
+  {{label,6}}.
+    {{func_info,{{atom,{m}}},{{atom,module_info}},1}}.
+  {{label,7}}.
+    {{move,{{x,0}},{{x,1}}}}.
+    {{move,{{atom,{m}}},{{x,0}}}}.
+    {{call_ext_only,2,{{extfunc,erlang,get_module_info,2}}}}.
+"""
+
+V1_ASM_PROGRAMS = [
+    # (name, asm template, entry body calling `{h}:a/1`, arguments)
+    ("try_heap_before_try_case", ASM_TRY_HEAP_BEFORE_TRY_CASE,
+     "F = case K of error -> fun() -> error(boom) end; throw -> fun() -> throw(x) end; "
+     "exit -> fun() -> exit(y) end; _ -> fun() -> ok end end, R = {h}:a(F), "
+     "Sink ! {{result, R}}, R", k)
+    for k in ("error", "throw", "exit", "ok")
+]
+
+
+def gen_v1_asm_cases():
+    out = []
+    for i, (name, tmpl, body, k) in enumerate(V1_ASM_PROGRAMS):
+        mod, h = f"df_x_{i:04d}", f"df_x_{i:04d}_asm"
+        ASM_MODS.add(h)
+        src = f"""-module({mod}).
+-export([run/2]).
+run(Sink, K) ->
+    {body.format(h=h)}.
+"""
+        out.append((V1_ASM + i, mod, f"v1_asm_{name}", src, [(h, tmpl.format(m=h))], [A(k)]))
     return out
 
 DISPATCH_HELPER_ERL = r"""
@@ -1283,10 +1374,10 @@ def main():
             cat_counts[cat] += 1
         for idx, mod, cat, src, helpers, v1args in (
                 gen_v1_record_cases() + gen_v1_receive_cases() + gen_v1_shape_cases()
-                if args.v1_count else []):
+                + gen_v1_asm_cases() if args.v1_count else []):
             (tmp / f"{mod}.erl").write_text(src)
             for hmod, hsrc in helpers:
-                (tmp / f"{hmod}.erl").write_text(hsrc)
+                (tmp / f"{hmod}.{'S' if hmod in ASM_MODS else 'erl'}").write_text(hsrc)
             V1_ARGS[idx] = v1args
             V1_HELPERS[idx] = [h for h, _ in helpers]
             modules.append((idx, mod, cat, src))
@@ -1304,7 +1395,7 @@ def main():
         # 1. Compile ALL .erl files inside ONE OTP 29.1.2 VM (parallel across workers!)
         t_comp0 = time.time()
         all_erls = ([f"{mod}.erl" for _, mod, _, _ in modules] + [f"{bm}.erl" for bm, _ in batches]
-                    + [f"{h}.erl" for hs in V1_HELPERS.values() for h in hs])
+                    + [f"{h}.{'S' if h in ASM_MODS else 'erl'}" for hs in V1_HELPERS.values() for h in hs])
         list_file = tmp / "compile_list.txt"
         list_file.write_text("\n".join(str(tmp / f) for f in all_erls) + "\n")
         compile_eval = (
@@ -1312,7 +1403,8 @@ def main():
             f'Files = [binary_to_list(L) || L <- binary:split(Bin, <<"\\n">>, [global, trim_all])], '
             f'Parent = self(), '
             f'Pids = [spawn_link(fun() -> '
-            f'  Res = compile:file(F, [deterministic, no_line_info, {{outdir, "{tmp}"}}]), '
+            f'  Asm = [from_asm || filename:extension(F) =:= ".S"], '
+            f'  Res = compile:file(F, Asm ++ [deterministic, no_line_info, {{outdir, "{tmp}"}}]), '
             f'  Parent ! {{done, F, Res}} end) || F <- Files], '
             f'Errs = [R || _ <- Pids, R <- [receive {{done, F, {{ok, _}}}} -> ok; {{done, F, E}} -> {{err, F, E}} end], R =/= ok], '
             f'case Errs of [] -> io:format("COMPILED_OK ~p~n", [length(Files)]); _ -> io:format("COMPILE_ERR ~p~n", [lists:sublist(Errs, 5)]), halt(1) end, '
