@@ -1647,6 +1647,43 @@ pub fn verify_encoded_sites(
     }
 }
 
+/// `verify_encoded`, also returning each function's safepoint return addresses (code-relative
+/// byte offsets; `u32::MAX`: no row emitted), function-major. Witness data for proofs about one
+/// compiled program (`proofs/BeamcProofs/F0`); not on the compile path, not extracted.
+#[doc(hidden)]
+#[allow(clippy::vec_init_then_push)]
+pub fn verify_encoded_safepoints(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<Vec<Vec<u32>>, CompileError> {
+    let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        pre.push(prepare_function(prog, w, out.target, fi)?);
+        fi += 1;
+    }
+    let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
+    let sp = chunk.sp.clone();
+    let mut chunks = Vec::with_capacity(1);
+    chunks.push(chunk);
+    finish_walk(prog, out, w, chunks)?;
+    let (_, sp_bases) = walk_bases_of(prog);
+    let mut per: Vec<Vec<u32>> = Vec::with_capacity(prog.functions.len());
+    fi = 0;
+    while fi < prog.functions.len() {
+        let mut v: Vec<u32> = Vec::new();
+        let mut k = sp_bases[fi];
+        while k < sp_bases[fi + 1] {
+            v.push(sp[k]);
+            k += 1;
+        }
+        per.push(v);
+        fi += 1;
+    }
+    Ok(per)
+}
+
 /// Sites sorted by address (stable merge sort of the walk order by address).
 fn sort_sites(v: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut keys: Vec<u64> = Vec::with_capacity(v.len());

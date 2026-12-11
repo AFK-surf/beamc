@@ -1,4 +1,5 @@
 import BeamcProofs.Top
+import BeamcProofs.Top.ImageOf
 
 /-!
 # F0-RUN-TRACE: one compilation run as a single named premise
@@ -33,6 +34,19 @@ Steps of `F0-RUN-TRACE` stated next to `RunTrace` (same evidence, same ASSUMED l
   re-evaluates the extracted `lift_prepare` on `stF0.beam` and compares the result with
   `planF0`.
 
+## Field register
+
+Each field of `RunTrace` and the `--check` lines (`DiffFuzzMain/F0RunDataCheck.lean`, printed as
+`ROUNDTRIP <name> ok`) that compare what it states, on the F0 instance, with a run. A field with
+no line is not checked by `--check`; the reason is given. A PR that adds a field adds its row.
+
+| field | `--check` lines | |
+|---|---|---|
+| `ran` | none | the driver is not run by `--check`; the object it writes is read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
+| `compiled` | `rawF0`, `witnessF0`, `extraF0`, `stF0` (each `CompileSpec` stage is the extracted function's result on `rawF0`) | `finish`'s output `img`: see `image` |
+| `agrees` | none | a proof obligation (`agreesF0`), not data: waits for the read-back of the object's export table |
+| `image` | `CompiledData.tablesF0.text = rust TEXT`, `.stackMaps = rust STACKMAP rows (pc, frame size, roots)`, `.redsSites = rust REDS x86`, `.relocs = rust RELOC rows`, `.exports = rust FUNC (module, function, arity, xentry)`, `.atoms = stF0.mach.atom_table` | every part of `enc` that `Image.ofCompiled` reads |
+
 A non-zero headline obtained through `RunTrace.sound` holds **under `F0-RUN-TRACE`**. G0a (running
 the build in the kernel, or a stepwise equation proof) stays open.
 -/
@@ -46,7 +60,7 @@ open BeamcProofs.Sim
 open BeamcProofs.Top
 
 /-- **`F0-RUN-TRACE`**: the certified build turns `raw` into the concrete stages `st`, the
-encoder's image `img` and the loaded driver output `obj`.
+encoder's output `enc`, its image `img` and the loaded driver output `obj`.
 
 * `ran`: the driver output, the top theorem's subject.
 * `compiled`: the same shape `EndToEndObligations.compilation` consumes, from
@@ -54,10 +68,15 @@ encoder's image `img` and the loaded driver output `obj`.
   certified optimizer step, `lower_rt`, selection), the reflection imports, and the encoder's
   `finish`.
 * `agrees`: the loaded sections are the encoder's image (`DriverAgrees`).
-
-Every value is concrete: `st`, `img` and `obj` are the exported data of the run. -/
+* `image`: the encoder's image is its output `enc` (the encoder is not extracted: `enc` is that
+  output as exported) read through `Image.ofCompiled`. The F0 instance takes
+  `enc := CompiledData.tablesF0` (B2's export of the compiler's output); every part of it is
+  compared with the Rust trace by `f0-rundata.sh --check`: `text` (`TEXT`), `stackMaps` (whole
+  `STACKMAP` rows), `redsSites` (`REDS x86`), `exports` (`FUNC`) and `atoms` (`ATOMS`).
+-/
 structure RunTrace (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
-    (witness : witness.ProgramWitness) (st : Stages) (img obj : Image) : Prop where
+    (witness : witness.ProgramWitness) (st : Stages) (enc : CompiledTables) (img obj : Image) :
+    Prop where
   ran : prod.driver raw target witness = some obj
   compiled : ∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
     CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
@@ -65,11 +84,12 @@ structure RunTrace (prod : Production) (raw : List (Slice Std.U8)) (target : Tar
     prod.ends.extra_external eR st.low = ok extra ∧
     prod.ends.finish eR st.mach target = ok (.Ok img, e1)
   agrees : DriverAgrees obj img
+  image : img = Image.ofCompiled enc
 
 /-- The driver is a function: any output of it on the traced input is the traced `obj`. -/
 theorem RunTrace.obj_eq {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : witness.ProgramWitness} {st : Stages} {img obj obj' : Image}
-    (trace : RunTrace prod raw target witness st img obj)
+    {witness : witness.ProgramWitness} {st : Stages} {enc : CompiledTables} {img obj obj' : Image}
+    (trace : RunTrace prod raw target witness st enc img obj)
     (ran' : prod.driver raw target witness = some obj') : obj' = obj := by
   rw [trace.ran] at ran'
   exact (Option.some.inj ran').symm
@@ -81,8 +101,8 @@ theorem RunTrace.sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend 
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) {prod : Production}
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
-    {st : Stages} {img obj : Image}
-    (trace : RunTrace prod raw target witness st img obj)
+    {st : Stages} {enc : CompiledTables} {img obj : Image}
+    (trace : RunTrace prod raw target witness st enc img obj)
     (coherent : model.Coherent)
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))

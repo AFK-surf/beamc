@@ -30,6 +30,7 @@ trace and does not recompute them:
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcCore.Verify.Types
+import BeamcProofs.Top.F0.CompiledData
 
 namespace BeamcProofs.Top.F0.RunData
 
@@ -419,6 +420,19 @@ functions it imports (`f0Imports`, generated) as builtins. For `f0` they are
 def f0Link : Frontend.Linkage where
   names := stF0.core.atom_table.val
   builtin m f a := f0Imports.contains (m, f, a)
+
+/-- The certified image on x86-64, read as an `Image` (`Image.ofCompiled`) from B2's tables of the
+compiler's output (`Top/F0/CompiledData.lean`, `crates/beamc-driver/tests/f0_compiled_data.rs`);
+`--check` cross-checks its text, atoms, export rows, whole stack-map rows, reduction sites
+(`REDS x86`) and relocations (`RELOC`) with the Rust trace. -/
+def imgF0 : Image := Image.ofCompiled CompiledData.tablesF0
+
+/-- The object the driver writes on x86-64, read back from its bytes (`CompiledData.tablesObjF0`):
+the `.text` section and the stack-map rows; the export rows, atoms and reduction sites are not
+read back yet (`none`, so `objF0.entries` is empty). Not for `RunTrace`'s `obj` before the export
+table is read back: with no entry no call starts under `BootsAtExports`, and every "for each
+started call" field would hold vacuously. -/
+def objF0 : Image := Image.ofCompiled CompiledData.tablesObjF0
 
 /-- `CompileSpec.program`. -/
 theorem stF0_program : stF0.beam.modules.val = stF0.modules := rfl

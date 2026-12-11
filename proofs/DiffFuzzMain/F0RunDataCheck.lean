@@ -5,10 +5,15 @@ the extracted stages gives (compared through their `ToJson` images). This guards
 value it dropped or changed would differ here. Then two cross-checks against the Rust run
 (`tests/fixtures/f0/f0-trace.txt`, `F0_TRACE`): the selected program's atom table is the encoded
 program's (`ATOMS`), and its functions are the encoded ones (`FUNC`: module, function, arity, in
-order). Outside the kernel; no `native_decide`.
+order). Last, B2's tables of the same certified build (`CompiledData.tablesF0`, the `enc` of
+`RunTrace.image`) against the trace, every part `Image.ofCompiled` reads: text (`TEXT`), atoms,
+export rows (`FUNC`), whole stack-map rows (`STACKMAP`), reduction sites (`REDS x86`) and relocations
+(`RELOC`).
+Outside the kernel; no `native_decide`.
 -/
 import BeamcProofs.DiffFuzz.F0Stages
 import BeamcProofs.Top.F0.RunDataA64
+import BeamcProofs.Top.F0.CompiledData
 
 open Lean Meta Aeneas Aeneas.Std
 open BeamcProofs.DiffFuzz.F0Stages
@@ -67,6 +72,35 @@ def main : IO Unit := do
       ("rust ATOMS = stF0.mach.atom_table", !atoms.isEmpty && atoms == stF0.mach.atom_table.val),
       ("rust FUNC = stF0.mach.functions", !funcs.isEmpty && funcs == selected),
       ("funcOffsetsF0 = FUNC text_offset", funcOffsetsF0 == funcOffsets)]
+    -- B2's tables of the same build (`CompiledData`) against the trace: one build, two exports.
+    let text : List Nat := match trace.toList.find? (·.startsWith "TEXT ") with
+      | some l => ((l.drop 5).toString.splitOn ",").map String.toNat!
+      | none => []
+    let funcRows : List (Nat × Nat × Nat × Nat) := trace.toList.filterMap fun l =>
+      match (l.splitOn " ") with
+      | ["FUNC", m, f, a, _, _, x] => some (m.toNat!, f.toNat!, a.toNat!, x.toNat!)
+      | _ => none
+    -- Whole rows, as Rust's `Debug` prints them: `pc_offset`, `frame_size` and every root.
+    let stackRows : List String := trace.toList.filterMap fun l =>
+      if l.startsWith "STACKMAP " then some (l.drop 9).toString else none
+    let reds : Option (List (Nat × Nat)) := match trace.toList.find? (·.startsWith "REDS x86 ") with
+      | some l => some (((l.drop 9).toString.splitOn ",").filter (· ≠ "") |>.map fun p =>
+          match p.splitOn ":" with
+          | [a, c] => (a.toNat!, c.toNat!)
+          | _ => (0, 0))
+      | none => none
+    let relocRows : List String := trace.toList.filterMap fun l =>
+      if l.startsWith "RELOC " then some (l.drop 6).toString else none
+    let t := BeamcProofs.Top.F0.CompiledData.tablesF0
+    let checks := checks ++ [
+      ("CompiledData.tablesF0.text = rust TEXT", !text.isEmpty && t.text.map (·.val) == text),
+      ("CompiledData.tablesF0.atoms = stF0.mach.atom_table", t.atoms == some stF0.mach.atom_table.val),
+      ("CompiledData.tablesF0.exports = rust FUNC (module, function, arity, xentry)",
+        t.exports == some funcRows),
+      ("CompiledData.tablesF0.stackMaps = rust STACKMAP rows (pc, frame size, roots)",
+        !stackRows.isEmpty && t.stackMaps.map stackMapDebug == stackRows),
+      ("CompiledData.tablesF0.redsSites = rust REDS x86", reds.isSome && t.redsSites == reds),
+      ("CompiledData.tablesF0.relocs = rust RELOC rows", !relocRows.isEmpty && t.relocs.map relocDebug == relocRows)]
     for (n, ok) in checks do
       IO.println s!"ROUNDTRIP {n} {if ok then "ok" else "DIFFERS"}"
     unless checks.all (·.2) do throw (IO.userError "RunData differs from a fresh run")
