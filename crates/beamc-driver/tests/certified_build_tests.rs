@@ -43,7 +43,15 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
         .map(|n| std::fs::read(root.join(n)).expect("fixture"))
         .collect();
 
+    // The selection validator is not wired into the certified build yet: without the internal
+    // measurement switch the certified path is refused (library and CLI, checked below).
     beamc_driver::set_certified_build(true);
+    let refused = driver(&[raws[0].as_slice()], true);
+    assert!(
+        refused.as_ref().is_err_and(|e| e.contains("selection validator")),
+        "--certified is refused while the selection validator is not wired in: {refused:?}"
+    );
+    std::env::set_var(beamc_driver::pipeline::CERTIFIED_WITHOUT_SELECTION_CHECK, "1");
     let checked_before = beamc_driver::checked_objects();
     let mut results = Vec::new();
     for raw in &raws {
@@ -162,6 +170,24 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
         .expect("run beamc");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let cli = std::fs::read(&obj).unwrap();
-    let _ = std::fs::remove_dir_all(&out_dir);
     assert_eq!(cli, core(&[raws[0].as_slice()], true), "beamc --certified -o x.o is core's image");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("not a certified build"),
+        "the internal measurement path says it is not a certified build"
+    );
+
+    // Without the switch the CLI refuses --certified before any work.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .env_remove("BEAMC_LINEAR_CHECK")
+        .env_remove(beamc_driver::pipeline::CERTIFIED_WITHOUT_SELECTION_CHECK)
+        .arg("--certified")
+        .arg("-o")
+        .arg(out_dir.join("refused.o"))
+        .arg(root.join("arith.beam"))
+        .output()
+        .expect("run beamc");
+    assert!(!out.status.success(), "beamc --certified without the switch must fail");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("selection validator"));
+    assert!(!out_dir.join("refused.o").exists());
+    let _ = std::fs::remove_dir_all(&out_dir);
 }

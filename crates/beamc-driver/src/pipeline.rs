@@ -1875,6 +1875,32 @@ pub fn checked_objects() -> u64 {
 
 static CERTIFIED_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Internal measurements only (lead ruling 2026-12-11): the selection validator
+/// (`mach_verify::linear`) does not run in the certified build yet, so the Mach the selector
+/// and its peephole produce is neither proved nor checked there, and `--certified` is refused.
+/// With this variable set to `1` the certified path runs anyway, for the internal measurements
+/// that drive it (tests, rejection statistics, corpus gates), as a build that is **not**
+/// certified: a line on stderr says so. Removed when the validator is wired into the certified
+/// build.
+pub const CERTIFIED_WITHOUT_SELECTION_CHECK: &str = "BEAMC_CERTIFIED_WITHOUT_SELECTION_CHECK";
+
+/// Refuse a certified build while the selection validator is not wired into it, unless
+/// [`CERTIFIED_WITHOUT_SELECTION_CHECK`] is `1` (`compile_certified` then says on stderr, at
+/// every build, that this is not a certified build).
+pub fn certified_selection_gate() -> Result<(), crate::CompileError> {
+    if std::env::var(CERTIFIED_WITHOUT_SELECTION_CHECK).as_deref() != Ok("1") {
+        return Err(crate::CompileError::new(
+            "certified",
+            format!(
+                "--certified: the selection validator is not wired into the certified build yet; \
+                 {CERTIFIED_WITHOUT_SELECTION_CHECK}=1 runs this path for internal measurements, \
+                 as a build that is not certified"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the program is compiled
 /// by core `compile_program_certified` (the function the top theorems are stated over) instead of
 /// this parallel pipeline; see `compile_certified` in `lib.rs`. In the build mode it fixes
