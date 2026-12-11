@@ -16,6 +16,7 @@ group, Front B's frame / ret / trap edges and the runtime-call edges.
 import BeamcProofs.Sim.MachToIsa.NativeLane
 import BeamcProofs.Sim.MachToIsa.F0EdgesX86
 import BeamcProofs.Sim.MachToIsa.X86Reds
+import BeamcProofs.Sim.MachToIsa.MachEvLocal
 
 open Aeneas Aeneas.Std
 
@@ -249,26 +250,79 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
   · show x.ret.mem = ms.m.mem
     simp [X86St.ret, X86St.write, regs.mem]
 
-/-- **A local op of one native instruction**: the instruction's step from the quiet point `x`
-reaches `y`, matched to the op's result `m'` at the next op address; the op keeps SP, the heap and
-`ctx` registers and the `ctx` heap limit. -/
-theorem local_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
-    {x y : X86St} {ms : State W} {ops : List mach.MachOp} {m' : MState} {world : W}
-    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+/-- The pcs `[lo, hi)` of the text where the instruction edge is the only native edge: no
+reduction site, no external branch, no relocated instruction. -/
+def X86PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
+    (lo hi : Nat) : Prop :=
+  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
+    costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p
+
+/-- **A run inside a plain zone is quiet**: either it is empty, or its states but the last are
+quiet points of `x86LTSR` (the zone has no site, extern or relocation; `CodeQuietX86` gives no
+event; `RunWithin` gives each step as the only `x86LTS` step) and its last step is one of them. -/
+theorem quiet_of_runWithin (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {x y : (x86LTS code).St}
+    (run : RunWithin (x86LTS code) X86St.pc lo hi x y) :
+    x = y ∨ ∃ n u, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
+      QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y := by
+  induction run with
+  | refl s => exact Or.inl rfl
+  | @step s s1 s' hlo hhi hstep hdet _ ih =>
+    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 _ hlo hhi
+    obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (by
+      have := zone.1; simp only at hhi; omega)
+    have stepR : (x86LTSR code relocs).step s none s1 := x86LTSR_step_of notExtern noReloc hstep
+    have back : ∀ e u, (x86LTSR code relocs).step s e u → u = s1 := by
+      rintro e u ⟨rfl, ⟨ext, -⟩ | ⟨-, bs, i, hb, hd, -, hx⟩⟩
+      · exact absurd ext notExtern
+      · exact hdet none u ⟨rfl, bs, i, hb, hd, hx⟩
+    have here : QuietPoint (x86LTSR code relocs) abi reds costs s :=
+      ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
+        fun _ _ _ _ h₁ h₂ => by rw [back _ _ h₁, back _ _ h₂]⟩
+    rcases ih with rfl | ⟨n, u, qrun, qu, last⟩
+    · exact Or.inr ⟨0, s, .zero s, here, stepR⟩
+    · exact Or.inr ⟨n + 1, u, .succ here stepR qrun, qu, last⟩
+
+/-- **A local op** (B2c's `x86_local_machEv` on B3's `X86LocalLayout`, at an op the layout owns):
+its instructions run inside the op's bytes to the op's result. If it has bytes, the run is the
+block (lane, then the exit at its last instruction, one `localOp` edge); if it has none (a label),
+the native state is already a block start of the op's result. -/
+theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {ops : List mach.MachOp} {own : Nat → Prop} {x : X86St} {ms : State W} {m' : MState}
+    {world : W} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms x)
-    (fn : prog.funcs[ms.func]? = some ops) (mstep : MachStep ops ms.m m')
-    (inText : x.pc < code.length) (noSite : costs x.pc = none)
-    (det : ∀ e₁ e₂ u₁ u₂, (x86LTSR code relocs).step x e₁ u₁ →
-      (x86LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
-    (step : (x86LTSR code relocs).step x none y)
-    (matched : X86Match (opAddrOf prog ms.func) m' y)
+    (fn : prog.funcs[ms.func]? = some ops)
+    (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own) (owned : own ms.m.pc)
+    (mstep : MachStep ops ms.m m')
+    (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
+      (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
-    X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms ⟨x, world⟩ :=
-  single_exit quiet pcOf inText noSite det step (k := 1) (by omega)
-    (RelSeg.cons (MachEvStep.localOp running fn mstep) (.nil _))
+    (∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
+        X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms u) ∨
+      (X86Block code mabi prog ret ⟨x, world⟩ { ms with m := m' } [] ∧
+        MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' }) := by
+  obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
+    (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep
+  have block : X86Block code mabi prog ret ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, frames, rel.keep frames matched keep heapLimit⟩⟩
+  rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
+  · exact Or.inr ⟨block, edge⟩
+  · exact Or.inl ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
+      (midEnds := MachEv.Ends Arch.x86 mabi prog tbl) (Block := X86Block code mabi prog ret)
+      qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block⟩
+
+/-- **Merging a silent middle step into the next block**: a plan (lane and exit) from `t` for
+`ms'` is one for `ms` when a silent `MachEv` edge leads from `ms` to `ms'` (an op with no bytes). -/
+theorem plan_prefix {t : EventState X86St W} {ms ms' : State W}
+    (edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms')
+    (next : ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms' u) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret ms u := by
+  obtain ⟨n, u, lane, exit⟩ := next
+  exact ⟨n, u, lane, BeamcProofs.Top.BlockExit.prefix (RelSeg.cons edge (.nil _)) rfl exit⟩
 
 /-- **A reduction group is one native edge** (the reduction check at a site): the check's two
 ISA steps from `x` are the group's two runs `x → x₁ → x₂` (determinism), matched by the group's

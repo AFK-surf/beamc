@@ -45,6 +45,25 @@ structure BlockCover (edge : T → Trace → T → Prop) (ends : T → Trace →
     ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends midEdge midEnds Block m owed u
   realize : ∀ {t m owed}, Block t m owed → guard m → owed ≠ [] → Realized midEdge midEnds m owed
 
+/-- **Prefixing middle steps to an exit**: an exit of `m'` with nothing owed is an exit of `m`
+when silent middle steps (runtime events at most) lead from `m` to `m'`. A block with no native
+instruction of its own (an op with no bytes, such as a label) is merged into the next one this
+way. -/
+theorem BlockExit.prefix {Block : T → M → Trace → Prop} {m m' : M} {k₀ : Nat} {pre : Trace}
+    {u : T} (path : RelSeg midEdge m k₀ pre m')
+    (erased : BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents pre = [])
+    (exit : BlockExit edge ends midEdge midEnds Block m' [] u) :
+    BlockExit edge ends midEdge midEnds Block m [] u := by
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_⟩
+  · obtain ⟨k, trace, m'', owed', pos, rest, block, same⟩ := exit.step stepped
+    refine ⟨k₀ + k, pre ++ trace, m'', owed', by omega, path.append rest, block, ?_⟩
+    rw [same, List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append pre,
+      erased, List.nil_append]
+  · obtain ⟨k, before, m'', last, rest, ends', same⟩ := exit.finish ended
+    refine ⟨k₀ + k, pre ++ before, m'', last, path.append rest, ends', ?_⟩
+    rw [List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append pre, erased,
+      List.nil_append, same]
+
 namespace BlockCover
 
 variable {guard : M → Prop} (cover : BlockCover edge ends midEdge midEnds guard)
