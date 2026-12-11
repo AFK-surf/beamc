@@ -150,4 +150,87 @@ theorem rk_cross (M : Nat) (cutRank : Nat → Nat) (p q : PathShape) (i : Nat)
   rw [rkFrom_end p.src p.len _ (i + 1) (by omega)]
   omega
 
+/-! ### The measure at a branch point
+
+At step `i` the tgt choices so far fix a prefix; several certificate paths may extend it, and
+which one tgt follows is decided only later. The measure of the prefix is the maximum of `rk`
+over the paths that extend it (a finite list). The framework (P1's `Checker/Sim`) needs, for
+the extensions of the prefix with this step's choice, that they agree on whether step `i` is
+src progress, whether the path ends at `i + 1`, and on the end cut. -/
+
+/-- Maximum of `rk · i` over the paths of `ps` selected by `ext`. -/
+def rkMax (M : Nat) (cutRank : Nat → Nat) (ps : List PathShape) (ext : PathShape → Bool)
+    (i : Nat) : Nat :=
+  ((ps.filter ext).map fun p => rk M cutRank p i).foldr max 0
+
+theorem foldr_max_ge : ∀ (l : List Nat) (x : Nat), x ∈ l → x ≤ l.foldr max 0
+  | [], _, h => by cases h
+  | y :: l, x, h => by
+    simp only [List.foldr_cons]
+    rcases List.mem_cons.mp h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (foldr_max_ge l x h) (Nat.le_max_right _ _)
+
+theorem foldr_max_lt : ∀ (l : List Nat) (B : Nat), 0 < B → (∀ x ∈ l, x < B) → l.foldr max 0 < B
+  | [], _, h, _ => h
+  | y :: l, B, h, hl => by
+    simp only [List.foldr_cons]
+    exact Nat.max_lt.mpr ⟨hl y (List.mem_cons_self ..),
+      foldr_max_lt l B h (fun x hx => hl x (List.mem_cons_of_mem _ hx))⟩
+
+theorem le_rkMax (M : Nat) (cutRank : Nat → Nat) {ps : List PathShape} {ext : PathShape → Bool}
+    {p : PathShape} (hp : p ∈ ps) (he : ext p = true) (i : Nat) :
+    rk M cutRank p i ≤ rkMax M cutRank ps ext i :=
+  foldr_max_ge _ _ (List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨hp, he⟩, rfl⟩)
+
+theorem rkMax_lt (M : Nat) (cutRank : Nat → Nat) {ps : List PathShape} {ext : PathShape → Bool}
+    {i B : Nat} (hB : 0 < B) (h : ∀ p ∈ ps, ext p = true → rk M cutRank p i < B) :
+    rkMax M cutRank ps ext i < B := by
+  apply foldr_max_lt _ _ hB
+  intro x hx
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+  obtain ⟨hp, he⟩ := List.mem_filter.mp hp
+  exact h p hp he
+
+/-- **A stutter inside the paths of a prefix.** The extensions `ext'` of the prefix with this
+step's choice are extensions of the prefix (`ext`), make no src progress at step `i`, and go on
+past `i + 1`; one of them exists (`covers`). -/
+theorem rkMax_step (M : Nat) (cutRank : Nat → Nat) (ps : List PathShape)
+    (ext ext' : PathShape → Bool) (i : Nat)
+    (hsub : ∀ p ∈ ps, ext' p = true → ext p = true ∧ p.src i = false ∧ i + 1 < p.len)
+    (hne : ∃ p ∈ ps, ext' p = true) :
+    rkMax M cutRank ps ext' (i + 1) < rkMax M cutRank ps ext i := by
+  obtain ⟨p₀, hp₀, he₀⟩ := hne
+  obtain ⟨he₀', hs₀, hl₀⟩ := hsub p₀ hp₀ he₀
+  have pos : 0 < rkMax M cutRank ps ext i :=
+    Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.zero_le _) (rk_step M cutRank p₀ i hl₀ hs₀))
+      (le_rkMax M cutRank hp₀ he₀' i)
+  apply rkMax_lt M cutRank pos
+  intro p hp he
+  obtain ⟨he', hs, hl⟩ := hsub p hp he
+  exact Nat.lt_of_lt_of_le (rk_step M cutRank p i hl hs) (le_rkMax M cutRank hp he' i)
+
+/-- **A stutter across a cut.** Some extension `p` of the prefix ends at `i + 1` at cut `c` after
+a stutter; every certificate path from `c` passes the rank check. The measure of the paths from
+`c` at step 0 is below the prefix's. -/
+theorem rkMax_cross (M : Nat) (cutRank : Nat → Nat) (ps : List PathShape)
+    (ext : PathShape → Bool) (i c : Nat) {p : PathShape} (hp : p ∈ ps) (he : ext p = true)
+    (hi : i + 1 = p.len) (hs : p.src i = false) (hc : p.endCut = c)
+    (ok : ∀ q ∈ ps, q.startCut = c → RankOk M cutRank q) :
+    rkMax M cutRank ps (fun q => decide (q.startCut = c)) 0 < rkMax M cutRank ps ext i := by
+  have old : rk M cutRank p i = 1 + M * (1 + cutRank c) := by
+    unfold rk
+    rw [rkFrom_lt_len p.src p.len _ i (by omega), hs]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [rkFrom_end p.src p.len _ (i + 1) (by omega), hc]
+  have le := le_rkMax M cutRank hp he i
+  rw [old] at le
+  refine Nat.lt_of_lt_of_le ?_ le
+  apply rkMax_lt M cutRank (by omega)
+  intro q hq hqc
+  have hqc : q.startCut = c := of_decide_eq_true hqc
+  have := rk_start_lt M cutRank q (ok q hq hqc)
+  rw [hqc] at this
+  omega
+
 end BeamcProofs.RouteB.CutRank
