@@ -270,9 +270,12 @@ fn run(
 
 /// Call-site alignment of a frame of `fs` bytes (`fs < 2^31`).
 fn frame_aligned(target: Target, fs: u64) -> bool {
-    match target {
-        Target::LinuxX86_64 => fs == 0 || (fs + 8) % 16 == 0,
-        _ => fs % 16 == 0,
+    // One-line match arms: the Lean projection qualifies the constructor names in the arms,
+    // which would shift a multi-line arm's layout.
+    if link_reg_slots(target) == 0 {
+        fs == 0 || (fs + 8) % 16 == 0
+    } else {
+        fs % 16 == 0
     }
 }
 

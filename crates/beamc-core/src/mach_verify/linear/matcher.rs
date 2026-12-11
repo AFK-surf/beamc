@@ -105,7 +105,9 @@ pub struct Site {
 /// `&'static` slices; a borrow inside the matcher state does not extract with Aeneas).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Regs {
-    pub alloc: Vec<u8>,
+    /// Allocatable registers (`RegInfo::alloc`; not named `alloc`, which would shadow the
+    /// `alloc` namespace in the Lean translation of the later fields).
+    pub allocatable: Vec<u8>,
     pub args: Vec<u8>,
     pub rets: Vec<u8>,
     pub s0: u8,
@@ -131,7 +133,7 @@ fn copy_regs(rs: &[u8]) -> Vec<u8> {
 impl Regs {
     pub fn of(ri: &RegInfo) -> Regs {
         Regs {
-            alloc: copy_regs(ri.alloc),
+            allocatable: copy_regs(ri.alloc),
             args: copy_regs(ri.args),
             rets: copy_regs(ri.rets),
             s0: ri.s0,
@@ -295,8 +297,7 @@ pub fn inline_bif(atoms: &[alloc::string::String], module: u32, function: u32, a
     if module as usize >= atoms.len() || function as usize >= atoms.len() {
         return true;
     }
-    crate::abi_names::direct_bif::inline_index(&atoms[module as usize], &atoms[function as usize], arity)
-        .is_some()
+    crate::abi_names::direct_bif::is_inline_bif(&atoms[module as usize], &atoms[function as usize], arity)
 }
 
 /// Word of a constant-defining instruction (`None`: not an F0 constant).
@@ -450,7 +451,7 @@ impl Mx {
 
     fn blank(&self) -> AState {
         let mut regs = [Av::Unknown; 64];
-        regs[self.ri.ctx as usize & 63] = Av::Ctx;
+        regs[self.ri.ctx as usize & 63] = av_ctx();
         let mut i = 0;
         while i < self.csrs.len() {
             if self.csr_mask & (1u8 << i) == 0 {
@@ -584,7 +585,7 @@ impl Mx {
             i += 1;
         }
         csr_ok
-            && (contains_reg(&self.ri.alloc, r)
+            && (contains_reg(&self.ri.allocatable, r)
                 || contains_reg(&self.ri.args, r)
                 || contains_reg(&self.ri.rets, r)
                 || r == self.ri.s0
@@ -594,8 +595,8 @@ impl Mx {
     /// `S0`/`S1` do not survive anything but data moves (encoder expansions of calls and
     /// branches may use them).
     fn drop_scratch(&self, st: &mut AState) {
-        st.regs[self.ri.s0 as usize & 63] = Av::Unknown;
-        st.regs[self.ri.s1 as usize & 63] = Av::Unknown;
+        st.regs[self.ri.s0 as usize & 63] = av_unknown();
+        st.regs[self.ri.s1 as usize & 63] = av_unknown();
     }
 
     fn slot_ok(&self, st: &AState, off: i32) -> bool {
@@ -691,21 +692,21 @@ impl Mx {
         let mut r = 0;
         while r < 64 {
             if a.regs[r] != b.regs[r] {
-                out.regs[r] = Av::Unknown;
+                out.regs[r] = av_unknown();
             }
             r += 1;
         }
         let mut i = 0;
         while i < out.slots.len() {
             if i >= b.slots.len() || b.slots[i] != out.slots[i] {
-                out.slots[i] = Av::Unknown;
+                out.slots[i] = av_unknown();
             }
             i += 1;
         }
         let mut x = 0;
         while x < CTX_X_REG_COUNT {
             if a.xregs[x] != b.xregs[x] {
-                out.xregs[x] = Av::Unknown;
+                out.xregs[x] = av_unknown();
             }
             x += 1;
         }
@@ -722,7 +723,7 @@ impl Mx {
                 || contains_reg(&self.csrs, r as u8)
                 || (keep_args && contains_reg(&self.ri.args, r as u8));
             if !keep {
-                st.regs[r] = Av::Unknown;
+                st.regs[r] = av_unknown();
             }
             r += 1;
         }
@@ -730,7 +731,7 @@ impl Mx {
         if !keep_x {
             let mut x = 0;
             while x < CTX_X_REG_COUNT {
-                st.xregs[x] = Av::Unknown;
+                st.xregs[x] = av_unknown();
                 x += 1;
             }
         }
@@ -744,7 +745,7 @@ impl Mx {
         while i < st.slots.len() {
             let a = st.slots[i];
             if self.stale_slot(low, a, i) {
-                st.slots[i] = Av::Unknown;
+                st.slots[i] = av_unknown();
             }
             i += 1;
         }
@@ -755,7 +756,7 @@ impl Mx {
             let r = self.csrs[c] as usize & 63;
             let a = st.regs[r];
             if self.stale_csr(low, roots, a, c) {
-                st.regs[r] = Av::Unknown;
+                st.regs[r] = av_unknown();
             }
             c += 1;
         }
@@ -765,7 +766,7 @@ impl Mx {
         while r < 64 {
             let a = st.regs[r];
             if csr_misplaced(&self.csrs, a, r) {
-                st.regs[r] = Av::Unknown;
+                st.regs[r] = av_unknown();
             }
             r += 1;
         }
@@ -773,7 +774,7 @@ impl Mx {
         while i < st.slots.len() {
             let a = st.slots[i];
             if is_csr_word(a) {
-                st.slots[i] = Av::Unknown;
+                st.slots[i] = av_unknown();
             }
             i += 1;
         }
@@ -781,7 +782,7 @@ impl Mx {
         while x < CTX_X_REG_COUNT {
             let a = st.xregs[x];
             if is_csr_word(a) {
-                st.xregs[x] = Av::Unknown;
+                st.xregs[x] = av_unknown();
             }
             x += 1;
         }
@@ -1263,7 +1264,7 @@ impl Mx {
                 {
                     return Err(fail("stack probe does not cover the frame", w));
                 }
-                w.st.regs[self.ri.s0 as usize] = Av::Unknown;
+                w.st.regs[self.ri.s0 as usize] = av_unknown();
                 w.st.flags = Flags::None;
                 Ok(())
             }
@@ -1271,7 +1272,7 @@ impl Mx {
                 if *dst != self.ri.s1 || *base != self.ri.ctx || *off != CTX_OFF_STACK_LIMIT {
                     return Err(fail("stack probe without the stack limit", w));
                 }
-                w.st.regs[self.ri.s1 as usize] = Av::Unknown;
+                w.st.regs[self.ri.s1 as usize] = av_unknown();
                 Ok(())
             }
             (Pat::ProbeCmp, MachOp::CmpRR { a, b }) => {
@@ -1387,7 +1388,7 @@ impl Mx {
                 self.sync(low, mf, atoms, w, sync, site, *safepoint)?;
                 self.clobber(low, mf, &mut w.st, *safepoint, false, false);
                 if sym == RtSym::Raise {
-                    w.st.regs[self.ri.cret as usize] = Av::Unknown;
+                    w.st.regs[self.ri.cret as usize] = av_unknown();
                 }
                 Ok(())
             }
@@ -1410,7 +1411,7 @@ impl Mx {
                     Thunk::CallBifDirect => self.ri.rets[0],
                     Thunk::ApplyMfaPacked => self.ri.cret,
                 };
-                w.st.regs[r as usize] = Av::Res;
+                w.st.regs[r as usize] = av_res();
                 Ok(())
             }
             (Pat::CmpCretZero, MachOp::CmpRI { a, imm }) => {
@@ -1838,6 +1839,20 @@ fn csr_is_root(roots: &[crate::abi::StackMapRoot], idx: i16) -> bool {
         r += 1;
     }
     found
+}
+
+/// The fieldless `Av` variants through a call: Aeneas (2026.11.30) translates an array element
+/// store of one (`regs[r] = Av::Unknown`) as `Array.update a r ()`.
+fn av_unknown() -> Av {
+    Av::Unknown
+}
+
+fn av_ctx() -> Av {
+    Av::Ctx
+}
+
+fn av_res() -> Av {
+    Av::Res
 }
 
 fn is_csr_word(a: Av) -> bool {

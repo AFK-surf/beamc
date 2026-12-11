@@ -696,6 +696,29 @@ fn inline_bifs_match_the_selector() {
     }
 }
 
+/// `direct_bif::is_inline_bif` (written out row by row) agrees with `INLINE_BIFS`: every row
+/// is in, and the same names at another arity, or with one name changed, are not (unless that
+/// is a row too).
+#[test]
+fn is_inline_bif_matches_the_table() {
+    use crate::abi_names::direct_bif::{is_inline_bif, INLINE_BIFS};
+    let row = |m: &str, f: &str, a: usize| INLINE_BIFS.iter().any(|&(rm, rf, ra)| rm == m && rf == f && ra == a);
+    for &(m, f, a) in INLINE_BIFS.iter() {
+        assert!(is_inline_bif(m, f, a), "{m}:{f}/{a}");
+        for a2 in 0..5 {
+            assert_eq!(is_inline_bif(m, f, a2), row(m, f, a2), "{m}:{f}/{a2}");
+        }
+        for &(m2, f2, _) in INLINE_BIFS.iter() {
+            assert_eq!(is_inline_bif(m2, f, a), row(m2, f, a), "{m2}:{f}/{a}");
+            assert_eq!(is_inline_bif(m, f2, a), row(m, f2, a), "{m}:{f2}/{a}");
+        }
+        let longer = alloc::format!("{f}x");
+        assert!(!is_inline_bif(m, &longer, a));
+        let shorter = &f[..f.len() - 1];
+        assert_eq!(is_inline_bif(m, shorter, a), row(m, shorter, a), "{m}:{shorter}/{a}");
+    }
+}
+
 /// An unsaved callee-saved register may not be written at all: spilling it to a plain
 /// slot around a collecting call and reloading it would hand the caller a stale root.
 #[test]
