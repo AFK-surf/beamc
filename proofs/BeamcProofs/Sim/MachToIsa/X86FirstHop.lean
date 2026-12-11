@@ -134,6 +134,20 @@ theorem TopRet.keep {mabi : Abi} {dep : Nat → Nat → Bool} {prog : Prog} {ms 
   exact ⟨b, by show m'.mem.read64 b = _; rw [mem]; exact hb, lo, hi,
     by show m'.regs 4 = if dep ms.func m'.pc then _ else _; rw [sp, depth]; exact hsp⟩
 
+/-- `TopRet` after a step that keeps SP and the depth and leaves the boot return slot alone
+(`slot`: the word at the boot SP the depth table and SP determine). A store into the frame below
+it is such a step. -/
+theorem TopRet.slot {mabi : Abi} {dep : Nat → Nat → Bool} {prog : Prog} {ms : State W} {m' : MState}
+    (top : TopRet mabi dep prog ms) (sp : m'.regs 4 = ms.m.regs 4)
+    (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
+    (slot : ∀ b : BitVec 64, ms.m.regs 4 =
+      (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
+      m'.mem.read64 b = ms.m.mem.read64 b) :
+    TopRet mabi dep prog { ms with m := m' } := by
+  obtain ⟨b, hb, lo, hi, hsp⟩ := top
+  exact ⟨b, by show m'.mem.read64 b = _; rw [slot b hsp]; exact hb, lo, hi,
+    by show m'.regs 4 = if dep ms.func m'.pc then _ else _; rw [sp, depth]; exact hsp⟩
+
 section Blocks
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
