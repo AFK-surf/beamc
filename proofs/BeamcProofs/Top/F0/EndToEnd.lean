@@ -4,6 +4,8 @@ import BeamcProofs.Top.F0.LinksWitness
 import BeamcProofs.Top.F0.LiftWitness
 import BeamcProofs.Top.F0.LiteralsWitness
 import BeamcProofs.Top.F0.Compose
+import BeamcProofs.Sim.F0.WitnessStF0
+import BeamcProofs.Top.F0.BootEntry
 
 /-!
 # F0 end to end: the top theorem on one program, with what is still missing as parameters
@@ -128,25 +130,31 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     -- SPLIT: compose f0_backend_simulates f0_backend_progress
     -- BACKEND-COMPOSE on F0 (`Top/F0/Compose.lean`): the `MachEv` program and certificate of the
     -- run (witness), the second hop's premises (V2, `Sim/F0/Hop.lean`) and the first hop
-    -- (native → `MachEv`: `FirstHop`, F0-BOOT `BootStart`, local progress `FirstHopLocal`).
+    -- (native → `MachEv`: `FirstHop`, F0-BOOT's native side `BootNative`, local progress
+    -- `FirstHopLocal`; F0-BOOT's lowered side is proved, `BootEntry.bootStart_of_native`).
     -- `compose`'s antecedents are not passed on, on purpose: here they are in the scope of every
     -- one of these parameters, given by the same caller (`DriverAgrees obj img` is `trace.agrees`,
     -- `model.Coherent` is `coherent`, `GcCovered` is proved: `BackendParts.gcCovered`).
-    (abi : Sim.MachEv.Abi)
-    (prog : Sim.MachEv.Prog)
-    (cert : Sim.MachRel.Cert)
-    (thunkOf : Nat → Option Sim.MachEv.ThunkKind)
-    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
-    (exportOf : Nat → Nat → Nat → Option (BitVec 64))
-    (hopOk : Sim.F0.HopOk World Sim.MachEv.Arch.x86 abi prog cert
-      (loweredProgram stF0.optimized stF0.low) LinksWitness.f0Lowered thunkOf unpack exportOf)
-    (erased : Sim.F0.ExitStacktraceErased abi)
-    (traces : Sim.F0.TraceReprTotal abi)
-    (progFuncs : prog.funcs = Sim.F0.f0Funcs)
-    (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj abi prog
-      thunkOf unpack exportOf)
-    (bootStart : BootStart model obj abi prog cert LinksWitness.f0Lowered thunkOf unpack exportOf
-      firstHop)
+    -- CLOSED: compose.abi Sim.F0.WitnessStF0.abiS
+    -- CLOSED: compose.prog Sim.F0.WitnessStF0.progS
+    -- CLOSED: compose.cert Sim.F0.WitnessStF0.certS
+    -- CLOSED: compose.thunkOf Sim.F0.WitnessStF0.thunkOfS
+    -- CLOSED: compose.unpack Sim.F0.WitnessStF0.unpackS
+    -- CLOSED: compose.exportOf Sim.F0.WitnessStF0.exportOfS
+    -- CLOSED: compose.progFuncs Sim.F0.WitnessStF0.progS
+    -- the return word beamrt pushes at boot (META-RT, R-RT-BOOT-RET), `progS entryRet`'s `entryRet`:
+    -- open until the model carries it (V5, `model.bootRet`)
+    (entryRet : BitVec 64)
+    -- the second hop's premises on the run (`Sim.F0.WitnessStF0.hopOkS`) but B3's three
+    (hv : Sim.F0.HeapViewWriteOutside)
+    (functional : Sim.F0.FullReprFunctional)
+    (notNonValue : Sim.F0.FullReprNotNonValue)
+    (erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS)
+    (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
+    (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
+      Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
+      Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS)
+    (bootNative : BootEntry.BootNative entryRet firstHop)
     (firstLocal : FirstHopLocal firstHop)
     -- OPEN-FIELDS-END
     :
@@ -189,8 +197,11 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
       compose := fun _ _ _ =>
-        { simulates := f0_backend_simulates hopOk erased firstHop bootStart
-          progress := f0_backend_progress hopOk erased traces progFuncs firstHop bootStart
-            firstLocal } })
+        { simulates := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
+            (Sim.F0.WitnessStF0.hopOkS hv functional notNonValue) erased firstHop
+            (BootEntry.bootStart_of_native bootNative)
+          progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
+            (Sim.F0.WitnessStF0.hopOkS hv functional notNonValue) erased traces rfl firstHop
+            (BootEntry.bootStart_of_native bootNative) firstLocal } })
 
 end BeamcProofs.Top.F0
