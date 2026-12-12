@@ -1891,4 +1891,534 @@ theorem Prim.eval_truthResult {runtime : Runtime World} {caller : Nat} {process 
              | (obtain ⟨rfl, -, -⟩ := PrimOutcome.values.inj run; exact ⟨_, rfl⟩))
     · simp at run
 
+
+/-! ## Maps stay sorted through every primitive
+
+`FullRepr.functional` and `FullVal.exactEq_iff` need every value of a reachable state to be
+map-sorted (`FullVal.MapSorted`). For the primitives: on map-sorted operands and a process whose
+mailbox holds map-sorted messages, every primitive returns map-sorted values (or raises a
+map-sorted exception) and leaves the mailbox map-sorted, given that the environment
+(`Runtime.MapSortedContract`) answers BIFs and sends with map-sorted values. -/
+
+namespace FullVal
+
+theorem MapSortedList.of_mem : ∀ {vs : List FullVal}, MapSortedList vs → ∀ {v}, v ∈ vs → MapSorted v
+  | [], _, _, h => absurd h List.not_mem_nil
+  | _ :: _, ⟨hv, hr⟩, _, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact hv
+    · exact MapSortedList.of_mem hr h
+
+theorem MapSortedList.of_forall : ∀ {vs : List FullVal}, (∀ v ∈ vs, MapSorted v) → MapSortedList vs
+  | [], _ => trivial
+  | _ :: _, h => ⟨h _ (List.mem_cons_self ..), MapSortedList.of_forall fun v m => h v (List.mem_cons_of_mem _ m)⟩
+
+theorem mapSortedList_iff {vs : List FullVal} : MapSortedList vs ↔ ∀ v ∈ vs, MapSorted v :=
+  ⟨fun h _ m => h.of_mem m, MapSortedList.of_forall⟩
+
+theorem MapSortedFields.of_forall :
+    ∀ {fs : List (Nat × FullVal)}, (∀ f ∈ fs, MapSorted f.2) → MapSortedFields fs
+  | [], _ => trivial
+  | _ :: _, h => ⟨h _ (List.mem_cons_self ..), MapSortedFields.of_forall fun f m => h f (List.mem_cons_of_mem _ m)⟩
+
+theorem MapSortedFields.of_mem : ∀ {fs : List (Nat × FullVal)}, MapSortedFields fs →
+    ∀ {f}, f ∈ fs → MapSorted f.2
+  | [], _, _, h => absurd h List.not_mem_nil
+  | _ :: _, ⟨hv, hr⟩, _, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact hv
+    · exact MapSortedFields.of_mem hr h
+
+end FullVal
+
+/-- An exception whose reason and stacktrace are map-sorted. -/
+def Exception.MapSorted (e : Exception) : Prop :=
+  FullVal.MapSorted e.reason ∧ FullVal.MapSorted e.stacktrace
+
+def BifOutcome.MapSorted : BifOutcome → Prop
+  | .returned v => FullVal.MapSorted v
+  | .raised e => e.MapSorted
+
+/-- A mailbox whose messages (and peeked message) are map-sorted. -/
+def Mailbox.MapSorted (mb : Mailbox) : Prop :=
+  (∀ m ∈ mb.messages, FullVal.MapSorted m.value) ∧ ∀ m, mb.peeked = some m → FullVal.MapSorted m.value
+
+def Process.MapSorted (p : Process World) : Prop := p.mailbox.MapSorted
+
+/-- **The environment's side of the invariant.** BIFs on map-sorted arguments, sends of
+map-sorted messages and arriving messages are map-sorted. The environment builds every value it
+returns through the runtime's own map code, which keeps maps canonical (`FullValueOrder.lean`). -/
+structure Runtime.MapSortedContract (runtime : Runtime World) : Prop where
+  callBif : ∀ world (req : BifRequest), FullVal.MapSortedList req.args →
+    (runtime.invokeBif world req).1.MapSorted
+  send : ∀ world pid dest msg, FullVal.MapSorted dest → FullVal.MapSorted msg →
+    (runtime.send world pid dest msg).1.MapSorted
+  wait : ∀ world pid timeout, ∀ ms, (runtime.wait world pid timeout).1 = .arrived ms →
+    ∀ m ∈ ms, FullVal.MapSorted m.2
+
+/-- The literal values a primitive carries (record defaults) are map-sorted. -/
+def Prim.MapSorted : Prim → Prop
+  | .putRecord layout _ _ => ∀ kd ∈ layout.defaults, ∀ d, kd.2 = some d → FullVal.MapSorted d
+  | .createRecord (some layout) _ _ _ =>
+    ∀ kd ∈ layout.defaults, ∀ d, kd.2 = some d → FullVal.MapSorted d
+  | _ => True
+
+namespace Mailbox
+
+theorem MapSorted.peek {mb : Mailbox} (h : mb.MapSorted) {m : Message} (e : mb.peek = some m) :
+    FullVal.MapSorted m.value := by
+  unfold Mailbox.peek at e
+  cases h1 : mb.messages.find? (fun m => m.priority && m.id ≥ mb.priorityCursor) with
+  | some m' =>
+    rw [h1] at e; simp only [Option.orElse_some, Option.some.injEq] at e; subst e
+    exact h.1 _ (List.mem_of_find?_eq_some h1)
+  | none =>
+    rw [h1] at e; simp only [Option.orElse_none] at e
+    exact h.1 _ (List.mem_of_find?_eq_some e)
+
+theorem MapSorted.advance {mb : Mailbox} (h : mb.MapSorted) : mb.advance.MapSorted := by
+  unfold Mailbox.advance; split
+  · exact h
+  · split <;> exact ⟨h.1, by simp⟩
+
+theorem MapSorted.reset {mb : Mailbox} (h : mb.MapSorted) : mb.reset.MapSorted :=
+  ⟨h.1, by simp [Mailbox.reset]⟩
+
+theorem MapSorted.remove {mb mb' : Mailbox} {v : FullVal} (h : mb.MapSorted)
+    (e : mb.remove = some (v, mb')) : FullVal.MapSorted v ∧ mb'.MapSorted := by
+  unfold Mailbox.remove at e
+  cases hp : mb.peeked with
+  | none => simp [hp] at e
+  | some msg =>
+    simp only [hp, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq,
+      Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨h.2 _ hp, fun m hm => h.1 m (List.mem_filter.mp hm).1, by simp [Mailbox.reset]⟩
+
+theorem MapSorted.enqueue {mb : Mailbox} (h : mb.MapSorted) (priority : Bool) {v : FullVal}
+    (hv : FullVal.MapSorted v) : (mb.enqueue priority v).MapSorted := by
+  refine ⟨fun m hm => ?_, fun m hm => ?_⟩
+  · simp only [Mailbox.enqueue, List.mem_append, List.mem_singleton] at hm
+    rcases hm with hm | rfl
+    · exact h.1 m hm
+    · exact hv
+  · simp only [Mailbox.enqueue] at hm
+    split at hm
+    · cases hm
+    · exact h.2 m hm
+
+theorem MapSorted.reserve {mb : Mailbox} (h : mb.MapSorted) (slots : Nat) :
+    (mb.reserve slots).2.MapSorted := h
+
+theorem MapSorted.bind {mb : Mailbox} (h : mb.MapSorted) (id : Nat) (ref : EntityId) :
+    (mb.bind id ref).MapSorted := h
+
+theorem MapSorted.useMarker {mb : Mailbox} (h : mb.MapSorted) (ref : EntityId) :
+    (mb.useMarker ref).MapSorted := by
+  unfold Mailbox.useMarker; split
+  · exact h
+  · exact ⟨h.1, by simp⟩
+
+theorem MapSorted.clearMarker {mb : Mailbox} (h : mb.MapSorted) (ref : EntityId) :
+    (mb.clearMarker ref).MapSorted := h
+
+end Mailbox
+
+/-- An outcome whose values (or exception) and process are map-sorted. -/
+def PrimOutcome.MapSorted : PrimOutcome World → Prop
+  | .values vs p _ => FullVal.MapSortedList vs ∧ p.MapSorted
+  | .failed e p _ => e.MapSorted ∧ p.MapSorted
+  | .malformed => True
+
+private theorem badarg_sorted : (badarg : Exception).MapSorted := ⟨trivial, trivial⟩
+
+private theorem taggedError_sorted {tag : Nat} {v : FullVal} (hv : FullVal.MapSorted v) :
+    (taggedError tag v).MapSorted := ⟨⟨trivial, hv, trivial⟩, trivial⟩
+
+private theorem unpackStacktrace_sorted {v : FullVal} (hv : FullVal.MapSorted v) :
+    FullVal.MapSorted (unpackStacktrace v).2 := by
+  unfold unpackStacktrace; split
+  · exact hv
+  · exact hv
+  · trivial
+
+private theorem mapGet_sorted {entries : List (FullVal × FullVal)} {key v : FullVal}
+    (h : FullVal.MapSortedPairs entries) (e : mapGet entries key = some v) : FullVal.MapSorted v := by
+  unfold mapGet at e
+  obtain ⟨⟨k, v'⟩, hm, hs⟩ := List.exists_of_findSome?_eq_some e
+  by_cases hk : k.exactEq key = true
+  · simp only [hk, ↓reduceIte, Option.some.injEq] at hs; subst hs; exact (h.of_mem hm).2
+  · simp [hk] at hs
+
+private theorem consume_sorted {proc : Process World} {ref : FullVal}
+    {width : MatchCtx → Option Nat} {read : BitSlice → List FullVal} (hp : proc.MapSorted)
+    (hr : ∀ s, FullVal.MapSortedList (read s)) : PrimOutcome.MapSorted (consume proc ref width read) := by
+  unfold consume
+  split
+  · split
+    · exact ⟨hr _, hp⟩
+    · exact ⟨badarg_sorted, hp⟩
+  · exact ⟨badarg_sorted, hp⟩
+
+private theorem consumeDecoded_sorted {proc : Process World} {ref : FullVal}
+    {decode : List Bool → Option (List FullVal × Nat)} (hp : proc.MapSorted)
+    (hd : ∀ bits vs w, decode bits = some (vs, w) → FullVal.MapSortedList vs) :
+    PrimOutcome.MapSorted (consumeDecoded proc ref decode) := by
+  unfold consumeDecoded
+  split
+  · split
+    · next vs w hdec =>
+      split
+      · exact ⟨hd _ _ _ hdec, hp⟩
+      · exact ⟨badarg_sorted, hp⟩
+    · exact ⟨badarg_sorted, hp⟩
+  · exact ⟨badarg_sorted, hp⟩
+
+private theorem arithmetic_sorted (op : FloatOp) (f : Int → Int → Int) {proc : Process World}
+    (hp : proc.MapSorted) (args : List FullVal) : PrimOutcome.MapSorted (arithmetic op f proc args) := by
+  unfold arithmetic
+  split
+  · next a b =>
+    have shape : ∀ v, mixedArithmetic op f a b = some v → FullVal.MapSorted v := by
+      intro v hv
+      unfold mixedArithmetic at hv
+      split at hv
+      · cases hv; trivial
+      · unfold mixedFloat at hv
+        split at hv
+        · dsimp only at hv
+          split at hv
+          · cases hv; trivial
+          · cases hv
+        · cases hv
+    unfold arithOutcome
+    split
+    · split
+      · exact ⟨⟨trivial, trivial⟩, hp⟩
+      · exact ⟨⟨trivial, trivial⟩, hp⟩
+    · next v _ hv => exact ⟨⟨shape v hv, trivial⟩, hp⟩
+    · exact ⟨⟨trivial, trivial⟩, hp⟩
+  · trivial
+
+private theorem fixnumChecked_sorted (op : I64Op) {proc : Process World} (hp : proc.MapSorted)
+    (args : List FullVal) : PrimOutcome.MapSorted (fixnumCheckedOutcome op proc args) := by
+  unfold fixnumCheckedOutcome
+  split
+  · next a b =>
+    split
+    · next v hv =>
+      refine ⟨⟨?_, trivial⟩, hp⟩
+      unfold fixnumArith at hv
+      split at hv
+      · split at hv
+        · cases hv; trivial
+        · cases hv
+      · cases hv
+    · exact ⟨⟨trivial, trivial⟩, hp⟩
+  · trivial
+
+private theorem divRem_sorted (isRem raw : Bool) {proc : Process World} (hp : proc.MapSorted)
+    (args : List FullVal) : PrimOutcome.MapSorted (divRem isRem raw proc args) := by
+  unfold divRem
+  split <;> (try split) <;> (try split) <;> trivial
+
+private theorem floatArith_sorted (op : FloatOp) {proc : Process World} (hp : proc.MapSorted)
+    (a b : UInt64) : PrimOutcome.MapSorted (floatArith op proc a b) := by
+  unfold floatArith
+  dsimp only
+  split
+  · split
+    · exact ⟨⟨trivial, trivial⟩, hp⟩
+    · split
+      · exact ⟨⟨trivial, trivial⟩, hp⟩
+      · exact ⟨⟨trivial, trivial⟩, hp⟩
+  · trivial
+
+private theorem bsGetFloatAt_sorted {proc : Process World} (hp : proc.MapSorted) (ref size : FullVal)
+    (unit : Nat) (endian : Endian) : PrimOutcome.MapSorted (bsGetFloatAt proc ref size unit endian) := by
+  unfold bsGetFloatAt
+  split
+  · split
+    · refine consumeDecoded_sorted hp fun bits vs w h => ?_
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨⟨_, _⟩, _, he⟩ := h
+      cases he; exact ⟨trivial, trivial⟩
+    · exact ⟨badarg_sorted, hp⟩
+  · exact ⟨badarg_sorted, hp⟩
+
+private theorem mapM_mapGet_sorted {entries : List (FullVal × FullVal)}
+    (h : FullVal.MapSortedPairs entries) :
+    ∀ {keys : List FullVal} {vals : List FullVal}, keys.mapM (mapGet entries) = some vals →
+      FullVal.MapSortedList vals
+  | [], vals, e => by simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at e; subst e; trivial
+  | k :: ks, vals, e => by
+    simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at e
+    obtain ⟨v, hk, vs, hr, rfl⟩ := e
+    exact ⟨mapGet_sorted h hk, mapM_mapGet_sorted h hr⟩
+
+private theorem mapGetMany_sorted (withResults : Bool) {proc : Process World} (hp : proc.MapSorted)
+    {args : List FullVal} (ha : FullVal.MapSortedList args) :
+    PrimOutcome.MapSorted (mapGetMany withResults proc args) := by
+  unfold mapGetMany
+  split
+  · next entries keys =>
+    split
+    · next vals hv =>
+      refine ⟨?_, hp⟩
+      split
+      · exact mapM_mapGet_sorted ha.1.2 hv
+      · trivial
+    · exact ⟨badarg_sorted, hp⟩
+  · exact ⟨badarg_sorted, hp⟩
+  · trivial
+
+private theorem mapPutMany_sorted' (exact : Bool) {proc : Process World} (hp : proc.MapSorted) :
+    ∀ {entries : List (FullVal × FullVal)} {args : List FullVal},
+      FullVal.KeysAsc entries → FullVal.MapSortedPairs entries → FullVal.MapSortedList args →
+      PrimOutcome.MapSorted (mapPutMany exact proc entries args)
+  | entries, [], asc, sorted, _ => by
+    simp only [mapPutMany]; exact ⟨⟨⟨asc, sorted⟩, trivial⟩, hp⟩
+  | _, [_], _, _, _ => by simp only [mapPutMany]; trivial
+  | _, _ :: _ :: _, asc, sorted, ⟨hk, hv, hr⟩ => by
+    simp only [mapPutMany]
+    split
+    · exact ⟨taggedError_sorted hk, hp⟩
+    · obtain ⟨asc', sorted'⟩ := mapPut_sorted asc sorted hk hv
+      exact mapPutMany_sorted' exact hp asc' sorted' hr
+
+private theorem recordFieldError_sorted (tag m n f : Nat) :
+    (recordFieldError tag m n f).MapSorted :=
+  ⟨⟨trivial, ⟨⟨trivial, trivial, trivial⟩, trivial, trivial⟩, trivial⟩, trivial⟩
+
+private theorem givenValue_sorted {keys : List Nat} {values : List FullVal} {key : Nat} {v : FullVal}
+    (hv : FullVal.MapSortedList values) (e : givenValue keys values key = some v) :
+    FullVal.MapSorted v := by
+  unfold givenValue at e
+  simp only [Option.map_eq_some_iff] at e
+  obtain ⟨⟨k, v'⟩, hf, rfl⟩ := e
+  exact hv.of_mem (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
+
+private theorem updateFields_ok {badfield m n : Nat} {fields : List (Nat × FullVal)}
+    {keys : List Nat} {values : List FullVal} {updated : List (Nat × FullVal)}
+    (hf : FullVal.MapSortedFields fields) (hv : FullVal.MapSortedList values)
+    (e : updateFields badfield m n fields keys values = .ok updated) :
+    FullVal.MapSortedFields updated := by
+  unfold updateFields at e
+  split at e
+  · cases e
+  · cases e
+    refine FullVal.MapSortedFields.of_forall fun f hm => ?_
+    simp only [List.mem_map] at hm
+    obtain ⟨⟨key, old⟩, hm, rfl⟩ := hm
+    dsimp only
+    cases hg : givenValue keys values key with
+    | none => exact hf.of_mem hm
+    | some v => exact givenValue_sorted hv hg
+
+private theorem updateFields_error {badfield m n : Nat} {fields : List (Nat × FullVal)}
+    {keys : List Nat} {values : List FullVal} {e : Exception}
+    (h : updateFields badfield m n fields keys values = .error e) : e.MapSorted := by
+  unfold updateFields at h
+  split at h
+  · cases h; exact recordFieldError_sorted ..
+  · cases h
+
+private theorem createFields_ok {layout : RecordLayout} {badfield novalue : Nat}
+    {keys : List Nat} {values : List FullVal} {fields : List (Nat × FullVal)}
+    (hd : ∀ kd ∈ layout.defaults, ∀ d, kd.2 = some d → FullVal.MapSorted d)
+    (hv : FullVal.MapSortedList values)
+    (e : createFields layout badfield novalue keys values = .ok fields) :
+    FullVal.MapSortedFields fields := by
+  unfold createFields at e
+  split at e
+  · cases e
+  · dsimp only at e
+    split at e
+    · cases e
+    · cases e
+      refine FullVal.MapSortedFields.of_forall fun f hm => ?_
+      simp only [List.mem_map] at hm
+      obtain ⟨⟨key, default⟩, hm, rfl⟩ := hm
+      dsimp only
+      cases hg : givenValue keys values key with
+      | some v => simp only [Option.orElse_some, Option.getD_some]; exact givenValue_sorted hv hg
+      | none =>
+        simp only [Option.orElse_none]
+        cases hdef : default with
+        | none => trivial
+        | some d => exact hd _ hm d hdef
+
+private theorem createFields_error {layout : RecordLayout} {badfield novalue : Nat}
+    {keys : List Nat} {values : List FullVal} {e : Exception}
+    (h : createFields layout badfield novalue keys values = .error e) : e.MapSorted := by
+  unfold createFields at h
+  split at h
+  · cases h; exact recordFieldError_sorted ..
+  · dsimp only at h
+    split at h
+    · cases h; exact recordFieldError_sorted ..
+    · cases h
+
+private theorem updateTuple_sorted :
+    ∀ {fields : List FullVal} {indices : List Nat} {values updated : List FullVal},
+      FullVal.MapSortedList fields → FullVal.MapSortedList values →
+      updateTuple fields indices values = some updated → FullVal.MapSortedList updated
+  | _, [], [], _, hf, _, e => by simp only [updateTuple, Option.some.injEq] at e; subst e; exact hf
+  | fields, i :: indices, v :: values, _, hf, ⟨hv, hr⟩, e => by
+    simp only [updateTuple] at e
+    split at e
+    · refine updateTuple_sorted ?_ hr e
+      refine FullVal.MapSortedList.of_forall fun w hw => ?_
+      rcases List.mem_or_eq_of_mem_set hw with hw | rfl
+      · exact hf.of_mem hw
+      · exact hv
+    · cases e
+  | _, [], _ :: _, _, _, _, e => by simp [updateTuple] at e
+  | _, _ :: _, [], _, _, _, e => by simp [updateTuple] at e
+
+
+private theorem evalIndependent_sorted (runtime : Runtime World) (contract : runtime.MapSortedContract)
+    {proc : Process World} (hp : proc.MapSorted) (op : Prim) (hop : op.MapSorted)
+    (args : List FullVal) (ha : FullVal.MapSortedList args) :
+    PrimOutcome.MapSorted (evalIndependent runtime proc op args) := by
+  have nil_ok : ∀ n, FullVal.MapSortedList (List.replicate n FullVal.nil) := fun n =>
+    FullVal.MapSortedList.of_forall fun v hv => by rw [List.eq_of_mem_replicate hv]; trivial
+  unfold evalIndependent
+  split
+  all_goals first
+    | trivial
+    | exact arithmetic_sorted _ _ hp _
+    | exact fixnumChecked_sorted _ hp _
+    | exact divRem_sorted _ _ hp _
+    | exact floatArith_sorted _ hp _ _
+    | exact bsGetFloatAt_sorted hp _ _ _ _
+    | exact mapGetMany_sorted _ hp ha
+    | exact consume_sorted hp (fun _ => ⟨trivial, trivial⟩)
+    | exact consume_sorted hp (fun _ => trivial)
+    | exact mapPutMany_sorted' _ hp ha.1.1 ha.1.2 ha.2
+    | exact ⟨taggedError_sorted ha.1, hp⟩
+    | exact ⟨⟨ha.1.1, trivial⟩, hp⟩
+    | exact ⟨⟨ha.1.2, trivial⟩, hp⟩
+    | exact ⟨⟨unpackStacktrace_sorted ha.1, trivial⟩, hp⟩
+    | exact ⟨⟨ha.2.1, unpackStacktrace_sorted ha.1⟩, hp⟩
+    | exact ⟨nil_ok _, hp⟩
+    | exact ⟨trivial, hp.reset⟩
+    | exact ⟨trivial, hp.advance⟩
+    | exact consumeDecoded_sorted hp fun bits vs w h => by
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨⟨_, _⟩, _, he⟩ := h
+        cases he; split <;> trivial
+    | skip
+  all_goals (try dsimp only) <;> (repeat' split) <;> (try dsimp only) <;> first
+    | trivial
+    | exact ⟨⟨by unfold FullVal.ofBool; split <;> trivial, trivial⟩, hp⟩
+    | exact ⟨⟨FullVal.MapSortedList.of_mem ha.1 (List.mem_of_getElem? ‹_›), trivial⟩, hp⟩
+    | exact ⟨by unfold bsCreateBinFailure; split <;> exact ⟨trivial, trivial⟩, hp⟩
+    | exact ⟨⟨updateTuple_sorted ha.1 ha.2 ‹_›, trivial⟩, hp⟩
+    | exact ⟨⟨ha.2.1, trivial⟩, hp⟩
+    | (refine ⟨?_, hp⟩
+       have h := contract.send proc.world proc.pid _ _ ha.1 ha.2.1
+       rw [‹(runtime.send _ _ _ _).1 = _›] at h; exact h)
+    | exact ⟨trivial, hp.useMarker _⟩
+    | exact ⟨⟨hp.peek ‹_›, trivial⟩, ⟨hp.1, fun m hm => by cases hm; exact hp.peek ‹_›⟩⟩
+    | exact ⟨badarg_sorted, ⟨hp.1, fun m hm => by cases hm⟩⟩
+    | exact ⟨trivial, (hp.remove ‹_›).2⟩
+    | (refine ⟨⟨FullVal.MapSortedList.of_forall fun w hw => ?_, trivial⟩, hp⟩
+       rcases List.mem_or_eq_of_mem_set hw with hw | rfl
+       · exact FullVal.MapSortedList.of_mem ha.1 hw
+       · exact ha.2.1)
+    | exact ⟨⟨FullVal.MapSortedFields.of_mem ha.1 (List.mem_of_find?_eq_some ‹_›), trivial⟩, hp⟩
+    | exact ⟨⟨createFields_ok hop ha ‹_›, trivial⟩, hp⟩
+    | exact ⟨createFields_error ‹_›, hp⟩
+    | exact ⟨⟨updateFields_ok ha.1 ha.2 ‹_›, trivial⟩, hp⟩
+    | exact ⟨updateFields_error ‹_›, hp⟩
+    | exact ⟨⟨ha.2.1, unpackStacktrace_sorted ha.2.2.1⟩, hp⟩
+
+private theorem mapM_some_mem {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {vs : List β}, l.mapM f = some vs → ∀ {v}, v ∈ vs → ∃ x ∈ l, f x = some v
+  | [], vs, e, _, hv => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at e; subst e; cases hv
+  | x :: xs, vs, e, v, hv => by
+    simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at e
+    obtain ⟨w, hw, ws, hws, rfl⟩ := e
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact ⟨x, List.mem_cons_self .., hw⟩
+    · obtain ⟨y, hy, he⟩ := mapM_some_mem hws hv
+      exact ⟨y, List.mem_cons_of_mem _ hy, he⟩
+
+private theorem bitstringSizeArgs_sorted {proc : Process World} {args : List FullVal}
+    (ha : FullVal.MapSortedList args) : FullVal.MapSortedList (bitstringSizeArgs proc args) := by
+  unfold bitstringSizeArgs
+  split
+  · split <;> exact ⟨trivial, trivial⟩
+  · exact ha
+
+private theorem callBif_sorted {runtime : Runtime World} (contract : runtime.MapSortedContract)
+    {proc : Process World} (hp : proc.MapSorted) {caller m f : Nat} {args : List FullVal}
+    (ha : FullVal.MapSortedList args) :
+    (runtime.callBif proc caller m f args).1.MapSorted ∧
+      (runtime.callBif proc caller m f args).2.1.MapSorted :=
+  ⟨contract.callBif _ _ ha, hp⟩
+
+/-- **Every primitive keeps maps sorted.** On map-sorted operands, in a process whose mailbox is
+map-sorted, under an environment that answers with map-sorted values, a primitive's results (or
+exception) and its process are map-sorted. -/
+theorem Prim.eval_mapSorted {runtime : Runtime World} (contract : runtime.MapSortedContract)
+    {caller : Nat} {proc : Process World} (hp : proc.MapSorted) {op : Prim} (hop : op.MapSorted)
+    {args : List FullVal} (ha : FullVal.MapSortedList args) :
+    (Prim.eval runtime caller proc op args).MapSorted := by
+  unfold Prim.eval
+  split
+  · next layout create keys =>
+    split
+    · split
+      · trivial
+      · split
+        · split
+          · next fields hf => exact ⟨⟨createFields_ok hop ha hf, trivial⟩, hp⟩
+          · next e he => exact ⟨createFields_error he, hp⟩
+        · trivial
+    · split
+      · trivial
+      · split
+        · next u hu => exact ⟨⟨updateFields_ok ha.1 ha.2 hu, trivial⟩, hp⟩
+        · next e he => exact ⟨updateFields_error he, hp⟩
+    · exact ⟨taggedError_sorted ha.1, hp⟩
+    · trivial
+  · split
+    · split
+      · next vals hv =>
+        refine ⟨FullVal.MapSortedList.of_forall fun v hm => ?_, hp⟩
+        obtain ⟨k, -, hk⟩ := mapM_some_mem hv hm
+        obtain ⟨⟨fk, fv⟩, hf, he⟩ := List.exists_of_findSome?_eq_some hk
+        by_cases e : fk = k
+        · simp only [e, ↓reduceIte, Option.some.injEq] at he; subst he
+          exact FullVal.MapSortedFields.of_mem ha.1 hf
+        · simp [e] at he
+      · exact ⟨badarg_sorted, hp⟩
+    · exact ⟨badarg_sorted, hp⟩
+    · trivial
+  · next m f =>
+    have h := callBif_sorted contract hp (caller := caller) (m := m) (f := f) ha
+    revert h
+    generalize runtime.callBif proc caller m f args = r
+    obtain ⟨outcome, updated, ev⟩ := r
+    rintro ⟨ho, hu⟩
+    cases outcome with
+    | returned v => exact ⟨⟨ho, trivial⟩, hu⟩
+    | raised e => exact ⟨ho, hu⟩
+  · next m f =>
+    have h := callBif_sorted contract hp (caller := caller) (m := m) (f := f)
+      (bitstringSizeArgs_sorted (proc := proc) ha)
+    revert h
+    generalize runtime.callBif proc caller m f (bitstringSizeArgs proc args) = r
+    obtain ⟨outcome, updated, ev⟩ := r
+    rintro ⟨ho, hu⟩
+    cases outcome with
+    | returned v => exact ⟨⟨ho, trivial⟩, hu⟩
+    | raised e => exact ⟨ho, hu⟩
+  · exact evalIndependent_sorted runtime contract hp op hop args ha
+
 end BeamcProofs.Spec
