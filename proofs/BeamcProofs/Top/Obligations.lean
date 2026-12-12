@@ -365,12 +365,25 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   entries : ∀ call process native, model.boot obj call process native →
     ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
       linkedStart call process = State.initial s process call.args
-  /-- [S] The optimizer stages of the actual invocation, owed only in a build mode that runs the
-  optimizer: the certified build (`certified mode`) hands the lifter output to `lower_rt`
-  unchanged (`OptimizeStep`), and the optimizer hop is the identity there
-  (`StageResumable.refl inputLinks`, in `OpenObligations.chain`). -/
+  /-- [S] The optimizer stages of the actual invocation, owed only outside the certified build
+  (`certified mode = false`, where `opt::optimize_program` runs, `OptimizeStep`). -/
   optimizer : certified mode = false → OptimizerParts model.runtime st.core st.optimized plan
     (linkExternal model.link)
+  /-- [O] `CERT-OPT` (LV, workflow C W1): in the certified build with `CERTIFIED_OPT`
+  (`--certified-opt`) the optimizer hop is `opt::optimize_certified` (`OptimizeStep`: the gated
+  intraprocedural stages, every change validated), and its output refines its input resumably
+  (`CertOpt.resumable`). It does not apply at the first closure: the top theorems' build
+  (`certifiedMode`, plain `--certified`) does not set `CERTIFIED_OPT` (`certifiedOpt_certifiedMode`),
+  so its optimizer step is the identity and that hop is proved (`StageResumable.refl`).
+  Closing route (lead D3, one trusted checker): every stage `optimize_certified` runs, schedule
+  and remat included, is gated by P1's certificate checker through `take_validated_cut`;
+  `opt_verify::validate_same_cfg` is not on the trusted path and gets no soundness proof. Until
+  the Rust gate switches (P3, after P1's checker PR, by 2026-12-14 06:00 UTC), the remat changes
+  of the certified optimizer rest on this row. Closes 2026-12-15 02:00 UTC with C0+C1 (LV): checker
+  soundness (P1 L3) → `FunCert.toFunSim` → `StageResumable.of_funwise`. -/
+  certOpt : certified mode = true → certifiedOpt mode = true →
+    BeamcCore.Orch.opt.optimize_certified st.core plan = ok (.Ok st.optimized) →
+    StageResumable model.runtime (linkExternal model.link) st.core st.optimized
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
   backend : BackendParts isa reds model block st img obj (linkExternal model.link)
@@ -423,8 +436,8 @@ theorem liftProject_of_program {core : ssa.SsaProgram} {external : Exports}
 
 /-- **The chain below the lift** (proved): from each booted entry, the program `lower_rt` hands to
 instruction selection refines the lifted program resumably, from its entry of the same call to the
-linked entry. In the certified build the optimizer hop is the identity; otherwise it is the chain
-of the optimizer stages (`OptimizerParts.refines`). -/
+linked entry. In the certified build the optimizer hop is the identity, or `CERT-OPT` with
+`CERTIFIED_OPT`; otherwise it is the chain of the optimizer stages (`OptimizerParts.refines`). -/
 theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
     {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {mode : Std.U64} {st : Stages}
@@ -443,8 +456,12 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     unfold OptimizeStep at ran
     by_cases bypass : certified mode = true
     · rw [if_pos bypass] at ran
-      rw [ran.2]
-      exact StageResumable.refl obligations.inputLinks
+      by_cases opt : certifiedOpt mode = true
+      · rw [if_pos opt] at ran
+        exact obligations.certOpt bypass opt ran.2
+      · rw [if_neg opt] at ran
+        rw [ran.2]
+        exact StageResumable.refl obligations.inputLinks
     · rw [if_neg bypass] at ran
       exact (obligations.optimizer (by simpa using bypass)).refines ran
   obtain ⟨A, C, ha, hc, atoms, signatures, exported, hop⟩ :=

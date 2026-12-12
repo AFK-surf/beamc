@@ -118,6 +118,94 @@ def beam.reader.push_u64 (s : String) (v : Std.U64) : Result String := do
     let (digits1, n) ← beam.reader.push_u64_loop0 digits 0#usize v
     beam.reader.push_u64_loop1 s digits1 n
 
+/-- [beamc_core::build_mode::OPT_SCHEDULE]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_SCHEDULE : Std.U32 := 1#u32
+
+/-- [beamc_core::build_mode::OPT_REMAT]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_REMAT : Std.U32 := 2#u32
+
+/-- [beamc_core::build_mode::OPT_UNROLL]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_UNROLL : Std.U32 := 3#u32
+
+/-- [beamc_core::build_mode::OPT_CLEANUP]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_CLEANUP : Std.U32 := 9#u32
+
+/-- [beamc_core::build_mode::OPT_FORWARD]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_FORWARD : Std.U32 := 10#u32
+
+/-- [beamc_core::build_mode::OPT_FOLD]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_FOLD : Std.U32 := 11#u32
+
+/-- [beamc_core::build_mode::OPT_CANON_CMPS]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_CANON_CMPS : Std.U32 := 12#u32
+
+/-- [beamc_core::build_mode::OPT_PEEPHOLE]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_PEEPHOLE : Std.U32 := 13#u32
+
+/-- [beamc_core::build_mode::OPT_GVN]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_GVN : Std.U32 := 14#u32
+
+/-- [beamc_core::build_mode::OPT_LICM]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_LICM : Std.U32 := 15#u32
+
+/-- [beamc_core::build_mode::OPT_SINK]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_SINK : Std.U32 := 16#u32
+
+/-- [beamc_core::build_mode::OPT_TCO]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_TCO : Std.U32 := 17#u32
+
+/-- [beamc_core::build_mode::OPT_BSM_HOIST]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_BSM_HOIST : Std.U32 := 18#u32
+
+/-- [beamc_core::build_mode::OPT_SROA_PHIS]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_SROA_PHIS : Std.U32 := 19#u32
+
+/-- [beamc_core::build_mode::OPT_UNBOX]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_UNBOX : Std.U32 := 20#u32
+
+/-- [beamc_core::build_mode::OPT_STAGE_END]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_STAGE_END : Std.U32 := 21#u32
+
+/-- [beamc_core::build_mode::stage_gated]:
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+def build_mode.stage_gated (stage : Std.U32) : Result Bool := do
+  if stage = build_mode.OPT_SCHEDULE
+  then ok true
+  else ok (stage = build_mode.OPT_REMAT)
+
 /-- [beamc_core::{beamc_core::CompileError}::new]:
     Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
@@ -13797,5 +13885,394 @@ def opt.soft_rt_ok_one (run : opt.OptRun) (i : Std.Usize) : Result Bool := do
       then ok true
       else ok false
   else ok true
+
+/-- [beamc_core::opt::CERT_ROUND_STAGES]
+    Source: 'crates/beamc-core/src/opt.rs' -/
+@[global_simps, irreducible] def opt.CERT_ROUND_STAGES : Std.U32 := 16#u32
+
+/-- [beamc_core::opt::CERT_STAGES]
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def opt.CERT_STAGES : Result Std.U32 := do
+  let i ← opt.SCALAR_ROUNDS * opt.CERT_ROUND_STAGES
+  let i1 ← 7#u32 + i
+  i1 + 7#u32
+
+/-- [beamc_core::opt::cert_round_stage]:
+    Source: 'crates/beamc-core/src/opt.rs' -/
+def opt.cert_round_stage (k : Std.U32) : Result Std.U32 := do
+  match k with
+  | 0#uscalar => ok build_mode.OPT_CANON_CMPS
+  | 1#uscalar => ok build_mode.OPT_FOLD
+  | 2#uscalar => ok build_mode.OPT_CLEANUP
+  | 3#uscalar => ok build_mode.OPT_SCHEDULE
+  | 4#uscalar => ok build_mode.OPT_SROA_PHIS
+  | 5#uscalar => ok build_mode.OPT_UNBOX
+  | 6#uscalar => ok build_mode.OPT_CLEANUP
+  | 7#uscalar => ok build_mode.OPT_SCHEDULE
+  | 8#uscalar => ok build_mode.OPT_PEEPHOLE
+  | 9#uscalar => ok build_mode.OPT_GVN
+  | 10#uscalar => ok build_mode.OPT_CLEANUP
+  | 11#uscalar => ok build_mode.OPT_SCHEDULE
+  | 12#uscalar => ok build_mode.OPT_LICM
+  | 13#uscalar => ok build_mode.OPT_CLEANUP
+  | 14#uscalar => ok build_mode.OPT_SCHEDULE
+  | _ => ok build_mode.OPT_SINK
+
+/-- [beamc_core::opt::cert_stage]:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+def opt.cert_stage (k : Std.U32) : Result Std.U32 := do
+  let i ← opt.SCALAR_ROUNDS * opt.CERT_ROUND_STAGES
+  let rounds_end ← 7#u32 + i
+  if k < 7#u32
+  then
+    match k with
+    | 0#uscalar => ok build_mode.OPT_FOLD
+    | 1#uscalar => ok build_mode.OPT_CLEANUP
+    | 2#uscalar => ok build_mode.OPT_SCHEDULE
+    | 3#uscalar => ok build_mode.OPT_TCO
+    | 4#uscalar => ok build_mode.OPT_BSM_HOIST
+    | 5#uscalar => ok build_mode.OPT_CLEANUP
+    | _ => ok build_mode.OPT_SCHEDULE
+  else
+    if k < rounds_end
+    then
+      let i1 ← k - 7#u32
+      let i2 ← i1 % opt.CERT_ROUND_STAGES
+      opt.cert_round_stage i2
+    else
+      let i1 ← k - rounds_end
+      match i1 with
+      | 0#uscalar => ok build_mode.OPT_CLEANUP
+      | 1#uscalar => ok build_mode.OPT_SCHEDULE
+      | 2#uscalar => ok build_mode.OPT_FORWARD
+      | 3#uscalar => ok build_mode.OPT_UNROLL
+      | 4#uscalar => ok build_mode.OPT_REMAT
+      | 5#uscalar => ok build_mode.OPT_CLEANUP
+      | _ => ok build_mode.OPT_SCHEDULE
+
+/-- [beamc_core::opt::cert_step]:
+    Source: 'crates/beamc-core/src/opt.rs' -/
+def opt.cert_step
+  (f : ssa.SsaFunction) (stage : Std.U32) (st : opt.OptStats) :
+  Result (ssa.SsaFunction × opt.OptStats)
+  := do
+  if stage = build_mode.OPT_SCHEDULE
+  then let (_, f1, st1) ← opt.rewrite.schedule_validated f st
+       ok (f1, st1)
+  else
+    if stage = build_mode.OPT_REMAT
+    then let (_, f1, st1) ← opt.rewrite.remat_validated f st
+         ok (f1, st1)
+    else ok (f, st)
+
+/-- [beamc_core::opt::cert_function]: loop body 0:
+    Source: 'crates/beamc-core/src/opt.rs' -/
+@[rust_loop_body]
+def opt.cert_function_loop.body
+  (f : ssa.SsaFunction) (st : opt.OptStats) (seen : Slice Std.U8) (k : Std.U32)
+  :
+  Result (ControlFlow (ssa.SsaFunction × opt.OptStats × (Slice Std.U8) ×
+    Std.U32) (ssa.SsaFunction × opt.OptStats × (Slice Std.U8)))
+  := do
+  let i ← opt.CERT_STAGES
+  if k < i
+  then
+    let s ← opt.cert_stage k
+    let b ← build_mode.stage_gated s
+    let (f1, st1, seen1) ←
+      if b
+      then
+        do
+        let (f2, st2) ← opt.cert_step f s st
+        let i1 ← lift (UScalar.cast .Usize s)
+        let bits ← Slice.index_usize seen i1
+        let bits1 ←
+          if st2.opt_verify_validated != st.opt_verify_validated
+          then ok (bits ||| 3#u8)
+          else ok bits
+        let bits2 ←
+          if st2.opt_verify_rejected != st.opt_verify_rejected
+          then ok (bits1 ||| 5#u8)
+          else ok bits1
+        let i2 ← lift (UScalar.cast .Usize s)
+        let s1 ← Slice.update seen i2 bits2
+        ok (f2, st2, s1)
+      else ok (f, st, seen)
+    let k1 ← k + 1#u32
+    ok (cont (f1, st1, seen1, k1))
+  else ok (done (f, st, seen))
+
+/-- [beamc_core::opt::cert_function]: loop 0:
+    Source: 'crates/beamc-core/src/opt.rs' -/
+@[rust_loop]
+def opt.cert_function_loop
+  (f : ssa.SsaFunction) (st : opt.OptStats) (seen : Slice Std.U8) (k : Std.U32)
+  :
+  Result (ssa.SsaFunction × opt.OptStats × (Slice Std.U8))
+  := do
+  loop
+    (fun (f1, st1, seen1, k1) => opt.cert_function_loop.body f1 st1 seen1 k1)
+    (f, st, seen, k)
+
+/-- [beamc_core::opt::cert_function]:
+    Source: 'crates/beamc-core/src/opt.rs' -/
+@[reducible]
+def opt.cert_function
+  (f : ssa.SsaFunction) (st : opt.OptStats) (seen : Slice Std.U8) :
+  Result (ssa.SsaFunction × opt.OptStats × (Slice Std.U8))
+  := do
+  opt.cert_function_loop f st seen 0#u32
+
+/-- [beamc_core::opt::optimize_certified_with_stats]: loop body 1:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.optimize_certified_with_stats_loop0_loop0.body
+  (n : Std.Usize) (seen : alloc.vec.Vec Std.U8) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec Std.U32) (v2 : alloc.vec.Vec Std.U32) (s : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if s < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) seen s
+    let i1 ← lift (i &&& 1#u8)
+    let v3 ←
+      if i1 != 0#u8
+      then
+        do
+        let (i2, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) v s
+        let i3 ← i2 + 1#u32
+        ok (index_mut_back i3)
+      else ok v
+    let i2 ← lift (i &&& 2#u8)
+    let v4 ←
+      if i2 != 0#u8
+      then
+        do
+        let (i3, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) v1 s
+        let i4 ← i3 + 1#u32
+        ok (index_mut_back i4)
+      else ok v1
+    let i3 ← lift (i &&& 4#u8)
+    let v5 ←
+      if i3 != 0#u8
+      then
+        do
+        let (i4, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) v2 s
+        let i5 ← i4 + 1#u32
+        ok (index_mut_back i5)
+      else ok v2
+    let s1 ← s + 1#usize
+    ok (cont (v3, v4, v5, s1))
+  else ok (done (v, v1, v2))
+
+/-- [beamc_core::opt::optimize_certified_with_stats]: loop 1:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.optimize_certified_with_stats_loop0_loop0
+  (n : Std.Usize) (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
+  (v2 : alloc.vec.Vec Std.U32) (seen : alloc.vec.Vec Std.U8) (s : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
+  := do
+  loop
+    (fun (v3, v4, v5, s1) => opt.optimize_certified_with_stats_loop0_loop0.body
+      n seen v3 v4 v5 s1)
+    (v, v1, v2, s)
+
+/-- [beamc_core::opt::optimize_certified_with_stats]: loop body 0:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.optimize_certified_with_stats_loop0.body
+  (n : Std.Usize) (st : opt.OptStats) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec Std.U32) (v2 : alloc.vec.Vec Std.U32)
+  (p : ssa.SsaProgram) (i : Std.Usize) :
+  Result (ControlFlow (opt.OptStats × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × ssa.SsaProgram ×
+    Std.Usize) (opt.OptStats × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec String) ×
+    (alloc.vec.Vec ssa.SsaFunction) × (alloc.vec.Vec (Std.U32 × Std.U32 ×
+    Std.U32 × ssa.FuncId)) × (alloc.vec.Vec ssa.LitNode) × (alloc.vec.Vec
+    ssa.FuncId) × (alloc.vec.Vec ssa.SsaRecordDef)))
+  := do
+  let i1 := alloc.vec.Vec.len p.functions
+  if i < i1
+  then
+    let seen ←
+      alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) n 0#u8
+    let (sf, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) p.functions i
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut seen)
+    let (sf1, st1, s1) ← opt.cert_function sf st s
+    let seen1 := deref_mut_back s1
+    let v3 := index_mut_back sf1
+    let (v4, v5, v6) ←
+      opt.optimize_certified_with_stats_loop0_loop0 n v v1 v2 seen1 0#usize
+    let i2 ← i + 1#usize
+    ok (cont (st1, v4, v5, v6, { p with functions := v3 }, i2))
+  else
+    ok (done (st, v, v1, v2, p.atom_table, p.functions, p.exports, p.literals,
+      p.on_load, p.records))
+
+/-- [beamc_core::opt::optimize_certified_with_stats]: loop 0:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.optimize_certified_with_stats_loop0
+  (st : opt.OptStats) (n : Std.Usize) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec Std.U32) (v2 : alloc.vec.Vec Std.U32)
+  (p : ssa.SsaProgram) (i : Std.Usize) :
+  Result (opt.OptStats × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec String) × (alloc.vec.Vec
+    ssa.SsaFunction) × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
+    ssa.FuncId)) × (alloc.vec.Vec ssa.LitNode) × (alloc.vec.Vec ssa.FuncId)
+    × (alloc.vec.Vec ssa.SsaRecordDef))
+  := do
+  loop
+    (fun (st1, v3, v4, v5, p1, i1) =>
+      opt.optimize_certified_with_stats_loop0.body n st1 v3 v4 v5 p1 i1)
+    (st, v, v1, v2, p, i)
+
+/-- [beamc_core::opt::optimize_certified_with_stats]: loop body 2:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def opt.optimize_certified_with_stats_loop1.body
+  (origin : alloc.vec.Vec Std.U32) (j : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len origin
+  if j < i
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        origin j
+    let i1 ← lift (UScalar.cast .U32 j)
+    let j1 ← j + 1#usize
+    let origin1 := index_mut_back i1
+    ok (cont (origin1, j1))
+  else ok (done origin)
+
+/-- [beamc_core::opt::optimize_certified_with_stats]: loop 2:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+@[rust_loop]
+def opt.optimize_certified_with_stats_loop1
+  (origin : alloc.vec.Vec Std.U32) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (origin1, j1) => opt.optimize_certified_with_stats_loop1.body origin1
+      j1)
+    (origin, j)
+
+/-- [beamc_core::opt::optimize_certified_with_stats]:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+def opt.optimize_certified_with_stats
+  (prog : ssa.SsaProgram) :
+  Result (ssa.SsaProgram × opt.OptStats × opt.CertStats)
+  := do
+  let st ← opt.OptStats.Insts.CoreDefaultDefault.default
+  let n ← lift (UScalar.cast .Usize build_mode.OPT_STAGE_END)
+  let v ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  let p ← ssa.SsaProgram.Insts.CoreCloneClone.clone prog
+  let (st1, v1, v2, v3, v4, v5, v6, v7, v8, v9) ←
+    opt.optimize_certified_with_stats_loop0 { st with opt_verify_on := true } n
+      v v v p 0#usize
+  let input_bad ← opt.reds_free_cycles prog
+  let origin ←
+    opt.track_origins (alloc.vec.Vec.new Std.U32)
+      {
+        atom_table := v4,
+        functions := v5,
+        exports := v6,
+        literals := v7,
+        on_load := v8,
+        records := v9
+      } 0#u32
+  let origin1 ← opt.optimize_certified_with_stats_loop1 origin 0#usize
+  let r ←
+    opt.wf.check_program
+      {
+        atom_table := v4,
+        functions := v5,
+        exports := v6,
+        literals := v7,
+        on_load := v8,
+        records := v9
+      }
+  let valid ←
+    match r with
+    | core.result.Result.Ok _ =>
+      do
+      let b ←
+        opt.verify_all
+          {
+            atom_table := v4,
+            functions := v5,
+            exports := v6,
+            literals := v7,
+            on_load := v8,
+            records := v9
+          }
+      if b
+      then
+        let s := alloc.vec.Vec.deref origin1
+        opt.soft_rt_preserved input_bad
+          {
+            atom_table := v4,
+            functions := v5,
+            exports := v6,
+            literals := v7,
+            on_load := v8,
+            records := v9
+          } s
+      else ok false
+    | core.result.Result.Err _ => ok false
+  if valid
+  then
+    ok
+      ({
+         atom_table := v4,
+         functions := v5,
+         exports := v6,
+         literals := v7,
+         on_load := v8,
+         records := v9
+       }, st1,
+      { changed := v1, accepted := v2, rejected := v3, fell_back := false })
+  else
+    let sp ← ssa.SsaProgram.Insts.CoreCloneClone.clone prog
+    ok (sp, { st1 with fell_back := true },
+      { changed := v1, accepted := v2, rejected := v3, fell_back := true })
+
+/-- [beamc_core::opt::optimize_certified]:
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+def opt.optimize_certified
+  (prog : ssa.SsaProgram) (_witness : witness.ProgramWitness) :
+  Result (core.result.Result ssa.SsaProgram CompileError)
+  := do
+  let (p, _, _) ← opt.optimize_certified_with_stats prog
+  ok (core.result.Result.Ok p)
 
 end BeamcCore.Opt

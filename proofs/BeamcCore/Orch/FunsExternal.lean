@@ -36,12 +36,15 @@ def ssa.program.lift_program (prog : BeamcCore.Lift.beam.BeamProgram) :
   | .Ok p => ok (.Ok p)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
-/-- `opt::wf::check_program` (Opt stages): the read-only IR contract check, the one optimizer
-entry the certified build still runs. -/
+/-- `opt::wf::check_program` (Opt stages): the read-only IR contract check the certified build
+runs before `opt::optimize_certified`. -/
 def opt.wf.check_program := BeamcCore.Opt.opt.wf.check_program
 
 /-- `opt::optimize_program` (Opt stages). -/
 def opt.optimize_program := BeamcCore.Opt.opt.optimize_program
+
+/-- `opt::optimize_certified` (Opt stages): the certified build's optimizer. -/
+def opt.optimize_certified := BeamcCore.Opt.opt.optimize_certified
 
 /-- `lower_rt::lower_program_mode` (LowerRt slice). -/
 def lower_rt.lower_program_mode := BeamcCore.LowerRt.lower_rt.lower_program_mode

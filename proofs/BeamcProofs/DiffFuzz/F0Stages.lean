@@ -7,7 +7,8 @@ Executable only; nothing here is a proof.
 
 Each stage is exactly the `CompileSpec` step it instantiates: `decode_module` of each raw module,
 `take_reflection_chunks` (`stripReflection`), `lift_program`, the certified optimizer step
-(`wf::check_program`, then the identity), `lower_program_mode` in the certified mode, the
+(`wf::check_program`, then the identity, or `optimize_certified` when the mode sets
+`CERTIFIED_OPT`), `lower_program_mode` in the certified mode, the
 re-check of the lowered program (`recheck_lowered`) and
 `select_and_validate_with_external` with `extra` (the non-extracted `extra_external`, from the
 Rust run).
@@ -56,7 +57,9 @@ def stages (target : BeamcCore.Opt.Target) (raw : List (Slice Std.U8)) (extra : 
   let beam : BeamcCore.Lift.beam.BeamProgram := { modules := vec modules }
   let core ← ok? "lift_program" (BeamcCore.Lift.ssa.program.lift_program beam)
   let _ ← ok? "wf.check_program" (BeamcCore.Orch.opt.wf.check_program core)
-  let optimized := core
+  let optimized ← if BeamcProofs.Top.certifiedOpt BeamcProofs.Top.certifiedMode then
+      ok? "optimize_certified" (BeamcCore.Orch.opt.optimize_certified core witness)
+    else pure core
   let low ← ok? "lower_program_mode"
     (BeamcCore.LowerRt.lower_rt.lower_program_mode optimized target BeamcProofs.Top.certifiedMode)
   let _ ← ok? "recheck_lowered" (BeamcCore.Orch.recheck_lowered low)
