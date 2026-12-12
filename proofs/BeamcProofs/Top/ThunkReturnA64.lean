@@ -14,10 +14,10 @@ stack and `bl`s the thunk; after the `bl` the compiled code reloads `SP`, `x26` 
   `ctx`'s `heap_top` / `reds_left` / `saved_sp` / `saved_pc` written with the call op's `x26` /
   `x27` / `SP` and `ra` (`a64RtSaved`), `SP` the OS stack's, every other register (but the scratch
   `x16`) the call op's;
-* **returns** (`A64RtReturn`): every native edge from the entry returns to `ra` in the state of
-  some `RowSat` successor `s'` of the call op under the callee's row: the registers related but
-  `x26` / `x27` / `SP`, whose values `s'` has are in `ctx`'s `heap_top` / `reds_left` /
-  `saved_sp`;
+* **returns** (`A64RtReturn`): every native edge from the entry is a return in the state of some
+  `RowSat` successor `s'` of the call op under the callee's row: to `ra` with the registers related
+  but `x26` / `x27` / `SP`, whose values `s'` has are in `ctx`'s `heap_top` / `reds_left` /
+  `saved_sp` (a row resuming at the next op), or at the restart op related (as on x86-64);
 * **never returns from the instance** at the entry, and **terminates** (as on x86-64).
 
 The post-`bl` reloads are compiled code, run by the engine (not trusted). `GrowStack` keeps its own
@@ -58,17 +58,20 @@ def A64RtEnter (mabi : Abi) (osOff : Nat) (ms1 : State W) (ra : Nat) (t : A64St)
 def a64RtOpen (m : MState) (x : A64St) : MState :=
   ((m.set 26 (x.x 26)).set 27 (x.x 27)).set 31 x.sp
 
-/-- A return to compiled code from the thunk of `c` entered at `ms1` (AArch64): at `ra`, in the
-state of a `RowSat` successor `s'` of `ms1` under `c`'s row but `x26` / `x27` / `SP`, which `ctx`
-holds. -/
+/-- A return to compiled code from the thunk of `c` entered at `ms1` (AArch64), in the state of a
+`RowSat` successor `s'` of `ms1` under `c`'s row: a row that resumes at the next op returns to `ra`
+(the reloads after the `bl`) related but `x26` / `x27` / `SP`, which `ctx` holds; a restart lands at
+its op related (as on x86-64). -/
 def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (ra : Nat) (out : Trace) (v : EventState A64St W) : Prop :=
   ∃ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseRuntimeEvents out = eraseRuntimeEvents tr ∧ v.world = s'.proc.world ∧
-    v.cpu.pc = ra ∧ RegsRel (a64RtOpen s'.m v.cpu) v.cpu ∧
-    ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .savedSp = s'.m.regs 31 ∧
-    ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .heapTop = s'.m.regs 26 ∧
-    ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .redsLeft = s'.m.regs 27
+    match (tbl.row c).resumes with
+    | .next => v.cpu.pc = ra ∧ RegsRel (a64RtOpen s'.m v.cpu) v.cpu ∧
+        ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .savedSp = s'.m.regs 31 ∧
+        ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .heapTop = s'.m.regs 26 ∧
+        ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .redsLeft = s'.m.regs 27
+    | .restart => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
 
 /-- **`THUNK-RETURN-A64`**: the runtime at the entry of every `CallRt` thunk (`sym c`, the symbol
 of the `bl`'s relocation; `ra` the address after it; `osOff` the `ctx` offset of the OS stack pointer). -/

@@ -316,4 +316,107 @@ theorem a64_rtReload {code : List Std.U8} {relocs : List Reloc} {costs : Nat →
       Function.update_of_ne (by decide), hv.x17]
     simp [a64RtOpen, MState.set, Function.update]
 
+theorem A64CallRtSite.reloc {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {mabi : Abi} {p osOff : Nat} {S : String} (site : A64CallRtSite code relocs costs mabi p osOff S) :
+    RelocAtA64 relocs (p + 32) S := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, _, _⟩ := site
+  exact h
+
+variable {runtime : Runtime W} {mabi : Abi} {prog : Prog} {tbl : AbiTable W} {ret : Nat}
+  {dep : Nat → Nat → Bool} {start : Nat → Nat → Bool}
+
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents) in
+/-- **A runtime call site's block** (AArch64): the nine words to the thunk entry are the lane, the
+entry the exit; each native edge there is a return `THUNK-RETURN-A64` allows: at the reloads after
+the `bl` (a block start ahead of the next op's: `a64_rtReload`) or at a restart op, the `rtCall`
+edge to its `RowSat` successor; an end there is `MachEv`'s end at the call op. -/
+theorem rtSite_planA64 {sym : Callee → String} {osOff : Nat}
+    (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym osOff)
+    {ms : State W} {c : Callee} {x : A64St}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (rel : A64Rel mabi prog ms x) (top : TopRetA64 mabi dep prog ms)
+    (facts : TopFactsA64 dep prog ms) (allStart : ∀ f k, start f k = true)
+    (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
+    (csok : CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms)
+    (site : A64CallRtSite code relocs costs mabi x.pc osOff (sym c))
+    (reload : A64RtReloadAt code relocs costs mabi (x.pc + 36))
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) = x.pc + 52)
+    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc) (entry0 : ∀ f, dep f 0 = false)
+    (restart : ∀ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → TopRetA64 mabi dep prog s' ∧ (s'.m.regs 31).toNat % 16 = 0) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n
+        ⟨x, ms.proc.world⟩ u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨u, run, upc, enter⟩ := a64_callRt_enter (reds := reds) (abi := abi) quiet pcOf site rfl
+    rel.match_.2 rel.ctx
+  refine ⟨9, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
+  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c (x.pc + 32) site.reloc u ms upc running hc csok
+    (by rw [show x.pc + 32 + 4 = x.pc + 36 by omega]; exact enter)
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
+  · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
+    have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms tr s' :=
+      MachEvStep.rtCall running hc csok rs
+    have rs0 := rs
+    obtain ⟨hres, hout, htop, hlo, henv, -, -, -, hctxA, hctxR, -, -, -, -, w₁, -, hsig, -, hsep⟩ :=
+      rs
+    have pending' : s'.proc.pendingExit = none := by
+      split at hsig
+      · obtain ⟨msgs, e, hs, -, -, hpe⟩ := hsig
+        rw [hpe, pending, noExit _ _ _ _ hs]; rfl
+      · rw [hsig.2.2, pending]
+    have ctx' : s'.m.regs 28 = s'.proc.ctxAddr := by
+      have := hctxR; simp only [Arch.a64] at this; rw [this, hctxA]; exact rel.ctx
+    have block : A64Block code relocs costs mabi prog ret dep start v s' [] := by
+      cases hR : (tbl.row c).resumes with
+      | next =>
+        rw [hR] at hres hret
+        obtain ⟨hpc', hfunc, hframes, hent, hsp⟩ := hres
+        obtain ⟨vpc, hv, ss, ht, rl⟩ := hret
+        have sp' : s'.m.regs 31 = ms.m.regs 31 := hsp
+        obtain ⟨y, runy, ypc, zoneY, regsY⟩ := a64_rtReload (v := v.cpu)
+          (by rw [vpc]; exact reload) hv ctx' ss ht rl
+        have addr' : opAddrOf prog s'.func s'.m.pc = v.cpu.pc + 16 := by
+          rw [hfunc, hpc', next, vpc]
+        refine ⟨rfl, Or.inr (Or.inr (Or.inr ⟨hout, pending', ?_, ?_, allStart _ _, hvw,
+          addr' ▸ zoneY, y, addr' ▸ runy,
+          ⟨⟨by rw [ypc, addr'], regsY⟩, ctx', ?_, ?_, hsep rel.sep⟩⟩))⟩
+        · obtain ⟨b, lo, hi, ch, room, hsp0⟩ := top
+          refine ⟨b, by rw [hlo]; exact lo, by rw [htop]; exact hi, by rw [htop, hframes]; exact ch,
+            fun h => ?_, ?_⟩
+          · rw [hfunc, hpc', depth] at h
+            rw [hlo, hfunc, hframes]; exact room h
+          · rw [sp', hfunc, hpc', hframes, depth]; exact hsp0
+        · obtain ⟨-, hent0, hal⟩ := facts
+          refine ⟨henv, fun h => ?_, by show (s'.m.regs 31).toNat % 16 = 0; rw [sp']; exact hal⟩
+          rw [hfunc, hpc', depth] at h
+          rw [hent]; exact hent0 h
+        · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
+          rw [sp', hlo]; exact rel.stackLo
+        · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
+          rw [sp', htop]; exact rel.stackTop
+      | restart =>
+        obtain ⟨top', al'⟩ := restart tr s' rs0 hR
+        rw [hR] at hres hret
+        obtain ⟨hpc0, hframes, hent, -, -⟩ := hres
+        obtain ⟨vpc, regs'⟩ := hret
+        have hd0 : dep s'.func s'.m.pc = false := by rw [hpc0]; exact entry0 _
+        have top'' := top'
+        obtain ⟨b, lo, hi, -, -, hsp0⟩ := top'
+        rw [hframes, hd0] at hsp0
+        simp only [Bool.false_eq_true, ↓reduceIte, actSpA64] at hsp0
+        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨vpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, top'', ?_,
+          allStart _ _, hvw⟩⟩
+        · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
+          rw [hsp0]; omega
+        · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
+          rw [hsp0]; omega
+        · refine ⟨henv, fun h => ?_, al'⟩
+          rw [hd0] at h; cases h
+    exact ⟨1, tr ++ [], s', [], by omega, RelSeg.cons edge (.nil _), block, by
+      simp only [List.nil_append, List.append_nil]; exact erased⟩
+  · obtain ⟨last, hE, same⟩ := ends out final ended
+    exact ⟨0, [], ms, last, .nil _, BeamcProofs.Top.EndsUpTo.exact hE, by simpa using same⟩
+
 end BeamcProofs.Top
