@@ -2,7 +2,7 @@
 """Put the headline measurement together (`run.sh`).
 
 usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <mutants.json>
-                  <summary.txt> <functions-alone.tsv>
+                  <summary.txt> <functions-alone.tsv> <programs.json>
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 Two numbers, named for what they are:
@@ -22,22 +22,29 @@ Two numbers, named for what they are:
   another module is lowered as the single-module build lowers it, not resolved in OTP). What
   the build side already gets through: an upper bound on the headline while the theorem is not
   closed, never counted in it.
+- programs (`programs.py`): entry programs (programs.tsv) the certified build makes into an
+  executable that runs and prints what `erl` prints on the same entry: k of n, every entry's
+  verdict and the build's own message when it refuses.
 Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept
 (summary `mut esc S/s, L/l`: selection escapes S of s mutants, lower_rt escapes L of l mutants;
 both are measured or the whole headline is not measured, so `0/1.6M` is a count, never a gap),
 and `unlock` (greedy): which rejection class, fixed next, makes the most modules / applications
 fully accepted by the census (every class of every function, `functions.tsv`'s last column).
 No number here includes the lift stage: the census lists it but only runs lift_program, with no
-lift fragment check (NOT_CHECKED); the summary says so (`build side N (k fn, no lift)`).
+lift fragment check (NOT_CHECKED); the summary says so (`per-module N/M (k fn, no lift)`).
+Since the driver no longer refuses `--certified` (the strict linear checker runs in the certified
+build), per-module is what the driver compiles; build_side stays in the JSON beside it, with
+`build_side_equals_driver` saying whether the two module sets agree.
 """
 import collections, json, sys
 
-raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p = sys.argv[1:9]
+raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p, prog_p = sys.argv[1:10]
 raw = json.load(open(raw_p))
 truth = json.load(open(truth_p))
 proved = json.load(open(proved_p))
 prov = json.load(open(prov_p))
 mut = json.load(open(mut_p))
+programs = json.load(open(prog_p))
 
 census = [s["stage"] for s in raw["stages"]]
 per_function = {s["stage"]: s["per_function"] for s in raw["stages"]}
@@ -227,6 +234,8 @@ out = {
                           "the module alone (functions-alone.tsv), the program the single-module build "
                           "compiles: a call to another module is not resolved to its definition there",
             "modules_list": build_side,
+            "build_side_equals_driver": build_side == sorted(
+                u["unit"][len("mod:"):] for u in truth["modules"]["units"] if u["compiled"]),
         },
         "definition": truth["modules"]["definition"] + "; functions exclude module_info/0,1. The build "
                       "side's result only: not counted in the headline until the theorem is closed",
@@ -243,6 +252,7 @@ out = {
         "rows": unlock_rows,
         "top_classes_by_modules": [{"class": c, "modules": k} for c, k in class_modules.most_common(15)],
     },
+    "programs": programs,
     "mutation_escapes": mut,
     "counts": {
         "modules_input": raw["modules_input"],
@@ -265,11 +275,12 @@ def si(n):
 
 t = truth["apps"]
 pm = truth["modules"]
-summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn, no lift) · apps {}/{} · OTP {} · mut esc {}/{}, {}/{}".format(
+summary = "headline {} · thm {} · per-module {}/{} ({} fn, no lift) · apps {}/{} · OTP {} · prog {}/{} · mut esc {}/{}, {}/{}".format(
     headline["functions"], "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
-    pm["compiled"], pm["total"], pm["functions_compiled"], len(build_side), sum(fn_count[m] for m in build_side),
+    pm["compiled"], pm["total"], pm["functions_compiled"],
     t["compiled"], t["total"],
     "ok" if whole["compiled"] else "rejected",
+    programs["passed"], programs["total"],
     mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
     mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
 if len(summary) > 140:
