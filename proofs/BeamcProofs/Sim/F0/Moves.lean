@@ -659,6 +659,25 @@ theorem movesSrc_ok {arch : Arch} {abi : Abi} {prog : Prog} {g : Nat} (archOk : 
     back_ok archOk (ok op (List.mem_cons_self ..))
       (movesSrc_ok archOk (fun o h => ok o (List.mem_cons_of_mem _ h)) lok)
 
+/-- A `ctx` word other than the x registers is untouched by the moves. -/
+theorem untouched_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W} {lim : Nat}
+    (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim) {f : CtxField}
+    (notX : ∀ i, f ≠ .xReg i) : Untouched arch abi prog s (ctxA abi s f) := by
+  obtain ⟨fits, -, outside⟩ := env.ctxw f (ctxReal_of_notX notX)
+  have lo := env.lo
+  have room := env.room
+  refine ⟨fits, ?_, fun i hi => ?_⟩
+  · omega
+  · have ap := abiOk.apart f (.xReg i) (notX i) (ctxReal_of_notX notX) hi
+    have small1 := abiOk.small f (ctxReal_of_notX notX)
+    have small2 := abiOk.small (.xReg i) hi
+    have c := s.proc.ctxAddr.isLt
+    obtain ⟨fits2, -, -⟩ := env.ctxw (.xReg i) hi
+    simp only [ctxA, BitVec.toNat_add, BitVec.toNat_ofNat] at fits fits2 ⊢
+    rw [Nat.mod_eq_of_lt (show abi.ctxOff f < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show abi.ctxOff (.xReg i) < 2 ^ 64 by omega)] at *
+    omega
+
 /-- **A `Moves` run.** Covered moves laid out from the current op run as local `MachEv` steps
 with no events. Only the machine part changes; the pinned registers, the constants and the heap
 view are kept, every untouched word is kept, and every certified location's final word is the
@@ -690,6 +709,7 @@ theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     let s1 : MachEv.State W := { s with m := moveEff op s.m }
     have e1 : MachEvStep arch abi prog tbl runtime s [] s1 :=
       .localOp running hops (moveEff_step okOp at0)
+        (untouched1 _ (untouched_ctx abiOk env (f := .heapLimit) (fun _ h => by cases h)))
     have spP : arch.spReg ∈ pinned arch := by simp [pinned]
     have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
     have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]

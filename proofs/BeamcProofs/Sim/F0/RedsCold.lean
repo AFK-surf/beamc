@@ -178,7 +178,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have envS := machRel_moveEnv rel
   -- The cold label and the moves before the call.
   have eLab : MachEvStep arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
-    .localOp rel.running hops (.label (by rw [hkc]; exact hlc))
+    .localOp rel.running hops (.label (by rw [hkc]; exact hlc)) (.of_mem rfl)
   have deLab : Det arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
     step_local' (s := { s with m := mc }) pok rel.running hops (.label (by rw [hkc]; exact hlc))
   have envL : MoveEnv arch abi prog ({ s with m := mc.adv } : MachEv.State W)
@@ -246,13 +246,13 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have eJ : MachEvStep arch abi prog tbl runtime { sy with m := m2 } [] { sy with m := m2.goto p } :=
     .localOp cr.running (by rw [funcY]; exact hops)
       (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
-        hgl)
+        hgl) (.of_mem rfl)
   have deJ : Det arch abi prog tbl runtime { sy with m := m2 } [] { sy with m := m2.goto p } :=
     step_local' (s := { sy with m := m2 }) pok cr.running (by rw [funcY]; exact hops)
       (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
         hgl)
   have eB : MachEvStep arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
-    .localOp cr.running (by rw [funcY]; exact hops) (.label hback)
+    .localOp cr.running (by rw [funcY]; exact hops) (.label hback) (.of_mem rfl)
   have deB : Det arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
     step_local' (s := { sy with m := m2.goto p }) pok cr.running (by rw [funcY]; exact hops) (.label hback)
   have eta : ({ sy with m := m3 } : MachEv.State W) = { s with m := m3, proc := sy.proc } :=
