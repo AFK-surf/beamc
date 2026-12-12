@@ -149,4 +149,91 @@ theorem entry_names_spec {m : BeamModule} {nv : alloc.vec.Vec U32} (h : beam.val
     exact ⟨(Option.some.inj at').symm, fun i lt => absurd lt (by simp)⟩
   · simp at at'
 
+/-- **What `validate_module` guarantees of an export** (given that each label is defined once): it
+points at the entry label after a `func_info` of its arity, and that `func_info`'s name (when an atom)
+has the export's name. -/
+theorem validated_export_entry {m : BeamModule} (hv : beam.validate.validate_module m = ok (.Ok ()))
+    (unique : ∀ (i j : Usize) (l : U32), beam.validate.label_of m i = ok (some l) →
+      beam.validate.label_of m j = ok (some l) → i = j)
+    {e : ExportEntry} (mem : e ∈ m.exports.val) :
+    ∃ (i : Usize) (ins : BeamInstr) (n : U64) (i1 : Usize) (l : U32),
+      m.code.val[i.val]? = some ins ∧ ins.opcode = beam.opcodes.OP_FUNC_INFO ∧
+      ins.args.val[2]? = some (.Unsigned n) ∧ i1.val = i.val + 1 ∧
+      beam.validate.label_of m i1 = ok (some l) ∧ l.val = e.label.val ∧
+      (UScalar.cast .U32 n).val = e.arity.val ∧
+      ∀ a : U32, ins.args.val[1]? = some (.Atom a) → m.atoms.val[a.val]? = m.atoms.val[e.fun_atom.val]? := by
+  obtain ⟨ea, table, eaLen, entries, conf⟩ := validate_exports hv
+  have ie := entries e mem
+  unfold beam.validate.is_entry at ie
+  obtain ⟨li, hli, ie⟩ := (bind_ok_iff _ _ _).mp ie
+  have liv : li.val = e.label.val := by rw [← Result.ok_injective hli]; exact cast_u32_usize _
+  dsimp only at ie
+  split at ie
+  · rename_i inside
+    have insideV : e.label.val < ea.val.length := by
+      have : li.val < (Slice.len (alloc.vec.Vec.deref ea)).val := inside
+      rw [Slice.len_val] at this; simp [Slice.length] at this; omega
+    obtain ⟨i2, hi2, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i3, hi3, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨h3, i3eq⟩ := slice_index_ok hi3
+    obtain ⟨i4, hi4, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i5, hi5, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i6, hi6, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    have eqv : i4 = i6 := by simpa using Result.ok_injective ie
+    have i2v : i2.val = e.label.val := by rw [← Result.ok_injective hi2]; exact cast_u32_usize _
+    have i4v : i4.val = i3.val := by
+      rw [← Result.ok_injective hi4]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have i5v : i5.val = e.arity.val := by
+      rw [← Result.ok_injective hi5]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have sum := UScalar.add_equiv i5 1#u64
+    rw [hi6] at sum
+    simp at sum
+    have i6v : i6.val = i5.val + 1 := by omega
+    have vAt : ea.val[e.label.val]? = some i3 := by
+      have : (alloc.vec.Vec.deref ea).val[i2.val]? = some i3 := by
+        rw [i3eq]; exact List.getElem?_eq_getElem h3
+      simpa [i2v] using this
+    have i3v : i3.val = e.arity.val + 1 := by rw [← i4v, eqv, i6v, i5v]
+    have vne : i3 ≠ 0#u32 := by
+      intro z
+      have : i3.val = 0 := by rw [z]; rfl
+      omega
+    obtain ⟨i, ins, n, i1, l', insAt, op, arg2, next, lab, l'v, val⟩ := table e.label.val i3 vAt vne
+    obtain ⟨insIn, rfl⟩ := vec_index_ok insAt
+    have nextV := add_one_val next
+    have valSum := UScalar.add_equiv (UScalar.cast .U32 n) 1#u32
+    rw [val] at valSum
+    obtain ⟨_, cv, _⟩ := valSum
+    have one : (1#u32).val = 1 := rfl
+    refine ⟨i, m.code.val[i.val], n, i1, l', List.getElem?_eq_getElem insIn, op, ?_, nextV, lab, l'v,
+      by omega, fun a hA => ?_⟩
+    · obtain ⟨arg2In, arg2Eq⟩ := vec_index_ok arg2
+      simpa using (List.getElem?_eq_getElem arg2In).trans (congrArg some arg2Eq.symm)
+    · -- the entry-name table at the label is this `func_info`'s name
+      obtain ⟨ids, nv, hname, hnv, named⟩ := conformance_exports conf
+      obtain ⟨nvLen, spec⟩ := entry_names_spec hnv
+      obtain ⟨own, ownIn, _, w, idsOwn, idsFa⟩ := named e mem
+      have labelIn : e.label.val < nv.val.length := by rw [nvLen, ← eaLen]; exact insideV
+      have nvAt := ownIn labelIn
+      have here : EntryAt m i.val e.label.val a :=
+        ⟨_, List.getElem?_eq_getElem insIn, op, hA, i1, l', nextV, lab, l'v⟩
+      rcases spec e.label.val own nvAt with ⟨_, none⟩ | ⟨i', e'⟩
+      · exact absurd here (none i.val a)
+      · obtain ⟨ins', ins'At, _, arg1', j1, l2, j1v, lab2, l2v⟩ := e'
+        have ll : l2 = l' := UScalar.eq_of_val_eq (l2v.trans l'v.symm)
+        subst ll
+        have jj := unique j1 i1 l2 lab2 lab
+        subst jj
+        have ii : i' = i.val := by omega
+        subst ii
+        rw [List.getElem?_eq_getElem insIn] at ins'At
+        obtain rfl := Option.some.inj ins'At
+        rw [hA] at arg1'
+        have := Option.some.inj arg1'
+        injection this with aOwn
+        subst aOwn
+        have same := NameIds.name_ids_same hname a.val e.fun_atom.val w idsOwn idsFa
+        simpa using same
+  · simp at ie
+
 end BeamcProofs.Frontend

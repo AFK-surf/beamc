@@ -272,6 +272,7 @@ theorem first_bad_export_loop_ok {t : Slice ExportEntry} {ea : Slice Std.U32} :
 arity, and after `check_conformance` accepted it.** -/
 theorem validate_exports {m : BeamModule} (h : beam.validate.validate_module m = ok (.Ok ())) :
     ∃ ea : alloc.vec.Vec Std.U32, EntryTable m ea.val ∧
+      ea.val.length = (UScalar.cast .Usize m.label_count).val ∧
       (∀ e ∈ m.exports.val, beam.validate.is_entry (alloc.vec.Vec.deref ea) e.label e.arity = ok true) ∧
       beam.validate.check_conformance m = ok (.Ok ()) := by
   unfold beam.validate.validate_module at h
@@ -286,7 +287,7 @@ theorem validate_exports {m : BeamModule} (h : beam.validate.validate_module m =
       obtain ⟨r2, hr2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       obtain ⟨cf2, hcf2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       rcases branch_ok_cases hcf2 with ⟨v2, rfl, rfl⟩ | ⟨e2, rfl, rfl⟩
-      · refine ⟨ea, (check_code_table hr).1, ?_, by cases v2; exact hr2⟩
+      · refine ⟨ea, (check_code_table hr).1, (check_code_table hr).2, ?_, by cases v2; exact hr2⟩
         -- `check_entry_tables`: no bad export
         unfold beam.validate.check_entry_tables at hr1
         obtain ⟨out, hout, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1
