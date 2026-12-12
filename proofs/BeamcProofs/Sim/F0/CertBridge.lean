@@ -531,7 +531,43 @@ theorem op_ok {k : Usize} {o : Option mach.MachOp} (h : mach_verify.cert.Fx.op x
 
 theorem exit_ops_ok {p : Usize} {o : Option Usize} (h : mach_verify.cert.Fx.exit_ops x p = .ok o) :
     o.map (·.val) = (absFx x arch).exitOps p.val := by
-  sorry
+  unfold mach_verify.cert.Fx.exit_ops at h
+  show _ = exitOpsB x.mf.ops.val x.frame.val p.val
+  unfold exitOpsB
+  split at h
+  · rename_i hf
+    have hf' : x.frame.val = 0 := by have := (UScalar.eq_equiv _ _).mp hf; simpa using this
+    have h' := (Result.ok_injective h).symm
+    rw [h', if_pos hf']
+    rfl
+  · rename_i hf
+    have hf' : x.frame.val ≠ 0 := fun q => hf ((UScalar.eq_equiv _ _).mpr (by simpa using q))
+    rw [if_neg hf']
+    obtain ⟨oo, hoo, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [← op_ok hoo]
+    cases oo with
+    | none => have h' := (Result.ok_injective h).symm; rw [h']; rfl
+    | some mo =>
+      cases mo
+      case FrameExit fr =>
+        obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hcv : c.val = fr.val := by rw [lift_ok hc]; exact U32.cast_U64_val_eq fr
+        split at h
+        · rename_i he
+          have hev : c.val = x.frame.val := by rw [he]
+          obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hi1v := add1_ok _ _ hi1
+          have h' := (Result.ok_injective h).symm
+          rw [h']
+          simp only [Option.map_some]
+          rw [if_pos (by omega), hi1v]
+        · rename_i he
+          have hev : c.val ≠ x.frame.val := fun q => he (UScalar.eq_of_val_eq q)
+          have h' := (Result.ok_injective h).symm
+          rw [h']
+          simp only [Option.map_none]
+          rw [if_neg (by omega)]
+      all_goals (have h' := (Result.ok_injective h).symm; rw [h']; rfl)
 
 theorem row_raw {i : Usize} {o : Option RRow} (h : mach_verify.cert.Fx.row x i = .ok o) :
     o = x.cert.rows.val[i.val]? := by
