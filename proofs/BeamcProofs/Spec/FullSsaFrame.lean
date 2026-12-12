@@ -521,6 +521,7 @@ def fExecTerm (runtime : Runtime World) (p : Program) (s : State World) :
     match timeout.read s.frame.regs with
     | some val => fWaitTimeout runtime s resume val
     | none => .stuck
+  | .recvWaitForever resume => fWaitTimeout runtime s resume (.atom runtime.infinityAtom)
   | .checkReductions cost =>
     let (tr, next) := s.charge runtime cost
     .ofState tr next.advance
@@ -551,6 +552,7 @@ theorem execTerm_eq (runtime : Runtime World) (p : Program) (s : State World) (t
   case callClosure => fsplit <;> first | rfl | exact callFun_eq _ _ _ _ _ _ _
   case callApply => fsplit <;> first | rfl | exact apply_eq _ _ _ _ _ _ _
   case recvWait => fsplit <;> first | rfl | exact waitTimeout_eq _ _ _ _
+  case recvWaitForever => exact waitTimeout_eq _ _ _ _
   case checkReductions => rfl
   case ret => fsplit <;> first | rfl | exact returnValues_eq _ _
   case retMany => fsplit <;> first | rfl | exact returnValues_eq _ _
