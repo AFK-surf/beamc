@@ -638,11 +638,16 @@ fn f0_builtin_matches_the_list() {
         ("erlan", "get_module_info", 1),
         ("lists", "get_module_info", 1),
         ("erlang", "module_info", 1),
+        ("erlang", "display", 0),
+        ("erlang", "display", 2),
+        ("erlang", "displa", 1),
+        ("erlang", "display_string", 1),
+        ("io", "display", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(F0_BUILTINS.len(), 2);
+    assert_eq!(F0_BUILTINS.len(), 3);
 }
 
 #[test]

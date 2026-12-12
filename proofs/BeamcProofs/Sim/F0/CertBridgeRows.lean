@@ -2487,13 +2487,43 @@ theorem f0_builtin_ok {atoms : List String} {mi fi : Nat} {sm sf : String} {s1 s
         have hn1' : n.val ≠ 1 := fun c => hn1 (i1.mpr c)
         simp [hsm, hsf, hn1', i2]
     · rw [if_neg (fun c => hsf (e2.mp c))] at h
-      have : b = false := by simpa using h.symm
-      subst this
-      simp [hsf]
+      have l3 : (toStr "display").val = beamc_core.utf8Bytes "display" := by
+        first | rfl | decide +kernel
+      obtain ⟨a5, ha5, h⟩ := bind_ok_iff.mp h
+      obtain ⟨c3, hc3, h⟩ := bind_ok_iff.mp h
+      have ea5 := Result.ok_injective ha5
+      subst ea5
+      try (rw [hc3] at h
+           obtain ⟨c3', hc3', h⟩ := bind_ok_iff.mp h
+           have ec := Result.ok_injective hc3'
+           subst ec)
+      have e3 := str_cmp_iff v3 l3 hc3
+      have i1 : n = 1#usize ↔ n.val = 1 := ⟨fun e => by subst e; rfl, fun e => UScalar.eq_of_val_eq (by simpa using e)⟩
+      by_cases hsd : sf = "display"
+      · rw [if_pos (e3.mpr hsd)] at h
+        have : b = decide (n = 1#usize) := by simpa using h.symm
+        subst this
+        simp [hsm, hsd, i1]
+      · rw [if_neg (fun c => hsd (e3.mp c))] at h
+        have : b = false := by simpa using h.symm
+        subst this
+        simp [hsf, hsd]
   · rw [if_neg (fun c => hsm (e1.mp c))] at h
     have : b = false := by simpa using h.symm
     subst this
     simp [hsm]
+
+/-- The extracted checker admits `erlang:display/1` (the certified hello world's only call): read
+through an atom table naming `erlang` and `display`, `f0_builtin` answers `true`. -/
+theorem f0_builtin_display {atoms : List String} {mi fi : Nat} {s1 s3 : Str} {n : Usize} {b : Bool}
+    (hm : atoms[mi]? = some "erlang") (hf : atoms[fi]? = some "display")
+    (hs1 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "erlang" = .ok s1)
+    (hs3 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "display" = .ok s3)
+    (hn : n.val = 1) (h : mach_verify.linear.table.f0_builtin s1 s3 n = .ok b) : b = true := by
+  rw [f0_builtin_ok hm hf hs1 hs3 h]
+  unfold isF0Builtin
+  rw [hm, hf, hn]
+  decide
 
 theorem atom_word {a : U32} {t : U64} (h : BeamcCore.MachVerify.abi.encode_atom a = .ok t) :
     t.val = a.val * 64 + 11 := by
