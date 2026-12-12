@@ -100,9 +100,9 @@ theorem op_kind_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (fi : Std.Usiz
   have hi1v : i1.val = s.first.val := by
     rw [← (Result.ok_injective hi1 : UScalar.cast .Usize s.first = i1)]; exact cast_val _
   obtain ⟨pmf, hpmf, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨-, hpmfv⟩ := vidx hpmf
+  obtain ⟨_hpml, hpmfv⟩ := vidx hpmf
   rw [hfv] at hpmfv
-  subst hpmfv
+  subst pmf
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro l hl
     have hlen : s.first.val < f.ops.val.length := (List.getElem?_eq_some_iff.mp hl).1
@@ -279,7 +279,7 @@ theorem row_true (prog : BeamcCore.Mach.mach.PhysMachProgram)
           · exact hall row hrowEq j hj hl
           · subst hj
             rw [← hsv]
-            simp only [Bool.and_eq_true] at hrest
+            try simp only [Bool.and_eq_true] at hrest
             obtain ⟨hrest, hb1t⟩ := hrest
             subst hb1t
             exact ⟨step_ok s b i1 hb hi1 (by simpa only [Bool.and_eq_true] using hrest),
@@ -386,19 +386,24 @@ step (LV's `BranchKind`, #1362). -/
 theorem verify_certified_opKinds (prog : BeamcCore.Mach.mach.PhysMachProgram)
     (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
     (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
-    (∀ i f v j st l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+    (∀ (i : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
+      (st : encode.verify.Step) l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
       v.val[j]? = some st → f.ops.val[st.first.val]? = some (.Label l) →
       st.kind = encode.verify.STEP_OP) ∧
-    (∀ i f v j st d l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+    (∀ (i : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
+      (st : encode.verify.Step) d l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
       v.val[j]? = some st → f.ops.val[st.first.val]? = some (.PrimDesc d l) →
       st.kind = encode.verify.STEP_PRIM) ∧
-    (∀ i f v j st y sp, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+    (∀ (i : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
+      (st : encode.verify.Step) y sp, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
       v.val[j]? = some st → f.ops.val[st.first.val]? = some (.CallRt y sp) →
       st.kind = encode.verify.STEP_RT) ∧
-    (∀ i f v j st l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+    (∀ (i : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
+      (st : encode.verify.Step) l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
       v.val[j]? = some st → f.ops.val[st.first.val]? = some (.Jmp l) →
       st.kind = encode.verify.STEP_OP) ∧
-    (∀ i f v j st c l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+    (∀ (i : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
+      (st : encode.verify.Step) c l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
       v.val[j]? = some st → f.ops.val[st.first.val]? = some (.Jcc c l) →
       st.kind = encode.verify.STEP_OP) := by
   unfold encode.verify.verify_encoded_layout_certified at h

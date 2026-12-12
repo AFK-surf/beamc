@@ -455,7 +455,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms⟩,
-               hextra, hfin⟩)
+               hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩)
         · first
           | exact absurd hc hc3
           | exact absurd (by simpa [certified] using hc) hc3
@@ -598,7 +598,9 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms⟩,
-               hextra, hfin⟩)
+               hextra, (by cases e : certified mode with
+                 | true => (unfold certified at e; exact absurd e (by simpa using hc))
+                 | false => exact hfin)⟩)
     · intro x' hx
       rw [bind_eq_ok] at hx
       obtain ⟨r, -, hx⟩ := hx
