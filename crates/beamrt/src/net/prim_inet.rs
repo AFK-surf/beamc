@@ -10,7 +10,7 @@ use crate::bif::Exc;
 use crate::dist::etf;
 use crate::heap::{self, HeapFrag, OwnedTerm, TermAlloc};
 use crate::io_poller::{self, Interest, Timer};
-use crate::nif::heap::{self as nh, View};
+use crate::nif::heap as nh;
 use crate::packet::{self, Length, Ty};
 use crate::process::{MonEntry, Process};
 use crate::{scheduler, Eterm};
@@ -348,9 +348,20 @@ impl Sendfile {
     }
 }
 
+/// The caller tag of a send (the `prim_inet:send` header): any term in the external format,
+/// handed back in `{inet_reply, Port, Status, Tag}`. OTP's `inet_drv` keeps the bytes as they
+/// came (`init_caller`) and decodes them into the reply (`ERL_DRV_EXT2TERM`), whatever the
+/// term is and whichever node it names; a reference of the local node, the form `prim_inet`
+/// sends, is kept as its id (no allocation).
+#[derive(Clone)]
+enum SendTag {
+    Ref(u64),
+    Ext(Box<[u8]>),
+}
+
 struct Write {
     who: Eterm,
-    reference: u64,
+    reference: SendTag,
     data: Vec<u8>,
     sent: usize,
     stat_len: usize,
@@ -420,7 +431,7 @@ fn flush_batched(batch: &mut BatchOwner) {
 
 impl Write {
     fn reply(self, port: Eterm, result: Result<()>) {
-        write_reply(self.who, self.reference, port, result);
+        write_reply(self.who, &self.reference, port, result);
     }
 
     fn reply_batched(self, port: Eterm, result: Result<()>, batch: &mut BatchOwner) {
@@ -429,18 +440,26 @@ impl Write {
         }
         let reference = self.reference;
         push_batched_with(batch, self.who, 8, |f| {
-            build_write_reply(f, reference, port, result)
+            build_write_reply(f, &reference, port, result)
         });
     }
 }
 
 fn build_write_reply<A: TermAlloc + ?Sized>(
     alloc: &mut A,
-    id: u64,
+    tag: &SendTag,
     port: Eterm,
     result: Result<()>,
 ) -> Eterm {
-    let reference = heap::make_ref(alloc, id, 0);
+    let reference = match tag {
+        SendTag::Ref(id) => heap::make_ref(alloc, *id, 0),
+        SendTag::Ext(bytes) => {
+            let mut heap = nh::Heap::new();
+            let term = etf::decode(bytes, &mut heap)
+                .expect("a send tag is decoded once when the send is taken");
+            Eterm(nh::copy_term(term, alloc))
+        }
+    };
     let result = match result {
         Ok(()) => Eterm::OK,
         Err(reason) => error_term(alloc, reason),
@@ -448,14 +467,14 @@ fn build_write_reply<A: TermAlloc + ?Sized>(
     heap::make_tuple(alloc, &[crate::atom!("inet_reply"), port, result, reference])
 }
 
-fn write_reply(who: Eterm, id: u64, port: Eterm, result: Result<()>) {
-    write_reply_to(None, who, id, port, result);
+fn write_reply(who: Eterm, tag: &SendTag, port: Eterm, result: Result<()>) {
+    write_reply_to(None, who, tag, port, result);
 }
 
 fn write_reply_to(
     caller_proc: Option<&mut Process>,
     who: Eterm,
-    id: u64,
+    tag: &SendTag,
     port: Eterm,
     result: Result<()>,
 ) {
@@ -465,29 +484,26 @@ fn write_reply_to(
     if let Some(p) = caller_proc {
         if p.pid() == who
             && scheduler::try_deliver_self_direct(p, |alloc| {
-                build_write_reply(alloc, id, port, result)
+                build_write_reply(alloc, tag, port, result)
             })
         {
             return;
         }
     }
-    scheduler::send_external(who, |f| build_write_reply(f, id, port, result));
+    scheduler::send_external(who, |f| build_write_reply(f, tag, port, result));
 }
 
-// The runtime encoder emits this form for local reference IDs. Keep other ETF
-// forms, including resource references, on the general decoder path.
-fn decode_send_ref(header: &[u8]) -> std::result::Result<u64, Exc> {
+/// The send's caller tag: the id of a two-word reference of the local node (the form the
+/// runtime's encoder emits for `make_ref()`), otherwise the header's bytes, which must be one
+/// term in the external format (`badarg` if not), decoded again into the reply. A reference of
+/// another node or creation (the local node renamed since the reference was made), a
+/// reference of more words, or any other term comes back as it was sent, as in OTP.
+fn decode_send_tag(header: &[u8]) -> std::result::Result<SendTag, Exc> {
     if let Some(id) = read_local_ref_id(header) {
-        return Ok(id);
+        return Ok(SendTag::Ref(id));
     }
-    let mut heap = nh::Heap::new();
-    let reference = etf::decode(header, &mut heap).map_err(|_| Exc::badarg())?;
-    let View::LocalRef(words) = nh::view(reference) else {
-        return Err(Exc::badarg());
-    };
-    let lo = words.first().copied().unwrap_or(0);
-    let hi = words.get(1).copied().unwrap_or(0);
-    Ok((lo & 0xffff_ffff) | ((hi & 0xffff_ffff) << 32))
+    etf::decode(header, &mut nh::Heap::new()).map_err(|_| Exc::badarg())?;
+    Ok(SendTag::Ext(header.into()))
 }
 
 fn read_local_ref_id(header: &[u8]) -> Option<u64> {
@@ -606,7 +622,7 @@ struct WriteState {
     busy: bool,
     /// The senders waiting for their `inet_reply` while the port is busy, oldest first: the
     /// first made it busy, the others would be suspended in `port_command` in ERTS.
-    blocked: VecDeque<(Eterm, u64)>,
+    blocked: VecDeque<(Eterm, SendTag)>,
     /// The `send_timeout` timer of the first blocked sender, with its serial.
     send_timer: Option<(u64, Timer)>,
     next_watch: u64,
@@ -940,7 +956,7 @@ impl Driver {
         let mut wr = self.wr();
         wr.out.push_back(Write {
             who: Eterm::NIL,
-            reference: 0,
+            reference: SendTag::Ref(0),
             stat_len: data.len(),
             data,
             sent: 0,
@@ -1091,7 +1107,7 @@ impl Driver {
             write.reply(self.port, Err("closed"));
         }
         for (who, reference) in blocked {
-            write_reply(who, reference, self.port, Err("closed"));
+            write_reply(who, &reference, self.port, Err("closed"));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(transfer) = sendfile {
@@ -2917,7 +2933,7 @@ impl Driver {
                 .get(size.len()..size.len() + header_len)
                 .ok_or_else(Exc::badarg)?
         };
-        let reference = decode_send_ref(header)?;
+        let reference = decode_send_tag(header)?;
         let offset = size.len() + header_len;
 
         let mut wr = self.wr();
@@ -2927,7 +2943,7 @@ impl Driver {
         if self.protocol == Protocol::Tcp && wr.fd.is_none() {
             let reason = wr.delayed_close_send.take().unwrap_or("enotconn");
             drop(wr);
-            write_reply_to(caller_proc, who, reference, self.port, Err(reason));
+            write_reply_to(caller_proc, who, &reference, self.port, Err(reason));
             return Ok(true);
         }
         let monitoring = crate::trace::system::port_enabled();
@@ -2947,7 +2963,7 @@ impl Driver {
                 Ok(n) => n,
                 Err(reason) => {
                     drop(wr);
-                    write_reply_to(caller_proc, who, reference, self.port, Err(reason));
+                    write_reply_to(caller_proc, who, &reference, self.port, Err(reason));
                     return Ok(true);
                 }
             };
@@ -2962,7 +2978,7 @@ impl Driver {
                         Ok(n) if n == stat_len => {
                             wr.send_stat.add(stat_len);
                             drop(wr);
-                            write_reply_to(caller_proc, who, reference, self.port, Ok(()));
+                            write_reply_to(caller_proc, who, &reference, self.port, Ok(()));
                             return Ok(true);
                         }
                         Ok(n) => sent = n,
@@ -2984,7 +3000,7 @@ impl Driver {
                             // Emit `inet_reply` while still holding `wr` so any racing `pump_read`
                             // EOF (which locks `state -> wr`) cannot deliver `tcp_error`/`tcp_closed`
                             // before `inet_reply`; `write_reply_to` takes no driver locks.
-                            write_reply_to(caller_proc, who, reference, self.port, Err(reply_err));
+                            write_reply_to(caller_proc, who, &reference, self.port, Err(reply_err));
                             // Release `wr` BEFORE acquiring `state` (strict `state -> wr` order).
                             drop(wr);
                             let mut st = self.state();
@@ -3018,7 +3034,7 @@ impl Driver {
             let answered_now = !wr.connecting;
             wr.out.push_back(Write {
                 who: if answered_now { Eterm::NIL } else { who },
-                reference,
+                reference: reference.clone(),
                 stat_len,
                 data: pending,
                 sent: 0,
@@ -3026,14 +3042,14 @@ impl Driver {
             });
             if answered_now {
                 reply = if wr.busy {
-                    wr.blocked.push_back((who, reference));
+                    wr.blocked.push_back((who, reference.clone()));
                     None
                 } else if !immediate && wr.queued_size() >= wr.high_watermark {
                     if wr.send_timeout == 0 {
                         Some(Err("timeout"))
                     } else {
                         wr.busy = true;
-                        wr.blocked.push_back((who, reference));
+                        wr.blocked.push_back((who, reference.clone()));
                         self.arm_send_timeout(&mut wr);
                         None
                     }
@@ -3059,7 +3075,7 @@ impl Driver {
                 Ok(n) => n,
                 Err(reason) => {
                     drop(wr);
-                    write_reply(who, reference, self.port, Err(reason));
+                    write_reply(who, &reference, self.port, Err(reason));
                     return Ok(true);
                 }
             };
@@ -3068,7 +3084,7 @@ impl Driver {
             data.extend_from_slice(payload.0);
             wr.out.push_back(Write {
                 who,
-                reference,
+                reference: reference.clone(),
                 stat_len: data.len(),
                 data,
                 sent: 0,
@@ -3095,7 +3111,7 @@ impl Driver {
         };
         drop(wr);
         if let Some(result) = reply {
-            write_reply_to(caller_proc, who, reference, self.port, result);
+            write_reply_to(caller_proc, who, &reference, self.port, result);
         }
         if let Some(n) = notify {
             let mut st = self.state();
@@ -3183,7 +3199,7 @@ impl Driver {
                 }
                 wr.out.push_back(Write {
                     who: Eterm::NIL,
-                    reference: 0,
+                    reference: SendTag::Ref(0),
                     stat_len,
                     data: pending,
                     sent: 0,
@@ -3277,7 +3293,7 @@ impl Driver {
         wr.busy = false;
         wr.send_timer = None;
         for (who, reference) in wr.blocked.drain(..) {
-            write_reply(who, reference, self.port, Ok(()));
+            write_reply(who, &reference, self.port, Ok(()));
         }
     }
 
@@ -3312,7 +3328,7 @@ impl Driver {
             wr.send_timer = None;
             wr.busy = false;
             if let Some((who, reference)) = wr.blocked.pop_front() {
-                write_reply(who, reference, self.port, Err("timeout"));
+                write_reply(who, &reference, self.port, Err("timeout"));
             }
             if wr.send_timeout_close {
                 true
@@ -3323,7 +3339,7 @@ impl Driver {
                         self.arm_send_timeout(&mut wr);
                     } else {
                         for (who, reference) in wr.blocked.drain(..) {
-                            write_reply(who, reference, self.port, Ok(()));
+                            write_reply(who, &reference, self.port, Ok(()));
                         }
                     }
                 }
@@ -3561,7 +3577,7 @@ impl Driver {
         wr.busy = false;
         wr.send_timer = None;
         for (who, reference) in wr.blocked.drain(..) {
-            write_reply(who, reference, self.port, Err(reason));
+            write_reply(who, &reference, self.port, Err(reason));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(transfer) = wr.sendfile.take() {
@@ -4292,7 +4308,7 @@ mod tests {
             for data in [&prefix[..], b"suffix"] {
                 wr.out.push_back(Write {
                     who: Eterm::NIL,
-                    reference: 0,
+                    reference: SendTag::Ref(0),
                     data: data.to_vec(),
                     sent: 0,
                     stat_len: data.len(),
@@ -4322,17 +4338,17 @@ mod tests {
     }
 
     #[test]
-    fn send_ref_fast_path_agrees_with_etf_and_checks_the_whole_header() {
+    fn send_tag_keeps_any_term_and_takes_local_refs_fast() {
         let mut heap = HeapFrag::new();
         let id = 0xfeed_1234_9876_aaaa;
         let term = heap::make_ref(&mut heap, id, 0);
         let bytes = etf::encode(term.0).unwrap();
         assert_eq!(read_local_ref_id(&bytes), Some(id));
-        assert_eq!(decode_send_ref(&bytes).unwrap(), id);
+        assert!(matches!(decode_send_tag(&bytes), Ok(SendTag::Ref(x)) if x == id));
         assert!(read_local_ref_id(&bytes[..bytes.len() - 1]).is_none());
         let mut trailing = bytes.clone();
         trailing.push(0);
-        assert!(decode_send_ref(&trailing).is_err());
+        assert!(decode_send_tag(&trailing).is_err());
 
         let mut mismatched = bytes.clone();
         let name_start = 6;
@@ -4343,7 +4359,24 @@ mod tests {
         let three_word = crate::term::make_local_ref_words(&mut heap, &words);
         let bytes = etf::encode(three_word.0).unwrap();
         assert!(read_local_ref_id(&bytes).is_none());
-        assert_eq!(decode_send_ref(&bytes).unwrap(), 7 | (9 << 32));
+        // Kept whole (OTP hands the tag back as sent), not cut to its first two words.
+        let tag = decode_send_tag(&bytes).unwrap();
+        assert!(matches!(&tag, SendTag::Ext(b) if **b == *bytes));
+        let reply = build_write_reply(&mut heap, &tag, Eterm::NIL, Ok(()));
+        let reply_bytes = etf::encode(reply.0).unwrap();
+        let mut expect = HeapFrag::new();
+        let three_word = crate::term::make_local_ref_words(&mut expect, &words);
+        let expect = heap::make_tuple(
+            &mut expect,
+            &[crate::atom!("inet_reply"), Eterm::NIL, Eterm::OK, three_word],
+        );
+        assert_eq!(reply_bytes, etf::encode(expect.0).unwrap());
+        // A reference naming another node (the local node renamed after the reference was
+        // made), or any other term: handed back as sent, as OTP does.
+        assert!(matches!(decode_send_tag(&mismatched), Ok(SendTag::Ext(b)) if *b == *mismatched));
+        let atom = etf::encode(crate::atom!("tag").0).unwrap();
+        assert!(matches!(decode_send_tag(&atom), Ok(SendTag::Ext(_))));
+        assert!(decode_send_tag(&[etf::VERSION]).is_err());
     }
 
     #[test]
@@ -4789,7 +4822,7 @@ mod tests {
             st.phase = Phase::Connected;
             wr.out.push_back(Write {
                 who: Eterm::NIL,
-                reference: 0,
+                reference: SendTag::Ref(0),
                 data: b"ping".to_vec(),
                 sent: 0,
                 stat_len: 4,
@@ -5000,7 +5033,7 @@ mod tests {
             // Queued, as when the socket was not writable.
             wr.out.push_back(Write {
                 who: Eterm::NIL,
-                reference: 0,
+                reference: SendTag::Ref(0),
                 stat_len: 5,
                 data: b"queue".to_vec(),
                 sent: 0,
@@ -5144,7 +5177,7 @@ mod tests {
                 expected.extend_from_slice(&data);
                 wr.out.push_back(Write {
                     who: owner.pid(),
-                    reference: 700 + i,
+                    reference: SendTag::Ref(700 + i),
                     data,
                     sent: 0,
                     stat_len,
@@ -5441,7 +5474,7 @@ mod tests {
                 expected.extend_from_slice(&data);
                 wr.out.push_back(Write {
                     who: owner.pid(),
-                    reference: 900 + i,
+                    reference: SendTag::Ref(900 + i),
                     data,
                     sent: 0,
                     stat_len: 4096,
@@ -5531,7 +5564,7 @@ mod tests {
                 let stat_len = data.len();
                 wr.out.push_back(Write {
                     who: owner.pid(),
-                    reference: 1100 + i,
+                    reference: SendTag::Ref(1100 + i),
                     data,
                     sent: 0,
                     stat_len,
@@ -5626,7 +5659,7 @@ mod tests {
                 let data = vec![(i % 251) as u8; 4096];
                 wr.out.push_back(Write {
                     who: owner.pid(),
-                    reference: 1200 + i,
+                    reference: SendTag::Ref(1200 + i),
                     data,
                     sent: 0,
                     stat_len: 4096,
@@ -5742,7 +5775,7 @@ mod tests {
                 let data = vec![(i % 251) as u8; 4096];
                 wr.out.push_back(Write {
                     who: owner.pid(),
-                    reference: 1300 + i,
+                    reference: SendTag::Ref(1300 + i),
                     data,
                     sent: 0,
                     stat_len: 4096,
@@ -6404,7 +6437,7 @@ mod tests {
                 wr.fd = Some(fd);
                 wr.out.push_back(Write {
                     who: Eterm::NIL,
-                    reference: 0,
+                    reference: SendTag::Ref(0),
                     stat_len: 1,
                     data: vec![1],
                     sent: 0,
@@ -6470,7 +6503,7 @@ mod tests {
             wr.high_watermark = 4;
             wr.out.push_back(Write {
                 who: Eterm::NIL,
-                reference: 0,
+                reference: SendTag::Ref(0),
                 data: vec![b'a'; 8],
                 sent: 0,
                 stat_len: 8,
