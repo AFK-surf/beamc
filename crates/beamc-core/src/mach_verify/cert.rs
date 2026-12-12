@@ -375,10 +375,17 @@ pub struct Fx {
     pub cert: FuncCert,
 }
 
+/// `SlotIn`: the 8 bytes at `o` lie below the save area of a frame of `frame` bytes. The sum is
+/// guarded, so an offset near `u64::MAX` (a negative `i32` slot, sign-extended) cannot wrap
+/// around into range.
+fn slot_in_frame(frame: u64, save: u64, o: u64) -> bool {
+    frame < (1u64 << 31) && o <= u64::MAX - 8 - save && o + 8 + save <= frame
+}
+
 impl Fx {
     /// `SlotIn arch prog g o`.
     fn slot_in(&self, o: u64) -> bool {
-        self.frame < (1u64 << 31) && o <= u64::MAX - 8 - self.save && o + 8 + self.save <= self.frame
+        slot_in_frame(self.frame, self.save, o)
     }
 
     /// `XOff abi o`: `o` is the `ctx` offset of an x register.
@@ -582,7 +589,7 @@ fn loc_ok(fx: &Fx, l: VLoc) -> bool {
     match l {
         VLoc::Slot(off) => {
             let o = off as u64;
-            o % 8 == 0 && o + 8 + fx.save <= fx.frame && fx.frame < (1u64 << 31)
+            o % 8 == 0 && fx.slot_in(o)
         }
         VLoc::Reg(r) => {
             r != fx.a.sp && r != fx.a.ctx && r != fx.a.heap && (fx.a.ra == NO_REG || fx.a.ra != r)
@@ -1585,5 +1592,21 @@ fn check_block(fx: &Fx, prog: &LowProgram, b: usize) -> Result<(), CertReject> {
         Err(CertReject { why: why_out, row: row_out })
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::slot_in_frame;
+
+    /// A negative slot offset is out of the frame: `(-8i32) as u64 + 8 + save` wraps to `save`,
+    /// which the unguarded sum accepted.
+    #[test]
+    fn negative_slot_is_out_of_frame() {
+        let o = (-8i32) as u64;
+        assert!(!slot_in_frame(64, 16, o));
+        assert!(o.wrapping_add(8).wrapping_add(16) <= 64, "the unguarded sum would accept it");
+        assert!(slot_in_frame(64, 16, 40));
+        assert!(!slot_in_frame(64, 16, 48));
     }
 }
