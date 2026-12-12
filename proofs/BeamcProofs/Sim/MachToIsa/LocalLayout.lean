@@ -145,6 +145,24 @@ structure X86LocalLayout (ops : List mach.MachOp) (code : List Std.U8) (addr : N
 
 /-- The byte layout of a function's **local** ops on AArch64, with the deferred move of each
 fused pair (`pending`); as `X86LocalLayout`. -/
+/-- The local conditional branch `Jcc c l` of op `i` at `addr i`, in one of the two shapes the
+encoder emits and `verify_encoded` accepts (`field_local`):
+* `short`: one `B.cond` to the label (`addr (i + 1) = addr i + 4`);
+* `relaxed` (`a64_relax`, a label beyond the ±1 MiB reach of `B.cond`): `B.!cond +8` over a
+  `B` to the label (`addr (i + 1) = addr i + 8`); the inverted condition is `condBits c ^^^ 1`
+  (`invert_skip`, `a64_condition_flip`). -/
+inductive A64JccAt (ops : List mach.MachOp) (code : List Std.U8) (addr : Nat → Nat) (i : Nat)
+    (c : mach.Cond) (l : Std.U32) : Prop where
+  | short {w : BitVec 32} {d : BitVec 19} : fetch32 code (addr i) = some w →
+      decodeA64 w = some (.bcond (condBits c) d) → addr (i + 1) = addr i + 4 →
+      (∀ k, LabelAt ops l k → brTarget (addr i) d.toInt = some (addr k)) →
+      A64JccAt ops code addr i c l
+  | relaxed {w w' : BitVec 32} {d : BitVec 26} : fetch32 code (addr i) = some w →
+      decodeA64 w = some (.bcond (condBits c ^^^ 1) 2) → fetch32 code (addr i + 4) = some w' →
+      decodeA64 w' = some (.branch false d) → addr (i + 1) = addr i + 8 →
+      (∀ k, LabelAt ops l k → brTarget (addr i + 4) d.toInt = some (addr k)) →
+      A64JccAt ops code addr i c l
+
 structure A64LocalLayout (ops : List mach.MachOp) (code : List Std.U8)
     (addr : Nat → Nat) (pending : Nat → A64PendingMove) (own : Nat → Prop) : Prop where
   label : ∀ i l, LabelAt ops l i →
@@ -156,9 +174,7 @@ structure A64LocalLayout (ops : List mach.MachOp) (code : List Std.U8)
   jmp : ∀ i l, own i → ops[i]? = some (.Jmp l) → pending i = none ∧ ∃ w d,
     fetch32 code (addr i) = some w ∧ decodeA64 w = some (.branch false d) ∧
     ∀ k, LabelAt ops l k → brTarget (addr i) d.toInt = some (addr k)
-  jcc : ∀ i c l, own i → ops[i]? = some (.Jcc c l) → pending i = none ∧ pending (i + 1) = none ∧ ∃ w d,
-    fetch32 code (addr i) = some w ∧ decodeA64 w = some (.bcond (condBits c) d) ∧
-    addr (i + 1) = addr i + 4 ∧
-    ∀ k, LabelAt ops l k → brTarget (addr i) d.toInt = some (addr k)
+  jcc : ∀ i c l, own i → ops[i]? = some (.Jcc c l) → pending i = none ∧ pending (i + 1) = none ∧
+    A64JccAt ops code addr i c l
 
 end BeamcProofs.Sim

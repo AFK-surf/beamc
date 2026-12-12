@@ -114,25 +114,54 @@ theorem a64_local_step_of_localLayout {ops code addr pending own}
       (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) hstep),
       (a64_fused_match_boundary (h.label _ _ ht).1).mpr ⟨rfl, hr.2⟩⟩
   | jccTaken hj hc ht =>
-    obtain ⟨hb, _, w, d, hf, hd, _, htgt⟩ := h.jcc _ _ _ ho hj
+    obtain ⟨hb, _, hjcc⟩ := h.jcc _ _ _ ho hj
     have hr := (a64_fused_match_boundary hb).mp hs
     have hpc := hr.1
     have hc' := a64_condition hr.2 hc
-    have hstep := a64_step (s' := { s with pc := _ }) (hpc.symm ▸ hf) hd
-      (ExecA64.bcondTaken hc' (hpc.symm ▸ htgt _ ht))
-    refine ⟨_, RunWithin.single (by rw [hpc]) (by rw [hpc]; unfold localEnd; omega) hstep
-      (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) hstep),
-      (a64_fused_match_boundary (h.label _ _ ht).1).mpr ⟨rfl, hr.2⟩⟩
+    have hlt : addr m.pc < localEnd addr m.pc := by unfold localEnd; omega
+    cases hjcc with
+    | short hf hd _ htgt =>
+      have hstep := a64_step (s' := { s with pc := _ }) (hpc.symm ▸ hf) hd
+        (ExecA64.bcondTaken hc' (hpc.symm ▸ htgt _ ht))
+      refine ⟨_, RunWithin.single (by rw [hpc]) (by rw [hpc]; exact hlt) hstep
+        (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) hstep),
+        (a64_fused_match_boundary (h.label _ _ ht).1).mpr ⟨rfl, hr.2⟩⟩
+    | relaxed hf hd hf' hd' hnext htgt =>
+      have h1 := a64_step (hpc.symm ▸ hf) hd
+        (ExecA64.bcondNot (by rw [a64_condition_flip, hc']; rfl))
+      have hpc' : s.adv.pc = addr m.pc + 4 := by simp [A64St.adv, hpc]
+      have h2 := a64_step (s := s.adv) (s' := { s.adv with pc := _ }) (hpc'.symm ▸ hf') hd'
+        (ExecA64.branch (hpc'.symm ▸ htgt _ ht))
+      have hend : addr m.pc + 4 < localEnd addr m.pc := by unfold localEnd; omega
+      refine ⟨_, .step (by rw [hpc]) (by rw [hpc]; exact hlt) h1
+        (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) h1)
+        (RunWithin.single (by rw [hpc']; omega) (by rw [hpc']; exact hend) h2
+          (a64_step_only (hpc'.symm ▸ hf') hd' (by rintro ⟨_, _, heq, _⟩; cases heq) h2)),
+        (a64_fused_match_boundary (h.label _ _ ht).1).mpr ⟨rfl, hr.2⟩⟩
   | jccNot hj hc =>
-    obtain ⟨hb, ha, w, d, hf, hd, hnext, _⟩ := h.jcc _ _ _ ho hj
+    obtain ⟨hb, ha, hjcc⟩ := h.jcc _ _ _ ho hj
     have hr := (a64_fused_match_boundary hb).mp hs
     have hpc := hr.1
     have hc' := a64_condition hr.2 hc
-    have hstep := a64_step (hpc.symm ▸ hf) hd (ExecA64.bcondNot hc')
-    refine ⟨s.adv, RunWithin.single (by rw [hpc]) (by rw [hpc]; unfold localEnd; omega) hstep
-      (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) hstep),
-      (a64_fused_match_boundary ha).mpr
-        ⟨by change s.pc + 4 = addr (m.pc + 1); rw [hpc, hnext], hr.2⟩⟩
+    have hlt : addr m.pc < localEnd addr m.pc := by unfold localEnd; omega
+    cases hjcc with
+    | short hf hd hnext _ =>
+      have hstep := a64_step (hpc.symm ▸ hf) hd (ExecA64.bcondNot hc')
+      refine ⟨s.adv, RunWithin.single (by rw [hpc]) (by rw [hpc]; exact hlt) hstep
+        (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) hstep),
+        (a64_fused_match_boundary ha).mpr
+          ⟨by change s.pc + 4 = addr (m.pc + 1); rw [hpc, hnext], hr.2⟩⟩
+    | relaxed hf hd _ _ hnext _ =>
+      have hb8 : brTarget s.pc (2 : BitVec 19).toInt = some (addr (m.pc + 1)) := by
+        unfold brTarget
+        rw [show (2 : BitVec 19).toInt = 2 from by decide, hpc, hnext, if_pos (by omega)]
+        congr 1
+        omega
+      have hstep := a64_step (s' := { s with pc := _ }) (hpc.symm ▸ hf) hd
+        (ExecA64.bcondTaken (by rw [a64_condition_flip, hc']; rfl) hb8)
+      refine ⟨_, RunWithin.single (by rw [hpc]) (by rw [hpc]; exact hlt) hstep
+        (a64_step_only (hpc.symm ▸ hf) hd (by rintro ⟨_, _, heq, _⟩; cases heq) hstep),
+        (a64_fused_match_boundary ha).mpr ⟨rfl, hr.2⟩⟩
 
 /-! ## x86-64 -/
 
