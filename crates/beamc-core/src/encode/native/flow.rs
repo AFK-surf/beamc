@@ -8,7 +8,9 @@
 //! the targets of a jump-table dispatch) until the value is written or the path leaves the
 //! function. A read, an unknown label, a path past the last op, a table whose dispatch cannot be
 //! found (`Flow::poisoned`), more than `BUDGET` visited ops, or (for a register) an op that may
-//! read it, is "live". A register query is only answered for the target's scratch registers
+//! read it, is "live". What an op does to a register comes from the Mach register table
+//! [`crate::mach::reg_effect`], shared with the peephole's liveness checks. A register query is
+//! only answered for the target's scratch registers
 //! (`s0` / `s1`); any other register is live.
 //!
 //! Written in the Aeneas subset and extracted with the `verify` slice: `verify_encoded` calls
@@ -17,7 +19,7 @@
 
 use alloc::vec::Vec;
 
-use crate::mach::{AluOp, JumpTable, MachOp, A64_REGS, X86_REGS};
+use crate::mach::{reg_effect, AluOp, JumpTable, MachOp, RegEffect, A64_REGS, X86_REGS};
 
 /// Ops visited per query before giving up (live).
 const BUDGET: usize = 64;
@@ -189,87 +191,28 @@ fn flags_effect(op: &MachOp, x86: bool) -> u8 {
     }
 }
 
-/// `op` may read register `r` (conservative: unknown ops read every register).
-fn reads_reg(op: &MachOp, r: u8) -> bool {
-    match op {
-        MachOp::Label(_)
-        | MachOp::Jmp { .. }
-        | MachOp::Jcc { .. }
-        | MachOp::MovRI { .. }
-        | MachOp::LeaSym { .. }
-        | MachOp::PrimDesc { .. }
-        | MachOp::SetCC { .. }
-        | MachOp::FrameExit { .. }
-        | MachOp::Trap
-        | MachOp::CallFunc { .. }
-        | MachOp::CallRt { .. }
-        | MachOp::GrowStack { .. }
-        | MachOp::Ret
-        | MachOp::TailJmpFunc { .. } => false,
-        MachOp::MovRR { src, .. }
-        | MachOp::FloatSqrt { src, .. }
-        | MachOp::FloatNeg { src, .. }
-        | MachOp::IntToFloat { src, .. }
-        | MachOp::FloatToInt { src, .. } => *src == r,
-        MachOp::Load { base, .. } | MachOp::Lea { base, .. } => *base == r,
-        MachOp::Store { src, base, .. } => {
-            if *src == r {
-                true
-            } else {
-                *base == r
-            }
-        }
-        MachOp::AluRR { dst, src, .. } | MachOp::MulOvf { dst, src } => {
-            if *dst == r {
-                true
-            } else {
-                *src == r
-            }
-        }
-        MachOp::AluRI { dst, .. } | MachOp::Shift { dst, .. } | MachOp::Bswap { dst, .. } | MachOp::RorRI { dst, .. } => {
-            *dst == r
-        }
-        MachOp::CmpRR { a, b } | MachOp::FloatCmp { a, b } => {
-            if *a == r {
-                true
-            } else {
-                *b == r
-            }
-        }
-        MachOp::CmpRI { a, .. } => *a == r,
-        MachOp::LoadIdx { base, index, .. } => {
-            if *base == r {
-                true
-            } else {
-                *index == r
-            }
-        }
-        MachOp::FloatBin { lhs, rhs, .. } => {
-            if *lhs == r {
-                true
-            } else {
-                *rhs == r
-            }
-        }
-        MachOp::CallInd { reg, .. } => *reg == r,
-        // A jump-table dispatch reads registers its operand does not name: a dense table its index
-        // in `s0` (the operand `s1` is the table base it overwrites), a search table its key in
-        // `s1`. An indirect tail call reads its target. Either way: every register.
-        _ => true,
-    }
+/// [`reg_effect`] with the x86-64 scratch registers.
+fn reg_effect_x86(op: &MachOp, reg: u8) -> RegEffect {
+    reg_effect(op, reg, X86_REGS.s0, X86_REGS.s1)
 }
 
-/// `op` writes register `r` without reading it: a plain definition, or a call (the scratch
-/// registers are caller-saved and every call clobbers them).
-fn writes_reg(op: &MachOp, r: u8) -> bool {
-    match op {
-        MachOp::MovRI { dst, .. } | MachOp::PrimDesc { dst, .. } | MachOp::SetCC { dst, .. } | MachOp::LeaSym { dst, .. } => {
-            *dst == r
-        }
-        MachOp::MovRR { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } => *dst == r,
-        MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::GrowStack { .. } => true,
-        MachOp::CallInd { reg, .. } => *reg != r,
-        _ => false,
+/// [`reg_effect`] with the AArch64 scratch registers.
+fn reg_effect_a64(op: &MachOp, reg: u8) -> RegEffect {
+    reg_effect(op, reg, A64_REGS.s0, A64_REGS.s1)
+}
+
+/// What `op` does to scratch register `reg` of the target (`x86`: x86-64, else AArch64), from the
+/// Mach register table ([`crate::mach::reg_effect`], shared with the peephole's liveness checks):
+/// `LIVE` if it may read it, `END` if it overwrites it unread, otherwise `k + 1` (the caller then
+/// follows control flow).
+fn reg_step(op: &MachOp, x86: bool, reg: u8, k: usize) -> usize {
+    // Each target's constants are read in a function of its own: Aeneas cannot translate an
+    // `if` whose branches read fields of `X86_REGS` / `A64_REGS` into one value (`Unreachable`).
+    let e = if x86 { reg_effect_x86(op, reg) } else { reg_effect_a64(op, reg) };
+    match e {
+        RegEffect::Read | RegEffect::Opaque => LIVE,
+        RegEffect::Write => END,
+        RegEffect::Pass => k + 1,
     }
 }
 
@@ -287,11 +230,9 @@ fn visit(ops: &[MachOp], flow: &Flow, x86: bool, reg: u8, k: usize, queue: &mut 
             return END;
         }
     } else {
-        if reads_reg(op, reg) {
-            return LIVE;
-        }
-        if writes_reg(op, reg) {
-            return END;
+        let fx = reg_step(op, x86, reg, k);
+        if fx != k + 1 {
+            return fx;
         }
     }
     match op {

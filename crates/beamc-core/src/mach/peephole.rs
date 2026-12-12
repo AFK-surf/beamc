@@ -12,7 +12,7 @@
 //!    flag-setting ALU/shift ops.
 
 use super::{
-    negate_cond, op_writes, register_allowed, skip_labels, tail_jump_reads, AluOp,
+    negate_cond, op_writes, register_allowed, skip_labels, reg_effect, reg_read, ends_path, RegEffect, AluOp,
     Cond, JumpTable, MachOp, RegInfo, FPR_BASE, REG_LIMIT,
 };
 use crate::Target;
@@ -646,43 +646,40 @@ impl LocalState {
     }
 }
 
-/// Conservative check: returns `true` if `op` may read register `r` (`s0` is the scratch
-/// register a dense jump-table dispatch reads as its index).
-fn op_reads_reg(op: &MachOp, r: u8, s0: u8) -> bool {
-    match op {
-        MachOp::MovRI { .. }
-        | MachOp::LeaSym { .. }
-        | MachOp::PrimDesc { .. }
-        | MachOp::SetCC { .. }
-        | MachOp::FrameExit { .. }
-        | MachOp::Ret
-        | MachOp::TailJmpFunc { .. } => false,
-        MachOp::MovRR { src, .. }
-        | MachOp::FloatSqrt { src, .. }
-        | MachOp::FloatNeg { src, .. }
-        | MachOp::IntToFloat { src, .. }
-        | MachOp::FloatToInt { src, .. } => *src == r,
-        MachOp::Load { base, .. } | MachOp::Lea { base, .. } => *base == r,
-        MachOp::Store { src, base, .. } => *src == r || *base == r,
-        MachOp::AluRR { dst, src, .. } | MachOp::MulOvf { dst, src } => *dst == r || *src == r,
-        MachOp::AluRI { dst, .. }
-        | MachOp::Shift { dst, .. }
-        | MachOp::Bswap { dst, .. }
-        | MachOp::RorRI { dst, .. } => *dst == r,
-        MachOp::CmpRR { a, b } | MachOp::FloatCmp { a, b } => *a == r || *b == r,
-        MachOp::CmpRI { a, .. } => *a == r,
-        MachOp::LoadIdx { base, index, .. } => *base == r || *index == r,
-        MachOp::FloatBin { lhs, rhs, .. } => *lhs == r || *rhs == r,
-        MachOp::TailJmpInd { reg } => tail_jump_reads(*reg, s0, r),
-        MachOp::CallInd { reg, .. } => *reg == r,
-        _ => true,
+/// Conservative check: returns `true` if `op` may read register `r` ([`reg_effect`]).
+fn op_reads_reg(op: &MachOp, r: u8, ri: PeepholeRegs) -> bool {
+    reg_read(op, r, ri.s0, ri.s1)
+}
+
+/// The register fact of one op for a scratch-liveness walk: `Some(false)` when `r` may be
+/// read (live), `Some(true)` when it is overwritten first or the path ends at `op` (dead),
+/// `None` to go on. From [`reg_effect`] plus where a path ends (`Ret`, `Trap`, tail jumps).
+///
+/// A walk also stops live at `SetCC` (it reads the flags the guard being dropped sets) and at
+/// `GrowStack`, `FrameEnter` and `DivRem`, whose encodings may use the flags.
+fn scratch_fact(op: &MachOp, r: u8, ri: PeepholeRegs) -> Option<bool> {
+    if matches!(
+        op,
+        MachOp::SetCC { .. } | MachOp::GrowStack { .. } | MachOp::FrameEnter { .. } | MachOp::DivRem { .. }
+    ) {
+        return Some(false);
+    }
+    match reg_effect(op, r, ri.s0, ri.s1) {
+        RegEffect::Read | RegEffect::Opaque => Some(false),
+        RegEffect::Write => Some(true),
+        RegEffect::Pass => {
+            if ends_path(op) {
+                Some(true)
+            } else {
+                None
+            }
+        }
     }
 }
 
 /// Straight-line liveness check: returns `true` if scratch GPR `r` is overwritten or
-/// reaches an exit/call/trap without being read within 12 ops (skipping `Label`/`FrameExit`).
-/// `s0` is the scratch register a dense jump-table dispatch reads as its index.
-fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8, s0: u8) -> bool {
+/// reaches an exit/call/trap without being read within 12 ops. Does not follow branches.
+fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8, ri: PeepholeRegs) -> bool {
     let limit = if start + 12 < ops.len() {
         start + 12
     } else {
@@ -690,31 +687,12 @@ fn scratch_dead_straight(ops: &[MachOp], start: usize, r: u8, s0: u8) -> bool {
     };
     let mut k = start;
     while k < limit {
-        match &ops[k] {
-            MachOp::FrameExit { .. } | MachOp::Label(_) => {}
-            MachOp::Ret
-            | MachOp::Trap
-            | MachOp::TailJmpFunc { .. }
-            | MachOp::CallFunc { .. }
-            | MachOp::CallRt { .. } => return true,
-            MachOp::TailJmpInd { reg } => return !tail_jump_reads(*reg, s0, r),
-            MachOp::CallInd { reg, .. } => return *reg != r,
-            MachOp::Jmp { .. }
-            | MachOp::Jcc { .. }
-            | MachOp::SetCC { .. }
-            | MachOp::GrowStack { .. }
-            | MachOp::FrameEnter { .. }
-            | MachOp::DivRem { .. } => return false,
-            other => {
-                if op_reads_reg(other, r, s0) {
-                    return false;
-                }
-                let mut all = false;
-                if op_writes(other, &mut all) == Some(r) {
-                    return true;
-                }
-                if all {
-                    return false;
+        let op = &ops[k];
+        match op {
+            MachOp::Jmp { .. } | MachOp::Jcc { .. } => return false,
+            _ => {
+                if let Some(dead) = scratch_fact(op, r, ri) {
+                    return dead;
                 }
             }
         }
@@ -744,41 +722,22 @@ fn scratch_dead_after(
     let mut k = start;
     while k < limit {
         match &ops[k] {
-            MachOp::FrameExit { .. } | MachOp::Label(_) => {}
-            MachOp::Ret
-            | MachOp::Trap
-            | MachOp::TailJmpFunc { .. }
-            | MachOp::CallFunc { .. }
-            | MachOp::CallRt { .. } => return true,
-            MachOp::TailJmpInd { reg } => return !tail_jump_reads(*reg, ri.s0, r),
-            MachOp::CallInd { reg, .. } => return *reg != r,
             MachOp::Jmp { label } => {
                 let lu = *label as usize;
                 return lu < label_pos.len()
                     && label_pos[lu] != usize::MAX
-                    && scratch_dead_straight(ops, label_pos[lu] + 1, r, ri.s0);
+                    && scratch_dead_straight(ops, label_pos[lu] + 1, r, ri);
             }
             MachOp::Jcc { label, .. } => {
                 let lu = *label as usize;
                 return lu < label_pos.len()
                     && label_pos[lu] != usize::MAX
-                    && scratch_dead_straight(ops, k + 1, r, ri.s0)
-                    && scratch_dead_straight(ops, label_pos[lu] + 1, r, ri.s0);
+                    && scratch_dead_straight(ops, k + 1, r, ri)
+                    && scratch_dead_straight(ops, label_pos[lu] + 1, r, ri);
             }
-            MachOp::SetCC { .. }
-            | MachOp::GrowStack { .. }
-            | MachOp::FrameEnter { .. }
-            | MachOp::DivRem { .. } => return false,
-            other => {
-                if op_reads_reg(other, r, ri.s0) {
-                    return false;
-                }
-                let mut all = false;
-                if op_writes(other, &mut all) == Some(r) {
-                    return true;
-                }
-                if all {
-                    return false;
+            op => {
+                if let Some(dead) = scratch_fact(op, r, ri) {
+                    return dead;
                 }
             }
         }
@@ -1048,7 +1007,7 @@ fn dead_pure_write(ops: &[MachOp], i: usize, ri: PeepholeRegs, label_pos: &[usiz
         return false;
     }
     let next = &ops[i + 1];
-    if op_reads_reg(next, dst, ri.s0) {
+    if op_reads_reg(next, dst, ri) {
         return false;
     }
     let mut all = false;

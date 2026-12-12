@@ -1,5 +1,5 @@
-//! Corpus gate: every dense jump-table dispatch writes its index register `s0` in the
-//! straight-line code before the dispatch label.
+//! Corpus gate: every dense jump-table dispatch defines its index register `s0` from the key
+//! in the straight-line code before the dispatch label.
 //!
 //! A dense dispatch (`Label(dispatch); TailJmpInd`) is encoded as a load from `table[s0]`, so
 //! the selector's copy of the key into `s0` must survive the Mach peepholes. They once took
@@ -11,7 +11,7 @@
 //! The corpus is the repository's `.beam` fixtures; `SCAN_DIRS=dir[:dir...]` adds more
 //! (e.g. an OTP `lib` directory).
 
-use beamc_core::mach::{reg_info, MachOp, SwitchTableKind};
+use beamc_core::mach::{reg_info, AluOp, MachOp, ShiftOp, SwitchTableKind};
 use beamc_core::Target;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -90,24 +90,45 @@ fn dense_dispatches_write_their_index() {
                         continue;
                     };
                     dense += 1;
-                    // Walk back over the straight-line code to the previous label or transfer.
+                    // Walk back over the straight-line code to the write that defines the
+                    // index: `emit_table_index` copies the key into `s0` (`MovRR`; the
+                    // peepholes may turn the copy into a reload or an immediate), then only
+                    // subtracts the first key and shifts out the tag in place; a bounds check
+                    // in between compares `s0` itself.
                     let mut k = p;
                     let mut written = false;
                     while k > 0 {
                         k -= 1;
                         let op = &f.ops[k];
-                        if writes(op, s0) {
-                            written = true;
-                            break;
+                        match op {
+                            MachOp::AluRI { op: AluOp::Sub, dst, .. }
+                            | MachOp::Shift { op: ShiftOp::Shr, dst, .. }
+                                if *dst == s0 =>
+                            {
+                                continue
+                            }
+                            MachOp::MovRR { dst, src } if *dst == s0 && *src != s0 => {
+                                written = true;
+                                break;
+                            }
+                            MachOp::Load { dst, .. } | MachOp::MovRI { dst, .. } if *dst == s0 => {
+                                written = true;
+                                break;
+                            }
+                            // The bounds check between the copy and the dispatch tests the index.
+                            MachOp::CmpRI { a, .. } | MachOp::CmpRR { a, .. } if *a != s0 => break,
+                            _ => {}
                         }
-                        if matches!(
-                            op,
-                            MachOp::Label(_)
-                                | MachOp::Jmp { .. }
-                                | MachOp::Ret
-                                | MachOp::TailJmpInd { .. }
-                                | MachOp::TailJmpFunc { .. }
-                        ) {
+                        if writes(op, s0)
+                            || matches!(
+                                op,
+                                MachOp::Label(_)
+                                    | MachOp::Jmp { .. }
+                                    | MachOp::Ret
+                                    | MachOp::TailJmpInd { .. }
+                                    | MachOp::TailJmpFunc { .. }
+                            )
+                        {
                             break;
                         }
                     }
