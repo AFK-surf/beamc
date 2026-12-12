@@ -74,7 +74,7 @@ def StopsF0 : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
     Setting runtime core real lifted folded → F0Only real →
-    entry.frame.handlers = [] → entry.frame.caught = none →
+    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
     ∀ s t, Reachable (LiftGuard.sourceStep runtime folded) entry s →
@@ -100,12 +100,12 @@ def NeverBlocksF0 : Prop :=
     ∀ s, Reachable (LiftGuard.sourceStep runtime folded) entry s →
       ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .blocked events s'
 
-/-- The booted state has no handler and nothing caught. -/
+/-- The booted state has no handler, nothing caught and an empty stack. -/
 theorem sourceBoot_clear {World : Type} {source : LiftGuard.SourceProgram} {call : ExportedCall}
     {process : Process World} {start : State World} (boot : SourceBoot source call process start) :
-    start.frame.handlers = [] ∧ start.frame.caught = none := by
+    start.frame.handlers = [] ∧ start.frame.caught = none ∧ start.stack = [] := by
   obtain ⟨_, _, rfl⟩ := boot
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- **`CoverageF0` from the families and the coverage parts.** -/
 theorem coverageF0_of (bridge : PlacementDecodes) (pending : PendingDecodes)
@@ -115,14 +115,14 @@ theorem coverageF0_of (bridge : PlacementDecodes) (pending : PendingDecodes)
     entry safe
   have agreement := entries runtime core real lifted folded setting allowed input projected call process
     start s boot entry
-  obtain ⟨noHandlers, uncaught⟩ := sourceBoot_clear boot
+  obtain ⟨noHandlers, uncaught, empty⟩ := sourceBoot_clear boot
   let linked := State.initial s process call.args
   have coupled := coupledOfSites (target := lifted) (runtime := runtime) (source := folded)
     agreement (fallbackFreeF0 setting noApply start)
     (fun u v u' events reached targetReached agrees step =>
-      continuing_of_familiesF0 bridge pending families setting allowed noHandlers uncaught safe agreement
+      continuing_of_familiesF0 bridge pending families setting allowed noHandlers uncaught empty safe agreement
         u v u' events reached targetReached agrees step)
-    (stopsF0 runtime core real lifted folded start linked setting allowed noHandlers uncaught safe agreement)
+    (stopsF0 runtime core real lifted folded start linked setting allowed noHandlers uncaught empty safe agreement)
   exact ⟨LiftResumable.ResumableCoverage.ofNoSuspension coupled
     (neverBlocks runtime core real lifted folded start setting allowed), rfl, rfl⟩
 

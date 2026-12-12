@@ -45,9 +45,9 @@ def JumpPlacedF0 : Prop :=
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
   intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed
-    noHandlers uncaught _ entryAgree s t s' events instruction reached _ fetched family agree _
+    noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
-      entryAgree s t reached agree with placedSite | label
+      empty entryAgree s t reached agree with placedSite | label
   · obtain ⟨site⟩ : Nonempty (LiftMixed.FramePlacement core s.frame t.frame) := placedSite
     obtain ⟨ins, first, rest, code, lowered, image⟩ :=
       bridge runtime core real lifted folded s t instruction setting site fetched
@@ -78,6 +78,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
     {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
     (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
+    (empty : entry.stack = [])
     (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry)
     (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
     (agree : LiftMixed.StatesAgree core lifted s t)
@@ -85,7 +86,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
     instrFamily instruction = .jump ∨ instrFamily instruction = .try ∨
       instrFamily instruction = .call ∨ instrFamily instruction = .arith := by
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
-      entryAgree s t reached agree with placedSite | label
+      empty entryAgree s t reached agree with placedSite | label
   · obtain ⟨site⟩ : Nonempty (LiftMixed.FramePlacement core s.frame t.frame) := placedSite
     obtain ⟨ins, first, rest, code, lowered, image⟩ :=
       bridge runtime core real lifted folded s t instruction setting site fetched
@@ -107,8 +108,8 @@ theorem vacuous_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) {fam : 
     (notJump : fam ≠ .jump) (notTry : fam ≠ .try) (notCall : fam ≠ .call) (notArith : fam ≠ .arith) :
     FamilySitesF0 fam := by
   intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed
-    noHandlers uncaught _ entryAgree s t s' events instruction reached _ fetched family agree _
+    noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases f0_instruction_family placedOrLabel placed bridge pending setting allowed noHandlers uncaught
-      entryAgree reached agree fetched with h | h | h | h <;> rw [family] at h <;> contradiction
+      empty entryAgree reached agree fetched with h | h | h | h <;> rw [family] at h <;> contradiction
 
 end BeamcProofs.Top.LiftHopGeneric
