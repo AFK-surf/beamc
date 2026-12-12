@@ -39,13 +39,6 @@ open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.A64 BeamcProofs.Sim Beam
 
 set_option maxRecDepth 100000
 
-/-- The steps and ops of function `i`. -/
-def fnSteps (steps : alloc.vec.Vec (alloc.vec.Vec EncStep)) (i : Nat) : List EncStep :=
-  ((steps.val.map (·.val))[i]?).getD []
-
-def fnOps (p : BeamcCore.Mach.mach.PhysMachProgram) (i : Nat) : List mach.MachOp :=
-  ((p.functions.val.map (·.ops.val))[i]?).getD []
-
 /-! ## The steps tile the ops -/
 
 theorem f0_stepsCover_x86 :
