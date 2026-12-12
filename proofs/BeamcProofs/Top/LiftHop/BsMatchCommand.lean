@@ -17,7 +17,8 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 open BeamcProofs.Ssa (bind_eq_ok)
 
-open private runCommand run_command_eq commandAction runEnsure ensureBits runEqual advanceCommand offsetArg
+open private runCommand run_command_eq commandAction runEnsure ensureBits runEqual runGet commandWrite
+  advanceCommand offsetArg
   from BeamcProofs.Sim.BeamToSsa.LiftRelocBitLoops
 open private CommandKind CommandKind.ensureLeast CommandKind.ensureExactly CommandKind.integer
   CommandKind.binary CommandKind.skip CommandKind.tail CommandKind.equal commandKind
@@ -358,6 +359,243 @@ theorem equal_test {state next : FnLift} {input : LiftInput} {commands : Slice b
   obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   cases sameCursor
   refine ⟨testRun, ?_⟩
+  rw [usize_add_val cursorRun, usize_add_val widthRun]
+  rfl
+
+/-- **`integer`.** The lifter decodes the flags, reads the size operand, emits
+`BsGet Integer unit flags` on the context and the size, and writes the result to the destination. -/
+theorem integer_parts {state next : FnLift} {input : LiftInput} {commands : Slice beam.BeamArg}
+    {k k' : Usize} {ctx : ssa.ValId} {fail : U32} {idx : Usize} {i : U32} {u : U64}
+    {flagsArg sizeArg dstArg : beam.BeamArg}
+    (tagAt : commands.val[k.val]? = some (.Atom i))
+    (named : input.m.atoms.val[i.val]? = some "integer")
+    (flagsAt : commands.val[k.val + 2]? = some flagsArg)
+    (sizeAt : commands.val[k.val + 3]? = some sizeArg)
+    (unitAt : commands.val[k.val + 4]? = some (.Unsigned u))
+    (dstAt : commands.val[k.val + 5]? = some dstArg)
+    (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
+    ∃ (flags sizeFlag : U32) (size dst : ssa.ValId) (afterRead afterPrim : FnLift),
+      FnLift.bs_flags state input flagsArg = ok flags ∧
+      FnLift.bs_default_size_flag state input sizeArg = ok sizeFlag ∧
+      FnLift.read state input sizeArg idx = ok (.Ok size, afterRead) ∧
+      FnLift.prim1 afterRead (.BsGet .Integer (UScalar.cast .U32 u) (flags ||| sizeFlag)) (twoValues ctx size)
+        .Term none = ok (dst, afterPrim) ∧
+      FnLift.write afterPrim input dstArg dst idx = ok (.Ok (), next) ∧ k'.val = k.val + 6 := by
+  rw [run_command_eq] at run
+  unfold runCommand at run
+  rw [slice_read tagAt, bind_ok] at run
+  obtain ⟨len, ready, lenRun, run⟩ := lift_continue_success run
+  rw [checkedStep, cmd_len_integer named, bind_ok] at lenRun
+  obtain ⟨lenEq, rfl⟩ := Prod.mk.inj (Result.ok_injective lenRun)
+  cases lenEq
+  obtain ⟨limit, limitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  by_cases truncated : limit ≥ commands.len
+  · rw [if_pos truncated] at run
+    obtain ⟨_, _, bad⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective bad)).1
+  rw [if_neg truncated] at run
+  obtain ⟨_, eq, spelled⟩ := deref_small (s := "integer") (by decide +kernel)
+  rw [atom_name_atom named, eq, bind_ok, kind_integer spelled, bind_ok] at run
+  simp only [commandAction, runGet] at run
+  obtain ⟨flagsArg, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨flagsSlot, flagsSlotVal, flagsRead⟩ := offset_read flagsRun
+  have flagsSlotEq : flagsSlot.val = k.val + 2 := by rw [flagsSlotVal]; rfl
+  rw [flagsSlotEq, flagsAt] at flagsRead
+  cases flagsRead
+  obtain ⟨flags, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sizeSlotEq : sizeSlot.val = k.val + 3 := by rw [usize_add_val sizeSlotRun]; rfl
+  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
+  obtain ⟨sizeFlag, sizeFlagRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [bind_ok] at run
+  obtain ⟨size, afterRead, readRun, run⟩ := lift_continue_success run
+  obtain ⟨unitArg, unitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨unitSlot, unitSlotVal, unitRead⟩ := offset_read unitRun
+  have unitSlotEq : unitSlot.val = k.val + 4 := by rw [unitSlotVal]; rfl
+  rw [unitSlotEq, unitAt] at unitRead
+  cases unitRead
+  obtain ⟨unit, ready, unitStep, run⟩ := lift_continue_success run
+  simp only [checkedStep, FnLift.uarg, bind_ok] at unitStep
+  obtain ⟨unitEq, rfl⟩ := Prod.mk.inj (Result.ok_injective unitStep)
+  cases unitEq
+  unfold commandWrite at run
+  obtain ⟨⟨dst, afterPrim⟩, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dstArg, dstRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dstSlot, dstSlotVal, dstRead⟩ := offset_read dstRun
+  have dstSlotEq : dstSlot.val = k.val + 5 := by rw [dstSlotVal]; rfl
+  rw [dstSlotEq, dstAt] at dstRead
+  cases dstRead
+  obtain ⟨_, after, writeRun, run⟩ := lift_continue_success run
+  unfold advanceCommand at run
+  obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cursor, cursorRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  cases sameCursor
+  refine ⟨flags, sizeFlag, size, dst, afterRead, afterPrim, flagsRun, sizeFlagRun, readRun, primRun,
+    writeRun, ?_⟩
+  rw [usize_add_val cursorRun, usize_add_val widthRun]
+  rfl
+
+/-- **`binary`.** The lifter decodes the flags, reads the size operand, emits
+`BsGet Binary unit flags` on the context and the size, and writes the result to the destination. -/
+theorem binary_parts {state next : FnLift} {input : LiftInput} {commands : Slice beam.BeamArg}
+    {k k' : Usize} {ctx : ssa.ValId} {fail : U32} {idx : Usize} {i : U32} {u : U64}
+    {flagsArg sizeArg dstArg : beam.BeamArg}
+    (tagAt : commands.val[k.val]? = some (.Atom i))
+    (named : input.m.atoms.val[i.val]? = some "binary")
+    (flagsAt : commands.val[k.val + 2]? = some flagsArg)
+    (sizeAt : commands.val[k.val + 3]? = some sizeArg)
+    (unitAt : commands.val[k.val + 4]? = some (.Unsigned u))
+    (dstAt : commands.val[k.val + 5]? = some dstArg)
+    (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
+    ∃ (flags sizeFlag : U32) (size dst : ssa.ValId) (afterRead afterPrim : FnLift),
+      FnLift.bs_flags state input flagsArg = ok flags ∧
+      FnLift.bs_default_size_flag state input sizeArg = ok sizeFlag ∧
+      FnLift.read state input sizeArg idx = ok (.Ok size, afterRead) ∧
+      FnLift.prim1 afterRead (.BsGet .Binary (UScalar.cast .U32 u) (flags ||| sizeFlag)) (twoValues ctx size)
+        .Term none = ok (dst, afterPrim) ∧
+      FnLift.write afterPrim input dstArg dst idx = ok (.Ok (), next) ∧ k'.val = k.val + 6 := by
+  rw [run_command_eq] at run
+  unfold runCommand at run
+  rw [slice_read tagAt, bind_ok] at run
+  obtain ⟨len, ready, lenRun, run⟩ := lift_continue_success run
+  rw [checkedStep, cmd_len_binary named, bind_ok] at lenRun
+  obtain ⟨lenEq, rfl⟩ := Prod.mk.inj (Result.ok_injective lenRun)
+  cases lenEq
+  obtain ⟨limit, limitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  by_cases truncated : limit ≥ commands.len
+  · rw [if_pos truncated] at run
+    obtain ⟨_, _, bad⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective bad)).1
+  rw [if_neg truncated] at run
+  obtain ⟨_, eq, spelled⟩ := deref_small (s := "binary") (by decide +kernel)
+  rw [atom_name_atom named, eq, bind_ok, kind_binary spelled, bind_ok] at run
+  simp only [commandAction, runGet] at run
+  obtain ⟨flagsArg, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨flagsSlot, flagsSlotVal, flagsRead⟩ := offset_read flagsRun
+  have flagsSlotEq : flagsSlot.val = k.val + 2 := by rw [flagsSlotVal]; rfl
+  rw [flagsSlotEq, flagsAt] at flagsRead
+  cases flagsRead
+  obtain ⟨flags, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sizeSlotEq : sizeSlot.val = k.val + 3 := by rw [usize_add_val sizeSlotRun]; rfl
+  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
+  obtain ⟨sizeFlag, sizeFlagRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [bind_ok] at run
+  obtain ⟨size, afterRead, readRun, run⟩ := lift_continue_success run
+  obtain ⟨unitArg, unitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨unitSlot, unitSlotVal, unitRead⟩ := offset_read unitRun
+  have unitSlotEq : unitSlot.val = k.val + 4 := by rw [unitSlotVal]; rfl
+  rw [unitSlotEq, unitAt] at unitRead
+  cases unitRead
+  obtain ⟨unit, ready, unitStep, run⟩ := lift_continue_success run
+  simp only [checkedStep, FnLift.uarg, bind_ok] at unitStep
+  obtain ⟨unitEq, rfl⟩ := Prod.mk.inj (Result.ok_injective unitStep)
+  cases unitEq
+  unfold commandWrite at run
+  obtain ⟨⟨dst, afterPrim⟩, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dstArg, dstRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dstSlot, dstSlotVal, dstRead⟩ := offset_read dstRun
+  have dstSlotEq : dstSlot.val = k.val + 5 := by rw [dstSlotVal]; rfl
+  rw [dstSlotEq, dstAt] at dstRead
+  cases dstRead
+  obtain ⟨_, after, writeRun, run⟩ := lift_continue_success run
+  unfold advanceCommand at run
+  obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cursor, cursorRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  cases sameCursor
+  refine ⟨flags, sizeFlag, size, dst, afterRead, afterPrim, flagsRun, sizeFlagRun, readRun, primRun,
+    writeRun, ?_⟩
+  rw [usize_add_val cursorRun, usize_add_val widthRun]
+  rfl
+
+/-- **`skip`.** The lifter reads the size operand and emits `BsSkip Integer 1 flag` on the context
+and the size; nothing is written. -/
+theorem skip_parts {state next : FnLift} {input : LiftInput} {commands : Slice beam.BeamArg}
+    {k k' : Usize} {ctx : ssa.ValId} {fail : U32} {idx : Usize} {i : U32} {sizeArg : beam.BeamArg}
+    (tagAt : commands.val[k.val]? = some (.Atom i))
+    (named : input.m.atoms.val[i.val]? = some "skip")
+    (sizeAt : commands.val[k.val + 1]? = some sizeArg)
+    (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
+    ∃ (size : ssa.ValId) (afterRead : FnLift) (sizeFlag : U32),
+      FnLift.read state input sizeArg idx = ok (.Ok size, afterRead) ∧
+      FnLift.bs_default_size_flag afterRead input sizeArg = ok sizeFlag ∧
+      FnLift.prim0 afterRead (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none = ok next ∧
+      k'.val = k.val + 2 := by
+  rw [run_command_eq] at run
+  unfold runCommand at run
+  rw [slice_read tagAt, bind_ok] at run
+  obtain ⟨len, ready, lenRun, run⟩ := lift_continue_success run
+  rw [checkedStep, cmd_len_skip named, bind_ok] at lenRun
+  obtain ⟨lenEq, rfl⟩ := Prod.mk.inj (Result.ok_injective lenRun)
+  cases lenEq
+  obtain ⟨limit, limitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  by_cases truncated : limit ≥ commands.len
+  · rw [if_pos truncated] at run
+    obtain ⟨_, _, bad⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective bad)).1
+  rw [if_neg truncated] at run
+  obtain ⟨_, eq, spelled⟩ := deref_small (s := "skip") (by decide +kernel)
+  rw [atom_name_atom named, eq, bind_ok, kind_skip spelled, bind_ok] at run
+  simp only [commandAction] at run
+  obtain ⟨sizeSlot, sizeSlotRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sizeSlotEq : sizeSlot.val = k.val + 1 := by rw [usize_add_val sizeSlotRun]; rfl
+  rw [slice_read (by rw [sizeSlotEq]; exact sizeAt), bind_ok] at run
+  obtain ⟨size, afterRead, readRun, run⟩ := lift_continue_success run
+  rw [bind_ok] at run
+  obtain ⟨sizeFlag, sizeFlagRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨after, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold advanceCommand at run
+  obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cursor, cursorRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  cases sameCursor
+  refine ⟨size, afterRead, sizeFlag, readRun, sizeFlagRun, primRun, ?_⟩
+  rw [usize_add_val cursorRun, usize_add_val widthRun]
+  rfl
+
+/-- **`get_tail`.** The lifter emits `BsGetTail` on the context and writes the result to the
+destination. -/
+theorem tail_parts {state next : FnLift} {input : LiftInput} {commands : Slice beam.BeamArg}
+    {k k' : Usize} {ctx : ssa.ValId} {fail : U32} {idx : Usize} {i : U32} {dstArg : beam.BeamArg}
+    (tagAt : commands.val[k.val]? = some (.Atom i))
+    (named : input.m.atoms.val[i.val]? = some "get_tail")
+    (dstAt : commands.val[k.val + 3]? = some dstArg)
+    (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
+    ∃ (dst : ssa.ValId) (afterPrim : FnLift),
+      FnLift.prim1 state .BsGetTail (oneValue ctx) .Term none = ok (dst, afterPrim) ∧
+      FnLift.write afterPrim input dstArg dst idx = ok (.Ok (), next) ∧ k'.val = k.val + 4 := by
+  rw [run_command_eq] at run
+  unfold runCommand at run
+  rw [slice_read tagAt, bind_ok] at run
+  obtain ⟨len, ready, lenRun, run⟩ := lift_continue_success run
+  rw [checkedStep, cmd_len_tail named, bind_ok] at lenRun
+  obtain ⟨lenEq, rfl⟩ := Prod.mk.inj (Result.ok_injective lenRun)
+  cases lenEq
+  obtain ⟨limit, limitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  by_cases truncated : limit ≥ commands.len
+  · rw [if_pos truncated] at run
+    obtain ⟨_, _, bad⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective bad)).1
+  rw [if_neg truncated] at run
+  obtain ⟨_, eq, spelled⟩ := deref_small (s := "get_tail") (by decide +kernel)
+  rw [atom_name_atom named, eq, bind_ok, kind_tail spelled, bind_ok] at run
+  simp only [commandAction] at run
+  unfold commandWrite at run
+  obtain ⟨⟨dst, afterPrim⟩, primRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dstArg, dstRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨dstSlot, dstSlotVal, dstRead⟩ := offset_read dstRun
+  have dstSlotEq : dstSlot.val = k.val + 3 := by rw [dstSlotVal]; rfl
+  rw [dstSlotEq, dstAt] at dstRead
+  cases dstRead
+  obtain ⟨_, after, writeRun, run⟩ := lift_continue_success run
+  unfold advanceCommand at run
+  obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cursor, cursorRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  cases sameCursor
+  refine ⟨dst, afterPrim, primRun, writeRun, ?_⟩
   rw [usize_add_val cursorRun, usize_add_val widthRun]
   rfl
 
