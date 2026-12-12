@@ -1,6 +1,8 @@
 import BeamcProofs.Top.NativeEncodedIn
 import BeamcProofs.Top.NativeDispatchX86
 import BeamcProofs.Sim.MachToIsa.Trap
+import BeamcProofs.Sim.MachToIsa.X86BlockSym
+import BeamcProofs.Sim.MachToIsa.X86CallEmit
 
 /-!
 # The engine's op facts from ENC-IN (`X86OpFacts`, x86-64)
@@ -30,20 +32,30 @@ theorem bytesAt_of_get {code bs : List Std.U8} {addr : Nat} (hlen : addr + bs.le
     congr 1; omega
 
 /-- **The site clause of a field-free op is its emitted bytes**: when `emit_op` writes `bs` and
-leaves the op state as it was (no fixup, no relocation request). -/
+records no fixup and no relocation request. -/
+theorem site_bytes' {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr : Nat} {op : mach.MachOp} {mask : Std.U8} {bs : List Std.U8}
+    {n : Std.Usize} {e' : encode.x86_64.X86Emitter} {st' : encode.x86_64.OpsState}
+    (h : X86SiteAt prog code relocs funcAddr addr op mask)
+    (emit : encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp op) 0#usize
+      0#u32 = .ok (n, e', st'))
+    (buf : e'.buf.val = bs) (hf : st'.func_fixups.val = []) (hr : st'.relocs.val = [])
+    (hs : st'.sym_fixups.val = []) : X86BytesAt code addr bs := by
+  obtain ⟨r, hr', hlen, hb, -⟩ := h
+  rw [emit] at hr'
+  cases Result.ok_injective hr'
+  simp only [buf] at hlen hb
+  refine bytesAt_of_get hlen fun k hk => hb k hk ?_
+  simp [X86InField, hf, hr, hs]
+
 theorem site_bytes {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
     {funcAddr : Nat → Nat} {addr : Nat} {op : mach.MachOp} {mask : Std.U8} {bs : List Std.U8}
     {n : Std.Usize} {e' : encode.x86_64.X86Emitter}
     (h : X86SiteAt prog code relocs funcAddr addr op mask)
     (emit : encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp op) 0#usize
       0#u32 = .ok (n, e', x86OpsStateMask mask))
-    (buf : e'.buf.val = bs) : X86BytesAt code addr bs := by
-  obtain ⟨r, hr, hlen, hb, -⟩ := h
-  rw [emit] at hr
-  cases Result.ok_injective hr
-  simp only [buf] at hlen hb
-  refine bytesAt_of_get hlen fun k hk => hb k hk ?_
-  simp [X86InField, x86OpsStateMask, x86OpsState0, alloc.vec.Vec.new]
+    (buf : e'.buf.val = bs) : X86BytesAt code addr bs :=
+  site_bytes' h emit buf rfl rfl rfl
 
 theorem site_frameEnter {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
     {funcAddr : Nat → Nat} {addr : Nat} {frame : Std.U32} {mask : Std.U8}
@@ -77,5 +89,25 @@ theorem site_trap {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : L
   obtain ⟨e', emit, buf⟩ := x86_emit_trap ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask)
     (oneOp .Trap) 0#usize 0#u32 (oneOp_get _) (by show 0 + 2 ≤ U32.max; scalar_tac)
   exact site_bytes h emit (by rw [buf]; rfl)
+
+theorem site_callInd {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr : Nat} {r : Std.U8} {sp : Std.U32} {mask : Std.U8}
+    (h : X86SiteAt prog code relocs funcAddr addr (.CallInd r sp) mask) :
+    ∃ bs, X86BytesAt code addr bs ∧
+      decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 2, some (.reg (r.bv.setWidth 4)), []⟩ := by
+  obtain ⟨e', bs, after, sps, emit, buf, -, hd, -⟩ := x86_emit_callInd ⟨alloc.vec.Vec.new _⟩
+    (x86OpsStateMask mask) (oneOp (.CallInd r sp)) 0#usize 0#u32 r sp (oneOp_get _)
+    (by show 0 + 3 ≤ U32.max; scalar_tac)
+  exact ⟨bs, site_bytes' h emit (by rw [buf]; rfl) rfl rfl rfl, hd⟩
+
+theorem site_tailJmpInd {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr : Nat} {r : Std.U8} {mask : Std.U8}
+    (h : X86SiteAt prog code relocs funcAddr addr (.TailJmpInd r) mask) :
+    ∃ bs, X86BytesAt code addr bs ∧
+      decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩ := by
+  obtain ⟨e', bs, emit, buf, -, hd⟩ := x86_emit_tailJmpInd ⟨alloc.vec.Vec.new _⟩
+    (x86OpsStateMask mask) (oneOp (.TailJmpInd r)) 0#usize 0#u32 r (oneOp_get _)
+    (by show 0 + 3 ≤ U32.max; scalar_tac)
+  exact ⟨bs, site_bytes h emit (by rw [buf]; rfl), hd⟩
 
 end BeamcProofs.Top
