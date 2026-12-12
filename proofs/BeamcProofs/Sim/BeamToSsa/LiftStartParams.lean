@@ -814,6 +814,8 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
   obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, _, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, _⟩ :=
     LiftFunction.lift_function_emission run
+  obtain ⟨values, _, literals⟩ :=
+    LiftFunction.lengths_fit_of_lift_function run infoAt moduleAt contextAt prepared' all
   obtain ⟨start, named, slots, effects, tables, schedule, numbers⟩ :=
     lift_all_start_named all (prepared_named prepared') (prepared_slots prepared') (prepared_numbers prepared')
   subst context
@@ -822,6 +824,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
-      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩⟩⟩
+      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩,
+    ⟨values, by omega⟩⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

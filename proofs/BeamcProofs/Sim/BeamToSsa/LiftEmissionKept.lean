@@ -9,7 +9,7 @@ The emitter only appends value types (`new_val`) and literal nodes (`push_lit`),
 the emission schedule has prefixes of the final state's `val_types` and `new_lits`
 (`LiftEmissionGrowth.Keeps.types` / `.lits`, carried by `Grows`). The installed function's value
 types are the final state's (`LinkedLift.types`). A family that runs its dispatch from a read state
-to the end of the instruction (`Grows readState after`) gets `read_prefix`'s `typesKept` /
+to the end of the instruction (`Grows readState after`) gets `read_prefix`'s `typesPrefix` /
 `litsKept` from `kept_of_grows`.
 -/
 
@@ -28,18 +28,31 @@ theorem LinkedLift.emitsIn_kept {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToS
   have rest := LiftEmissionGrowth.function_steps_kept suffix
   exact ⟨walked.types.trans (closed.types.trans rest.1), walked.lits.trans (closed.lits.trans rest.2)⟩
 
-/-- `read_prefix`'s `typesKept` / `litsKept` for a read state that the rest of the instruction's
+/-- `read_prefix`'s `typesPrefix` / `litsKept` for a read state that the rest of the instruction's
 dispatch grows into a live cursor of the schedule (`Grows readState after`, `emitsIn … after`). -/
 theorem LinkedLift.kept_of_grows {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {block index : Usize} {readState after : FnLift} (grown : LiftEmissionGrowth.Grows readState after)
     (emission : lifted.emitsIn block index after) :
-    (∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty →
-      f.val_types.val[id.val]? = some ty) ∧
-    readState.new_lits.val <+: lifted.emitted.new_lits.val := by
+    readState.val_types.val <+: f.val_types.val ∧ readState.new_lits.val <+: lifted.emitted.new_lits.val := by
   obtain ⟨types, lits⟩ := lifted.emitsIn_kept emission
-  refine ⟨fun id ty found => ?_, grown.lits.trans lits⟩
-  obtain ⟨rest, whole⟩ := grown.types.trans types
-  rw [lifted.types, ← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]
+  refine ⟨?_, grown.lits.trans lits⟩
+  rw [lifted.types]
+  exact grown.types.trans types
+
+/-- A value-type list that is a prefix of the installed function's fits `u32` (`LinkedLift.fits`). -/
+theorem LinkedLift.values_fit {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+    {types : List ssa.ValType} (kept : types <+: f.val_types.val) : types.length < 2 ^ 32 := by
+  have le := kept.length_le
+  rw [lifted.types] at le
+  have := lifted.fits.1
+  omega
+
+/-- Each value type of a prefix of the installed function's types is the function's. -/
+theorem types_kept_of_prefix {types whole : List ssa.ValType} (kept : types <+: whole) :
+    ∀ (id : ssa.ValId) (ty : ssa.ValType), types[id.val]? = some ty → whole[id.val]? = some ty := by
+  intro id ty found
+  obtain ⟨rest, eq⟩ := kept
+  rw [← eq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]
   exact found
 
 /-- **`READ-BIND-ALLOC`.** At a live emission cursor every SSA id bound to a register is already
