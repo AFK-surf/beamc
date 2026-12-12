@@ -6,6 +6,8 @@ public import BeamcCore.LowerRt.StackMap
 public import BeamcCore.Mach.Funs
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Beam.Funs
+public import BeamcCore.Verify.Funs
+public import BeamcCore.Attach.Funs
 @[expose] public section
 
 open Aeneas Aeneas.Std Result
@@ -85,5 +87,18 @@ axiom-free (`opaque`, not `axiom`). -/
 opaque mach_verify.linear.check_program_strict :
     BeamcCore.Mach.lower_rt.LowProgram → BeamcCore.Opt.Target → BeamcCore.Mach.mach.PhysMachProgram →
       Slice Std.U64 → Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+
+/-- `encode::verify::verify_encoded_layout`, the encoding validator (Verify slice). -/
+def encode.verify.verify_encoded_layout := BeamcCore.Verify.encode.verify.verify_encoded_layout
+
+/-- `encode::verify::export_table_offset` (Verify slice). -/
+def encode.verify.export_table_offset := BeamcCore.Verify.encode.verify.export_table_offset
+
+/-- `String == String` (the Verify slice's model, at the root). -/
+def alloc.string.String.Insts.CoreCmpPartialEqString.eq :=
+  _root_.alloc.string.String.Insts.CoreCmpPartialEqString.eq
+
+/-- `module_reflection::link_reflection` (Attach slice). -/
+def module_reflection.link_reflection := BeamcCore.Attach.module_reflection.link_reflection
 
 end BeamcCore.Orch
