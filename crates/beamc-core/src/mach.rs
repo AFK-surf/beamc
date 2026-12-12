@@ -326,7 +326,7 @@ pub enum MachOp {
         safepoint: u32,
     },
     /// Indirect tail jump (frame already torn down). After a dense jump table's dispatch
-    /// label it also reads `s0` as the table index: see [`tail_jump_reads`].
+    /// label it also reads `s0` as the table index: see [`reg_effect`].
     TailJmpInd {
         reg: u8,
     },
@@ -537,14 +537,256 @@ pub const A64_REGS: RegInfo = RegInfo {
     fs1: 63,
 };
 
-/// Whether `TailJmpInd { reg: target }` may read register `r`. Every scratch-liveness check
-/// that stops at a `TailJmpInd` must ask this instead of comparing against `target` alone. A
-/// dense jump-table dispatch (`switch_opt::jump_table`: `Label(dispatch); TailJmpInd`) is
-/// encoded by `emit_jump_table` as a load from `table[s0]`, so a `TailJmpInd` also reads `s0`,
-/// the scratch register the selector leaves the table index in.
-pub fn tail_jump_reads(target: u8, s0: u8, r: u8) -> bool {
-    target == r || s0 == r
+/// What one Mach op does to register `r`: see [`reg_effect`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RegEffect {
+    /// Leaves `r` as it was.
+    Pass,
+    /// May read `r` (before any write of its own).
+    Read,
+    /// Overwrites or clobbers `r` without reading it: its old value is dead here.
+    Write,
+    /// May read and write `r`: no fact either way.
+    Opaque,
 }
+
+/// The register table of the Mach ops: what `op` does to GPR or FPR `r`, through its operand
+/// fields and through the registers its encoding (`encode/x86_64.rs`, `encode/aarch64.rs`,
+/// `encode/native`) reads or clobbers implicitly. Every scratch-liveness check
+/// (`peephole::op_reads_reg` and `scratch_dead_*`, the encoder's all-paths search
+/// `encode::native::flow`) derives its register facts from here; the walkers only
+/// add control flow (labels, branches, where a path ends). `s0`/`s1` are the target's scratch
+/// GPRs (`RegInfo`).
+///
+/// Exact for the scratch GPRs `s0`/`s1`; for any other register an op whose encoding touches
+/// registers beyond its operands is `Opaque`. Implicit effects:
+/// - `TailJmpInd`: a dense jump-table dispatch (`switch_opt::jump_table`: `Label(dispatch);
+///   TailJmpInd`) loads `table[s0]` (`emit_jump_table`), so it reads `s0`; a Value / BSearch
+///   table site reads the key in `reg` (`s1`) and writes `s0` on its way to the target, which
+///   starts at a label. Any other scratch register is left as it was: the dense stub
+///   (`emit_jump_table`) touches only `reg` (the table base) and `s0`.
+/// - `DivRem`: reads `s0` / `s1`, writes `s0` (x86 saves and restores rax/rdx around it).
+/// - `CallFunc`, `CallInd`, `CallRt`, `GrowStack`: clobber every caller-saved register,
+///   `s0` / `s1` included (`CallRt` stores `saved_pc` through x86 `s1`); the registers they read
+///   (`args`, the C-ABI argument registers, `heap` / `reds` / `ctx`) never include `s0` / `s1`
+///   (`SCRATCH_OUTSIDE_ABI`).
+/// - `Ret`: reads `rets`, disjoint from `s0` / `s1` likewise.
+/// - `TailJmpFunc`: reads `args` (disjoint from `s0` / `s1`); an AArch64 tail jump out of branch
+///   range goes through a veneer (`branch_islands`: `adr x16; ldrsw x17, [x16, #16]; add; br`)
+///   that overwrites `s0`, so it writes both scratch registers (it ends the path, so a liveness
+///   walk sees the same as a pass).
+/// - `FrameEnter`, `FrameExit`: move the stack pointer and save / restore callee-saved
+///   registers; a64 `IP0` and the flags are encoder-private and not in the table.
+/// - `FloatNeg`, x86 `FloatBin` with `dst == rhs != lhs`: clobber the FP scratch `fs1`;
+///   any FPR other than the operands is `Opaque` for them.
+pub fn reg_effect(op: &MachOp, r: u8, s0: u8, s1: u8) -> RegEffect {
+    let scratch = is_scratch_gpr(r, s0, s1);
+    match op {
+        MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::Jcc { .. } => RegEffect::Pass,
+        MachOp::Ret | MachOp::Trap | MachOp::FrameEnter { .. } | MachOp::FrameExit { .. } => {
+            if scratch {
+                RegEffect::Pass
+            } else {
+                RegEffect::Opaque
+            }
+        }
+        MachOp::TailJmpFunc { .. }
+        | MachOp::CallFunc { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::GrowStack { .. } => {
+            if scratch {
+                RegEffect::Write
+            } else {
+                RegEffect::Opaque
+            }
+        }
+        MachOp::CallInd { reg, .. } => {
+            if *reg == r {
+                RegEffect::Read
+            } else if scratch {
+                RegEffect::Write
+            } else {
+                RegEffect::Opaque
+            }
+        }
+        MachOp::TailJmpInd { reg } => {
+            if *reg == r || r == s0 {
+                RegEffect::Read
+            } else if scratch {
+                RegEffect::Pass
+            } else {
+                RegEffect::Opaque
+            }
+        }
+        MachOp::DivRem { .. } => {
+            if scratch {
+                RegEffect::Read
+            } else {
+                RegEffect::Opaque
+            }
+        }
+        MachOp::MovRR { dst, src }
+        | MachOp::FloatSqrt { dst, src }
+        | MachOp::IntToFloat { dst, src }
+        | MachOp::FloatToInt { dst, src } => {
+            if *src == r {
+                RegEffect::Read
+            } else if *dst == r {
+                RegEffect::Write
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::FloatNeg { dst, src } => {
+            if *src == r {
+                RegEffect::Read
+            } else if *dst == r {
+                RegEffect::Write
+            } else if r >= FPR_BASE {
+                RegEffect::Opaque
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::FloatBin { dst, lhs, rhs, .. } => {
+            if *lhs == r || *rhs == r {
+                RegEffect::Read
+            } else if *dst == r {
+                RegEffect::Write
+            } else if r >= FPR_BASE {
+                RegEffect::Opaque
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::MovRI { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::SetCC { dst, .. } => {
+            if *dst == r {
+                RegEffect::Write
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::Load { dst, base, .. } | MachOp::Lea { dst, base, .. } => {
+            if *base == r {
+                RegEffect::Read
+            } else if *dst == r {
+                RegEffect::Write
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::LoadIdx {
+            dst, base, index, ..
+        } => {
+            if *base == r || *index == r {
+                RegEffect::Read
+            } else if *dst == r {
+                RegEffect::Write
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::Store { src, base, .. } => {
+            if *src == r || *base == r {
+                RegEffect::Read
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::AluRR { dst, src, .. } | MachOp::MulOvf { dst, src } => {
+            if *dst == r || *src == r {
+                RegEffect::Read
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::AluRI { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. } => {
+            if *dst == r {
+                RegEffect::Read
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::CmpRR { a, b } | MachOp::FloatCmp { a, b } => {
+            if *a == r || *b == r {
+                RegEffect::Read
+            } else {
+                RegEffect::Pass
+            }
+        }
+        MachOp::CmpRI { a, .. } => {
+            if *a == r {
+                RegEffect::Read
+            } else {
+                RegEffect::Pass
+            }
+        }
+    }
+}
+
+/// Whether straight-line control ends at `op` (a return, a trap or a tail jump): a register
+/// `op` does not read is dead there, given [`reg_effect`] counts what the exit reads.
+pub fn ends_path(op: &MachOp) -> bool {
+    matches!(
+        op,
+        MachOp::Ret | MachOp::Trap | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. }
+    )
+}
+
+/// Whether `op` may read `r` per [`reg_effect`] (`Read` or `Opaque`).
+pub fn reg_read(op: &MachOp, r: u8, s0: u8, s1: u8) -> bool {
+    match reg_effect(op, r, s0, s1) {
+        RegEffect::Read | RegEffect::Opaque => true,
+        RegEffect::Pass | RegEffect::Write => false,
+    }
+}
+
+/// Whether `r` is one of the target's scratch GPRs `s0` / `s1`. A function of its own so the
+/// extracted model's `||` has a `Bool` result type (a `let`-bound `||` extracts to a `Prop`).
+const fn is_scratch_gpr(r: u8, s0: u8, s1: u8) -> bool {
+    r == s0 || r == s1
+}
+
+/// Whether the scratch GPRs lie outside every register the ABI reads at a call or return:
+/// BEAM `args` / `rets`, the C-ABI argument registers (`X86_ARGS` and `A64_ARGS` are the
+/// System V / AAPCS64 integer argument registers) and the pinned `heap` / `reds` / `ctx` / `sp`.
+/// [`reg_effect`] relies on it for calls, returns and tail jumps.
+const fn scratch_outside_abi(ri: &RegInfo, c_args: &[u8]) -> bool {
+    ri.s0 != ri.s1 && scratch_reg_outside_abi(ri.s0, ri, c_args) && scratch_reg_outside_abi(ri.s1, ri, c_args)
+}
+
+const fn scratch_reg_outside_abi(x: u8, ri: &RegInfo, c_args: &[u8]) -> bool {
+    x != ri.heap
+        && x != ri.reds
+        && x != ri.ctx
+        && x != ri.sp
+        && x != ri.cret
+        && !reg_listed(x, ri.args)
+        && !reg_listed(x, ri.rets)
+        && !reg_listed(x, c_args)
+}
+
+const fn reg_listed(x: u8, list: &[u8]) -> bool {
+    let mut i = 0;
+    while i < list.len() {
+        if list[i] == x {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+const SCRATCH_OUTSIDE_ABI: () = assert!(
+    scratch_outside_abi(&X86_REGS, &X86_ARGS) && scratch_outside_abi(&A64_REGS, &A64_ARGS)
+);
+const _: () = SCRATCH_OUTSIDE_ABI;
 
 pub fn reg_info(t: Target) -> RegInfo {
     match t {
@@ -11882,6 +12124,54 @@ fn compact_witness_spills(
 
 mod branch_fusion;
 mod peephole;
+
+#[cfg(test)]
+mod reg_effect_tests {
+    use super::*;
+
+    #[test]
+    fn implicit_scratch_effects_match_the_encoders() {
+        for ri in [X86_REGS, A64_REGS] {
+            let (s0, s1) = (ri.s0, ri.s1);
+            let e = |op: &MachOp, r: u8| reg_effect(op, r, s0, s1);
+            let other = ri.alloc[0];
+            // `emit_jump_table` indexes the table with `s0`.
+            let jump = MachOp::TailJmpInd { reg: s1 };
+            assert_eq!(e(&jump, s0), RegEffect::Read);
+            assert_eq!(e(&jump, s1), RegEffect::Read);
+            assert_eq!(e(&MachOp::TailJmpInd { reg: other }, s1), RegEffect::Pass);
+            assert_eq!(e(&jump, other), RegEffect::Opaque);
+            // `DivRem` divides `s0` by `s1` into `s0`.
+            assert_eq!(e(&MachOp::DivRem { rem: false }, s0), RegEffect::Read);
+            assert_eq!(e(&MachOp::DivRem { rem: true }, s1), RegEffect::Read);
+            // Calls clobber both scratch registers; `CallInd` reads its target first.
+            for op in [
+                MachOp::CallFunc { func: 0, safepoint: 0 },
+                MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+                MachOp::GrowStack { frame: 16 },
+            ] {
+                assert_eq!(e(&op, s0), RegEffect::Write);
+                assert_eq!(e(&op, s1), RegEffect::Write);
+                assert_eq!(e(&op, other), RegEffect::Opaque);
+            }
+            assert_eq!(e(&MachOp::CallInd { reg: s1, safepoint: 0 }, s1), RegEffect::Read);
+            assert_eq!(e(&MachOp::CallInd { reg: s1, safepoint: 0 }, s0), RegEffect::Write);
+            // Returns and tail calls read `rets` / `args`, never the scratch registers; an a64
+            // tail call's veneer may overwrite them.
+            assert_eq!(e(&MachOp::Ret, s0), RegEffect::Pass);
+            assert_eq!(e(&MachOp::Ret, ri.rets[0]), RegEffect::Opaque);
+            assert_eq!(e(&MachOp::TailJmpFunc { func: 0 }, s0), RegEffect::Write);
+            assert_eq!(e(&MachOp::TailJmpFunc { func: 0 }, s1), RegEffect::Write);
+            assert_eq!(e(&MachOp::TailJmpFunc { func: 0 }, ri.args[0]), RegEffect::Opaque);
+            // `FloatNeg` may clobber the FP scratch `fs1`.
+            let neg = MachOp::FloatNeg { dst: ri.falloc[0], src: ri.falloc[1] };
+            assert_eq!(e(&neg, ri.fs1), RegEffect::Opaque);
+            assert_eq!(e(&neg, s0), RegEffect::Pass);
+            assert!(reg_read(&MachOp::MovRR { dst: s0, src: other }, other, s0, s1));
+            assert!(!reg_read(&MachOp::MovRR { dst: other, src: s1 }, s0, s0, s1));
+        }
+    }
+}
 
 #[cfg(test)]
 mod sls_cold_tests {

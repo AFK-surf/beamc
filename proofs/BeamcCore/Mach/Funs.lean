@@ -54160,475 +54160,557 @@ def mach.peephole.rewrite_load_destination
   | mach.MachOp.FloatToInt _ _ => ok none
   | mach.MachOp.FloatCmp _ _ => ok none
 
-/-- [beamc_core::mach::tail_jump_reads]:
+/-- [beamc_core::mach::ends_path]:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
-def mach.tail_jump_reads
-  (target : Std.U8) (s0 : Std.U8) (r : Std.U8) : Result Bool := do
-  if target = r
-  then ok true
-  else ok (s0 = r)
-
-/-- [beamc_core::mach::peephole::op_reads_reg]:
-    Source: 'crates/beamc-core/src/mach/peephole.rs' -/
-def mach.peephole.op_reads_reg
-  (op : mach.MachOp) (r : Std.U8) (s0 : Std.U8) : Result Bool := do
+def mach.ends_path (op : mach.MachOp) : Result Bool := do
   match op with
-  | mach.MachOp.Label _ => ok true
-  | mach.MachOp.MovRR _ src => ok (src = r)
+  | mach.MachOp.Label _ => ok false
+  | mach.MachOp.MovRR _ _ => ok false
   | mach.MachOp.MovRI _ _ => ok false
-  | mach.MachOp.Load _ base _ => ok (base = r)
-  | mach.MachOp.Store src base _ => if src = r
-                                    then ok true
-                                    else ok (base = r)
-  | mach.MachOp.Lea _ base _ => ok (base = r)
-  | mach.MachOp.AluRR _ dst src => if dst = r
-                                   then ok true
-                                   else ok (src = r)
-  | mach.MachOp.AluRI _ dst _ => ok (dst = r)
-  | mach.MachOp.MulOvf dst src => if dst = r
-                                  then ok true
-                                  else ok (src = r)
-  | mach.MachOp.Shift _ dst _ => ok (dst = r)
-  | mach.MachOp.CmpRR a b => if a = r
-                             then ok true
-                             else ok (b = r)
-  | mach.MachOp.CmpRI a _ => ok (a = r)
+  | mach.MachOp.Load _ _ _ => ok false
+  | mach.MachOp.Store _ _ _ => ok false
+  | mach.MachOp.Lea _ _ _ => ok false
+  | mach.MachOp.AluRR _ _ _ => ok false
+  | mach.MachOp.AluRI _ _ _ => ok false
+  | mach.MachOp.MulOvf _ _ => ok false
+  | mach.MachOp.Shift _ _ _ => ok false
+  | mach.MachOp.CmpRR _ _ => ok false
+  | mach.MachOp.CmpRI _ _ => ok false
   | mach.MachOp.SetCC _ _ => ok false
-  | mach.MachOp.Jmp _ => ok true
-  | mach.MachOp.Jcc _ _ => ok true
-  | mach.MachOp.DivRem _ => ok true
-  | mach.MachOp.CallFunc _ _ => ok true
-  | mach.MachOp.CallRt _ _ => ok true
-  | mach.MachOp.TailJmpFunc _ => ok false
-  | mach.MachOp.GrowStack _ => ok true
-  | mach.MachOp.FrameEnter _ => ok true
+  | mach.MachOp.Jmp _ => ok false
+  | mach.MachOp.Jcc _ _ => ok false
+  | mach.MachOp.DivRem _ => ok false
+  | mach.MachOp.CallFunc _ _ => ok false
+  | mach.MachOp.CallRt _ _ => ok false
+  | mach.MachOp.TailJmpFunc _ => ok true
+  | mach.MachOp.GrowStack _ => ok false
+  | mach.MachOp.FrameEnter _ => ok false
   | mach.MachOp.FrameExit _ => ok false
-  | mach.MachOp.Ret => ok false
+  | mach.MachOp.Ret => ok true
   | mach.MachOp.Trap => ok true
   | mach.MachOp.LeaSym _ _ => ok false
   | mach.MachOp.PrimDesc _ _ => ok false
-  | mach.MachOp.CallInd reg _ => ok (reg = r)
-  | mach.MachOp.TailJmpInd reg => mach.tail_jump_reads reg s0 r
-  | mach.MachOp.LoadIdx _ base index _ =>
+  | mach.MachOp.CallInd _ _ => ok false
+  | mach.MachOp.TailJmpInd _ => ok true
+  | mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | mach.MachOp.Bswap _ _ => ok false
+  | mach.MachOp.RorRI _ _ => ok false
+  | mach.MachOp.FloatBin _ _ _ _ => ok false
+  | mach.MachOp.FloatSqrt _ _ => ok false
+  | mach.MachOp.FloatNeg _ _ => ok false
+  | mach.MachOp.IntToFloat _ _ => ok false
+  | mach.MachOp.FloatToInt _ _ => ok false
+  | mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach::is_scratch_gpr]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.is_scratch_gpr
+  (r : Std.U8) (s0 : Std.U8) (s1 : Std.U8) : Result Bool := do
+  if r = s0
+  then ok true
+  else ok (r = s1)
+
+/-- [beamc_core::mach::reg_effect]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.reg_effect
+  (op : mach.MachOp) (r : Std.U8) (s0 : Std.U8) (s1 : Std.U8) :
+  Result mach.RegEffect
+  := do
+  let scratch ← mach.is_scratch_gpr r s0 s1
+  match op with
+  | mach.MachOp.Label _ => ok mach.RegEffect.Pass
+  | mach.MachOp.MovRR dst src =>
+    if src = r
+    then ok mach.RegEffect.Read
+    else if dst = r
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.MovRI dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.Load dst base _ =>
     if base = r
-    then ok true
-    else ok (index = r)
-  | mach.MachOp.Bswap dst _ => ok (dst = r)
-  | mach.MachOp.RorRI dst _ => ok (dst = r)
-  | mach.MachOp.FloatBin _ _ lhs rhs =>
+    then ok mach.RegEffect.Read
+    else if dst = r
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.Store src base _ =>
+    if src = r
+    then ok mach.RegEffect.Read
+    else if base = r
+         then ok mach.RegEffect.Read
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.Lea dst base _ =>
+    if base = r
+    then ok mach.RegEffect.Read
+    else if dst = r
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.AluRR _ dst src =>
+    if dst = r
+    then ok mach.RegEffect.Read
+    else if src = r
+         then ok mach.RegEffect.Read
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.AluRI _ dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Read
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.MulOvf dst src =>
+    if dst = r
+    then ok mach.RegEffect.Read
+    else if src = r
+         then ok mach.RegEffect.Read
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.Shift _ dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Read
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.CmpRR a b =>
+    if a = r
+    then ok mach.RegEffect.Read
+    else if b = r
+         then ok mach.RegEffect.Read
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.CmpRI a _ =>
+    if a = r
+    then ok mach.RegEffect.Read
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.SetCC _ dst =>
+    if dst = r
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.Jmp _ => ok mach.RegEffect.Pass
+  | mach.MachOp.Jcc _ _ => ok mach.RegEffect.Pass
+  | mach.MachOp.DivRem _ =>
+    if scratch
+    then ok mach.RegEffect.Read
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.CallFunc _ _ =>
+    if scratch
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.CallRt _ _ =>
+    if scratch
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.TailJmpFunc _ =>
+    if scratch
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.GrowStack _ =>
+    if scratch
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.FrameEnter _ =>
+    if scratch
+    then ok mach.RegEffect.Pass
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.FrameExit _ =>
+    if scratch
+    then ok mach.RegEffect.Pass
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.Ret =>
+    if scratch
+    then ok mach.RegEffect.Pass
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.Trap =>
+    if scratch
+    then ok mach.RegEffect.Pass
+    else ok mach.RegEffect.Opaque
+  | mach.MachOp.LeaSym dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.PrimDesc dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Write
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.CallInd reg _ =>
+    if reg = r
+    then ok mach.RegEffect.Read
+    else if scratch
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Opaque
+  | mach.MachOp.TailJmpInd reg =>
+    if reg = r
+    then ok mach.RegEffect.Read
+    else
+      if r = s0
+      then ok mach.RegEffect.Read
+      else if scratch
+           then ok mach.RegEffect.Pass
+           else ok mach.RegEffect.Opaque
+  | mach.MachOp.LoadIdx dst base index _ =>
+    if base = r
+    then ok mach.RegEffect.Read
+    else
+      if index = r
+      then ok mach.RegEffect.Read
+      else if dst = r
+           then ok mach.RegEffect.Write
+           else ok mach.RegEffect.Pass
+  | mach.MachOp.Bswap dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Read
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.RorRI dst _ =>
+    if dst = r
+    then ok mach.RegEffect.Read
+    else ok mach.RegEffect.Pass
+  | mach.MachOp.FloatBin _ dst lhs rhs =>
     if lhs = r
-    then ok true
-    else ok (rhs = r)
-  | mach.MachOp.FloatSqrt _ src => ok (src = r)
-  | mach.MachOp.FloatNeg _ src => ok (src = r)
-  | mach.MachOp.IntToFloat _ src => ok (src = r)
-  | mach.MachOp.FloatToInt _ src => ok (src = r)
-  | mach.MachOp.FloatCmp a b => if a = r
-                                then ok true
-                                else ok (b = r)
+    then ok mach.RegEffect.Read
+    else
+      if rhs = r
+      then ok mach.RegEffect.Read
+      else
+        if dst = r
+        then ok mach.RegEffect.Write
+        else
+          if r >= mach.FPR_BASE
+          then ok mach.RegEffect.Opaque
+          else ok mach.RegEffect.Pass
+  | mach.MachOp.FloatSqrt dst src =>
+    if src = r
+    then ok mach.RegEffect.Read
+    else if dst = r
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.FloatNeg dst src =>
+    if src = r
+    then ok mach.RegEffect.Read
+    else
+      if dst = r
+      then ok mach.RegEffect.Write
+      else
+        if r >= mach.FPR_BASE
+        then ok mach.RegEffect.Opaque
+        else ok mach.RegEffect.Pass
+  | mach.MachOp.IntToFloat dst src =>
+    if src = r
+    then ok mach.RegEffect.Read
+    else if dst = r
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.FloatToInt dst src =>
+    if src = r
+    then ok mach.RegEffect.Read
+    else if dst = r
+         then ok mach.RegEffect.Write
+         else ok mach.RegEffect.Pass
+  | mach.MachOp.FloatCmp a b =>
+    if a = r
+    then ok mach.RegEffect.Read
+    else if b = r
+         then ok mach.RegEffect.Read
+         else ok mach.RegEffect.Pass
+
+/-- [beamc_core::mach::peephole::scratch_fact]:
+    Source: 'crates/beamc-core/src/mach/peephole.rs' -/
+def mach.peephole.scratch_fact
+  (op : mach.MachOp) (r : Std.U8) (ri : mach.peephole.PeepholeRegs) :
+  Result (Option Bool)
+  := do
+  let b ←
+    match op with
+    | mach.MachOp.Label _ => ok false
+    | mach.MachOp.MovRR _ _ => ok false
+    | mach.MachOp.MovRI _ _ => ok false
+    | mach.MachOp.Load _ _ _ => ok false
+    | mach.MachOp.Store _ _ _ => ok false
+    | mach.MachOp.Lea _ _ _ => ok false
+    | mach.MachOp.AluRR _ _ _ => ok false
+    | mach.MachOp.AluRI _ _ _ => ok false
+    | mach.MachOp.MulOvf _ _ => ok false
+    | mach.MachOp.Shift _ _ _ => ok false
+    | mach.MachOp.CmpRR _ _ => ok false
+    | mach.MachOp.CmpRI _ _ => ok false
+    | mach.MachOp.SetCC _ _ => ok true
+    | mach.MachOp.Jmp _ => ok false
+    | mach.MachOp.Jcc _ _ => ok false
+    | mach.MachOp.DivRem _ => ok true
+    | mach.MachOp.CallFunc _ _ => ok false
+    | mach.MachOp.CallRt _ _ => ok false
+    | mach.MachOp.TailJmpFunc _ => ok false
+    | mach.MachOp.GrowStack _ => ok true
+    | mach.MachOp.FrameEnter _ => ok true
+    | mach.MachOp.FrameExit _ => ok false
+    | mach.MachOp.Ret => ok false
+    | mach.MachOp.Trap => ok false
+    | mach.MachOp.LeaSym _ _ => ok false
+    | mach.MachOp.PrimDesc _ _ => ok false
+    | mach.MachOp.CallInd _ _ => ok false
+    | mach.MachOp.TailJmpInd _ => ok false
+    | mach.MachOp.LoadIdx _ _ _ _ => ok false
+    | mach.MachOp.Bswap _ _ => ok false
+    | mach.MachOp.RorRI _ _ => ok false
+    | mach.MachOp.FloatBin _ _ _ _ => ok false
+    | mach.MachOp.FloatSqrt _ _ => ok false
+    | mach.MachOp.FloatNeg _ _ => ok false
+    | mach.MachOp.IntToFloat _ _ => ok false
+    | mach.MachOp.FloatToInt _ _ => ok false
+    | mach.MachOp.FloatCmp _ _ => ok false
+  if b
+  then ok (some false)
+  else
+    let re ← mach.reg_effect op r ri.s0 ri.s1
+    match re with
+    | mach.RegEffect.Pass =>
+      let b1 ← mach.ends_path op
+      if b1
+      then ok (some true)
+      else ok none
+    | mach.RegEffect.Read => ok (some false)
+    | mach.RegEffect.Write => ok (some true)
+    | mach.RegEffect.Opaque => ok (some false)
 
 /-- [beamc_core::mach::peephole::scratch_dead_straight]: loop body 0:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop_body]
 def mach.peephole.scratch_dead_straight_loop.body
-  (ops : Slice mach.MachOp) (r : Std.U8) (s0 : Std.U8) (limit : Std.Usize)
-  (k : Std.Usize) :
+  (ops : Slice mach.MachOp) (r : Std.U8) (ri : mach.peephole.PeepholeRegs)
+  (limit : Std.Usize) (k : Std.Usize) :
   Result (ControlFlow Std.Usize Bool)
   := do
   if k < limit
   then
-    let mo ← Slice.index_usize ops k
-    match mo with
-    | mach.MachOp.Label _ => let k1 ← k + 1#usize
-                             ok (cont k1)
+    let op ← Slice.index_usize ops k
+    match op with
+    | mach.MachOp.Label _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MovRR _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MovRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Load _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Store _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Lea _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.AluRR _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.AluRI _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MulOvf _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Shift _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.CmpRR _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.CmpRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
-    | mach.MachOp.SetCC _ _ => ok (done false)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.SetCC _ _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Jmp _ => ok (done false)
     | mach.MachOp.Jcc _ _ => ok (done false)
-    | mach.MachOp.DivRem _ => ok (done false)
-    | mach.MachOp.CallFunc _ _ => ok (done true)
-    | mach.MachOp.CallRt _ _ => ok (done true)
-    | mach.MachOp.TailJmpFunc _ => ok (done true)
-    | mach.MachOp.GrowStack _ => ok (done false)
-    | mach.MachOp.FrameEnter _ => ok (done false)
-    | mach.MachOp.FrameExit _ => let k1 ← k + 1#usize
-                                 ok (cont k1)
-    | mach.MachOp.Ret => ok (done true)
-    | mach.MachOp.Trap => ok (done true)
+    | mach.MachOp.DivRem _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallFunc _ _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallRt _ _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.TailJmpFunc _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.GrowStack _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.FrameEnter _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.FrameExit _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.Ret =>
+      let o ← mach.peephole.scratch_fact mach.MachOp.Ret r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.Trap =>
+      let o ← mach.peephole.scratch_fact mach.MachOp.Trap r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.LeaSym _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.PrimDesc _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
-    | mach.MachOp.CallInd reg _ => ok (done (reg != r))
-    | mach.MachOp.TailJmpInd reg =>
-      let b ← mach.tail_jump_reads reg s0 r
-      ok (done (¬ b))
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallInd _ _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.TailJmpInd _ =>
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.LoadIdx _ _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Bswap _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.RorRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatBin _ _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatSqrt _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatNeg _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.IntToFloat _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatToInt _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatCmp _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r s0
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ← mach.peephole.scratch_fact op r ri
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
   else ok (done false)
 
 /-- [beamc_core::mach::peephole::scratch_dead_straight]: loop 0:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop]
 def mach.peephole.scratch_dead_straight_loop
-  (ops : Slice mach.MachOp) (r : Std.U8) (s0 : Std.U8) (limit : Std.Usize)
-  (k : Std.Usize) :
+  (ops : Slice mach.MachOp) (r : Std.U8) (ri : mach.peephole.PeepholeRegs)
+  (limit : Std.Usize) (k : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun k1 => mach.peephole.scratch_dead_straight_loop.body ops r s0 limit k1)
+    (fun k1 => mach.peephole.scratch_dead_straight_loop.body ops r ri limit k1)
     k
 
 /-- [beamc_core::mach::peephole::scratch_dead_straight]:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 def mach.peephole.scratch_dead_straight
-  (ops : Slice mach.MachOp) (start : Std.Usize) (r : Std.U8) (s0 : Std.U8) :
+  (ops : Slice mach.MachOp) (start : Std.Usize) (r : Std.U8)
+  (ri : mach.peephole.PeepholeRegs) :
   Result Bool
   := do
   let i ← start + 12#usize
@@ -54636,13 +54718,14 @@ def mach.peephole.scratch_dead_straight
   let limit ← if i < i1
                 then ok i
                 else ok (Slice.len ops)
-  mach.peephole.scratch_dead_straight_loop ops r s0 limit start
+  mach.peephole.scratch_dead_straight_loop ops r ri limit start
 
 /-- [beamc_core::mach::peephole::scratch_dead_after]: loop body 0:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop_body]
 def mach.peephole.scratch_dead_after_loop0.body
-  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8)
+  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8) (i1 : Std.U8)
+  (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
   (label_pos : Slice Std.Usize) (limit : Std.Usize) (k : Std.Usize) :
   Result (ControlFlow Std.Usize Bool)
   := do
@@ -54650,426 +54733,401 @@ def mach.peephole.scratch_dead_after_loop0.body
   then
     let mo ← Slice.index_usize ops k
     match mo with
-    | mach.MachOp.Label _ => let k1 ← k + 1#usize
-                             ok (cont k1)
+    | mach.MachOp.Label _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MovRR _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MovRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Load _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Store _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Lea _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.AluRR _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.AluRI _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MulOvf _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Shift _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.CmpRR _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.CmpRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
-    | mach.MachOp.SetCC _ _ => ok (done false)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.SetCC _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Jmp label =>
       let lu ← lift (UScalar.cast .Usize label)
-      let i1 := Slice.len label_pos
-      if lu < i1
+      let i6 := Slice.len label_pos
+      if lu < i6
       then
-        let i2 ← Slice.index_usize label_pos lu
-        if i2 != core.num.Usize.MAX
+        let i7 ← Slice.index_usize label_pos lu
+        if i7 != core.num.Usize.MAX
         then
-          let i3 ← i2 + 1#usize
-          let b ← mach.peephole.scratch_dead_straight ops i3 r i
-          ok (done b)
+          let i8 ← i7 + 1#usize
+          let dead ←
+            mach.peephole.scratch_dead_straight ops i8 r
+              {
+                sp := i,
+                ctx := i1,
+                heap := i2,
+                s0 := i3,
+                s1 := i4,
+                first_arg := i5
+              }
+          ok (done dead)
         else ok (done false)
       else ok (done false)
     | mach.MachOp.Jcc _ label =>
       let lu ← lift (UScalar.cast .Usize label)
-      let i1 := Slice.len label_pos
-      if lu < i1
+      let i6 := Slice.len label_pos
+      if lu < i6
       then
-        let i2 ← Slice.index_usize label_pos lu
-        if i2 != core.num.Usize.MAX
+        let i7 ← Slice.index_usize label_pos lu
+        if i7 != core.num.Usize.MAX
         then
-          let i3 ← k + 1#usize
-          let b ← mach.peephole.scratch_dead_straight ops i3 r i
+          let i8 ← k + 1#usize
+          let b ←
+            mach.peephole.scratch_dead_straight ops i8 r
+              {
+                sp := i,
+                ctx := i1,
+                heap := i2,
+                s0 := i3,
+                s1 := i4,
+                first_arg := i5
+              }
           if b
           then
-            let i4 ← i2 + 1#usize
-            let b1 ← mach.peephole.scratch_dead_straight ops i4 r i
-            ok (done b1)
+            let i9 ← i7 + 1#usize
+            let dead ←
+              mach.peephole.scratch_dead_straight ops i9 r
+                {
+                  sp := i,
+                  ctx := i1,
+                  heap := i2,
+                  s0 := i3,
+                  s1 := i4,
+                  first_arg := i5
+                }
+            ok (done dead)
           else ok (done false)
         else ok (done false)
       else ok (done false)
-    | mach.MachOp.DivRem _ => ok (done false)
-    | mach.MachOp.CallFunc _ _ => ok (done true)
-    | mach.MachOp.CallRt _ _ => ok (done true)
-    | mach.MachOp.TailJmpFunc _ => ok (done true)
-    | mach.MachOp.GrowStack _ => ok (done false)
-    | mach.MachOp.FrameEnter _ => ok (done false)
-    | mach.MachOp.FrameExit _ => let k1 ← k + 1#usize
-                                 ok (cont k1)
-    | mach.MachOp.Ret => ok (done true)
-    | mach.MachOp.Trap => ok (done true)
+    | mach.MachOp.DivRem _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallFunc _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallRt _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.TailJmpFunc _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.GrowStack _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.FrameEnter _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.FrameExit _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.Ret =>
+      let o ←
+        mach.peephole.scratch_fact mach.MachOp.Ret r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.Trap =>
+      let o ←
+        mach.peephole.scratch_fact mach.MachOp.Trap r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.LeaSym _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.PrimDesc _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
-    | mach.MachOp.CallInd reg _ => ok (done (reg != r))
-    | mach.MachOp.TailJmpInd reg =>
-      let b ← mach.tail_jump_reads reg i r
-      ok (done (¬ b))
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallInd _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.TailJmpInd _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.LoadIdx _ _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Bswap _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.RorRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatBin _ _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatSqrt _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatNeg _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.IntToFloat _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatToInt _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatCmp _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
   else ok (done false)
 
 /-- [beamc_core::mach::peephole::scratch_dead_after]: loop 0:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop]
 def mach.peephole.scratch_dead_after_loop0
-  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8)
+  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8) (i1 : Std.U8)
+  (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
   (label_pos : Slice Std.Usize) (limit : Std.Usize) (k : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun k1 => mach.peephole.scratch_dead_after_loop0.body ops r i label_pos
-      limit k1)
+    (fun k1 => mach.peephole.scratch_dead_after_loop0.body ops r i i1 i2 i3 i4
+      i5 label_pos limit k1)
     k
 
 /-- [beamc_core::mach::peephole::scratch_dead_after]: loop body 1:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop_body]
 def mach.peephole.scratch_dead_after_loop1.body
-  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8)
+  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8) (i1 : Std.U8)
+  (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
   (label_pos : Slice Std.Usize) (limit : Std.Usize) (k : Std.Usize) :
   Result (ControlFlow Std.Usize Bool)
   := do
@@ -55077,419 +55135,393 @@ def mach.peephole.scratch_dead_after_loop1.body
   then
     let mo ← Slice.index_usize ops k
     match mo with
-    | mach.MachOp.Label _ => let k1 ← k + 1#usize
-                             ok (cont k1)
+    | mach.MachOp.Label _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MovRR _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MovRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Load _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Store _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Lea _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.AluRR _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.AluRI _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.MulOvf _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Shift _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.CmpRR _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.CmpRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
-    | mach.MachOp.SetCC _ _ => ok (done false)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.SetCC _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Jmp label =>
       let lu ← lift (UScalar.cast .Usize label)
-      let i1 := Slice.len label_pos
-      if lu < i1
+      let i6 := Slice.len label_pos
+      if lu < i6
       then
-        let i2 ← Slice.index_usize label_pos lu
-        if i2 != core.num.Usize.MAX
+        let i7 ← Slice.index_usize label_pos lu
+        if i7 != core.num.Usize.MAX
         then
-          let i3 ← i2 + 1#usize
-          let b ← mach.peephole.scratch_dead_straight ops i3 r i
-          ok (done b)
+          let i8 ← i7 + 1#usize
+          let dead ←
+            mach.peephole.scratch_dead_straight ops i8 r
+              {
+                sp := i,
+                ctx := i1,
+                heap := i2,
+                s0 := i3,
+                s1 := i4,
+                first_arg := i5
+              }
+          ok (done dead)
         else ok (done false)
       else ok (done false)
     | mach.MachOp.Jcc _ label =>
       let lu ← lift (UScalar.cast .Usize label)
-      let i1 := Slice.len label_pos
-      if lu < i1
+      let i6 := Slice.len label_pos
+      if lu < i6
       then
-        let i2 ← Slice.index_usize label_pos lu
-        if i2 != core.num.Usize.MAX
+        let i7 ← Slice.index_usize label_pos lu
+        if i7 != core.num.Usize.MAX
         then
-          let i3 ← k + 1#usize
-          let b ← mach.peephole.scratch_dead_straight ops i3 r i
+          let i8 ← k + 1#usize
+          let b ←
+            mach.peephole.scratch_dead_straight ops i8 r
+              {
+                sp := i,
+                ctx := i1,
+                heap := i2,
+                s0 := i3,
+                s1 := i4,
+                first_arg := i5
+              }
           if b
           then
-            let i4 ← i2 + 1#usize
-            let b1 ← mach.peephole.scratch_dead_straight ops i4 r i
-            ok (done b1)
+            let i9 ← i7 + 1#usize
+            let dead ←
+              mach.peephole.scratch_dead_straight ops i9 r
+                {
+                  sp := i,
+                  ctx := i1,
+                  heap := i2,
+                  s0 := i3,
+                  s1 := i4,
+                  first_arg := i5
+                }
+            ok (done dead)
           else ok (done false)
         else ok (done false)
       else ok (done false)
-    | mach.MachOp.DivRem _ => ok (done false)
-    | mach.MachOp.CallFunc _ _ => ok (done true)
-    | mach.MachOp.CallRt _ _ => ok (done true)
-    | mach.MachOp.TailJmpFunc _ => ok (done true)
-    | mach.MachOp.GrowStack _ => ok (done false)
-    | mach.MachOp.FrameEnter _ => ok (done false)
-    | mach.MachOp.FrameExit _ => let k1 ← k + 1#usize
-                                 ok (cont k1)
-    | mach.MachOp.Ret => ok (done true)
-    | mach.MachOp.Trap => ok (done true)
+    | mach.MachOp.DivRem _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallFunc _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallRt _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.TailJmpFunc _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.GrowStack _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.FrameEnter _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.FrameExit _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.Ret =>
+      let o ←
+        mach.peephole.scratch_fact mach.MachOp.Ret r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.Trap =>
+      let o ←
+        mach.peephole.scratch_fact mach.MachOp.Trap r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.LeaSym _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.PrimDesc _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
-    | mach.MachOp.CallInd reg _ => ok (done (reg != r))
-    | mach.MachOp.TailJmpInd reg =>
-      let b ← mach.tail_jump_reads reg i r
-      ok (done (¬ b))
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.CallInd _ _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
+    | mach.MachOp.TailJmpInd _ =>
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.LoadIdx _ _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.Bswap _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.RorRI _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatBin _ _ _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatSqrt _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatNeg _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.IntToFloat _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatToInt _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
     | mach.MachOp.FloatCmp _ _ =>
-      let b ← mach.peephole.op_reads_reg mo r i
-      if b
-      then ok (done false)
-      else
-        let (o, all) ← mach.op_writes mo false
-        let b1 ←
-          core.option.Option.Insts.CoreCmpPartialEqOption.eq
-            core.cmp.PartialEqU8 o (some r)
-        if b1
-        then ok (done true)
-        else
-          if all
-          then ok (done false)
-          else let k1 ← k + 1#usize
-               ok (cont k1)
+      let o ←
+        mach.peephole.scratch_fact mo r
+          { sp := i, ctx := i1, heap := i2, s0 := i3, s1 := i4, first_arg := i5
+          }
+      match o with
+      | none => let k1 ← k + 1#usize
+                ok (cont k1)
+      | some dead => ok (done dead)
   else ok (done false)
 
 /-- [beamc_core::mach::peephole::scratch_dead_after]: loop 1:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 @[rust_loop]
 def mach.peephole.scratch_dead_after_loop1
-  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8)
+  (ops : Slice mach.MachOp) (r : Std.U8) (i : Std.U8) (i1 : Std.U8)
+  (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8) (i5 : Std.U8)
   (label_pos : Slice Std.Usize) (limit : Std.Usize) (k : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun k1 => mach.peephole.scratch_dead_after_loop1.body ops r i label_pos
-      limit k1)
+    (fun k1 => mach.peephole.scratch_dead_after_loop1.body ops r i i1 i2 i3 i4
+      i5 label_pos limit k1)
     k
 
 /-- [beamc_core::mach::peephole::scratch_dead_after]:
@@ -55509,14 +55541,16 @@ def mach.peephole.scratch_dead_after
       let limit ← if i < i1
                     then ok i
                     else ok (Slice.len ops)
-      mach.peephole.scratch_dead_after_loop0 ops r ri.s0 label_pos limit start
+      mach.peephole.scratch_dead_after_loop0 ops r ri.sp ri.ctx ri.heap
+        ri.s0 ri.s1 ri.first_arg label_pos limit start
   else
     let i ← start + 12#usize
     let i1 := Slice.len ops
     let limit ← if i < i1
                   then ok i
                   else ok (Slice.len ops)
-    mach.peephole.scratch_dead_after_loop1 ops r ri.s0 label_pos limit start
+    mach.peephole.scratch_dead_after_loop1 ops r ri.sp ri.ctx ri.heap
+      ri.s0 ri.s1 ri.first_arg label_pos limit start
 
 /-- [beamc_core::mach::peephole::fold_load_into_move]:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
@@ -57208,6 +57242,28 @@ def mach.peephole.pure_write_register
   | mach.MachOp.FloatToInt _ _ => ok none
   | mach.MachOp.FloatCmp _ _ => ok none
 
+/-- [beamc_core::mach::reg_read]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.reg_read
+  (op : mach.MachOp) (r : Std.U8) (s0 : Std.U8) (s1 : Std.U8) :
+  Result Bool
+  := do
+  let re ← mach.reg_effect op r s0 s1
+  match re with
+  | mach.RegEffect.Pass => ok false
+  | mach.RegEffect.Read => ok true
+  | mach.RegEffect.Write => ok false
+  | mach.RegEffect.Opaque => ok true
+
+/-- [beamc_core::mach::peephole::op_reads_reg]:
+    Source: 'crates/beamc-core/src/mach/peephole.rs' -/
+def mach.peephole.op_reads_reg
+  (op : mach.MachOp) (r : Std.U8) (ri : mach.peephole.PeepholeRegs) :
+  Result Bool
+  := do
+  mach.reg_read op r ri.s0 ri.s1
+
 /-- [beamc_core::mach::peephole::dead_pure_write]:
     Source: 'crates/beamc-core/src/mach/peephole.rs' -/
 def mach.peephole.dead_pure_write
@@ -57233,7 +57289,7 @@ def mach.peephole.dead_pure_write
         then ok false
         else
           let next ← Slice.index_usize ops i1
-          let b1 ← mach.peephole.op_reads_reg next dst ri.s0
+          let b1 ← mach.peephole.op_reads_reg next dst ri
           if b1
           then ok false
           else
@@ -85348,7 +85404,7 @@ def mach.saved_csr_mask_for_locs
   mach.saved_csr_mask_for_locs_loop t locs 0#u8 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::from_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2502:1 -/
 def mach.Sel.from_parts
   (inputs : mach.SelectionInputs) (state : mach.SelectionState) :
   Result mach.Sel
@@ -85396,7 +85452,7 @@ def mach.Sel.from_parts
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2502:1 -/
 def mach.Sel.into_parts
   (self : mach.Sel) :
   Result (mach.SelectionInputs × mach.SelectionState)
@@ -85441,7 +85497,7 @@ def mach.Sel.into_parts
     })
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_state]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2502:1 -/
 def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
   ok
     {
