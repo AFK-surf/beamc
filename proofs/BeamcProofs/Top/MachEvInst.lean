@@ -135,7 +135,7 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   boot return address or an x-entry. -/
   retAddrInj : ∀ g k g' k', i.prog.retAddr g k = i.prog.retAddr g' k' → g = g' ∧ k = k'
   retAddrBoot : ∀ g k, i.prog.retAddr g k ≠ i.prog.entryRet
-  retAddrNotEntry : ∀ g k, i.prog.funcAt (i.prog.retAddr g k) = none
+  retAddrNotEntry : ∀ g k, i.prog.funcAt (i.prog.retAddr g (k + 1)) = none
   /-- `funcAt` resolves exactly one x-entry per selected function. -/
   entryAddr : ∃ entry : Nat → BitVec 64,
     (∀ g, g < st.mach.functions.val.length → i.prog.funcAt (entry g) = some g) ∧
