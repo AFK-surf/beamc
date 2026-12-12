@@ -584,13 +584,10 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in
       -- `x_extra` (`Proc.xExtra`), which this row does not read yet (no behaviour past it).
       arity ≤ abi.xRegs ∧
-      match exportOf modAtom funAtom arity with
-      | some entry =>
-        tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
-        (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
-          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
-      | none =>
-        F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+      -- The resolver's order (`exports.rs` `resolve_call` / `lookup_target_miss`): a builtin
+      -- before the exports (an OTP module's export of a BIF is a stub). An installed NIF of the
+      -- builtin's module would come first: none, by R-RT-ApplyMfaPacked's model clause.
+      if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
         ∃ vals outcome,
           ArgsRepr (heapView arch prog s)
             ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
@@ -600,6 +597,13 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           | .returned v => s'.m.regs arch.retReg = prog.xret ∧
               FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
           | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+      else
+        match exportOf modAtom funAtom arity with
+        | some entry =>
+          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
+          (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
+            FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+        | none => False
   | .grow, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧

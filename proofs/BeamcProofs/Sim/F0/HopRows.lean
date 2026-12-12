@@ -24,7 +24,7 @@ empty instances (a jump to itself with no ops) would leave the op at that bounda
 **Premises.**
 * `HopOk`: the template lemmas' named premises (`ArchOk`, `AbiOk`, `HeapViewWriteOutside`,
   `FullReprFunctional`, `FullReprNotNonValue`), determinism (`ProgOk`), `FrameFits`,
-  `Cert.WellFormed`, the F0 restriction `F0ApplyBifOnly`, `beamc_xret ≠ 0`, and `F0Rows`: every
+  `Cert.WellFormed`, `beamc_xret ≠ 0`, and `F0Rows`: every
   certified boundary is one of the F0 rows above, given by its SSA form (`fc.InstrAt` /
   `fc.TermAt`) and its `*RowOk` (open with `VERIFY-LINEAR-ROWS`). The lowered `FullSsa` row
   follows from `Cert.WellFormed.loweredInstr` / `loweredTerm` (`lowered_reds`, `lowered_return`,
@@ -144,7 +144,6 @@ structure HopCore (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   certWf : Cert.WellFormed arch prog p code cert
   entries : ∀ g fc, cert.funcs g = some fc →
     EntryCert arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc
-  bifOnly : F0ApplyBifOnly prog exportOf
   xretNe : prog.xret ≠ 0
 
 /-- **The premises of the hop** (besides `ExitStacktraceErased`): `HopCore` and the F0 rows. -/
@@ -796,7 +795,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
   have wf := (ok.certWf s.func fc at_.hfc).2
   obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, post⟩ :=
     tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
-      wf.parity at_.hfc at_.top wf.modAtom.2 ok.bifOnly ok.xretNe rok f0 row' reads
+      wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 row' reads
       (by rw [hlen]; exact builtin)
   have running := Run.running_of_callee run at_.rel.running callee
   have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit

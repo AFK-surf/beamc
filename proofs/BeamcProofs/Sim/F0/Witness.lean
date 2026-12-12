@@ -319,7 +319,6 @@ theorem frameFits0 : prog0.FrameFits Arch.x86 := by
   · left
     simp [prog0, h]
 
-theorem bifOnly0 : F0ApplyBifOnly prog0 exportOf0 := fun _ _ _ _ => rfl
 
 theorem abiOk0 : AbiOk abi0 := abiOk_real
 
@@ -550,7 +549,6 @@ theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
   certWf := certWf0
   rows := rows0
   entries := entries0
-  bifOnly := bifOnly0
   xretNe := by decide
 
 end World
