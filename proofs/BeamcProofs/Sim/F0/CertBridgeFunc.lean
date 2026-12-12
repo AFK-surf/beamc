@@ -720,4 +720,69 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     rw [← ar.raPush]
     simpa [U32.cast_U64_val_eq] using h0
 
+/-- `Fx.rootsAfter` read off a machine function (`ops`, StackMap rows): what `absFx` gives. -/
+def rootsAfterMf (mf : BeamcCore.Mach.mach.PhysMachFunction) (k : Nat) : Option (List FLoc) :=
+  if k = 0 then none
+  else match mf.ops.val[k - 1]? with
+    | some (.CallFunc _ sp) => (mf.safepoints.val.map (fun s => s.roots.val.filterMap rootAbs))[sp.val]?
+    | some (.CallRt _ sp) => (mf.safepoints.val.map (fun s => s.roots.val.filterMap rootAbs))[sp.val]?
+    | _ => none
+
+theorem rootsAfter_absFx {x : RFx} {arch : Arch} (k : Nat) :
+    (absFx x arch).rootsAfter k = rootsAfterMf x.mf k := rfl
+
+/-- How machine function `mf` sits in the Lean program `P` as function `g`: its ops, frame size,
+saved-CSR mask and StackMap rows (the program side of `Fits`). -/
+structure MfIn (P : Prog) (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop where
+  hops : P.funcs[g]? = some mf.ops.val
+  frame : P.frameSize g = mf.frame_size.val
+  mask : P.savedCsrMask g = mf.saved_csr_mask.val
+  roots : ∀ k rs, rootsAfterMf mf k = some rs → P.stackRoots g k = some rs
+  rootsFrom : ∀ k rs, P.stackRoots g k = some rs →
+    rs ∈ mf.safepoints.val.map (fun s => s.roots.val.filterMap rootAbs)
+
+theorem archOfTarget_real (t : Target) :
+    archOfTarget t = Arch.x86 ∨ archOfTarget t = Arch.a64 := by
+  cases t <;> simp [archOfTarget]
+
+/-- **`fits_of_check`**: `check_func_cert` accepting `mf` for function `fi`, with `mf` function `g`
+of the Lean program (`MfIn`), gives an `Fx` that `Fits` the program and passes `checkFunc`. -/
+theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
+    {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
+    (hparams : ∀ lf ∈ prog.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
+      sb.params.val.length < 4294967295)
+    (hinstrs : ∀ lf ∈ prog.functions.val, ∀ blk ∈ lf.ssa.blocks.val,
+      blk.instrs.val.length < 2 ^ 32)
+    (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ()))
+    {P : Prog} {g : Nat} (hin : MfIn P g mf) :
+    ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
+      prog.functions.val[fi.val]? = some lf ∧ x.f = lf.ssa ∧ x.mf = mf ∧ x.cert = cert ∧
+      Fits (absFx x (archOfTarget target)) P g ∧
+      checkFunc (absFx x (archOfTarget target)) prog.atom_table.val
+        (prog.functions.val.map (·.ssa)) = true := by
+  obtain ⟨lf, x, hlf, hf, hmf, hcert, ar, hframe, hsave, hlabels, hbr, hsmall, hcheck⟩ :=
+    check_func_cert_ok hparams hinstrs h
+  subst hmf
+  refine ⟨lf, x, hlf, hf, rfl, hcert, ?_, hcheck⟩
+  have hcsrs : x.a.csrs.val.length ≤ 8 := by
+    have := congrArg List.length ar.csrs
+    rw [List.length_map] at this
+    rw [this]
+    cases target <;> simp [archOfTarget, Arch.x86, Arch.a64]
+  exact {
+    hops := hin.hops
+    frame := by rw [hin.frame, absFx_frame, hframe]
+    save := by rw [absFx_save, absFx_arch, save_bytes_ok ar hcsrs hin.mask hsave]
+    labels := by rw [absFx_labels, absFx_ops]; exact hlabels
+    real := by rw [absFx_arch]; exact archOfTarget_real target
+    roots := fun k rs hk => hin.roots k rs (by rw [← rootsAfter_absFx]; exact hk)
+    rootsFrom := fun k rs hk => by rw [absFx_safepoints]; exact hin.rootsFrom k rs hk
+    small := by rw [absFx_ops]; exact hsmall
+    blockRow := by
+      intro b hb
+      rw [absFx_blockRow, absFx_f] at *
+      rw [hbr, List.getElem?_map, List.getElem?_range (by rwa [hf] at hb), hf]
+      rfl }
+
 end BeamcProofs.Sim.F0.CertBridge
