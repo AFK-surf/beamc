@@ -20,9 +20,9 @@ premises `HopOkT True` assembled for the certified run.
   hop with liveness (`MidStop`: `Halts` or `StackExit` are the permitted middle terminals; K2).
 
 Named premises that stay premises: `ExitStacktraceErased` (temporary, as F0), `TraceReprTotal`
-(R-RT-Raise, liveness only), `bifOnly`
-(`F0ApplyBifOnly`: the builtins a `tail_mfa` row may call have no compiled export; a model clause,
-V2's narrow closure table), `xretNe` (the image's `beamc_xret` offset is not 0).
+(R-RT-Raise, liveness only), `xretNe` (the image's `beamc_xret` offset is not 0). `ApplyMfaPacked`
+resolves an F0 builtin to its BIF branch first (`RowSem.applyMfa`, #1320), so no premise on the
+builtins' exports is needed.
 -/
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
@@ -66,7 +66,7 @@ theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
-    (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
+    (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code) :
     HopOkT True W arch abi prog cert p code thunkOf unpack exportOf where
   archOk := archOk
@@ -78,7 +78,6 @@ theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
   fits := chk.fits
   certWf := chk.certWf
   entries := chk.entries
-  bifOnly := bifOnly
   xretNe := xretNe
   rows := chk.rows
   linked := fun _ => linked
@@ -93,7 +92,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
-    (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
+    (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     (erased : ExitStacktraceErased abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
@@ -109,7 +108,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased init hfc
+  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) erased init hfc
     boot safe
 
 /-- `FrameEnterTotal` on the two native targets, from `FrameFits`. -/
@@ -130,7 +129,7 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
     (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
-    (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
+    (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
@@ -154,7 +153,7 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
         ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
         ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
           s n trace s' ∧ FullSsa.step runtime code s' = .stuck :=
-  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased
+  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) erased
     traces (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 end BeamcProofs.Sim.F0.Narrow
