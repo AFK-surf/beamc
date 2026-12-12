@@ -1,0 +1,164 @@
+/-
+# `MarksRuntime`: where the native model's ABI marks the runtime (explicit premise, META-RT)
+
+The top theorems quantify over the native model, so its `EventABI` (`model.abi`) says where the
+runtime's events, the process's return and exit, and the instance's fail-stop happen. Nothing
+constrained it: under an ABI that marks nothing, a run that returns is stuck at the landing and
+the conclusion cannot be proved (`abi-nonvacuity`, lead ruling 12-11 10:46 item 3). This premise
+writes the clauses of `META-RT` that the proof needs as Lean, for one target (`IsaView`):
+
+* `quiet` (Q1): inside the code section the model has no runtime event, no end and no fail-stop.
+  Compiled code enters the runtime only through a relocated branch to a thunk (`R-RT-OSBODY`).
+* `landing` (Q2): the boot frame's return landing `bootRet` lies past the text and off every
+  thunk address; there the only marks are the return and the exit, one of them always holds
+  (`scheduler.rs` `exit_reason_at_exit`: every path finalizes), a return is the value the return
+  register represents and an exit the recorded exception's class and reason, or `exit(normal)`.
+* `failStopScope` (Q4): the instance fail-stops only at a thunk entry (a relocated branch target):
+  only runtime code ends the instance (`fatal::out_of_memory`, `fatal::collection_short`, the
+  panic hook). It pins what `failStopAt` means; with `quiet` and `landing` it narrows the
+  conclusion's fail-stop escape to runtime calls.
+
+**Not mergeable in this form (definitions branch, lead ruling 12-11 13:05).** Q4 does not yet
+carry the source condition `Exhausted row t`, and Q3 (a thunk entered from a call site either
+returns along an edge, ends the process, or fail-stops *only when* `Exhausted`) is not here yet: a
+model whose ABI marks every thunk entry as a fail-stop meets Q4 as written and makes the
+conclusion vacuous after the first runtime call. `Exhausted` comes, defined on the `World`'s host
+resource ledger (state-determined rows by machine state), with the Draft PR.
+
+`landing` relates a native state to any `MachEv` state whose ghost heap is in that state's memory
+(`GhostSub`), and asks for uniqueness, not existence: the value (exception) the runtime reports is
+the only one the return register (`ctx` exception words) represents in the ghost heap. A word that
+represents nothing there constrains nothing; the `MachEv` side then has no end, which is the second
+hop's to rule out, not this premise's. Exits compare class and reason only, as the conclusion does
+since #1199 (`STRIP`). A pending exit at the landing (`MachEv.Ends.pendingAtReturn`) is out of this
+premise's scope (`SCOPE-LANDING-PENDING`, lead ruling 12-11 10:46 item 4).
+
+What is trusted is unchanged (`TCB` 9): `META-RT` already said these things in prose; this makes
+them a premise the proof can use and a reader can check (`PREMISES` 6 → 7).
+-/
+import BeamcProofs.Top.Pipeline
+import BeamcProofs.Sim.MachEv
+
+namespace BeamcProofs.Top
+
+open BeamcProofs.Spec
+open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (Arch Abi Outcome ctxWord theNonValue exitOf)
+
+/-- How a target's machine state is read: its program counter, memory and registers (numbered as
+`MachEv`'s `regs`). -/
+structure IsaView (St : Type) where
+  pc : St → Nat
+  mem : St → Memory
+  reg : St → Nat → BitVec 64
+
+/-- x86-64: `rax` is register 0, `r15` register 15. -/
+def x86View : IsaView X86St := ⟨X86St.pc, X86St.mem, X86St.r⟩
+
+/-- AArch64: `x0` .. `x30`. -/
+def a64View : IsaView A64St := ⟨A64St.pc, A64St.mem, A64St.x⟩
+
+/-- A machine memory read only through its words (no off-heap binaries). -/
+def memView (m : Memory) : HeapView := ⟨Memory.words m, fun _ => none⟩
+
+/-- A representation that reads only words in memory is a representation in the memory's view
+(the tagged-term encoding reads stable words only, never `bins`). -/
+theorem FullRepr.to_memView {h : HeapView} {m : Memory}
+    (sub : ∀ a x, h.stable a = some x → Memory.words m a = some x) {w : BitVec 64} {v : FullVal}
+    (r : FullRepr h w v) : FullRepr (memView m) w v := by
+  cases r with
+  | legacy r =>
+    obtain ⟨old, rv, eq⟩ := r
+    exact .legacy ⟨old, RefinesVal.mono sub rv, eq⟩
+
+/-- `MachEv.heapView` with the constant area given as `literals` (the image's, the top theorems'
+parameter) instead of through a `Prog`. -/
+def landingView {World : Type} (arch : Arch) (literals : Mem) (ms : MachEv.State World) :
+    HeapView where
+  stable a :=
+    if ms.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms.m.regs arch.heapReg).toNat then
+      Memory.words ms.m.mem a
+    else (ms.proc.off a).orElse fun _ => literals a
+  bins := ms.proc.bins
+
+theorem heapView_eq_landingView {World : Type} (arch : Arch) (prog : MachEv.Prog)
+    (ms : MachEv.State World) : MachEv.heapView arch prog ms = landingView arch prog.literals ms :=
+  rfl
+
+/-- **The ghost heap is in the native memory** (`q2-shape` r3): `ms`'s memory is the native
+state's, its `ctx` is at the native `ctx` register, and every word of its heap view (young
+generation, `off`, constant area) is the native word at that address. Off-heap binary payloads are
+not required: the landing reads values through `FullRepr`, which reads stable words only. The runtime keeps the old generation, the heap fragments and
+the binaries in the process's memory; `MachEv` holds them as ghost state. -/
+structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi) (literals : Mem)
+    (ms : MachEv.State World) (s : St) : Prop where
+  mem : V.mem s = ms.m.mem
+  ctx : ms.proc.ctxAddr = V.reg s arch.ctxReg
+  stable : ∀ a x, (landingView arch literals ms).stable a = some x →
+    Memory.words (V.mem s) a = some x
+
+/-- The class and reason of the exception recorded in `ms`'s `ctx` (`MachEv.ExcOf` without the
+trace, which the conclusion does not compare since #1199). -/
+def ExcHead {World : Type} (arch : Arch) (mabi : Abi) (literals : Mem) (ms : MachEv.State World)
+    (cls : ExcClass) (reason : FullVal) : Prop :=
+  mabi.excClassOf (ctxWord mabi ms .excClass) = some cls ∧
+    FullRepr (landingView arch literals ms) (ctxWord mabi ms .excReason) reason
+
+/-- `exit(normal)`'s reason, the atom `normal` (atom 18 of the runtime's fixed table;
+`MachEv.normalReason` once #1227 lands). -/
+def landingNormal : FullVal := .atom 18
+
+/-- **Q1.** Inside the code section the ABI marks nothing. -/
+def CodeQuiet {St World : Type} (V : IsaView St) (abi : EventABI St World) (textLength : Nat) :
+    Prop :=
+  ∀ s, V.pc s < textLength →
+    abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
+    (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧
+    (∀ e, ¬ abi.exitAt s e) ∧ (∀ v, ¬ abi.returnAt s v) ∧ ¬ abi.failStopAt s
+
+/-- **Q2. The return landing** `ret` (`R-RT-BOOT-RET`; `beamrt_call_xentry`, after `call rsi` /
+`blr x1`, on the three call paths of `BootEntered`). -/
+structure ReturnLanding {St World : Type} (V : IsaView St) (abi : EventABI St World) (arch : Arch)
+    (mabi : Abi) (literals : Mem) (textLength ret : Nat) : Prop where
+  outside : textLength ≤ ret
+  notThunk : ∀ off, ret ≠ externPc off
+  /-- At the landing the only marks are the return and the exit. -/
+  quiet : ∀ s, V.pc s = ret →
+    abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
+    (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧ ¬ abi.failStopAt s
+  /-- At the landing the process returns or exits (`scheduler.rs` `exit_reason_at_exit`). -/
+  done : ∀ s, V.pc s = ret → (∃ v, abi.returnAt s v) ∨ (∃ e, abi.exitAt s e)
+  /-- The runtime reports a return only for a term: with `THE_NON_VALUE` in the return register it
+  takes the exit path (`scheduler.rs` `exit_reason_at_exit`). -/
+  nonValue : ∀ s v, abi.returnAt s v → V.reg s arch.retReg ≠ theNonValue
+  /-- A returned value is the only value the return word represents in the ghost heap. -/
+  repr : ∀ (ms : MachEv.State World) s v, abi.returnAt s v → GhostSub V arch mabi literals ms s →
+    ∀ w, ms.outcome = .returned w → V.reg s arch.retReg = w →
+    ∀ v', FullRepr (landingView arch literals ms) w v' → v' = v
+  /-- An exit of a state that returned with no pending exit is `THE_NON_VALUE`'s: the recorded
+  exception's class and reason (the only ones `ctx` represents) when the class word is not `0`,
+  `exit(normal)` when it is (`scheduler.rs:2497-2518`). -/
+  exitSound : ∀ (ms : MachEv.State World) s e, abi.exitAt s e → GhostSub V arch mabi literals ms s →
+    ms.outcome = .returned (V.reg s arch.retReg) → ms.proc.pendingExit = none →
+    V.reg s arch.retReg = theNonValue ∧
+      ((ctxWord mabi ms .excClass ≠ 0 ∧
+          ∀ cls reason, ExcHead arch mabi literals ms cls reason → e.cls = cls ∧ e.reason = reason) ∨
+        (ctxWord mabi ms .excClass = 0 ∧ e = exitOf landingNormal))
+
+/-- **Q4.** The instance fail-stops only at a thunk entry: the target of a relocated branch
+(`reloc off sym`: `RelocAtX86` / `RelocAtA64` over the image's relocations). -/
+def FailStopScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
+    (reloc : Nat → String → Prop) : Prop :=
+  ∀ s, abi.failStopAt s → ∃ off sym, V.pc s = externPc off ∧ reloc off sym
+
+/-- **The model's ABI marks the runtime as beamrt does** (explicit premise of the top theorems,
+`META-RT`): Q1, Q2 and Q4 above for the target `V`, the image's text length and relocations, the
+boot frame's landing `ret`, the real `ctx` layout `mabi` and the image's constant area. -/
+structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St World) (V : IsaView St)
+    (reloc : Nat → String → Prop) (arch : Arch) (mabi : Abi) (literals : Mem)
+    (textLength ret : Nat) : Prop where
+  quiet : CodeQuiet V model.abi textLength
+  landing : ReturnLanding V model.abi arch mabi literals textLength ret
+  failStopScope : FailStopScope V model.abi reloc
+
+end BeamcProofs.Top
