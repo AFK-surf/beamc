@@ -14,6 +14,7 @@ from the frame's slot area and the x registers (`moveEff_spec`), the heap-limit 
 whose return address is the boot one (`machRel_raOf_frameless`).
 -/
 import BeamcProofs.Sim.F0.StoreKeptRows
+import BeamcProofs.Sim.F0.CertCheck
 
 open Aeneas Aeneas.Std
 
@@ -180,5 +181,34 @@ theorem hopR_kept' {tails : Prop} {cert : Cert} {p : ssa.SsaProgram} {code : Ful
     {t : FullMachine.State W} (hr : HopR arch abi prog cert bootSp runtime code s t) :
     StoreKept abi prog s ∧ RetKept arch prog s :=
   storeSafe ok.archOk ok.abiOk ok.hv ok.rows.safe hr.1
+
+/-! ## Safe rows from the strict linear checker -/
+
+open BeamcProofs.Sim.F0.CertCheck in
+/-- **The checker's rows are safe**: when every certified function is one `check_func_cert`
+accepts (`CertCheck.checkFunc`, mirror layer) and every direct tail call names a function with an
+entry block, the rows are safe (`CertCheck.checkFunc_sound_local`). -/
+theorem safeRows_of_check {cert : Cert} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    {atoms : List String} {fns : List ssa.SsaFunction}
+    (pf : ProgFits atoms prog thunkOf unpack) (ff : FuncsFit fns thunkOf)
+    (hexp : ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → code.exports m f n = .builtin)
+    (checked : ∀ g fc, cert.funcs g = some fc → ∃ (fx : Fx) (modAtom base : Nat) (entry : List ssa.ValId),
+      fx.arch = arch ∧ Fits fx prog g ∧ (fx.f.blocks.val[0]?).map (fun b => b.params.val) = some entry ∧
+        checkFunc fx atoms fns = true ∧ fc = toFuncCert fx.f modAtom base entry fx.rows)
+    (tails : ∀ g fc pc (id : ssa.FuncId) (args : alloc.vec.Vec ssa.ValId), cert.funcs g = some fc →
+      fc.TermAt pc (.TailCallDirect id args) → ∃ f b, fns[id.val]? = some f ∧ f.blocks.val[0]? = some b) :
+    SafeRows arch abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert := by
+  intro g fc hfc
+  obtain ⟨fx, modAtom, base, entry, harch, fits, hentry, hc, rfl⟩ := checked g fc hfc
+  subst harch
+  have sound := (checkFunc_sound_local (W := W) (thunkOf := thunkOf) (exportOf := exportOf)
+    (modAtom := modAtom) (base := base) (code := code) fits pf ff hexp hentry hc).1
+  refine ⟨rankFn fx base, fun pc k hk => ?_⟩
+  rcases sound pc k hk with r | ⟨id, args, tat, all⟩
+  · exact .inl r
+  · obtain ⟨f, b, hf, hb⟩ := tails g _ pc id args hfc tat
+    obtain ⟨rok, -⟩ := all (toFuncCert f 0 0 b.params.val []) hf (by simp [toFuncCert, hb])
+    exact .inr ⟨id.val, _, id, args, tat, rok⟩
 
 end BeamcProofs.Sim.F0
