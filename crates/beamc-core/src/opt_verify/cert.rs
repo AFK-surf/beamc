@@ -233,7 +233,58 @@ pub fn build(f: &SsaFunction, g: &SsaFunction, corr: &[Corr]) -> Option<CutCert>
 
 /// `build`, with the facts an infeasible arm (`INFEASIBLE`) is certified by: its row's source
 /// fact goes into the start cut's `inv.facts`. Without `fv` an infeasible arm fails the build.
+///
+/// The cuts are the entry and every reachable join. Paths through non-cut blocks share their
+/// prefixes, so a long chain of branching blocks makes the total path length quadratic; when it
+/// exceeds the checker's work budget (`certfmt::MAX_WORK_FACTOR × certcheck::work_size`), every
+/// reachable branching block (two or more arms) with a paired `f` block is a cut as well. Then
+/// every non-cut block lies on exactly one path, and the total is linear in rows + arms.
 fn build_with(f: &SsaFunction, g: &SsaFunction, corr: &[Corr], fv: Option<&FactView>) -> Option<CutCert> {
+    let sparse = build_cuts(f, g, corr, fv, false)?;
+    let budget = crate::certfmt::MAX_WORK_FACTOR.saturating_mul(crate::certcheck::work_size(f, g));
+    let w = cert_work(f, g, &sparse);
+    if w <= budget {
+        return Some(sparse);
+    }
+    match build_cuts(f, g, corr, fv, true) {
+        Some(d) => {
+            if cert_work(f, g, &d) < w {
+                Some(d)
+            } else {
+                Some(sparse)
+            }
+        }
+        None => Some(sparse),
+    }
+}
+
+/// The checker's work measure of `c` (`certcheck`: rows + terminators of every path's blocks on
+/// both sides). Indices are range-checked; an out-of-range block counts as one.
+fn cert_work(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u64 {
+    let mut n: u64 = 0;
+    let mut p = 0;
+    while p < c.paths.len() {
+        n = n.saturating_add(blocks_rows(g, &c.paths[p].g_blocks));
+        n = n.saturating_add(blocks_rows(f, &c.paths[p].f_blocks));
+        p += 1;
+    }
+    n
+}
+
+fn blocks_rows(f: &SsaFunction, blocks: &[u32]) -> u64 {
+    let mut n: u64 = 0;
+    let mut i = 0;
+    while i < blocks.len() {
+        let b = blocks[i] as usize;
+        let r = if b < f.blocks.len() { f.blocks[b].instrs.len() as u64 } else { 0 };
+        n = n.saturating_add(r + 1);
+        i += 1;
+    }
+    n
+}
+
+/// `build_with`'s cut placement and path enumeration; `dense` adds the branching blocks.
+fn build_cuts(f: &SsaFunction, g: &SsaFunction, corr: &[Corr], fv: Option<&FactView>, dense: bool) -> Option<CutCert> {
     let n = g.blocks.len();
     if n == 0 || corr.len() != n || f.blocks.is_empty() {
         return None;
@@ -286,6 +337,7 @@ fn build_with(f: &SsaFunction, g: &SsaFunction, corr: &[Corr], fv: Option<&FactV
     let mut inv: Vec<CutInv> = Vec::new();
     b = 0;
     while b < n {
+        let arms = edges[b].len() + if is_exit(&g.blocks[b].term) { 1 } else { 0 };
         if seen[b] && (b == 0 || indeg[b] >= 2) {
             let fb = if b == 0 { 0 } else { pair_of(corr, b) };
             if fb == NONE || fb as usize >= f.blocks.len() {
@@ -293,6 +345,13 @@ fn build_with(f: &SsaFunction, g: &SsaFunction, corr: &[Corr], fv: Option<&FactV
             }
             cuts.push((b as u32, fb));
             inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+        } else if dense && seen[b] && arms >= 2 {
+            // Optional cut: without a paired `f` block the block stays inside its paths.
+            let fb = pair_of(corr, b);
+            if fb != NONE && (fb as usize) < f.blocks.len() {
+                cuts.push((b as u32, fb));
+                inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+            }
         }
         b += 1;
     }

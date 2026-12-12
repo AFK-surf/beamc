@@ -34,9 +34,9 @@
 //!
 //! `validate_cut` (the certified path's entry, R4) runs, in order: the size bounds of `f` and
 //! `g` (`opt_verify::size_ok`, and `ssa::verify::segment_list_len(g) < 2^32`, the bound the
-//! segment graph's `u32` indices need), `verify_code` on `g` and on the blocks of `f` reachable
-//! from its entry over every edge kind (`ssa::verify::verify_code_reachable`: a dead block is
-//! never entered) (`REJECT_SIZE`, `REJECT_VERIFY`); `check_structure`; the facts: every `inv.facts` entry `(v, fact)` must equal
+//! segment graph's `u32` indices need), `verify_code` on the blocks of `f` and of `g` reachable
+//! from their entries over every edge kind (`ssa::verify::verify_code_reachable`: a dead block
+//! is never entered; the final program is still verified in full before lowering) (`REJECT_SIZE`, `REJECT_VERIFY`); `check_structure`; the facts: every `inv.facts` entry `(v, fact)` must equal
 //! `facts.vals[f.id][v]` of the `facts::check` result of the stage input (`REJECT_FACT`; a
 //! function outside `facts.accepted` has only `Any` rows), and when the stage input has a
 //! `TypeTest Float` (`input_has_float_test`, computed once per stage) a certificate with any
@@ -70,7 +70,7 @@ use alloc::vec::Vec;
 
 use super::{size_ok, INDEX_LIMIT, REJECT_SIZE, REJECT_VERIFY, VALID};
 use crate::opt::facts::Facts;
-use crate::ssa::verify::{segment_list_len, verify_code, verify_code_reachable, VERIFY_OK};
+use crate::ssa::verify::{segment_list_len, verify_code_reachable, VERIFY_OK};
 
 /// The cut list is unsorted, out of range, or lacks the entry pair.
 pub const REJECT_CUTS: u8 = 9;
@@ -969,8 +969,10 @@ pub fn validate_cut(f: &SsaFunction, g: &SsaFunction, cert: &CutCert, facts: &Fa
     if !size_ok(f) || !size_ok(g) || segment_list_len(g) > INDEX_LIMIT {
         return REJECT_SIZE;
     }
-    // f: reachable blocks only (its dead blocks are never entered); g in full (next stage's input).
-    if verify_code_reachable(f) != VERIFY_OK || verify_code(g) != VERIFY_OK {
+    // Both sides on reachable blocks only (a dead block is never entered). Stage i's `g` is stage
+    // i+1's `f`, so the chain shares one invariant; the full `verify_code` gate before lowering
+    // (`opt::opt_verify_final`) still guarantees the final program in full.
+    if verify_code_reachable(f) != VERIFY_OK || verify_code_reachable(g) != VERIFY_OK {
         return REJECT_VERIFY;
     }
     let mut code = check_structure(f, g, cert);
