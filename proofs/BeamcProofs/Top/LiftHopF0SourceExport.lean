@@ -40,7 +40,7 @@ private theorem mapM_member {α β : Type} {f : α → Option β} {xs : List α}
       exact ⟨y, List.mem_cons_of_mem _ my, fy⟩
 
 /-- An export entry of the module is in the entry table with its key and label PC. -/
-private theorem entry_member {ctx : Frontend.Context} {entries : List ((Nat × Nat) × Nat)}
+theorem entry_member {ctx : Frontend.Context} {entries : List ((Nat × Nat) × Nat)}
     (h : exportEntries ctx = some entries) {e : beamc_core.beam.ExportEntry}
     (mem : e ∈ ctx.module.exports.val) {n : Nat}
     (named : Frontend.atomId ctx.link ctx.module e.fun_atom.val = some n) :
