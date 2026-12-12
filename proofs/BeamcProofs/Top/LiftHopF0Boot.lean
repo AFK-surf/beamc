@@ -1,4 +1,4 @@
-import BeamcProofs.Top.LiftHopF0Entry
+import BeamcProofs.Sim.BeamToSsa.LiftReverse
 
 /-! **The boot prefix (Front C, G2b).** The linked entry of an exported function does not start on
 the label block: it runs a quiet landing prefix (the synthetic entry row's reduction check and its

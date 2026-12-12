@@ -8,6 +8,7 @@ entry pair (`EntryAgreeF0`), the stop sites (`StopsF0`), no `apply` fallback (`F
 fail-closed check) and no suspension (`NeverBlocksF0`: F0 has no receive).
 -/
 import BeamcProofs.Top.LiftHopF0Jump
+import BeamcProofs.Top.LiftHopF0Boot
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -58,7 +59,10 @@ def CoverageF0 : Prop :=
       ∃ rc : LiftResumable.ResumableCoverage core runtime folded lifted,
         rc.Entry start (State.initial s process call.args)
 
-/-- G2b (Front C): the booted entry pair agrees. The entry placement it builds must supply
+/-- G2b (Front C): the booted entry pair agrees after the target's quiet landing prefix. The
+linked export starts on the synthetic entry row (its reduction check and its jump with the formal
+arguments to the entry label's block), not on the label block, so the booted states are related
+through the state the target lands in. The entry placement it builds must supply
 `FramePlacement.contextOrigin` (the reference context of the booted module, `LIFT-PLACEMENT-ORIGIN`). -/
 def EntryAgreeF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
@@ -67,7 +71,10 @@ def EntryAgreeF0 : Prop :=
     ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start → call.entry input = some s →
-      LiftMixed.StatesAgree core lifted start (State.initial s process call.args)
+      ∃ events landed, Opt.Extracted.ProgramSimulation.Steps (LiftSsaExt.step runtime lifted)
+          (State.initial s process call.args) events landed ∧
+        BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents events = [] ∧
+        LiftMixed.StatesAgree core lifted start landed
 
 /-- G5 (Front C): a reachable agreeing pair whose source does not continue is a stop site. -/
 def StopsF0 : Prop :=
@@ -114,17 +121,16 @@ theorem coverageF0_of (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     (neverBlocks : NeverBlocksF0) : CoverageF0 := by
   intro World runtime core _ real lifted folded setting allowed noApply input projected call process start s boot
     entry safe
-  have agreement := entries runtime core real lifted folded setting allowed input projected call process
-    start s boot entry
+  obtain ⟨prefixEvents, linked, prefixSteps, quiet, agreement⟩ :=
+    entries runtime core real lifted folded setting allowed input projected call process start s boot entry
   obtain ⟨noHandlers, uncaught, empty⟩ := sourceBoot_clear boot
-  let linked := State.initial s process call.args
   have coupled := coupledOfSites (target := lifted) (runtime := runtime) (source := folded)
     agreement (fallbackFreeF0 setting noApply start)
     (fun u v u' events reached targetReached agrees step =>
       continuing_of_familiesF0 bridge pending families setting allowed noApply noHandlers uncaught empty safe agreement
         u v u' events reached targetReached agrees step)
     (stopsF0 runtime core real lifted folded start linked setting allowed noApply noHandlers uncaught empty safe agreement)
-  exact ⟨LiftResumable.ResumableCoverage.ofNoSuspension coupled
+  exact ⟨LiftResumable.ResumableCoverage.ofNoSuspension (coupled.behindPrefix prefixSteps quiet)
     (neverBlocks runtime core real lifted folded start setting allowed), rfl, rfl⟩
 
 /-- **The narrow lift hop.** `liftHop_of_all` with `CoverageF0`: every real lifter output under the
