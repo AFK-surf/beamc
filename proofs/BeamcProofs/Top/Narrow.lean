@@ -134,7 +134,7 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
     (fun ((all, k) : Bool × Usize) => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
       BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j])
     (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
-      BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j]) ?_ ?_ _ _
+      BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j]) ?_ ?_ (true, 0#usize) _
     (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
   · intro a mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
@@ -267,7 +267,7 @@ private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
         ssa.program.narrow_instr code.val[j'] = ok true))
     (fun r : Usize => r.val ≤ v.val.length ∧ (r.val = v.val.length → bad.val = v.val.length ∧
         ∀ j' (hj : j' < code.val.length), j.val ≤ j' →
-          ssa.program.narrow_instr code.val[j'] = ok true)) ?_ ?_ _ _
+          ssa.program.narrow_instr code.val[j'] = ok true)) ?_ ?_ (bad, j) _
     (by (try dsimp only); exact ⟨hbad, fun e => ⟨e, fun j' _ h1 h2 => absurd h2 (by omega)⟩⟩) run
   · rintro ⟨b, k⟩ ⟨b', k'⟩ ⟨hb, inv⟩ step
     try simp only at hb inv ⊢
@@ -339,7 +339,7 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
       (UScalar.val b = prog.modules.val.length → ∀ i' (hi : i' < prog.modules.val.length),
         i' < UScalar.val i → NarrowModule prog.modules.val[i']))
     (fun r : Usize => r.val ≤ prog.modules.val.length ∧ (r.val = prog.modules.val.length →
-      ∀ i' (hi : i' < prog.modules.val.length), NarrowModule prog.modules.val[i'])) ?_ ?_ _ _
+      ∀ i' (hi : i' < prog.modules.val.length), NarrowModule prog.modules.val[i'])) ?_ ?_ (alloc.vec.Vec.len prog.modules, 0#usize) _
     (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => by simp at h2⟩) h
   · intro m mem
     obtain ⟨i', hi, rfl⟩ := List.getElem_of_mem mem
@@ -465,7 +465,7 @@ private theorem block_loop (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaIns
     (fun ((b, i) : Bool × Usize) => b = false → ∀ j (hj : j < v.val.length), k.val ≤ j → j < UScalar.val i →
         Kept core v.val[j])
     (fun r : Bool => r = false → ∀ j (hj : j < v.val.length), k.val ≤ j → Kept core v.val[j])
-    ?_ ?_ _ _ (by (try dsimp only); exact fun _ j _ h1 h2 => absurd h2 (by omega)) run) hr
+    ?_ ?_ (false, k) _ (by (try dsimp only); exact fun _ j _ h1 h2 => absurd h2 (by omega)) run) hr
   · rintro ⟨b, i⟩ ⟨b', i'⟩ inv step
     try simp only at inv ⊢
     try dsimp only at step
@@ -545,7 +545,7 @@ private theorem blocks_loop (core : ssa.SsaProgram) (blocks : alloc.vec.Vec ssa.
     (fun ((f, i) : Bool × Usize) => f = false → ∀ j (hj : j < blocks.val.length), j < UScalar.val i →
         KeptBlock core blocks.val[j])
     (fun r : Bool => r = false → ∀ j (hj : j < blocks.val.length), KeptBlock core blocks.val[j])
-    ?_ ?_ _ _ (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) run hr
+    ?_ ?_ (false, 0#usize) _ (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) run hr
   · intro b mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact q j hj
@@ -609,7 +609,7 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
         i' < UScalar.val i → ∀ b ∈ core.functions.val[i'].blocks.val, KeptBlock core b))
     (fun r : Usize => r.val ≤ core.functions.val.length ∧ (r.val = core.functions.val.length →
       ∀ i' (hi : i' < core.functions.val.length), ∀ b ∈ core.functions.val[i'].blocks.val,
-        KeptBlock core b)) ?_ ?_ _ _
+        KeptBlock core b)) ?_ ?_ (alloc.vec.Vec.len core.functions, 0#usize) _
     (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => by simp at h2⟩) h
   · intro f mem
     obtain ⟨i', hi, rfl⟩ := List.getElem_of_mem mem
