@@ -2982,6 +2982,41 @@ fn tree_shake_indexed(
         .map(|m| vec![false; m.functions.len()])
         .collect();
     let mut worklist: VecDeque<WorkItem> = VecDeque::new();
+    // Diagnostics only (`BEAMC_TREESHAKE_WHY=<path>`): for every module, the edge kind and the
+    // source function that first queued it, and (separately) the first that queued all its
+    // exports. `BEAMC_TREESHAKE_STATIC_ONLY=1` additionally follows only statically resolved
+    // edges (see `static_only` below) for a hypothetical closure. Neither is set by any build.
+    let why_path = std::env::var("BEAMC_TREESHAKE_WHY").ok().filter(|p| !p.is_empty());
+    let static_only = std::env::var("BEAMC_TREESHAKE_STATIC_ONLY").as_deref() == Ok("1");
+    let tracing = why_path.is_some();
+    // (edge kind, source `(module, function)` or `(module, usize::MAX)`, first-queued order).
+    type WhySrc = Option<(usize, usize)>;
+    let mut why_first: Vec<Option<(&'static str, WhySrc, usize)>> = vec![None; total];
+    let mut why_all: Vec<Option<(&'static str, WhySrc)>> = vec![None; total];
+    let mut why_order = 0usize;
+    let mut why_mark = 0usize;
+    let mut why_src: Option<(usize, usize)> = None;
+    macro_rules! note {
+        ($kind:expr) => {
+            if tracing {
+                for it in worklist.iter().skip(why_mark) {
+                    let (mi, all) = match *it {
+                        WorkItem::ModuleAllExports(i) => (i, true),
+                        WorkItem::ModuleVisitOnly(i) => (i, false),
+                        WorkItem::Func { mod_idx, .. } => (mod_idx, false),
+                    };
+                    if why_first[mi].is_none() {
+                        why_first[mi] = Some(($kind, why_src, why_order));
+                        why_order += 1;
+                    }
+                    if all && why_all[mi].is_none() {
+                        why_all[mi] = Some(($kind, why_src));
+                    }
+                }
+                why_mark = worklist.len();
+            }
+        };
+    }
     // Native/built-in registered process names in `beamrt` (`crates/beamrt/src/stdio.rs:41`
     // registers `"user"`; `"standard_io"` and `"standard_error"` are standard OTP I/O aliases;
     // OTP boot additionally registers `"init"`, `"code_server"`, `"erts_code_purger"`).
@@ -3080,6 +3115,7 @@ fn tree_shake_indexed(
         );
     }
 
+    note!("root:module");
     // 1b. Explicit function-level entry MFAs (`--entry M:F/A` / standalone `main/0,1`).
     for (m, f, a) in &config.entry_mfas {
         enqueue_mfa(
@@ -3095,6 +3131,7 @@ fn tree_shake_indexed(
         );
     }
 
+    note!("root:entry");
     // 2. Explicit `--keep-module` patterns (exact or trailing `*` wildcard).
     if !config.keep_patterns.is_empty() {
         for (idx, m) in modules.iter().enumerate() {
@@ -3110,6 +3147,7 @@ fn tree_shake_indexed(
         }
     }
 
+    note!("root:keep_module");
     // 3. OTP `.boot` script ETF atoms (`--keep-boot`).
     let mut boot_atoms_all: Vec<HashSet<String>> = Vec::with_capacity(config.boot_etf.len());
     for boot_raw in &config.boot_etf {
@@ -3132,6 +3170,7 @@ fn tree_shake_indexed(
         }
     }
 
+    note!("root:boot_script");
     // 4. Implicit `beamrt` runtime hooks present in the input.
     //
     // Audit of every Rust -> Erlang call site in `crates/beamrt/src/**`:
@@ -3194,6 +3233,7 @@ fn tree_shake_indexed(
         }
     }
 
+    note!("root:runtime_hook");
     // 5. Function-level BFS transitive closure.
     let mark_module_visited = |mod_idx: usize,
                                modules: &[ModuleIndex],
@@ -3245,6 +3285,11 @@ fn tree_shake_indexed(
     };
 
     while let Some(item) = worklist.pop_front() {
+        why_mark = worklist.len();
+        why_src = match item {
+            WorkItem::Func { mod_idx, func_idx, .. } => Some((mod_idx, func_idx)),
+            WorkItem::ModuleAllExports(i) | WorkItem::ModuleVisitOnly(i) => Some((i, usize::MAX)),
+        };
         match item {
             WorkItem::ModuleVisitOnly(mod_idx) => {
                 mark_module_visited(
@@ -3270,6 +3315,7 @@ fn tree_shake_indexed(
                         });
                     }
                 }
+                note!("module_header(on_load/record_default/undefined_function)");
             }
             WorkItem::ModuleAllExports(mod_idx) => {
                 if modules[mod_idx].name == "erlang" && !dynamic_register {
@@ -3302,6 +3348,7 @@ fn tree_shake_indexed(
                     &tags_escaped,
                     &mut worklist,
                 );
+                note!("module_header(on_load/record_default)/guarded_send_flush");
                 let m = &modules[mod_idx];
                 if !m.has_functions {
                     for atom in &m.fallback_atoms {
@@ -3326,6 +3373,7 @@ fn tree_shake_indexed(
                         }
                     }
                 }
+                note!("conservative:fallback_atom(module without code)/export_of_kept_module");
             }
             WorkItem::Func {
                 mod_idx,
@@ -3346,8 +3394,9 @@ fn tree_shake_indexed(
                 if reachable_atoms.insert(modules[mod_idx].name.as_str()) {
                     atom_queue.push_back(modules[mod_idx].name.as_str());
                 }
+                note!("module_header(on_load/record_default)");
                 let f = &modules[mod_idx].functions[func_idx];
-                if !tag_consumed && !tags_escaped[mod_idx][func_idx] {
+                if !static_only && !tag_consumed && !tags_escaped[mod_idx][func_idx] {
                     tags_escaped[mod_idx][func_idx] = true;
                     for tag in &f.returned_tags {
                         if reachable_atoms.insert(tag.as_str()) {
@@ -3361,6 +3410,7 @@ fn tree_shake_indexed(
                         );
                     }
                 }
+                note!("conservative:returned_tag_atom");
                 if visited_func[mod_idx][func_idx] {
                     continue;
                 }
@@ -3376,6 +3426,7 @@ fn tree_shake_indexed(
                         });
                     }
                 }
+                note!("static:local_call");
                 for (em, ef, ea) in &f.ext_calls {
                     enqueue_mfa(
                         em.as_str(),
@@ -3389,7 +3440,8 @@ fn tree_shake_indexed(
                         &mut worklist,
                     );
                 }
-                for (am, arity) in &f.arity_calls {
+                note!("static:call_ext");
+                for (am, arity) in f.arity_calls.iter().filter(|_| !static_only) {
                     if am == "erlang" && *arity == 2 && !dynamic_register {
                         dynamic_register = true;
                         for (_, deferred) in pending_guarded_sends.drain() {
@@ -3438,6 +3490,7 @@ fn tree_shake_indexed(
                         }
                     }
                 }
+                note!("conservative:apply(known module, any function of that arity)");
                 for (am, af) in &f.mod_fun_calls {
                     if am == "erlang" && af == "register" && !dynamic_register {
                         dynamic_register = true;
@@ -3489,6 +3542,7 @@ fn tree_shake_indexed(
                         }
                     }
                 }
+                note!("static:apply/spawn(known module and function)");
                 if f.has_dynamic_register && !dynamic_register {
                     dynamic_register = true;
                     for (_, deferred) in pending_guarded_sends.drain() {
@@ -3502,7 +3556,9 @@ fn tree_shake_indexed(
                         }
                     }
                 }
-                if !dynamic_register {
+                note!("conservative:guarded_send_flush(dynamic register)");
+                if static_only {
+                } else if !dynamic_register {
                     for rn in &f.registered_names {
                         if registered_names.insert(rn.as_str()) {
                             if let Some(deferred) = pending_guarded_sends.remove(rn.as_str()) {
@@ -3556,7 +3612,8 @@ fn tree_shake_indexed(
                         );
                     }
                 }
-                for (reg_target, atoms) in &f.guarded_sends {
+                note!("conservative:module_name_atom_as_value");
+                for (reg_target, atoms) in f.guarded_sends.iter().filter(|_| !static_only) {
                     if dynamic_register || registered_names.contains(reg_target.as_str()) {
                         for a in atoms {
                             if reachable_atoms.insert(a.as_str()) {
@@ -3576,12 +3633,13 @@ fn tree_shake_indexed(
                             .extend(atoms.iter().map(String::as_str));
                     }
                 }
+                note!("conservative:guarded_send_atom");
                 for app in &f.started_app_calls {
                     if started_apps.insert(app.as_str()) {
                         app_queue.push_back(app.as_str());
                     }
                 }
-                for ce in &f.conditional_edges {
+                for ce in f.conditional_edges.iter().filter(|_| !static_only) {
                     let active = match ce.kind {
                         ConditionalEdgeKind::AppSpec if strict_keep_apps => {
                             started_apps.contains(ce.guard_atom.as_str())
@@ -3645,8 +3703,10 @@ fn tree_shake_indexed(
                             .push(ce);
                     }
                 }
+                note!("conservative:conditional_edge(app spec/protocol)");
             }
         }
+        why_src = None;
         while let Some(act_app) = app_queue.pop_front() {
             if let Some(edges) = pending_app_specs.remove(act_app) {
                 for ce in edges {
@@ -3683,6 +3743,7 @@ fn tree_shake_indexed(
                 }
             }
         }
+        note!("conservative:app_spec_activation");
         while let Some(act_atom) = atom_queue.pop_front() {
             if let Some(edges) = pending_cond_edges.remove(act_atom) {
                 for ce in edges {
@@ -3719,6 +3780,34 @@ fn tree_shake_indexed(
                 }
             }
         }
+        note!("conservative:conditional_edge_on_reachable_atom");
+    }
+
+    let _ = (why_mark, why_src);
+    if let Some(path) = &why_path {
+        let fname = |mi: usize, fi: usize| -> String {
+            let m = &modules[mi];
+            if fi == usize::MAX {
+                return format!("{}:*", m.name);
+            }
+            for (n, v) in m.mfa_to_func.iter() {
+                for &(a, i) in v {
+                    if i == fi {
+                        return format!("{}:{}/{}", m.name, n, a);
+                    }
+                }
+            }
+            format!("{}:#{}", m.name, fi)
+        };
+        let mut out = String::from("module\tkept\torder\tfirst_kind\tfirst_src\tall_exports_kind\tall_exports_src\n");
+        for (mi, m) in modules.iter().enumerate() {
+            let src = |s: Option<(usize, usize)>| s.map_or("-".to_string(), |(a, b)| fname(a, b));
+            let (fk, fs, ord) = why_first[mi].map_or(("-", "-".to_string(), usize::MAX), |(k, s, o)| (k, src(s), o));
+            let (ak, asrc) = why_all[mi].map_or(("-", "-".to_string()), |(k, s)| (k, src(s)));
+            out.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\n", m.name, visited_mod[mi] as u8,
+                if ord == usize::MAX { "-".to_string() } else { ord.to_string() }, fk, fs, ak, asrc));
+        }
+        let _ = std::fs::write(path, out);
     }
 
     // 6. Collect kept indices, function-level masks, and pruned names in original input order.
