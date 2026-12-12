@@ -28,7 +28,7 @@ def resumedFrame (f : ssa.SsaFunction) (base : Nat) (pad : ssa.BlockId)
 /-- Link the emitted catch reader and trampoline at the function's physical
 placement, then recover the successor from the production catch-end dispatch. -/
 theorem catch_landing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {external : Exports} {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
+    {external : Exports} {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {s t : State World} {f : ssa.SsaFunction} {base : Nat} {edge pad : ssa.BlockId}
     {row body entry : ssa.SsaBlock} {args dsts : alloc.vec.Vec ssa.ValId} {dst : ssa.ValId}
     {destination : FullSsa.Edge} {writes : List (Nat × FullVal)}

@@ -16,7 +16,7 @@ supply the final result for the canonical source and selected native run. -/
 theorem SelectedLiftRefinement.canonicalExtended_select {World : Type} {isa : LTS}
     {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St}
     {costs machStep} {selected : TraceSelection isa abi runtime reds costs machStep}
-    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf p] {external : Exports}
     {lifted : LiftSsaExt.Program} {start next sourceStart : State World}
     (verified : SelectedLiftRefinement selected native p external lifted start)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}

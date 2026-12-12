@@ -36,7 +36,7 @@ def F0NoApply {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Pro
 any frame placement of the real program is in the F0 fragment (the placement's module is one of
 `real.beam`'s). -/
 def F0Placed : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (ins : beamc_core.beam.BeamInstr),
@@ -49,7 +49,7 @@ def F0Placed : Prop :=
 `F0Only real`, no `apply` fallback (`F0NoApply real`) and a handler-free entry with an empty stack (`SourceBoot` gives both) as more premises. -/
 def FamilySitesF0 (fam : Family) : Prop :=
   PlacementDecodes → PendingDecodes →
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
@@ -71,7 +71,7 @@ def FamilySitesF0 (fam : Family) : Prop :=
 handler-free entry every reachable agreeing pair is a frame placement or a pending block label:
 neither `PendingLanding` nor `PendingPieces` arises. -/
 def F0PlacedOrLabel : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
@@ -85,14 +85,14 @@ def F0PlacedOrLabel : Prop :=
 
 /-- A family proved for every program is proved for F0 programs. -/
 theorem FamilySites.f0 {fam : Family} (sites : FamilySites fam) : FamilySitesF0 fam := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting _ _ _ _ _
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting _ _ _ _ _
   exact sites bridge pending runtime core real lifted folded entry linkedEntry setting
 
 /-- **The narrow `continuing_of_families`.** -/
 theorem continuing_of_familiesF0 (bridge : PlacementDecodes) (pending : PendingDecodes)
     (families : ∀ fam, FamilySitesF0 fam)
     {World : Type}
-    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (noApply : F0NoApply real)

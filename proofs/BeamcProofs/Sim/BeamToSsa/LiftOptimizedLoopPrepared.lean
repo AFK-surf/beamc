@@ -14,6 +14,9 @@ open BeamcCore.Lift.ssa.program
 open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Loop
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedLoopPrepared (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 /-- `lift_prepare` succeeds on the loop module with a single module context
 named 31 and an empty literal pool. -/
 theorem prepared : ∃ (plan : LiftPlan) (mc : ssa.program.ModCtx), lift_prepare beamProgram = ok (.Ok plan) ∧

@@ -13,6 +13,9 @@ open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Branch
 open LiftOptimizedBranchNative (argument answer)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedBranchProjection (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 
 def compactedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
   { core atoms with functions := vec [compacted] }

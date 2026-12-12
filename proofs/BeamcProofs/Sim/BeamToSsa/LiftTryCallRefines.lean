@@ -9,6 +9,11 @@ open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps PairedReachable)
 open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseRuntimeEvents)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallRefines (a) : LiftMixed.ProgOf (core a) := ⟨none⟩
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallRefines2 (st : Stage) : LiftMixed.ProgOf st.core := ⟨none⟩
+
 theorem silent_path {step : State World → TracedStep (State World)}
     {states : Nat → State World} {bound : Nat}
     (next : ∀ i < bound, step (states i) = .next [] (states (i + 1))) :

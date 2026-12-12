@@ -204,7 +204,7 @@ inductive SavedFramesAcross (Origin : Continuation → Continuation → Prop) (o
 
 /-- Exact production-backed resumption in the lift, followed by the
 optimizer's register and location correspondence after writing the result. -/
-inductive ResumeAcross (core : ssa.SsaProgram) (source : Frame) : List Relocation → Frame → Prop where
+inductive ResumeAcross (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (source : Frame) : List Relocation → Frame → Prop where
   | emitted (site : FrameSite core source target) : ResumeAcross core source [] target
   | relocated (prior : ResumeAcross core source layouts before) (moved : FrameAgreement layout before target) :
       ResumeAcross core source (layout :: layouts) target
@@ -246,7 +246,7 @@ theorem SavedFramesAcross.landing {Origin : Continuation → Continuation → Pr
     exact ⟨first, initialHandler, _, initial, initialRegistration,
       .relocated chain (moved.landing beforeHandlers registered exc)⟩
 
-theorem SavedFramesAcross.resume {core : ssa.SsaProgram} {original program : LiftSsaExt.Program}
+theorem SavedFramesAcross.resume {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {original program : LiftSsaExt.Program}
     {layouts : List Relocation} {source target : Continuation}
     (saved : SavedFramesAcross (SavedFramesAgree core original) original layouts program source target) :
     source.dst = 0 ∧ source.workerDsts = none ∧ ∃ dst, target.workerDsts.getD [target.dst] = [dst] ∧

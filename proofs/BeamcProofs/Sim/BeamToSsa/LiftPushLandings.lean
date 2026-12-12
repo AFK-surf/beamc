@@ -16,7 +16,7 @@ open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed
 
 /-- At a `try` or `catch` cursor, the schedule start's entry table holds, at
 the handler label's block, the cursor's stack after its effect. -/
-theorem push_entry_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem push_entry_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     (width : site.state.bstart.val.length ≤ U32.max)
     {st0 : Stack} {stop : Usize} (entered : Recorded site.state site.block.val st0)

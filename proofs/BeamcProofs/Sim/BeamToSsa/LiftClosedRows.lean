@@ -87,7 +87,7 @@ theorem function_steps_freeze {input : LiftInput} {start finish : FnLift × Usiz
 
 /-- The cursor row of a live emission position is its block's own number or a
 row created after the block started. -/
-theorem cursor_origin {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem cursor_origin {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index : Usize} {state : FnLift} {current : U32}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (fits : lifted.emitted.blocks.val.length < 2 ^ 32) :
@@ -123,7 +123,7 @@ mid-block `branch_on` / `finish_branch`, which opens the continuation block).
 emission and the block finish never write the row again and never return the
 cursor to it (`Grows.frozen`); the function schedule after the block writes
 only fresh rows and the rows of later blocks, whose numbers differ from it. -/
-theorem closed_row_final {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem closed_row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index skip stop : Usize} {state closed : FnLift} {current : U32}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop)
