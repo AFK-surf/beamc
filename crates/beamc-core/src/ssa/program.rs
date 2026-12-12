@@ -511,14 +511,9 @@ fn module_exports(
             Ok(fid) => fid,
             Err(error) => break Err(error),
         };
-        // A name OTP registers as a BIF is not an export of the program: OTP's loader replaces
-        // the module's stub (`erlang:get_module_info/1,2`, ...) with the BIF, and calls resolve
-        // it BIF first (`resolve_import`, beamrt's `lookup_target_miss`).
-        if !is_otp_bif(&m.atoms[0], &m.atoms[ex.fun_atom as usize], ex.arity) {
-            match pack_mfa(mod_atom, atom_map[ex.fun_atom as usize], ex.arity) {
-                Ok(key) => exports.push((key, fid)),
-                Err(error) => break Err(error),
-            }
+        match pack_mfa(mod_atom, atom_map[ex.fun_atom as usize], ex.arity) {
+            Ok(key) => exports.push((key, fid)),
+            Err(error) => break Err(error),
         }
         e += 1;
     }
@@ -888,6 +883,24 @@ fn export_rows(
     exports
 }
 
+/// The program's exports: `rows` without the names OTP registers as BIFs. OTP's loader replaces
+/// a module's stub for such a name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
+/// resolve it BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is never a
+/// call target. beamrt still lists these names in `module_info(exports)`
+/// (`beamrt::program::module_exports`).
+fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u32, u32, u32, FuncId)> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut e = 0;
+    while e < rows.len() {
+        let (m, f, a, id) = rows[e];
+        if !is_otp_bif(&names[m as usize], &names[f as usize], a) {
+            out.push((m, f, a, id));
+        }
+        e += 1;
+    }
+    out
+}
+
 /// Export and `on_load` tables around the lifted functions.
 fn program_tables(
     prog: &BeamProgram,
@@ -898,7 +911,7 @@ fn program_tables(
     fun_keys: &[(u64, u32)],
     records: Vec<SsaRecordDef>,
 ) -> Result<SsaProgram, CompileError> {
-    let exports = export_rows(&ctx.funcs, &ctx.mods, exports_in_order);
+    let exports = visible_exports(&ctx.atoms.names, &export_rows(&ctx.funcs, &ctx.mods, exports_in_order));
     let on_load = collect_on_load(prog, &ctx.mods, fun_keys)?;
     Ok(assemble_program(
         ctx.atoms.names.clone(),
