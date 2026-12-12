@@ -1,7 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftRecvSites
 import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
 import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
-import BeamcProofs.Sim.BeamToSsa.LiftRecvWait
+import BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 /-! G4 `receive`: the second piece of `loop_rec_end` (24). After its `recvNext` row the lifter
 closes the block with `Jump L`, so the linked program has the `goto` right after that row. -/
