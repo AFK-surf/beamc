@@ -19,6 +19,9 @@ open BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std BeamcCore.Opt Result beamc_core
 open BeamcCore.Lift.ssa.program
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedEcho (n) : LiftMixed.ProgOf (echoCore n) := ⟨none⟩
+
 /-- The same exported identity function is lifted by both production entries,
 traversed by comparison canonicalization, and selected to a decoded x86
 reduction check, jump and return. The target returns the encoded argument,

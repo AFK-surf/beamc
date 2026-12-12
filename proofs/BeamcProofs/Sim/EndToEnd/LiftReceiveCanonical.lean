@@ -356,7 +356,7 @@ result for the canonical source and selected native run. -/
 theorem SelectedLiftRefinement.canonicalExtended_receive {World : Type} {isa : LTS}
     {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St}
     {costs machStep} {selected : TraceSelection isa abi runtime reds costs machStep}
-    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf p] {external : Exports}
     {lifted : LiftSsaExt.Program} {start sourceStart : State World}
     (verified : SelectedLiftRefinement selected native p external lifted start)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
@@ -384,7 +384,7 @@ terminal result, including the resumed edge's argument writes and trace. -/
 theorem SelectedLiftRefinement.canonicalExtended_receive_arrived {World : Type} {isa : LTS}
     {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St}
     {costs machStep} {selected : TraceSelection isa abi runtime reds costs machStep}
-    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf p] {external : Exports}
     {lifted : LiftSsaExt.Program} {start sourceStart : State World}
     (verified : SelectedLiftRefinement selected native p external lifted start)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
@@ -422,7 +422,7 @@ theorem SelectedLiftRefinement.canonicalExtended_receive_arrived {World : Type} 
 theorem SelectedLiftRefinement.canonicalExtended_receive_forever_arrived {World : Type} {isa : LTS}
     {abi : EventABI isa.St World} {runtime : Runtime World} {reds : RedsBackend isa.St}
     {costs machStep} {selected : TraceSelection isa abi runtime reds costs machStep}
-    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
+    {native : EventState isa.St World} {p : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf p] {external : Exports}
     {lifted : LiftSsaExt.Program} {start sourceStart next : State World}
     (verified : SelectedLiftRefinement selected native p external lifted start)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}

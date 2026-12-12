@@ -17,7 +17,7 @@ variable {World : Type}
 /-- The cursor after the production `try_case` dispatch, as a placement:
 the same row with the exception reader appended, one target instruction
 further. -/
-theorem try_case_successor {core : ssa.SsaProgram} {s : Frame} {landing : Frame}
+theorem try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s : Frame} {landing : Frame}
     (site : FramePlacement core s landing)
     {after : FnLift} {ins : beam.BeamInstr} {y : U32} {handler : Handler} {exc : Exception} {stop : Usize}
     {regs : RegFile}
@@ -89,13 +89,14 @@ theorem try_case_successor {core : ssa.SsaProgram} {s : Frame} {landing : Frame}
         exact sized
       · rw [afterWidth]
         exact bounded
-    handlers := handlerRelation }⟩
+    handlers := handlerRelation
+    contextOrigin := site.contextOrigin }⟩
 
 /-- At `try_case`, the source reads the caught exception while the target
 follows its landing path to the linked reader; both resume at the cursor
 after the production dispatch. -/
 theorem try_landing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World} {landing : Frame}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {landing : Frame}
     (site : FramePlacement core s.frame landing)
     {after : FnLift} {ins : beam.BeamInstr} {y : U32} {handler targetHandler : Handler} {exc : Exception}
     {stop : Usize} {slot : Nat} {writes : List Nat} {regs : RegFile}
