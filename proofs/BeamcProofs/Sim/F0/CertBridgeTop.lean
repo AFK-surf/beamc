@@ -225,6 +225,24 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     | TailCallApply _ _ _ => rw [ht] at h; simp at h
     | TailCallFun _ _ => rw [ht] at h; simp at h
 
+/-- **`check_block` accepts block `b`** only when the mirror's `checkBlock` does. -/
+theorem check_block_mirror (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    (hparams : ∀ sb ∈ x.f.blocks.val, sb.params.val.length < 4294967295)
+    (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
+    {prog : BeamcCore.Mach.lower_rt.LowProgram} {b : Usize}
+    (h : mach_verify.cert.check_block x prog b = .ok (.Ok ())) :
+    checkBlock (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa)) b.val = true := by
+  obtain ⟨blk, hblk, rows⟩ := check_block_ok h
+  unfold checkBlock
+  rw [absFx_f, hblk]
+  simp only [List.all_eq_true, List.mem_range]
+  intro k' hk'
+  obtain ⟨base, hbase, kk, ii, hkk, hii, hrow⟩ := rows k' (by omega)
+  have hbr : (absFx x arch).blockRow[b.val]? = some base.val := by
+    rw [absFx_blockRow, List.getElem?_map, hbase]; rfl
+  rw [hbr, Option.getD_some, show base.val + k' = ii.val from hii.symm, ← hkk]
+  exact check_row_ok ar asc hparams hsmall hrow
+
 end
 
 end BeamcProofs.Sim.F0.CertBridge
