@@ -8,7 +8,7 @@ use super::super::native::flow::{self, Flow};
 use super::super::{CompiledProgram, RelocKind, Relocation};
 use super::{
     bind_label, claim_reloc, op_label, claim_stub_relocs, cover, find_reloc, label_inside,
-    next_symbol, rd32, record_sps, same_masked, verr, Cursor, Entries, Step, Walk, COV_CODE, COV_FIELD,
+    next_symbol, rd32, record_sps, same_masked, verr, Cursor, Entries, Step, Walk, WalkOut, COV_CODE, COV_FIELD,
     OUT_CALL_FIRST, OUT_CALL_NEXT, OUT_NONE, OUT_TAIL_FIRST, OUT_TAIL_NEXT, STEP_A64_PAIR,
     STEP_A64_PRIM_SITE, STEP_A64_SETUP, STEP_GROW, STEP_OP, STEP_PRIM, STEP_RT, STEP_SITES,
     STEP_TABLE,
@@ -594,7 +594,6 @@ fn check_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     if extra != 0 && !ex.sps.is_empty() {
         return Err(verr("aarch64: relaxed branch in a call step"));
     }
-    record_sps(prog, out, prims, w, at, &ex.sps)?;
     Ok(n + extra)
 }
 
@@ -847,7 +846,7 @@ fn prepare_step(prog: &PhysMachProgram, prims: &crate::encode::PrimTable, f: &Ph
     expect_step(prog, f, s, state)
 }
 
-pub(super) fn walk_function(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, fi: usize, steps: &[Step], label_base: usize, pre: &[Option<Expect>]) -> Result<(), CompileError> {
+pub(super) fn walk_function(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, o: &mut WalkOut, fi: usize, steps: &[Step], label_base: usize, pre: &[Option<Expect>]) -> Result<(), CompileError> {
     let f = &prog.functions[fi];
     let start = out.funcs[fi].text_offset;
     let end = match start.checked_add(out.funcs[fi].text_len) {
@@ -866,7 +865,7 @@ pub(super) fn walk_function(prog: &PhysMachProgram, out: &CompiledProgram, prims
     let mut k = 0;
     while k < steps.len() && run_ok {
         let step = steps[k];
-        match a64_step(prog, out, prims, w, fi, &step, &mut c, &pre[k]) {
+        match a64_step(prog, out, prims, w, o, fi, &step, &mut c, &pre[k]) {
             Ok(_) => {}
             Err(e) => {
                 run_ok = false;
@@ -921,7 +920,7 @@ fn a64_place(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
     Ok(s.out != OUT_NONE)
 }
 
-fn a64_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, fi: usize, s: &Step, c: &mut Cursor, pre: &Option<Expect>) -> Result<(), CompileError> {
+fn a64_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, o: &mut WalkOut, fi: usize, s: &Step, c: &mut Cursor, pre: &Option<Expect>) -> Result<(), CompileError> {
     let f = &prog.functions[fi];
     if s.first as usize != c.next_op {
         return Err(verr("aarch64: steps do not cover the ops in order"));
@@ -931,11 +930,11 @@ fn a64_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode
     let stub_at = c.stub;
     let cur_at = c.cur;
     let at = super::sel_u32(outlined, stub_at, cur_at);
-    bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
-    w.step_at.push((fi as u32, s.first, at));
+    bind_label(prog, out, prims, o, f, s, c, at, outlined)?;
+    o.step_at.push((fi as u32, s.first, at));
     let cost = super::reds_cost(f, s, crate::mach::A64_REGS.reds);
     if cost != 0 {
-        w.reds.push((at, cost));
+        o.reds.push((at, cost));
     }
     let ex = match pre {
         Some(e) => e,
@@ -949,6 +948,7 @@ fn a64_step(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode
     w.stats[super::STAT_RULE + r] += 1;
     w.stats[super::STAT_RULE + 15] += u64::from(outlined);
     let len = check_step(prog, out, prims, w, fi, at, ex)?;
+    record_sps(prog, out, prims, o, at, &ex.sps)?;
     let new_stub = super::sel_u32(outlined, stub_at + len, stub_at);
     let new_cur = super::sel_u32(outlined, cur_at, cur_at + len);
     c.stub = new_stub;

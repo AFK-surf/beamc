@@ -322,25 +322,32 @@ struct Pending {
     tables: Vec<(u32, u32, u32, u32)>,
 }
 
-struct Walk {
-    rel: RelocIndex,
-    cov: Vec<u8>,
-    pend: Pending,
+/// What the walk records about where it placed things. Only the step functions (`x86_step`,
+/// `a64::a64_step`) and the two writers they call (`bind_label`, `record_sps`) take it; every
+/// byte, field and stub check takes only the `Walk` state, so none of them can change it.
+struct WalkOut {
     /// Per function: label addresses (`u32::MAX` unbound).
     labels: Vec<u32>,
     /// Per function: safepoint return addresses (`u32::MAX` not emitted).
     sp_pcs: Vec<u32>,
+    /// Reduction-check sites found by the walk: `(address of the `reds_left -= cost` op, cost)`.
+    reds: Vec<(u32, u32)>,
+    /// Where the walk placed each step: `(function, first op, address)`. The address is where the
+    /// step's own bytes are: the function body, or the stub an outlined step's bytes live in.
+    step_at: Vec<(u32, u32, u32)>,
+}
+
+/// The walk's checking state (see `WalkOut` for what it records).
+struct Walk {
+    rel: RelocIndex,
+    cov: Vec<u8>,
+    pend: Pending,
     xentries: Vec<u32>,
     xret: u32,
     prim_rows: u32,
     prim_base: usize,
     /// AArch64: `(end of the last step, end of the function)` regions holding pool bodies.
     tails: Vec<(u32, u32)>,
-    /// Reduction-check sites found by the walk: `(address of the `reds_left -= cost` op, cost)`.
-    reds: Vec<(u32, u32)>,
-    /// Where the walk placed each step: `(function, first op, address)`. The address is where the
-    /// step's own bytes are: the function body, or the stub an outlined step's bytes live in.
-    step_at: Vec<(u32, u32, u32)>,
     /// Shared stubs already checked: an open-addressing table of `(t + 1, key index)` slots
     /// (a power-of-two length, at most half full) over `stub_keys`.
     stub_at: Vec<(u32, u32)>,
@@ -1047,21 +1054,20 @@ fn check_bytes(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enc
     if !run_ok {
         return Err(run_err);
     }
-    record_sps(prog, out, prims, w, at, &ex.sps)?;
     Ok(n)
 }
 
 /// Record the return addresses of the safepoints of a step at `at`.
-fn record_sps(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, at: u32, sps: &[(u32, u32)]) -> Result<(), CompileError> {
+fn record_sps(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, o: &mut WalkOut, at: u32, sps: &[(u32, u32)]) -> Result<(), CompileError> {
     let mut ok = true;
     let mut k = 0;
     while k < sps.len() {
         let (sp, off) = sps[k];
         let idx = sp as usize;
-        if idx >= w.sp_pcs.len() || w.sp_pcs[idx] != u32::MAX {
+        if idx >= o.sp_pcs.len() || o.sp_pcs[idx] != u32::MAX {
             ok = false;
         } else {
-            w.sp_pcs[idx] = at + off;
+            o.sp_pcs[idx] = at + off;
         }
         k += 1;
     }
@@ -1409,6 +1415,7 @@ fn walk_function(
     out: &CompiledProgram,
     prims: &crate::encode::PrimTable,
     w: &mut Walk,
+    o: &mut WalkOut,
     fi: usize,
     steps: &[Step],
     label_base: usize,
@@ -1432,7 +1439,7 @@ fn walk_function(
     let mut k = 0;
     while k < steps.len() && run_ok {
         let step = steps[k];
-        match x86_step(prog, out, prims, w, fi, &step, &mut c, &pre[k]) {
+        match x86_step(prog, out, prims, w, o, fi, &step, &mut c, &pre[k]) {
             Ok(_) => {}
             Err(e) => {
                 run_ok = false;
@@ -1485,15 +1492,15 @@ fn x86_place(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
 }
 
 /// Bind the label opening step `s` at `at`.
-fn bind_label(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, f: &PhysMachFunction, s: &Step, c: &Cursor, at: u32, outlined: bool) -> Result<(), CompileError> {
+fn bind_label(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, o: &mut WalkOut, f: &PhysMachFunction, s: &Step, c: &Cursor, at: u32, outlined: bool) -> Result<(), CompileError> {
     let l = op_label(&f.ops[s.first as usize]);
     if l == u32::MAX {
         return Ok(());
     }
-    if (l as usize) >= f.num_labels as usize || w.labels[c.label_base + l as usize] != u32::MAX || outlined {
+    if (l as usize) >= f.num_labels as usize || o.labels[c.label_base + l as usize] != u32::MAX || outlined {
         return Err(verr("label bound twice or outlined"));
     }
-    w.labels[c.label_base + l as usize] = at;
+    o.labels[c.label_base + l as usize] = at;
     Ok(())
 }
 
@@ -1502,6 +1509,7 @@ fn x86_step(
     out: &CompiledProgram,
     prims: &crate::encode::PrimTable,
     w: &mut Walk,
+    o: &mut WalkOut,
     fi: usize,
     s: &Step,
     c: &mut Cursor,
@@ -1516,11 +1524,11 @@ fn x86_step(
     let stub_at = c.stub;
     let cur_at = c.cur;
     let at = sel_u32(outlined, stub_at, cur_at);
-    bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
-    w.step_at.push((fi as u32, s.first, at));
+    bind_label(prog, out, prims, o, f, s, c, at, outlined)?;
+    o.step_at.push((fi as u32, s.first, at));
     let cost = reds_cost(f, s, crate::mach::X86_REGS.reds);
     if cost != 0 {
-        w.reds.push((at, cost));
+        o.reds.push((at, cost));
     }
     let is_branch = (s.kind == STEP_OP) & op_is_branch(&f.ops[s.first as usize]);
     let len = match ex {
@@ -1534,7 +1542,9 @@ fn x86_step(
             if is_branch {
                 return Err(verr("x86-64: branch step with expectation"));
             }
-            x86_straight_len(prog, out, prims, w, fi, s, at, outlined, e)?
+            let n = x86_straight_len(prog, out, prims, w, fi, s, at, outlined, e)?;
+            record_sps(prog, out, prims, o, at, &e.sps)?;
+            n
         }
     };
     let new_stub = sel_u32(outlined, stub_at + len, stub_at);
@@ -1725,7 +1735,7 @@ pub fn verify_encoded_site_visits(
         fi += 1;
     }
     let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
-    Ok(chunk.w.reds)
+    Ok(chunk.o.reds)
 }
 
 /// The walk's reduction-check sites by address, one row per address: an outlined step shared by
@@ -1849,6 +1859,7 @@ fn walk_bases_of(prog: &PhysMachProgram) -> (Vec<usize>, Vec<usize>) {
 /// The walk of functions `lo..hi` (see `walk_chunk`).
 pub struct WalkChunk {
     w: Walk,
+    o: WalkOut,
     lo: usize,
     hi: usize,
     /// Safepoint return addresses of functions `lo..hi`, from `sp_bases[lo]`.
@@ -1889,19 +1900,16 @@ pub fn walk_chunk(
     labels.resize(label_bases[n], u32::MAX);
     let mut sp_pcs = Vec::new();
     sp_pcs.resize(sp_bases[n], u32::MAX);
+    let mut o = WalkOut { labels, sp_pcs: Vec::new(), reds: Vec::new(), step_at: Vec::new() };
     let mut w = Walk {
         rel: sort_relocs(out),
         cov,
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        labels,
-        sp_pcs: Vec::new(),
         xentries,
         xret,
         prim_rows,
         prim_base,
         tails: Vec::new(),
-        reds: Vec::new(),
-        step_at: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -1911,7 +1919,7 @@ pub fn walk_chunk(
     let mut run_err = verr("");
     fi = lo;
     while fi < hi && run_ok {
-        match walk_one(prog, out, prims, &mut w, fi, steps, label_bases[fi], sp_bases[fi], &mut sp_pcs, is_a64, &pre[fi]) {
+        match walk_one(prog, out, prims, &mut w, &mut o, fi, steps, label_bases[fi], sp_bases[fi], &mut sp_pcs, is_a64, &pre[fi]) {
             Ok(_) => {}
             Err(e) => {
                 run_ok = false;
@@ -1936,7 +1944,7 @@ pub fn walk_chunk(
     };
     w.stub_at = Vec::new();
     w.stub_keys = Vec::new();
-    Ok(WalkChunk { w, lo, hi, sp, entries })
+    Ok(WalkChunk { w, o, lo, hi, sp, entries })
 }
 
 /// Merge the walks of disjoint function ranges covering every function exactly once (in any
@@ -1976,13 +1984,16 @@ pub fn finish_walk_sites(
     let mut seen = Vec::new();
     seen.resize(n, false);
     let mut master: Option<Walk> = None;
+    let mut mout = empty_out();
     let mut entries = Entries { wrappers: Vec::new(), xentries: Vec::new(), xret: (0, 0) };
     let mut ok = true;
     let mut chunks = chunks;
     let mut ci = 0;
     while ci < chunks.len() {
         let cw = core::mem::replace(&mut chunks[ci].w, empty_walk());
+        let co = core::mem::replace(&mut chunks[ci].o, empty_out());
         let (m, o) = absorb_chunk(&chunks[ci], cw, master, ok, &mut seen, &mut sp_pcs, &sp_bases, &mut entries);
+        mout = merge_out(mout, co);
         master = m;
         ok = o;
         ci += 1;
@@ -1999,15 +2010,15 @@ pub fn finish_walk_sites(
     if !ok {
         return Err(verr("walk chunks do not cover the program exactly once"));
     }
-    check_branches(prog, out, prims, &w, &label_bases)?;
-    check_tables(prog, out, prims, &w, &label_bases)?;
+    check_branches(prog, out, prims, &w, &mout.labels, &label_bases)?;
+    check_tables(prog, out, prims, &w, &mout.labels, &label_bases)?;
     check_reloc_cover(prog, out, prims, &w)?;
     entries.xret = check_xret(prog, out, prims, &mut w, is_a64)?;
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
-    let reds = sort_sites(&w.reds)?;
-    let step_addrs = steps_by_function(&w.step_at, &wit.steps)?;
+    let reds = sort_sites(&mout.reds)?;
+    let step_addrs = steps_by_function(&mout.step_at, &wit.steps)?;
     let rets = meta::safepoint_rows(prog, out, &sp_pcs, &sp_bases)?;
     Ok((w.stats, w.cov, reds, step_addrs, rets))
 }
@@ -2126,23 +2137,44 @@ fn empty_walk() -> Walk {
         rel: RelocIndex { order: Vec::new(), claimed: Vec::new(), starts: Vec::new() },
         cov: Vec::new(),
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        labels: Vec::new(),
-        sp_pcs: Vec::new(),
         xentries: Vec::new(),
         xret: 0,
         prim_rows: 0,
         prim_base: 0,
         tails: Vec::new(),
-        reds: Vec::new(),
-        step_at: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
     }
 }
 
-/// `a` with the coverage, relocation claims, labels, pending checks, tails and statistics of
-/// `b` added (a field mark wins over a code mark).
+/// A record with nothing in it (a placeholder left behind when a chunk's record is taken, and
+/// the start of the merge).
+fn empty_out() -> WalkOut {
+    WalkOut { labels: Vec::new(), sp_pcs: Vec::new(), reds: Vec::new(), step_at: Vec::new() }
+}
+
+/// `a` with the records of `b` added: the sites and step placements of `b` appended after those
+/// of `a` (no sorting, no deduplication), and the labels `b` bound (each function's labels are
+/// bound by the one chunk that walks it). Safepoint addresses travel in `WalkChunk::sp`.
+fn merge_out(mut a: WalkOut, b: WalkOut) -> WalkOut {
+    if a.labels.len() < b.labels.len() {
+        a.labels.resize(b.labels.len(), u32::MAX);
+    }
+    let mut i = 0;
+    while i < b.labels.len() {
+        if b.labels[i] != u32::MAX {
+            a.labels[i] = b.labels[i];
+        }
+        i += 1;
+    }
+    a.reds.extend_from_slice(&b.reds);
+    a.step_at.extend_from_slice(&b.step_at);
+    a
+}
+
+/// `a` with the coverage, relocation claims, pending checks, tails and statistics of `b` added
+/// (a field mark wins over a code mark).
 fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     let mut i = 0;
     while i < a.cov.len() && i < b.cov.len() {
@@ -2156,18 +2188,9 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
         a.rel.claimed[i] = a.rel.claimed[i] | b.rel.claimed[i];
         i += 1;
     }
-    i = 0;
-    while i < a.labels.len() && i < b.labels.len() {
-        if b.labels[i] != u32::MAX {
-            a.labels[i] = b.labels[i];
-        }
-        i += 1;
-    }
     a.pend.branches.extend_from_slice(&b.pend.branches);
     a.pend.tables.extend_from_slice(&b.pend.tables);
     a.tails.extend_from_slice(&b.tails);
-    a.reds.extend_from_slice(&b.reds);
-    a.step_at.extend_from_slice(&b.step_at);
     i = 0;
     while i < STATS {
         a.stats[i] += b.stats[i];
@@ -2201,6 +2224,7 @@ fn walk_one(
     out: &CompiledProgram,
     prims: &crate::encode::PrimTable,
     w: &mut Walk,
+    o: &mut WalkOut,
     fi: usize,
     steps: &[Vec<Step>],
     label_base: usize,
@@ -2210,29 +2234,29 @@ fn walk_one(
     pre: &PreparedFunc,
 ) -> Result<(), CompileError> {
     let nsp = prog.functions[fi].safepoints.len();
-    w.sp_pcs.clear();
-    w.sp_pcs.resize(nsp, u32::MAX);
+    o.sp_pcs.clear();
+    o.sp_pcs.resize(nsp, u32::MAX);
     if is_a64 {
-        a64::walk_function(prog, out, prims, w, fi, &steps[fi], label_base, &pre.a64)?;
+        a64::walk_function(prog, out, prims, w, o, fi, &steps[fi], label_base, &pre.a64)?;
     } else {
-        walk_function(prog, out, prims, w, fi, &steps[fi], label_base, &pre.x86)?;
+        walk_function(prog, out, prims, w, o, fi, &steps[fi], label_base, &pre.x86)?;
     }
     let mut k = 0;
     while k < nsp {
-        sp_pcs[sp_base + k] = w.sp_pcs[k];
+        sp_pcs[sp_base + k] = o.sp_pcs[k];
         k += 1;
     }
     Ok(())
 }
 
 /// Every local branch reaches its label.
-fn check_branches(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &Walk, label_bases: &[usize]) -> Result<(), CompileError> {
+fn check_branches(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &Walk, labels: &[u32], label_bases: &[usize]) -> Result<(), CompileError> {
     let mut ok = true;
     let mut k = 0;
     while k < w.pend.branches.len() {
         let (field, label, f, width) = w.pend.branches[k];
         let fl = prog.functions[f as usize].num_labels as usize;
-        let t = if (label as usize) < fl { w.labels[label_bases[f as usize] + label as usize] } else { u32::MAX };
+        let t = if (label as usize) < fl { labels[label_bases[f as usize] + label as usize] } else { u32::MAX };
         let got = if width > 4 {
             a64::local_target(out, field, width)
         } else if width == 1 {
@@ -2256,13 +2280,13 @@ fn check_branches(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::
 }
 
 /// Every table entry is `label - base`.
-fn check_tables(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &Walk, label_bases: &[usize]) -> Result<(), CompileError> {
+fn check_tables(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &Walk, labels: &[u32], label_bases: &[usize]) -> Result<(), CompileError> {
     let mut ok = true;
     let mut k = 0;
     while k < w.pend.tables.len() {
         let (pos, base, label, f) = w.pend.tables[k];
         let fl = prog.functions[f as usize].num_labels as usize;
-        let t = if (label as usize) < fl { w.labels[label_bases[f as usize] + label as usize] } else { u32::MAX };
+        let t = if (label as usize) < fl { labels[label_bases[f as usize] + label as usize] } else { u32::MAX };
         match rd32(&out.text, pos as usize) {
             Some(v) => {
                 if t == u32::MAX || i64::from(base) + i64::from(v as i32) != i64::from(t) {
