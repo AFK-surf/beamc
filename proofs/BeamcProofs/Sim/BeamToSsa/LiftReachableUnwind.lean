@@ -8,7 +8,7 @@ open ProgramSimulation (PairedReachable Steps)
 
 /-- The first protected caller in two linked stacks. The skipped frames are
 unprotected, and the suffix below the selected caller retains its pairing. -/
-structure SavedHandlerSite (core : ssa.SsaProgram) (program : LiftSsaExt.Program)
+structure SavedHandlerSite (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program)
     (sourceStack targetStack : List Continuation) where
   sourceSkipped : List Continuation
   targetSkipped : List Continuation
@@ -35,7 +35,7 @@ namespace SavedHandlerSite
 /-- A continuing unwind from a handler-free frame identifies a protected
 caller in the actual saved stack. Its linked counterpart is selected at
 the same stack depth. -/
-theorem of_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+theorem of_unwind {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation} {frame : Frame} {process : Process World}
     {exc : Exception} {trace : Trace} {arrived : State World}
     (paired : List.Forall₂ (SavedFramesAgree core program) sourceStack targetStack)
@@ -63,14 +63,14 @@ theorem of_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
       exact ⟨⟨[], [], source, target, sourceRest, targetRest, sourceHandler, targetHandler, outer,
         rfl, rfl, .nil, sourceRegistered, targetRegistered, kind, head, suffix⟩⟩
 
-def sourceLanding {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+def sourceLanding {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack)
     (process : Process World) (exc : Exception) : State World :=
   ⟨LiftSsaExt.handlerLanding site.sourceCaller.frame site.sourceHandler site.outer exc,
     site.sourceRest, process⟩
 
-def targetLanding {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+def targetLanding {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack)
     (process : Process World) (exc : Exception) : State World :=
@@ -87,7 +87,7 @@ private theorem skipped_clear {left right : List Continuation}
     simp only [List.forall_mem_cons, first.1.1, first.1.2, first.2.1, first.2.2, true_and]
     exact rest
 
-private theorem callerPlain {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+private theorem callerPlain {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack) :
     site.sourceCaller.callHandler = none ∧ site.targetCaller.callHandler = none := by
@@ -96,7 +96,7 @@ private theorem callerPlain {core : ssa.SsaProgram} {program : LiftSsaExt.Progra
   | unprotected _ _ sourcePlain targetPlain => exact ⟨sourcePlain, targetPlain⟩
   | guarded _ _ _ _ _ _ sourcePlain targetPlain => exact ⟨sourcePlain, targetPlain⟩
 
-theorem source_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+theorem source_step {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack)
     (process : Process World) (exc : Exception) (frame : Frame) (clear : frame.handlers = []) :
@@ -106,7 +106,7 @@ theorem source_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
       (skipped_clear site.skipped).1.1 (skipped_clear site.skipped).2.1
       (callerPlain site).1 site.sourceRegistered)
 
-theorem target_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+theorem target_step {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack)
     (process : Process World) (exc : Exception) (frame : Frame) (clear : frame.handlers = []) :
@@ -116,7 +116,7 @@ theorem target_step {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
       (skipped_clear site.skipped).1.2 (skipped_clear site.skipped).2.2
       (callerPlain site).2 site.targetRegistered)
 
-theorem landing_agreement {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+theorem landing_agreement {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {sourceStack targetStack : List Continuation}
     (site : SavedHandlerSite core program sourceStack targetStack)
     (sourceProcess targetProcess : Process World) (exc : Exception)
@@ -130,7 +130,7 @@ end SavedHandlerSite
 /-- Extend a genuinely reached pair through a fetched raise and its linked
 callee unwind. The landing frames recover the selected callers' complete
 register files, including every saved Y slot. -/
-theorem reachable_saved_unwind {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+theorem reachable_saved_unwind {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
     {source : LiftGuard.SourceProgram} {runtime : Runtime World}
     {sourceEntry targetEntry s t ready arrived : State World} {exc : Exception} {trace setupTrace : Trace}
     (reached : PairedReachable (LiftGuard.sourceStep runtime source) (LiftSsaExt.step runtime program)

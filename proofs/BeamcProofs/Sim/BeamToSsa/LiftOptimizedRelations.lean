@@ -60,14 +60,14 @@ theorem single_merge_history {preds : alloc.vec.Vec U32} {initial : alloc.vec.Ve
 
 /-- The source label and the linked ABI prologue can run before the
 first shared instruction site. Both paths retain their actual observations. -/
-def EntryAlignment (core : ssa.SsaProgram) (runtime : Runtime World) (source : SourceProgram)
+def EntryAlignment (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World) (source : SourceProgram)
     (target : LiftSsaExt.Program) (beam abiEntry : State World) : Prop :=
   ∃ s t ns nt sourceEvents targetEvents,
     Segment (sourceStep runtime source) beam ns sourceEvents s ∧ eraseRuntimeEvents sourceEvents = [] ∧
     Segment (LiftSsaExt.step runtime target) abiEntry nt targetEvents t ∧ eraseRuntimeEvents targetEvents = [] ∧
     Nonempty (CoupledCoverage core runtime source target s t)
 
-theorem EntryAlignment.atSite {core : ssa.SsaProgram} {runtime : Runtime World}
+theorem EntryAlignment.atSite {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {runtime : Runtime World}
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (agreement : LiftMixed.StatesAgree core target s t)
     (coverage : Coverage core runtime source target s) :

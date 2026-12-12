@@ -20,6 +20,9 @@ open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Branch
 open LiftOptimizedBranchNative (argument answer)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedBranchBasicReturns (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 
 def layout : SsaToMach.FullTrace.Placement where
   place _ slot := .gpr slot

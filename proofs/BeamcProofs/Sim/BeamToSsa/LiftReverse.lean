@@ -113,7 +113,7 @@ private theorem emitted_atomic {step : State World → TracedStep (State World)}
 
 /-- Fallback apply adds a language-level event. The exact-observation
 bridge only uses runs for which no such source/target pair is reachable. -/
-def FallbackFree (core : ssa.SsaProgram) (runtime : Runtime World)
+def FallbackFree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
     (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World) : Prop :=
   ∀ s t m f args mode modOperand funOperand operands targetMode,
     Reachable (LiftGuard.sourceStep runtime source) entry s →
@@ -121,7 +121,7 @@ def FallbackFree (core : ssa.SsaProgram) (runtime : Runtime World)
     source.fetch s.frame.point = some (.reference (.callExt m f args mode)) →
     ¬ ApplyFetch target t.frame.point modOperand funOperand operands targetMode
 
-theorem observed_eq {core : ssa.SsaProgram} {runtime : Runtime World}
+theorem observed_eq {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {runtime : Runtime World}
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry s t s' t' : State World}
     {left right : Trace} (free : FallbackFree core runtime source target entry)
     (reached : Reachable (LiftGuard.sourceStep runtime source) entry s)
@@ -156,7 +156,7 @@ inductive StopSite (runtime : Runtime World) (target : LiftSsaExt.Program) (t : 
       StopSite runtime target t (.blocked events sourceWait)
 
 theorem StopSite.raise_exit {runtime : Runtime World} {target : LiftSsaExt.Program}
-    {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} {s t : State World}
+    {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     {exception : Exception} {trace : Trace} {final : Final}
     (beamSite : LiftBranchTrace.RaiseSource runtime source s exception)
     (ssaSite : LiftBranchTrace.RaiseTarget runtime target s t exception)
@@ -176,7 +176,7 @@ def CoverageTarget (runtime : Runtime World) (target : LiftSsaExt.Program)
 
 /-- Continue through checked production sites and match terminal outcomes.
 The sites themselves determine event boundaries and source-only progress. -/
-structure Coverage (core : ssa.SsaProgram) (runtime : Runtime World)
+structure Coverage (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
     (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World)
     (targetOrigin : Option (State World) := none) : Prop where
   fallbackFree : FallbackFree core runtime source target entry
@@ -189,7 +189,7 @@ structure Coverage (core : ssa.SsaProgram) (runtime : Runtime World)
     StatesAgree core target s t → (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
     StopSite runtime target t (LiftGuard.sourceStep runtime source s)
 
-theorem Coverage.restrict {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem Coverage.restrict {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (coverage : Coverage core runtime source target s) :
     Coverage core runtime source target s (some t) :=
@@ -200,7 +200,7 @@ theorem Coverage.restrict {runtime : Runtime World} {core : ssa.SsaProgram}
 /-- A simulation can keep the two reached states synchronized by an
 invariant over pairs of cursors. Each continuing span preserves that
 invariant, including when a source label leaves the SSA cursor still. -/
-structure CoupledCoverage (core : ssa.SsaProgram) (runtime : Runtime World)
+structure CoupledCoverage (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
     (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program)
     (entry linkedEntry : State World) where
   related : State World → State World → Prop
@@ -218,7 +218,7 @@ structure CoupledCoverage (core : ssa.SsaProgram) (runtime : Runtime World)
     related s t → (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
     StopSite runtime target t (LiftGuard.sourceStep runtime source s)
 
-def Coverage.couple {runtime : Runtime World} {core : ssa.SsaProgram}
+def Coverage.couple {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (coverage : Coverage core runtime source target s (some t))
     (agreement : StatesAgree core target s t) : CoupledCoverage core runtime source target s t where
@@ -249,7 +249,7 @@ private theorem segment_endpoint {step : State World → TracedStep (State World
 /-- Couple the mixed-site simulation to a separately computed target path.
 The certified width identifies the target endpoint by determinism. The
 mixed site supplies the trace and the successor frame agreement. -/
-def CoupledCoverage.ofContinuingSites {runtime : Runtime World} {core : ssa.SsaProgram}
+def CoupledCoverage.ofContinuingSites {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry : State World}
     (pairs : State World → State World → Prop) (start : pairs entry linkedEntry)
     (noFallback : FallbackFree core runtime source target entry)
@@ -336,7 +336,7 @@ private theorem stopped_prefix {sourceStep targetStep : State World → TracedSt
     refine ⟨1, ?_⟩
     rw [eq, segment.run, eraseRuntimeEvents_append, quiet, List.nil_append, source, target, same]
 
-private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram}
+private theorem reverse_run {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program}
     {entry linkedEntry : State World} (coverage : CoupledCoverage core runtime source target entry linkedEntry)
     (fuel : Nat) (s t : State World)
@@ -404,7 +404,7 @@ decreasing_by
     exact Prod.Lex.right _ (progress zero)
   · exact Prod.Lex.left _ _ (by omega)
 
-theorem folded_refines_coupled {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem folded_refines_coupled {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (coverage : CoupledCoverage core runtime source target s t) :
     ObservableTraceRefines (LiftVertical.executionTraces runtime target t)
@@ -413,14 +413,14 @@ theorem folded_refines_coupled {runtime : Runtime World} {core : ssa.SsaProgram}
   obtain ⟨total, same⟩ := reverse_run coverage fuel s t ⟨[], .refl _⟩ ⟨[], .refl _⟩ coverage.initial
   exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents ran).trans projected)⟩
 
-theorem folded_refines_reachable {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem folded_refines_reachable {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (related : StatesAgree core target s t) (coverage : Coverage core runtime source target s (some t)) :
     ObservableTraceRefines (LiftVertical.executionTraces runtime target t)
       (fun trace => ∃ fuel, (TracedStep.run (LiftGuard.sourceStep runtime source) fuel s).1 = trace) :=
   folded_refines_coupled (coverage.couple related)
 
-theorem folded_refines {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem folded_refines {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (related : StatesAgree core target s t) (coverage : Coverage core runtime source target s) :
     ObservableTraceRefines (LiftVertical.executionTraces runtime target t)
@@ -433,7 +433,7 @@ Coverage is over reachable folded states, and the vertical bridge requires
 standard SSA rows. -/
 theorem selected_native_refines_beam
     {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
-    {reds : RedsBackend I.St} {costs} {core : ssa.SsaProgram} {target : LiftSsaExt.Program}
+    {reds : RedsBackend I.St} {costs} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {target : LiftSsaExt.Program}
     {plan : LiftPlan} {link : Frontend.Linkage}
     {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
     {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
@@ -468,6 +468,7 @@ theorem production_selected_native_refines_beam
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf seq]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)} {raw : LiftGuard.SourceProgram}
     {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {layout : SsaToMach.FullTrace.Placement} {s t : State World}

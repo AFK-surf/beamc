@@ -304,7 +304,7 @@ theorem dispatch_stack {state after : FnLift} {input : LiftInput} {index block s
     · exact dispatch_try_case_stack atIndex (opcode_of_bv h) run
     · exact dispatch_trim_stack atIndex (opcode_of_bv h) run
 
-theorem effect_default {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem effect_default {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {index : Usize} {state : FnLift}
     {ins : beam.BeamInstr} {effect : BeamcCore.Lift.ssa.lift.Eff}
     (current : LiftLiteral.HandlerEffects state = LiftLiteral.HandlerEffects lifted.start)
@@ -338,7 +338,7 @@ theorem effect_default {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- At a live emission cursor, an instruction outside try/catch and trim
 leaves the handler stack as it is. -/
-theorem stack_identity {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem stack_identity {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {index : Usize} {state : FnLift} {ins : beam.BeamInstr}
     (current : LiftLiteral.HandlerEffects state = LiftLiteral.HandlerEffects lifted.start)
     (atIndex : lifted.input.m.code.val[index.val]? = some ins)
@@ -355,7 +355,7 @@ theorem stack_identity {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- Each dispatch on the production emission schedule leaves the stack its
 analysed effect gives. -/
-theorem emission_dispatch_stack {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem emission_dispatch_stack {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index skip : Usize} {state after : FnLift}
     {ins : beam.BeamInstr} (current : LiftLiteral.HandlerEffects state = LiftLiteral.HandlerEffects lifted.start)
     (atIndex : lifted.input.m.code.val[index.val]? = some ins)
@@ -422,7 +422,7 @@ walk has dispatched consecutive instructions, and the handler stack is the
 block start's followed by their analysed effects, read from the schedule
 start's effect table. A dispatch that consumes the following instructions,
 a tail call, closes the block. -/
-theorem block_walk_stack {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem block_walk_stack {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {blockIn : FnLift} {block : Usize} {start finish : FnLift × Usize}
     (path : LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, block))
     (started : LiftLiteral.BlockStarts blockIn block start)
@@ -452,7 +452,7 @@ theorem block_walk_stack {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 /-- At every live emission cursor of an open block, the handler stack is the
 block's analysed entry stack followed by the analysed effects of the
 instructions from the one after the block label up to the cursor. -/
-theorem emission_stack {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem emission_stack {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none) :
     ∃ (blockIn : FnLift) (start : FnLift × Usize),

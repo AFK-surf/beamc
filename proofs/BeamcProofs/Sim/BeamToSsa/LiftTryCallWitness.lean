@@ -10,6 +10,9 @@ open BeamcCore.Lift.ssa.program
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (PairedReachable)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallWitness (st : Stage) : LiftMixed.ProgOf st.core := ⟨none⟩
+
 /-- Both functions pass through the production optimizer. The caller's
 exception edge follows the landing instruction through merging and
 compaction, and each program is projected independently. -/

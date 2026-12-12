@@ -29,7 +29,7 @@ open Aeneas Aeneas.Std Result BeamcCore.Opt
 
 /-- A family of coupled coverages, closed under resumption. `Entry e l` names the pairs of
 entries the family covers. A suspension reached from a covered pair resumes at a covered pair. -/
-structure ResumableCoverage (core : ssa.SsaProgram) (runtime : Runtime World)
+structure ResumableCoverage (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
     (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) where
   Entry : State World → State World → Prop
   cover : ∀ {e l}, Entry e l → CoupledCoverage core runtime source target e l
@@ -45,7 +45,7 @@ structure ResumableCoverage (core : ssa.SsaProgram) (runtime : Runtime World)
 
 section
 
-variable {core : ssa.SsaProgram} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+variable {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {runtime : Runtime World} {source : LiftGuard.SourceProgram}
   {target : LiftSsaExt.Program}
 
 set_option hygiene false in

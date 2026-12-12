@@ -125,7 +125,7 @@ walked the block from the same entry stack over the same handler columns; the
 block's label instruction sets no handler, and no instruction before the
 cursor ends the block. The analysed state `fin` has the schedule start's
 handler columns, block starts and entry table. -/
-theorem site_recorded {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem site_recorded {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
     {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
@@ -177,7 +177,7 @@ theorem site_recorded {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- At an emission cursor of an open block, the analysis records the cursor's
 stack at every block the cursor's effect names (see `site_recorded`). -/
-theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem entry_stack_of_edge {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
     {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
@@ -211,7 +211,7 @@ theorem entry_stack_of_edge {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- At an emission cursor whose effect pushes a handler, the analysis records
 the stack after the push at the handler label's block (see `site_recorded`). -/
-theorem entry_stack_of_push {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem entry_stack_of_push {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
     {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
@@ -245,7 +245,7 @@ theorem entry_stack_of_push {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- At the end of an open block, the analysis records the cursor's stack at
 the next block, where the block falls through. -/
-theorem entry_stack_of_fallthrough {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem entry_stack_of_fallthrough {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
     {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
@@ -306,7 +306,7 @@ the analysed effects before the site do not end the block exactly when their
 opcodes do not, the site's effect names the destination's label, and the
 analysed state `fin` has the site's handler columns, block starts and entry
 table. -/
-theorem edge_label_analysed {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
+theorem edge_label_analysed {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
     {writes : List (Nat × FullVal)} {sLabel tLanding : Spec.FullMachine.Frame}

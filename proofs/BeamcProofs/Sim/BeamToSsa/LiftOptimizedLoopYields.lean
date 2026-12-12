@@ -22,6 +22,9 @@ open LiftOptimizedLoopNative (groupEvents nextp)
 open LiftOptimizedEcho.Fixture (vec echoAtoms seedFacts)
 open LiftOptimizedEcho.Fixture.Loop
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedLoopYields (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 private def runtime : Runtime Unit where
   atoms := ⟨25, 33⟩
   tryClauseAtom := 0

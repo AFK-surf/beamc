@@ -16,7 +16,7 @@ open LiftEdgeProduction (edge_label_production)
 open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed
 
 /-- A source `jump` lands on its target's label. -/
-theorem jump_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem jump_label_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
@@ -61,7 +61,7 @@ theorem jump_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
 
 /-- At the end of an open block, the fall-through jump lands on the next
 block's label. -/
-theorem fallthrough_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem fallthrough_label_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}

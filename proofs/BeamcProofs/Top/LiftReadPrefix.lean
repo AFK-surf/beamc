@@ -119,7 +119,7 @@ theorem ImmediatesLinked.pushedLeaves {core : ssa.SsaProgram} {ctx : Frontend.Co
 
 /-- `lit_base` is set when the function state is built and no emission step writes it, so a live
 emission cursor has the final state's literal base. -/
-theorem emitsIn_lit_base {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem emitsIn_lit_base {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     state.lit_base = lifted.emitted.lit_base := by
   obtain ⟨_, _, _, _, _, path, _, _, _, started, before, _, _⟩ := emission
@@ -130,7 +130,7 @@ theorem emitsIn_lit_base {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted :
   exact walked.trans (entered.trans (reached.trans whole.symm))
 
 /-- `PushedLeavesLinked` at a placement, from the program's `ImmediatesLinked`. -/
-theorem site_pushed_leaves {core : ssa.SsaProgram} {s t : State World}
+theorem site_pushed_leaves {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted) :
     PushedLeavesLinked core site.state.lit_base site.lifted.emitted := by
@@ -162,7 +162,7 @@ theorem leafEncodings : LeafEncodings := by
   exact ofInt leaf
 
 /-- What a successful operand read leaves behind on the target side. -/
-structure ReadDone {core : ssa.SsaProgram} {s t : State World}
+structure ReadDone {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) (readState : FnLift)
     (readRow : ssa.SsaBlock) (ready : State World) : Prop where
   rowAt : readState.blocks.val[site.current.val]? = some readRow
@@ -438,7 +438,7 @@ theorem read_mono {st st' : FnLift} {input : LiftInput} {arg : beam.BeamArg} {in
 /-- Where a read sits: the compiler state `st` with active row `row` (which extends the
 placement's prefix) and the target state `u`, `row.length - prefix.length` instructions past `t`.
 The placement's bindings are allocated at its live cursor (`LinkedLift.emitsIn_bindings`). -/
-theorem ReadDone.start {core : ssa.SsaProgram} {s t : State World}
+theorem ReadDone.start {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) :
     ReadDone site site.state site.prefixRow t :=
   ⟨site.prefixAt, List.prefix_refl _, by simp, site.registers, site.lifted.emitsIn_bindings site.emission,
@@ -455,7 +455,7 @@ structure ReadGrows (entry : List ssa.ValId) (st st' : FnLift) (v : ssa.ValId) (
 
 /-- The row a read appended at the read point is a `move` of a constant on the target, which
 runs silently into the fresh slot. -/
-theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -495,7 +495,7 @@ private theorem add_value {left right sum : U32} (run : left + right = ok sum) :
 
 /-- A register operand: the read emits nothing and returns the register's binding, which the
 register relation maps to the operand's source value. -/
-theorem register_read {core : ssa.SsaProgram} {s t : State World}
+theorem register_read {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
     {arg : beam.BeamArg} {r : U32} {v : ssa.ValId} {st' : FnLift} {src : FullBeam.Src} {x : FullVal}
@@ -571,7 +571,7 @@ theorem register_read {core : ssa.SsaProgram} {s t : State World}
 
 /-- An immediate: `pre` is the compiler state before `emit_constant` (the read point's state, or
 it after one `push_lit`). One constant row runs as a silent `move` into the fresh slot. -/
-theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -669,7 +669,7 @@ theorem literal_lowered {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
   rfl
 
 /-- A pushed leaf followed by its `ConstLiteral` row. -/
-theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -719,7 +719,7 @@ theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
     rowAt later typesKept
 
 /-- A small integer: `const_small` emits `ConstSmall` when it fits, else pushes `int_node`. -/
-theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -770,7 +770,7 @@ private theorem i64_max_u64 : (IScalar.hcast .U64 Aeneas.Std.core.num.I64.MAX).v
   rfl
 
 /-- One operand from any read point. -/
-theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -957,7 +957,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State
 
 /-- **One operand.** X/Y: `events = []`, `ready = t`, `readState = site.state`.
 Literal: one silent `move` of the linked constant into `slot entry v`. -/
-theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -1053,7 +1053,7 @@ theorem read_list_loop_mono {current : U32} (st : FnLift) (s : Slice String) (a 
       exact held
 
 /-- The read loop from position `k`, at any read point, runs the remaining operands. -/
-theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -1214,7 +1214,7 @@ private theorem mapM_some_getElem {α β : Type} {f : α → Option β} {l : Lis
       exact ih restRun at_
 
 /-- **A row's operands** (`FnLift.read_list`), `Prefix.append` folded along the list. -/
-theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)

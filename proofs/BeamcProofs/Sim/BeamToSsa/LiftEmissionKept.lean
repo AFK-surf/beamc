@@ -19,7 +19,7 @@ open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 /-- A live emission cursor's value types and literal nodes are prefixes of the final state's. -/
-theorem LinkedLift.emitsIn_kept {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem LinkedLift.emitsIn_kept {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     state.val_types.val <+: lifted.emitted.val_types.val ∧ state.new_lits.val <+: lifted.emitted.new_lits.val := by
   obtain ⟨_, _, _, _, _, _, _, _, suffix, _, _, after, last⟩ := emission
@@ -30,7 +30,7 @@ theorem LinkedLift.emitsIn_kept {core : ssa.SsaProgram} {f : ssa.SsaFunction} (l
 
 /-- `read_prefix`'s `typesKept` / `litsKept` for a read state that the rest of the instruction's
 dispatch grows into a live cursor of the schedule (`Grows readState after`, `emitsIn … after`). -/
-theorem LinkedLift.kept_of_grows {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem LinkedLift.kept_of_grows {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {block index : Usize} {readState after : FnLift} (grown : LiftEmissionGrowth.Grows readState after)
     (emission : lifted.emitsIn block index after) :
     (∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty →
@@ -46,7 +46,7 @@ theorem LinkedLift.kept_of_grows {core : ssa.SsaProgram} {f : ssa.SsaFunction} (
 allocated: a block start binds only the parameters of an existing row, which are allocated
 (`LinkedLift.startNamed`, kept along the schedule), and the in-block walk keeps register names
 below the allocation count (`Grows.names` with floor 0). -/
-theorem LinkedLift.emitsIn_bindings {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem LinkedLift.emitsIn_bindings {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     ∀ (i : Nat) (id : ssa.ValId), state.regs.val[i]? = some (some id) → id.val < state.val_types.val.length := by
   obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, before, _, _⟩ := emission
