@@ -378,14 +378,14 @@ theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
         try dsimp only at hkr
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hand
         obtain ⟨hok, hab⟩ := hand
-        rcases Nat.lt_succ_iff_lt_or_eq.mp (show k + 1 < r.val + 1 by omega) with h' | h'
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (show k + 1 < r.val + 1 by simpa [hr1v] using hkr) with h' | h'
         · exact hinv hok k hk h'
         · have hk1 : k = i1.val := by omega
           subst hk1
           have hrk : r.val = i1.val + 1 := by omega
           have e1 : rows.val[i1.val] = a := hav.symm
           have e2 : rows.val[i1.val + 1] = b := by
-            rw [hbv]; try simp only [← hrk]
+            rw [hbv]
           rw [e1, e2]; exact hab
       · simp at hx
   · exact ⟨by simp, fun _ k _ hk => by simp at hk; omega⟩
@@ -521,7 +521,13 @@ theorem same_roots_true (a b : Slice beamc_core.abi.StackMapRoot)
       constructor
       · intro y hy
         split at hy
-        · repeat (obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy)
+        · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
           cases Result.ok_injective hy
         · rename_i hge
           have hy' := Result.ok_injective hy
