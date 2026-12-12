@@ -55,6 +55,51 @@ structure mach_verify.cert.RowCert where
 structure mach_verify.cert.FuncCert where
   rows : alloc.vec.Vec mach_verify.cert.RowCert
 
+/-- [beamc_core::mach_verify::cert::CertReject]
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+structure mach_verify.cert.CertReject where
+  why : Std.U16
+  row : Std.U32
+
+/-- [beamc_core::mach_verify::cert::ArchC]
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+structure mach_verify.cert.ArchC where
+  sp : Std.U8
+  ret : Std.U8
+  ctx : Std.U8
+  heap : Std.U8
+  ra : Std.U8
+  ra_push : Std.U32
+  lr : Bool
+  c_args : alloc.vec.Vec Std.U8
+  csrs : alloc.vec.Vec Std.U8
+
+/-- [beamc_core::mach_verify::cert::Src]
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive mach_verify.cert.Src where
+| Reg : Std.U8 → mach_verify.cert.Src
+| Slot : Std.U64 → mach_verify.cert.Src
+| Ctxw : Std.U64 → mach_verify.cert.Src
+| Imm : Std.U64 → mach_verify.cert.Src
+| None : mach_verify.cert.Src
+
+/-- [beamc_core::mach_verify::cert::Fx]
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs'
+    Visibility: public -/
+structure mach_verify.cert.Fx where
+  a : mach_verify.cert.ArchC
+  f : BeamcCore.Opt.ssa.SsaFunction
+  mf : BeamcCore.Mach.mach.PhysMachFunction
+  frame : Std.U64
+  save : Std.U64
+  label_at : alloc.vec.Vec Std.U32
+  block_row : alloc.vec.Vec Std.U32
+  cert : mach_verify.cert.FuncCert
+
 /-- [beamc_core::mach_verify::linear::matcher::Av]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
     Visibility: public -/
