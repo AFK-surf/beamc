@@ -7,6 +7,8 @@ is `jump (pc + 1)`. The two dispatch outcomes are the `LocalStepSite` constructo
 and `inert`.
 -/
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
+import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
+import BeamcProofs.Top.LiftHopF0
 
 namespace BeamcProofs.Top.LiftLineSite
 
@@ -15,6 +17,10 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Opt.Extracted
 
 /-- **The `line` dispatch:** it skips nothing and either leaves the state or appends one `Line`. -/
 theorem line_dispatch {state : FnLift} {input : LiftInput} {index block : Usize}
@@ -60,5 +66,82 @@ theorem line_dispatch {state : FnLift} {input : LiftInput} {index block : Usize}
   reduce_at run
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   exact ⟨(core.result.Result.Ok.inj h1).symm, hs1⟩
+
+/-! ## F0 offsets
+
+A copy of Front C's `LiftHopGeneric.f0_offsets` (`Top/LiftHopF0EntryAgree.lean`, with
+`width_f0` / `scanl_unit` from `Top/LiftHopF0Decodes.lean`), not yet on main: whichever of the two
+PRs lands later replaces these by the originals. -/
+
+theorem width_f0 {m : beamc_core.beam.BeamModule} {ins : beamc_core.beam.BeamInstr}
+    (f0 : LiftF0Rows.F0Instr ins) : Frontend.instructionWidth m ins = 1 := by
+  have member := f0.1
+  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
+  unfold Frontend.instructionWidth
+  split <;> omega
+
+theorem scanl_unit {α : Type} (w : α → Nat) :
+    ∀ (xs : List α), (∀ x ∈ xs, w x = 1) → ∀ (start j : Nat), j ≤ xs.length →
+      (xs.scanl (fun pc x => pc + w x) start)[j]? = some (start + j)
+  | [], _, start, j, hj => by
+    have : j = 0 := by simp at hj; omega
+    subst this; simp
+  | x :: xs, unit, start, j, hj => by
+    cases j with
+    | zero => simp
+    | succ j =>
+      rw [List.scanl_cons, List.getElem?_cons_succ, unit x List.mem_cons_self]
+      rw [scanl_unit w xs (fun y hy => unit y (List.mem_cons_of_mem _ hy)) (start + 1) j
+        (by simp at hj; omega)]
+      congr 1
+      omega
+
+theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins)
+    {j : Nat} (inside : j ≤ m.code.val.length) : (Frontend.instructionOffsets m)[j]? = some j := by
+  simp only [Frontend.instructionOffsets, List.getElem?_toArray]
+  rw [scanl_unit _ _ (fun ins member => width_f0 (code ins member)) 0 j inside, Nat.zero_add]
+
+/-! ## The site -/
+
+/-- **A placed `line`** is a local step: `inert` when the index names no line, `lineDiscard`
+(the linked `discard []`) when it does. -/
+theorem line_local_step {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {program : LiftSsaExt.Program}
+    {s t : State World} (site : LiftMixed.FramePlacement core s.frame t.frame)
+    {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} {stop : Usize}
+    (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 153#u16)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (sourceAt : source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))))
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
+    ∃ width, LiftMixed.LocalStepSite runtime source program s t site width := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨rfl, shape⟩ := line_dispatch bytecode opcode dispatch
+  rcases shape with rfl | ⟨l, emitRun⟩
+  · exact ⟨none, .inert bytecode dispatch sourceAt stopAt within offset⟩
+  obtain ⟨afterEq, blocks⟩ := LiftLiteral.emit_fields emitRun
+  rw [site.active] at blocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := blocks
+  obtain rfl := Option.some.inj (found.symm.trans site.prefixAt)
+  have inside := (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  have nextAt : after.blocks.val[site.current.val]? = some { site.prefixRow with instrs } := by
+    rw [updated]
+    simp [inside]
+  have active : after.cur = some site.current := by rw [afterEq]; exact site.active
+  have fetched := site.appended_fetch projected unique fits stopAt within dispatch nextAt appended rfl rfl
+  obtain ⟨next, width, _⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have sourcePc : site.context.offsets[next.val]? = some s.advance.frame.point.pc := by
+    rw [width]
+    simpa [State.advance, State.atPc] using offset
+  refine ⟨some 1, .lineDiscard sourceAt fetched ⟨site.advance stopAt within dispatch width active nextAt sourcePc
+    rfl (by simp [State.advance, State.atPc, appended]) ?_ ?_ ?_⟩⟩
+  · rw [afterEq]
+    exact site.registers
+  · rw [afterEq]
+    exact site.registerWidth
+  · rw [afterEq]
+    exact site.handlers
 
 end BeamcProofs.Top.LiftLineSite
