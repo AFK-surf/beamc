@@ -19,9 +19,6 @@ open BeamcCore.MachVerify
 
 variable {x : RFx} {arch : Arch}
 
-theorem no_reg_val : (mach_verify.cert.NO_REG).val = 255 := by
-  simp [mach_verify.cert.NO_REG, core.num.U8.MAX, U8.rMax]
-
 /-! ## 62: pinned destinations -/
 
 theorem local_dst_ok {op : mach.MachOp} {d : U8} (h : mach_verify.cert.local_dst op = .ok d) :

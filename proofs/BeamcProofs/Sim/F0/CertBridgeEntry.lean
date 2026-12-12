@@ -265,14 +265,17 @@ theorem entry_body_ok (ar : ArchRel x.a arch)
           if b then
             let sb ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
               x.f.blocks 0#usize
-            let s := alloc.vec.Vec.deref sb.params
-            let b1 ← mach_verify.cert.nodup s
-            if b1 then
-              let o ← mach_verify.cert.Fx.row x 0#usize
-              match o with
-              | none => ok false
-              | some r => L r
-            else ok false
+            let i1 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+            if alloc.vec.Vec.len sb.params ≥ i1 then ok false
+            else
+              let s := alloc.vec.Vec.deref sb.params
+              let b1 ← mach_verify.cert.nodup s
+              if b1 then
+                let o ← mach_verify.cert.Fx.row x 0#usize
+                match o with
+                | none => ok false
+                | some r => L r
+              else ok false
           else ok false : Result Bool) = .ok b →
       b = (match some p.val, (absFx x arch).f.blocks.val[0]?, (absFx x arch).row 0 with
         | some p, some b0, some r0 =>
@@ -300,6 +303,17 @@ theorem entry_body_ok (ar : ArchRel x.a arch)
       obtain ⟨hi, hsb'⟩ := vidx_ok _ _ _ hsb
       have hb0 : x.f.blocks.val[0]? = some sb := by
         rw [hsb']; exact List.getElem?_eq_getElem hi
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi1v := lift_ok hi1
+      subst hi1v
+      by_cases hbig : alloc.vec.Vec.len sb.params ≥ UScalar.cast .Usize mach_verify.cert.NONE
+      · exfalso
+        have hs := small sb hb0
+        have hle := (UScalar.le_equiv _ _).mp hbig
+        rw [U32.cast_Usize_val_eq, none_val] at hle
+        simp [alloc.vec.Vec.len, NONE] at hle
+        omega
+      rw [if_neg hbig] at h
       obtain ⟨nd, hnd, h⟩ := (bind_eq_ok _ _ _).mp h
       have hndv := nodup_ok hnd
       simp only [BeamcProofs.Ssa.deref_val] at hndv

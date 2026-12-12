@@ -196,7 +196,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
       swap
       · simp at h
       rename_i hflt
-      have hj := jump_row_ok ar asc hparams h
+      have hj := jump_row_ok ar asc h
       obtain ⟨tblk, tr0, htblk, htr0, hjr⟩ := hj
       rw [hcast] at htblk htr0
       have htr0' : tr0 = i5.val := by
