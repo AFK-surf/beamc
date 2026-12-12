@@ -30,6 +30,20 @@ theorem termBlock_jump {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValI
     simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, h] at lowered
     first | exact ⟨edge, lowered.symm⟩ | exact ⟨edge, lowered⟩
 
+/-- A lowered `Branch` is the conditional `goto` on its operand. -/
+theorem termBlock_branch {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {cond : ssa.ValId}
+    {yes no : U32} {ys ns : alloc.vec.Vec ssa.ValId} {link : CoreToFullSsa.Link} {tail : LiftSsaExt.Block}
+    (lowered : LiftSsaExt.termBlock f base entry (.Branch cond yes ys no ns) link = some tail) :
+    ∃ y n, tail = .reference (.control (.condBr (CoreToFullSsa.operand entry cond) y n)) := by
+  cases hy : CoreToFullSsa.edge f base entry yes ys.val with
+  | none => simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, hy] at lowered
+  | some y =>
+    cases hn : CoreToFullSsa.edge f base entry no ns.val with
+    | none => simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, hy, hn] at lowered
+    | some n =>
+      simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, hy, hn] at lowered
+      first | exact ⟨y, n, lowered.symm⟩ | exact ⟨y, n, lowered⟩
+
 open private lowerReceiveJump jumpToLabel from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
 open private terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
 /-- **The `goto` of `loop_rec_end` (24).** At a placed `loop_rec_end`, the linked program has the
@@ -178,5 +192,205 @@ theorem recv_end_jump_site {runtime : Runtime World} {source : LiftGuard.SourceP
   rw [ran] at step
   cases step
   exact ⟨raw, next, observed, .emitted span, agrees, trivial⟩
+
+/-- `FnLift.write` only rebinds registers. -/
+theorem write_keeps_rows {state after : FnLift} {input : LiftInput} {a : beam.BeamArg} {v : ssa.ValId}
+    {index : Usize} {r : core.result.Result Unit CompileError}
+    (run : FnLift.write state input a v index = ok (r, after)) :
+    after.blocks = state.blocks ∧ after.cur = state.cur ∧ after.val_types = state.val_types := by
+  unfold FnLift.write at run
+  obtain ⟨slot, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases slot with
+  | none =>
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨rfl, rfl, rfl⟩
+  | some slot =>
+    simp only [lift, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨rfl, rfl, rfl⟩
+
+open BeamcProofs.Sim.BeamToSsa.LiftLiteral (MessageOpcode messageOpcode)
+open private new_block_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites in
+open private lowerPeek from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
+open private finish_branch_parts terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
+/-- **The target of `loop_rec` (23).** At a placed `loop_rec`, the linked program has the
+`recvPeek` row at the target position and the `condBr` on its flag right after it: the lifter's
+`branch_on` closes the row mid-block (`closed_row_final` with the cursor on the fresh
+continuation block). -/
+theorem loop_rec_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = messageOpcode .peek)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (typesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
+    (types : ∀ (id : ssa.ValId) (ty : ssa.ValType), after.val_types.val[id.val]? = some ty →
+      site.fn.val_types.val[id.val]? = some ty) :
+    ∃ message flag yes no, program.fetch t.point = some (.recvPeek message flag) ∧
+      program.fetch { t.point with pc := t.point.pc + 1 } =
+        some (.reference (.control (.condBr (.param (flag + 1)) yes no))) := by
+  have dispatch0 := dispatch
+  obtain ⟨body, rfl⟩ := message_dispatch_parts (kind := .peek) bytecode opcode dispatch
+  replace body : lowerPeek site.state site.lifted.input ins.args.deref site.bytecode = ok (.Ok (), after) := body
+  unfold lowerPeek at body
+  obtain ⟨⟨msg, r1⟩, a1, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨⟨flag, r2⟩, a2, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  simp only [ssa.lift.receive_peek_instr, bind_ok] at body
+  obtain ⟨emitted, emitRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨_, _, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨label, _, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨_, branched, branchRun, body⟩ := LiftLiteral.lift_continue_success body
+  obtain ⟨_, _, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨_, written, writeRun, body⟩ := LiftLiteral.lift_continue_success body
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective body)
+  obtain ⟨writtenBlocks, writtenCur, writtenTypes⟩ := write_keeps_rows writeRun
+  -- the two fresh values and the appended peek row
+  obtain ⟨r1Shape, r1Types, msgVal⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape a1 (by omega)
+  obtain ⟨r2Shape, r2Types, flagVal⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape a2 (by
+    rw [r1Types, List.length_append, List.length_singleton]
+    exact typesFit)
+  obtain ⟨emittedShape, emittedBlocks⟩ := LiftLiteral.emit_fields emitRun
+  have r2Cur : r2.cur = site.state.cur := by rw [r2Shape, r1Shape]
+  have r2Blocks : r2.blocks = site.state.blocks := by rw [r2Shape, r1Shape]
+  rw [r2Cur, site.active] at emittedBlocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := emittedBlocks
+  rw [r2Blocks, site.prefixAt] at found
+  obtain rfl := Option.some.inj found
+  have emittedActive : emitted.cur = some site.current := by rw [emittedShape, r2Cur]; exact site.active
+  have emittedTypes : emitted.val_types = r2.val_types := by rw [emittedShape]
+  have inside : site.current.val < emitted.blocks.val.length := by
+    rw [updated, List.length_set, r2Blocks]; exact (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  have emittedRow : emitted.blocks.val[site.current.val]? = some { site.prefixRow with instrs } := by
+    rw [updated]
+    simp [List.getElem?_set_self, (List.getElem?_eq_some_iff.mp (r2Blocks ▸ site.prefixAt)).1]
+  -- branch_on: a fresh continuation row, then the current row closed with `Branch`
+  unfold FnLift.branch_on at branchRun
+  obtain ⟨result, _, branchRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp branchRun
+  cases result with
+  | Err err => simp [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch,
+      Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at branchRun
+  | Ok edge =>
+  obtain ⟨failure, args⟩ := edge
+  simp only [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at branchRun
+  obtain ⟨⟨pass, added⟩, allocated, branchRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp branchRun
+  obtain ⟨closed, terminated, rfl⟩ := finish_branch_parts branchRun
+  have emittedFits : emitted.blocks.val.length < 2 ^ 32 := by
+    have grown := (site.lifted.emitsIn_retained site.emission).length_le
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    rw [updated, List.length_set, r2Blocks]
+    simp [U32.max, U32.rMax, U32.numBits] at this
+    omega
+  obtain ⟨addedShape, passVal, fresh, addedBlocks⟩ := new_block_row allocated emittedFits
+  have addedCur : added.cur = emitted.cur := by rw [addedShape]
+  have addedActive : added.cur = some site.current := by rw [addedCur]; exact emittedActive
+  have addedInside : site.current.val < added.blocks.val.length := by
+    rw [addedBlocks, List.length_append]; omega
+  obtain ⟨closedShape, closedBlocks⟩ := terminate_fields addedActive addedInside terminated
+  have addedRow : added.blocks.val[site.current.val]'addedInside = { site.prefixRow with instrs } := by
+    have h : added.blocks.val[site.current.val]? = some { site.prefixRow with instrs } := by
+      rw [addedBlocks, List.getElem?_append_left inside]; exact emittedRow
+    rw [List.getElem?_eq_getElem addedInside] at h
+    exact Option.some.inj h
+  have afterRow : written.blocks.val[site.current.val]? =
+      some { { site.prefixRow with instrs } with
+        term := .Branch flag pass (alloc.vec.Vec.new ssa.ValId) failure args } := by
+    rw [writtenBlocks]
+    show ({ closed with cur := some pass } : FnLift).blocks.val[site.current.val]? = _
+    simp only
+    rw [closedBlocks, List.getElem?_set_self addedInside, addedRow]
+  -- the closed row is final: the cursor moved to the fresh continuation row
+  have movedOff : written.cur ≠ some site.current := by
+    rw [writtenCur]
+    show some pass ≠ some site.current
+    intro same
+    have := congrArg (fun x : Option U32 => x.map (·.val)) same
+    simp only [Option.map_some] at this
+    have eq := Option.some.inj this
+    omega
+  have writtenInside : site.current.val < written.blocks.val.length :=
+    (List.getElem?_eq_some_iff.mp afterRow).1
+  have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    simp [U32.max, U32.numBits] at this
+    omega
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch0
+    movedOff writtenInside bounded
+  rw [afterRow, site.originalAt] at final
+  have originalEq := Option.some.inj final
+  -- the compacted row: the peek instruction and the branch terminator
+  obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, row, header, _, rank, remapped, rowAt, _, _, rowTerm, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside0 := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  have rowEq : row = site.row := by
+    rw [denseEq, site.rowAt] at rowAt
+    exact (Option.some.inj rowAt).symm
+  subst rowEq
+  have movedTerm := remapped.2.2.2
+  rw [originalEq] at movedTerm
+  obtain ⟨newYes, newNo, _, _, newTerm⟩ := LiftEdges.remap_branch movedTerm
+  obtain ⟨entry, tail, entryAt, translated, fetchedTerm, _⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed
+      (LiftSsaExt.module_function_at_of_callee unique site.linked) site.dense.val _ site.rowAt
+  rw [site.entryAt] at entryAt
+  obtain rfl := Option.some.inj entryAt
+  rw [rowTerm, newTerm] at translated
+  -- the peek row
+  have peekAt : site.original.instrs.val[site.prefixRow.instrs.val.length + 0]? = some (.RecvPeek msg flag) := by
+    rw [originalEq]
+    simp [appended]
+  obtain ⟨peek, lowered, peekFetched⟩ := site.fetch_data_instruction projected
+    (LiftSsaExt.module_function_at_of_callee unique site.linked) fits peekAt rfl
+  have closedTypes : closed.val_types = added.val_types := by rw [closedShape]
+  have addedTypes : added.val_types = emitted.val_types := by rw [addedShape]
+  have afterTypes : written.val_types.val = site.state.val_types.val ++ [.Term] ++ [.Bool] := by
+    rw [writtenTypes]
+    show closed.val_types.val = _
+    rw [closedTypes, addedTypes, emittedTypes, r2Types, r1Types]
+  have msgType : site.fn.val_types.val[msg.val]? = some .Term := by
+    apply types
+    rw [afterTypes, msgVal]
+    simp
+  have flagType : site.fn.val_types.val[flag.val]? = some .Bool := by
+    apply types
+    rw [afterTypes, flagVal, r1Types]
+    simp
+  cases program with
+  | reference tables =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr] at lowered
+  | extended tables blocks =>
+    simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, CoreToFullSsa.callEdge, CoreToFullSsa.instr,
+      msgType, flagType] at lowered
+    obtain ⟨y, n, rfl⟩ := termBlock_branch translated
+    have originalWidth : site.original.instrs.val.length = site.prefixRow.instrs.val.length + 1 := by
+      rw [originalEq]
+      simp [appended]
+    have position : t.point.pc + 1 = CoreToFullSsa.blockPc site.fn site.base site.dense.val +
+        site.row.instrs.val.length := by
+      have lower := site.widthLower
+      rw [site.targetPc, site.offsetEq]
+      simp only
+      omega
+    refine ⟨CoreToFullSsa.slot site.entry.params.val msg, CoreToFullSsa.slot site.entry.params.val flag, y, n, ?_, ?_⟩
+    · rw [lowered]
+      simpa using peekFetched
+    · rw [show ({ t.point with pc := t.point.pc + 1 } : Point) =
+        ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base site.dense.val + site.row.instrs.val.length⟩ by
+          rw [← position, site.targetPc]]
+      exact fetchedTerm
 
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
