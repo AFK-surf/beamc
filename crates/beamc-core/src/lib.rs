@@ -130,17 +130,21 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
             String::from("atom table differs from the lifted program's"),
         ));
     }
-    finish_checked(ends, &mach_prog, target)
+    finish_checked(ends, &mach_prog, target, mode & build_mode::CERTIFIED != 0)
 }
 
 /// The end of `compile_program_with`: the ends' encoding of `mach`, validated against it
 /// (`verify_encoded_layout`, fail closed), with the walk's reduction-check sites, step addresses
 /// and safepoint return addresses recorded, and the ends' reflection table linked behind the
 /// validated export table (`link_reflection`, fail closed). Nothing the ends return is trusted.
+///
+/// In the certified build (`certified`) the validator also refuses every step outside the
+/// certified rules (`verify_encoded_layout_certified`).
 fn finish_checked<E: PipelineEnds>(
     ends: &mut E,
     mach_prog: &mach::PhysMachProgram,
     target: Target,
+    certified: bool,
 ) -> Result<encode::CompiledProgram, CompileError> {
     let (out, w) = ends.encode(mach_prog, target)?;
     // The validator reads the target from `out` itself: an encoding for another target (e.g.
@@ -148,7 +152,11 @@ fn finish_checked<E: PipelineEnds>(
     if out.target != target {
         return Err(CompileError::new("encode", String::from("encoding is for another target")));
     }
-    let (sites, steps, rets) = encode::verify::verify_encoded_layout(mach_prog, &out, &w)?;
+    let (sites, steps, rets) = if certified {
+        encode::verify::verify_encoded_layout_certified(mach_prog, &out, &w)?
+    } else {
+        encode::verify::verify_encoded_layout(mach_prog, &out, &w)?
+    };
     let mut out = out;
     out.reds_sites = sites;
     out.step_addrs = steps;
@@ -250,6 +258,8 @@ impl RawModules for SliceModules<'_> {
 /// `encode_program_witness` and `module_reflection::reflection_parts`.
 struct ProductionEnds {
     reflection: Vec<module_reflection::ModuleReflection>,
+    /// The plain encoding (`encode_program_witness_plain`): the certified build's.
+    plain: bool,
 }
 
 impl PipelineEnds for ProductionEnds {
@@ -266,7 +276,11 @@ impl PipelineEnds for ProductionEnds {
         mach: &mach::PhysMachProgram,
         target: Target,
     ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
-        encode::encode_program_witness(mach, target)
+        if self.plain {
+            encode::encode_program_witness_plain(mach, target)
+        } else {
+            encode::encode_program_witness(mach, target)
+        }
     }
     fn reflection(
         &mut self,
@@ -283,7 +297,7 @@ pub fn compile_program(
     target: Target,
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
-    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: false };
     compile_program_with(&SliceModules(raw_modules), target, program_witness, 0, &mut ends)
 }
 
@@ -297,7 +311,7 @@ pub fn compile_program_certified(
     target: Target,
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
-    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
     compile_program_with(
         &SliceModules(raw_modules),
         target,
@@ -305,6 +319,20 @@ pub fn compile_program_certified(
         build_mode::CERTIFIED_BUILD,
         &mut ends,
     )
+}
+
+/// The certified build after selection, for tools that run the earlier stages themselves (the
+/// headline census, the F0 data): `finish_checked` in the certified mode at the certified ends
+/// (the plain encoding, `verify_encoded_layout_certified`, the reflection table linked), the
+/// same code `compile_program_certified` runs, so a tool cannot drift from it.
+#[doc(hidden)]
+pub fn finish_certified(
+    mach_prog: &mach::PhysMachProgram,
+    target: Target,
+    reflection: Vec<module_reflection::ModuleReflection>,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection, plain: true };
+    finish_checked(&mut ends, mach_prog, target, true)
 }
 
 pub mod abi_names;

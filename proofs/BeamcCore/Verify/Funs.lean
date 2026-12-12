@@ -520,6 +520,12 @@ def abi_names.native_thunk.NativeThunk.func_symbol
                                                         "beamrt_flatmap_get1_thunk"))
                                                     else ok none
 
+/-- [beamc_core::abi_names::native_thunk::X86_GROW_FRAME]
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.native_thunk.X86_GROW_FRAME : Std.U8 := 10#u8
+
 /-- [beamc_core::abi_names::native_thunk::thunk_symbol]:
     Source: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.thunk_symbol
@@ -1853,6 +1859,19 @@ def encode.thunk_calls.runtime_call
   let nt ← abi_names.native_thunk.NativeThunk.from_rt sym
   encode.thunk_calls.thunk_call nt safepoint
 
+/-- [beamc_core::encode::thunk_calls::x86_grow_stack]:
+    Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
+def encode.thunk_calls.x86_grow_stack
+  (frame : Std.U32) : Result (Array mach.MachOp 2#usize) := do
+  let i ← lift (core.convert.num.FromU64U32.from frame)
+  let mo ←
+    encode.thunk_calls.thunk_call abi_names.native_thunk.NativeThunk.GrowStack
+      mach.NO_SAFEPOINT
+  ok
+    (Array.make 2#usize [
+      mach.MachOp.MovRI abi_names.native_thunk.X86_GROW_FRAME i, mo
+      ])
+
 /-- [beamc_core::encode::verify::a64::W26]
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 @[global_simps, irreducible] def encode.verify.a64.W26 : Std.U8 := 26#u8
@@ -2464,6 +2483,29 @@ def encode.verify.label_only
     Visibility: public -/
 @[global_simps, irreducible] def encode.verify.STEP_TABLE : Std.U8 := 3#u8
 
+/-- [beamc_core::encode::verify::STEP_GROW_CALL]
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.verify.STEP_GROW_CALL : Std.U8 := 9#u8
+
+/-- [beamc_core::encode::verify::a64::grow_call_reloc]:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+def encode.verify.a64.grow_call_reloc
+  (fields : alloc.vec.Vec encode.verify.a64.Field) (pos : Std.U32)
+  (kind : Std.U8) :
+  Result (Bool × (alloc.vec.Vec encode.verify.a64.Field))
+  := do
+  if kind = encode.verify.STEP_GROW_CALL
+  then
+    let s ←
+      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+        beamc_core.abi.SYM_GROW_STACK
+    let fields1 ←
+      alloc.vec.Vec.push fields (encode.verify.a64.Field.Reloc pos s
+        encode.RelocKind.AArch64Call26 0#i64)
+    ok (true, fields1)
+  else ok (false, fields)
+
 /-- [beamc_core::encode::verify::STEP_A64_PAIR]
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -2509,9 +2551,13 @@ def encode.verify.a64.rule_op
   Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) ×
     encode.verify.a64.A64Em × encode.verify.a64.State)
   := do
-  let s := alloc.vec.Vec.deref f.ops
-  let i ← lift (UScalar.cast .Usize step.first)
-  let (i1, ae, os) ← encode.aarch64.emit_op em.e em.st s i 0#u32
+  let first ← lift (UScalar.cast .Usize step.first)
+  let i ← lift (UScalar.cast .Usize step.count)
+  let «end» ← first + i
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
+      mach.MachOp) f.ops { start := first, «end» }
+  let (i1, ae, os) ← encode.aarch64.emit_op em.e em.st s 0#usize 0#u32
   ok (core.result.Result.Ok i1, { em with e := ae, st := os }, state)
 
 /-- [beamc_core::encode::verify::a64::expect_table]: loop body 0:
@@ -3392,6 +3438,61 @@ def encode.verify.a64.rule_prim_site
             prim_fixups := v
         }, state)
 
+/-- [beamc_core::encode::verify::a64::rule_grow_call]:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+def encode.verify.a64.rule_grow_call
+  (f : mach.PhysMachFunction) (step : encode.verify.Step)
+  (em : encode.verify.a64.A64Em) :
+  Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) ×
+    encode.verify.a64.A64Em)
+  := do
+  let i ← lift (UScalar.cast .Usize step.first)
+  let mo ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+      f.ops i
+  match mo with
+  | mach.MachOp.Label _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Load _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Store _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Lea _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRR _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRI _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MulOvf _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Shift _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.SetCC _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jmp _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jcc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.DivRem _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallFunc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallRt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpFunc _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.GrowStack _ =>
+    let s := alloc.vec.Vec.deref f.ops
+    let i1 ← lift (UScalar.cast .Usize step.first)
+    let (i2, ae, os) ← encode.aarch64.emit_op em.e em.st s i1 0#u32
+    ok (core.result.Result.Ok i2, { em with e := ae, st := os })
+  | mach.MachOp.FrameEnter _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FrameExit _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Ret => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Trap => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LeaSym _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.PrimDesc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallInd _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpInd _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LoadIdx _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Bswap _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.RorRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatBin _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatSqrt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatNeg _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.IntToFloat _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatToInt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatCmp _ _ => ok (core.result.Result.Ok 0#usize, em)
+
 /-- [beamc_core::encode::verify::a64::rule_grow]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 def encode.verify.a64.rule_grow
@@ -3461,30 +3562,35 @@ def encode.verify.a64.a64_rule
   if step.kind = encode.verify.STEP_GROW
   then encode.verify.a64.rule_grow f step em state wide
   else
-    if step.kind = encode.verify.STEP_A64_PRIM_SITE
-    then encode.verify.a64.rule_prim_site f step em state wide
+    if step.kind = encode.verify.STEP_GROW_CALL
+    then
+      let (r, em1) ← encode.verify.a64.rule_grow_call f step em
+      ok (r, em1, state)
     else
-      if step.kind = encode.verify.STEP_PRIM
-      then encode.verify.a64.rule_prim f step em state wide
+      if step.kind = encode.verify.STEP_A64_PRIM_SITE
+      then encode.verify.a64.rule_prim_site f step em state wide
       else
-        if step.kind = encode.verify.STEP_A64_SETUP
-        then encode.verify.a64.rule_setup f step em state wide
+        if step.kind = encode.verify.STEP_PRIM
+        then encode.verify.a64.rule_prim f step em state wide
         else
-          if step.kind = encode.verify.STEP_SITES
-          then encode.verify.a64.rule_sites f step em state wide
+          if step.kind = encode.verify.STEP_A64_SETUP
+          then encode.verify.a64.rule_setup f step em state wide
           else
-            if step.kind = encode.verify.STEP_A64_PAIR
-            then encode.verify.a64.rule_pair f step em state wide
+            if step.kind = encode.verify.STEP_SITES
+            then encode.verify.a64.rule_sites f step em state wide
             else
-              if step.kind = encode.verify.STEP_RT
-              then encode.verify.a64.rule_rt f step em state wide
+              if step.kind = encode.verify.STEP_A64_PAIR
+              then encode.verify.a64.rule_pair f step em state wide
               else
-                if step.kind = encode.verify.STEP_TABLE
-                then encode.verify.a64.rule_table f step em state wide
+                if step.kind = encode.verify.STEP_RT
+                then encode.verify.a64.rule_rt f step em state wide
                 else
-                  if step.kind = encode.verify.STEP_OP
-                  then encode.verify.a64.rule_op f step em state wide
-                  else ok (core.result.Result.Ok 0#usize, em, state)
+                  if step.kind = encode.verify.STEP_TABLE
+                  then encode.verify.a64.rule_table f step em state wide
+                  else
+                    if step.kind = encode.verify.STEP_OP
+                    then encode.verify.a64.rule_op f step em state wide
+                    else ok (core.result.Result.Ok 0#usize, em, state)
 
 /-- [beamc_core::encode::verify::a64::expect_step]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -3602,14 +3708,15 @@ def encode.verify.a64.expect_step_loop2
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 @[rust_loop_body]
 def encode.verify.a64.expect_step_loop3.body
-  (prog : mach.PhysMachProgram) (v : alloc.vec.Vec encode.aarch64.RelocReq)
+  (prog : mach.PhysMachProgram) (i : Std.U8)
+  (v : alloc.vec.Vec encode.aarch64.RelocReq)
   (fields : alloc.vec.Vec encode.verify.a64.Field) (k : Std.Usize) (ok1 : Bool)
   :
   Result (ControlFlow ((alloc.vec.Vec encode.verify.a64.Field) × Std.Usize ×
     Bool) ((alloc.vec.Vec encode.verify.a64.Field) × Bool))
   := do
-  let i := alloc.vec.Vec.len v
-  if k < i
+  let i1 := alloc.vec.Vec.len v
+  if k < i1
   then
     let rr ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -3617,7 +3724,10 @@ def encode.verify.a64.expect_step_loop3.body
     let (fields1, ok2) ←
       match rr with
       | encode.aarch64.RelocReq.RtCall _ _ => ok (fields, false)
-      | encode.aarch64.RelocReq.GrowStack _ => ok (fields, false)
+      | encode.aarch64.RelocReq.GrowStack pos =>
+        do
+        let (b, fields2) ← encode.verify.a64.grow_call_reloc fields pos i
+        ok (fields2, ok1 && b)
       | encode.aarch64.RelocReq.SymPage pos sym =>
         do
         let s ← encode.sym_ref_name prog sym
@@ -3640,14 +3750,15 @@ def encode.verify.a64.expect_step_loop3.body
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 @[rust_loop]
 def encode.verify.a64.expect_step_loop3
-  (prog : mach.PhysMachProgram) (v : alloc.vec.Vec encode.aarch64.RelocReq)
+  (prog : mach.PhysMachProgram) (i : Std.U8)
+  (v : alloc.vec.Vec encode.aarch64.RelocReq)
   (fields : alloc.vec.Vec encode.verify.a64.Field) (k : Std.Usize) (ok1 : Bool)
   :
   Result ((alloc.vec.Vec encode.verify.a64.Field) × Bool)
   := do
   loop
-    (fun (fields1, k1, ok2) => encode.verify.a64.expect_step_loop3.body prog v
-      fields1 k1 ok2)
+    (fun (fields1, k1, ok2) => encode.verify.a64.expect_step_loop3.body prog i
+      v fields1 k1 ok2)
     (fields, k, ok1)
 
 /-- [beamc_core::encode::verify::a64::expect_step]: loop body 4:
@@ -3827,8 +3938,8 @@ def encode.verify.a64.expect_step
                     encode.verify.a64.expect_step_loop2 em.st.func_fixups
                       fields1 0#usize
                   let (fields3, ok1) ←
-                    encode.verify.a64.expect_step_loop3 prog em.st.relocs
-                      fields2 0#usize true
+                    encode.verify.a64.expect_step_loop3 prog step.kind
+                      em.st.relocs fields2 0#usize true
                   if ok1
                   then
                     let fields4 ←
@@ -22082,6 +22193,70 @@ def encode.verify.x86_rule_table
       encode.verify.expect_x86_table f step em.e em.st relocs em.table_fields
     ok (r, { em with e := xe, st := os, table_fields := v }, sites, relocs1)
 
+/-- [beamc_core::encode::verify::sel_usize1]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.sel_usize1 (ok1 : Bool) : Result Std.Usize := do
+  if ok1
+  then ok 1#usize
+  else ok 0#usize
+
+/-- [beamc_core::encode::verify::x86_rule_grow_call]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.x86_rule_grow_call
+  (f : mach.PhysMachFunction) (step : encode.verify.Step)
+  (em : encode.verify.X86Em) :
+  Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) × encode.verify.X86Em)
+  := do
+  let i ← lift (UScalar.cast .Usize step.first)
+  let mo ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+      f.ops i
+  match mo with
+  | mach.MachOp.Label _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Load _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Store _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Lea _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRR _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRI _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MulOvf _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Shift _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.SetCC _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jmp _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jcc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.DivRem _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallFunc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallRt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpFunc _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.GrowStack frame =>
+    let expanded ← encode.thunk_calls.x86_grow_stack frame
+    let s ← lift (Array.to_slice expanded)
+    let (a, xe, os) ← encode.x86_64.emit_op em.e em.st s 0#usize 0#u32
+    let s1 ← lift (Array.to_slice expanded)
+    let (b, xe1, os1) ← encode.x86_64.emit_op xe os s1 1#usize 0#u32
+    let i1 ← encode.verify.sel_usize1 ((a = 1#usize) && (b = 1#usize))
+    ok (core.result.Result.Ok i1, { em with e := xe1, st := os1 })
+  | mach.MachOp.FrameEnter _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FrameExit _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Ret => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Trap => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LeaSym _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.PrimDesc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallInd _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpInd _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LoadIdx _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Bswap _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.RorRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatBin _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatSqrt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatNeg _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.IntToFloat _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatToInt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatCmp _ _ => ok (core.result.Result.Ok 0#usize, em)
+
 /-- [beamc_core::encode::verify::x86_rule_rt]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.x86_rule_rt
@@ -22514,18 +22689,23 @@ def encode.verify.x86_rule
   if step.kind = encode.verify.STEP_OP
   then encode.verify.x86_rule_op f step em sites relocs rsp_shift
   else
-    if step.kind = encode.verify.STEP_SITES
-    then encode.verify.x86_rule_sites f step em sites relocs rsp_shift
+    if step.kind = encode.verify.STEP_GROW_CALL
+    then
+      let (r, em1) ← encode.verify.x86_rule_grow_call f step em
+      ok (r, em1, sites, relocs)
     else
-      if step.kind = encode.verify.STEP_PRIM
-      then encode.verify.x86_rule_prim f step em sites relocs rsp_shift
+      if step.kind = encode.verify.STEP_SITES
+      then encode.verify.x86_rule_sites f step em sites relocs rsp_shift
       else
-        if step.kind = encode.verify.STEP_RT
-        then encode.verify.x86_rule_rt f step em sites relocs rsp_shift
+        if step.kind = encode.verify.STEP_PRIM
+        then encode.verify.x86_rule_prim f step em sites relocs rsp_shift
         else
-          if step.kind = encode.verify.STEP_TABLE
-          then encode.verify.x86_rule_table f step em sites relocs rsp_shift
-          else ok (core.result.Result.Ok 0#usize, em, sites, relocs)
+          if step.kind = encode.verify.STEP_RT
+          then encode.verify.x86_rule_rt f step em sites relocs rsp_shift
+          else
+            if step.kind = encode.verify.STEP_TABLE
+            then encode.verify.x86_rule_table f step em sites relocs rsp_shift
+            else ok (core.result.Result.Ok 0#usize, em, sites, relocs)
 
 /-- [beamc_core::encode::verify::expect_x86]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -28687,6 +28867,107 @@ def encode.verify.verify_encoded_sites
     let (reds, _, _) := t
     ok (core.result.Result.Ok reds)
   | core.result.Result.Err ce => ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::certified_kind]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.certified_kind (k : Std.U8) : Result Bool := do
+  ok (((((k = encode.verify.STEP_OP) || (k = encode.verify.STEP_PRIM)) || (k =
+    encode.verify.STEP_TABLE)) || (k = encode.verify.STEP_RT)) || (k =
+    encode.verify.STEP_GROW_CALL))
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.verify_encoded_layout_certified_loop0_loop0.body
+  (v : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) (fi : Std.Usize)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let v1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      encode.verify.Step)) v fi
+  let i := alloc.vec.Vec.len v1
+  if k < i
+  then
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.verify.Step) v1 k
+    let b ← encode.verify.certified_kind s.kind
+    let i1 ← lift (s.aux &&& 1#u8)
+    let k1 ← k + 1#usize
+    ok (cont (ok1 && (((b && ((s.count = 1#u32) || (s.kind =
+      encode.verify.STEP_TABLE))) && (s.out = encode.verify.OUT_NONE)) && (i1 =
+      0#u8)), k1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.verify_encoded_layout_certified_loop0_loop0
+  (v : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) (ok1 : Bool)
+  (fi : Std.Usize) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) =>
+      encode.verify.verify_encoded_layout_certified_loop0_loop0.body v fi ok2
+      k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.verify_encoded_layout_certified_loop0.body
+  (w : encode.EncodeWitness) (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) ((alloc.vec.Vec (alloc.vec.Vec
+    encode.verify.Step)) × encode.prim_table.PrimTable × Bool))
+  := do
+  let i := alloc.vec.Vec.len w.steps
+  if fi < i
+  then
+    let ok2 ←
+      encode.verify.verify_encoded_layout_certified_loop0_loop0 w.steps ok1 fi
+        0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (ok2, fi1))
+  else ok (done (w.steps, w.prims, ok1))
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.verify_encoded_layout_certified_loop0
+  (w : encode.EncodeWitness) (ok1 : Bool) (fi : Std.Usize) :
+  Result ((alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) ×
+    encode.prim_table.PrimTable × Bool)
+  := do
+  loop
+    (fun (ok2, fi1) => encode.verify.verify_encoded_layout_certified_loop0.body
+      w ok2 fi1)
+    (ok1, fi)
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.verify_encoded_layout_certified
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (w : encode.EncodeWitness) :
+  Result (core.result.Result ((alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec (alloc.vec.Vec
+    (Std.U32 × Bool)))) BeamcCore.Opt.CompileError)
+  := do
+  let (v, pt, ok1) ←
+    encode.verify.verify_encoded_layout_certified_loop0 w true 0#usize
+  if ok1
+  then encode.verify.verify_encoded_layout prog out { steps := v, prims := pt }
+  else
+    let ce ←
+      encode.verify.verr (toStr
+        "certified build: a step outside the certified rules")
+    ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::export_table_offset]:
     Source: 'crates/beamc-core/src/encode/verify.rs'

@@ -270,7 +270,7 @@ def same_strings (a : Slice String) (b : Slice String) : Result Bool := do
     Source: 'crates/beamc-core/src/lib.rs' -/
 def finish_checked
   {E : Type _} (PipelineEndsInst : PipelineEnds E) (ends : E)
-  (mach_prog : BeamcCore.Mach.mach.PhysMachProgram) (target : BeamcCore.Opt.Target) :
+  (mach_prog : BeamcCore.Mach.mach.PhysMachProgram) (target : BeamcCore.Opt.Target) (certified : Bool) :
   Result ((core.result.Result BeamcCore.Verify.encode.CompiledProgram BeamcCore.Opt.CompileError) × E)
   := do
   let (r, ends1) ← PipelineEndsInst.encode ends mach_prog target
@@ -289,87 +289,172 @@ def finish_checked
       let ce ← CompileError.new (toStr "encode") s
       ok (core.result.Result.Err ce, ends1)
     else
-      let r1 ← encode.verify.verify_encoded_layout mach_prog out w
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let (sites, steps, rets) := val1
-        let (r2, ends2) ←
-          PipelineEndsInst.reflection ends1
-            {
-              out
-                with
-                reds_sites := sites,
-                step_addrs := steps,
-                safepoint_rets := rets
-            }
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let (atoms, tail, local_funs) := val2
-          let s := alloc.vec.Vec.deref atoms
-          let s1 := alloc.vec.Vec.deref out.reflection_atoms
-          let b1 ← extends_strings s s1
-          if b1
-          then
-            let o ←
-              encode.verify.export_table_offset
-                {
-                  out
-                    with
-                    reds_sites := sites,
-                    step_addrs := steps,
-                    safepoint_rets := rets
-                }
-            match o with
-            | none =>
-              let s2 ←
-                alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
-                  "missing export table")
-              let ce ← CompileError.new (toStr "module reflection") s2
-              ok (core.result.Result.Err ce, ends2)
-            | some export_offset =>
-              let s2 := alloc.vec.Vec.deref tail
-              let (r3, v) ←
-                module_reflection.link_reflection out.rodata export_offset s2
-                  local_funs
-              match r3 with
-              | core.result.Result.Ok _ =>
-                ok (core.result.Result.Ok
+      if certified
+      then
+        let r1 ←
+          encode.verify.verify_encoded_layout_certified mach_prog out w
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (sites, steps, rets) := val1
+          let (r2, ends2) ←
+            PipelineEndsInst.reflection ends1
+              {
+                out
+                  with
+                  reds_sites := sites,
+                  step_addrs := steps,
+                  safepoint_rets := rets
+              }
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let (atoms, tail, local_funs) := val2
+            let s := alloc.vec.Vec.deref atoms
+            let s1 := alloc.vec.Vec.deref out.reflection_atoms
+            let b1 ← extends_strings s s1
+            if b1
+            then
+              let o ←
+                encode.verify.export_table_offset
                   {
                     out
                       with
-                      rodata := v,
-                      reflection_atoms := atoms,
                       reds_sites := sites,
                       step_addrs := steps,
                       safepoint_rets := rets
-                  }, ends2)
-              | core.result.Result.Err _ =>
-                let s3 ←
+                  }
+              match o with
+              | none =>
+                let s2 ←
                   alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                    (toStr
-                    "reflection table cannot be linked behind the export table")
-                let ce ← CompileError.new (toStr "module reflection") s3
+                    (toStr "missing export table")
+                let ce ← CompileError.new (toStr "module reflection") s2
                 ok (core.result.Result.Err ce, ends2)
-          else
-            let s2 ←
-              alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
-                "reflection atoms do not extend the program\'s")
-            let ce ← CompileError.new (toStr "module reflection") s2
-            ok (core.result.Result.Err ce, ends2)
+              | some export_offset =>
+                let s2 := alloc.vec.Vec.deref tail
+                let (r3, v) ←
+                  module_reflection.link_reflection out.rodata export_offset s2
+                    local_funs
+                match r3 with
+                | core.result.Result.Ok _ =>
+                  ok (core.result.Result.Ok
+                    {
+                      out
+                        with
+                        rodata := v,
+                        reflection_atoms := atoms,
+                        reds_sites := sites,
+                        step_addrs := steps,
+                        safepoint_rets := rets
+                    }, ends2)
+                | core.result.Result.Err _ =>
+                  let s3 ←
+                    alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                      (toStr
+                      "reflection table cannot be linked behind the export table")
+                  let ce ← CompileError.new (toStr "module reflection") s3
+                  ok (core.result.Result.Err ce, ends2)
+            else
+              let s2 ←
+                alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+                  "reflection atoms do not extend the program\'s")
+              let ce ← CompileError.new (toStr "module reflection") s2
+              ok (core.result.Result.Err ce, ends2)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r3 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                residual
+            ok (r3, ends2)
         | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
+          let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
               residual
-          ok (r3, ends2)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
-            residual
-        ok (r2, ends1)
+          ok (r2, ends1)
+      else
+        let r1 ← encode.verify.verify_encoded_layout mach_prog out w
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (sites, steps, rets) := val1
+          let (r2, ends2) ←
+            PipelineEndsInst.reflection ends1
+              {
+                out
+                  with
+                  reds_sites := sites,
+                  step_addrs := steps,
+                  safepoint_rets := rets
+              }
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let (atoms, tail, local_funs) := val2
+            let s := alloc.vec.Vec.deref atoms
+            let s1 := alloc.vec.Vec.deref out.reflection_atoms
+            let b1 ← extends_strings s s1
+            if b1
+            then
+              let o ←
+                encode.verify.export_table_offset
+                  {
+                    out
+                      with
+                      reds_sites := sites,
+                      step_addrs := steps,
+                      safepoint_rets := rets
+                  }
+              match o with
+              | none =>
+                let s2 ←
+                  alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                    (toStr "missing export table")
+                let ce ← CompileError.new (toStr "module reflection") s2
+                ok (core.result.Result.Err ce, ends2)
+              | some export_offset =>
+                let s2 := alloc.vec.Vec.deref tail
+                let (r3, v) ←
+                  module_reflection.link_reflection out.rodata export_offset s2
+                    local_funs
+                match r3 with
+                | core.result.Result.Ok _ =>
+                  ok (core.result.Result.Ok
+                    {
+                      out
+                        with
+                        rodata := v,
+                        reflection_atoms := atoms,
+                        reds_sites := sites,
+                        step_addrs := steps,
+                        safepoint_rets := rets
+                    }, ends2)
+                | core.result.Result.Err _ =>
+                  let s3 ←
+                    alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                      (toStr
+                      "reflection table cannot be linked behind the export table")
+                  let ce ← CompileError.new (toStr "module reflection") s3
+                  ok (core.result.Result.Err ce, ends2)
+            else
+              let s2 ←
+                alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+                  "reflection atoms do not extend the program\'s")
+              let ce ← CompileError.new (toStr "module reflection") s2
+              ok (core.result.Result.Err ce, ends2)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r3 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                residual
+            ok (r3, ends2)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+              residual
+          ok (r2, ends1)
   | core.ops.control_flow.ControlFlow.Break residual =>
     let r1 ←
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -444,8 +529,10 @@ def compile_program_with_loop.body
                   let b ← same_strings s2 s3
                   if b
                   then
+                    let i3 ← lift (mode &&& build_mode.CERTIFIED)
                     let (r5, ends1) ←
-                      finish_checked PipelineEndsInst ends val2 target
+                      finish_checked PipelineEndsInst ends val2 target (i3 !=
+                        0#u64)
                     ok (done (r5, ends1))
                   else
                     let s4 ←
@@ -479,8 +566,10 @@ def compile_program_with_loop.body
                 let b ← same_strings s2 s3
                 if b
                 then
+                  let i3 ← lift (mode &&& build_mode.CERTIFIED)
                   let (r4, ends1) ←
-                    finish_checked PipelineEndsInst ends val2 target
+                    finish_checked PipelineEndsInst ends val2 target (i3 !=
+                      0#u64)
                   ok (done (r4, ends1))
                 else
                   let s4 ←
@@ -536,8 +625,10 @@ def compile_program_with_loop.body
                   let b ← same_strings s2 s3
                   if b
                   then
+                    let i3 ← lift (mode &&& build_mode.CERTIFIED)
                     let (r5, ends1) ←
-                      finish_checked PipelineEndsInst ends val3 target
+                      finish_checked PipelineEndsInst ends val3 target (i3 !=
+                        0#u64)
                     ok (done (r5, ends1))
                   else
                     let s4 ←
@@ -571,8 +662,10 @@ def compile_program_with_loop.body
                 let b ← same_strings s2 s3
                 if b
                 then
+                  let i3 ← lift (mode &&& build_mode.CERTIFIED)
                   let (r4, ends1) ←
-                    finish_checked PipelineEndsInst ends val3 target
+                    finish_checked PipelineEndsInst ends val3 target (i3 !=
+                      0#u64)
                   ok (done (r4, ends1))
                 else
                   let s4 ←
