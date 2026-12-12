@@ -2,6 +2,8 @@ import BeamcProofs.EncodeVerifyFacts
 import BeamcProofs.Sim.MachToIsa.LocalLayout
 import BeamcProofs.Sim.MachToIsa.StepEncodedOp
 import BeamcProofs.Sim.MachToIsa.ExternReloc
+import BeamcProofs.Sim.MachToIsa.X86BlockSym
+import BeamcProofs.Top.Obligations
 
 /-!
 # The strengthened encoding facts `nativeMachEv` reads (narrow scope: `NarrowKinds`)
@@ -179,6 +181,30 @@ def encAddr (out : encode.CompiledProgram) (addrs : alloc.vec.Vec (alloc.vec.Vec
   if k < (((addrs.val.map (·.val))[i]?).getD []).length then stepAddr addrs i k
   else ((out.funcs.val[i]?).map (fun cf => cf.text_offset.val + cf.text_len.val)).getD 0
 
+/-- Op `k` is not an env op (ENC-IN's local layout owns it). -/
+def NotEnvAt (ops : List mach.MachOp) (k : Nat) : Prop := ¬ EnvEffectOp (ops[k]?.getD .Trap)
+
+/-- **The env ops' layout** (ENC-IN, third part; E5's `x86EnvBlock`, In version). -/
+structure X86EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : List Reloc)
+    (addr : Nat → Nat) (envOk : MachConsts → Prop) (symName : mach.SymRef → String) : Prop where
+  block : ∀ k op, ops[k]? = some op → EnvEffectOp op → (∀ d sym, op ≠ .LeaSym d sym) → ∃ bs,
+    X86BytesAt code (addr k) bs ∧ addr (k + 1) = addr k + bs.length ∧
+      BlockInX86 bs (effOp op) (fun m => EffPre op m ∧ envOk m.env)
+  leaSym : ∀ k d sym, ops[k]? = some (.LeaSym d sym) → ∃ disp,
+    X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
+      RelocAtX86Pc32 relocs (addr k + 3) (symName sym) ∧ addr (k + 1) = addr k + 7
+
+/-- **The x86-64 configuration of function `i`'s constants** (E5's `x86EnvBlock` conditions; Front B
+states it in `VerifyLocalX86.lean`, this is the interface until then): the `DivRem` and `FloatNeg`
+expansions, and each local primitive descriptor's global id (`wit.prims`, the deduplicated rows
+`PrimTable::patch` writes; `check_prim` checks the site's id against it). -/
+def X86EnvOk (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (i : Nat) (env : MachConsts) :
+    Prop :=
+  env.div = some ⟨10, 11, true⟩ ∧ env.fneg = some ⟨some 47⟩ ∧
+    ∀ l : Std.U32, l.val < (((prog.functions.val[i]?).map (·.prims.val.length)).getD 0) →
+      env.prims l = (((w.prims.ids.val[((w.prims.starts.val[i]?).map (·.val)).getD 0 + l.val]?).map
+        (·.bv.setWidth 64)).getD 0)
+
 /-- **`ENC-IN-X86`**: `verify_encoded_layout` accepting an x86-64 program with `NarrowKinds` steps gives
 each function's local layout at the validated step addresses. -/
 def EncodedInX86 : Prop :=
@@ -188,10 +214,12 @@ def EncodedInX86 : Prop :=
     out.target = .LinuxX86_64 → NarrowKinds w →
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
-      X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (fun _ => True) ∧
-      ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+      X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (NotEnvAt (fnOps prog i)) ∧
+      (∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
         X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (encAddr out addrs i k) op
-          (fnMask prog i)
+          (fnMask prog i)) ∧
+      X86EnvLayout (fnOps prog i) out.text.val out.relocs.val (encAddr out addrs i)
+        (X86EnvOk prog w i) (x86SymLitName prog)
 
 /-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
 def EncodedInA64 : Prop :=

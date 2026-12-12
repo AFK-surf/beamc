@@ -1,6 +1,4 @@
 import BeamcProofs.Top.NativeRunPlanX86
-import BeamcProofs.Top.Obligations
-import BeamcProofs.Sim.MachToIsa.X86BlockSym
 import BeamcProofs.Top.NativeEncodedIn
 
 /-!
@@ -21,19 +19,6 @@ open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top (Lane BlockExit RelSeg)
-
-/-- Op `k` is not an env op (ENC-IN's local layout owns it). -/
-def NotEnvAt (ops : List mach.MachOp) (k : Nat) : Prop := ¬ EnvEffectOp (ops[k]?.getD .Trap)
-
-/-- **The env ops' layout** (ENC-IN, third part; E5's `x86EnvBlock`, In version). -/
-structure X86EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : List Reloc)
-    (addr : Nat → Nat) (envOk : MachConsts → Prop) (symName : mach.SymRef → String) : Prop where
-  block : ∀ k op, ops[k]? = some op → EnvEffectOp op → (∀ d sym, op ≠ .LeaSym d sym) → ∃ bs,
-    X86BytesAt code (addr k) bs ∧ addr (k + 1) = addr k + bs.length ∧
-      BlockInX86 bs (effOp op) (fun m => EffPre op m ∧ envOk m.env)
-  leaSym : ∀ k d sym, ops[k]? = some (.LeaSym d sym) → ∃ disp,
-    X86BytesAt code (addr k) (leaRipBytes d disp) ∧
-      RelocAtX86Pc32 relocs (addr k + 3) (symName sym) ∧ addr (k + 1) = addr k + 7
 
 /-- **An env op's step** (not `LeaSym`) runs inside its bytes to the op's result. -/
 theorem x86_env_step {ops : List mach.MachOp} {code : List Std.U8} {relocs : List Reloc}
