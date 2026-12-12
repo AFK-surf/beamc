@@ -253,6 +253,42 @@ theorem check_lowered {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtC
     · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
       exact .inl ⟨_, (Option.some.inj h).symm⟩
 
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- A `CheckTimeout` without a failure edge lowers to the plain extended primitive row. -/
+theorem check_lowered_none {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {args : alloc.vec.Vec ssa.ValId}
+    {tv : ssa.ValId} {body : LiftSsaExt.Block} (single : args.val = [tv])
+    (lowered : program.lowerInstr names f base entry (.Prim (alloc.vec.Vec.new ssa.ValId) .CheckTimeout args none) link =
+      some body) :
+    body = .primitive .checkTimeout [CoreToFullSsa.operand entry tv] [] none := by
+  cases program with
+  | reference =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+  | extended =>
+    simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr,
+      CoreToFullSsa.prim, LiftSsaExt.prim, primitiveBlock, single, CoreToFullSsa.Internal.continuation,
+      LiftSsaExt.rawFailure] at lowered
+    first | exact lowered.symm | exact lowered
+
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- A `CheckTimeout` whose failure edge reaches a handler lowers to the caught primitive row. -/
+theorem check_lowered_caught {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {args : alloc.vec.Vec ssa.ValId}
+    {tv : ssa.ValId} {edge : ssa.BlockId} {handler : LiftSsaExt.ExceptionTarget} {body : LiftSsaExt.Block}
+    (single : args.val = [tv])
+    (lowered : program.lowerInstr names f base entry (.Prim (alloc.vec.Vec.new ssa.ValId) .CheckTimeout args (some edge))
+      link = some body)
+    (target : LiftSsaExt.exceptionTarget f base edge = some handler) :
+    body = .caughtPrimitive .checkTimeout [CoreToFullSsa.operand entry tv] [] handler := by
+  cases program with
+  | reference =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+  | extended =>
+    simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr,
+      CoreToFullSsa.prim, LiftSsaExt.prim, primitiveBlock, single, LiftSsaExt.rawFailure, target] at lowered
+    obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
+    exact (Option.some.inj h).symm
+
 /-- A timed `RecvWait` lowers to the fused `recvWait` row on its operand. -/
 theorem timed_wait_lowered {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {tv : ssa.ValId} {c : U32}
@@ -292,7 +328,14 @@ theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s
     (reads : ReadInputs site after)
     {timeoutArg : beam.BeamArg} (argAt : ins.args.val[1]? = some timeoutArg)
     {src : FullBeam.Src} (decoded : site.context.src timeoutArg = some src)
-    {x : FullVal} (value : src.read s.frame.regs = some x) :
+    {x : FullVal} (value : src.read s.frame.regs = some x)
+    (caughtKind : ∀ (handler : Handler) (outer : List Handler), s.frame.handlers = handler :: outer →
+      ∀ (k : Nat) (dsts : alloc.vec.Vec ssa.ValId) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
+        (edge : ssa.BlockId),
+        site.row.instrs.val[site.offset + k]? = some (.Prim dsts op args (some edge)) →
+        (∃ r, after.blocks.val[site.current.val]? = some r ∧
+          site.prefixRow.instrs.val.length + k < r.instrs.val.length) →
+        ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind) :
     ∃ (ready : State World) (events : Trace) (op : FullSsa.Operand) (check : LiftSsaExt.Block)
       (timedOut : Nat) (edge : FullSsa.Edge),
       LiftBranchTrace.Prefix runtime program t ready events ∧
@@ -302,7 +345,10 @@ theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s
         ∃ handler, check = .caughtPrimitive .checkTimeout [op] [] handler) ∧
       program.fetch ready.advance.frame.point = some (.recvWait op timedOut) ∧
       program.fetch ready.advance.advance.frame.point =
-        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) ∧
+      (s.frame.handlers = [] → s.frame.caught = none → check = .primitive .checkTimeout [op] [] none) ∧
+      (∀ handler outer, s.frame.handlers = handler :: outer →
+        ∃ target, check = .caughtPrimitive .checkTimeout [op] [] target ∧ handler.kind = target.kind) := by
   have dispatch0 := dispatch
   obtain ⟨body, rfl⟩ := message_dispatch_parts (kind := .timedWait) bytecode opcode dispatch
   replace body : lowerTimedWait site.state site.lifted.input ins.args.deref site.bytecode = ok (.Ok (), after) := body
@@ -345,7 +391,7 @@ theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s
   obtain ⟨readRegs, readLay, readCur, readBend, readHstack, readLitBase⟩ := readMono.fields
   obtain ⟨readRow, readAt, prefixToRead⟩ := readMono.row site.prefixRow site.prefixAt
   have readActive : readState.cur = some site.current := readCur.trans site.active
-  obtain ⟨edgeShape, edgeTypes, _, edgeRows, edgeLen, _⟩ := exc_edge_grows edgeRun
+  obtain ⟨edgeShape, edgeTypes, _, edgeRows, edgeLen, edgeNone⟩ := exc_edge_grows edgeRun
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
     rw [BeamcProofs.Ssa.none_val] at this
@@ -519,8 +565,37 @@ theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s
   have lower := site.widthLower
   have readyPc : ready.frame.point = { t.frame.point with pc := t.frame.point.pc +
       (edgeRow.instrs.val.length - site.prefixRow.instrs.val.length) } := done.point
+  have unprotected : s.frame.handlers = [] → s.frame.caught = none →
+      checkBody = .primitive .checkTimeout [CoreToFullSsa.operand site.entry.params.val tv] [] none := by
+    intro clear uncaught
+    have empty := hstack_empty_of_clear site.handlers clear uncaught
+    have noEdge : edgeOpt = none := edgeNone.mpr (by rw [readHstack]; exact empty)
+    subst noEdge
+    have failNone : fail' = none := by
+      have := Result.ok_injective checkEdge
+      cases this; rfl
+    subst failNone
+    exact check_lowered_none argsVal checkLowered
+  have protectedCase : ∀ handler outer, s.frame.handlers = handler :: outer →
+      ∃ target, checkBody = .caughtPrimitive .checkTimeout [CoreToFullSsa.operand site.entry.params.val tv] [] target ∧
+        handler.kind = target.kind := by
+    intro handler outer hs
+    cases edgeOpt with
+    | none =>
+      exfalso
+      have empty : site.state.hstack.val = [] := by rw [← readHstack]; exact edgeNone.mp rfl
+      have paired := site.handlers.1
+      rw [hs, empty] at paired
+      simp at paired
+    | some e =>
+      obtain ⟨installed, body', rowAt, lowered', fetched'⟩ := fetch_edge_instruction site projected located fits checkAt
+      rw [checkFetched] at fetched'
+      obtain rfl := Option.some.inj fetched'
+      obtain ⟨target, targetAt, kindEq⟩ := caughtKind handler outer hs _ _ _ _ _ rowAt
+        ⟨_, afterRow, by simp [appended2, appended1]; omega⟩
+      exact ⟨target, check_lowered_caught argsVal lowered' targetAt, kindEq⟩
   refine ⟨ready, events, CoreToFullSsa.operand site.entry.params.val tv, checkBody, timedOut, edge, prefixRun,
-    operandRead, ?_, checkShapeBody, ?_, ?_⟩
+    operandRead, ?_, checkShapeBody, ?_, ?_, unprotected, protectedCase⟩
   · rw [readyPc]; exact checkFetched
   · rw [show ready.advance.frame.point = { t.frame.point with pc := t.frame.point.pc +
       ((edgeRow.instrs.val.length - site.prefixRow.instrs.val.length) + 1) } by
@@ -568,6 +643,13 @@ theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     {timeoutArg : beam.BeamArg} (argAt : ins.args.val[1]? = some timeoutArg)
     {src : FullBeam.Src} (decoded : site.context.src timeoutArg = some src)
     {x : FullVal} (value : src.read s.frame.regs = some x) (valid : (timeoutValue runtime x).isSome)
+    (caughtKind : ∀ (handler : Handler) (outer : List Handler), s.frame.handlers = handler :: outer →
+      ∀ (k : Nat) (dsts : alloc.vec.Vec ssa.ValId) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
+        (edge : ssa.BlockId),
+        site.row.instrs.val[site.offset + k]? = some (.Prim dsts op args (some edge)) →
+        (∃ r, after.blocks.val[site.current.val]? = some r ∧
+          site.prefixRow.instrs.val.length + k < r.instrs.val.length) →
+        ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind)
     {resume : Nat} (sourceAt : source.fetch s.frame.point = some (.reference (.waitTimeout resume src)))
     (landing : ∀ (r : State World) (ev : Trace) (edge : FullSsa.Edge), LiftBranchTrace.Prefix runtime program t r ev →
       program.fetch r.advance.frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
@@ -583,9 +665,9 @@ theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     (step : LiftGuard.sourceStep runtime source s = .next tr s') :
     ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
       LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
-  obtain ⟨ready, events, op, check, timedOut, edge, prefixRun, read, checkAt, shape, waitAt, gotoAt⟩ :=
+  obtain ⟨ready, events, op, check, timedOut, edge, prefixRun, read, checkAt, shape, waitAt, gotoAt, -, -⟩ :=
     wait_timeout_target (runtime := runtime) site projected unique fits bytecode opcode dispatch stopAt within reads
-      argAt decoded value
+      argAt decoded value caughtKind
   let waiting := ready.advance.withRegs ready.frame.regs
   have checked : LiftBranchTrace.Prefix runtime program ready waiting [] :=
     ⟨.next (check_step checkAt shape read valid) (.refl _), rfl, rfl,
