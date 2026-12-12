@@ -443,6 +443,12 @@ theorem entry_body_small {q : Usize} (h : mach_verify.cert.entry_body x q = .ok 
       · cases Result.ok_injective h
     all_goals cases Result.ok_injective h
 
+/-- The extracted stack guard is the mirror's (`entryCert`'s `18560`): the one place the constant
+of `cert::STACK_GUARD` enters the Bridge. When the Rust constant changes, re-extraction breaks this
+lemma only (and the mirror's constant follows). -/
+theorem stack_guard_val : (mach_verify.cert.STACK_GUARD).val = 18560 := by
+  simp [mach_verify.cert.STACK_GUARD]
+
 /-! ## `entry_cert` -/
 
 /-- **`entry_cert`**, given the reading of `probe_ok` (`hprobe`, the stack-probe prologue). -/
@@ -455,8 +461,7 @@ theorem entry_cert_ok (ar : ArchRel x.a arch)
   split at h
   · rename_i hg
     have hgv : x.frame.val ≤ 18560 := by
-      have := (UScalar.le_equiv _ _).mp hg
-      simpa [mach_verify.cert.STACK_GUARD] using this
+      rw [← stack_guard_val]; exact (UScalar.le_equiv _ _).mp hg
     obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
     have e0 : b0 = entryBody (absFx x arch) 0 := entry_body_ok ar small hb0
     simp only [absFx_frame, hgv, decide_true, Bool.true_and]
@@ -476,7 +481,7 @@ theorem entry_cert_ok (ar : ArchRel x.a arch)
   · rename_i hg
     have hgv : ¬ x.frame.val ≤ 18560 := by
       intro q; apply hg; apply (UScalar.le_equiv _ _).mpr
-      simpa [mach_verify.cert.STACK_GUARD] using q
+      rw [stack_guard_val]; exact q
     simp only [absFx_frame, hgv, decide_false, Bool.false_and, Bool.false_or]
     obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
     have ep := hprobe hp

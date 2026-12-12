@@ -321,8 +321,7 @@ theorem entry_cert_true (ar : ArchRel x.a arch)
     · subst ht
       have e0 : true = entryBody (absFx x arch) 0 := entry_body_ok ar (entry_body_small hb0) hb0
       have hgv : x.frame.val ≤ 18560 := by
-        have := (UScalar.le_equiv _ _).mp hg
-        simpa [mach_verify.cert.STACK_GUARD] using this
+        rw [← stack_guard_val]; exact (UScalar.le_equiv _ _).mp hg
       rw [← e0]; simp [hgv]
     · rw [if_neg ht] at h
       obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
