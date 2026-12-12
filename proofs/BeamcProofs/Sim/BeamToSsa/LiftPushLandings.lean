@@ -41,7 +41,7 @@ theorem push_entry_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa
     exact ⟨y, isCatch, push0.trans pushed⟩
   have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
   obtain ⟨e, st', read, apply, entry⟩ := LiftHandlerEntry.entry_stack_of_push site.lifted site.emission open'
-    analysed (handlers_tables startSame).symm (congrArg (fun x => x.2.2.2.2.2) startSame)
+    analysed (handlers_tables startSame).symm (congrArg (fun x => x.2.2.2.2.2.1) startSame)
     (congrArg (fun x => x.2.2.1) startSame) recorded finStart finStop labelPlain continues inside sitePush
     (label_tables same named)
   have effEq : FnLift.eff site.state site.bytecode = FnLift.eff fin site.bytecode := by
