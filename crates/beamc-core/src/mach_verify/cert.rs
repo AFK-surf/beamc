@@ -222,6 +222,19 @@ fn contains_u8(rs: &[u8], r: u8) -> bool {
     found
 }
 
+/// An index of `r` in `rs` (the CSR lists hold distinct registers).
+fn index_u8(rs: &[u8], r: u8) -> Option<u64> {
+    let mut i = 0;
+    let mut found = None;
+    while i < rs.len() {
+        if rs[i] == r {
+            found = Some(i as u64);
+        }
+        i += 1;
+    }
+    found
+}
+
 /// `(prog.saved arch g).length`: the CSRs the mask selects.
 fn nsaved(a: &ArchC, mask: u8) -> u64 {
     let mut i = 0;
@@ -813,10 +826,19 @@ fn call_safe(fx: &Fx, rs: &[crate::abi::StackMapRoot], id: u32, c: Src) -> bool 
     let term = fx.ty_is(ValId(id), ValType::Term);
     match c {
         Src::Imm(w) => !term || imm_stable(w),
-        Src::Reg(r) => {
-            let root = root_has(rs, false, r as u64);
-            contains_u8(&fx.a.csrs, r) && (if term { root } else { !root })
-        }
+        // A `PhysReg` root names a CSR by its index in the target's CSR list (`mach.rs`
+        // `csr_index`, read by beamrt's GC as `csr_locs[idx]`), not by register number.
+        Src::Reg(r) => match index_u8(&fx.a.csrs, r) {
+            Some(i) => {
+                let root = root_has(rs, false, i);
+                if term {
+                    root
+                } else {
+                    !root
+                }
+            }
+            None => false,
+        },
         Src::Slot(o) => {
             let root = root_has(rs, true, o);
             o % 8 == 0 && (if term { root } else { !root })
@@ -1634,5 +1656,98 @@ mod slot_tests {
         assert!(o.wrapping_add(8).wrapping_add(16) <= 64, "the unguarded sum would accept it");
         assert!(slot_in_frame(64, 16, 40));
         assert!(!slot_in_frame(64, 16, 48));
+    }
+}
+
+#[cfg(test)]
+mod csr_root_tests {
+    use super::{arch_of, call_safe, Fx, FuncCert, Src};
+    use crate::abi::{GcLocKind, GcRootKind, StackMapRoot};
+    use crate::mach::{PhysMachFunction, RegAllocSource};
+    use crate::ssa::{CallConv, FuncId, SsaFunction, ValType};
+    use crate::witness::FuncRegAllocWitness;
+    use crate::Target;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    /// A function whose value 0 has type `ty`; only `a` and `f.val_types` matter to `call_safe`.
+    fn fx(t: Target, ty: ValType) -> Fx {
+        Fx {
+            a: arch_of(t),
+            f: SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 0,
+                conv: CallConv::Boxed,
+                param_types: Vec::new(),
+                ret_types: Vec::new(),
+                blocks: Vec::new(),
+                val_types: vec![ty],
+            },
+            mf: PhysMachFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 0,
+                nparams: 0,
+                nrets: 1,
+                frame_size: 0,
+                saved_csr_mask: 0,
+                num_labels: 0,
+                ops: Vec::new(),
+                jump_tables: Vec::new(),
+                safepoints: Vec::new(),
+                regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: 0, assignments: Vec::new() },
+                regalloc_source: RegAllocSource::Baseline,
+                prims: Vec::new(),
+            },
+            frame: 0,
+            save: 0,
+            label_at: Vec::new(),
+            block_row: Vec::new(),
+            cert: FuncCert { rows: Vec::new() },
+        }
+    }
+
+    fn reg_root(idx: i16) -> StackMapRoot {
+        StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: idx }
+    }
+
+    /// (CSR register, its index in the CSR list) on each target.
+    const CASES: [(Target, u8, i16); 3] =
+        [(Target::LinuxX86_64, 5, 1), (Target::LinuxAArch64, 21, 2), (Target::MacOSAArch64, 25, 6)];
+
+    /// A `PhysReg` root names the CSR by its index (`mach.rs` `csr_index`, beamrt `csr_locs[idx]`):
+    /// a term in CSR `r` is safe across a call when the row has the root `csr_index(r)`, and not
+    /// with a root numbered `r` itself.
+    #[test]
+    fn term_in_csr_needs_its_index_root() {
+        for (t, r, i) in CASES {
+            let f = fx(t, ValType::Term);
+            assert!(call_safe(&f, &[reg_root(i)], 0, Src::Reg(r)), "{t:?}");
+            assert!(!call_safe(&f, &[reg_root(r as i16)], 0, Src::Reg(r)), "{t:?}");
+            assert!(!call_safe(&f, &[], 0, Src::Reg(r)), "{t:?}");
+        }
+    }
+
+    /// A raw value in CSR `r` whose row has the root `csr_index(r)` is refused: the GC would
+    /// relocate it as a term.
+    #[test]
+    fn raw_in_csr_with_its_index_root_is_refused() {
+        for (t, r, i) in CASES {
+            let f = fx(t, ValType::I64);
+            assert!(!call_safe(&f, &[reg_root(i)], 0, Src::Reg(r)), "{t:?}");
+            assert!(call_safe(&f, &[], 0, Src::Reg(r)), "{t:?}");
+        }
+    }
+
+    /// A register outside the CSR list is refused, root or not.
+    #[test]
+    fn non_csr_register_is_refused() {
+        let f = fx(Target::LinuxX86_64, ValType::Term);
+        assert!(!call_safe(&f, &[reg_root(0)], 0, Src::Reg(0)));
+        let f = fx(Target::LinuxX86_64, ValType::I64);
+        assert!(!call_safe(&f, &[], 0, Src::Reg(0)));
     }
 }
