@@ -627,6 +627,43 @@ theorem linked_callee_entry {core : ssa.SsaProgram} {f : ssa.SsaFunction} {exter
   exact linked_jump_prefix entryRows bodyRows bodyAt onlyReduction translated fetched
     (frame := ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩) rfl read distinct
 
+/-- `linked_callee_entry` at a given function base (`ModuleFunctionAt`). -/
+theorem linked_callee_entry_at {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
+    {program : LiftSsaExt.Program} {pad : ssa.BlockId} {entry body : ssa.SsaBlock}
+    {args : alloc.vec.Vec ssa.ValId}
+    (projected : LiftSsaExt.program core external = some program)
+    (member : f ∈ core.functions.val)
+    (entryAt : f.blocks.val[0]? = some entry) (bodyAt : f.blocks.val[pad.val]? = some body)
+    (onlyReduction : LiftSsaExt.afterReductionHeader entry.instrs.val = [])
+    (jump : entry.term = .Jump pad args) {base : Nat} (placed : CoreToFullSsa.ModuleFunctionAt core f base) :
+    f.blocks.val.head? = some entry ∧
+      ∀ (passed values : List FullVal),
+        args.val.mapM (fun id => (CoreToFullSsa.operand entry.params.val id).read (fun i => passed[i]?)) =
+          some values → body.params.val.Nodup →
+        ∃ header reached,
+          body.instrs.val = header ++ LiftSsaExt.afterReductionHeader body.instrs.val ∧
+          reached.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ ∧
+          LandingPrefix program ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩ reached ∧
+          ∀ id value, (id, value) ∈ body.params.val.zip values →
+            reached.regs (CoreToFullSsa.slot entry.params.val id) = some value := by
+  have entryHead : f.blocks.val.head? = some entry := List.head?_eq_getElem?.trans entryAt
+  have rows := LiftSsaExt.linked_rows_at projected member placed
+  obtain ⟨linkedEntry, linkedTail, linkedHead, lowered, fetched, entryRows⟩ := rows _ _ entryAt
+  obtain ⟨linkedBody, _, bodyHead, _, _, bodyRows⟩ := rows _ _ bodyAt
+  have eqEntry := Option.some.inj (linkedHead.symm.trans entryHead)
+  have eqBody := Option.some.inj (bodyHead.symm.trans entryHead)
+  subst linkedEntry linkedBody
+  rw [jump] at lowered
+  simp only [LiftSsaExt.termBlock] at lowered
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp lowered
+  change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
+    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
+  obtain ⟨dest, translated, equal⟩ := Option.bind_eq_some_iff.mp refRun
+  rw [← refBlock, ← Option.some.inj equal] at fetched
+  refine ⟨entryHead, fun passed values read distinct => ?_⟩
+  exact linked_jump_prefix entryRows bodyRows bodyAt onlyReduction translated fetched
+    (frame := ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩) rfl read distinct
+
 /-- The actual compacted zero-parameter try trampoline and its reader have
 one shared function base. Both optional reduction checks are fetched at
 their real PCs. Ordered edge arguments establish the reader's live-in SSA
