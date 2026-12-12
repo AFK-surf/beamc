@@ -767,20 +767,45 @@ pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
     })
 }
 
+/// The exports of `module` as `module_info(exports)` lists them, in export-table order
+/// (`(fun_atom, arity)` ascending): its export-table rows and the OTP BIFs it exports.
+///
+/// The compiler does not put a name OTP registers as a BIF in the export table (calls resolve it
+/// BIF first; the module's stub is never a call target), but OTP still lists it among the
+/// module's exports. Every `is_otp_bif` entry is exported by its module in OTP 29.1.2, so a
+/// module of the program lists exactly the rows it had before.
 pub(crate) fn module_exports(module: u32) -> Vec<(u32, u32)> {
-    let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
-    let Some(program) = guard.as_ref() else {
-        return Vec::new();
+    let (mut rows, in_program) = {
+        let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
+        let Some(program) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let rows = match program.code_exports {
+            Some(code) => code.module_exports(module),
+            None => program
+                .absolute_exports
+                .iter()
+                .filter(|entry| entry.mod_atom == module)
+                .map(|entry| (entry.fun_atom, entry.arity))
+                .collect(),
+        };
+        (rows, program.modules.binary_search(&module).is_ok())
     };
-    if let Some(code) = program.code_exports {
-        return code.module_exports(module);
+    if !in_program {
+        return rows;
     }
-    program
-        .absolute_exports
-        .iter()
-        .filter(|entry| entry.mod_atom == module)
-        .map(|entry| (entry.fun_atom, entry.arity))
-        .collect()
+    if let Some(name) = crate::atom::name(module) {
+        for &(m, f, a) in beamc_core::ssa::bifs::BIFS {
+            if m == name {
+                if let Some(fun) = crate::atom::lookup(f) {
+                    rows.push((fun, u32::from(a)));
+                }
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+    }
+    rows
 }
 
 /// The registered program, if any.
