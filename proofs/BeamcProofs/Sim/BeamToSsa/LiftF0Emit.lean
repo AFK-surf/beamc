@@ -37,9 +37,39 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An instruction of the F0 fragment: an F0 opcode, and for `move` an F0 source. -/
+/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or float
+register, no list: `compute_layout` counts only x registers). -/
+def F0Arg : beam.BeamArg → Prop
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ => True
+  | _ => False
+
+/-- An instruction of the F0 fragment: an F0 opcode, F0 operands, a `call_ext_only` arity of at
+most 255 (`CALL-ARITY-BELOW`), and for `move` an F0 source and an x register
+destination (`MOVE-DST-PLAIN`, narrowed to x for `F0NoY`; the narrow certified build checks all
+three, `ssa::program::check_narrow`). -/
 def F0Instr (ins : beam.BeamInstr) : Prop :=
-  ins.opcode.val ∈ F0Opcodes ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a)
+  ins.opcode.val ∈ F0Opcodes ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
+    (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
+    (∀ a ∈ ins.args.val, F0Arg a) ∧
+    (ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255)
+
+/-! Named projections of `F0Instr` (use these rather than `.1` / `.2`: the conjunction grows when
+the narrow fragment is strengthened). -/
+
+theorem F0Instr.opcode {ins : beam.BeamInstr} (h : F0Instr ins) : ins.opcode.val ∈ F0Opcodes := h.1
+
+theorem F0Instr.moveSrc {ins : beam.BeamInstr} (h : F0Instr ins) :
+    ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a := h.2.1
+
+theorem F0Instr.moveDst {ins : beam.BeamInstr} (h : F0Instr ins) :
+    ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r := h.2.2.1
+
+theorem F0Instr.args {ins : beam.BeamInstr} (h : F0Instr ins) : ∀ a ∈ ins.args.val, F0Arg a :=
+  h.2.2.2.1
+
+theorem F0Instr.arity {ins : beam.BeamInstr} (h : F0Instr ins) :
+    ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255 :=
+  h.2.2.2.2
 
 /-! ## The emitter state -/
 
@@ -387,7 +417,7 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
   obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
   have atIdx : input.m.code.val[idx.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
-  obtain ⟨member, moveSrc⟩ := code ins (insEq ▸ List.getElem_mem inside)
+  obtain ⟨member, moveSrc, -, -, -⟩ := code ins (insEq ▸ List.getElem_mem inside)
   rcases opcode_cases member with h | h | h | h | h | h | h
   · -- label
     rw [h] at run
