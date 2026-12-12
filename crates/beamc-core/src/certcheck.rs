@@ -120,10 +120,12 @@ fn copies(fun: &SsaFunction, n: usize) -> Vec<u32> {
             }
             k += 1;
         }
-        if let SsaTerm::Jump { target, .. } = &fun.blocks[b].term {
-            if (target.0 as usize) < nb {
-                via[target.0 as usize] = b as u32;
-            }
+        let jt = match &fun.blocks[b].term {
+            SsaTerm::Jump { target, .. } => target.0 as usize,
+            _ => nb,
+        };
+        if jt < nb {
+            via[jt] = b as u32;
         }
         b += 1;
     }
@@ -362,16 +364,9 @@ pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64
     }
     let budget = factor.saturating_mul(work_size(f, g));
     let mut work: u64 = 0;
-    let mut i = 0;
-    while i < cert.contracts.len() {
-        let k = &cert.contracts[i];
-        if !sorted_strict(&k.avail) || !sorted_strict(&k.live) || !claims_ok(c, i, k) {
-            return (CC_FORMAT, 0);
-        }
-        if !fact_premises(c, i) {
-            return (CC_FACT, 0);
-        }
-        i += 1;
+    let fmt = contracts_ok(c, cert);
+    if fmt != VALID {
+        return (fmt, 0);
     }
     let mut st = St {
         sf: env_new(f),
@@ -419,6 +414,27 @@ pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64
     (code, work)
 }
 
+/// Contract lists are sorted, claims name `MatchCtx` eqs, and partial eqs have their facts.
+fn contracts_ok(c: &CutCert, cert: &Cert) -> u8 {
+    let mut code = VALID;
+    let mut i = 0;
+    while i < cert.contracts.len() && code == VALID {
+        code = contract_code(c, i, &cert.contracts[i]);
+        i += 1;
+    }
+    code
+}
+
+fn contract_code(c: &CutCert, i: usize, k: &ContractExt) -> u8 {
+    if !sorted_strict(&k.avail) || !sorted_strict(&k.live) || !claims_ok(c, i, k) {
+        CC_FORMAT
+    } else if !fact_premises(c, i) {
+        CC_FACT
+    } else {
+        VALID
+    }
+}
+
 /// Claims name `f` values of the cut's `MatchCtx` eqs; the entry cut has none.
 fn claims_ok(c: &CutCert, ci: usize, k: &ContractExt) -> bool {
     let entry = find_cut(&c.cuts, 0) as usize;
@@ -429,10 +445,12 @@ fn claims_ok(c: &CutCert, ci: usize, k: &ContractExt) -> bool {
         let mut found = false;
         let mut e = 0;
         while e < c.inv[ci].eqs.len() {
-            if let ValExpr::MatchCtx(x) = &c.inv[ci].eqs[e].1 {
-                if *x == u {
-                    found = true;
-                }
+            let hit = match &c.inv[ci].eqs[e].1 {
+                ValExpr::MatchCtx(x) => *x == u,
+                _ => false,
+            };
+            if hit {
+                found = true;
             }
             e += 1;
         }
@@ -454,6 +472,14 @@ fn fact_of(facts: &[(u32, ValFact)], u: u32) -> ValFact {
     r
 }
 
+/// `fact` makes field `k` of a tuple defined.
+fn tuple_field_ok(fact: ValFact, k: u32) -> bool {
+    match fact {
+        ValFact::Tuple { arity } => k < arity,
+        _ => false,
+    }
+}
+
 /// Every partial `ValExpr` of cut `ci`'s eqs has the fact that makes it defined.
 fn fact_premises(c: &CutCert, ci: usize) -> bool {
     let facts = &c.inv[ci].facts;
@@ -462,10 +488,7 @@ fn fact_premises(c: &CutCert, ci: usize) -> bool {
     while e < c.inv[ci].eqs.len() && ok {
         ok = match &c.inv[ci].eqs[e].1 {
             ValExpr::UnboxI64(u) => fixnum(fact_of(facts, *u)),
-            ValExpr::TupleField(u, k) => match fact_of(facts, *u) {
-                ValFact::Tuple { arity } => *k < arity,
-                _ => false,
-            },
+            ValExpr::TupleField(u, k) => tuple_field_ok(fact_of(facts, *u), *k),
             ValExpr::UnboxF64(u) => fact_of(facts, *u) == ValFact::Float,
             _ => true,
         };
@@ -528,21 +551,34 @@ fn entry_ok(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
         return CC_ENTRY;
     }
     set_avail(st, &k.avail);
+    let code = entry_live(ar, f, st, c, ci as usize, &k.live, gp, fp);
+    clear_avail(st);
+    code
+}
+
+/// Each live `g` entry param denotes the matching `f` entry param.
+fn entry_live(ar: &mut Arena, f: &SsaFunction, st: &St, c: &CutCert, ci: usize, live: &[u32], gp: &[ValId], fp: &[ValId]) -> u8 {
     let mut code = VALID;
     let mut i = 0;
     while i < gp.len() && code == VALID {
-        let v = gp[i].0;
-        if has_sorted(&k.live, v) {
-            let want = ar.intern(Node::Val(fp[i].0));
-            let got = inv_sym(ar, f, st, c, ci as usize, v);
-            if got != want {
-                code = CC_ENTRY;
-            }
-        }
+        code = entry_param(ar, f, st, c, ci, live, gp[i].0, fp[i].0);
         i += 1;
     }
-    clear_avail(st);
     code
+}
+
+fn entry_param(ar: &mut Arena, f: &SsaFunction, st: &St, c: &CutCert, ci: usize, live: &[u32], v: u32, fv: u32) -> u8 {
+    if has_sorted(live, v) {
+        let want = ar.intern(Node::Val(fv));
+        let got = inv_sym(ar, f, st, c, ci, v);
+        if got != want {
+            CC_ENTRY
+        } else {
+            VALID
+        }
+    } else {
+        VALID
+    }
 }
 
 fn sort_u32(xs: &mut Vec<u32>) {
@@ -1016,12 +1052,37 @@ fn bs_start(ar: &mut Arena, ins: &SsaInstr, args: &[u32]) -> Option<InstrSym> {
     }
 }
 
-fn touches_heap(ar: &Arena, ins: &SsaInstr, s: &InstrSym, floats: bool) -> bool {
+/// A floating row with this value node neither reads nor writes the heap.
+fn heap_free_op(op: u16) -> bool {
     use crate::ssa_sym::ssa::{
         OP_ADD_I64, OP_ADD_I64_WRAP, OP_CONS_HEAD, OP_CONS_TAIL, OP_EQ_I64, OP_IS_TAGGED_TUPLE,
         OP_LT_I64, OP_MUL_I64, OP_MUL_I64_WRAP, OP_SUB_I64, OP_SUB_I64_WRAP, OP_TEST_ARITY,
         OP_TYPE_TEST,
     };
+    op == OP_ADD_I64
+        || op == OP_SUB_I64
+        || op == OP_MUL_I64
+        || op == OP_EQ_I64
+        || op == OP_LT_I64
+        || op == OP_ADD_I64_WRAP
+        || op == OP_SUB_I64_WRAP
+        || op == OP_MUL_I64_WRAP
+        || op == OP_TUPLE_GET
+        || op == OP_CONS_HEAD
+        || op == OP_CONS_TAIL
+        || op == OP_TEST_ARITY
+        || op == OP_IS_TAGGED_TUPLE
+        || op == OP_UNBOX_I64
+        || op == OP_FLOAT_UNBOX
+        || op == OP_BS_GET_POSITION
+        || op == OP_BS_TEST_TAIL
+        || op == OP_BS_TEST_UNIT
+        || op == OP_BS_ENSURE_AT_LEAST
+        || op == OP_BS_ENSURE_EXACTLY
+        || (op >= OP_TYPE_TEST && op < OP_CMP + 100)
+}
+
+fn touches_heap(ar: &Arena, ins: &SsaInstr, s: &InstrSym, floats: bool) -> bool {
     if let SsaInstr::HeapCheck { .. } = ins {
         return true;
     }
@@ -1032,28 +1093,17 @@ fn touches_heap(ar: &Arena, ins: &SsaInstr, s: &InstrSym, floats: bool) -> bool 
         return true;
     }
     match ar.get(s.defs[0].1) {
-        Node::Op(op, _, _) => !(op == OP_ADD_I64
-            || op == OP_SUB_I64
-            || op == OP_MUL_I64
-            || op == OP_EQ_I64
-            || op == OP_LT_I64
-            || op == OP_ADD_I64_WRAP
-            || op == OP_SUB_I64_WRAP
-            || op == OP_MUL_I64_WRAP
-            || op == OP_TUPLE_GET
-            || op == OP_CONS_HEAD
-            || op == OP_CONS_TAIL
-            || op == OP_TEST_ARITY
-            || op == OP_IS_TAGGED_TUPLE
-            || op == OP_UNBOX_I64
-            || op == OP_FLOAT_UNBOX
-            || op == OP_BS_GET_POSITION
-            || op == OP_BS_TEST_TAIL
-            || op == OP_BS_TEST_UNIT
-            || op == OP_BS_ENSURE_AT_LEAST
-            || op == OP_BS_ENSURE_EXACTLY
-            || (op >= OP_TYPE_TEST && op < OP_CMP + 100)),
+        Node::Op(op, _, _) => !heap_free_op(op),
         _ => false,
+    }
+}
+
+/// `p0`, or `[p0, unit]` when the read has a unit.
+fn param_node(ar: &mut Arena, p0: u32, unit: u32) -> u32 {
+    if unit == NONE {
+        p0
+    } else {
+        ar.intern(Node::Op(OP_LIST, p0, unit))
     }
 }
 
@@ -1077,11 +1127,7 @@ fn bs_read(ar: &mut Arena, ins: &SsaInstr, args: &[u32], epoch: usize) -> Option
                 _ => return None,
             };
             let p0 = ar.intern(Node::Int(param));
-            let pi = if unit == NONE {
-                p0
-            } else {
-                ar.intern(Node::Op(OP_LIST, p0, unit))
-            };
+            let pi = param_node(ar, p0, unit);
             let ei = ar.intern(Node::Int(epoch as i64));
             let l = ar.intern(Node::Op(OP_LIST, pi, ei));
             let s = ar.intern(Node::Op(code, args[0], l));
@@ -1562,6 +1608,36 @@ fn run_side(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
 }
 
 /// Check path `pi` of the certificate.
+/// A `MatchCtx(u)` eq `(v, u)` of the start cut: `f`'s start on `u` succeeds (its fails node is
+/// returned); a claimed `u` is a live context on `f`; `g`'s `v` is a live context on `g`.
+fn ctx_eq(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, ci: usize, k: &ContractExt, u: u32, v: u32) -> (u8, u32) {
+    let x = f_sym(ar, f, st, u);
+    if x == NONE {
+        (CC_UNLISTED, NONE)
+    } else {
+        let fl = ar.intern(Node::Fails(OP_BS_START, x, NONE));
+        if claimed(k, u) {
+            let s = start_sym(ar, x);
+            env_set(&mut st.sf, u, s);
+            st.live_ctx_f.push(s);
+        }
+        let gv = g_sym(ar, f, g, st, cert, ci, v);
+        if gv != NONE {
+            st.live_ctx_g.push(gv);
+        }
+        (VALID, fl)
+    }
+}
+
+/// `f`'s side of path `p` (an empty `f` side stutters: no `f` step).
+fn run_f(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, ci: usize, px: &PathExt, ctx_fails: &[u32], p: &PathCert) -> Out {
+    if p.f_blocks.is_empty() {
+        Out::Fail(NONE)
+    } else {
+        run_side(ar, f, g, st, cert, ci, px, ctx_fails, Role::F, &p.f_blocks, &p.f_arms)
+    }
+}
+
 fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, pi: usize) -> u8 {
     let c = &cert.cut;
     let p = &c.paths[pi];
@@ -1586,25 +1662,22 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
     let eqs = &c.inv[ci].eqs;
     let mut ctx_fails: Vec<u32> = Vec::new();
     ctx_fails.resize(eqs.len(), NONE);
+    let mut code = VALID;
     let mut e = 0;
-    while e < eqs.len() {
-        if let ValExpr::MatchCtx(u) = &eqs[e].1 {
-            let x = f_sym(ar, f, st, *u);
-            if x == NONE {
-                return CC_UNLISTED;
-            }
-            ctx_fails[e] = ar.intern(Node::Fails(OP_BS_START, x, NONE));
-            if claimed(k, *u) {
-                let s = start_sym(ar, x);
-                env_set(&mut st.sf, *u, s);
-                st.live_ctx_f.push(s);
-            }
-            let gv = g_sym(ar, f, g, st, cert, ci, eqs[e].0);
-            if gv != NONE {
-                st.live_ctx_g.push(gv);
-            }
+    while e < eqs.len() && code == VALID {
+        let u = match &eqs[e].1 {
+            ValExpr::MatchCtx(u) => *u,
+            _ => NONE,
+        };
+        if u != NONE {
+            let r = ctx_eq(ar, f, g, st, cert, ci, k, u, eqs[e].0);
+            ctx_fails[e] = r.1;
+            code = r.0;
         }
         e += 1;
+    }
+    if code != VALID {
+        return code;
     }
     let go = run_side(ar, f, g, st, cert, ci, px, &ctx_fails, Role::G, &p.g_blocks, &p.g_arms);
     if let Out::Bad(x) = go {
@@ -1627,11 +1700,7 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
     if code != VALID {
         return code;
     }
-    let fo = if p.f_blocks.is_empty() {
-        Out::Fail(NONE)
-    } else {
-        run_side(ar, f, g, st, cert, ci, px, &ctx_fails, Role::F, &p.f_blocks, &p.f_arms)
-    };
+    let fo = run_f(ar, f, g, st, cert, ci, px, &ctx_fails, p);
     if let Out::Bad(x) = fo {
         return x;
     }
@@ -1650,10 +1719,7 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
         _ => {
             // Rank (LV ③): a `SelfTail` end is the entry cut, checked here, not left to the
             // engine's invariant that its `f` walk is non-empty.
-            let rank_end = if p.end == PathEnd::SelfTail { find_cut(&c.cuts, 0) } else { end_cut };
-            if p.f_blocks.is_empty()
-                && (rank_end == NONE || cert.cut_rank[rank_end as usize] >= cert.cut_rank[ci])
-            {
+            if stutter_rank_bad(cert, ci, p, end_cut) {
                 return CC_RANK;
             }
             if end_cut == NONE {
@@ -1664,6 +1730,24 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
                 return code;
             }
             inv_end(ar, f, g, st, cert, ci, end_cut as usize)
+        }
+    }
+}
+
+/// A path with an empty `f` walk (stutter) must end at a cut of lower rank than its start;
+/// a `SelfTail` end is the entry cut.
+fn stutter_rank_bad(cert: &Cert, ci: usize, p: &PathCert, end_cut: u32) -> bool {
+    if !p.f_blocks.is_empty() {
+        false
+    } else {
+        let rank_end = match p.end {
+            PathEnd::SelfTail => find_cut(&cert.cut.cuts, 0),
+            _ => end_cut,
+        };
+        if rank_end == NONE {
+            true
+        } else {
+            cert.cut_rank[rank_end as usize] >= cert.cut_rank[ci]
         }
     }
 }
@@ -1698,6 +1782,14 @@ fn f_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &C
     }
 }
 
+fn single_arg(args: &[ValId]) -> u32 {
+    if args.len() == 1 {
+        args[0].0
+    } else {
+        NONE
+    }
+}
+
 fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, ci: usize, p: &PathCert, px: &PathExt) -> u8 {
     let n = p.g_blocks.len();
     let b = p.g_blocks[n - 1] as usize;
@@ -1711,7 +1803,7 @@ fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cer
             op: PrimOp::FloatUnbox,
             args,
             ..
-        } => (if args.len() == 1 { args[0].0 } else { NONE }, true),
+        } => (single_arg(args), true),
         _ => (NONE, false),
     };
     if src == NONE {
@@ -1775,33 +1867,47 @@ fn exit_ok(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
 /// End of a path into cut `ei`: every listed live `g` value has its contract symbol over `f`'s
 /// end state, every `avail` value of `ei` is available on the walk, every claim of `ei` holds.
 fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, ci: usize, ei: usize) -> u8 {
-    let c = &cert.cut;
-    let ke = &cert.contracts[ei];
+    let mut code = end_avail(ar, f, st, &cert.contracts[ei].avail);
+    if code == VALID {
+        code = end_live(ar, f, g, st, cert, ci, ei, &cert.contracts[ei].live);
+    }
+    if code == VALID {
+        code = end_claims(ar, f, st, &cert.contracts[ei].claims);
+    }
+    code
+}
+
+fn end_avail(ar: &mut Arena, f: &SsaFunction, st: &St, avail: &[u32]) -> u8 {
     let mut code = VALID;
     let mut k = 0;
-    while k < ke.avail.len() && code == VALID {
-        if f_sym(ar, f, st, ke.avail[k]) == NONE {
-            code = CC_UNLISTED;
-        }
+    while k < avail.len() && code == VALID {
+        let s = f_sym(ar, f, st, avail[k]);
+        code = if s == NONE { CC_UNLISTED } else { VALID };
         k += 1;
     }
+    code
+}
+
+fn end_live(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, ci: usize, ei: usize, live: &[u32]) -> u8 {
+    let mut code = VALID;
     let mut k = 0;
-    while k < ke.live.len() && code == VALID {
-        let v = ke.live[k];
+    while k < live.len() && code == VALID {
+        let v = live[k];
         let gs = g_sym(ar, f, g, st, cert, ci, v);
-        let want = inv_sym(ar, f, st, c, ei, v);
-        if gs == NONE || want == NONE || gs != want {
-            code = CC_END;
-        }
+        let want = inv_sym(ar, f, st, &cert.cut, ei, v);
+        code = if gs == NONE || want == NONE || gs != want { CC_END } else { VALID };
         k += 1;
     }
+    code
+}
+
+fn end_claims(ar: &mut Arena, f: &SsaFunction, st: &St, claims: &[Claim]) -> u8 {
+    let mut code = VALID;
     let mut e = 0;
-    while e < ke.claims.len() && code == VALID {
-        let Claim::IsCtx(u) = ke.claims[e];
+    while e < claims.len() && code == VALID {
+        let Claim::IsCtx(u) = claims[e];
         let fs = f_sym(ar, f, st, u);
-        if !is_start_sym(ar, fs) {
-            code = CC_END;
-        }
+        code = if is_start_sym(ar, fs) { VALID } else { CC_END };
         e += 1;
     }
     code

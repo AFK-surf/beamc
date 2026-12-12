@@ -31,6 +31,8 @@
 
 #![allow(
     clippy::match_like_matches_macro,
+    clippy::manual_range_contains,
+    clippy::vec_init_then_push,
     clippy::single_match,
     clippy::too_many_arguments,
     clippy::collapsible_else_if,

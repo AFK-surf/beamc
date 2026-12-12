@@ -25,7 +25,7 @@
 //! `small x` (`W_SMALL_TAG_AND`, 0): `x` a constant with tag 15, or a literal
 //! `SetCC(Eq, And(x, 15), 15)` / `SetCC(Eq, And(And(x, y), 15), 15)` (either operand) holds.
 
-#![allow(clippy::collapsible_if, clippy::collapsible_else_if, clippy::single_match, clippy::match_like_matches_macro)]
+#![allow(clippy::collapsible_if, clippy::collapsible_else_if, clippy::single_match, clippy::match_like_matches_macro, clippy::manual_range_contains)]
 
 use crate::abi::{TAG_ATOM, TERM_NIL};
 use crate::mach::{AluOp, Cond, ShiftOp};
