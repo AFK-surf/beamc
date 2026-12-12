@@ -1383,6 +1383,128 @@ pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
     }
 }
 
+// Helpers for the translation validators (`opt_verify`), kept after every extracted item so
+// that the extracted call graph and its line-numbered comments stay as they are.
+/// The length `build_segments(f).slist` would have, counted without building it (as `u64`, so
+/// callers can bound it before the `u32`-indexed graph is built).
+pub fn segment_list_len(f: &SsaFunction) -> u64 {
+    let nb = f.blocks.len();
+    let mut n: u64 = 0;
+    let mut b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let Some(t) = instr_edge(&blk.instrs[k]) {
+                if (t.0 as usize) < nb {
+                    n += 1;
+                }
+                n += 1;
+            }
+            k += 1;
+        }
+        let mut ts = Vec::new();
+        term_succs(&blk.term, &mut ts);
+        k = 0;
+        while k < ts.len() {
+            if (ts[k].0 .0 as usize) < nb {
+                n += 1;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    n
+}
+
+/// Blocks reachable from the entry over every in-function edge: terminator successors and
+/// mid-block edges (failure, overflow, exception handler, receive timeout). Worklist, no recursion.
+pub fn reachable_blocks(f: &SsaFunction) -> Vec<bool> {
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(f.blocks.len(), false);
+    if f.blocks.is_empty() {
+        return seen;
+    }
+    let mut work: Vec<u32> = Vec::new();
+    work.push(0);
+    seen[0] = true;
+    let mut i = 0;
+    while i < work.len() {
+        let mut out: Vec<u32> = Vec::new();
+        block_succs(&f.blocks[work[i] as usize], &mut out);
+        let mut k = 0;
+        while k < out.len() {
+            let t = out[k] as usize;
+            if t < seen.len() && !seen[t] {
+                seen[t] = true;
+                work.push(out[k]);
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    seen
+}
+
+/// `f` with every block not in `reachable_blocks` emptied (parameters kept, no rows, an
+/// `Unreachable` terminator).
+pub fn prune_unreachable(f: &SsaFunction) -> SsaFunction {
+    let reach = reachable_blocks(f);
+    let mut g = f.clone();
+    let mut b = 0;
+    while b < g.blocks.len() {
+        if !reach[b] {
+            g.blocks[b].instrs = Vec::new();
+            g.blocks[b].term = SsaTerm::Unreachable;
+        }
+        b += 1;
+    }
+    g
+}
+
+/// `verify_code` over the blocks reachable from the entry only (`prune_unreachable`): a
+/// validator's stage input may still hold dead blocks no execution reaches.
+pub fn verify_code_reachable(f: &SsaFunction) -> u8 {
+    if f.blocks.is_empty() {
+        return VERIFY_NO_BLOCKS;
+    }
+    verify_code(&prune_unreachable(f))
+}
+
+/// Availability of values at block entries, for translation validators (`opt_verify::sim`):
+/// the segment-graph dominator information `verify_code` computes.
+pub struct AvailInfo {
+    base: Vec<u32>,
+    d: DomInfo,
+}
+
+/// `None` if a value is out of range or defined twice (`verify_code` rejects such functions).
+pub fn avail_info(f: &SsaFunction) -> Option<AvailInfo> {
+    let g = build_segments(f);
+    match collect_defs(f, &g) {
+        Some(defs) => {
+            let (idom, _rpo) = dominators(&g);
+            let (pre, post) = dom_intervals(&idom);
+            Some(AvailInfo {
+                base: g.base,
+                d: DomInfo {
+                    def_node: defs.node,
+                    def_pos: defs.pos,
+                    pre,
+                    post,
+                },
+            })
+        }
+        None => None,
+    }
+}
+
+/// Is `v` defined on every path from the entry to the start of block `b`, before `b`'s own
+/// parameters are bound? (A parameter of `b` itself is not; callers treat those apart.)
+pub fn avail_at_entry(a: &AvailInfo, v: ValId, b: usize) -> bool {
+    b < a.base.len() && check_use(&a.d, v, a.base[b], -1) == VERIFY_OK
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

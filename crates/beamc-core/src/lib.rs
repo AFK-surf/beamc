@@ -217,6 +217,13 @@ pub fn compile_program_certified(
 
 pub mod abi_names;
 
+// The SSA->SSA certificate format and checker. Declared after every extracted item so that
+// the extracted call graph and its line-numbered comments stay as they are.
+pub mod certcheck;
+pub mod certcheck_mach;
+pub mod certcheck_word;
+pub mod certfmt;
+
 #[cfg(test)]
 mod certified_build_tests {
     use super::*;

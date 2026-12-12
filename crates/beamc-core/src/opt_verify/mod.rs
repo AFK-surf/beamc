@@ -590,3 +590,34 @@ pub fn validate_same_cfg(f: &SsaFunction, g: &SsaFunction) -> u8 {
     }
     code
 }
+
+// The cut-point engine and certificate emitter (untrusted generators, not called by the
+// optimizer). Declared after every extracted item so that the extracted call graph and its
+// line-numbered comments stay as they are.
+pub mod cert;
+pub mod cut;
+pub mod emit;
+pub mod seg;
+pub mod sim;
+
+pub const PASS_DCE: u8 = 3;
+pub const PASS_REMOVE_UNREACHABLE: u8 = 4;
+pub const PASS_MERGE_BLOCKS: u8 = 5;
+pub const PASS_TCO: u8 = 6;
+pub const PASS_LICM: u8 = 7;
+pub const PASS_SINK: u8 = 8;
+pub const PASS_BSM_HOIST: u8 = 9;
+
+/// This module's row helpers, for the certificate checker (`certcheck`).
+pub(crate) mod share {
+    use crate::ssa::{SsaFunction, SsaInstr};
+    use crate::ssa_sym::sym::Arena;
+
+    pub(crate) fn is_const(ins: &SsaInstr) -> bool {
+        super::is_const(ins)
+    }
+
+    pub(crate) fn const_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr) -> u32 {
+        super::const_sym(ar, f, ins)
+    }
+}
