@@ -39,7 +39,7 @@ open BeamcCore.Opt
 open BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck
 open MachEv MachRel
 open BeamcCore.MachVerify
-open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok add1_ok)
 open Result
 
 /-- The extraction's names. -/
@@ -527,18 +527,100 @@ theorem index_of_ok {vs : Slice ssa.ValId} {v : U32} {n : U32}
     opt n.val = indexOf vs.val v := by
   sorry
 
+theorem contains_val_loop_ok {vs : Slice ssa.ValId} {v : U32} :
+    ∀ n (i : Usize) (found b : Bool), vs.val.length - i.val = n →
+      mach_verify.cert.contains_val_loop vs v i found = .ok b →
+      b = (found || (vs.val.drop i.val).any (fun q => decide (q.val = v.val))) := by
+  intro n
+  induction n with
+  | zero =>
+    intro i found b hn h
+    rw [mach_verify.cert.contains_val_loop] at h
+    split at h
+    · rename_i hi; have : i.val < vs.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; subst h'
+      rw [List.drop_eq_nil_of_le (by omega)]; simp
+  | succ n ih =>
+    intro i found b hn h
+    rw [mach_verify.cert.contains_val_loop] at h
+    split at h
+    · rename_i hi
+      have hi' : i.val < vs.val.length := by simpa [Slice.len] using hi
+      obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, hvi'⟩ := sidx_ok _ _ _ hvi
+      obtain ⟨f1, hf1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi2v := add1_ok _ _ hi2
+      have r := ih i2 f1 b (by omega) h
+      rw [r, List.drop_eq_getElem_cons hi', List.any_cons, ← hvi', hi2v]
+      split at hf1
+      · rename_i e; have e' := (Result.ok_injective hf1).symm; subst e'
+        have : vi.val = v.val := by rw [e]
+        simp [this]
+      · rename_i e; have e' := (Result.ok_injective hf1).symm; subst e'
+        have : vi.val ≠ v.val := fun q => e (UScalar.eq_of_val_eq q)
+        simp [this, Bool.or_assoc]
+    · rename_i hi; have : ¬ i.val < vs.val.length := by simpa [Slice.len] using hi
+      omega
+
 theorem contains_val_ok {vs : Slice ssa.ValId} {v : U32} {b : Bool}
     (h : mach_verify.cert.contains_val vs v = .ok b) :
     b = vs.val.any (fun q => decide (q.val = v.val)) := by
-  sorry
+  unfold mach_verify.cert.contains_val at h
+  have := contains_val_loop_ok _ 0#usize false b rfl h
+  simpa using this
 
 theorem nodup_ok {vs : Slice ssa.ValId} {b : Bool} (h : mach_verify.cert.nodup vs = .ok b) :
     b = nodupB vs.val := by
   sorry
 
+theorem contains_u8_loop_ok {rs : Slice U8} {r : U8} :
+    ∀ n (i : Usize) (found b : Bool), rs.val.length - i.val = n →
+      mach_verify.cert.contains_u8_loop rs r i found = .ok b →
+      b = (found || (rs.val.drop i.val).any (fun q => decide (q.val = r.val))) := by
+  intro n
+  induction n with
+  | zero =>
+    intro i found b hn h
+    rw [mach_verify.cert.contains_u8_loop] at h
+    split at h
+    · rename_i hi; have : i.val < rs.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; subst h'
+      rw [List.drop_eq_nil_of_le (by omega)]; simp
+  | succ n ih =>
+    intro i found b hn h
+    rw [mach_verify.cert.contains_u8_loop] at h
+    split at h
+    · rename_i hi
+      have hi' : i.val < rs.val.length := by simpa [Slice.len] using hi
+      obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, hvi'⟩ := sidx_ok _ _ _ hvi
+      obtain ⟨f1, hf1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi2v := add1_ok _ _ hi2
+      have r' := ih i2 f1 b (by omega) h
+      rw [r', List.drop_eq_getElem_cons hi', List.any_cons, ← hvi', hi2v]
+      split at hf1
+      · rename_i e; have e' := (Result.ok_injective hf1).symm; subst e'
+        have : vi.val = r.val := by rw [e]
+        simp [this]
+      · rename_i e; have e' := (Result.ok_injective hf1).symm; subst e'
+        have : vi.val ≠ r.val := fun q => e (UScalar.eq_of_val_eq q)
+        simp [this, Bool.or_assoc]
+    · rename_i hi; have : ¬ i.val < rs.val.length := by simpa [Slice.len] using hi
+      omega
+
 theorem contains_u8_ok {rs : Slice U8} {r : U8} {b : Bool}
     (h : mach_verify.cert.contains_u8 rs r = .ok b) : b = decide (r.val ∈ rs.val.map (·.val)) := by
-  sorry
+  unfold mach_verify.cert.contains_u8 at h
+  have := contains_u8_loop_ok _ 0#usize false b rfl h
+  rw [this]
+  simp only [Bool.false_or, List.drop_zero]
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.any_eq_true, decide_eq_true_eq, List.mem_map]
+  constructor <;> rintro ⟨q, hq, e⟩ <;> exact ⟨q, hq, e⟩
 
 theorem root_has_ok {rs : Slice abi.StackMapRoot} {slot : Bool} {n : U64} {b : Bool}
     (h : mach_verify.cert.root_has rs slot n = .ok b) :
