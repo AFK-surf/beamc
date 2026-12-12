@@ -1047,7 +1047,8 @@ fn caught_send(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) 
 }
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
-/// not resolve to a local export or a builtin), or a caught `send`.
+/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
+/// direct or fallback-`apply` tail call.
 fn refused_instr(lifted: &SsaProgram, ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
@@ -1059,7 +1060,10 @@ fn refused_instr(lifted: &SsaProgram, ins: &SsaInstr) -> bool {
 }
 
 fn refused_block(lifted: &SsaProgram, b: &super::SsaBlock) -> bool {
-    let mut bad = matches!(b.term, SsaTerm::TailCallApply { .. });
+    let mut bad = matches!(
+        b.term,
+        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallDirect { .. }
+    );
     let mut k = 0;
     while !bad && k < b.instrs.len() {
         bad = refused_instr(lifted, &b.instrs[k]);
@@ -1094,8 +1098,8 @@ fn first_refused_function(lifted: &SsaProgram) -> usize {
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
 ///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register);
-/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every
-///   `call_ext_only` resolved to a local export or a builtin;
+/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
+///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge).
 pub fn check_narrow(
     prog: &BeamProgram,

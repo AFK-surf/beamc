@@ -435,9 +435,10 @@ theorem kept_not_apply {core : ssa.SsaProgram} {ins : ssa.SsaInstr} (h : Kept co
   simp [Kept, ssa.program.refused_instr] at h
 
 /-- A block the narrow build does not refuse: no fallback-`apply` tail call, every instruction
-kept. -/
+kept, no direct tail call (so a tail call is a `TailCallBif`). -/
 def KeptBlock (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
-  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ ∀ ins ∈ b.instrs.val, Kept core ins
+  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core ins) ∧
+    ∀ c args, b.term ≠ .TailCallDirect c args
 
 /-- A refusal found stays a refusal. -/
 private theorem block_loop_true (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -529,7 +530,11 @@ theorem refused_block_false {core : ssa.SsaProgram} {b : ssa.SsaBlock}
       intro m f args e
       rw [e] at hbad
       simp at hbad
-    refine ⟨nt, fun ins mem => ?_⟩
+    have nd : ∀ c args, b.term ≠ .TailCallDirect c args := by
+      intro c args e
+      rw [e] at hbad
+      simp at hbad
+    refine ⟨nt, fun ins mem => ?_, nd⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact block_loop core b.instrs 0#usize false h rfl j hj (by simp)
   · cases block_loop_true core b.instrs 0#usize false h
@@ -731,5 +736,18 @@ theorem CompileSpec.noApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   exact (check_narrow_ok h).2
+
+/-- **`F0TailBifOnly` (E1, C3 ruling 12-12)**: in the certified build no block of the lifted
+program ends in a direct or a fallback-`apply` tail call. The lift ends a `call_ext_only` block
+with `finish_tail_call` on `call_target (import …)`, so every `call_ext_only` import resolved to
+`Callee::Bif` (a `TailCallBif`). -/
+theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val,
+      (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args :=
+  fun f fMem b bMem =>
+    have kb : KeptBlock st.core b := CompileSpec.noApply compiled f fMem b bMem
+    ⟨kb.2.2, kb.1⟩
 
 end BeamcProofs.Top.Narrow
