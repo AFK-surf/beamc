@@ -72,4 +72,93 @@ theorem source_row_targets {input : ssa.SsaProgram} {external : Exports} {source
     refine ⟨fun t ht => startIn t (locals t ht), fun t ht => ?_⟩
     rw [← oldLink]; exact calls t ht
 
+/-! ## Callee entries -/
+
+open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (captureCounts)
+
+/-- A point a call may enter: the entry of a function of its module, or any point of a module
+with no function of the program (an external export). -/
+def EntryPoint (input : ssa.SsaProgram) (pt : Point) : Prop :=
+  (∃ x ∈ moduleLayout input pt.modAtom, x.2 = pt.pc) ∨ moduleLayout input pt.modAtom = []
+
+theorem findEntry_mem {l : List (ssa.SsaFunction × Nat)} {id : ssa.FuncId} {pc : Nat}
+    (h : findEntry l id = some pc) : ∃ x ∈ l, x.2 = pc := by
+  change l.findSome? (fun (f, base) => if f.id.val = id.val then some base else none) = some pc at h
+  obtain ⟨⟨f, base⟩, mem, hx⟩ := List.exists_of_findSome?_eq_some h
+  dsimp only at hx
+  split at hx
+  · cases hx; exact ⟨_, mem, rfl⟩
+  · cases hx
+
+theorem calleeEntry_point {input : ssa.SsaProgram} {m t : Nat}
+    (h : CalleeEntry (programLink input) m t) : EntryPoint input ⟨m, t⟩ := by
+  obtain ⟨cid, g, found, rfl⟩ := h
+  change (do
+    let f ← input.functions.val[cid.val]?
+    if f.id.val ≠ cid.val then none else
+    let pc ← findEntry (moduleLayout input f.mod_atom.val) cid
+    return (f, pc)) = some (g, t) at found
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at found
+  obtain ⟨f, -, found⟩ := found
+  split at found
+  · cases found
+  · obtain ⟨pc, hpc, found⟩ := Option.bind_eq_some_iff.mp found
+    simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at found
+    obtain ⟨rfl, rfl⟩ := found
+    exact .inl (findEntry_mem hpc)
+
+theorem funs_point {input : ssa.SsaProgram} {m index : Nat} {e : LocalFunEntry}
+    (h : (programLink input).funs m index = some e) : EntryPoint input ⟨m, e.pc⟩ := by
+  change (do
+    let f ← input.functions.val[index]?
+    if f.id.val ≠ index ∨ f.mod_atom.val ≠ m then none else
+    let n ← (captureCounts input).lookup index
+    if n > f.param_types.val.length then none else
+    match f.conv with
+    | .UnboxedWorker => none
+    | .Boxed => do
+      let pc ← findEntry (moduleLayout input m) f.id
+      return (⟨pc, ⟨f.param_types.val.length - n, n⟩⟩ : LocalFunEntry)) = some e at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨f, -, h⟩ := h
+  split at h
+  · cases h
+  · obtain ⟨n, -, h⟩ := Option.bind_eq_some_iff.mp h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · obtain ⟨pc, hpc, h⟩ := Option.bind_eq_some_iff.mp h
+        simp only [Option.pure_def, Option.some.injEq] at h
+        subst h
+        exact .inl (findEntry_mem hpc)
+
+/-- **The entries of a lowered program are entry points**, given that external exports name only
+modules with no function of the program. -/
+theorem entries_points {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
+    (before : programExt input external = some source)
+    (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = []) :
+    BeamcProofs.Refine.FrameTargets.Entries (EntryPoint input) source where
+  exports := by
+    intro m n a pc found
+    have tables := BeamcProofs.Opt.Extracted.CoreToFullSsa.programWith_tables
+      (member := BeamcProofs.Opt.Extracted.CoreToFullSsa.extMember) before
+    rw [tables.2.2] at found
+    dsimp only at found
+    split at found
+    · cases hf : findEntry (moduleLayout input m) _ with
+      | none => rw [hf] at found; cases found
+      | some q =>
+        rw [hf] at found
+        simp only [Option.map_some, Option.getD_some, Export.function.injEq] at found
+        subst found
+        exact .inl (findEntry_mem hf)
+    · exact .inr (externalOut _ _ _ _ found)
+  funs := by
+    intro m index e found
+    have tables := BeamcProofs.Opt.Extracted.CoreToFullSsa.programWith_tables
+      (member := BeamcProofs.Opt.Extracted.CoreToFullSsa.extMember) before
+    rw [tables.2.1] at found
+    exact funs_point found
+
 end BeamcProofs.RouteB.Checker.Placement
