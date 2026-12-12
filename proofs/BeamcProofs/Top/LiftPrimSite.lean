@@ -188,7 +188,7 @@ fail block is a handler) or as a `PrimitiveBlock`, with the old (`CoreToFullSsa.
 theorem FramePlacement.primitive_site {core : ssa.SsaProgram} {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
-    (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId} {i : Nat}
     (general : specialArm op = false)
@@ -208,7 +208,8 @@ theorem FramePlacement.primitive_site {core : ssa.SsaProgram} {s t : Frame}
             (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) lowered body ∧
           (fail = none → lowered = none))) := by
   obtain ⟨moved, body, noneIff, translated, fetched⟩ :=
-    BeamcProofs.Top.LiftPrimSite.FramePlacement.fetch_prim_instruction site projected located fits emitted
+    BeamcProofs.Top.LiftPrimSite.FramePlacement.fetch_prim_instruction site projected
+      (LiftSsaExt.module_function_at_of_callee unique site.linked) fits emitted
   cases program with
   | reference code =>
     simp only [LiftSsaExt.Program.lowerInstr, Option.map_eq_some_iff] at translated
