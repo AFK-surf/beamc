@@ -115,7 +115,7 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   simp only at rel hb notExtern noReloc noSite hnext next ⊢
   have gpr : IsGpr (0#u8) := by unfold IsGpr; decide
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := cmpRIM ms.m 0#u8 imm } :=
-    MachEvStep.localOp running fn (MachStep.cmpRI hop gpr)
+    MachEvStep.localOp running fn (MachStep.cmpRI hop gpr) (.of_mem rfl)
   let fl : X86Flags := x86AluFlags .And (x.r (0 : BitVec 4).toNat) (x.r (0 : BitVec 4).toNat)
   let y : X86St := ({ x with flags := fl }).adv F0SiteWitness.testRaxBytes.length
   have stepL : (x86LTS code).step x none y :=

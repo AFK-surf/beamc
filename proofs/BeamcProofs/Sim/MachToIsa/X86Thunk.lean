@@ -274,7 +274,7 @@ theorem yield_tail
   have hgpr7 : IsGpr 7#u8 := by unfold IsGpr; decide
   have hgpr15 : IsGpr 15#u8 := by unfold IsGpr; decide
   have edge₁ : MachEvStep Arch.x86 mabi prog (abiTable Arch.x86 thunkOf unpack exportOf) runtime
-      ms [] ms₁ := MachEvStep.localOp running hfn (MachStep.movRR hi hgpr7 hgpr15)
+      ms [] ms₁ := MachEvStep.localOp running hfn (MachStep.movRR hi hgpr7 hgpr15) (.of_mem rfl)
   have enter : (yieldClass mabi prog runtime (abiTable Arch.x86 thunkOf unpack exportOf)).enter
       ms₁ x₃ := by
     refine ⟨running, ?_, fun r h16 h4 => ?_, ?_⟩

@@ -469,7 +469,7 @@ theorem runningPlan_of {inv : State W → Prop}
     · obtain ⟨l, hl⟩ := isLabel
       obtain ⟨ops, hf, hop, -⟩ := Prog.opAt_lt hl
       have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := ms.m.adv } :=
-        MachEvStep.localOp running hf (MachStep.label hop)
+        MachEvStep.localOp running hf (MachStep.label hop) (.of_mem rfl)
       have rel' : IsaMachEvRelX86 mabi prog { ms with m := ms.m.adv } t.cpu :=
         rel.keep frames ⟨by rw [rel.match_.1]; exact (labelAddr _ _ _ hl).symm, rel.match_.2⟩
           (fun _ _ => rfl) rfl
@@ -622,7 +622,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   have gpr : IsGpr (0#u8) := by unfold IsGpr; decide
   let m₁ : MState := (ms.m.set (0#u8 : Std.U8).val (19#u64 : Std.U64).bv).adv
   have edge₁ : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m₁ } :=
-    MachEvStep.localOp running hfn (MachStep.movRI h0 gpr)
+    MachEvStep.localOp running hfn (MachStep.movRI h0 gpr) (.of_mem rfl)
   let m₂ := rspMState m₁ (aluVal .Add (m₁.regs 4) (BitVec.ofNat 64 frame.val))
   have post : FrameExitPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val m₁ m₂ := by
     rw [noCsr]

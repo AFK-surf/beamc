@@ -161,6 +161,8 @@ theorem copies_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
       (∀ c ∈ cs, c.1.val < 16 ∧ c.1.val ≠ 4 ∧ (c.2.bv.signExtend 64).toNat + 8 ≤ F) →
       y.r 4 = ms.m.regs 4 - 8 → (∀ r, r < 16 → r ≠ 4 → y.r r = ms.m.regs r) →
       y.mem = ms.m.mem.write64 (ms.m.regs 4 - 8) ra →
+      (∀ c ∈ cs, Far (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))
+        (ms.m.regs 4 + c.2.bv.signExtend 64)) →
       ∃ k y', QuietN (x86LTSR code relocs) abi reds costs k y y' ∧ y'.pc = q ∧ y'.r = y.r ∧
         y'.mem = (storesM ms.m cs).mem.write64 (ms.m.regs 4 - 8) ra ∧
         RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms cs.length []
@@ -168,11 +170,11 @@ theorem copies_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
   intro cs
   induction cs with
   | nil =>
-    intro p q ms y _ _ _ hq hy _ _ _ hmem
+    intro p q ms y _ _ _ hq hy _ _ _ hmem _
     exact ⟨0, y, .zero _, by rw [hy]; exact hq.symm, rfl, hmem, .nil _⟩
   | cons c cs ih =>
     obtain ⟨r, off⟩ := c
-    intro p q ms y running hfn hstores hcopies hy hslots h4 hr hmem
+    intro p q ms y running hfn hstores hcopies hy hslots h4 hr hmem hlim
     obtain ⟨hop, hstores'⟩ := hstores
     obtain ⟨bs, d, hb, hd, hdisp, zone, hcopies'⟩ := hcopies
     obtain ⟨hr16, hr4, hoff⟩ := hslots _ (List.mem_cons_self ..)
@@ -195,7 +197,12 @@ theorem copies_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     have hgb : IsGpr (4#u8) := by unfold IsGpr; decide
     have hgr : IsGpr r := by unfold IsGpr; omega
     have edge := MachEvStep.localOp (arch := Arch.x86) (abi := mabi) (tbl := tbl)
-      (runtime := runtime) running hfn (MachStep.store hop hgr hgb)
+      (runtime := runtime) running hfn (MachStep.store hop hgr hgb) (by
+        have h := hlim (r, off) (List.mem_cons_self ..)
+        have four : (4#u8 : Std.U8).val = 4 := rfl
+        unfold HeapLimitKept
+        simp only [MState.adv, MState.store64, MState.addr, four]
+        exact read64_write64_far _ _ _ _ h)
     have four : (4#u8 : Std.U8).val = 4 := rfl
     rw [four] at edge
     have slot : y.addr 4 d = ms.m.addr 4 off := by
@@ -216,6 +223,7 @@ theorem copies_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     obtain ⟨k, y', run, hq, hyr, hymem, path⟩ := ih (p + bs.length) q ms₁ y₁ running hfn hstores'
       hcopies' (by show y.pc + bs.length = _; rw [hy])
       (fun c hc => hslots c (List.mem_cons_of_mem _ hc)) h4 hr mem₁
+      (fun c hc => hlim c (List.mem_cons_of_mem _ hc))
     refine ⟨k + 1, y', .succ qp step run, hq, hyr.trans rfl, hymem, ?_⟩
     exact RelSeg.cons edge path
 
@@ -299,9 +307,29 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     simp [x₁, X86St.call, X86St.write, Function.update_of_ne h4, hreg r h16]
   have mem₁ : x₁.mem = ms.m.mem.write64 (ms.m.regs 4 - 8) (BitVec.ofNat 64 (x.pc + 5)) := by
     simp [x₁, X86St.call, X86St.write, hreg 4 (by decide), regs.mem]
+  obtain ⟨b, hb', lo, hiB, hsp⟩ := top
+  have slotIn : ∀ c ∈ cs, ms.stackLo.toNat ≤ (ms.m.regs 4 + c.2.bv.signExtend 64).toNat ∧
+      (ms.m.regs 4 + c.2.bv.signExtend 64).toNat + 8 ≤ b.toNat ∧
+      Far b (ms.m.regs 4 + c.2.bv.signExtend 64) := by
+    intro c hc
+    rcases up with rfl | hup
+    · simp at hc
+    obtain ⟨-, -, hoff⟩ := hslots c hc
+    rw [hup] at hsp
+    simp only [↓reduceIte] at hsp
+    have hfs : prog.frameSize ms.func ≤ b.toNat := by omega
+    have hf : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func := by
+      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    refine ⟨?_, ?_, apart_frame hsp (by omega) (by have := ms.stackTop.isLt; omega) hoff⟩
+    · rw [hsp]; bv_omega
+    · rw [hsp]; bv_omega
+  have hlim : ∀ c ∈ cs, Far (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))
+      (ms.m.regs 4 + c.2.bv.signExtend 64) := fun c hc => by
+    obtain ⟨clo, -, -⟩ := slotIn c hc
+    exact (apart_ctx (g := .heapLimit) rel.sep trivial clo (by have := (slotIn c hc).2.1; have := ms.stackTop.isLt; omega)).symm
   obtain ⟨k, y, crun, hyq, hyr, hymem, cpath⟩ :=
     copies_run (mabi := mabi) (prog := prog) (tbl := tbl) (runtime := runtime) quiet pcOf hframe cs
-      stub q ms x₁ running hfn hstores copies rfl hslots h4₁ hr₁ mem₁
+      stub q ms x₁ running hfn hstores copies rfl hslots h4₁ hr₁ mem₁ hlim
   -- the tail: `mov rdi, r15`, `jmp thunk`
   have hb₁ : X86BytesAt code y.pc F0SiteWitness.movRdiR15Bytes := by
     rw [hyq]; exact bytesAt_left htail
@@ -343,22 +371,6 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
   have regsS : RegsRelX86 (storesM ms.m cs) s :=
     regs.of_mem regsN flN ovN xfN
   -- the slots are apart from the boot return slot and from every real `ctx` word
-  obtain ⟨b, hb', lo, hiB, hsp⟩ := top
-  have slotIn : ∀ c ∈ cs, ms.stackLo.toNat ≤ (ms.m.regs 4 + c.2.bv.signExtend 64).toNat ∧
-      (ms.m.regs 4 + c.2.bv.signExtend 64).toNat + 8 ≤ b.toNat ∧
-      Far b (ms.m.regs 4 + c.2.bv.signExtend 64) := by
-    intro c hc
-    rcases up with rfl | hup
-    · simp at hc
-    obtain ⟨-, -, hoff⟩ := hslots c hc
-    rw [hup] at hsp
-    simp only [↓reduceIte] at hsp
-    have hfs : prog.frameSize ms.func ≤ b.toNat := by omega
-    have hf : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func := by
-      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-    refine ⟨?_, ?_, apart_frame hsp (by omega) (by have := ms.stackTop.isLt; omega) hoff⟩
-    · rw [hsp]; bv_omega
-    · rw [hsp]; bv_omega
   have topN : TopRet mabi dep prog { ms with m := storesM ms.m cs } := by
     refine ⟨b, ?_, lo, hiB, ?_⟩
     · show (storesM ms.m cs).mem.read64 b = _

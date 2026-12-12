@@ -438,7 +438,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
       (X86Block code mabi prog ret dep start ⟨x, world⟩ { ms with m := m' } [] ∧
         MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' }) := by
   obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
-    (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep
+    (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep heapLimit
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, frames, rel.keep frames matched keep heapLimit, top', facts', start'⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
@@ -554,7 +554,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
   -- the debit
   have mstep₁ := MachStep.aluRI (ops := ops) (m := ms.m) hop₁ gpr
   obtain ⟨y₁, run₁, match₁, edge₁⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
-    (tbl := tbl) (runtime := runtime) running fn layout own₁ rel.match_ mstep₁
+    (tbl := tbl) (runtime := runtime) running fn layout own₁ rel.match_ mstep₁ (.of_mem rfl)
   obtain ⟨bs₁, hb₁, hnext₁, -, hdebit⟩ :=
     layout.straight _ _ own₁ hop₁ (localStraight_of_step hop₁ trivial mstep₁)
   have hx : x.pc = opAddrOf prog ms.func ms.m.pc := rel.match_.1
@@ -594,6 +594,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
       (by simp [MState.alu, MState.adv, MState.setFlags, MState.set])
   obtain ⟨y₂, run₂, match₂, edge₂⟩ := x86_local_machEv (s := ms₁) (arch := Arch.x86) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout (pc₁ ▸ own₂) rel₁.match_ mstep₂
+    (.of_mem (by rcases m₂eq with rfl | rfl <;> rfl))
   obtain ⟨bs₂, disp, hb₂, hdec, hnext₂, htarget⟩ := layout.jcc _ _ _ (pc₁ ▸ own₂) hop₂'
   rw [pc₁] at hb₂ hnext₂ htarget
   have hmidpc : mid.pc = opAddrOf prog ms.func (ms.m.pc + 1) := y₁pc

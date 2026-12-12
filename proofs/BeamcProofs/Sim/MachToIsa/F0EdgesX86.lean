@@ -165,7 +165,7 @@ theorem x86_returnSite_movRI_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     x86_write_keep hu0 0#u8 19 (by decide)
   have hgpr : IsGpr 0#u8 := by unfold IsGpr; decide
   refine ⟨_, hfree.lift (x86_star_trans0 h1 h2), ⟨by simp [hu, X86St.adv, X86St.write], ?_⟩,
-    MachEvStep.localOp hrun hfn (MachStep.movRI hi hgpr)⟩
+    MachEvStep.localOp hrun hfn (MachStep.movRI hi hgpr) (.of_mem rfl)⟩
   exact hrel
 
 end BeamcProofs.Sim

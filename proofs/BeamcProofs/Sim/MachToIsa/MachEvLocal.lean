@@ -39,29 +39,31 @@ variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
 local step from `s.m` has a native run to a related state), is one `localOp` edge of `MachEv`. -/
 theorem isa_local_machEv {St : Type} {Run : St → St → Prop} {R : MState → St → Prop} {x : St}
     {m' : MState} (running : s.outcome = .running) (fn : prog.funcs[s.func]? = some ops)
-    (sim : ∀ m', MachStep ops s.m m' → ∃ x', Run x x' ∧ R m' x') (step : MachStep ops s.m m') :
+    (sim : ∀ m', MachStep ops s.m m' → ∃ x', Run x x' ∧ R m' x') (step : MachStep ops s.m m')
+    (kept : HeapLimitKept abi s m') :
     ∃ x', Run x x' ∧ R m' x' ∧ MachEvStep arch abi prog tbl runtime s [] { s with m := m' } := by
   obtain ⟨x', run, related'⟩ := sim m' step
-  exact ⟨x', run, related', .localOp running fn step⟩
+  exact ⟨x', run, related', .localOp running fn step kept⟩
 
 theorem x86_local_machEv {code : List Std.U8} {addr : Nat → Nat} {own : Nat → Prop} {x : X86St}
     {m' : MState} (running : s.outcome = .running) (fn : prog.funcs[s.func]? = some ops)
     (layout : X86LocalLayout ops code addr own) (owned : own s.m.pc)
-    (matched : X86Match addr s.m x) (step : MachStep ops s.m m') :
+    (matched : X86Match addr s.m x) (step : MachStep ops s.m m') (kept : HeapLimitKept abi s m') :
     ∃ x', RunWithin (x86LTS code) X86St.pc (addr s.m.pc) (localEnd addr s.m.pc) x x' ∧
       X86Match addr m' x' ∧ MachEvStep arch abi prog tbl runtime s [] { s with m := m' } :=
   isa_local_machEv running fn (fun _ st => x86_local_step_of_localLayout layout owned matched st)
-    step
+    step kept
 
 theorem a64_local_machEv {code : List Std.U8} {addr : Nat → Nat} {pending : Nat → A64PendingMove}
     {own : Nat → Prop} {x : A64St} {m' : MState}
     (running : s.outcome = .running) (fn : prog.funcs[s.func]? = some ops)
     (layout : A64LocalLayout ops code addr pending own) (owned : own s.m.pc)
-    (matched : A64FusedMatch addr pending s.m x) (step : MachStep ops s.m m') :
+    (matched : A64FusedMatch addr pending s.m x) (step : MachStep ops s.m m')
+    (kept : HeapLimitKept abi s m') :
     ∃ x', RunWithin (a64LTS code) A64St.pc (addr s.m.pc) (localEnd addr s.m.pc) x x' ∧
       A64FusedMatch addr pending m' x' ∧ MachEvStep arch abi prog tbl runtime s [] { s with m := m' } :=
   isa_local_machEv running fn (fun _ st => a64_local_step_of_localLayout layout owned matched st)
-    step
+    step kept
 
 variable {St : Type} {Run : St → St → Prop} {R : MState → St → Prop} {x : St}
   (running : s.outcome = .running) (fn : prog.funcs[s.func]? = some ops)
@@ -72,63 +74,63 @@ theorem local_movRI_machEv {d : Std.U8} {imm : Std.U64} (atOp : ops[s.m.pc]? = s
     (gpr : IsGpr d) :
     ∃ x', Run x x' ∧ R (s.m.set d.val imm.bv).adv x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := (s.m.set d.val imm.bv).adv } :=
-  isa_local_machEv running fn sim (.movRI atOp gpr)
+  isa_local_machEv running fn sim (.movRI atOp gpr) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_movRR_machEv {d r : Std.U8} (atOp : ops[s.m.pc]? = some (.MovRR d r))
     (gprD : IsGpr d) (gprR : IsGpr r) :
     ∃ x', Run x x' ∧ R (s.m.set d.val (s.m.regs r.val)).adv x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := (s.m.set d.val (s.m.regs r.val)).adv } :=
-  isa_local_machEv running fn sim (.movRR atOp gprD gprR)
+  isa_local_machEv running fn sim (.movRR atOp gprD gprR) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_aluRI_machEv {op : mach.AluOp} {d : Std.U8} {imm : Std.I32}
     (atOp : ops[s.m.pc]? = some (.AluRI op d imm)) (gpr : IsGpr d) :
     ∃ x', Run x x' ∧ R (s.m.alu op d.val (s.m.regs d.val) (imm.bv.signExtend 64)).adv x' ∧
       MachEvStep arch abi prog tbl runtime s []
         { s with m := (s.m.alu op d.val (s.m.regs d.val) (imm.bv.signExtend 64)).adv } :=
-  isa_local_machEv running fn sim (.aluRI atOp gpr)
+  isa_local_machEv running fn sim (.aluRI atOp gpr) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_cmpRI_machEv {a : Std.U8} {imm : Std.I32} (atOp : ops[s.m.pc]? = some (.CmpRI a imm))
     (gpr : IsGpr a) :
     ∃ x', Run x x' ∧ R (s.m.setFlags (some (s.m.regs a.val, imm.bv.signExtend 64))).adv x' ∧
       MachEvStep arch abi prog tbl runtime s []
         { s with m := (s.m.setFlags (some (s.m.regs a.val, imm.bv.signExtend 64))).adv } :=
-  isa_local_machEv running fn sim (.cmpRI atOp gpr)
+  isa_local_machEv running fn sim (.cmpRI atOp gpr) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_store_machEv {r b : Std.U8} {off : Std.I32} (atOp : ops[s.m.pc]? = some (.Store r b off))
-    (gprR : IsGpr r) (gprB : IsGpr b) :
+    (gprR : IsGpr r) (gprB : IsGpr b) (kept : HeapLimitKept abi s (s.m.store64 r.val b.val off).adv) :
     ∃ x', Run x x' ∧ R (s.m.store64 r.val b.val off).adv x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := (s.m.store64 r.val b.val off).adv } :=
-  isa_local_machEv running fn sim (.store atOp gprR gprB)
+  isa_local_machEv running fn sim (.store atOp gprR gprB) kept
 
 theorem local_load_machEv {d b : Std.U8} {off : Std.I32} (atOp : ops[s.m.pc]? = some (.Load d b off))
     (gprD : IsGpr d) (gprB : IsGpr b) :
     ∃ x', Run x x' ∧ R (s.m.load64 d.val b.val off).adv x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := (s.m.load64 d.val b.val off).adv } :=
-  isa_local_machEv running fn sim (.load atOp gprD gprB)
+  isa_local_machEv running fn sim (.load atOp gprD gprB) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_label_machEv {l : Std.U32} (atOp : ops[s.m.pc]? = some (.Label l)) :
     ∃ x', Run x x' ∧ R s.m.adv x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.adv } :=
-  isa_local_machEv running fn sim (.label atOp)
+  isa_local_machEv running fn sim (.label atOp) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_jmp_machEv {l : Std.U32} {k : Nat} (atOp : ops[s.m.pc]? = some (.Jmp l))
     (target : LabelAt ops l k) :
     ∃ x', Run x x' ∧ R (s.m.goto k) x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.goto k } :=
-  isa_local_machEv running fn sim (.jmp atOp target)
+  isa_local_machEv running fn sim (.jmp atOp target) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_jccTaken_machEv {c : mach.Cond} {l : Std.U32} {k : Nat}
     (atOp : ops[s.m.pc]? = some (.Jcc c l)) (holds : s.m.condition c = some true)
     (target : LabelAt ops l k) :
     ∃ x', Run x x' ∧ R (s.m.goto k) x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.goto k } :=
-  isa_local_machEv running fn sim (.jccTaken atOp holds target)
+  isa_local_machEv running fn sim (.jccTaken atOp holds target) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 theorem local_jccNot_machEv {c : mach.Cond} {l : Std.U32}
     (atOp : ops[s.m.pc]? = some (.Jcc c l)) (fails : s.m.condition c = some false) :
     ∃ x', Run x x' ∧ R s.m.adv x' ∧
       MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.adv } :=
-  isa_local_machEv running fn sim (.jccNot atOp fails)
+  isa_local_machEv running fn sim (.jccNot atOp fails) (.of_mem (by first | rfl | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto]))
 
 end
 
