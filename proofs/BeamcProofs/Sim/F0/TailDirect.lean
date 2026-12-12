@@ -72,8 +72,9 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
           { u with m := m', func := f.val, entered := false } s owed) :
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) u s owed := by
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
-    re ?_ (fun c hc => by
-      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc)
+    re ?_ ⟨fun c hc => (by
+      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
+      storeKept_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -94,8 +95,9 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
           s owed) :
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) u s owed := by
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
-    re ?_ (fun c hc => by
-      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc)
+    re ?_ ⟨fun c hc => (by
+      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
+      storeKept_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
