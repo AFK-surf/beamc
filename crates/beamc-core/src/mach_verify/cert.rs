@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 58] = [
+const WHY: [&str; 60] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -134,6 +134,8 @@ const WHY: [&str; 58] = [
     "entry",
     "frame fits",
     "ops fit",
+    "module",
+    "rows fit",
 ];
 
 /// The text of reason code `why`.
@@ -986,7 +988,11 @@ fn jump_row(fx: &Fx, i: usize, target: usize, args: &[ValId]) -> Result<(), u16>
     if target >= fx.f.blocks.len() {
         return Err(10);
     }
-    if fx.f.blocks[target].params.len() != args.len() || !nodup(&fx.f.blocks[target].params) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if fx.f.blocks[target].params.len() != args.len()
+        || fx.f.blocks[target].params.len() >= NONE as usize
+        || !nodup(&fx.f.blocks[target].params)
+    {
         return Err(11);
     }
     // `Forall₂` typed edge: each argument has its parameter's type.
@@ -1342,7 +1348,8 @@ fn entry_body(fx: &Fx, q: usize) -> bool {
         return false;
     }
     let entry = &fx.f.blocks[0].params;
-    if !nodup(entry) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if entry.len() >= NONE as usize || !nodup(entry) {
         return false;
     }
     let r0 = match fx.row(0) {
@@ -1503,6 +1510,16 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
     }
 }
 
+/// One block's rows added to the row count `n`: the new count and whether it stays a `u32` of at
+/// most `NONE` (`n` unchanged when it would not).
+fn row_step(n: u32, add: usize) -> (u32, bool) {
+    if add < (NONE - n) as usize {
+        (n + add as u32 + 1, true)
+    } else {
+        (n, false)
+    }
+}
+
 /// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
 pub fn check_func_cert(
     prog: &LowProgram,
@@ -1518,15 +1535,26 @@ pub fn check_func_cert(
     if mf.id != f.id || f.blocks.is_empty() {
         return Err(CertReject { why: 52, row: 0 });
     }
+    // The Mach function belongs to the SSA function's module.
+    if mf.mod_atom != f.mod_atom {
+        return Err(CertReject { why: 59, row: 0 });
+    }
     let a = arch_of(target);
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
     let mut b = 0;
-    while b < f.blocks.len() {
+    let mut rows_ok = true;
+    while b < f.blocks.len() && rows_ok {
         block_row.push(n);
-        n += f.blocks[b].instrs.len() as u32 + 1;
+        // The row count stays a `u32` of at most `NONE` (no wrap-around).
+        let (n2, fits) = row_step(n, f.blocks[b].instrs.len());
+        rows_ok = fits;
+        n = n2;
         b += 1;
+    }
+    if !rows_ok {
+        return Err(CertReject { why: 60, row: 0 });
     }
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
