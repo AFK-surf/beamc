@@ -32,9 +32,13 @@ open BeamcProofs.Opt.Extracted.RelocatedCodeRegion (RowLayout)
 
 variable {World : Type}
 
-/-- A source frame that function `i` owns once relocated. -/
+/-- A source frame that function `i` owns once relocated: its point, and the landing of every
+handler it holds (installed or caught), so that a raise or rethrow stays in the function. -/
 def Owned (layout : PcLayout) (owner : Point → Nat) (i : Nat) (frame : Frame) : Prop :=
-  owner (layout.point frame.point) = i
+  owner (layout.point frame.point) = i ∧
+    (∀ h ∈ frame.handlers, owner (layout.point { frame.point with pc := h.target }) = i) ∧
+    ∀ h exc, frame.caught = some (h, exc) →
+      owner (layout.point { frame.point with pc := h.target }) = i
 
 /-- A saved caller of function `i`: its frame and every frame its handlers land in. -/
 def ContOwned (layout : PcLayout) (owner : Point → Nat) (i : Nat) (saved : Continuation) : Prop :=
@@ -96,10 +100,10 @@ def refl (layout : PcLayout) (i : Nat)
   rank _ _ _ _ := 0
   owned := by
     rintro fg ff πg πf ⟨rfl, -, own⟩
-    exact own
+    exact own.1
   contOwned := by
     rintro cg cf ⟨rfl, own, -⟩
-    exact own
+    exact own.1
   step := by
     rintro fg ff πg πf ⟨rfl, hp, own⟩
     have moved := frameStep_relocated layout runtime source target ff πg exports funs
