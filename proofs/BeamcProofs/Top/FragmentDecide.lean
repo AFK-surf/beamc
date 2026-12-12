@@ -13,6 +13,7 @@
 import BeamcProofs.Top.LoaderShapeCompile
 import BeamcProofs.Frontend.FragmentCheck
 import BeamcProofs.Frontend.ConformanceUnique
+import BeamcProofs.Top.FragmentShapes
 
 namespace BeamcProofs.Top
 
@@ -89,21 +90,65 @@ theorem CompileSpec.inFragment_decided {raw : List (Slice Std.U8)} {target : Tar
   intro i m hm
   obtain ⟨f1, f2, f6, s1⟩ :=
     Loader.shape_lowers (Loader.CompileSpec.loaderShape compiled linked literalsTotal i m hm)
-  obtain ⟨heads, fields⟩ := Frontend.FragmentCheck.check_fragment_ok
+  obtain ⟨heads, fields, -⟩ := Frontend.FragmentCheck.check_fragment_ok
     (compiled.fragment_checked m (List.mem_of_getElem? hm))
   obtain ⟨u2, u3, u4, u5⟩ := compiled.tables_unique m (List.mem_of_getElem? hm)
   exact ⟨f1, f2, f6, s1, heads, u2, u3, u4, u5, fields⟩
 
-/-- The `InFragment` fields the certified build does not decide yet: after the first batch, the
-ten `GroupLowers` groups other than `F1`, `F2`, `F6`, `S1`, and `U1` (distinct atom names). -/
+/-- **`FRAGMENT-DECIDE`, second batch.** In the certified build, the groups `F3` floats, `F4`
+tuples and records, `F5` bit syntax, `S2` `bs_start_match4` and `S3` bit-syntax flags of every
+compiled module lower: `check_fragment` checked their operand shapes (`ShapedAll`), and with the
+operand kinds and ranges `validate_module` checks, those shapes lower
+(`Loader.batch2_of_decoded`). Same premises as `CompileSpec.loaderShape`. -/
+theorem CompileSpec.inFragment_decided2 {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec certifiedMode raw target witness extra st) {link : Frontend.Linkage}
+    (linked : link.names = st.core.atom_table.val)
+    (literalsTotal : ∀ m ∈ st.beam.modules.val, ∀ values,
+      Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome) :
+    ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i) Fragment.floatOps ∧
+      Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i)
+        Fragment.tupleRecordOps ∧
+      Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i) Fragment.bitOps ∧
+      Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i)
+        Fragment.startMatchOps ∧
+      Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i)
+        Fragment.bitFlagsOps := by
+  intro i m hm
+  have mem : m ∈ st.beam.modules.val := List.mem_of_getElem? hm
+  have mem' : m ∈ st.modules := by rw [← compiled.program]; exact mem
+  have shaped := (Frontend.FragmentCheck.check_fragment_ok (compiled.fragment_checked m mem)).2.2
+  obtain ⟨r, d, hd, rfl⟩ := decoded_member compiled.decoded m mem'
+  obtain ⟨plan, prepared, _, _, atomsEq, _⟩ :=
+    BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables compiled.lifted
+  obtain ⟨ea, col1, y, col2, hseed, hcoll, hfin, fits⟩ :=
+    BeamcProofs.Lift.AtomTable.lift_prepare_atoms prepared
+  have atomsIn : ∀ a ∈ d.atoms.val, a ∈ link.names := by
+    intro a am
+    have inCol := BeamcProofs.Lift.AtomTable.collect_input_atoms hcoll _ mem a am
+    have inNames := BeamcProofs.Lift.AtomTable.finish_names fits hfin a inCol
+    rw [linked, atomsEq]
+    exact inNames
+  obtain ⟨values, hvalues⟩ := compiled.literals_decode link _ mem
+  have pick : moduleLiterals link st.beam.modules.val i = values := by
+    unfold moduleLiterals
+    rw [hm]
+    simp only
+    rw [dite_cond_eq_true (eq_true ⟨values, hvalues⟩)]
+    have := Classical.choose_spec (⟨values, hvalues⟩ : ∃ v, Frontend.literalValues link
+      (stripReflection d).literals.val = ok v)
+    exact Result.ok_injective (this.symm.trans hvalues)
+  rw [pick]
+  exact Loader.batch2_of_decoded hd rfl rfl rfl atomsIn (Frontend.literalValues_length hvalues)
+    (literalsTotal _ mem values hvalues) hvalues shaped
+
+/-- The `InFragment` fields the certified build does not decide yet: after the second batch, the
+`GroupLowers` groups `F7` metadata, `S4` `bs_create_bin`, `S5` `bs_match`, `S6` `put_record`
+and `S7` odd-length field lists, and `U1` (distinct atom names). -/
 structure InFragmentRest (link : Frontend.Linkage) (m : beamc_core.beam.BeamModule)
     (literals : List (Option Spec.FullVal)) : Prop where
-  floats : Fragment.GroupLowers link m literals Fragment.floatOps
-  tupleRecord : Fragment.GroupLowers link m literals Fragment.tupleRecordOps
-  bits : Fragment.GroupLowers link m literals Fragment.bitOps
   metadata : Fragment.GroupLowers link m literals Fragment.metadataOps
-  startMatch : Fragment.GroupLowers link m literals Fragment.startMatchOps
-  bitFlags : Fragment.GroupLowers link m literals Fragment.bitFlagsOps
   createBin : Fragment.GroupLowers link m literals Fragment.createBinOps
   bsMatch : Fragment.GroupLowers link m literals Fragment.bsMatchOps
   putRecord : Fragment.GroupLowers link m literals Fragment.putRecordOps
@@ -126,10 +171,11 @@ theorem CompileSpec.inFragment_of_rest {raw : List (Slice Std.U8)} {target : Tar
   intro i m hm
   obtain ⟨f1, f2, f6, s1, heads, u2, u3, u4, u5⟩ :=
     compiled.inFragment_decided linked literalsTotal i m hm
+  obtain ⟨f3, f4, f5, s2, s3⟩ := compiled.inFragment_decided2 linked literalsTotal i m hm
   have r := rest i m hm
-  exact { frame := f1, typeTests := f2, floats := r.floats, tupleRecord := r.tupleRecord,
-          bits := r.bits, timeout := f6, metadata := r.metadata, testHeap := s1,
-          startMatch := r.startMatch, bitFlags := r.bitFlags, createBin := r.createBin,
+  exact { frame := f1, typeTests := f2, floats := f3, tupleRecord := f4,
+          bits := f5, timeout := f6, metadata := r.metadata, testHeap := s1,
+          startMatch := s2, bitFlags := s3, createBin := r.createBin,
           bsMatch := r.bsMatch, putRecord := r.putRecord, fieldLists := r.fieldLists,
           atomsUnique := r.atomsUnique, exportsUnique := u2, funIndexUnique := u3,
           funLabelUnique := u4, recordsUnique := u5, handlerHeads := heads }

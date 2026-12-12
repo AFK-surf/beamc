@@ -14796,6 +14796,1736 @@ def beam.decode_module
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       beam.BeamModule (core.convert.FromSame CompileError) residual
 
+/-- [beamc_core::beam::validate::equal_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.equal_ok
+  (width : beam.BeamArg) (value : beam.BeamArg) : Result Bool := do
+  match width with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned w =>
+    match value with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned v =>
+      if w <= 64#u64
+      then if w = 64#u64
+           then ok true
+           else let i ← 1#u64 <<< w
+                ok (v < i)
+      else ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::list_src_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.list_src_ok (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => beam.validate.is_source a
+  | beam.BeamArg.BigInt _ => beam.validate.is_source a
+  | beam.BeamArg.Atom _ => beam.validate.is_source a
+  | beam.BeamArg.XReg _ => beam.validate.is_source a
+  | beam.BeamArg.YReg _ => beam.validate.is_source a
+  | beam.BeamArg.FReg _ => beam.validate.is_source a
+  | beam.BeamArg.Label _ => beam.validate.is_source a
+  | beam.BeamArg.LiteralRef _ => beam.validate.is_source a
+  | beam.BeamArg.FloatBits _ => beam.validate.is_source a
+  | beam.BeamArg.List _ => beam.validate.is_source a
+  | beam.BeamArg.AllocList _ => beam.validate.is_source a
+  | beam.BeamArg.TypedReg _ _ _ => beam.validate.is_source a
+  | beam.BeamArg.Unsigned v => let i ← 1#u64 <<< 63#i32
+                               ok (v < i)
+  | beam.BeamArg.Nil => beam.validate.is_source beam.BeamArg.Nil
+  | beam.BeamArg.Char _ => beam.validate.is_source a
+
+/-- [beamc_core::beam::validate::node_is_flag_atom]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.node_is_flag_atom
+  (t : beam.etf.EtfTerm) (h : Std.U32) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize h)
+  let i1 := alloc.vec.Vec.len t.nodes
+  if i >= i1
+  then ok false
+  else
+    let i2 ← lift (UScalar.cast .Usize h)
+    let en ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.etf.EtfNode) t.nodes i2
+    match en with
+    | beam.etf.EtfNode.Int _ => ok false
+    | beam.etf.EtfNode.BigInt _ _ => ok false
+    | beam.etf.EtfNode.Atom «name» =>
+      let b ←
+        alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq «name» (toStr
+          "little")
+      if b
+      then ok true
+      else
+        let b1 ←
+          alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq «name»
+            (toStr "native")
+        if b1
+        then ok true
+        else
+          let b2 ←
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq «name»
+              (toStr "signed")
+          if b2
+          then ok true
+          else
+            let b3 ←
+              alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq «name»
+                (toStr "big")
+            if b3
+            then ok true
+            else
+              alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq «name»
+                (toStr "unsigned")
+    | beam.etf.EtfNode.Nil => ok false
+    | beam.etf.EtfNode.FloatBits _ => ok false
+    | beam.etf.EtfNode.Tuple _ => ok false
+    | beam.etf.EtfNode.Cons _ _ => ok false
+    | beam.etf.EtfNode.Binary _ _ => ok false
+    | beam.etf.EtfNode.Map _ _ => ok false
+    | beam.etf.EtfNode.Export _ _ _ => ok false
+    | beam.etf.EtfNode.NativeRecord _ _ _ _ _ => ok false
+
+/-- [beamc_core::beam::validate::flag_list_ok]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.flag_list_ok_loop
+  (v : alloc.vec.Vec beam.etf.EtfNode) (i : Std.U32) (n : Std.Usize)
+  (cur : Std.Usize) (steps : Std.Usize) (state : Std.U8) :
+  Result Std.U8
+  := do
+  if steps < n
+  then
+    if state = 0#u8
+    then
+      if cur >= n
+      then beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+      else
+        let en ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.etf.EtfNode) v cur
+        match en with
+        | beam.etf.EtfNode.Int _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.BigInt _ _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Atom _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Nil =>
+          beam.validate.flag_list_ok_loop v i n cur steps 1#u8
+        | beam.etf.EtfNode.FloatBits _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Tuple _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Cons head tail =>
+          let b ←
+            beam.validate.node_is_flag_atom { nodes := v, root := i } head
+          if b
+          then
+            let cur1 ← lift (UScalar.cast .Usize tail)
+            let steps1 ← steps + 1#usize
+            beam.validate.flag_list_ok_loop v i n cur1 steps1 state
+          else beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Binary _ _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Map _ _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.Export _ _ _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+        | beam.etf.EtfNode.NativeRecord _ _ _ _ _ =>
+          beam.validate.flag_list_ok_loop v i n cur steps 2#u8
+    else ok state
+  else ok state
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::flag_list_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.flag_list_ok (t : beam.etf.EtfTerm) : Result Bool := do
+  let n := alloc.vec.Vec.len t.nodes
+  let cur ← lift (UScalar.cast .Usize t.root)
+  let state ←
+    beam.validate.flag_list_ok_loop t.nodes t.root n cur 0#usize 0#u8
+  ok (state = 1#u8)
+
+/-- [beamc_core::beam::validate::literal_flags_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.literal_flags_ok
+  (m : beam.BeamModule) (l : Std.U32) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize l)
+  let i1 := alloc.vec.Vec.len m.literals
+  if i >= i1
+  then ok false
+  else
+    let i2 ← lift (UScalar.cast .Usize l)
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U8)) m.literals i2
+    let s := alloc.vec.Vec.deref v
+    let r ← beam.etf.decode_etf s
+    match r with
+    | core.result.Result.Ok t => beam.validate.flag_list_ok t
+    | core.result.Result.Err _ => ok false
+
+/-- [beamc_core::beam::validate::flags_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.flags_ok
+  (m : beam.BeamModule) (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef l => beam.validate.literal_flags_ok m l
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned f => let i ← lift (f &&& 22#u64)
+                               ok (i = f)
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::atom_is]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.atom_is
+  (m : beam.BeamModule) (a : beam.BeamArg) (text : Str) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom i =>
+    let i1 ← lift (UScalar.cast .Usize i)
+    let i2 := alloc.vec.Vec.len m.atoms
+    if i1 < i2
+    then
+      let i3 ← lift (UScalar.cast .Usize i)
+      let s ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          m.atoms i3
+      alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s text
+    else ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::match_command_width]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.match_command_width
+  (m : beam.BeamModule) (c : Slice beam.BeamArg) (k : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i := Slice.len c
+  let rest ← i - k
+  let cmd ← Slice.index_usize c k
+  let b ← beam.validate.atom_is m cmd (toStr "ensure_at_least")
+  if b
+  then
+    if rest >= 3#usize
+    then
+      let i1 ← k + 1#usize
+      let ba ← Slice.index_usize c i1
+      let b1 ←
+        match ba with
+        | beam.BeamArg.LiteralInt _ => ok false
+        | beam.BeamArg.BigInt _ => ok false
+        | beam.BeamArg.Atom _ => ok false
+        | beam.BeamArg.XReg _ => ok false
+        | beam.BeamArg.YReg _ => ok false
+        | beam.BeamArg.FReg _ => ok false
+        | beam.BeamArg.Label _ => ok false
+        | beam.BeamArg.LiteralRef _ => ok false
+        | beam.BeamArg.FloatBits _ => ok false
+        | beam.BeamArg.List _ => ok false
+        | beam.BeamArg.AllocList _ => ok false
+        | beam.BeamArg.TypedReg _ _ _ => ok false
+        | beam.BeamArg.Unsigned _ => ok true
+        | beam.BeamArg.Nil => ok false
+        | beam.BeamArg.Char _ => ok false
+      if b1
+      then
+        let i2 ← k + 2#usize
+        let ba1 ← Slice.index_usize c i2
+        let b2 ←
+          match ba1 with
+          | beam.BeamArg.LiteralInt _ => ok false
+          | beam.BeamArg.BigInt _ => ok false
+          | beam.BeamArg.Atom _ => ok false
+          | beam.BeamArg.XReg _ => ok false
+          | beam.BeamArg.YReg _ => ok false
+          | beam.BeamArg.FReg _ => ok false
+          | beam.BeamArg.Label _ => ok false
+          | beam.BeamArg.LiteralRef _ => ok false
+          | beam.BeamArg.FloatBits _ => ok false
+          | beam.BeamArg.List _ => ok false
+          | beam.BeamArg.AllocList _ => ok false
+          | beam.BeamArg.TypedReg _ _ _ => ok false
+          | beam.BeamArg.Unsigned _ => ok true
+          | beam.BeamArg.Nil => ok false
+          | beam.BeamArg.Char _ => ok false
+        if b2
+        then ok 3#usize
+        else ok 0#usize
+      else ok 0#usize
+    else ok 0#usize
+  else
+    let b1 ← beam.validate.atom_is m cmd (toStr "ensure_exactly")
+    if b1
+    then
+      if rest >= 2#usize
+      then
+        let i1 ← k + 1#usize
+        let ba ← Slice.index_usize c i1
+        let b2 ←
+          match ba with
+          | beam.BeamArg.LiteralInt _ => ok false
+          | beam.BeamArg.BigInt _ => ok false
+          | beam.BeamArg.Atom _ => ok false
+          | beam.BeamArg.XReg _ => ok false
+          | beam.BeamArg.YReg _ => ok false
+          | beam.BeamArg.FReg _ => ok false
+          | beam.BeamArg.Label _ => ok false
+          | beam.BeamArg.LiteralRef _ => ok false
+          | beam.BeamArg.FloatBits _ => ok false
+          | beam.BeamArg.List _ => ok false
+          | beam.BeamArg.AllocList _ => ok false
+          | beam.BeamArg.TypedReg _ _ _ => ok false
+          | beam.BeamArg.Unsigned _ => ok true
+          | beam.BeamArg.Nil => ok false
+          | beam.BeamArg.Char _ => ok false
+        if b2
+        then ok 2#usize
+        else ok 0#usize
+      else ok 0#usize
+    else
+      let b2 ← beam.validate.atom_is m cmd (toStr "integer")
+      if b2
+      then
+        if rest >= 6#usize
+        then
+          let i1 ← k + 1#usize
+          let ba ← Slice.index_usize c i1
+          let b3 ←
+            match ba with
+            | beam.BeamArg.LiteralInt _ => ok false
+            | beam.BeamArg.BigInt _ => ok false
+            | beam.BeamArg.Atom _ => ok false
+            | beam.BeamArg.XReg _ => ok false
+            | beam.BeamArg.YReg _ => ok false
+            | beam.BeamArg.FReg _ => ok false
+            | beam.BeamArg.Label _ => ok false
+            | beam.BeamArg.LiteralRef _ => ok false
+            | beam.BeamArg.FloatBits _ => ok false
+            | beam.BeamArg.List _ => ok false
+            | beam.BeamArg.AllocList _ => ok false
+            | beam.BeamArg.TypedReg _ _ _ => ok false
+            | beam.BeamArg.Unsigned _ => ok true
+            | beam.BeamArg.Nil => ok false
+            | beam.BeamArg.Char _ => ok false
+          if b3
+          then
+            let i2 ← k + 2#usize
+            let ba1 ← Slice.index_usize c i2
+            let b4 ← beam.validate.flags_ok m ba1
+            if b4
+            then
+              let i3 ← k + 3#usize
+              let ba2 ← Slice.index_usize c i3
+              let b5 ← beam.validate.list_src_ok ba2
+              if b5
+              then
+                let i4 ← k + 4#usize
+                let ba3 ← Slice.index_usize c i4
+                let b6 ←
+                  match ba3 with
+                  | beam.BeamArg.LiteralInt _ => ok false
+                  | beam.BeamArg.BigInt _ => ok false
+                  | beam.BeamArg.Atom _ => ok false
+                  | beam.BeamArg.XReg _ => ok false
+                  | beam.BeamArg.YReg _ => ok false
+                  | beam.BeamArg.FReg _ => ok false
+                  | beam.BeamArg.Label _ => ok false
+                  | beam.BeamArg.LiteralRef _ => ok false
+                  | beam.BeamArg.FloatBits _ => ok false
+                  | beam.BeamArg.List _ => ok false
+                  | beam.BeamArg.AllocList _ => ok false
+                  | beam.BeamArg.TypedReg _ _ _ => ok false
+                  | beam.BeamArg.Unsigned _ => ok true
+                  | beam.BeamArg.Nil => ok false
+                  | beam.BeamArg.Char _ => ok false
+                if b6
+                then
+                  let i5 ← k + 5#usize
+                  let ba4 ← Slice.index_usize c i5
+                  let b7 ← beam.validate.is_reg ba4
+                  if b7
+                  then ok 6#usize
+                  else ok 0#usize
+                else ok 0#usize
+              else ok 0#usize
+            else ok 0#usize
+          else ok 0#usize
+        else ok 0#usize
+      else
+        let b3 ← beam.validate.atom_is m cmd (toStr "binary")
+        if b3
+        then
+          if rest >= 6#usize
+          then
+            let i1 ← k + 1#usize
+            let ba ← Slice.index_usize c i1
+            let b4 ←
+              match ba with
+              | beam.BeamArg.LiteralInt _ => ok false
+              | beam.BeamArg.BigInt _ => ok false
+              | beam.BeamArg.Atom _ => ok false
+              | beam.BeamArg.XReg _ => ok false
+              | beam.BeamArg.YReg _ => ok false
+              | beam.BeamArg.FReg _ => ok false
+              | beam.BeamArg.Label _ => ok false
+              | beam.BeamArg.LiteralRef _ => ok false
+              | beam.BeamArg.FloatBits _ => ok false
+              | beam.BeamArg.List _ => ok false
+              | beam.BeamArg.AllocList _ => ok false
+              | beam.BeamArg.TypedReg _ _ _ => ok false
+              | beam.BeamArg.Unsigned _ => ok true
+              | beam.BeamArg.Nil => ok false
+              | beam.BeamArg.Char _ => ok false
+            if b4
+            then
+              let i2 ← k + 2#usize
+              let ba1 ← Slice.index_usize c i2
+              let b5 ← beam.validate.flags_ok m ba1
+              if b5
+              then
+                let i3 ← k + 3#usize
+                let ba2 ← Slice.index_usize c i3
+                let b6 ← beam.validate.list_src_ok ba2
+                if b6
+                then
+                  let i4 ← k + 4#usize
+                  let ba3 ← Slice.index_usize c i4
+                  let b7 ←
+                    match ba3 with
+                    | beam.BeamArg.LiteralInt _ => ok false
+                    | beam.BeamArg.BigInt _ => ok false
+                    | beam.BeamArg.Atom _ => ok false
+                    | beam.BeamArg.XReg _ => ok false
+                    | beam.BeamArg.YReg _ => ok false
+                    | beam.BeamArg.FReg _ => ok false
+                    | beam.BeamArg.Label _ => ok false
+                    | beam.BeamArg.LiteralRef _ => ok false
+                    | beam.BeamArg.FloatBits _ => ok false
+                    | beam.BeamArg.List _ => ok false
+                    | beam.BeamArg.AllocList _ => ok false
+                    | beam.BeamArg.TypedReg _ _ _ => ok false
+                    | beam.BeamArg.Unsigned _ => ok true
+                    | beam.BeamArg.Nil => ok false
+                    | beam.BeamArg.Char _ => ok false
+                  if b7
+                  then
+                    let i5 ← k + 5#usize
+                    let ba4 ← Slice.index_usize c i5
+                    let b8 ← beam.validate.is_reg ba4
+                    if b8
+                    then ok 6#usize
+                    else ok 0#usize
+                  else ok 0#usize
+                else ok 0#usize
+              else ok 0#usize
+            else ok 0#usize
+          else ok 0#usize
+        else
+          let b4 ← beam.validate.atom_is m cmd (toStr "skip")
+          if b4
+          then
+            if rest >= 2#usize
+            then
+              let i1 ← k + 1#usize
+              let ba ← Slice.index_usize c i1
+              let b5 ← beam.validate.list_src_ok ba
+              if b5
+              then ok 2#usize
+              else ok 0#usize
+            else ok 0#usize
+          else
+            let b5 ← beam.validate.atom_is m cmd (toStr "get_tail")
+            if b5
+            then
+              if rest >= 4#usize
+              then
+                let i1 ← k + 3#usize
+                let ba ← Slice.index_usize c i1
+                let b6 ← beam.validate.is_reg ba
+                if b6
+                then ok 4#usize
+                else ok 0#usize
+              else ok 0#usize
+            else
+              let b6 ← beam.validate.atom_is m cmd (toStr "=:=")
+              if b6
+              then
+                if rest >= 4#usize
+                then
+                  let i1 ← k + 2#usize
+                  let ba ← Slice.index_usize c i1
+                  let i2 ← k + 3#usize
+                  let ba1 ← Slice.index_usize c i2
+                  let b7 ← beam.validate.equal_ok ba ba1
+                  if b7
+                  then ok 4#usize
+                  else ok 0#usize
+                else ok 0#usize
+              else ok 0#usize
+
+/-- [beamc_core::beam::validate::match_commands_ok]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.match_commands_ok_loop
+  (m : beam.BeamModule) (c : Slice beam.BeamArg) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len c
+  if k < i
+  then
+    let w ← beam.validate.match_command_width m c k
+    if w = 0#usize
+    then
+      let k1 := Slice.len c
+      beam.validate.match_commands_ok_loop m c false k1
+    else let k1 ← k + w
+         beam.validate.match_commands_ok_loop m c ok1 k1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::match_commands_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[reducible]
+def beam.validate.match_commands_ok
+  (m : beam.BeamModule) (c : Slice beam.BeamArg) : Result Bool := do
+  beam.validate.match_commands_ok_loop m c true 0#usize
+
+/-- [beamc_core::beam::validate::nonneg_value]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.nonneg_value (a : beam.BeamArg) : Result Std.U64 := do
+  match a with
+  | beam.BeamArg.LiteralInt v => ok (IScalar.hcast .U64 v)
+  | beam.BeamArg.BigInt _ => ok 0#u64
+  | beam.BeamArg.Atom _ => ok 0#u64
+  | beam.BeamArg.XReg _ => ok 0#u64
+  | beam.BeamArg.YReg _ => ok 0#u64
+  | beam.BeamArg.FReg _ => ok 0#u64
+  | beam.BeamArg.Label _ => ok 0#u64
+  | beam.BeamArg.LiteralRef _ => ok 0#u64
+  | beam.BeamArg.FloatBits _ => ok 0#u64
+  | beam.BeamArg.List _ => ok 0#u64
+  | beam.BeamArg.AllocList _ => ok 0#u64
+  | beam.BeamArg.TypedReg _ _ _ => ok 0#u64
+  | beam.BeamArg.Unsigned v => ok v
+  | beam.BeamArg.Nil => ok 0#u64
+  | beam.BeamArg.Char _ => ok 0#u64
+
+/-- [beamc_core::beam::validate::nonneg_imm]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.nonneg_imm (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt v => ok (v >= 0#i64)
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok true
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::segment_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.segment_ok
+  (m : beam.BeamModule) (s : Slice beam.BeamArg) (k : Std.Usize) :
+  Result Bool
+  := do
+  let i ← k + 1#usize
+  let ba ← Slice.index_usize s i
+  let b ← beam.validate.nonneg_imm ba
+  if b
+  then
+    let i1 ← k + 2#usize
+    let ba1 ← Slice.index_usize s i1
+    let b1 ← beam.validate.nonneg_imm ba1
+    if b1
+    then
+      let i2 ← k + 3#usize
+      let ba2 ← Slice.index_usize s i2
+      let b2 ← beam.validate.flags_ok m ba2
+      if b2
+      then
+        let i3 ← k + 4#usize
+        let value ← Slice.index_usize s i3
+        let i4 ← k + 5#usize
+        let size ← Slice.index_usize s i4
+        let kind ← Slice.index_usize s k
+        let b3 ← beam.validate.atom_is m kind (toStr "string")
+        if b3
+        then
+          let b4 ← beam.validate.nonneg_imm value
+          if b4
+          then
+            let b5 ← beam.validate.nonneg_imm size
+            if b5
+            then
+              let i5 ← beam.validate.nonneg_value size
+              let i6 := alloc.vec.Vec.len m.strings
+              let i7 ← lift (UScalar.cast .U64 i6)
+              if i5 <= i7
+              then
+                let i8 ← beam.validate.nonneg_value value
+                let i9 := alloc.vec.Vec.len m.strings
+                let i10 ← lift (UScalar.cast .U64 i9)
+                let i11 ← i10 - i5
+                ok (i8 <= i11)
+              else ok false
+            else ok false
+          else ok false
+        else
+          let b4 ← beam.validate.atom_is m kind (toStr "append")
+          if b4
+          then beam.validate.list_src_ok value
+          else
+            let b5 ← beam.validate.atom_is m kind (toStr "private_append")
+            if b5
+            then beam.validate.list_src_ok value
+            else
+              let b6 ← beam.validate.atom_is m kind (toStr "utf8")
+              if b6
+              then beam.validate.list_src_ok value
+              else
+                let b7 ← beam.validate.atom_is m kind (toStr "utf16")
+                if b7
+                then beam.validate.list_src_ok value
+                else
+                  let b8 ← beam.validate.atom_is m kind (toStr "utf32")
+                  if b8
+                  then beam.validate.list_src_ok value
+                  else
+                    let b9 ← beam.validate.atom_is m kind (toStr "integer")
+                    if b9
+                    then
+                      let b10 ← beam.validate.list_src_ok value
+                      if b10
+                      then beam.validate.list_src_ok size
+                      else ok false
+                    else
+                      let b10 ← beam.validate.atom_is m kind (toStr "binary")
+                      if b10
+                      then
+                        let b11 ← beam.validate.list_src_ok value
+                        if b11
+                        then beam.validate.list_src_ok size
+                        else ok false
+                      else
+                        let b11 ←
+                          beam.validate.atom_is m kind (toStr "float")
+                        if b11
+                        then
+                          let b12 ← beam.validate.list_src_ok value
+                          if b12
+                          then beam.validate.list_src_ok size
+                          else ok false
+                        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [beamc_core::beam::validate::segments_ok]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.segments_ok_loop
+  (m : beam.BeamModule) (s : Slice beam.BeamArg) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  let i := Slice.len s
+  if k < i
+  then
+    let b ← beam.validate.segment_ok m s k
+    if b
+    then let k1 ← k + 6#usize
+         beam.validate.segments_ok_loop m s ok1 k1
+    else let k1 := Slice.len s
+         beam.validate.segments_ok_loop m s false k1
+  else ok ok1
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::segments_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.segments_ok
+  (m : beam.BeamModule) (s : Slice beam.BeamArg) : Result Bool := do
+  let i := Slice.len s
+  let i1 ← i % 6#usize
+  if i1 != 0#usize
+  then ok false
+  else beam.validate.segments_ok_loop m s true 0#usize
+
+/-- [beamc_core::beam::validate::start_match_fail_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.start_match_fail_ok
+  (m : beam.BeamModule) (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.BigInt _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.Atom _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.XReg _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.YReg _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.FReg _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.Label _ => ok true
+  | beam.BeamArg.LiteralRef _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.FloatBits _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.List _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.AllocList _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.TypedReg _ _ _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.Unsigned _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+  | beam.BeamArg.Nil =>
+    let b ← beam.validate.atom_is m beam.BeamArg.Nil (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m beam.BeamArg.Nil (toStr "resume")
+  | beam.BeamArg.Char _ =>
+    let b ← beam.validate.atom_is m a (toStr "no_fail")
+    if b
+    then ok true
+    else beam.validate.atom_is m a (toStr "resume")
+
+/-- [beamc_core::beam::validate::record_field_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.record_field_ok
+  (id : beam.BeamArg) (field : beam.BeamArg) : Result Bool := do
+  let b ←
+    match id with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  if b
+  then
+    match field with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok true
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  else ok false
+
+/-- [beamc_core::beam::validate::fmove_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.fmove_ok
+  (src : beam.BeamArg) (dst : beam.BeamArg) : Result Bool := do
+  match src with
+  | beam.BeamArg.LiteralInt _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.BigInt _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.Atom _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.XReg _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.YReg _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.FReg _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => beam.validate.is_reg dst
+    | beam.BeamArg.BigInt _ => beam.validate.is_reg dst
+    | beam.BeamArg.Atom _ => beam.validate.is_reg dst
+    | beam.BeamArg.XReg _ => beam.validate.is_reg dst
+    | beam.BeamArg.YReg _ => beam.validate.is_reg dst
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => beam.validate.is_reg dst
+    | beam.BeamArg.LiteralRef _ => beam.validate.is_reg dst
+    | beam.BeamArg.FloatBits _ => beam.validate.is_reg dst
+    | beam.BeamArg.List _ => beam.validate.is_reg dst
+    | beam.BeamArg.AllocList _ => beam.validate.is_reg dst
+    | beam.BeamArg.TypedReg _ _ _ => beam.validate.is_reg dst
+    | beam.BeamArg.Unsigned _ => beam.validate.is_reg dst
+    | beam.BeamArg.Nil => beam.validate.is_reg beam.BeamArg.Nil
+    | beam.BeamArg.Char _ => beam.validate.is_reg dst
+  | beam.BeamArg.Label _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.LiteralRef _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok true
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.FloatBits _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.List _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.AllocList _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.Unsigned _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.Nil =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg beam.BeamArg.Nil
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+  | beam.BeamArg.Char _ =>
+    match dst with
+    | beam.BeamArg.LiteralInt _ => ok false
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom _ => ok false
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ =>
+      let b ← beam.validate.is_reg src
+      if b
+      then ok true
+      else ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok false
+    | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::real_fail]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.real_fail (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label i => match i with
+                            | 0#uscalar => ok false
+                            | _ => ok true
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::validate::no_fail]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.no_fail (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label i => match i with
+                            | 0#uscalar => ok true
+                            | _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::beam::opcodes::OP_GET_RECORD_FIELD]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_GET_RECORD_FIELD : Std.U16 := 191#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_MATCH]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_BS_MATCH : Std.U16 := 182#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_START_MATCH4]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_START_MATCH4 : Std.U16 := 170#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_SKIP_UTF32]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_SKIP_UTF32 : Std.U16 := 143#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_GET_UTF32]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_GET_UTF32 : Std.U16 := 142#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_SKIP_UTF16]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_SKIP_UTF16 : Std.U16 := 141#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_GET_UTF16]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_GET_UTF16 : Std.U16 := 140#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_SKIP_UTF8]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_SKIP_UTF8 : Std.U16 := 139#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_GET_UTF8]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_GET_UTF8 : Std.U16 := 138#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_SKIP_BITS2]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_SKIP_BITS2 : Std.U16 := 120#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_GET_BINARY2]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_GET_BINARY2 : Std.U16 := 119#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_GET_FLOAT2]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_GET_FLOAT2 : Std.U16 := 118#u16
+
+/-- [beamc_core::beam::opcodes::OP_BS_GET_INTEGER2]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_BS_GET_INTEGER2 : Std.U16 := 117#u16
+
+/-- [beamc_core::beam::opcodes::OP_FNEGATE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FNEGATE : Std.U16 := 102#u16
+
+/-- [beamc_core::beam::opcodes::OP_FDIV]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FDIV : Std.U16 := 101#u16
+
+/-- [beamc_core::beam::opcodes::OP_FMUL]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FMUL : Std.U16 := 100#u16
+
+/-- [beamc_core::beam::opcodes::OP_FSUB]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FSUB : Std.U16 := 99#u16
+
+/-- [beamc_core::beam::opcodes::OP_FADD]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FADD : Std.U16 := 98#u16
+
+/-- [beamc_core::beam::opcodes::OP_FMOVE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_FMOVE : Std.U16 := 96#u16
+
+/-- [beamc_core::beam::opcodes::OP_SET_TUPLE_ELEMENT]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def beam.opcodes.OP_SET_TUPLE_ELEMENT : Std.U16 := 67#u16
+
+/-- [beamc_core::beam::opcodes::OP_MOVE]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_MOVE : Std.U16 := 64#u16
+
+/-- [beamc_core::beam::validate::fragment_shape_ok]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.fragment_shape_ok
+  (m : beam.BeamModule) (ins : beam.BeamInstr) : Result Bool := do
+  if ins.opcode = beam.opcodes.OP_FMOVE
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 0#usize
+    let ba1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 1#usize
+    beam.validate.fmove_ok ba ba1
+  else
+    if ins.opcode = beam.opcodes.OP_FADD
+    then
+      let ba ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamArg) ins.args 0#usize
+      beam.validate.no_fail ba
+    else
+      if ins.opcode = beam.opcodes.OP_FSUB
+      then
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) ins.args 0#usize
+        beam.validate.no_fail ba
+      else
+        if ins.opcode = beam.opcodes.OP_FMUL
+        then
+          let ba ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.BeamArg) ins.args 0#usize
+          beam.validate.no_fail ba
+        else
+          if ins.opcode = beam.opcodes.OP_FDIV
+          then
+            let ba ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                beam.BeamArg) ins.args 0#usize
+            beam.validate.no_fail ba
+          else
+            if ins.opcode = beam.opcodes.OP_FNEGATE
+            then
+              let ba ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  beam.BeamArg) ins.args 0#usize
+              beam.validate.no_fail ba
+            else
+              if ins.opcode = beam.opcodes.OP_SET_TUPLE_ELEMENT
+              then
+                let ba ←
+                  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                    beam.BeamArg) ins.args 1#usize
+                beam.validate.is_reg ba
+              else
+                if ins.opcode = beam.opcodes.OP_GET_RECORD_FIELD
+                then
+                  let ba ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      beam.BeamArg) ins.args 2#usize
+                  let ba1 ←
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      beam.BeamArg) ins.args 3#usize
+                  beam.validate.record_field_ok ba ba1
+                else
+                  if ins.opcode = beam.opcodes.OP_BS_GET_FLOAT2
+                  then
+                    let ba ←
+                      alloc.vec.Vec.index
+                        (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+                        ins.args 0#usize
+                    let b ← beam.validate.real_fail ba
+                    if b
+                    then
+                      let ba1 ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+                          ins.args 1#usize
+                      let b1 ← beam.validate.is_reg ba1
+                      if b1
+                      then
+                        let ba2 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            beam.BeamArg) ins.args 5#usize
+                        beam.validate.flags_ok m ba2
+                      else ok false
+                    else ok false
+                  else
+                    if ins.opcode = beam.opcodes.OP_BS_GET_UTF8
+                    then
+                      let ba ←
+                        alloc.vec.Vec.index
+                          (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+                          ins.args 0#usize
+                      let b ← beam.validate.real_fail ba
+                      if b
+                      then
+                        let ba1 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            beam.BeamArg) ins.args 1#usize
+                        beam.validate.is_reg ba1
+                      else ok false
+                    else
+                      if ins.opcode = beam.opcodes.OP_BS_SKIP_UTF8
+                      then
+                        let ba ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice
+                            beam.BeamArg) ins.args 0#usize
+                        let b ← beam.validate.real_fail ba
+                        if b
+                        then
+                          let ba1 ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              beam.BeamArg) ins.args 1#usize
+                          beam.validate.is_reg ba1
+                        else ok false
+                      else
+                        if ins.opcode = beam.opcodes.OP_BS_GET_UTF16
+                        then
+                          let ba ←
+                            alloc.vec.Vec.index
+                              (core.slice.index.SliceIndexUsizeSlice
+                              beam.BeamArg) ins.args 0#usize
+                          let b ← beam.validate.real_fail ba
+                          if b
+                          then
+                            let ba1 ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                beam.BeamArg) ins.args 1#usize
+                            let b1 ← beam.validate.is_reg ba1
+                            if b1
+                            then
+                              let ba2 ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  beam.BeamArg) ins.args 3#usize
+                              beam.validate.flags_ok m ba2
+                            else ok false
+                          else ok false
+                        else
+                          if ins.opcode = beam.opcodes.OP_BS_SKIP_UTF16
+                          then
+                            let ba ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                beam.BeamArg) ins.args 0#usize
+                            let b ← beam.validate.real_fail ba
+                            if b
+                            then
+                              let ba1 ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  beam.BeamArg) ins.args 1#usize
+                              let b1 ← beam.validate.is_reg ba1
+                              if b1
+                              then
+                                let ba2 ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    beam.BeamArg) ins.args 3#usize
+                                beam.validate.flags_ok m ba2
+                              else ok false
+                            else ok false
+                          else
+                            if ins.opcode = beam.opcodes.OP_BS_GET_UTF32
+                            then
+                              let ba ←
+                                alloc.vec.Vec.index
+                                  (core.slice.index.SliceIndexUsizeSlice
+                                  beam.BeamArg) ins.args 0#usize
+                              let b ← beam.validate.real_fail ba
+                              if b
+                              then
+                                let ba1 ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    beam.BeamArg) ins.args 1#usize
+                                let b1 ← beam.validate.is_reg ba1
+                                if b1
+                                then
+                                  let ba2 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 3#usize
+                                  beam.validate.flags_ok m ba2
+                                else ok false
+                              else ok false
+                            else
+                              if ins.opcode = beam.opcodes.OP_BS_SKIP_UTF32
+                              then
+                                let ba ←
+                                  alloc.vec.Vec.index
+                                    (core.slice.index.SliceIndexUsizeSlice
+                                    beam.BeamArg) ins.args 0#usize
+                                let b ← beam.validate.real_fail ba
+                                if b
+                                then
+                                  let ba1 ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 1#usize
+                                  let b1 ← beam.validate.is_reg ba1
+                                  if b1
+                                  then
+                                    let ba2 ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        beam.BeamArg) ins.args 3#usize
+                                    beam.validate.flags_ok m ba2
+                                  else ok false
+                                else ok false
+                              else
+                                if ins.opcode = beam.opcodes.OP_BS_START_MATCH4
+                                then
+                                  let ba ←
+                                    alloc.vec.Vec.index
+                                      (core.slice.index.SliceIndexUsizeSlice
+                                      beam.BeamArg) ins.args 0#usize
+                                  beam.validate.start_match_fail_ok m ba
+                                else
+                                  if ins.opcode =
+                                    beam.opcodes.OP_BS_GET_INTEGER2
+                                  then
+                                    let ba ←
+                                      alloc.vec.Vec.index
+                                        (core.slice.index.SliceIndexUsizeSlice
+                                        beam.BeamArg) ins.args 5#usize
+                                    beam.validate.flags_ok m ba
+                                  else
+                                    if ins.opcode =
+                                      beam.opcodes.OP_BS_GET_BINARY2
+                                    then
+                                      let ba ←
+                                        alloc.vec.Vec.index
+                                          (core.slice.index.SliceIndexUsizeSlice
+                                          beam.BeamArg) ins.args 5#usize
+                                      beam.validate.flags_ok m ba
+                                    else
+                                      if ins.opcode =
+                                        beam.opcodes.OP_BS_SKIP_BITS2
+                                      then
+                                        let ba ←
+                                          alloc.vec.Vec.index
+                                            (core.slice.index.SliceIndexUsizeSlice
+                                            beam.BeamArg) ins.args 4#usize
+                                        beam.validate.flags_ok m ba
+                                      else
+                                        if ins.opcode =
+                                          beam.opcodes.OP_BS_CREATE_BIN
+                                        then
+                                          let ba ←
+                                            alloc.vec.Vec.index
+                                              (core.slice.index.SliceIndexUsizeSlice
+                                              beam.BeamArg) ins.args 5#usize
+                                          match ba with
+                                          | beam.BeamArg.LiteralInt _ =>
+                                            ok false
+                                          | beam.BeamArg.BigInt _ => ok false
+                                          | beam.BeamArg.Atom _ => ok false
+                                          | beam.BeamArg.XReg _ => ok false
+                                          | beam.BeamArg.YReg _ => ok false
+                                          | beam.BeamArg.FReg _ => ok false
+                                          | beam.BeamArg.Label _ => ok false
+                                          | beam.BeamArg.LiteralRef _ =>
+                                            ok false
+                                          | beam.BeamArg.FloatBits _ =>
+                                            ok false
+                                          | beam.BeamArg.List s =>
+                                            let s1 := alloc.vec.Vec.deref s
+                                            beam.validate.segments_ok m s1
+                                          | beam.BeamArg.AllocList _ =>
+                                            ok false
+                                          | beam.BeamArg.TypedReg _ _ _ =>
+                                            ok false
+                                          | beam.BeamArg.Unsigned _ => ok false
+                                          | beam.BeamArg.Nil => ok false
+                                          | beam.BeamArg.Char _ => ok false
+                                        else
+                                          if ins.opcode =
+                                            beam.opcodes.OP_BS_MATCH
+                                          then
+                                            let ba ←
+                                              alloc.vec.Vec.index
+                                                (core.slice.index.SliceIndexUsizeSlice
+                                                beam.BeamArg) ins.args 2#usize
+                                            match ba with
+                                            | beam.BeamArg.LiteralInt _ =>
+                                              ok false
+                                            | beam.BeamArg.BigInt _ => ok false
+                                            | beam.BeamArg.Atom _ => ok false
+                                            | beam.BeamArg.XReg _ => ok false
+                                            | beam.BeamArg.YReg _ => ok false
+                                            | beam.BeamArg.FReg _ => ok false
+                                            | beam.BeamArg.Label _ => ok false
+                                            | beam.BeamArg.LiteralRef _ =>
+                                              ok false
+                                            | beam.BeamArg.FloatBits _ =>
+                                              ok false
+                                            | beam.BeamArg.List c =>
+                                              let s := alloc.vec.Vec.deref c
+                                              beam.validate.match_commands_ok m
+                                                s
+                                            | beam.BeamArg.AllocList _ =>
+                                              ok false
+                                            | beam.BeamArg.TypedReg _ _ _ =>
+                                              ok false
+                                            | beam.BeamArg.Unsigned _ =>
+                                              ok false
+                                            | beam.BeamArg.Nil => ok false
+                                            | beam.BeamArg.Char _ => ok false
+                                          else
+                                            if ins.opcode =
+                                              beam.opcodes.OP_MOVE
+                                            then
+                                              let ba ←
+                                                alloc.vec.Vec.index
+                                                  (core.slice.index.SliceIndexUsizeSlice
+                                                  beam.BeamArg) ins.args
+                                                  1#usize
+                                              match ba with
+                                              | beam.BeamArg.LiteralInt _ =>
+                                                ok false
+                                              | beam.BeamArg.BigInt _ =>
+                                                ok false
+                                              | beam.BeamArg.Atom _ => ok false
+                                              | beam.BeamArg.XReg _ => ok true
+                                              | beam.BeamArg.YReg _ => ok true
+                                              | beam.BeamArg.FReg _ => ok false
+                                              | beam.BeamArg.Label _ =>
+                                                ok false
+                                              | beam.BeamArg.LiteralRef _ =>
+                                                ok false
+                                              | beam.BeamArg.FloatBits _ =>
+                                                ok false
+                                              | beam.BeamArg.List _ => ok false
+                                              | beam.BeamArg.AllocList _ =>
+                                                ok false
+                                              | beam.BeamArg.TypedReg _ _ _ =>
+                                                ok false
+                                              | beam.BeamArg.Unsigned _ =>
+                                                ok false
+                                              | beam.BeamArg.Nil => ok false
+                                              | beam.BeamArg.Char _ => ok false
+                                            else ok true
+
+/-- [beamc_core::beam::validate::first_unshaped]: loop 0:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+@[rust_loop]
+def beam.validate.first_unshaped_loop
+  (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
+  (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry)
+  (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry)
+  (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32)
+  (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry)
+  (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String)
+  (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8)
+  (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (bad : Std.Usize)
+  (i4 : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i5 := alloc.vec.Vec.len v8
+  if i4 < i5
+  then
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.BeamInstr) v8 i4
+    let b ←
+      beam.validate.fragment_shape_ok
+        {
+          «name» := s,
+          atoms := v,
+          exports := v1,
+          imports := v2,
+          funs := v3,
+          literals := v4,
+          records := v5,
+          lines := v6,
+          type_chunk := v7,
+          code := v8,
+          max_opcode := i,
+          label_count := i1,
+          function_count := i2,
+          locals := v9,
+          strings := v10,
+          line_files := v11,
+          meta_chunk := v12,
+          attr_chunk := v13,
+          cinf_chunk := v14,
+          on_load := o,
+          nifs := v15,
+          code_format := i3
+        } bi
+    if b
+    then
+      let i6 ← i4 + 1#usize
+      beam.validate.first_unshaped_loop s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9
+        v10 v11 v12 v13 v14 o v15 i3 bad i6
+    else
+      let i6 := alloc.vec.Vec.len v8
+      beam.validate.first_unshaped_loop s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9
+        v10 v11 v12 v13 v14 o v15 i3 i4 i6
+  else ok bad
+partial_fixpoint
+
+/-- [beamc_core::beam::validate::first_unshaped]:
+    Source: 'crates/beamc-core/src/beam/validate.rs' -/
+def beam.validate.first_unshaped (m : beam.BeamModule) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len m.code
+  beam.validate.first_unshaped_loop m.name m.atoms m.exports m.imports 
+    m.funs m.literals m.records m.lines m.type_chunk m.code m.max_opcode
+    m.label_count m.function_count m.locals m.strings m.line_files m.meta_chunk
+    m.attr_chunk m.cinf_chunk m.on_load m.nifs m.code_format bad 0#usize
+
 /-- [beamc_core::beam::validate::first_repeated_fields]: loop 1:
     Source: 'crates/beamc-core/src/beam/validate.rs' -/
 @[rust_loop]
@@ -15133,7 +16863,17 @@ def beam.validate.check_fragment
         let i2 ← lift (UScalar.cast .U64 r)
         let ce ← beam.derr_n (toStr "record field name repeated") i2
         ok (core.result.Result.Err ce)
-      else ok (core.result.Result.Ok ())
+      else
+        let u ← beam.validate.first_unshaped m
+        let i2 := alloc.vec.Vec.len m.code
+        if u < i2
+        then
+          let i3 ← lift (UScalar.cast .U64 u)
+          let ce ←
+            beam.derr_n (toStr
+              "operand shape outside the certified fragment at instruction") i3
+          ok (core.result.Result.Err ce)
+        else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::beam::check_fragment]: loop 0:
     Source: 'crates/beamc-core/src/beam/mod.rs'
