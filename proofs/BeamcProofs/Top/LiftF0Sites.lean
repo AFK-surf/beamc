@@ -864,25 +864,21 @@ theorem tail_builtin_returned {runtime : Runtime World} {source : LiftGuard.Sour
     (builtin : source.tables.exports m f values.length = .builtin)
     (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (step : LiftGuard.sourceStep runtime source s = .next events s') :
-    ∃ value world, runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
-      (.returned value, world) := by
+    ∃ value world trace, runtime.bifStep s.process.world s.currentModule m f values =
+      (.returned value, world, trace) := by
   rw [beam] at step
   obtain ⟨_, step⟩ := prepend_next step
   obtain ⟨_, step⟩ := prepend_next step
-  cases invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) with
-  | mk outcome world =>
+  cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+  | mk outcome rest =>
+    obtain ⟨world, trace⟩ := rest
     cases outcome with
-    | returned value => exact ⟨value, world, rfl⟩
+    | returned value => exact ⟨value, world, trace, rfl⟩
     | raised exc =>
       exfalso
       have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule m f values =
-          (.raised exc, { (s.charge runtime 1).2.process with world },
-            (BifRequest.at runtime.atoms s.currentModule m f values).event (.raised exc)) := by
-        unfold Runtime.callBif
-        change (let (outcome, world) := runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values)
-          (outcome, { (s.charge runtime 1).2.process with world },
-            (BifRequest.at runtime.atoms s.currentModule m f values).event outcome)) = _
-        rw [invoked]
+          (.raised exc, { (s.charge runtime 1).2.process with world }, trace) :=
+        Runtime.callBif_of_bifStep invoked
       simp only [invokeExport, builtin, callResult] at step
       obtain ⟨_, step⟩ := prepend_next step
       exact raise_exits (s := { (s.charge runtime 1).2 with process := { (s.charge runtime 1).2.process with world } })
@@ -962,7 +958,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
       site.registers byte arity).trans sourceRead
     rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, _⟩
     · rw [← width] at sourceBuiltin targetBuiltin
-      obtain ⟨value, world, invoked⟩ := tail_builtin_returned beam sourceBuiltin clear stackClear step
+      obtain ⟨value, world, trace, invoked⟩ := tail_builtin_returned beam sourceBuiltin clear stackClear step
       exact ⟨none, .importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin
         sameModule invoked⟩
     · rw [← width] at sourceUndefined

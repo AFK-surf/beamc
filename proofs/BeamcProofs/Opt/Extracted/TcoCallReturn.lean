@@ -317,27 +317,25 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
     have hmod1 : s1.currentModule = t1.currentModule := by simp [State.currentModule, hfrEqS, hfrEqT, hmod]
     have hpeq := sameProcess_eq_with_reds hproc
     have hworld : s1.process.world = t1.process.world := by rw [hpeq]
-    cases hinv : runtime.invokeBif t1.process.world
-        (BifRequest.at runtime.atoms t1.currentModule modA funA vals) with
-    | mk outcome world' =>
+    cases hinv : runtime.bifStep t1.process.world t1.currentModule modA funA vals with
+    | mk outcome rest =>
+      obtain ⟨world', evs⟩ := rest
       have hcbS : runtime.callBif s1.process s1.currentModule modA funA vals =
-          (outcome, { s1.process with world := world' },
-           (BifRequest.at runtime.atoms t1.currentModule modA funA vals).event outcome) := by
-        simp only [Runtime.callBif, hmod1, hworld, hinv]
+          (outcome, { s1.process with world := world' }, evs) := by
+        rw [hmod1]
+        exact Runtime.callBif_of_bifStep (by rw [hworld]; exact hinv)
       have hcbT : runtime.callBif t1.process t1.currentModule modA funA vals =
-          (outcome, { t1.process with world := world' },
-           (BifRequest.at runtime.atoms t1.currentModule modA funA vals).event outcome) := by
-        simp only [Runtime.callBif, hinv]
-      set ev := (BifRequest.at runtime.atoms t1.currentModule modA funA vals).event outcome
+          (outcome, { t1.process with world := world' }, evs) :=
+        Runtime.callBif_of_bifStep hinv
       have hproc' : SameProcess { s1.process with world := world' } { t1.process with world := world' } :=
         sameProcess_withWorld hproc world'
       cases outcome with
       | raised exc =>
         have hS : FullSsa.step runtime source s =
-            (({ s1 with process := { s1.process with world := world' } }).raise exc).prepend (preS ++ [ev]) := by
+            (({ s1 with process := { s1.process with world := world' } }).raise exc).prepend (preS ++ evs) := by
           rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]
         have hT : FullSsa.step runtime target t =
-            (({ t1 with process := { t1.process with world := world' } }).raise exc).prepend (preT ++ [ev]) := by
+            (({ t1 with process := { t1.process with world := world' } }).raise exc).prepend (preT ++ evs) := by
           rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]
         exact env.tco_raise_step runtime hS hT
           (by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, hpre])
@@ -346,10 +344,10 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
         cases hmode with
         | tail =>
           have hS : FullSsa.step runtime source s =
-              (returnValues { s1 with process := { s1.process with world := world' } } [val]).prepend (preS ++ [ev]) := by
+              (returnValues { s1 with process := { s1.process with world := world' } } [val]).prepend (preS ++ evs) := by
             rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]; rfl
           have hT : FullSsa.step runtime target t =
-              (returnValues { t1 with process := { t1.process with world := world' } } [val]).prepend (preT ++ [ev]) := by
+              (returnValues { t1 with process := { t1.process with world := world' } } [val]).prepend (preT ++ evs) := by
             rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl
           exact env.tco_returnValues_step runtime hS hT
             (by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, hpre])
@@ -359,11 +357,11 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
           · simp [RegFile.writeMany] at hnT
           · simp only [Option.getD, RegFile.writeMany, Option.some.injEq] at hsS hsT
             subst rS; subst rT
-            have hS : FullSsa.step runtime source s = .next ((preS ++ [ev]) ++ [])
+            have hS : FullSsa.step runtime source s = .next ((preS ++ evs) ++ [])
                 (({ s1 with process := { s1.process with world := world' } }).advance.withRegs
                   (s1.frame.regs.write dstS val)) := by
               rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]; rfl
-            have hT : FullSsa.step runtime target t = .next ((preT ++ [ev]) ++ [])
+            have hT : FullSsa.step runtime target t = .next ((preT ++ evs) ++ [])
                 (({ t1 with process := { t1.process with world := world' } }).advance.withRegs
                   (t1.frame.regs.write dstT val)) := by
               rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl
@@ -400,11 +398,11 @@ theorem tco_invokeExport_step {World : Type} (runtime : Runtime World)
                   · simp [RegFile.writeMany] at hnT
                   · simp only [Option.getD, RegFile.writeMany, Option.some.injEq] at hsS hsT
                     subst rS; subst rT
-                    have hS : FullSsa.step runtime source s = .next ((preS ++ [ev]) ++ [])
+                    have hS : FullSsa.step runtime source s = .next ((preS ++ evs) ++ [])
                         (({ s1 with process := { s1.process with world := world' } }).advance.withRegs
                           (s1.frame.regs.write dS val)) := by
                       rw [hstepS]; simp only [invokeExport, expS, hcbS, tracedStep_prepend_prepend]; rfl
-                    have hT : FullSsa.step runtime target t = .next ((preT ++ [ev]) ++ [])
+                    have hT : FullSsa.step runtime target t = .next ((preT ++ evs) ++ [])
                         (({ t1 with process := { t1.process with world := world' } }).advance.withRegs
                           (t1.frame.regs.write dT val)) := by
                       rw [hstepT]; simp only [invokeExport, expT, hcbT, tracedStep_prepend_prepend]; rfl

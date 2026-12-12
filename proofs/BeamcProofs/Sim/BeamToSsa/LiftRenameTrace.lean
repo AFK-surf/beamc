@@ -82,17 +82,17 @@ theorem PrimCompatible.call_bif {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     PrimCompatible rename runtime caller p args (.callBif m f) (.callBif m f) worldMap := by
   have calls := call_bif_renamed compat p caller m f args
-  let finish (reply : BifOutcome × Process World × Event) : PrimOutcome World :=
+  let finish (reply : BifOutcome × Process World × Trace) : PrimOutcome World :=
     let (result, updated, emitted) := reply
     match result with
-    | .returned v => .values [v] updated [emitted]
-    | .raised exc => .failed exc updated [emitted]
+    | .returned v => .values [v] updated emitted
+    | .raised exc => .failed exc updated emitted
   change finish (runtime.callBif (processWith rename worldMap p) caller m f (values rename args)) =
     primOutcome rename worldMap (finish (runtime.callBif p caller m f args))
   generalize runtime.callBif p caller m f args = reply at calls ⊢
   obtain ⟨result, updated, emitted⟩ := reply
   change runtime.callBif (processWith rename worldMap p) caller m f (values rename args) =
-    (bifOutcome rename result, processWith rename worldMap updated, event rename emitted) at calls
+    (bifOutcome rename result, processWith rename worldMap updated, trace rename emitted) at calls
   rw [calls]
   cases result <;> rfl
 

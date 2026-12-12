@@ -7,30 +7,8 @@ open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok)
 open FactsProofs (gamma)
 open Spec (FullVal fixMin fixMax)
+export Spec (intLand intLor intXor intBnot)
 
-/-- Two's-complement arbitrary-precision bitwise AND on `Int` (Erlang `band`). -/
-def intLand : Int → Int → Int
-  | .ofNat m, .ofNat n => .ofNat (m &&& n)
-  | .ofNat m, .negSucc n => .ofNat (Nat.ldiff m n)
-  | .negSucc m, .ofNat n => .ofNat (Nat.ldiff n m)
-  | .negSucc m, .negSucc n => .negSucc (m ||| n)
-
-/-- Two's-complement arbitrary-precision bitwise OR on `Int` (Erlang `bor`). -/
-def intLor : Int → Int → Int
-  | .ofNat m, .ofNat n => .ofNat (m ||| n)
-  | .ofNat m, .negSucc n => .negSucc (Nat.ldiff n m)
-  | .negSucc m, .ofNat n => .negSucc (Nat.ldiff m n)
-  | .negSucc m, .negSucc n => .negSucc (m &&& n)
-
-/-- Two's-complement arbitrary-precision bitwise XOR on `Int` (Erlang `bxor`). -/
-def intXor : Int → Int → Int
-  | .ofNat m, .ofNat n => .ofNat (m ^^^ n)
-  | .ofNat m, .negSucc n => .negSucc (m ^^^ n)
-  | .negSucc m, .ofNat n => .negSucc (m ^^^ n)
-  | .negSucc m, .negSucc n => .ofNat (m ^^^ n)
-
-/-- Two's-complement bitwise NOT on `Int` (Erlang `bnot`). -/
-def intBnot (x : Int) : Int := -x - 1
 
 /-- Exact Erlang integer shift semantics (`bsl`): positive shifts multiply by
 `2^k`, negative shifts floor-divide by `2^(-k)` (arithmetic shift right). -/

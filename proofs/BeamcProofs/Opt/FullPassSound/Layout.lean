@@ -422,7 +422,7 @@ theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exp
     obtain ⟨outcome, process, event⟩ := runtime.callBif state.process state.currentModule modAtom funAtom args
     let updated := { state with process }
     rw [layout.prepend]
-    apply congrArg (TracedStep.prepend [event])
+    apply congrArg (TracedStep.prepend event)
     cases outcome with
     | raised exception => exact layout.raise updated exception
     | returned value =>

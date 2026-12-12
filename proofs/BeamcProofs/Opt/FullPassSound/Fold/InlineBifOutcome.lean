@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.BitwiseFacts
+import BeamcProofs.Spec.PureBif
 
 /-! # Inline BIF outcomes
 
@@ -33,119 +34,9 @@ open BeamcCore.Opt
 open Spec (FullVal BifOutcome fixMax intFits bigArityMax atomBadarg atomBadarith atomSystemLimit
   numberDouble)
 
-/-- The exception `error:Reason`. The stack trace is always `.nil`: stack traces are outside
-what the reference semantics compares (the differentials drop them before comparing, SPEC-OTP
-`STACKTRACE-NIL`), and every BIF oracle of the spec gives `.nil`. -/
-def bifError (reason : Nat) : BifOutcome := .raised ⟨.error, .atom reason, .nil⟩
-
-/-- An integer result: returned when it is an integer term, `system_limit` otherwise. -/
-def intOutcome (n : Int) : BifOutcome :=
-  if intFits n then .returned (.int n) else bifError atomSystemLimit
-
-/-- The size of an object in memory. It is a fixnum for every object a 64-bit address space can
-hold (2^59 elements or bits need 2^56 bytes or more), and production's fact transfer relies on
-that (`facts.rs`: `TupleSize | ByteSize | BitSize` give `SmallInt { lo: 0, hi: FIX_MAX }`). A
-larger size is not representable as a fixnum and raises `system_limit`; OTP never meets it. -/
-def sizeOutcome (n : Nat) : BifOutcome :=
-  if (n : Int) ≤ fixMax then intOutcome n else bifError atomSystemLimit
-
-/-- `x bsl k` (`bsr` is `x bsl -k`). A left shift of a non-zero `x` by at least
-`64 * bigArityMax` bits has a magnitude of at least `2 ^ (64 * bigArityMax)`, so it raises
-`system_limit` without computing it. A right shift by more than the bit length of `x` gives 0 or
--1. Otherwise the power is taken in `Nat` (GMP in compiled code). -/
-def shiftOutcome (x k : Int) : BifOutcome :=
-  if x = 0 then .returned (.int 0)
-  else if 0 ≤ k then
-    if 64 * bigArityMax ≤ k.toNat then bifError atomSystemLimit
-    else intOutcome (x * ((2 ^ k.toNat : Nat) : Int))
-  else if x.natAbs.log2 < (-k).toNat then .returned (.int (if x < 0 then -1 else 0))
-  else intOutcome (x.fdiv ((2 ^ (-k).toNat : Nat) : Int))
-
-/-- An integer operation on two integers; any other operand raises `badarith`. -/
-def intBinOutcome (f : Int → Int → BifOutcome) : List FullVal → BifOutcome
-  | [.int x, .int y] => f x y
-  | _ => bifError atomBadarith
-
-/-- `element/2`: the `index`-th element (1-based) of a tuple. -/
-def elementOutcome : List FullVal → BifOutcome
-  | [.int index, .tuple elems] =>
-    if 1 ≤ index then
-      match elems[(index - 1).toNat]? with
-      | some value => .returned value
-      | none => bifError atomBadarg
-    else bifError atomBadarg
-  | _ => bifError atomBadarg
-
-def tupleSizeOutcome : List FullVal → BifOutcome
-  | [.tuple elems] => sizeOutcome elems.length
-  | _ => bifError atomBadarg
-
-def hdOutcome : List FullVal → BifOutcome
-  | [.cons head _] => .returned head
-  | _ => bifError atomBadarg
-
-def tlOutcome : List FullVal → BifOutcome
-  | [.cons _ tail] => .returned tail
-  | _ => bifError atomBadarg
-
-def byteSizeOutcome : List FullVal → BifOutcome
-  | [.bitstring slice] => sizeOutcome ((slice.bits.length + 7) / 8)
-  | _ => bifError atomBadarg
-
-def bitSizeOutcome : List FullVal → BifOutcome
-  | [.bitstring slice] => sizeOutcome slice.bits.length
-  | _ => bifError atomBadarg
-
-/-- The result of `math:sqrt` on a double: `badarith` unless it is a float (`erl_math.c`). -/
-def sqrtOfDouble (bits : UInt64) : BifOutcome :=
-  if Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 ∧
-      0 ≤ Sim.F64.decoded (BitVec.ofNat 64 bits.toNat) then
-    .returned (.floatBits (UInt64.ofNat (Sim.F64.sqrtWord (BitVec.ofNat 64 bits.toNat)).toNat))
-  else bifError atomBadarith
-
-/-- `math:sqrt/1`: a non-number is `badarg`, a bignum without a double `badarith`. -/
-def sqrtOutcome : List FullVal → BifOutcome
-  | [operand] =>
-    match numberDouble operand with
-    | some (some bits) => sqrtOfDouble bits
-    | some none => bifError atomBadarith
-    | none => bifError atomBadarg
-  | _ => bifError atomBadarg
-
-/-- `trunc/1` of a finite double: the exact integer part (`Sim.F64.trunc`, no rounding). -/
-def truncOutcome : List FullVal → BifOutcome
-  | [.int n] => intOutcome n
-  | [.floatBits bits] =>
-    if Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 then
-      intOutcome (Sim.F64.trunc (BitVec.ofNat 64 bits.toNat))
-    else bifError atomBadarg
-  | _ => bifError atomBadarg
-
-def bnotOutcome : List FullVal → BifOutcome
-  | [.int x] => intOutcome (intBnot x)
-  | _ => bifError atomBadarith
-
-/-- The reference outcome of an inline BIF on its arguments. -/
-def inlineBifOutcome (intrinsic : ssa.InlineBif) (arguments : List FullVal) : BifOutcome :=
-  match intrinsic with
-  | .Element => elementOutcome arguments
-  | .TupleSize => tupleSizeOutcome arguments
-  | .Hd => hdOutcome arguments
-  | .Tl => tlOutcome arguments
-  | .ByteSize => byteSizeOutcome arguments
-  | .BitSize => bitSizeOutcome arguments
-  | .MathSqrt => sqrtOutcome arguments
-  | .Trunc => truncOutcome arguments
-  | .Rem =>
-    intBinOutcome (fun x y => if y = 0 then bifError atomBadarith else intOutcome (x.tmod y)) arguments
-  | .Div =>
-    intBinOutcome (fun x y => if y = 0 then bifError atomBadarith else intOutcome (x.tdiv y)) arguments
-  | .Band => intBinOutcome (fun x y => intOutcome (intLand x y)) arguments
-  | .Bor => intBinOutcome (fun x y => intOutcome (intLor x y)) arguments
-  | .Bxor => intBinOutcome (fun x y => intOutcome (intXor x y)) arguments
-  | .Bsl => intBinOutcome shiftOutcome arguments
-  | .Bsr => intBinOutcome (fun x k => shiftOutcome x (-k)) arguments
-  | .Bnot => bnotOutcome arguments
+export Spec (bifError intOutcome sizeOutcome shiftOutcome intBinOutcome elementOutcome
+  tupleSizeOutcome hdOutcome tlOutcome byteSizeOutcome bitSizeOutcome sqrtOfDouble sqrtOutcome
+  truncOutcome bnotOutcome inlineBifOutcome)
 
 /-! ### `shiftOutcome` is `erlangShiftLeft` -/
 

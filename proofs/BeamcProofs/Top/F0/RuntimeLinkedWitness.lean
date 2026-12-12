@@ -39,7 +39,8 @@ theorem echo_agrees {World : Type} (runtime : Runtime World)
     (atoms : runtime.atoms = ⟨25, 33⟩) (tryClause : runtime.tryClauseAtom = 27)
     (exceptionExit : runtime.exceptionExitAtom = 34) (infinity : runtime.infinityAtom = 35)
     (timeoutValue : runtime.timeoutValueAtom = 36) (all : runtime.allAtom = 28)
-    (badfield : runtime.badfieldAtom = 37) (novalue : runtime.novalueAtom = 38) :
+    (badfield : runtime.badfieldAtom = 37) (novalue : runtime.novalueAtom = 38)
+    (atomNames : runtime.atomNames = echoAtoms) :
     RuntimeAtomsAgree echoAtoms runtime where
   erlang := by rw [atoms]; exact Or.inl rfl
   loadNif := by rw [atoms]; exact Or.inl rfl
@@ -50,13 +51,15 @@ theorem echo_agrees {World : Type} (runtime : Runtime World)
   all := by rw [all]; exact Or.inl rfl
   badfield := by rw [badfield]; exact Or.inr ⟨by decide, by decide⟩
   novalue := by rw [novalue]; exact Or.inr ⟨by decide, by decide⟩
+  names := atomNames
 
 /-- Without `load_nif` the runtime's id for it lies past the table too. -/
 theorem no_load_nif_agrees {World : Type} (runtime : Runtime World)
     (atoms : runtime.atoms = ⟨25, 33⟩) (tryClause : runtime.tryClauseAtom = 27)
     (exceptionExit : runtime.exceptionExitAtom = 34) (infinity : runtime.infinityAtom = 35)
     (timeoutValue : runtime.timeoutValueAtom = 36) (all : runtime.allAtom = 28)
-    (badfield : runtime.badfieldAtom = 37) (novalue : runtime.novalueAtom = 38) :
+    (badfield : runtime.badfieldAtom = 37) (novalue : runtime.novalueAtom = 38)
+    (atomNames : runtime.atomNames = echoAtoms.take 33) :
     RuntimeAtomsAgree (echoAtoms.take 33) runtime where
   erlang := by rw [atoms]; exact Or.inl rfl
   loadNif := by rw [atoms]; exact Or.inr ⟨by decide, by decide⟩
@@ -67,6 +70,7 @@ theorem no_load_nif_agrees {World : Type} (runtime : Runtime World)
   all := by rw [all]; exact Or.inl rfl
   badfield := by rw [badfield]; exact Or.inr ⟨by decide, by decide⟩
   novalue := by rw [novalue]; exact Or.inr ⟨by decide, by decide⟩
+  names := atomNames
 
 /-- The relaxed `LoaderAtomsAgree`'s two clauses on the table without `load_nif`. -/
 theorem loader_no_load_nif :

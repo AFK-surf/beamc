@@ -26,6 +26,14 @@ private theorem terminal_erase (trace : Trace) :
   | cons event rest ih =>
     cases event <;> simp [eraseRuntimeEvents, terminalEvents] at ih ⊢ <;> rw [ih]
 
+private theorem bif_trace_terminal {t : Trace}
+    (h : ∀ e ∈ t, ∃ c m f a o, e = Event.evBif c m f a o) : terminalEvents t = [] := by
+  unfold terminalEvents
+  rw [List.filterMap_eq_nil_iff]
+  intro e he
+  obtain ⟨_, _, _, _, _, rfl⟩ := h e he
+  rfl
+
 private def primitiveHasNoTerminal : PrimOutcome World → Prop
   | .values _ _ trace | .failed _ _ trace => terminalEvents trace = []
   | .malformed => True
@@ -73,12 +81,14 @@ private theorem eval_terminal (runtime : Runtime World) (caller : Nat) (process 
   split
   · repeat first | rfl | trivial | split
   · repeat first | rfl | trivial | split
-  · unfold Runtime.callBif
-    dsimp only
-    split <;> rfl
-  · unfold Runtime.callBif
-    dsimp only
-    split <;> rfl
+  · generalize hr : runtime.callBif process caller _ _ _ = r
+    have hb := Runtime.callBif_trace_evBif_of hr
+    obtain ⟨o, u, t⟩ := r
+    cases o <;> exact bif_trace_terminal hb
+  · generalize hr : runtime.callBif process caller _ _ _ = r
+    have hb := Runtime.callBif_trace_evBif_of hr
+    obtain ⟨o, u, t⟩ := r
+    cases o <;> exact bif_trace_terminal hb
   · exact eval_independent_terminal runtime process op args
 
 end
@@ -147,10 +157,12 @@ private theorem invoke_terminal (runtime : Runtime World) (exports : Exports) (s
   unfold invokeExport
   split
   · rfl
-  · unfold Runtime.callBif
+  · generalize hr : runtime.callBif s.process s.currentModule m n args = r
+    have hb := Runtime.callBif_trace_evBif_of hr
+    obtain ⟨o, u, t⟩ := r
     dsimp only
-    apply prepend_terminal rfl
-    split
+    apply prepend_terminal (bif_trace_terminal hb)
+    cases o
     · exact return_call_terminal _ _ _
     · exact raise_terminal _ _
   · exact raise_terminal _ _

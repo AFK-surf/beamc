@@ -44,7 +44,7 @@ private theorem canCopyBif_eval (runtime : Runtime World) (program : Program)
     have erlangAt := names.1.get bounded.1
     have loadNifAt := names.2.get bounded.2
     simp [canCopyPrimitive, erlangAt, loadNifAt, arity] at allowed
-  simp only [Prim.eval, Runtime.callBif, request]
+  simp only [Prim.eval, Runtime.callBif, Runtime.bifStep, request]
 
 /-- The compile-time test uses linked names. The runtime must agree on the
 loader IDs for the test to justify changing the current module, and the call's atom ids must be
