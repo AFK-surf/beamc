@@ -519,13 +519,14 @@ def compile_program_with_loop.body
                   PipelineEndsInst.extra_external ends val1
                 let s := alloc.vec.Vec.deref program_witness.regalloc
                 let s1 := alloc.vec.Vec.deref extra_external
+                let i3 ← lift (mode &&& build_mode.CERTIFIED)
                 let r4 ←
-                  mach.select_and_validate_with_external val1 target s s1
+                  mach.select_and_validate_mode val1 target s s1 (i3 != 0#u64)
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let i3 ← lift (mode &&& build_mode.CERTIFIED)
-                  if i3 != 0#u64
+                  let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                  if i4 != 0#u64
                   then
                     let s2 := alloc.vec.Vec.deref extra_external
                     let mc ←
@@ -543,9 +544,9 @@ def compile_program_with_loop.body
                       let b ← same_strings s4 s5
                       if b
                       then
-                        let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
                         let (r6, ends1) ←
-                          finish_checked PipelineEndsInst ends val2 target (i4
+                          finish_checked PipelineEndsInst ends val2 target (i5
                             != 0#u64)
                         ok (done (r6, ends1))
                       else
@@ -567,9 +568,9 @@ def compile_program_with_loop.body
                     let b ← same_strings s2 s3
                     if b
                     then
-                      let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
                       let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val2 target (i4 !=
+                        finish_checked PipelineEndsInst ends val2 target (i5 !=
                           0#u64)
                       ok (done (r5, ends1))
                     else
@@ -595,13 +596,14 @@ def compile_program_with_loop.body
               let extra_external ← PipelineEndsInst.extra_external ends val1
               let s := alloc.vec.Vec.deref program_witness.regalloc
               let s1 := alloc.vec.Vec.deref extra_external
+              let i3 ← lift (mode &&& build_mode.CERTIFIED)
               let r3 ←
-                mach.select_and_validate_with_external val1 target s s1
+                mach.select_and_validate_mode val1 target s s1 (i3 != 0#u64)
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf3 with
               | core.ops.control_flow.ControlFlow.Continue val2 =>
-                let i3 ← lift (mode &&& build_mode.CERTIFIED)
-                if i3 != 0#u64
+                let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                if i4 != 0#u64
                 then
                   let s2 := alloc.vec.Vec.deref extra_external
                   let mc ←
@@ -618,9 +620,9 @@ def compile_program_with_loop.body
                     let b ← same_strings s4 s5
                     if b
                     then
-                      let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
                       let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val2 target (i4 !=
+                        finish_checked PipelineEndsInst ends val2 target (i5 !=
                           0#u64)
                       ok (done (r5, ends1))
                     else
@@ -642,9 +644,9 @@ def compile_program_with_loop.body
                   let b ← same_strings s2 s3
                   if b
                   then
-                    let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
                     let (r4, ends1) ←
-                      finish_checked PipelineEndsInst ends val2 target (i4 !=
+                      finish_checked PipelineEndsInst ends val2 target (i5 !=
                         0#u64)
                     ok (done (r4, ends1))
                   else
@@ -691,13 +693,14 @@ def compile_program_with_loop.body
                   PipelineEndsInst.extra_external ends val2
                 let s := alloc.vec.Vec.deref program_witness.regalloc
                 let s1 := alloc.vec.Vec.deref extra_external
+                let i3 ← lift (mode &&& build_mode.CERTIFIED)
                 let r4 ←
-                  mach.select_and_validate_with_external val2 target s s1
+                  mach.select_and_validate_mode val2 target s s1 (i3 != 0#u64)
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val3 =>
-                  let i3 ← lift (mode &&& build_mode.CERTIFIED)
-                  if i3 != 0#u64
+                  let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                  if i4 != 0#u64
                   then
                     let s2 := alloc.vec.Vec.deref extra_external
                     let mc ←
@@ -715,9 +718,9 @@ def compile_program_with_loop.body
                       let b ← same_strings s4 s5
                       if b
                       then
-                        let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
                         let (r6, ends1) ←
-                          finish_checked PipelineEndsInst ends val3 target (i4
+                          finish_checked PipelineEndsInst ends val3 target (i5
                             != 0#u64)
                         ok (done (r6, ends1))
                       else
@@ -739,9 +742,9 @@ def compile_program_with_loop.body
                     let b ← same_strings s2 s3
                     if b
                     then
-                      let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
                       let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val3 target (i4 !=
+                        finish_checked PipelineEndsInst ends val3 target (i5 !=
                           0#u64)
                       ok (done (r5, ends1))
                     else
@@ -767,13 +770,14 @@ def compile_program_with_loop.body
               let extra_external ← PipelineEndsInst.extra_external ends val2
               let s := alloc.vec.Vec.deref program_witness.regalloc
               let s1 := alloc.vec.Vec.deref extra_external
+              let i3 ← lift (mode &&& build_mode.CERTIFIED)
               let r3 ←
-                mach.select_and_validate_with_external val2 target s s1
+                mach.select_and_validate_mode val2 target s s1 (i3 != 0#u64)
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf3 with
               | core.ops.control_flow.ControlFlow.Continue val3 =>
-                let i3 ← lift (mode &&& build_mode.CERTIFIED)
-                if i3 != 0#u64
+                let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                if i4 != 0#u64
                 then
                   let s2 := alloc.vec.Vec.deref extra_external
                   let mc ←
@@ -790,9 +794,9 @@ def compile_program_with_loop.body
                     let b ← same_strings s4 s5
                     if b
                     then
-                      let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
                       let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val3 target (i4 !=
+                        finish_checked PipelineEndsInst ends val3 target (i5 !=
                           0#u64)
                       ok (done (r5, ends1))
                     else
@@ -814,9 +818,9 @@ def compile_program_with_loop.body
                   let b ← same_strings s2 s3
                   if b
                   then
-                    let i4 ← lift (mode &&& build_mode.CERTIFIED)
+                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
                     let (r4, ends1) ←
-                      finish_checked PipelineEndsInst ends val3 target (i4 !=
+                      finish_checked PipelineEndsInst ends val3 target (i5 !=
                         0#u64)
                     ok (done (r4, ends1))
                   else

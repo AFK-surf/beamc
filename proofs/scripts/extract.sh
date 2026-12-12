@@ -523,7 +523,7 @@ extract_orch() {
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::LitNode}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
-    --opaque crate::mach::select_and_validate_with_external \
+    --opaque crate::mach::select_and_validate_mode \
     --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
     --opaque crate::mach_verify::linear::check_program_strict \
     --opaque crate::encode::verify::verify_encoded_layout \

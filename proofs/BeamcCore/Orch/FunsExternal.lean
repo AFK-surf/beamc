@@ -72,9 +72,9 @@ def alloc.string.String.Insts.CoreConvertFromShared0Str.from :=
 /-- `ssa::verify::verify_code` (Opt slice). -/
 def ssa.verify.verify_code := BeamcCore.Opt.ssa.verify.verify_code
 
-/-- `mach::select_and_validate_with_external` (Mach slice). -/
-def mach.select_and_validate_with_external :=
-  BeamcCore.Mach.mach.select_and_validate_with_external
+/-- `mach::select_and_validate_mode` (Mach slice). -/
+def mach.select_and_validate_mode :=
+  BeamcCore.Mach.mach.select_and_validate_mode
 
 /-- `mach::match_read::facts::compute_match_ctx_params_with_external` (Mach slice). -/
 def mach.match_read.facts.compute_match_ctx_params_with_external :=
