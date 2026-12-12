@@ -33,6 +33,11 @@ mod bif_fast;
 pub mod bignum;
 pub mod binary;
 mod bulk;
+// Not used by the runtime yet (nor `sys::memory::MmapSource`): the binary payload paths move
+// to it in the next change.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+mod carrier;
 mod closed_world_bifs;
 mod code_reg;
 mod ddll;
