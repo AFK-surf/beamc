@@ -69,7 +69,7 @@ structure EntryLiftFacts {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf
 def EntryLiftF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
     ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (linked : LiftMixed.LinkedLift core f), EntryLiftFacts linked
 
 /-- Offsets of an F0 module: every instruction is one PC wide. -/
@@ -80,7 +80,7 @@ theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.v
 
 /-- **`ENTRY-AGREE-F0`.** -/
 theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique : UniqueIds) : EntryAgreeF0 := by
-  intro World runtime core _ real lifted folded setting allowed input built call process start s boot entryAt
+  intro World runtime core _ real lifted folded setting allowed codeFits input built call process start s boot entryAt
   obtain ⟨spc, sourceExport, rfl⟩ := boot
   obtain ⟨tpc, targetExport, rfl⟩ : ∃ tpc, input.exports call.modAtom call.funAtom call.args.length =
       .function tpc ∧ s = ⟨call.modAtom, tpc⟩ := by
@@ -103,7 +103,7 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
   rw [gid] at infoAt'
   obtain rfl : info = info' := Option.some.inj (infoAt.symm.trans infoAt')
   obtain rfl : linked.input.m = mod := Option.some.inj (moduleAt'.symm.trans modAt)
-  have shape := facts runtime core real lifted folded setting allowed g linked
+  have shape := facts runtime core real lifted folded setting allowed codeFits g linked
   obtain ⟨argsLen, argsWidth, regsEmpty⟩ := shape.setup entry initialized params args before scheduled total
     allocated arguments installed planned jump
   have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, tpc) := by
