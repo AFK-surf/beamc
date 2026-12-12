@@ -1,4 +1,4 @@
-import BeamcProofs.Spec.EventTrace
+import BeamcProofs.Spec.PureBif
 
 namespace BeamcProofs.Spec
 
@@ -105,27 +105,128 @@ structure Runtime (World : Type) where
   defaults serve only programs without native records. -/
   badfieldAtom : Nat := 0
   novalueAtom : Nat := 0
+  /-- The linked atom table, by which `callBif` reads the pure-BIF table (`Spec/PureBif.lean`).
+  Agreement with the loader's table is the premise `InternedAtomsAgree`. The default serves only
+  programs that call no table MFA. -/
+  atomNames : List String := []
   invokeBif : BifOracle World
   /-- The environment resolves pids, ports, registered names and remote destinations. -/
   send : World → EntityId → FullVal → FullVal → BifOutcome × World
   wait : World → EntityId → Option Nat → WaitOutcome × World
 
+/-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
+`inlineBifOutcome`, the world is unchanged and no event is emitted. Every other call asks the
+oracle and emits one `evBif`. The one door to `invokeBif`: FullSsa / source (`callBif`), MachEv's
+BIF rows and the native event edge all call it. -/
+def Runtime.bifStep (runtime : Runtime World) (world : World)
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) : BifOutcome × World × Trace :=
+  match pureBif runtime.atomNames modAtom funAtom args.length with
+  | some intrinsic => (inlineBifOutcome intrinsic args, world, [])
+  | none =>
+    let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
+    let (outcome, next) := runtime.invokeBif world request
+    (outcome, next, [request.event outcome])
+
+/-- A BIF call of a process: `bifStep` on its world. -/
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
-    BifOutcome × Process World × Event :=
-  let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
-  let (outcome, world) := runtime.invokeBif process.world request
-  (outcome, { process with world }, request.event outcome)
+    BifOutcome × Process World × Trace :=
+  let (outcome, world, trace) := runtime.bifStep process.world callerMod modAtom funAtom args
+  (outcome, { process with world }, trace)
+
+theorem Runtime.callBif_bifStep (runtime : Runtime World) (process : Process World)
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    runtime.callBif process callerMod modAtom funAtom args =
+      let (outcome, world, trace) := runtime.bifStep process.world callerMod modAtom funAtom args
+      (outcome, { process with world }, trace) := rfl
+
+theorem Runtime.callBif_of_bifStep {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {outcome : BifOutcome} {world : World}
+    {trace : Trace}
+    (h : runtime.bifStep process.world callerMod modAtom funAtom args = (outcome, world, trace)) :
+    runtime.callBif process callerMod modAtom funAtom args = (outcome, { process with world }, trace) := by
+  rw [Runtime.callBif_bifStep, h]
+
+/-- A BIF call emits nothing (a pure-BIF table MFA) or its `evBif`. -/
+theorem Runtime.bifStep_trace_of {runtime : Runtime World} {world next : World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {outcome : BifOutcome} {trace : Trace}
+    (h : runtime.bifStep world callerMod modAtom funAtom args = (outcome, next, trace)) :
+    trace = [] ∨ trace = [(BifRequest.at runtime.atoms callerMod modAtom funAtom args).event outcome] := by
+  unfold Runtime.bifStep at h
+  split at h
+  · cases h; exact .inl rfl
+  · dsimp only at h
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨rfl, -, rfl⟩ := h
+    exact .inr rfl
+
+theorem Runtime.callBif_pure {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {intrinsic : BeamcCore.Opt.ssa.InlineBif}
+    (h : pureBif runtime.atomNames modAtom funAtom args.length = some intrinsic) :
+    runtime.callBif process callerMod modAtom funAtom args =
+      (inlineBifOutcome intrinsic args, process, []) := by
+  unfold Runtime.callBif Runtime.bifStep
+  rw [h]
+  try rfl
+
+theorem Runtime.callBif_oracle {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal}
+    (h : pureBif runtime.atomNames modAtom funAtom args.length = none) :
+    runtime.callBif process callerMod modAtom funAtom args =
+      let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
+      let (outcome, world) := runtime.invokeBif process.world request
+      (outcome, { process with world }, [request.event outcome]) := by
+  unfold Runtime.callBif Runtime.bifStep
+  rw [h]
+  try rfl
+
+/-- A BIF call leaves the process heap as it was. -/
+theorem Runtime.callBif_heap (runtime : Runtime World) (process : Process World)
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    (runtime.callBif process callerMod modAtom funAtom args).2.1.heap = process.heap := by
+  unfold Runtime.callBif
+  rcases runtime.bifStep process.world callerMod modAtom funAtom args with ⟨outcome, world, trace⟩
+  rfl
+
+/-- A BIF call leaves the reduction counter as it was. -/
+theorem Runtime.callBif_reds (runtime : Runtime World) (process : Process World)
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    (runtime.callBif process callerMod modAtom funAtom args).2.1.reds = process.reds := by
+  unfold Runtime.callBif
+  rcases runtime.bifStep process.world callerMod modAtom funAtom args with ⟨outcome, world, trace⟩
+  rfl
+
+/-- Every event a BIF call emits is an `evBif`. -/
+theorem Runtime.callBif_trace_evBif_of {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {r : BifOutcome × Process World × Trace}
+    (hr : runtime.callBif process callerMod modAtom funAtom args = r) :
+    ∀ e ∈ r.2.2, ∃ c m f a o, e = Event.evBif c m f a o := by
+  subst hr
+  rcases stepped : runtime.bifStep process.world callerMod modAtom funAtom args with
+    ⟨outcome, world, trace⟩
+  rw [Runtime.callBif_of_bifStep stepped]
+  rcases Runtime.bifStep_trace_of stepped with rfl | rfl
+  · simp
+  · simp [BifRequest.event]
 
 theorem Runtime.callBif_refines (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal)
     {contract : World → BifRequest → BifOutcome → World → Prop}
-    (h : OracleRefines runtime.invokeBif contract) :
+    (h : OracleRefines runtime.invokeBif contract)
+    (notPure : pureBif runtime.atomNames modAtom funAtom args.length = none) :
     let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
-    let (outcome, next, event) := runtime.callBif process callerMod modAtom funAtom args
-    contract process.world request outcome next.world ∧ event = request.event outcome := by
-  dsimp [Runtime.callBif]
-  exact ⟨h _ _, rfl⟩
+    let result := runtime.callBif process callerMod modAtom funAtom args
+    contract process.world request result.1 result.2.1.world ∧
+      result.2.2 = [request.event result.1] := by
+  intro request result
+  have valid := h process.world request
+  have called : result = ((runtime.invokeBif process.world request).1,
+      { process with world := (runtime.invokeBif process.world request).2 },
+      [request.event (runtime.invokeBif process.world request).1]) := by
+    show runtime.callBif process callerMod modAtom funAtom args = _
+    rw [Runtime.callBif_oracle notPure]
+  rw [called]
+  exact ⟨valid, rfl⟩
 
 structure RecordLayout where
   modAtom : Nat

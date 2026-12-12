@@ -723,11 +723,11 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
         have ⟨hhS, hhT⟩ := unboxFrameRel_handlers env hrel.frame
         have ⟨hsS, hsT⟩ := unboxStack_handlers env hrel.stack
         have hS' : FullSsa.step runtime source s =
-            TracedStep.done (preTr ++ [ev, .evExit exc]) (.exited exc) := by
+            TracedStep.done (preTr ++ (ev ++ [.evExit exc])) (.exited exc) := by
           have hr := raise_eq_done (s := { s1 with process := proc' }) (exc := exc) hhS hsS
           simpa [hr, TracedStep.prepend, List.append_assoc] using hS
         have hT' : FullSsa.step runtime target t =
-            TracedStep.done (preTr ++ [ev, .evExit exc]) (.exited exc) := by
+            TracedStep.done (preTr ++ (ev ++ [.evExit exc])) (.exited exc) := by
           have hr := raise_eq_done (s := { t1 with process := proc' }) (exc := exc) hhT hsT
           simpa [hr, TracedStep.prepend, List.append_assoc] using hT
         exact retained_done runtime env hS' hT' rfl
@@ -737,10 +737,10 @@ theorem unbox_invokeExport_step (runtime : Runtime World) (env : UnboxEnv edit h
           have hrel' : UnboxRel env { s1 with process := proc' } { t1 with process := proc' } :=
             ⟨hrel.frame, hrel.stack, rfl⟩
           have hpreCompose : ∀ (st : TracedStep (State World)),
-              (st.prepend [ev]).prepend preTr = st.prepend (preTr ++ [ev]) := by
+              (st.prepend ev).prepend preTr = st.prepend (preTr ++ ev) := by
             intro st; cases st <;> simp [TracedStep.prepend, List.append_assoc]
           rw [hpreCompose] at hS hT
-          exact unbox_returnValues_step runtime env hrel' (preTr := preTr ++ [ev]) (vals := [val]) hS hT
+          exact unbox_returnValues_step runtime env hrel' (preTr := preTr ++ ev) (vals := [val]) hS hT
         | keep d =>
           simp only [TracedStep.prepend] at hS hT
           exact retained_step_one runtime env hS hT rfl ⟨hret val, hrel.stack, rfl⟩

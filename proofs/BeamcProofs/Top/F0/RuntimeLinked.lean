@@ -40,6 +40,6 @@ theorem runtimeLinked_of_interned {St World : Type} {model : NativeModel St Worl
   right
   unfold FullSsa.Program.LoaderAtomsAgree
   rw [table, ← names]
-  exact interned
+  exact ⟨interned.1, interned.2.1⟩
 
 end BeamcProofs.Top

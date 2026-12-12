@@ -329,13 +329,13 @@ inductive Invocation (runtime : Runtime World) (exports : Exports) (before : Sta
       exports m n args.length = .function pc →
       enterCall before ⟨m, pc⟩ args mode = .next trace after →
       Invocation runtime exports before m n args mode after
-  | write {dst : Nat} {value : FullVal} {process : Process World} {event : Event} :
+  | write {dst : Nat} {value : FullVal} {process : Process World} {event : Trace} :
       exports m n args.length = .builtin →
       runtime.callBif before.process before.currentModule m n args = (.returned value, process, event) →
       (mode = .keep dst ∨ mode = .keepMany [dst]) →
       Invocation runtime exports before m n args mode
         ({ before with process }.advance.withRegs (before.frame.regs.write dst value))
-  | tail {value : FullVal} {process : Process World} {event : Event} {trace : Trace}
+  | tail {value : FullVal} {process : Process World} {event : Trace} {trace : Trace}
       {after : State World} :
       exports m n args.length = .builtin →
       runtime.callBif before.process before.currentModule m n args = (.returned value, process, event) →

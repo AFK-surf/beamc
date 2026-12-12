@@ -15,14 +15,14 @@ inductive ExportInvocation (runtime : Runtime World) (exports : Exports)
       exports modAtom funAtom args.length = .function pc →
       enterCall before ⟨modAtom, pc⟩ args mode = .next [] after →
       ExportInvocation runtime exports before modAtom funAtom args mode after
-  | write {dst : Nat} {value : FullVal} {process : Process World} {event : Event} :
+  | write {dst : Nat} {value : FullVal} {process : Process World} {event : Trace} :
       exports modAtom funAtom args.length = .builtin →
       runtime.callBif before.process before.currentModule modAtom funAtom args =
         (.returned value, process, event) →
       inlineReturnSlot mode = some dst →
       ExportInvocation runtime exports before modAtom funAtom args mode
         ({ before with process }.advance.withRegs (before.frame.regs.write dst value))
-  | tail {value : FullVal} {process : Process World} {event : Event}
+  | tail {value : FullVal} {process : Process World} {event : Trace}
       {trace : Trace} {after : State World} :
       exports modAtom funAtom args.length = .builtin →
       runtime.callBif before.process before.currentModule modAtom funAtom args =

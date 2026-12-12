@@ -424,9 +424,9 @@ private theorem export_matches {runtime : Runtime World} {source : LiftGuard.Sou
     | returned value =>
       simp only [prepend_append] at origin ⊢
       exact CallModes.returned (raw := { raw with process }) (folded := { folded with process })
-        (events ++ [ev]) modes (related.withProcess process) origin
+        (events ++ ev) modes (related.withProcess process) origin
     | raised exception =>
-      exact Results.matchProgress origin ((((related.withProcess process).raise exception).prepend [ev]).prepend events)
+      exact Results.matchProgress origin ((((related.withProcess process).raise exception).prepend ev).prepend events)
 
 private theorem closure_matches {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {atInstruction raw folded : State World} {rawMode foldedMode : CallMode}

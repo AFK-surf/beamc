@@ -45,12 +45,14 @@ inductive EventEdge (I : LTS) (abi : EventABI I.St World) (runtime : Runtime Wor
   | reduction {s t world cost taken} :
       costs (reds.pc s) = some cost → reds.check s cost taken t →
       EventEdge I abi runtime reds costs ⟨s, world⟩ (yieldTrace taken) ⟨t, world⟩
-  | bif {s t world next call req outcome} :
+  /-- A runtime BIF call, through the one door `Runtime.bifStep`: a pure-BIF table MFA emits no
+  event and leaves the world unchanged, any other emits its `evBif`. -/
+  | bif {s t world next call outcome trace} :
       abi.bifAt s = some call →
-      BifRequest.at runtime.atoms (abi.definingModule s) call.modAtom call.funAtom call.args = req →
-      runtime.invokeBif world req = (outcome, next) →
+      runtime.bifStep world (abi.definingModule s) call.modAtom call.funAtom call.args =
+        (outcome, next, trace) →
       abi.resumeBif s outcome t →
-      EventEdge I abi runtime reds costs ⟨s, world⟩ [req.event outcome] ⟨t, next⟩
+      EventEdge I abi runtime reds costs ⟨s, world⟩ trace ⟨t, next⟩
   | gc {s t world words} :
       abi.gcAt s words t →
       EventEdge I abi runtime reds costs ⟨s, world⟩ [.evGcSafepoint words] ⟨t, world⟩
@@ -85,6 +87,7 @@ theorem EventPath.trans {edge : S → Trace → S → Prop} {s t u a b}
 the defining module at the call address on either architecture. -/
 theorem native_load_nif_event {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
     {reds : RedsBackend I.St} {costs : Nat → Option Nat} {s t world path info}
+    (named : runtime.atomNames[runtime.atoms.loadNif]? = some "load_nif")
     (atPC : abi.bifAt s = some ⟨runtime.atoms.erlang, runtime.atoms.loadNif, [path, info]⟩)
     (resume : abi.resumeBif s
       (runtime.invokeBif world ⟨some (abi.definingModule s), runtime.atoms.erlang,
@@ -98,8 +101,12 @@ theorem native_load_nif_event {I : LTS} {abi : EventABI I.St World} {runtime : R
       runtime.atoms.loadNif [path, info] =
       ⟨some (abi.definingModule s), runtime.atoms.erlang, runtime.atoms.loadNif, [path, info]⟩ := by
     simp [BifRequest.at]
+  have notPure : pureBif runtime.atomNames runtime.atoms.erlang runtime.atoms.loadNif 2 = none :=
+    pureBif_load_nif named
   dsimp only
-  exact EventEdge.bif atPC request rfl resume
+  refine EventEdge.bif atPC ?_ resume
+  simp only [Runtime.bifStep, List.length_cons, List.length_nil, notPure, request]
+  rfl
 
 /-- The full trace labels scheduler transfers with the same yield event used
 by the source while retaining the decoded cost proof. -/

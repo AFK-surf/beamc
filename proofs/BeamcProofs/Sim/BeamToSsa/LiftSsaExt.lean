@@ -1183,7 +1183,11 @@ def builtinReturns (runtime : Runtime World) (exports : Exports) (next : State W
 /-- Whether a tail call term synchronously returns from a builtin, decided by its resolution (the
 operands read in `s`, the export table and the builtin's outcome after the call's charge), the
 same resolution `FullSsa.execTerm` performs (`callExt`, `apply`, `callFun` all charge first and
-call `invokeExport` on the charged state). Not decided by the events the step emits. -/
+call `invokeExport` on the charged state; `callFun` on an exported fun reaches `invokeExport` only
+when the argument count equals the fun's arity, hence the `values.length == arity` conjunct).
+Not decided by the events the step emits. It restates `execTerm`'s call resolution, so it must
+change in step with `FullSsa.execTerm` / `callExt` / `apply` / `callFun`: a call form added there and
+not here gets `false`, which fails closed (`tail_builtin_return` no longer proves). -/
 def Program.tailBuiltinReturns (p : Program) (runtime : Runtime World) (s : State World) :
     FullSsa.Term → Bool
   | .callImport m f args .tail =>
@@ -1494,36 +1498,31 @@ result, with the original process update and all observable events. -/
 theorem tail_builtin_return (runtime : Runtime World) (p : Program) {s : State World}
     {m f : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace}
     {caller : Continuation} {rest : List Continuation} {regs : RegFile} {value : FullVal}
-    {world : World}
+    {world : World} {bifTrace : Trace}
     (site : TailExportSite s m f values call events)
     (fetched : p.fetch s.frame.point = some (.reference (.control call)))
     (builtin : p.tables.exports m f values.length = .builtin)
     (saved : s.stack = caller :: rest)
-    (returned : runtime.invokeBif s.process.world
-      (BifRequest.at runtime.atoms s.currentModule m f values) = (.returned value, world))
+    (returned : runtime.bifStep s.process.world s.currentModule m f values =
+      (.returned value, world, bifTrace))
     (written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] = some regs) :
-    let request := BifRequest.at runtime.atoms s.currentModule m f values
-    step runtime p s = .next ((s.charge runtime 1).1 ++ events ++ [request.event (.returned value)])
+    step runtime p s = .next ((s.charge runtime 1).1 ++ events ++ bifTrace)
       ⟨(p.returnCaller { caller with frame := { caller.frame with regs } }).frame,
         rest, { (s.charge runtime 1).2.process with world }⟩ := by
-  let request := BifRequest.at runtime.atoms s.currentModule m f values
   let charged := (s.charge runtime 1).2
   have callResult : runtime.callBif charged.process charged.currentModule m f values =
-      (.returned value, { charged.process with world }, request.event (.returned value)) := by
-    unfold Runtime.callBif
-    change (let (outcome, world) := runtime.invokeBif s.process.world request
-            (outcome, { charged.process with world }, request.event outcome)) = _
-    rw [returned]
+      (.returned value, { charged.process with world }, bifTrace) :=
+    Runtime.callBif_of_bifStep returned
   have decided : builtinReturns runtime p.tables.exports charged m f values = true :=
     builtinReturns_eq_true.mpr ⟨builtin, value, by rw [callResult]⟩
   rw [site.step runtime p fetched, decided, invokeExport, builtin]
   change p.finishTailCall s true (((_ : TracedStep (State World)).prepend events).prepend (s.charge runtime 1).1) = _
   rw [callResult]
   change p.finishTailCall s true ((((returnValue { charged with process := { charged.process with world } } value).prepend
-    [request.event (.returned value)]).prepend events).prepend (s.charge runtime 1).1) = _
+    bifTrace).prepend events).prepend (s.charge runtime 1).1) = _
   have stack : charged.stack = caller :: rest := saved
   simp [returnValue, returnValues, stack, saved, written, TracedStep.prepend, Program.finishTailCall,
-    BifRequest.event, List.append_assoc, charged, request]
+    List.append_assoc, charged]
 
 
 theorem landing_step (runtime : Runtime World) (p : Program) (s : State World)
@@ -1738,13 +1737,13 @@ edge after the charge, call-kind event and BIF event, without creating a
 saved continuation. -/
 theorem caught_export_builtin (runtime : Runtime World) (p : Program) (s : State World)
     {m f dst : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace} {edge : ExceptionTarget}
-    {outcome : BifOutcome} {process : Process World} {event : Event}
+    {outcome : BifOutcome} {process : Process World} {bifTrace : Trace}
     (site : ExportCallSite s.frame.regs m f values (.keep dst) call events)
     (fetched : p.fetch s.frame.point = some (.caughtCall call edge)) (clear : s.frame.handlers = [])
     (resolved : p.tables.exports m f values.length = .builtin)
     (called : runtime.callBif (s.charge runtime 1).2.process s.currentModule m f values =
-      (outcome, process, event)) :
-    let trace := (s.charge runtime 1).1 ++ events ++ [event]
+      (outcome, process, bifTrace)) :
+    let trace := (s.charge runtime 1).1 ++ events ++ bifTrace
     step runtime p s = match outcome with
       | .returned value => .next trace { s.advance.withRegs (s.frame.regs.write dst value) with process }
       | .raised exc => (exceptionEdge runtime { s with process } edge.pc edge.handler exc).prepend trace := by
@@ -1753,14 +1752,14 @@ theorem caught_export_builtin (runtime : Runtime World) (p : Program) (s : State
   let localCall := installCallHandler s edge
   let charged := (localCall.charge runtime 1).2
   have same : runtime.callBif charged.process charged.currentModule m f values =
-      (outcome, process, event) := called
+      (outcome, process, bifTrace) := called
   change finishCaughtCall s ((((invokeExport runtime p.tables.exports charged m f values (.keep dst)).prepend
     events).prepend (s.charge runtime 1).1)) = _
   rw [invokeExport, resolved, same]
   cases outcome with
   | returned value =>
     let written := ({ charged with process } : State World).advance.withRegs (s.frame.regs.write dst value)
-    change finishCaughtCall s (((TracedStep.next [event] written).prepend events).prepend
+    change finishCaughtCall s ((((TracedStep.next [] written).prepend bifTrace).prepend events).prepend
       (s.charge runtime 1).1) = _
     simp [finishCaughtCall, installCallHandler, charged, localCall, written, State.charge, State.advance,
       State.atPc, State.withRegs, TracedStep.prepend, clear, List.append_assoc]
@@ -1770,7 +1769,7 @@ theorem caught_export_builtin (runtime : Runtime World) (p : Program) (s : State
       rw [State.raise, unwind.eq_def]
       rfl
     change finishCaughtCall s ((((({ charged with process } : State World).raise exception).prepend
-      [event]).prepend events).prepend (s.charge runtime 1).1) = _
+      bifTrace).prepend events).prepend (s.charge runtime 1).1) = _
     rw [landed]
     simp [finishCaughtCall, exceptionEdge, State.atPc, TracedStep.prepend, clear, List.append_assoc]
 
@@ -1789,16 +1788,16 @@ theorem caught_import_entry (runtime : Runtime World) (p : Program) (s : State W
 
 theorem caught_import_raised (runtime : Runtime World) (p : Program) (s : State World)
     {args : List FullSsa.Operand} {handler : ExceptionTarget} {m n dst : Nat}
-    {values : List FullVal} {exc : Exception} {process : Process World} {event : Event}
+    {values : List FullVal} {exc : Exception} {process : Process World} {bifTrace : Trace}
     (fetched : p.fetch s.frame.point = some (.caughtCall (.callImport m n args (.keep dst)) handler))
     (plain : s.frame.handlers = [])
     (read : args.mapM (FullSsa.Operand.read s.frame.regs) = some values)
     (imported : p.tables.exports m n values.length = .builtin)
     (outcome : runtime.callBif (s.charge runtime 1).2.process s.currentModule m n values =
-      (.raised exc, process, event)) :
+      (.raised exc, process, bifTrace)) :
     step runtime p s =
       (exceptionEdge runtime { s with process } handler.pc handler.handler exc).prepend
-        ((s.charge runtime 1).1 ++ [event]) := by
+        ((s.charge runtime 1).1 ++ bifTrace) := by
   simpa only [List.append_nil] using caught_export_builtin runtime p s
     (.imported args read) fetched plain imported outcome
 
@@ -1931,30 +1930,25 @@ handler present. The returned-BIF test does not intercept that landing. -/
 theorem tail_builtin_raise_to_protected (runtime : Runtime World) (p : Program)
     (caller callee : State World) (edge : ExceptionTarget) (dst : Nat) (workerDsts : Option (List Nat))
     {m f : Nat} {values : List FullVal} {call : FullSsa.Term} {events : Trace}
-    {exception : Exception} {world : World} {skipped : List Continuation}
+    {exception : Exception} {world : World} {skipped : List Continuation} {bifTrace : Trace}
     (site : TailExportSite callee m f values call events)
     (fetched : p.fetch callee.frame.point = some (.reference (.control call)))
     (builtin : p.tables.exports m f values.length = .builtin)
-    (raised : runtime.invokeBif callee.process.world
-      (BifRequest.at runtime.atoms callee.currentModule m f values) = (.raised exception, world))
+    (raised : runtime.bifStep callee.process.world callee.currentModule m f values =
+      (.raised exception, world, bifTrace))
     (clear : callee.frame.handlers = [])
     (skippedClear : ∀ prior ∈ skipped, prior.frame.handlers = [])
     (skippedPlain : ∀ prior ∈ skipped, prior.callHandler = none)
     (saved : callee.stack = skipped ++ protectedContinuation caller edge dst workerDsts :: caller.stack) :
     let charged := callee.charge runtime 1
-    let request := BifRequest.at runtime.atoms callee.currentModule m f values
-    step runtime p callee = .next (charged.1 ++ events ++ [request.event (.raised exception)])
+    step runtime p callee = .next (charged.1 ++ events ++ bifTrace)
       ⟨handlerLanding caller.frame edge.handler [] exception, caller.stack,
         { charged.2.process with world }⟩ := by
-  let request := BifRequest.at runtime.atoms callee.currentModule m f values
   let charged := (callee.charge runtime 1).2
   let raisedState := { charged with process := { charged.process with world } }
   have callResult : runtime.callBif charged.process charged.currentModule m f values =
-      (.raised exception, raisedState.process, request.event (.raised exception)) := by
-    unfold Runtime.callBif
-    change (let (outcome, world) := runtime.invokeBif callee.process.world request
-            (outcome, { charged.process with world }, request.event outcome)) = _
-    rw [raised]
+      (.raised exception, raisedState.process, bifTrace) :=
+    Runtime.callBif_of_bifStep raised
   have decided : builtinReturns runtime p.tables.exports charged m f values = false := by
     simp [builtinReturns, builtin, callResult]
   rw [site.step runtime p fetched, decided, Program.finishTailCall_false, invokeExport, builtin]
@@ -1962,15 +1956,15 @@ theorem tail_builtin_raise_to_protected (runtime : Runtime World) (p : Program)
     (callee.charge runtime 1).1) = _
   rw [callResult]
   change ((((raisedState.raise exception).prepend
-    [request.event (.raised exception)]).prepend events).prepend (callee.charge runtime 1).1) = _
+    bifTrace).prepend events).prepend (callee.charge runtime 1).1) = _
   rw [raise_to_protected caller raisedState exception edge dst workerDsts skipped clear skippedClear skippedPlain saved]
   cases frames : callee.stack with
   | nil =>
     simp [TracedStep.prepend, frames, handlerLanding, ExceptionTarget.handler,
-      State.currentModule, List.append_assoc, request, raisedState, charged]
+      State.currentModule, List.append_assoc, raisedState, charged]
   | cons head rest =>
     simp [TracedStep.prepend, frames, handlerLanding, ExceptionTarget.handler,
-      BifRequest.event, State.currentModule, List.append_assoc, request, raisedState, charged]
+      State.currentModule, List.append_assoc, raisedState, charged]
 
 /-- A fault in the original tail-call step keeps the saved handler intact.
 These cases have only a charge and, where applicable, a call-kind event. -/

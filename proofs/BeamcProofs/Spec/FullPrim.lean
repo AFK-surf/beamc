@@ -196,8 +196,6 @@ def FloatOp.bin : FloatOp → beamc_core.mach.FloatBin
   | .div => .Div
 
 -- F-B: bitstring group.
-/-- `system_limit`, preassigned by the compiler ABI (`beamc_core::abi::ATOM_SYSTEM_LIMIT`). -/
-def atomSystemLimit : Nat := 17
 
 /-- The exception of a failed `bs_create_bin`: `system_limit` when the first
 failing segment size is too large, `badarg` otherwise. -/
@@ -544,24 +542,6 @@ private def divRem (rem raw : Bool) (process : Process World) : List FullVal →
     if raw then .malformed else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | _ => .malformed
 
-/-- Integer to binary64 conversion as in OTP 29.1.2 `fconv`. Small integers use the C conversion `(double) signed_val`
-(`erts/emulator/beam/emu/float_instrs.tab`, `fconv`), which rounds to nearest,
-ties to even. Bignums use `big_to_double` (`erts/emulator/beam/big.c:2412`),
-which rounds the exact integer once to nearest, ties to even, and fails when
-the magnitude is at least 2^1024 or rounds up to 2^1024. A failure raises
-`badarith`. -/
-def integerFloatBits (value : Int) : Option UInt64 :=
-  if fixMin ≤ value ∧ value ≤ fixMax then
-    some (UInt64.ofNat (Sim.F64.ofSigned (BitVec.ofInt 64 value)).toNat)
-  else
-    let bits := Sim.F64.rounded (Rat.ofInt value) false
-    if Sim.F64.exponent bits < 2047 then some (UInt64.ofNat bits.toNat) else none
-
-/-- The double that a number operand of mixed arithmetic converts to. -/
-def numberDouble : FullVal → Option (Option UInt64)
-  | .floatBits bits => some (some bits)
-  | .int value => some (integerFloatBits value)
-  | _ => none
 
 /-- The float branch of mixed arithmetic: both operands convert to doubles. -/
 def mixedFloat (op : FloatOp) (a b : FullVal) : Option FullVal :=
@@ -692,23 +672,6 @@ private def fixnumCheckedOutcome (op : I64Op) (process : Process World) :
     | none => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | _ => .malformed
 
-/-- OTP's bignum size limit: on a 64-bit emulator a bignum has at most `BIG_ARITY_MAX`
-= 65,535 digits of 64 bits (`erl_term.h:466`). -/
-def bigArityMax : Nat := 65535
-
-/-- Whether an integer is a term: its magnitude fits in `bigArityMax` 64-bit digits. An
-arithmetic result that does not fit raises `system_limit` (`erl_arith.c` `do_big`, e.g.
-`:434-447`; `big.c:3360`, `:3453`). One rule for every integer result.
-
-Irreducible: the bound is `2 ^ 4194240`, which definitional unfolding must never try to
-evaluate; proofs use `intFits_of_lt` and friends. -/
-def intFits (n : Int) : Bool := decide (n.natAbs < 2 ^ (64 * bigArityMax))
-
-/-- The only way to open `intFits`: it states the bound without evaluating it. -/
-theorem intFits_iff (n : Int) : intFits n = true ↔ n.natAbs < 2 ^ (64 * bigArityMax) :=
-  decide_eq_true_iff
-
-attribute [irreducible] intFits
 
 private theorem pow64_le_bound (k : Nat) (small : k ≤ 64 * bigArityMax) :
     2 ^ k ≤ 2 ^ (64 * bigArityMax) :=
@@ -1247,16 +1210,16 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     | [_] => .failed badarg process
     | _ => .malformed
   | .callBif modAtom funAtom =>
-    let (outcome, updated, ev) := runtime.callBif process caller modAtom funAtom args
+    let (outcome, updated, trace) := runtime.callBif process caller modAtom funAtom args
     match outcome with
-    | .returned val => .values [val] updated [ev]
-    | .raised exc => .failed exc updated [ev]
+    | .returned val => .values [val] updated trace
+    | .raised exc => .failed exc updated trace
   | .callBitstringSize modAtom funAtom =>
-    let (outcome, updated, ev) :=
+    let (outcome, updated, trace) :=
       runtime.callBif process caller modAtom funAtom (bitstringSizeArgs process args)
     match outcome with
-    | .returned val => .values [val] updated [ev]
-    | .raised exc => .failed exc updated [ev]
+    | .returned val => .values [val] updated trace
+    | .raised exc => .failed exc updated trace
   | _ => evalIndependent runtime process op args
 
 /-- A boxed `is_float` result has the boxed-term shape (`ReprOf .Term`). -/
@@ -1725,8 +1688,18 @@ protected theorem Prim.eval_heap_mono (runtime : Runtime World) (caller : Nat) (
     split
     · repeat (first | exact Nat.le_refl _ | trivial | split)
     · repeat (first | exact Nat.le_refl _ | trivial | split)
-    · unfold Runtime.callBif; dsimp only; split <;> exact Nat.le_refl _
-    · unfold Runtime.callBif; dsimp only; split <;> exact Nat.le_refl _
+    · generalize hr : runtime.callBif proc caller _ _ _ = r
+      have hh := congrArg (fun r : BifOutcome × Process World × Trace => r.2.1.heap) hr
+      simp only [Runtime.callBif_heap] at hh
+      obtain ⟨o, u, t⟩ := r
+      dsimp only at hh
+      cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
+    · generalize hr : runtime.callBif proc caller _ _ _ = r
+      have hh := congrArg (fun r : BifOutcome × Process World × Trace => r.2.1.heap) hr
+      simp only [Runtime.callBif_heap] at hh
+      obtain ⟨o, u, t⟩ := r
+      dsimp only at hh
+      cases o <;> simp only [outcomeHeapMono, hh, Nat.le_refl]
     · exact evalIndependent_heap_mono_outcome runtime proc op args
   exact ⟨fun defs proc' tr h => by rw [h] at hmono; exact hmono,
     fun exc proc' tr h => by rw [h] at hmono; exact hmono⟩

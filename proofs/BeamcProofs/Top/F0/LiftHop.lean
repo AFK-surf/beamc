@@ -79,10 +79,10 @@ theorem erase_state_charge (runtime : Runtime World) (s : State World) (cost : N
 return of its value or the exit with its exception. -/
 def bifEnd (runtime : Runtime World) (world : World) (caller E G : Nat) (args : List FullVal) :
     Trace × Final :=
-  let request := BifRequest.at runtime.atoms caller E G args
-  match (runtime.invokeBif world request).1 with
-  | .returned v => ([request.event (.returned v), .evReturn v], .returned v)
-  | .raised exc => ([request.event (.raised exc), .evExit exc], .exited exc)
+  let result := runtime.bifStep world caller E G args
+  match result.1 with
+  | .returned v => (result.2.2 ++ [.evReturn v], .returned v)
+  | .raised exc => (result.2.2 ++ [.evExit exc], .exited exc)
 
 /-- A builtin tail call from a top-level frame without handlers ends at `bifEnd`, after the
 call's reduction charge. -/
@@ -92,10 +92,9 @@ theorem callExt_builtin_tail (runtime : Runtime World) (exports : Exports) (s : 
     callExt runtime exports s E G args .tail =
       .done ((s.charge runtime 1).1 ++ (bifEnd runtime s.process.world s.currentModule E G args).1)
         (bifEnd runtime s.process.world s.currentModule E G args).2 := by
-  rcases h : runtime.invokeBif s.process.world
-    (BifRequest.at runtime.atoms s.frame.point.modAtom E G args) with ⟨outcome, world⟩
+  rcases h : runtime.bifStep s.process.world s.frame.point.modAtom E G args with ⟨outcome, world, trace⟩
   cases outcome <;>
-    simp [callExt, invokeExport, builtin, Runtime.callBif, State.charge, State.currentModule, h,
+    simp [callExt, invokeExport, builtin, Runtime.callBif_bifStep, State.charge, State.currentModule, h,
       bifEnd, TracedStep.prepend, returnCall, returnValue, returnValues, State.raise, unwind,
       hstack, hhandlers]
 

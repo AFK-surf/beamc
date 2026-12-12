@@ -659,10 +659,6 @@ private theorem saved_handlers_empty {layout : Relocation} {left right : List Co
       fun c member => (List.mem_cons.mp member).elim
         (fun same => same ▸ ⟨paired.frame.targetHandlers, paired.plain.2⟩) (rh c)⟩
 
-private def builtinRequest (runtime : Runtime World) (s : State World)
-    (m n : Nat) (args : List FullVal) : BifRequest :=
-  BifRequest.at runtime.atoms s.currentModule m n args
-
 private def builtinProcess (runtime : Runtime World) (s : State World) (world : World) : Process World :=
   { (s.charge runtime 1).2.process with world }
 
@@ -671,22 +667,22 @@ private theorem builtin_step (runtime : Runtime World) (program : Program) (s : 
     (code : codeAt program s = some (.control (.callImport m n operands (.keep dst))))
     (read : operands.mapM (Operand.read s.frame.regs) = some args)
     (resolve : program.exports m n args.length = .builtin) :
-    let request := builtinRequest runtime s m n args
-    let (outcome, world) := runtime.invokeBif s.process.world request
-    let charged := { s with process := builtinProcess runtime s world }
-    let event := request.event outcome
-    FullSsa.step runtime program s = match outcome with
-      | .returned value => .next ((s.charge runtime 1).1 ++ [event])
+    let result := runtime.bifStep s.process.world s.currentModule m n args
+    let charged := { s with process := builtinProcess runtime s result.2.1 }
+    FullSsa.step runtime program s = match result.1 with
+      | .returned value => .next ((s.charge runtime 1).1 ++ result.2.2)
           (charged.advance.withRegs (s.frame.regs.write dst value))
-      | .raised exc => ((charged.raise exc).prepend [event]).prepend (s.charge runtime 1).1 := by
+      | .raised exc => ((charged.raise exc).prepend result.2.2).prepend (s.charge runtime 1).1 := by
   dsimp only
   change (match codeAt program s with
     | none => TracedStep.stuck
     | some block => FullSsa.exec runtime program s block) = _
   simp only [code, FullSsa.exec, FullSsa.execTerm, read, callExt, invokeExport, resolve,
-    Runtime.callBif, State.charge, State.currentModule, builtinRequest, builtinProcess]
-  cases (runtime.invokeBif s.process.world
-      (BifRequest.at runtime.atoms s.frame.point.modAtom m n args)).1 <;> rfl
+    Runtime.callBif_bifStep, State.charge, State.currentModule, builtinProcess]
+  rcases runtime.bifStep s.process.world s.frame.point.modAtom m n args with ⟨o, w, e⟩
+  cases o
+  · simp [TracedStep.prepend, returnCall]
+  · rfl
 
 /-- Both executions ask the same BIF oracle with the same world, caller and
 argument values. Results are written at the relocated caller's successor. -/
@@ -712,19 +708,17 @@ theorem builtin_match (runtime : Runtime World) (source target : Program)
   have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
   have worlds := congrArg (fun p : Process World => p.world) same
   change s.process.world = t.process.world at worlds
-  have requests : builtinRequest runtime s m n args = builtinRequest runtime t m n args := by
-    simp only [builtinRequest, caller]
   dsimp only at left right
-  rw [worlds, requests] at left
-  let world := (runtime.invokeBif t.process.world (builtinRequest runtime t m n args)).2
-  cases invoked : (runtime.invokeBif t.process.world (builtinRequest runtime t m n args)).1 with
+  rw [worlds, caller] at left
+  let world := (runtime.bifStep t.process.world t.currentModule m n args).2.1
+  cases invoked : (runtime.bifStep t.process.world t.currentModule m n args).1 with
     | returned value =>
       rw [invoked] at left right
       let sourceNext := ({ s with process := builtinProcess runtime s world }).advance.withRegs
         (s.frame.regs.write sd value)
-      let event := (builtinRequest runtime t m n args).event (.returned value)
+      let event := (runtime.bifStep t.process.world t.currentModule m n args).2.2
       rw [right]
-      refine ⟨(s.charge runtime 1).1 ++ [event], sourceNext, ?_, ?_, ⟨?_, related.stack, ?_⟩⟩
+      refine ⟨(s.charge runtime 1).1 ++ event, sourceNext, ?_, ?_, ⟨?_, related.stack, ?_⟩⟩
       · simpa only [List.append_nil] using Steps.next left (.refl sourceNext)
       · simp only [eraseRuntimeEvents_append, State.charge, charge_events, List.nil_append, event]
       · exact ⟨advanced, preserved.write (layout.injective _ _) destinations value,

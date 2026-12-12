@@ -13,8 +13,9 @@ level, with `m:f/n` a builtin of the program's exports, the source charges a red
 builtin and ends: `[ev, .evReturn v]` / `.returned v`, or `[ev, .evExit e]` / `.exited e`, where
 `ev` is the builtin's event.
 
-**The builtin's event is emitted mid-instance** (the owed-events case of `TemplateSim`): the Mach
-run emits `[ev]` at the call, then ends with `[.evReturn v]` (`Ends.returned`, through `xretTop`)
+**The builtin's trace is emitted mid-instance** (the owed-events case of `TemplateSim`): the Mach
+run emits the builtin's trace at the call (`Runtime.bifStep`: empty for a pure-BIF table hit, one
+`evBif` otherwise), then ends with `[.evReturn v]` (`Ends.returned`, through `xretTop`)
 or `[.evExit e]` (`Ends.uncaught`, through `cold_propagate`); the source's step is the whole
 `.done` at the boundary state. The two sides call the same `runtime.invokeBif` on the same world
 and request: the argument values agree because the `x_regs` words represent the source's
@@ -52,24 +53,26 @@ theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.St
     (builtin : code.exports m f vals.length = .builtin)
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
     ∃ trc, eraseRuntimeEvents trc = [] ∧
-      let req := BifRequest.at runtime.atoms t.frame.point.modAtom m f vals
+      let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
       FullSsa.step runtime code t =
-        match (runtime.invokeBif t.process.world req).1 with
-        | .returned v => .done (trc ++ [req.event (.returned v), .evReturn v]) (.returned v)
-        | .raised e => .done (trc ++ [req.event (.raised e), .evExit e]) (.exited e) := by
+        match result.1 with
+        | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
+        | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e) := by
   obtain ⟨tr, reds, hc, htr⟩ := charge_spec runtime.sliceReds t.process.reds 1
   refine ⟨tr, htr, ?_⟩
-  intro req
+  intro result
   simp only [FullSsa.step, State.currentModule, row, exec, execTerm, reads, callExt,
-    State.charge, hc, invokeExport, builtin, Runtime.callBif]
-  cases hb : runtime.invokeBif t.process.world req with
-  | mk outcome w =>
-    have hreq : BifRequest.at runtime.atoms t.frame.point.modAtom m f vals = req := rfl
+    State.charge, hc, invokeExport, builtin, Runtime.callBif_bifStep]
+  cases hb : runtime.bifStep t.process.world t.frame.point.modAtom m f vals with
+  | mk outcome rest =>
+    obtain ⟨w, bt⟩ := rest
+    have hres : result = (outcome, w, bt) := hb
+    rw [hres]
     cases outcome with
     | returned v =>
-      simp [hreq, hb, returnCall, returnValue, returnValues, stack, TracedStep.prepend]
+      simp [returnCall, returnValue, returnValues, stack, TracedStep.prepend, List.append_assoc]
     | raised e =>
-      simp [hreq, hb, State.raise, TracedStep.prepend]
+      simp [State.raise, TracedStep.prepend, List.append_assoc]
       rw [unwind.eq_def]
       simp [handlers, stack]
 
@@ -114,7 +117,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 
 /-- **`tail_mfa`, top level, with an F0 builtin.** The source calls the builtin and ends. The
 Mach state runs the moves to the `ApplyMfaPacked` call, where `CallSiteOk` holds; for every step
-the resolver's row allows, the call emits the builtin's event `[ev]` (the source's, on the same
+the resolver's row allows, the call emits the builtin's trace (the source's, on the same
 request and world) and the run continues to an end with the source's result: `[.evReturn v]`
 through `beamc_xret`, or `[.evExit e]` through `cold_propagate`. -/
 theorem tail_mfa_top (runtime : Runtime W) (code : Program)
@@ -137,23 +140,23 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     (reads : (args.map (operand fc.entry)).mapM (Operand.read t.frame.regs) = some vals)
     (builtin : code.exports m f vals.length = .builtin) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
-    let req := BifRequest.at runtime.atoms t.frame.point.modAtom m f vals
-    let outcome := (runtime.invokeBif t.process.world req).1
+    let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
+    let outcome := result.1
     (∃ trc, eraseRuntimeEvents trc = [] ∧
       FullSsa.step runtime code t =
         match outcome with
-        | .returned v => .done (trc ++ [req.event (.returned v), .evReturn v]) (.returned v)
-        | .raised e => .done (trc ++ [req.event (.raised e), .evExit e]) (.exited e)) ∧
+        | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)
+        | .raised e => .done (trc ++ result.2.2 ++ [.evExit e]) (.exited e)) ∧
     ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
       tbl.calleeAt prog sc.func sc.m.pc = some (.thunk .applyMfaPacked) ∧
       CallSiteOk arch abi prog (tbl.row (.thunk .applyMfaPacked)) (.thunk .applyMfaPacked) sc ∧
       ∀ tr sr, RowSat arch abi prog runtime tbl.signals (tbl.row (.thunk .applyMfaPacked)) sc tr
           sr →
-        tr = [req.event outcome] ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
+        tr = result.2.2 ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
           match outcome with
           | .returned v => MachEv.Ends arch abi prog tbl se [.evReturn v] (.returned v)
           | .raised e => MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e) := by
-  intro tbl req outcome
+  intro tbl result outcome
   have stack : t.stack = [] := by
     have frames := rel.frames
     rw [top] at frames
@@ -203,7 +206,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
   rw [bifOnly _ _ _ f0] at branch
-  obtain ⟨-, mvals, mout, argsRepr, hinv, htr, hres⟩ := branch
+  obtain ⟨-, mvals, mout, argsRepr, hinv, hres⟩ := branch
   -- The source's argument values are the resolver's.
   have lenVals : vals.length = args.length := by
     have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
@@ -245,15 +248,14 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         have := (List.forall₂_iff_get.mp argsRepr).1; simpa using this.symm
       rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
   subst sameVals
-  have sameReq : BifRequest.at runtime.atoms (prog.modAtom sc.func) m f mvals = req := by
-    show BifRequest.at runtime.atoms (prog.modAtom s.func) m f mvals =
-      BifRequest.at runtime.atoms t.frame.point.modAtom m f mvals
+  have sameCaller : prog.modAtom sc.func = t.frame.point.modAtom := by
+    show prog.modAtom s.func = t.frame.point.modAtom
     rw [modAgree, hmod]
   have sameWorld : sc.proc.world = t.process.world := rel.world
-  rw [sameReq, sameWorld] at hinv
-  have hout : mout = outcome := by show mout = (runtime.invokeBif t.process.world req).1; rw [hinv]
+  rw [sameCaller, sameWorld] at hinv
+  have hout : mout = outcome := by show mout = result.1; rw [show result = _ from hinv]
+  have htr : tr = result.2.2 := by rw [show result = _ from hinv]
   subst hout
-  rw [sameReq] at htr
   refine ⟨htr, ?_⟩
   -- Common facts after the call.
   have envS := machRel_moveEnv rel

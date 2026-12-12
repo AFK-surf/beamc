@@ -1143,7 +1143,6 @@ theorem callBif_set_reds (runtime : Runtime World) (process : Process World)
       let (outcome, next, event) := runtime.callBif process caller m n args
       (outcome, { next with reds }, event) := by
   unfold Runtime.callBif
-  cases runtime.invokeBif process.world (BifRequest.at runtime.atoms caller m n args)
   rfl
 
 /-- Counter differences left by TCO survive a caller-sensitive BIF without

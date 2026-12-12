@@ -206,7 +206,7 @@ theorem lift_bif_result (runtime : Runtime World)
     (beam : FullBeam.Program) (ssap : FullSsa.Program) (source target : State World)
     (entry : List ssa.ValId) (dst : ssa.ValId) (m n : U32) (args : Arguments)
     (emitted : ssa.SsaInstr) (sources : List FullBeam.Src) (beamDst : Nat)
-    (values : List FullVal) (returned : FullVal) (process : Process World) (event : Event)
+    (values : List FullVal) (returned : FullVal) (process : Process World) (event : Trace)
     (run : ssa.lift.bif_instr dst m n args none none = ok emitted)
     (beamCode : (beam.code source.currentModule)[source.frame.point.pc]? =
       some (.exec (.callBif m.val n.val) sources [beamDst]))
@@ -219,9 +219,9 @@ theorem lift_bif_result (runtime : Runtime World)
     (call : runtime.callBif source.process source.currentModule m.val n.val values =
       (.returned returned, process, event)) :
     FullBeam.step runtime beam source =
-      .next [event] { source.advance.withRegs (source.frame.regs.write beamDst returned) with process } ∧
+      .next event { source.advance.withRegs (source.frame.regs.write beamDst returned) with process } ∧
     FullSsa.step runtime ssap target =
-      .next [event] { target.advance.withRegs
+      .next event { target.advance.withRegs
         (target.frame.regs.write (CoreToFullSsa.slot entry dst) returned) with process } := by
   have shape := bif_emission run
   subst emitted

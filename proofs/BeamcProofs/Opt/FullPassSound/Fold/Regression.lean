@@ -497,39 +497,16 @@ example : ¬ BifFactResult .TupleSize (.atom 1) := by
   rintro ⟨_, incompatible, _, _⟩
   cases incompatible
 
--- The contract has a model on this atom table: the runtime whose oracle gives the reference
--- outcome of every inline BIF.
+-- The premise has a model on this atom table: the runtime that reads the pure-BIF table through it.
 example : BuiltinReturns tupleSizeAtoms.deref
-    ({ runtime with invokeBif := inlineBifOracle tupleSizeAtoms.deref } : Runtime Unit) :=
-  BuiltinReturns.of_inlineBifOracle rfl
+    ({ runtime with atomNames := tupleSizeAtoms.val } : Runtime Unit) :=
+  BuiltinReturns.of_atomNames rfl
 
--- A runtime that answers `tuple_size({})` with `0` for every argument breaks it: `tuple_size/1`
--- of a one-element tuple is 1.
-example (tupleSizeBuiltin :
-    opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize = .ok (some .TupleSize)) :
-    ¬ BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.int 0)) := by
+-- A runtime that does not read the table (no atom names) breaks it.
+example : ¬ BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.int 0)) := by
   intro contract
-  have result := contract (caller := 25) (arguments := [.tuple [.nil]]) (world := ())
-    tupleSizeBuiltin rfl rfl
-  have one : inlineBifOutcome .TupleSize [.tuple [.nil]] = .returned (.int 1) := by
-    simp only [inlineBifOutcome, tupleSizeOutcome, sizeOutcome]
-    rw [if_pos (by decide), intOutcome_of_fits (Spec.intFits_of_lt (by decide))]
-    rfl
-  rw [one] at result
-  simp at result
-
-example (tupleSizeBuiltin :
-    opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize = .ok (some .TupleSize)) :
-    ¬ BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.atom 1)) := by
-  intro contract
-  have result := contract (caller := 25) (arguments := [.tuple []]) (world := ())
-    tupleSizeBuiltin rfl rfl
-  have zero : inlineBifOutcome .TupleSize [.tuple []] = .returned (.int 0) := by
-    simp only [inlineBifOutcome, tupleSizeOutcome, sizeOutcome]
-    rw [if_pos (by decide), intOutcome_of_fits (Spec.intFits_of_lt (by decide))]
-    rfl
-  rw [zero] at result
-  cases result
+  have := congrArg List.length contract
+  simp [tupleSizeRuntime, runtime, tupleSizeAtoms, vector, alloc.vec.Vec.from_val, atomNames] at this
 
 #guard match foldedTupleSize (.int 0) with
   | some ([.evBif none 27 28 [.tuple []] (.returned (.int 0)), .evReturn (.int 0)],
@@ -545,6 +522,35 @@ example (tupleSizeBuiltin :
 -- the production link condition even when the builtin oracle is sound.
 #guard match foldedTupleSize (.int 0) true with
   | some ([.evExit ⟨.error, .atom 6, .nil⟩], [.evReturn (.int 0)]) => true
+  | _ => false
+
+-- With the runtime reading the table, `tuple_size/1` is a value: no oracle, no event, and a lying
+-- oracle cannot reach it. Source and target agree.
+private def foldedTupleSizePure (returned : FullVal) : Option (Trace × Trace) := do
+  let _ ← foldedTupleSize returned
+  let fn := { fixture 2#i64 2#i64 with
+    val_types := vector [.Term, .Term, .Term, .Term]
+    blocks := vector [{
+      id := 0#u32
+      params := vector []
+      instrs := vector [
+        .MakeTuple 1#u32 (vector []) false,
+        .Prim (vector [2#u32]) (.Bif .TupleSize 27#u32 28#u32) (vector [1#u32]) none,
+        .ConstSmall 3#u32 0#i64, .Mul 0#u32 2#u32 3#u32 none]
+      term := .Return (vector [0#u32]) }] }
+  let input := { core fn with atom_table := tupleSizeAtoms }
+  let initial := { facts with vals := vector [vector [.Any, .Any, .Any, .Any]] }
+  let .ok (optimized, _) := (opt.fold.fold_function input 0#usize initial true).match | none
+  let external : Exports := fun m f a => if m = 27 ∧ f = 28 ∧ a = 1 then .builtin else .undefined
+  let environment := { tupleSizeRuntime returned with atomNames := tupleSizeAtoms.val }
+  let before ← CoreToFullSsa.program input external
+  let after ← CoreToFullSsa.program optimized external
+  let source ← atEntry before false environment
+  let target ← atEntry after true environment
+  return (eraseRuntimeEvents source, eraseRuntimeEvents target)
+
+#guard match foldedTupleSizePure (.atom 1) with
+  | some ([.evReturn (.int 0)], [.evReturn (.int 0)]) => true
   | _ => false
 
 -- The production checker accepts the claim from the only declared call
