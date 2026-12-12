@@ -110,10 +110,82 @@ theorem step_call {s : MachEv.State W} {c : Callee}
     RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' :=
   (step_call' hc e).2
 
-/-- A state that steps satisfies the call-site guard. -/
+/-- At an op that writes no memory, `StoreKept` holds. -/
+theorem storeKept_of_op {s : MachEv.State W} {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op) (ns : ∀ r b off, op ≠ .Store r b off)
+    (nd : ∀ rem, op ≠ .DivRem rem) : MachEv.StoreKept abi prog s :=
+  ⟨fun r b off hst => (by rw [hst] at hop; cases hop; exact (ns r b off rfl).elim),
+   fun rem hst => (by rw [hst] at hop; cases hop; exact (nd rem rfl).elim)⟩
+
+/-- At a runtime call site, `StoreKept` holds. -/
+theorem storeKept_of_callee {s : MachEv.State W} {c : Callee}
+    (hc : tbl.calleeAt prog s.func s.m.pc = some c) : MachEv.StoreKept abi prog s :=
+  ⟨fun r b off hst => (by
+    rw [calleeAt_of_op (tbl := tbl) hst (by simp) (by simp) (by simp)] at hc; cases hc),
+   fun rem hst => (by
+    rw [calleeAt_of_op (tbl := tbl) hst (by simp) (by simp) (by simp)] at hc; cases hc)⟩
+
+/-- The step of a `Store`. -/
+theorem machStep_store_eq {ops : List mach.MachOp} {m m' : MState} {r b : Std.U8} {off : Std.I32}
+    (h : MachStep ops m m') (hs : ops[m.pc]? = some (.Store r b off)) :
+    m' = (m.store64 r.val b.val off).adv := by
+  cases h <;> simp_all
+
+/-- The step of a `DivRem`. -/
+theorem machStep_divRem_eq {ops : List mach.MachOp} {m m' : MState} {rem : Bool}
+    (h : MachStep ops m m') (hs : ops[m.pc]? = some (.DivRem rem)) :
+    m' = (m.divRem rem).adv := by
+  cases h <;> simp_all
+
+/-- A state with an edge, at an op that writes memory: the edge is that op's `localOp`. -/
+theorem localOp_of_write {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W} {op : mach.MachOp}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') (hst : prog.opAt s.func s.m.pc = some op)
+    (hw : (∃ r b off, op = .Store r b off) ∨ ∃ rem, op = .DivRem rem) :
+    ∃ ops m', prog.funcs[s.func]? = some ops ∧ ops[s.m.pc]? = some op ∧ MachStep ops s.m m' ∧
+      HeapLimitKept abi s m' := by
+  have hc : tbl.calleeAt prog s.func s.m.pc = none := by
+    rcases hw with ⟨r, b, off, rfl⟩ | ⟨rem, rfl⟩ <;>
+      exact calleeAt_of_op hst (by simp) (by simp) (by simp)
+  have other : ∀ {op' : mach.MachOp}, prog.opAt s.func s.m.pc = some op' →
+      (∀ r b off, op' ≠ .Store r b off) → (∀ rem, op' ≠ .DivRem rem) → False := fun hop ns nd => by
+    rw [hst] at hop; cases hop
+    rcases hw with ⟨r, b, off, rfl⟩ | ⟨rem, rfl⟩
+    · exact ns r b off rfl
+    · exact nd rem rfl
+  cases e with
+  | @localOp ops m' _ hops step kept =>
+    refine ⟨ops, m', hops, ?_, step, kept⟩
+    simpa only [Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] using hst
+  | rtCall _ hc' => rw [hc] at hc'; cases hc'
+  | callFunc _ hop => exact (other hop (by simp) (by simp)).elim
+  | callInd _ hop => exact (other hop (by simp) (by simp)).elim
+  | ret _ hop => exact (other hop (by simp) (by simp)).elim
+  | retTop _ hop => exact (other hop (by simp) (by simp)).elim
+  | tailFunc _ hop => exact (other hop (by simp) (by simp)).elim
+  | tailInd _ hop => exact (other hop (by simp) (by simp)).elim
+  | xret _ hop => exact (other hop (by simp) (by simp)).elim
+  | xretTop _ hop => exact (other hop (by simp) (by simp)).elim
+  | frameNop _ hop => rcases hop with hop | hop <;> exact (other hop (by simp) (by simp)).elim
+  | frameEnter _ hop => exact (other hop (by simp) (by simp)).elim
+  | frameExit _ hop => exact (other hop (by simp) (by simp)).elim
+  | trap _ hop => exact (other hop (by simp) (by simp)).elim
+
+/-- A state that steps keeps the heap-limit word at an op that writes memory: its step is that
+op's `localOp`, whose premise it is. -/
+theorem storeKept_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') : MachEv.StoreKept abi prog s := by
+  refine ⟨fun r b off hst => ?_, fun rem hst => ?_⟩
+  · obtain ⟨ops, m', -, hs, step, kept⟩ := localOp_of_write e hst (.inl ⟨r, b, off, rfl⟩)
+    rw [machStep_store_eq step hs] at kept
+    exact kept
+  · obtain ⟨ops, m', -, hs, step, kept⟩ := localOp_of_write e hst (.inr ⟨rem, rfl⟩)
+    rw [machStep_divRem_eq step hs] at kept
+    exact kept
+
+/-- A state that steps satisfies the guard. -/
 theorem guard_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
     (e : MachEvStep arch abi prog tbl runtime s tr s') : MachEv.Guard arch abi prog tbl s :=
-  fun _ hc => (step_call' hc e).1
+  ⟨fun _ hc => (step_call' hc e).1, storeKept_of_step e⟩
 
 /-- A state some step stops running at is at no runtime call (it is at a `Ret`, a tail jump to
 `beamc_xret` or a `Trap`). -/
@@ -150,13 +222,49 @@ theorem Run.calleeAt_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
       | refl => exact calleeAt_of_stopped e h2
       | step e' => exact absurd e'.running' hm
 
+/-- A state some step stops running at writes no memory (it is at a `Ret`, a tail jump to
+`beamc_xret` or a `Trap`). -/
+theorem storeKept_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') (stopped : s'.outcome ≠ .running) :
+    MachEv.StoreKept abi prog s' := by
+  cases e with
+  | localOp running => exact (stopped running).elim
+  | rtCall _ _ _ sat => exact (stopped sat.2.1).elim
+  | callFunc running => exact (stopped running).elim
+  | callInd running => exact (stopped running).elim
+  | ret running => exact (stopped running).elim
+  | retTop _ hop => exact storeKept_of_op hop (by simp) (by simp)
+  | tailFunc running => exact (stopped running).elim
+  | tailInd running => exact (stopped running).elim
+  | xret running => exact (stopped running).elim
+  | xretTop _ hop => exact storeKept_of_op hop (by simp) (by simp)
+  | frameNop running => exact (stopped running).elim
+  | frameEnter running => exact (stopped running).elim
+  | frameExit running => exact (stopped running).elim
+  | trap _ hop => exact storeKept_of_op hop (by simp) (by simp)
+
+/-- The state a run stops running at writes no memory. -/
+theorem Run.storeKept_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
+    (run : Run arch abi prog tbl runtime s tr se) :
+    s.outcome = .running → se.outcome ≠ .running → MachEv.StoreKept abi prog se := by
+  induction run with
+  | refl => intro h1 h2; exact absurd h1 h2
+  | @step s₁ tr₁ s₂ tr₂ s₃ e _ rest ih =>
+    intro _ h2
+    by_cases hm : s₂.outcome = .running
+    · exact ih hm h2
+    · cases rest with
+      | refl => exact storeKept_of_stopped e h2
+      | step e' => exact absurd e'.running' hm
+
 /-- The state a run stops running at satisfies the call-site guard. -/
 theorem Run.guard_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
     (run : Run arch abi prog tbl runtime s tr se) (running : s.outcome = .running)
     (stopped : se.outcome ≠ .running) : MachEv.Guard arch abi prog tbl se := by
-  intro c hc
-  rw [Run.calleeAt_end run running stopped] at hc
-  cases hc
+  refine ⟨fun c hc => ?_, ?_⟩
+  · rw [Run.calleeAt_end run running stopped] at hc
+    cases hc
+  · exact Run.storeKept_end run running stopped
 
 /-- A run from a running state to a runtime call site ends running. -/
 theorem Run.running_of_callee {s : MachEv.State W} {tr : Trace} {sc : MachEv.State W}
@@ -307,7 +415,7 @@ theorem MFlight.atCall {sc : MachEv.State W} (running : sc.outcome = .running) {
         ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) sr s (owed ++ tr)) :
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) sc s owed := by
   refine Flight.mk' (fun tr sr e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
-    re ?_ (fun c' hc => by rw [callee] at hc; cases hc; exact site)
+    re ?_ ⟨fun c' hc => (by rw [callee] at hc; cases hc; exact site), storeKept_of_callee callee⟩
   · rcases post tr sr (step_call callee e) with done | ⟨b, h⟩
     · exact .inl done
     · exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), h⟩
@@ -326,8 +434,9 @@ theorem MFlight.atEnter {u : MachEv.State W} (running : u.outcome = .running) {f
         s owed) :
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) u s owed := by
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
-    re ?_ (fun c hc => by
-      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc)
+    re ?_ ⟨fun c hc => (by
+      rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
+      storeKept_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     obtain ⟨b, h⟩ := post m' hpost
     exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), by rw [List.append_nil]; exact h⟩
