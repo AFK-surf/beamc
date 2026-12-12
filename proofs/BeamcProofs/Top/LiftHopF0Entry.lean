@@ -62,9 +62,14 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
     {folded : LiftGuard.SourceProgram}
     (setting : BeamcProofs.Top.LiftHopGeneric.Setting runtime core real lifted folded)
     {id : ssa.FuncId} {f : ssa.SsaFunction} (row : core.functions.val[id.val]? = some f) :
-    ∃ lifted : LinkedLift core f, ∃ (entry : U32) (initialized : BeamcCore.Lift.ssa.lift.FnLift)
-      (args : alloc.vec.Vec ssa.ValId) (scheduled : BeamcCore.Lift.ssa.lift.FnLift),
+    ∃ lifted : LinkedLift core f, ∃ (entry : U32) (initialized params : FnLift)
+      (args : alloc.vec.Vec ssa.ValId) (before scheduled : FnLift) (total : U32),
       LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
+      FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+        (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) ∧
+      LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
+      LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+        ok (LiftLiteral.entryScheduleFields scheduled) ∧
       LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
   obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun

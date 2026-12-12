@@ -782,8 +782,14 @@ theorem lift_all_start_entry {state emitted : FnLift} {input : LiftInput}
       LiftMixed.analysisTables start = LiftMixed.analysisTables state ∧
       LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) (emitted, alloc.vec.Vec.len state.bstart) ∧
       LiftMixed.NumbersFit start ∧
-      ∃ (entry : U32) (initialized : FnLift) (args : alloc.vec.Vec ssa.ValId) (scheduled : FnLift),
+      ∃ (entry : U32) (initialized params : FnLift) (args : alloc.vec.Vec ssa.ValId)
+        (before scheduled : FnLift) (total : U32),
         LiftLiteral.allocateEntryBlock state = ok (entry, initialized) ∧
+        FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+          (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) ∧
+        LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len state.bstart) = ok before ∧
+        LiftLiteral.entrySchedule before (alloc.vec.Vec.len state.bstart) total 0#usize =
+          ok (LiftLiteral.entryScheduleFields scheduled) ∧
         LiftLiteral.EntryJump input entry args scheduled start := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, effects, walk⟩ := LiftLiteral.lift_all_start_run run
@@ -802,7 +808,7 @@ theorem lift_all_start_entry {state emitted : FnLift} {input : LiftInput}
   obtain ⟨sameNumbers, sameWidth⟩ := entry_jump_numbers jump
   refine ⟨start, entry_jump (entry_schedule (install_entry formal fresh installed) planned) jump, ?_, effects,
     LiftStartTables.lift_all_start_tables allocated arguments installed planned jump, walk, ?_,
-    entry, initialized, args, scheduled, allocated, jump⟩
+    entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed, planned, jump⟩
   · intro row member
     rw [entry_jump_frame jump] at member
     exact scheduledSlots row member
@@ -872,14 +878,19 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
     (context : ctx = plan.ctx)
     (run : lift_function src.beam ctx lits id = ok (.Ok (f, locals)))
     (installed : f ∈ core.functions.val) :
-    ∃ lifted : LiftMixed.LinkedLift core f, ∃ (entry : U32) (initialized : FnLift)
-      (args : alloc.vec.Vec ssa.ValId) (scheduled : FnLift),
+    ∃ lifted : LiftMixed.LinkedLift core f, ∃ (entry : U32) (initialized params : FnLift)
+      (args : alloc.vec.Vec ssa.ValId) (before scheduled : FnLift) (total : U32),
       LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
+      FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+        (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) ∧
+      LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
+      LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+        ok (LiftLiteral.entryScheduleFields scheduled) ∧
       LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
   obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, _, _, _, _, _, _, _, ready, emitted, prepared', all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨start, named, slots, effects, tables, schedule, numbers, entry, initialized, args, scheduled, allocated,
-    jump⟩ :=
+  obtain ⟨start, named, slots, effects, tables, schedule, numbers, entry, initialized, params, args, before,
+    scheduled, total, allocated, arguments, installed, planned, jump⟩ :=
     lift_all_start_entry all (prepared_named prepared') (prepared_slots prepared') (prepared_numbers prepared')
   subst context
   exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
@@ -888,6 +899,6 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
       exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩⟩,
-    entry, initialized, args, scheduled, allocated, jump⟩
+    entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed, planned, jump⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams
