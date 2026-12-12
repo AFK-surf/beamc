@@ -2098,6 +2098,11 @@ fn try_exact_block(words: usize) -> Option<Block> {
 const CSR_COUNT: usize = 3; // rbx, rbp, r12
 #[cfg(target_arch = "aarch64")]
 const CSR_COUNT: usize = 7; // x19..x25
+// A `PhysReg` root's number is an index into the compiler's CSR list (`csr_index`).
+#[cfg(target_arch = "x86_64")]
+const _: () = assert!(CSR_COUNT == beamc_core::mach::X86_CSR.len());
+#[cfg(target_arch = "aarch64")]
+const _: () = assert!(CSR_COUNT == beamc_core::mach::A64_CSR.len());
 
 /// Byte offset from `sp` of the `k`-th saved CSR (0-based, ascending CSR index order)
 /// out of `saved_count` CSRs saved by a frame of size `frame_size`.
