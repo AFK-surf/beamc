@@ -159,7 +159,7 @@ private theorem merged_terminal {source rewritten target : ssa.SsaFunction}
 with the same return or uncaught exception. For a splicing merge the
 output terminator is fetched from the last member of the actual chain,
 using the production representative of its operand. -/
-theorem ProductionMerge.canonical_exit (runtime : Runtime World) (build : ProductionMerge)
+theorem ProductionMerge.canonical_exit (runtime : Runtime World) (build : ProductionMerge) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf build.original]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {base oldRow : Nat} {sourceStart entry optimizedEntry endS endT : State World}

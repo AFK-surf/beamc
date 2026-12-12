@@ -13,6 +13,9 @@ open LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift)
 open scoped LiftOptimizedEcho.Fixture.Evaluation
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallPushEntry (a) : LiftMixed.ProgOf (core a) := ⟨none⟩
+
 /-- The `try` is the third instruction of the emitted body block. -/
 theorem try_emits : linked.emitsIn 1#usize 5#usize saved :=
   ⟨2#usize, afterInfo, afterBody, (beforeBody, 3#usize),
@@ -81,6 +84,7 @@ def tryPlacement (value : FullVal) (extra : Nat) :
       · omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.nil, rfl, rfl⟩
+  contextOrigin := fun _ h => nomatch h
 
 /-- The handler block's entry stack is the `try`'s handler row, as the
 production analysis records it from the `try` cursor. -/

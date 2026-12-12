@@ -126,7 +126,7 @@ private theorem closed_return_row {input : LiftInput} {before after : FnLift}
 /-- The literal move and the next return are at the selected production
 cursor. The bytecode rows, the block bound and the open row's state are all
 that is required: the SSA row and its final contents are derived. -/
-structure SmallReturnBytecode {core : ssa.SsaProgram} {source target : Spec.FullMachine.Frame}
+structure SmallReturnBytecode {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {source target : Spec.FullMachine.Frame}
     (site : LiftMixed.FramePlacement core source target) (result : I64) where
   move : beam.BeamInstr
   ret : beam.BeamInstr
@@ -151,7 +151,7 @@ private theorem exact_constant_row {rows : List ssa.SsaInstr} {dst : ssa.ValId} 
 /-- Follow the actual literal MOVE and RETURN through the scheduled
 emitter. The compiler's first compaction preserves the constant and the
 singleton terminator in the linked row at the selected label. -/
-theorem SmallReturnBytecode.lifted_row {core : ssa.SsaProgram} {source target : Spec.FullMachine.Frame}
+theorem SmallReturnBytecode.lifted_row {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {source target : Spec.FullMachine.Frame}
     {site : LiftMixed.FramePlacement core source target} {result : I64} {word : U64}
     (code : SmallReturnBytecode site result) (small : beamc_core.abi.encode_small result = ok (some word))
     (atEntry : site.offset = 0) :

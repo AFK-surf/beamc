@@ -26,7 +26,7 @@ namespace LiftHopGeneric
 placement's index lowers to the nonempty `pieces`, and the folded source at `pc + k` is the image of piece `k`.
 `k = 0` is `PlacementDecodes` (`placementDecodes_of_pieces`). -/
 def PlacementPieces : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →
@@ -38,7 +38,7 @@ def PlacementPieces : Prop :=
 
 /-- A placement whose source instruction is not in the `jump` family is strictly inside its BEAM
 block: the cursor is not at the block's closing label. -/
-def PlacementInside {core : BeamcCore.Opt.ssa.SsaProgram} {source target : Frame}
+def PlacementInside {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {source target : Frame}
     (instruction : LiftGuard.SourceInstruction) (site : LiftMixed.FramePlacement core source target) : Prop :=
   instrFamily instruction ≠ .jump →
     ∃ stop, site.state.bend.val[site.block.val]? = some stop ∧ site.bytecode < stop
@@ -47,7 +47,7 @@ def PlacementInside {core : BeamcCore.Opt.ssa.SsaProgram} {source target : Frame
 inside its block unless it fetches a `jump` (`split_blocks`: a block ends at the next label,
 which lowers to the jump to the next row). -/
 def PlacementInsideAll : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (instruction : LiftGuard.SourceInstruction),
@@ -59,7 +59,7 @@ def PlacementInsideAll : Prop :=
 /-- **`FramePlacement.inBlock`, general form.** The source PC of the next bytecode index is the
 placement's PC plus the number of pieces the instruction lowers to (`Context.offsets`). -/
 def InBlockWidth : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
     Setting runtime core real lifted folded →
@@ -71,7 +71,7 @@ def InBlockWidth : Prop :=
 /-- **`FramePlacement.inBlock`, single piece (G4-try).** An instruction that lowers to one piece
 advances the source PC by one. -/
 def InBlock : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (ins : beamc_core.beam.BeamInstr) (first : LiftGuard.SourceInstruction),
@@ -84,7 +84,7 @@ def InBlock : Prop :=
 /-- **`FramePlacement.validated` (G4-try).** The placement's module passed the decoder's operand
 checks (`decode_module`, `check_instr_operands`) for some defined-label table. -/
 def PlacementValidated : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
     Setting runtime core real lifted folded →
@@ -104,7 +104,7 @@ def RegisterBelow (lay : BeamcCore.Lift.ssa.lift.Layout) : beamc_core.beam.BeamA
 /-- **`FramePlacement.registersBelow` (F-A `read_prefix`).** Every top-level register operand of the
 placement's instruction is inside the layout, so `rid` of an X operand never reaches the Y area. -/
 def RegistersBelow : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (ins : beamc_core.beam.BeamInstr),
@@ -116,7 +116,7 @@ def RegistersBelow : Prop :=
 /-- **`FramePlacement.layoutWide`.** The layout has at least the three X registers a raise or a
 catch landing writes (`compute_layout` starts `mx` at 3). -/
 def LayoutWide : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded →
@@ -128,7 +128,7 @@ slots (the cap of `compute_layout`) and the Y area at most 1024: validated Y ope
 `MAX_REG` and `allocate*` sizes at most `MAX_REG` (`validate.rs:244-251`). So the reference
 snapshot slot 2048 = 1024 + 1024 is never a mapped X or Y register. -/
 def LayoutBelow : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded →
@@ -137,12 +137,12 @@ def LayoutBelow : Prop :=
 
 /-- **`RealLift.uniqueIds` (G4-try).** The functions of a real lifter output have distinct ids. -/
 def UniqueIds : Prop :=
-  ∀ (core : BeamcCore.Opt.ssa.SsaProgram), RealLift core → (core.functions.val.map (·.id.val)).Nodup
+  ∀ (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core], RealLift core → (core.functions.val.map (·.id.val)).Nodup
 
 /-- **`Setting.placementFits` (G4-try).** The emitted rows of a placed function fit below the
 `NONE` sentinel. -/
 def PlacementFits : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s t) →
@@ -151,7 +151,7 @@ def PlacementFits : Prop :=
 /-- **The caught-edge handler kind at a placed dispatch (G4-try).** Every instruction the dispatch
 emits with an exception edge lands, after compaction, on a handler of the active source handler's
 kind. -/
-def CaughtKindAt {core : BeamcCore.Opt.ssa.SsaProgram} {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+def CaughtKindAt {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     (after : BeamcCore.Lift.ssa.lift.FnLift) : Prop :=
   ∀ (handler : Handler) (outer : List Handler), s.handlers = handler :: outer →
     ∀ (k : Nat) (dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (op : BeamcCore.Opt.ssa.PrimOp)
@@ -164,7 +164,7 @@ def CaughtKindAt {core : BeamcCore.Opt.ssa.SsaProgram} {s t : Frame} (site : Lif
 /-- **`FramePlacement.caughtKind` (G4-try).** An exception edge a placed dispatch emits lands on a
 handler of the active source handler's kind. -/
 def PlacementCaughtKind : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s t) →
@@ -178,7 +178,7 @@ operand, inside its block, with a caught source frame: the lifter's next state r
 exception into three fresh, increasing values in X0–X2, clears the try slot and the caught mark,
 and keeps the layout; `3 ≤ nx` (`LayoutWide`) is part of the conclusion. -/
 def TryCaseSuccessor : Prop :=
-  ∀ {core : BeamcCore.Opt.ssa.SsaProgram} {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+  ∀ {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     {after : BeamcCore.Lift.ssa.lift.FnLift}
     {ins : beamc_core.beam.BeamInstr} {a : beamc_core.beam.BeamArg} {y : U32} {handler : Handler}
     {exc : Exception} {stop : Usize},
@@ -213,7 +213,7 @@ def TryCaseSuccessor : Prop :=
 
 /-- `k = 0` of the per-piece decode is the decode of the first piece. -/
 theorem placementDecodes_of_pieces (pieces : PlacementPieces) : PlacementDecodes := by
-  intro World runtime core real lifted folded s t instruction setting site fetched
+  intro World runtime core _ real lifted folded s t instruction setting site fetched
   obtain ⟨ins, lowered, code, lowers, nonempty, each⟩ := pieces runtime core real lifted folded s t setting site
   cases lowered with
   | nil => exact absurd rfl nonempty
@@ -227,7 +227,7 @@ theorem placementDecodes_of_pieces (pieces : PlacementPieces) : PlacementDecodes
 
 /-- An instruction that lowers to one piece advances the source PC by one. -/
 theorem inBlock_of_width (width : InBlockWidth) : InBlock := by
-  intro World runtime core real lifted folded s t ins first setting site code lowers
+  intro World runtime core _ real lifted folded s t ins first setting site code lowers
   obtain ⟨ins', pieces, code', lowers', next⟩ := width runtime core real lifted folded s t setting site
   rw [code] at code'
   cases code'

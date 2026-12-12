@@ -14,7 +14,7 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 /-- **`FuncInfoNoHandler`** (G4-try `TryOpen.funcInfoNoHandler`): at a placed `func_info`
 row inside its block (`index < bend`), the lifter state has no handler. -/
-theorem FramePlacement.func_info_no_handler {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem FramePlacement.func_info_no_handler {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {ins : beamc_core.beam.BeamInstr} {stop : Usize}
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)

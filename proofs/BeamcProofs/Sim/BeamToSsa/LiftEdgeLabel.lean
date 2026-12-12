@@ -130,7 +130,7 @@ theorem function_steps_split {input : LiftInput} {start final : FnLift × Usize}
 
 /-- A live emission cursor keeps the block parameter registers, the block
 numbers and the layout of the schedule start. -/
-theorem LinkedLift.emitsIn_frame {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem LinkedLift.emitsIn_frame {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     state.param_regs = lifted.start.param_regs ∧ state.ssa_of = lifted.start.ssa_of ∧
       state.lay = lifted.start.lay := by
@@ -144,7 +144,7 @@ theorem LinkedLift.emitsIn_frame {core : ssa.SsaProgram} {f : ssa.SsaFunction} (
 
 /-- Every numbered block before the schedule's stop is emitted from its
 own production block start, which is a live emission cursor. -/
-theorem LinkedLift.block_start_emits {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem LinkedLift.block_start_emits {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {b : Usize} {id : U32} (numbered : lifted.start.ssa_of.val[b.val]? = some id)
     (present : id ≠ BeamcCore.Lift.ssa.program.NONE) (inside : b.val < lifted.stop.val) :
     ∃ (blockIn : FnLift) (start : FnLift × Usize),
@@ -207,7 +207,7 @@ theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize}
 /-- Within a production lift, the block parameter registers are those of the
 schedule start, which lists each block's registers without repetition. So the
 entry relation needs only the jump state, the edge and the destination start. -/
-theorem LinkedLift.entry_registers {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.entry_registers {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {state blockIn : FnLift} {start : FnLift × Usize}
     {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId} {entry : List ssa.ValId}
     {source target written : RegFile} {id : U32} {row : ssa.SsaBlock}
@@ -335,7 +335,7 @@ analysed handler stack at the block entry equals the stack at the edge; and
 the production compactor fixes the destination's dense row. The landing frame
 is the target after the edge writes. Loop headers, whose compacted row starts
 with an inserted reduction check, land one instruction later. -/
-theorem FramePlacement.edge_label {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
     {writes : List (Nat × FullVal)} {sLabel tLanding : Frame}
@@ -445,7 +445,8 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} {s t : Frame} (site : 
     registerWidth := destSized
     handlers := by
       rw [stateEq, stackEq, sourceFrame, landingFrame]
-      exact site.handlers }, label, instruction, ?_, atLabel.symm, labelPc, labelCode, labelOp⟩
+      exact site.handlers
+    contextOrigin := site.contextOrigin }, label, instruction, ?_, atLabel.symm, labelPc, labelCode, labelOp⟩
   exact labelAt
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

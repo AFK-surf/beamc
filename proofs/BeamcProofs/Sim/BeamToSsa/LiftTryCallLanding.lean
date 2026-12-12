@@ -16,6 +16,9 @@ open BeamcProofs.Opt.Extracted
 open LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallLanding (a) : LiftMixed.ProgOf (core a) := ⟨none⟩
+
 set_option maxHeartbeats 2500000
 
 private theorem handler_step {before after : FnLift} {i j : Usize}
@@ -135,6 +138,7 @@ def casePlacement (value : FullVal) (extra : Nat) :
       · omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
+  contextOrigin := fun _ h => nomatch h
 
 /-- The caught exception arrives at the handler's label; the source passes it. -/
 theorem handler_label (value : FullVal) (extra : Nat) :

@@ -10,6 +10,9 @@ open Aeneas Aeneas.Std beamc_core BeamcCore.Opt
 open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Loop
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedLoopTarget (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 def external : Exports := fun _ _ _ => .undefined
 
 theorem targetExists (atoms : alloc.vec.Vec String) :

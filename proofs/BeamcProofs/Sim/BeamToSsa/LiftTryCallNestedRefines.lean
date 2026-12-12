@@ -10,6 +10,9 @@ open Spec FullMachine LiftGuard LiftReachableFrames
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (PairedReachable Steps)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallNestedRefines (st) : LiftMixed.ProgOf (stageCore st) := ⟨none⟩
+
 /-- Replay a chain from the two entries. The reachability results below use it. -/
 private theorem reached_by {stage : Stage} {value : FullVal} {extra : Nat} {finish : State Unit × State Unit}
     {actions : List ContinuationAction} {result : Option FullVal}

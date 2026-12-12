@@ -22,6 +22,9 @@ open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Branch
 open LiftOptimizedBranchNative (argument answer)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedBranch (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 
 /-- The extracted merge substitutes the actual entry argument into the
 comparison. Its compacted result changes the standard SSA program that runs

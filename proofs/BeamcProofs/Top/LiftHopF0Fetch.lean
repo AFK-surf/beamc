@@ -199,7 +199,7 @@ theorem fetch_of_folded {source : LiftGuard.SourceProgram} {selected : Point →
 /-- **Program-level decode.** Every instruction the folded source of a real lifter output fetches
 is the image (`resolveRecords`, `canonicalInstruction`, `foldInstruction`) of a piece of the
 lowering of an instruction of one of the program's modules. -/
-theorem folded_fetch_piece {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem folded_fetch_piece {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {point : Point}
     {instruction : LiftGuard.SourceInstruction} (fetched : folded.fetch point = some instruction) :
@@ -220,7 +220,7 @@ theorem folded_fetch_piece {World : Type} {runtime : Runtime World} {core : Beam
   exact ⟨m, List.mem_of_getElem? atIndex, ins, member, ctx, pc, pieces, piece, lowered, inside, rfl⟩
 
 /-- **On F0 programs every fetched instruction is one of the five F0 shapes.** -/
-theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {point : Point}
     {instruction : LiftGuard.SourceInstruction} (fetched : folded.fetch point = some instruction) :
@@ -316,7 +316,7 @@ theorem callExt_suspends {World : Type} (runtime : Runtime World) (exports : Ful
 
 /-- G6 (Front C): an F0 source never suspends. -/
 theorem neverBlocksF0 : NeverBlocksF0 := by
-  intro World runtime core real lifted folded _ setting allowed s _ events s' blocked
+  intro World runtime core _ real lifted folded _ setting allowed s _ events s' blocked
   cases fetched : folded.fetch s.frame.point with
   | none =>
     have stuck : LiftGuard.sourceStep runtime folded s = .stuck := by
@@ -369,7 +369,7 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
 
 
 /-- A frame placement keeps both sides in the same module. -/
-theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement.sameModule' {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement.sameModule' {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {source target : Frame} (site : LiftMixed.FramePlacement core source target) :
     source.point.modAtom = target.point.modAtom :=
   site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
@@ -652,7 +652,7 @@ theorem sourceStep_of_none {World : Type} {runtime : Runtime World} {folded : Li
     simp [LiftGuard.sourceStep, State.currentModule, fetched]
 
 /-- One F0 source step keeps the state unhandled. -/
-theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {s t : State World}
     {tr : Trace} (clear : Unhandled s) (stepped : LiftGuard.sourceStep runtime folded s = .next tr t) :
@@ -698,7 +698,7 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
 /-- **F0-UNHANDLED (Front C).** From an entry with no handler and an empty stack, every state an F0
 source reaches has no handler, and no saved caller is protected or carries a handler. -/
 def F0Unhandled : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry : State World),
     Setting runtime core real lifted folded → F0Only real →
@@ -707,7 +707,7 @@ def F0Unhandled : Prop :=
       s.frame.handlers = [] ∧ ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = []
 
 theorem f0Unhandled : F0Unhandled := by
-  intro World runtime core real lifted folded entry setting allowed noHandlers empty s reached
+  intro World runtime core _ real lifted folded entry setting allowed noHandlers empty s reached
   obtain ⟨trace, steps⟩ := reached
   have start : Unhandled entry := ⟨noHandlers, by simp [empty]⟩
   suffices ∀ {a b : State World} {tr : Trace},

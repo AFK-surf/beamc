@@ -19,7 +19,7 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 /-- **A coupled coverage from continuing sites of any width.** The relation is `StatesAgree`; each
 continuing step is simulated by `ContinuingSite.simulate_span`, whatever its width. -/
-def coupledOfSites {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+def coupledOfSites {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry : State World}
     (agreement : LiftMixed.StatesAgree core target entry linkedEntry)
     (noFallback : LiftReverse.FallbackFree core runtime source target entry)
@@ -46,7 +46,7 @@ def coupledOfSites {World : Type} {runtime : Runtime World} {core : BeamcCore.Op
 
 /-- `CoverageAll` on F0 programs. -/
 def CoverageF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → F0Only real → F0NoApply real →
@@ -58,9 +58,10 @@ def CoverageF0 : Prop :=
       ∃ rc : LiftResumable.ResumableCoverage core runtime folded lifted,
         rc.Entry start (State.initial s process call.args)
 
-/-- G2b (Front C): the booted entry pair agrees. -/
+/-- G2b (Front C): the booted entry pair agrees. The entry placement it builds must supply
+`FramePlacement.contextOrigin` (the reference context of the booted module, `LIFT-PLACEMENT-ORIGIN`). -/
 def EntryAgreeF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → F0Only real →
     ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
@@ -70,7 +71,7 @@ def EntryAgreeF0 : Prop :=
 
 /-- G5 (Front C): a reachable agreeing pair whose source does not continue is a stop site. -/
 def StopsF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
     Setting runtime core real lifted folded → F0Only real →
@@ -84,7 +85,7 @@ def StopsF0 : Prop :=
       LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
 
 /-- G3 (Front C): no `apply` fallback on F0 programs, from `F0NoApply`. -/
-theorem fallbackFreeF0 {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem fallbackFreeF0 {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (noApply : F0NoApply real) (entry : State World) :
     LiftReverse.FallbackFree core runtime folded lifted entry := by
@@ -93,7 +94,7 @@ theorem fallbackFreeF0 {World : Type} {runtime : Runtime World} {core : BeamcCor
 
 /-- G6 (Front C): an F0 source never suspends (no receive). -/
 def NeverBlocksF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry : State World),
     Setting runtime core real lifted folded → F0Only real →
@@ -111,7 +112,7 @@ theorem sourceBoot_clear {World : Type} {source : LiftGuard.SourceProgram} {call
 theorem coverageF0_of (bridge : PlacementDecodes) (pending : PendingDecodes)
     (families : ∀ fam, FamilySitesF0 fam) (entries : EntryAgreeF0) (stopsF0 : StopsF0)
     (neverBlocks : NeverBlocksF0) : CoverageF0 := by
-  intro World runtime core real lifted folded setting allowed noApply input projected call process start s boot
+  intro World runtime core _ real lifted folded setting allowed noApply input projected call process start s boot
     entry safe
   have agreement := entries runtime core real lifted folded setting allowed input projected call process
     start s boot entry
@@ -144,7 +145,8 @@ theorem liftHop_f0 (links : LinksAll) (representable : RepresentableAll)
   have output : RealOutput core real.link real.raw real.names := ⟨real, rfl, rfl, rfl⟩
   obtain ⟨lifted, linked⟩ := links core real.link real.raw real.names output
   have projected := projects core real.link real.raw real.names lifted output linked
-  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms⟩
+  letI : LiftMixed.ProgOf core := real.progOf
+  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
   let parts : LiftHopParts runtime core real.link real.raw real.names (LiftVertical.project lifted) := {
     lifted := lifted
     links := linked

@@ -16,7 +16,7 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 /-- The image of a reference jump is the jump itself (no record, name or closure-tail rewrite
 touches it). -/
-theorem sourceImage_jump {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core} {point : Point}
+theorem sourceImage_jump {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {pc : Nat} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference (.jump pc)) instruction) :
     instruction = .reference (.jump pc) := by
@@ -29,7 +29,7 @@ theorem primFamily_ne_jump (p : Prim) : primFamily p ≠ .jump := by
 /-- **The placed sites of the three inert F0 opcodes (Front C).** At a placement whose bytecode
 is `label`, `int_code_end` or `line`, fetching `jump (pc + 1)`, the pair is a continuing site. -/
 def JumpPlacedF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (ins : beamc_core.beam.BeamInstr),
@@ -44,7 +44,7 @@ def JumpPlacedF0 : Prop :=
 /-- **`FamilySitesF0 .jump`.** -/
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed _
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
@@ -73,7 +73,7 @@ pair of an F0 program is a `jump` (label / line / int_code_end), a `try` (`func_
 a `call` (`return`, `call_ext_only`) or an `arith` (`move`). -/
 theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed)
     (bridge : PlacementDecodes) (pending : PendingDecodes)
-    {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+    {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry s t : State World}
     {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
@@ -107,7 +107,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
 theorem vacuous_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) {fam : Family}
     (notJump : fam ≠ .jump) (notTry : fam ≠ .try) (notCall : fam ≠ .call) (notArith : fam ≠ .arith) :
     FamilySitesF0 fam := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed _
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases f0_instruction_family placedOrLabel placed bridge pending setting allowed noHandlers uncaught
       empty entryAgree reached agree fetched with h | h | h | h <;> rw [family] at h <;> contradiction

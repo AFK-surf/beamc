@@ -14,6 +14,9 @@ open ProgramSimulation (PairedReachable Relocation)
 open LiftReachableFrames (SavedContinuationRelocation)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallNestedWitness (st) : LiftMixed.ProgOf (stageCore st) := ⟨none⟩
+
 set_option cbv.maxSteps 1200000
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 8192

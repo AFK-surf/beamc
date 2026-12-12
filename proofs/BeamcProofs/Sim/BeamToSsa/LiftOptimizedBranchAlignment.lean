@@ -15,6 +15,9 @@ open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Branch
 open LiftOptimizedBranchNative (argument answer)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedBranchAlignment (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 
 private theorem renamedStart (names : LiftSourceNames.ModuleNames) (hit : Bool) :
     LiftRename.state (LiftRename.forward names) (beamState hit 0) = beamState hit 0 := by

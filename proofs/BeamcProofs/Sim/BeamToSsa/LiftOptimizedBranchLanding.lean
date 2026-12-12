@@ -18,6 +18,9 @@ open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Branch
 open LiftOptimizedBranchNative (argument answer)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedBranchLanding (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 def link : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
 def external : Exports := fun _ _ _ => .undefined
 def runtime : Runtime Unit where
@@ -273,7 +276,8 @@ theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
     targetPc := by cases tag <;> with_unfolding_all rfl
     registers := ?_
     registerWidth := by cases tag <;> exact ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := by cases tag <;> exact ⟨.nil, rfl, rfl⟩ }, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl,
+    handlers := by cases tag <;> exact ⟨.nil, rfl, rfl⟩
+    contextOrigin := fun _ h => nomatch h }, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl,
       emittedEq, inputEq, emission⟩
   swap
   · rw [inputEq]

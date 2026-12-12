@@ -72,8 +72,9 @@ private theorem primitive_terminal (runtime : Runtime World) (s : State World) (
       simp only [evaluated] at noExit ⊢
       exact prepend_terminal noExit (failure _ _)
 
-private theorem finish_tail_terminal (p : Program) (s : State World) (result : TracedStep (State World))
-    (marked : MarksFinal result) : MarksFinal (p.finishTailCall s result) := by
+private theorem finish_tail_terminal (p : Program) (s : State World) (returns : Bool)
+    (result : TracedStep (State World))
+    (marked : MarksFinal result) : MarksFinal (p.finishTailCall s returns result) := by
   cases result <;> simp only [Program.finishTailCall]
   case next events next => split <;> first | exact marked | (split <;> exact marked)
   all_goals exact marked
@@ -90,7 +91,7 @@ private theorem reference_terminal (runtime : Runtime World) (p : Program) (s : 
       exact term_terminal _ _ _ _
     | callImport _ _ _ mode | callApply _ _ _ mode | callClosure _ _ mode =>
       cases mode <;> simp only [exec, FullSsa.exec] <;> first
-        | exact finish_tail_terminal _ _ _ (term_terminal _ _ _ _)
+        | exact finish_tail_terminal _ _ _ _ (term_terminal _ _ _ _)
         | exact term_terminal _ _ _ _
     | _ =>
       simp only [exec, FullSsa.exec]
