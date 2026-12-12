@@ -2041,15 +2041,16 @@ theorem reloc_width_val {out : encode.CompiledProgram} {k : Std.Usize} {wd : Std
   obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, rfl⟩ := vidx_ok _ _ _ hr
   rw [List.getElem?_eq_getElem hl, Option.some.injEq] at hk
-  subst hk
+  rw [hk] at h
   unfold VerifyLocalX86.relocWidth
-  split at h <;> (cases Result.ok_injective h; rename_i hkd; simp [hkd, BeamcProofs.Sim.relocWidth])
+  cases hkd : rr.kind <;> simp only [hkd] at h <;> cases Result.ok_injective h <;>
+    simp [hkd, BeamcProofs.Sim.relocWidth]
 
 /-- **`check_reloc_cover` accepting**: no byte of any relocation's window is marked code. -/
 theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {prims : encode.prim_table.PrimTable} {w : encode.verify.Walk}
     (h : encode.verify.check_reloc_cover prog out prims w = ok (.Ok ())) :
-    ∀ k rr, out.relocs.val[k]? = some rr → ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j) := by
+    ∀ (k : Nat) rr, out.relocs.val[k]? = some rr → ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j) := by
   unfold encode.verify.check_reloc_cover at h
   obtain ⟨ok1, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   have hok : ok1 = true := by
@@ -2061,9 +2062,9 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
   subst hok
   unfold encode.verify.check_reloc_cover_loop at hl
   have hq := BeamcProofs.Opt.Escape.loop_success (β := Bool) _
-    (fun x => x.1.cov = w.cov ∧ (x.2.1 = true → ∀ k rr, k < x.2.2.val → out.relocs.val[k]? = some rr →
+    (fun x => x.1.cov = w.cov ∧ (x.2.1 = true → ∀ (k : Nat) rr, k < x.2.2.val → out.relocs.val[k]? = some rr →
         ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j)))
-    (fun r => r = true → ∀ k rr, out.relocs.val[k]? = some rr →
+    (fun r => r = true → ∀ (k : Nat) rr, out.relocs.val[k]? = some rr →
         ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j))
     ?_ ?_ _ _ ⟨rfl, fun _ k _ hk => absurd hk (by simp)⟩ hl
   · exact hq rfl
