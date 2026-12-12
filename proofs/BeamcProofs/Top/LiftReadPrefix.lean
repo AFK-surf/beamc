@@ -1,5 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
 import BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
+import BeamcProofs.Opt.Extracted.CoreToFullSsaLiterals
+import BeamcProofs.Sim.BeamToSsa.LiftLeafEncodings
 
 /-!
 **Operand reads at a live placement (workstream D, G4, shared by the families).**
@@ -13,11 +15,6 @@ value and the register relation still holds. `read_prefix_list` folds it along `
 Signature reviewed by Front C (12-11 17:05 UTC; extra premises accepted 18:16 UTC).
 
 Open premises (named gaps, owner and date):
-* `PushedLeavesLinked` (`READ-LEAF-LINK`, owner C3, Draft 12-11 22:00 UTC): public `literalTable`
-  lemmas at the three leaf shapes (new `Opt/Extracted/CoreToFullSsaLiterals.lean`); with
-  `ImmediatesLinked.pushed` they discharge this premise once per program.
-* `LeafEncodings` (`READ-LEAF-ENC`, owner F-A, 12-12 14:00 UTC): `int_node` and `bigint_node` denote
-  the reference integers. A closed statement about two extracted functions.
 * `litsFit` / `valuesFit` (`READ-WIDTH`, owner F-A, 12-12 14:00 UTC after E1's fix, Draft 12-12 12:00 UTC): the `u32` width of the
   function's literal and value counts. Not implied by `read = ok` today: `new_val` and `push_lit`
   cast the count to `u32` with `UScalar.cast`, which wraps rather than fails (duplicate ids, a
@@ -28,6 +25,13 @@ Open premises (named gaps, owner and date):
 * `ImmediatesLinked` (`READ-IMM-LINK`, owner C3, Ready 12-13 06:00 UTC): the lifter's `mc.atom_map` /
   `mc.lit_map` agree with `Frontend.atomId` / `programLink.literal`, and the function's pushed nodes
   sit at `lit_base + k` in the program arena. Once per program.
+
+Discharged here: the pushed leaves' linked values (`PushedLeavesLinked`, formerly gap
+`READ-LEAF-LINK`) follow from `ImmediatesLinked.pushed` and the leaf lemmas of
+`Opt/Extracted/CoreToFullSsaLiterals.lean` (`ImmediatesLinked.pushedLeaves`), at the placement's
+literal base, which the emission schedule never changes (`emitsIn_lit_base`). The integer leaf
+encoders denote the reference integers (`leafEncodings`, formerly gap `READ-LEAF-ENC`, from
+`Sim/BeamToSsa/LiftLeafEncodings.lean`).
 
 Per-site premises, supplied by the calling family from the dispatch it simulates (not open):
 `rowAt` / `later` (the read's row is a prefix of the placement's original row: the dispatch only
@@ -88,14 +92,45 @@ inductive LeafValue : ssa.LitNode → FullVal → Prop
           if negative then -magnitude else magnitude))
   | float (bits : U64) : LeafValue (.FloatBits bits) (.floatBits (UInt64.ofNat bits.val))
 
-/-- **Open (gap `READ-LEAF-LINK`).** A pushed leaf is linked at its program slot with its leaf
-value. Follows from `ImmediatesLinked.pushed` and one public `literalTable` lemma at a leaf
-(`literalNode` is private to `CoreToFullSsa`); until that lemma lands this is a premise. -/
+/-- A pushed leaf is linked at its program slot with its leaf value
+(`ImmediatesLinked.pushedLeaves`, `site_pushed_leaves`). -/
 def PushedLeavesLinked (core : ssa.SsaProgram) (base : U32) (final : FnLift) : Prop :=
   ∀ (k : Nat) (node : ssa.LitNode) (x : FullVal), final.new_lits.val[k]? = some node →
     LeafValue node x → (CoreToFullSsa.programLink core).literal (base.val + k) = some x
 
-/-- **Open (gap `READ-LEAF-ENC`).** The production encoders of integer leaves denote the
+/-- The pushed leaves are linked at `final.lit_base + k`: `ImmediatesLinked.pushed` places each
+node in the program arena and `CoreToFullSsa.literalTable` gives a leaf its value wherever it sits. -/
+theorem ImmediatesLinked.pushedLeaves {core : ssa.SsaProgram} {ctx : Frontend.Context}
+    {input : LiftInput} {final : FnLift} (linked : ImmediatesLinked core ctx input final) :
+    PushedLeavesLinked core final.lit_base final := by
+  intro k node x pushed leaf
+  have slot := linked.pushed k node pushed
+  cases leaf with
+  | small n => exact CoreToFullSsa.programLink_literal_small slot
+  | big negative bytes => exact CoreToFullSsa.programLink_literal_bigInt slot
+  | float bits => exact CoreToFullSsa.programLink_literal_floatBits slot
+
+/-- `lit_base` is set when the function state is built and no emission step writes it, so a live
+emission cursor has the final state's literal base. -/
+theorem emitsIn_lit_base {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+    {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
+    state.lit_base = lifted.emitted.lit_base := by
+  obtain ⟨_, _, _, _, _, path, _, _, _, started, before, _, _⟩ := emission
+  have walked := (LiftEmissionEffects.emission_frame before).litBase
+  have entered := (LiftEmissionEffects.block_start_frame started).litBase
+  have reached := (LiftEmissionEffects.function_emission_frame path).litBase
+  have whole := (LiftEmissionEffects.function_emission_frame lifted.schedule).litBase
+  exact walked.trans (entered.trans (reached.trans whole.symm))
+
+/-- `PushedLeavesLinked` at a placement, from the program's `ImmediatesLinked`. -/
+theorem site_pushed_leaves {core : ssa.SsaProgram} {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted) :
+    PushedLeavesLinked core site.state.lit_base site.lifted.emitted := by
+  rw [emitsIn_lit_base site.lifted site.emission]
+  exact linked.pushedLeaves
+
+/-- The production encoders of integer leaves denote the
 reference immediates: `int_node v` the integer `v`, and `bigint_node` of the module's
 big-endian two's-complement bytes the integer `Frontend.immediate` decodes. A closed statement
 about two extracted functions, no program in it. -/
@@ -106,6 +141,18 @@ def LeafEncodings : Prop :=
       (literals : List (Option FullVal)) (x : FullVal),
     BeamcCore.Lift.ssa.program.bigint_node (alloc.vec.Vec.deref bytes) = ok node →
     Frontend.immediate link m literals (.BigInt bytes) = some x → LeafValue node x)
+
+/-- `int_node` and `bigint_node` denote the reference integers (`LiftLeafEncodings`). -/
+theorem leafEncodings : LeafEncodings := by
+  have ofInt : ∀ {node : ssa.LitNode} {i : Int}, LiftLeafEncodings.LeafInt node i → LeafValue node (.int i) := by
+    intro node i h
+    cases h with
+    | small n => exact .small n
+    | big negative bytes => exact .big negative bytes
+  refine ⟨fun v node run => ofInt (LiftLeafEncodings.int_node_value run), ?_⟩
+  intro bytes node link m literals x run decoded
+  obtain ⟨i, rfl, leaf⟩ := LiftLeafEncodings.bigint_node_value run decoded
+  exact ofInt leaf
 
 /-- What a successful operand read leaves behind on the target side. -/
 structure ReadDone {core : ssa.SsaProgram} {s t : State World}
@@ -729,12 +776,13 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted) (encodings : LeafEncodings)
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
     ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready := by
+  have leaves := site_pushed_leaves site linked
+  have encodings := leafEncodings
   have whole := read
   simp only [FnLift.read] at whole
   obtain ⟨o, ridRun, whole⟩ := (bind_eq_ok _ _ _).mp whole
@@ -914,7 +962,6 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted) (encodings : LeafEncodings)
     -- `READ-WIDTH`: program-level widths (see the module docstring), not implied by `read = ok`.
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : readState.val_types.val.length < 2 ^ 32) :
@@ -922,8 +969,8 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x := by
   have grown := (read_mono read site.active).types.length_le
   obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step site projected unique fits
-    (ReadDone.start site below) read decoded value inRange linked litsKept rowAt later typesKept leaves
-    encodings litsFit (by omega)
+    (ReadDone.start site below) read decoded value inRange linked litsKept rowAt later typesKept
+    litsFit (by omega)
   exact ⟨ready, events, run, done, operandRead⟩
 
 
@@ -1008,7 +1055,6 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
     (width : xs.length = args.val.length)
     (inRange : ∀ a ∈ args.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
-    (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted) (encodings : LeafEncodings)
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     {vs : alloc.vec.Vec ssa.ValId} {final : FnLift} {rowF : ssa.SsaBlock}
     (rowAtF : final.blocks.val[site.current.val]? = some rowF)
@@ -1094,7 +1140,7 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
         exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
       obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
         decoded value argRange linked (rest'.lits.trans litsKeptF) row1At (row1Grows.trans laterF) typesKept1
-        leaves encodings litsFit (by have := (first.types.trans rest'.types).length_le; omega)
+        litsFit (by have := (first.types.trans rest'.types).length_le; omega)
       have k1Val : k1.val = k.val + 1 := by
         have := UScalar.add_equiv k 1#usize
         rw [bumped] at this
@@ -1174,7 +1220,6 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted) (encodings : LeafEncodings)
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : readState.val_types.val.length < 2 ^ 32) :
     ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
@@ -1188,7 +1233,7 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     obtain ⟨x, xAt, readAt⟩ := mapM_some_getElem values srcAt
     exact ⟨src, x, decodedAt, readAt, xAt⟩
   simp only [FnLift.read_list] at read
-  exact read_list_loop_prefix site projected unique fits args sources (by omega) inRange linked leaves encodings
+  exact read_list_loop_prefix site projected unique fits args sources (by omega) inRange linked
     litsFit rowAt later typesKept litsKept valuesFit _ site.state site.prefixRow t
     (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len args)) 0#usize rfl (by simp)
     (ReadDone.start site below) (by simp [alloc.vec.Vec.with_capacity]) (by simp [alloc.vec.Vec.with_capacity]) read
