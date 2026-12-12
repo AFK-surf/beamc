@@ -4620,6 +4620,13 @@ def mach_verify.cert.silent_row
                 else ok (core.result.Result.Err 6#u16)
         else ok (core.result.Result.Err 2#u16)
 
+/-- [beamc_core::mach_verify::cert::aligned]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.aligned
+  (x : Std.U32) (align : Std.U32) : Result Bool := do
+  let i ← x % align
+  ok (i = 0#u32)
+
 /-- [beamc_core::mach_verify::cert::roots_after]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
 def mach_verify.cert.roots_after
@@ -4692,9 +4699,10 @@ def mach_verify.cert.call_cert
   let (ac, frameless_ok) ←
     if fx.frame != 0#u64
     then ok (fx.a, true)
-    else do
-         let i ← fx.a.ra_push % align
-         ok (fx.a, i = 0#u32)
+    else
+      do
+      let frameless_ok1 ← mach_verify.cert.aligned fx.a.ra_push align
+      ok (fx.a, frameless_ok1)
   if frameless_ok
   then
     let i ← k + 1#usize
