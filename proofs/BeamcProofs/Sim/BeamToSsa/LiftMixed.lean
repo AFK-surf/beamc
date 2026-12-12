@@ -18,7 +18,7 @@ open ProgramSimulation (Steps)
 /-- The tables the handler analysis reads and writes: function start,
 effects, block bounds, label table and block entry stacks. -/
 def analysisTables (state : FnLift) :=
-  (state.fi.start, state.effs, state.bstart, state.bend, state.label_block, state.entry_state)
+  (state.fi.start, state.effs, state.bstart, state.bend, state.label_block, state.entry_state, state.lay)
 
 /-- Block numbers name distinct existing rows while the rows fit a block
 number. -/
