@@ -19,7 +19,9 @@
 //!     arms swapped;
 //! 1–3 commutativity of `Add` / `Mul` (every lane, with or without an exit; the failure node is
 //!     ordered the same way) and `EqI64`: operands in increasing id order;
-//! 7 `BoxI64(UnboxI64 t) = t`; 8 `UnboxI64(Int c) = I64C c`;
+//! 7 `BoxI64(UnboxI64 t) = t`; 8 `UnboxI64(Int c) = I64C c`; U1 `UnboxI64(BoxI64 x) = x` (value
+//!     where defined; its failure node stays for G4); U2 `Fails(UnboxI64, Int c) = false` for a
+//!     small `c`;
 //! 9–13 a term compare whose operands are boxed `I64` values or small-integer constants is the
 //!     `I64` compare of the unboxed operands (`=:=`, `==` on integers: `EqI64`; `<`: `LtI64`);
 //! 14 `FloatBox(FloatUnbox t) = t`; 15 `FloatUnbox(FloatBox x) = x`; 17 `FloatUnbox(FloatC b) =
@@ -28,7 +30,7 @@
 //!     `MakeCons h t`; 22 hash-consing (`Arena::intern`, already).
 
 // Aeneas-subset style (`AGENTS.md`): explicit comparisons instead of `Default` / `&&` chains.
-#![allow(clippy::new_without_default, clippy::collapsible_if)]
+#![allow(clippy::new_without_default, clippy::collapsible_if, clippy::manual_range_contains)]
 
 use super::ssa::{
     list_items, OP_ADD_I64, OP_ADD_I64_WRAP, OP_ADD_TERM, OP_BOX_I64, OP_CMP, OP_CONS_HEAD,
@@ -49,7 +51,13 @@ pub const R_BRANCH_NEG: usize = 7;
 pub const R_FLOAT_BOX_UNBOX: usize = 8;
 pub const R_FLOAT_UNBOX_BOX: usize = 9;
 pub const R_FLOAT_UNBOX_CONST: usize = 10;
-pub const N_RULES: usize = 11;
+pub const R_UNBOX_BOX: usize = 11;
+pub const R_UNBOX_CONST_OK: usize = 12;
+pub const N_RULES: usize = 13;
+
+/// Small-integer (fixnum) range of a boxed term: `-(2^59) <= c < 2^59`.
+const SMALL_MIN: i64 = -(1i64 << 59);
+const SMALL_END: i64 = 1i64 << 59;
 
 /// `cmp_code` of `EqExact`, `Eq` and `Lt` (`ssa_sym::ssa::cmp_code`).
 const CMP_EQ_EXACT: u16 = 0;
@@ -107,6 +115,13 @@ fn is_boxed(ar: &Arena, t: u32) -> bool {
     }
 }
 
+fn small_const(ar: &Arena, x: u32) -> bool {
+    match ar.get(x) {
+        Node::Int(c) => SMALL_MIN <= c && c < SMALL_END,
+        _ => false,
+    }
+}
+
 fn mapped(nm: &Norm, x: u32) -> u32 {
     if x == NONE || (x as usize) >= nm.map.len() {
         x
@@ -135,9 +150,20 @@ fn norm_op(ar: &mut Arena, nm: &mut Norm, op: u16, a: u32, b: u32) -> u32 {
         }
     }
     if op == OP_UNBOX_I64 && b == NONE {
-        if let Node::Int(c) = ar.get(a) {
-            nm.hits[R_UNBOX_CONST] += 1;
-            return ar.intern(Node::I64C(c));
+        match ar.get(a) {
+            Node::Int(c) => {
+                nm.hits[R_UNBOX_CONST] += 1;
+                return ar.intern(Node::I64C(c));
+            }
+            Node::Op(op2, x, b2) => {
+                // U1: where `UnboxI64(BoxI64 x)` is defined its value is `x`. Whether it is
+                // defined (`BoxI64 x` small) needs a range fact: G4, not here.
+                if op2 == OP_BOX_I64 && b2 == NONE {
+                    nm.hits[R_UNBOX_BOX] += 1;
+                    return x;
+                }
+            }
+            _ => {}
         }
     }
     if op == OP_FLOAT_BOX && b == NONE {
@@ -220,6 +246,11 @@ fn norm_node(ar: &mut Arena, nm: &mut Norm, j: u32) -> u32 {
         Node::Fails(op, a, b) => {
             let a2 = mapped(nm, a);
             let b2 = mapped(nm, b);
+            if op == OP_UNBOX_I64 && b2 == NONE && small_const(ar, a2) {
+                // U2 (constant half): unboxing a small-integer constant never fails.
+                nm.hits[R_UNBOX_CONST_OK] += 1;
+                return ar.intern(Node::BoolC(false));
+            }
             let (p, q) = ordered(op, a2, b2);
             if p != a2 {
                 nm.hits[R_COMMUTE] += 1;
@@ -324,12 +355,15 @@ mod tests {
         let u = op(&mut ar, OP_UNBOX_I64, t, NONE);
         let bx = op(&mut ar, OP_BOX_I64, u, NONE);
         assert_eq!(normalize(&mut ar, &mut nm, bx), t);
-        // The other order needs a fact (G4): `UnboxI64(BoxI64 x)` stays.
+        // U1: the other order's value is `x`; its failure node stays (G4 decides it).
         let x = ar.val(4);
         let b2 = op(&mut ar, OP_BOX_I64, x, NONE);
         let u2 = op(&mut ar, OP_UNBOX_I64, b2, NONE);
-        assert_eq!(normalize(&mut ar, &mut nm, u2), u2);
+        assert_eq!(normalize(&mut ar, &mut nm, u2), x);
+        let f2 = ar.intern(Node::Fails(OP_UNBOX_I64, b2, NONE));
+        assert_eq!(normalize(&mut ar, &mut nm, f2), f2);
         assert_eq!(nm.hits[R_BOX_UNBOX], 1);
+        assert_eq!(nm.hits[R_UNBOX_BOX], 1);
     }
 
     #[test]
@@ -340,6 +374,13 @@ mod tests {
         let u = op(&mut ar, OP_UNBOX_I64, c, NONE);
         let want = ar.intern(Node::I64C(42));
         assert_eq!(normalize(&mut ar, &mut nm, u), want);
+        // U2: its failure node is `false`; outside the small range it stays.
+        let f = ar.intern(Node::Fails(OP_UNBOX_I64, c, NONE));
+        let no = ar.intern(Node::BoolC(false));
+        assert_eq!(normalize(&mut ar, &mut nm, f), no);
+        let big = ar.intern(Node::Int(1i64 << 59));
+        let fb = ar.intern(Node::Fails(OP_UNBOX_I64, big, NONE));
+        assert_eq!(normalize(&mut ar, &mut nm, fb), fb);
     }
 
     #[test]
