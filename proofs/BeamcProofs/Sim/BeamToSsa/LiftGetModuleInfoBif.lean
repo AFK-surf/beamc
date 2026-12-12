@@ -1,4 +1,5 @@
 import BeamcCore.Lift.Funs
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureData
 
 /-!
 # `erlang:get_module_info/1,2` is an OTP BIF (the compiler's table)
@@ -16,6 +17,9 @@ The computation follows the binary search over `BIF_ROWS` (rows 279, 139, 209, 1
 namespace BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif
 
 open Aeneas Aeneas.Std Result BeamcCore.Lift
+open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
+
+set_option Elab.async false
 
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
@@ -90,10 +94,14 @@ end
 
 /-- `erlang:get_module_info/1` is an OTP BIF. -/
 theorem get_module_info1 :
-    ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 1#u32 = ok true := loop1
+    ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 1#u32 = ok true := by
+  unfold ssa.bifs.is_otp_bif
+  exact loop1
 
 /-- `erlang:get_module_info/2` is an OTP BIF. -/
 theorem get_module_info2 :
-    ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 2#u32 = ok true := loop2
+    ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 2#u32 = ok true := by
+  unfold ssa.bifs.is_otp_bif
+  exact loop2
 
 end BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif
