@@ -76,4 +76,68 @@ theorem localOp_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s
   · simp only at returned; rw [running] at returned; cases returned
   · simp only at faulted; rw [running] at faulted; cases faulted
 
+/-- **A block of one native instruction** (AArch64). -/
+theorem single_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {x y : A64St} {ms ms' : State W} {k : Nat} {world : W} (inText : x.pc < code.length)
+    (noSite : costs x.pc = none)
+    (det : ∀ e₁ e₂ u₁ u₂, (a64LTSR code relocs).step x e₁ u₁ →
+      (a64LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
+    (step : (a64LTSR code relocs).step x none y) (pos : 0 < k)
+    (path : RelSeg (MachEvStep Arch.a64 mabi prog tbl runtime) ms k [] ms')
+    (block : A64Block code mabi prog ret dep start ⟨y, world⟩ ms' []) :
+    A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms ⟨x, world⟩ := by
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
+  have here : QuietPoint (a64LTSR code relocs) abi reds costs x :=
+    ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn, det⟩
+  exact (exit_of_quiet (I := a64LTSR code relocs) (abi := abi) (reds := reds) (costs := costs)
+    (runtime := runtime)
+    (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
+    (Block := A64Block code mabi prog ret dep start) (.zero x) here step pos path rfl world block).2
+
+/-- **`Trap`** (AArch64): the `MachEv` edge to `.fault`, the `brk #0` block. -/
+theorem trap_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (trapNoSite : ∀ p, CodeAt code p [encode.aarch64.BRK0.bv] → costs p = none)
+    {t : EventState A64St W} {ms : State W} (running : ms.outcome = .running)
+    (hop : prog.opAt ms.func ms.m.pc = some .Trap)
+    (brk : CodeAt code t.cpu.pc [encode.aarch64.BRK0.bv]) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u :=
+  ⟨0, t, .zero t, BlockExit.prefix
+    (RelSeg.cons (MachEvStep.trap (arch := Arch.a64) (abi := mabi) (tbl := tbl)
+      (runtime := runtime) running hop) (.nil _)) rfl
+    (fault_exitA64 (ms := { ms with outcome := .fault }) quiet pcOf trapNoSite rfl brk)⟩
+
+/-- **`Ret` of the entry activation** (AArch64): `ret` to `x30`, the boot landing. -/
+theorem retTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState A64St W} {ms : State W} (running : ms.outcome = .running)
+    (pending : ms.proc.pendingExit = none) (rel : A64Rel mabi prog ms t.cpu)
+    (ra : raOf Arch.a64 ms.m = prog.entryRet) (hop : prog.opAt ms.func ms.m.pc = some .Ret)
+    (frames : ms.frames = []) (landing : prog.entryRet.toNat = ret)
+    (hc : CodeAt code t.cpu.pc [encode.aarch64.RET.bv])
+    (notExtern : ¬ A64ExternAt code relocs t.cpu.pc) (noReloc : NoRelocIn relocs t.cpu.pc 4)
+    (noSite : costs t.cpu.pc = none) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨x, world⟩ := t
+  simp only at rel hc notExtern noReloc noSite
+  have regs := rel.match_.2
+  have h30 : x.x 30 = ms.m.regs 30 := regs.tracked 30 lr_tracked
+  have h0 : x.x 0 = ms.m.regs 0 := regs.tracked 0 (.inl ⟨by decide, by decide, by decide⟩)
+  let x' : A64St := { x with pc := (x.x 30).toNat }
+  have step : (a64LTSR code relocs).step x none x' :=
+    a64LTSR_step_of notExtern noReloc (a64_step (codeAt_head hc) ret_spec ExecA64.ret)
+  have det := a64LTSR_det_of (relocs := relocs) notExtern (by
+    rintro ⟨w, i, hf, hd, d, a, rfl, -⟩
+    rw [codeAt_head hc] at hf; cases hf
+    rw [ret_spec] at hd; cases hd)
+  have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms []
+      { ms with outcome := .returned (ms.m.regs Arch.a64.retReg) } :=
+    MachEvStep.retTop running hop frames ra
+  refine ⟨0, ⟨x, world⟩, .zero _, single_exitA64 quiet pcOf hc.lt_length noSite det step
+    (k := 1) (by omega) (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inr (Or.inl
+      ⟨ms.m.regs Arch.a64.retReg, rfl, pending, ?_, h0, regs.mem⟩)⟩⟩
+  show (x.x 30).toNat = ret
+  rw [h30, ← landing]
+  exact congrArg BitVec.toNat ra
+
 end BeamcProofs.Top
