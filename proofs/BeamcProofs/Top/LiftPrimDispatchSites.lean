@@ -146,7 +146,7 @@ the successor `FrameSite` that `LocalStepSite.fallibleValues` asks for. `dispatc
 production dispatch; `written`, `layout`, `stack` describe the write on the read state (the
 families get them from the lifter's `write` and `emit` lemmas); `fresh` bounds `id` by the read
 state's value count, and `RegistersBelow` comes from `done.below`. -/
-theorem FramePlacement.prim_write_successor {core : ssa.SsaProgram} {s t ready : State World}
+theorem FramePlacement.prim_write_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t ready : State World}
     (site : FramePlacement core s.frame t.frame)
     {readState : FnLift} {readRow : ssa.SsaBlock} (done : LiftReadPrefix.ReadDone site readState readRow ready)
     {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock}

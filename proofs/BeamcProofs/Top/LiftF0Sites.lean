@@ -100,7 +100,7 @@ theorem read_x {state readState : FnLift} {input : LiftInput} {index : Usize} {r
 source register's id, and the source copies the register: a register-only step
 (`RegisterStepSite.move`). -/
 theorem move_register_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {r : U32} {dst : Register} {value : FullVal} {skip stop : Usize}
     {after : FnLift}
@@ -156,7 +156,7 @@ theorem write_register {state after : FnLift} {input : LiftInput} {index : Usize
 is `move [constant value]` into the fresh id's slot. Generalizes `small_literal_step` to any
 constant row. -/
 theorem constant_move_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -201,7 +201,7 @@ theorem f0_arith_lowered {ctx : Frontend.Context} {pc : Nat}
 open BeamcProofs.Top.LiftHopGeneric in
 /-- The source image of a `move` is the `move` itself: record resolution, closure-name
 canonicalization and the closure tail fold leave it unchanged. -/
-theorem image_move {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+theorem image_move {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {src : FullBeam.Src} {dst : Nat} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference (.exec .move [src] [dst])) instruction) :
     instruction = .reference (.exec .move [src] [dst]) := by
@@ -244,7 +244,7 @@ open BeamcProofs.Top.LiftHopGeneric
 /-- **Named input (Front C, F0 facts):** F0 functions keep no Y frame. F0 has no `allocate*`, so
 `compute_layout` gives `ny = 0`. -/
 def F0NoY : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → F0Only real →
     (site : FramePlacement core s t) → site.state.lay.ny.val = 0
@@ -252,7 +252,7 @@ def F0NoY : Prop :=
 /-- **Named input (E1, validator):** a `move` destination is a plain X or Y register, never a
 typed register. -/
 def MoveDstPlain : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (ins : beam.BeamInstr) (a b : beam.BeamArg),
     Setting runtime core real lifted folded →
@@ -263,7 +263,7 @@ def MoveDstPlain : Prop :=
 /-- **Named input (Front C, G3b layout, `CALL-ARITY-BELOW`):** a `call_ext_only` arity is inside
 the X bank (`compute_layout` raises `mx` to `implicit_x`, the arity for the call family). -/
 def CallArityBelow : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (ins : beam.BeamInstr) (n i : U64) (stop : Usize),
     Setting runtime core real lifted folded → F0Only real →
@@ -279,7 +279,7 @@ undefined import (`TailCallBif` with the same atoms), a boxed function of the ca
 (linked as `callDirect`), or a boxed function of another module (linked as `callImport`), with
 the callee's entry placed. Stated against the export table after V2/P2's (B). -/
 def ImportResolvesF0 : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (site : FramePlacement core s t) (ins : beam.BeamInstr) (n i : U64) (m f : Nat),
     Setting runtime core real lifted folded → F0Only real → F0NoApply real →
@@ -321,7 +321,7 @@ structure F0Inputs : Prop where
 /-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
 `arith`-family instruction of an F0 program, when the `move` reads an X register. -/
 theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodes)
-    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
@@ -402,23 +402,23 @@ theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Us
 /-- **Named inputs (F-A Keeps PR, E1 bounds, READ-BIND-ALLOC, DECODE-LIT) for constant moves.** -/
 structure ConstInputs : Prop where
   /-- F-A `typesKept` (READ-KEPT): a value type allocated by the dispatch is the function's. -/
-  kept : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  kept : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → (site : FramePlacement core s t) →
     ∀ skip after, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
     ∀ (id : ssa.ValId) ty, after.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty
   /-- E1 `lengths_fit_of_lift_function` + `typesKept` (READ-WIDTH). -/
-  valuesFit : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  valuesFit : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → (site : FramePlacement core s t) →
     site.state.val_types.val.length < 2 ^ 32
   /-- F-A READ-BIND-ALLOC (`BindingsAllocated`). -/
-  bound : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  bound : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → (site : FramePlacement core s t) →
     LiftReadPrefix.RegistersBelow site.state
   /-- DECODE-LIT (`ImmediatesLinked.atoms`): the lifter's global atom is the decoder's atom id. -/
-  atoms : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+  atoms : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → (site : FramePlacement core s t) →
     ∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
@@ -427,7 +427,7 @@ structure ConstInputs : Prop where
 /-- **The narrow `move` site from an immediate** (`[]`, a small integer, an atom): the dispatch
 appends one constant row and binds the destination to its fresh id; a literal move. -/
 theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
-    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
@@ -540,7 +540,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   | _ => simp [LiftF0Rows.F0Src] at f0src
 
 /-- A non-`move` F0 lowering is not in the `arith` family once imaged. -/
-private theorem image_family {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+private theorem image_family {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {i : FullBeam.Instr} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference i) instruction)
     (shape : (∃ pc, i = .jump pc) ∨ i = .raise .error (.lit (.atom atomFunctionClause)) (.lit .nil) ∨
@@ -555,7 +555,7 @@ private theorem image_family {core : ssa.SsaProgram} {real : RealLift core} {poi
 its sites are the register move (`move_register_f0`) and the constant move (`move_literal_f0`). -/
 theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0PlacedOrLabel) :
     FamilySitesF0 .arith := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noApply noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree moves
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
     empty entryAgree s t reached agree with placed | label
@@ -615,7 +615,7 @@ theorem return_closes {input : LiftInput} {before after : FnLift} {block index s
 /-- **A closing dispatch at a placement.** When the dispatch at the placement closes the active
 row with terminator `term`, the row survives emission and compaction with that terminator, and
 the placement's target point (the row's end) fetches the linked terminator. -/
-theorem closed_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem closed_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -672,7 +672,7 @@ theorem closed_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlaceme
   exact fetched
 
 /-- **The linked `return` at a placement.** The placement's target point fetches `retMany [X0]`. -/
-theorem return_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem return_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -693,7 +693,7 @@ theorem return_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlaceme
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- The source image of `return` is `return` itself. -/
-theorem image_ret {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+theorem image_ret {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference (.ret (.reg 0))) instruction) :
     instruction = .reference (.ret (.reg 0)) := by
@@ -717,7 +717,7 @@ theorem return_read {runtime : Runtime World} {source : LiftGuard.SourceProgram}
 /-- **The narrow `return` site.** At a placement whose source instruction is `return` (19), the
 linked row ends in `retMany [X0]` and the step is `LocalStepSite.returning`. -/
 theorem return_f0 (inputs : F0Inputs)
-    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace}
     (setting : Setting runtime core real lifted folded)
@@ -910,7 +910,7 @@ theorem undefined_exits {runtime : Runtime World} {source : LiftGuard.SourceProg
 `CallSite.resolved`; a raising builtin and an undefined import exit, so they take no continuing
 step. -/
 theorem call_ext_f0 (inputs : F0Inputs)
-    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
     (noApply : F0NoApply real) (site : FramePlacement core s.frame t.frame)
@@ -1001,7 +1001,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- The source image of an imported tail call is the call itself. -/
-theorem image_callExt {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+theorem image_callExt {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {m f : Nat} {args : List FullBeam.Src} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference (.callExt m f args .tail)) instruction) :
     instruction = .reference (.callExt m f args .tail) := by
@@ -1010,7 +1010,7 @@ theorem image_callExt {core : ssa.SsaProgram} {real : RealLift core} {point : Po
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- A jump, raise or move F0 lowering is not in the `call` family once imaged. -/
-theorem image_not_call {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+theorem image_not_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {i : FullBeam.Instr} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference i) instruction)
     (shape : (∃ pc, i = .jump pc) ∨ i = .raise .error (.lit (.atom atomFunctionClause)) (.lit .nil) ∨
@@ -1024,7 +1024,7 @@ theorem image_not_call {core : ssa.SsaProgram} {real : RealLift core} {point : P
 /-- **`FamilySitesF0 .call`** (C3): on an F0 program the `call` family is `return` (19) and the tail
 `call_ext_only` (78); every reachable state is handler-free (`f0Unhandled`). -/
 theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySitesF0 .call := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noApply noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree step
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
