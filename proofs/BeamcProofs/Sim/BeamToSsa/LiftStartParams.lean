@@ -2,6 +2,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftEmissionSchedule
 import BeamcProofs.Sim.BeamToSsa.LiftAnalysisGrowth
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
 import BeamcProofs.Sim.BeamToSsa.LiftStartTables
+import BeamcProofs.Sim.BeamToSsa.LiftF0Split
 
 /-!
 The production `lift_all` prefix only installs freshly allocated values as
@@ -886,9 +887,13 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
       LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
       LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
         ok (LiftLiteral.entryScheduleFields scheduled) ∧
-      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
-  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, _, _, _, _, _, _, _, ready, emitted, prepared', all, compact, _, _⟩ :=
+      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start ∧
+      lifted.stop = alloc.vec.Vec.len lifted.ready.bstart ∧
+      ∃ info, plan.ctx.funcs.val[f.id.val]? = some info ∧ lifted.ready.fi = info ∧
+        src.beam.modules.val[info.module.val]? = some lifted.input.m := by
+  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
+  obtain ⟨_, _, _, _, _, _, _, _, _, readyFi⟩ := LiftF0Split.prepared_frame prepared'
   obtain ⟨start, named, slots, effects, tables, schedule, numbers, entry, initialized, params, args, before,
     scheduled, total, allocated, arguments, installedParams, planned, jump⟩ :=
     lift_all_start_entry all (prepared_named prepared') (prepared_slots prepared') (prepared_numbers prepared')
@@ -899,6 +904,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
       exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩⟩,
-    entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump⟩
+    entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
+    rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

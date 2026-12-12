@@ -72,8 +72,18 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
       LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
       LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
         ok (LiftLiteral.entryScheduleFields scheduled) ∧
-      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
+      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start ∧
+      lifted.stop = alloc.vec.Vec.len lifted.ready.bstart ∧
+      ∃ info, real.plan.ctx.funcs.val[f.id.val]? = some info ∧ lifted.ready.fi = info ∧
+        real.beam.modules.val[info.module.val]? = some lifted.input.m := by
   obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+  have planEq : plan = real.plan := by
+    have h := prepared
+    rw [real.prepares] at h
+    have e := Result.ok_injective h
+    injection e with e
+    exact e.symm
+  subst planEq
   obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
   have idxRow : core.functions.val[(UScalar.cast .Usize id).val]? = some f := by
     rw [BeamcProofs.Ssa.cast_usize]; exact row
@@ -232,7 +242,10 @@ theorem real_linked_lift_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime 
       LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
       LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
         ok (LiftLiteral.entryScheduleFields scheduled) ∧
-      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
+      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start ∧
+      lifted.stop = alloc.vec.Vec.len lifted.ready.bstart ∧
+      ∃ info, real.plan.ctx.funcs.val[f.id.val]? = some info ∧ lifted.ready.fi = info ∧
+        real.beam.modules.val[info.module.val]? = some lifted.input.m := by
   obtain ⟨i, atIndex⟩ := List.mem_iff_getElem?.mp member
   have inside : i < core.functions.val.length := (List.getElem?_eq_some_iff.mp atIndex).1
   have bound : i < 2 ^ UScalarTy.Usize.numBits := by
@@ -241,6 +254,13 @@ theorem real_linked_lift_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime 
     have := Nat.two_pow_pos UScalarTy.Usize.numBits
     omega
   obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+  have planEq : plan = real.plan := by
+    have h := prepared
+    rw [real.prepares] at h
+    have e := Result.ok_injective h
+    injection e with e
+    exact e.symm
+  subst planEq
   obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
   obtain ⟨pool, newLits, run, _⟩ := rows (UScalar.ofNatCore i bound) f
     (by rw [UScalar.ofNatCore_val_eq]; exact atIndex)
