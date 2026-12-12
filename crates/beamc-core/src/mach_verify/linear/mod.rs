@@ -116,9 +116,9 @@ pub fn check_program_strict(
     mach: &crate::mach::PhysMachProgram,
     match_ctx: &[u64],
 ) -> Result<(), crate::CompileError> {
-    // Function ids stay below the reserved thunk ids (`NativeThunk::FIRST_FUNC_ID`): at most
-    // `2^32 - 5` functions.
-    if low.functions.len() > (u32::MAX as usize) - 4 {
+    // Function ids stay below the reserved thunk ids: at most `NativeThunk::FIRST_FUNC_ID`
+    // functions (ids `0 .. FIRST_FUNC_ID`).
+    if low.functions.len() > crate::abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID as usize {
         return Err(crate::CompileError::new(
             "linear_check",
             alloc::string::String::from("program has more functions than function ids"),

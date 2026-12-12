@@ -1134,6 +1134,32 @@ fn certificates_of_accepted_functions_check() {
     }
 }
 
+/// A Mach function of another module than its SSA function is refused (reason 59), whatever
+/// its certificate.
+#[test]
+fn mach_function_of_another_module_is_rejected() {
+    use crate::mach_verify::cert::check_func_cert;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mut mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                mf.mod_atom = mf.mod_atom.wrapping_add(1);
+                let r = check_func_cert(&prog, i, t, &mf, &c);
+                assert_eq!(r.map_err(|e| e.why), Err(59), "fn {i} on {t:?}");
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
 /// The certificate is untrusted: a tampered one is refused.
 #[test]
 fn tampered_certificates_are_rejected() {
