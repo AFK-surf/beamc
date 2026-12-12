@@ -301,6 +301,29 @@ fn metadata_mutants(out: &CompiledProgram, rng: &mut Rng, per_kind: usize) -> Ve
             m.relocs.push(dup);
             v.push(("reloc.duplicate".into(), m));
         }
+        // `.relro` relocations: exactly the literal area header's (`lits::relro_relocs_ok`).
+        if !out.relro_relocs.is_empty() {
+            let mut m = out.clone();
+            m.relro_relocs.clear();
+            v.push(("relro_reloc.dropped".into(), m));
+            let mut m = out.clone();
+            let i = rng.below(m.relro_relocs.len());
+            m.relro_relocs[i].addend += 8;
+            v.push(("relro_reloc.addend".into(), m));
+            let mut m = out.clone();
+            let i = rng.below(m.relro_relocs.len());
+            m.relro_relocs[i].symbol.push('x');
+            v.push(("relro_reloc.symbol".into(), m));
+            let mut m = out.clone();
+            let i = rng.below(m.relro_relocs.len());
+            m.relro_relocs[i].offset += 8;
+            v.push(("relro_reloc.offset".into(), m));
+            let mut m = out.clone();
+            let mut extra = m.relro_relocs[0].clone();
+            extra.offset = 16;
+            m.relro_relocs.push(extra);
+            v.push(("relro_reloc.extra".into(), m));
+        }
         let mut m = out.clone();
         let i = rng.below(m.funcs.len());
         m.funcs[i].text_offset ^= 1;

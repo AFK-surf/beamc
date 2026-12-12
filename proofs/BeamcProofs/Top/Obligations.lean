@@ -218,12 +218,15 @@ waiting for a message is matched by the source's re-polls. -/
 structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (obj : Image) (lowered : FullSsa.Program) : Prop where
   /-- [D] The native simulation (V2 `verify_selection` on `MachEv` + Front B V1.6 `MachEv → ISA` +
-  B2 encoding + the GC simulation), related at each booted entry. -/
+  B2 encoding + the GC simulation), related at each booted entry, between the semantics with exit
+  stack traces dropped (`SCOPE-STACKTRACE`, `Refine/Strip.lean`): beamrt captures the real frames,
+  the lowered program records the raise operand. An exact simulation gives it
+  (`NativeSimulation.strip`, `NativeSimulation.strip_related`). -/
   simulates : ∀ call process native, model.boot obj call process native → ∀ point,
     call.entry lowered = some point →
     SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-    ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
-        (resumeStep (FullSsa.step model.runtime lowered)),
+    ∃ sim : NativeSimulation (stripEdge (NativeEdge isa reds model obj)) (EventFinal model.abi.strip)
+        (resumeStep (stripStep (FullSsa.step model.runtime lowered))),
       sim.related native (State.initial point process call.args) []
   /-- [D] Native progress: a reachable native state takes a step, ends, or is a fail-stop state
   of the runtime (`EventABI.failStopAt`: the instance ends there), so the final bytes never fall

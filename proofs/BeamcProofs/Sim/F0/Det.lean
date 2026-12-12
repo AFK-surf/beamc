@@ -84,7 +84,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : R
 def Det (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
     (s : MachEv.State W) (tr : Trace) (s' : MachEv.State W) : Prop :=
   (∀ tr' s'', MachEvStep arch abi prog tbl runtime s tr' s'' → tr' = tr ∧ s'' = s') ∧
-    ∀ out fin, ¬ MachEv.Ends arch abi prog tbl s out fin
+    (∀ out fin, ¬ MachEv.Ends arch abi prog tbl s out fin) ∧ MachEv.NoIndirect prog s
 
 theorem opAt_nonLocal {s : MachEv.State W} {ops : List mach.MachOp}
     (hops : prog.funcs[s.func]? = some ops) {m' : MState} (h : MachStep ops s.m m')
@@ -108,7 +108,8 @@ theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.ou
     (h : MachStep ops s.m m') :
     Det arch abi prog tbl runtime s [] { s with m := m' } := by
   have none := calleeAt_none (tbl := tbl) hops h
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨fun r n hop =>
+    (opAt_nonLocal hops h hop trivial).elim, fun r hop => (opAt_nonLocal hops h hop trivial).elim⟩⟩
   · cases e with
     | localOp _ hops' h' =>
       rw [hops] at hops'; cases hops'
@@ -164,7 +165,8 @@ theorem step_frameExit {s : MachEv.State W} {frame : Std.U32} (running : s.outco
     Det arch abi prog tbl runtime s [] { s with m := m' } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_,
+    MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · cases e with
     | localOp _ hops' h' =>
       exact (opAt_nonLocal hops' h' hop trivial).elim
@@ -189,7 +191,8 @@ theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcom
     Det arch abi prog tbl runtime s [] { s with m := s.m.adv, entered := true } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     rcases hop with hop | hop <;> simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, by
+    rcases hop with hop | hop <;> exact MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · cases e with
     | localOp _ hops' h' =>
       rcases hop with hop | hop <;> exact (opAt_nonLocal hops' h' hop trivial).elim
@@ -213,7 +216,8 @@ theorem step_retTop {s : MachEv.State W} (running : s.outcome = .running)
     Det arch abi prog tbl runtime s [] { s with outcome := .returned (s.m.regs arch.retReg) } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_,
+    MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · cases e with
     | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
     | rtCall _ hc => rw [none] at hc; cases hc
@@ -236,7 +240,8 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
     Det arch abi prog tbl runtime s [] { s with outcome := .returned (ctxWord abi s (.xReg 0)) } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨(fun r' n h => by rw [hop] at h; cases h),
+    (fun r' h => by rw [hop] at h; cases h; exact hx)⟩⟩
   · cases e with
     | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
     | rtCall _ hc => rw [none] at hc; cases hc

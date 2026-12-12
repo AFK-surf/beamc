@@ -26,6 +26,7 @@ returns to compiled code is a contract, in two halves:
 | `sem` | the row's `RowSem` (yield: trace `[evYield]`, world unchanged by the row itself) and signal arrival (`signals`, mailbox suffix, `pendingExit`) | the event trace, the world, the mailbox and `pending_exit` are scheduler state (`Proc.world`, `mailbox`, `pendingExit`) |
 | `cursor` | the receive cursor unchanged | `Proc.cursor`, scheduler state |
 | `sep` | `Separated` kept | where the runtime places the young generation (`youngLo`, `heap_limit`) after a collection; its one register clause (the heap pointer `r13` / `x26` at or below `heap_limit`) is an ISA fact, kept here only because `Separated` is one Mach predicate (to move into (I) with `Separated`'s split) |
+| `off` | `OffInMem` / `OffSeparated` kept | a collection moves and grows the heap outside the young generation (`proc.off`: old generation, `HeapFrag`, message fragments, Rust allocations); that each of its words is still the machine word at its address and still lies apart from the young generation, the stack and `ctx` is the runtime's placement (README `R-RT-SEPARATED`) |
 
 Compiler-produced facts never appear as conclusions of the contract: the StackMap root set
 (`machRoots`, from `prog.stackRoots`), `liveX`, the frame layout, the return address and the
@@ -36,7 +37,8 @@ Compiler-produced facts never appear as conclusions of the contract: the StackMa
 `excTrace` (unless written), `liveX`, `cursor` unchanged; `mailbox`, `dict`, `peers`, `xExtra`
 by relocation (`Relocated`'s `WordsKeep`) and, for `mailbox`, appended by signals; `pendingExit`
 and `world` by `sem`; `youngLo`, `off`, `bins` free under a collection (the collector moves the
-young generation and frees dead binaries; values are kept through `Relocated`).
+young generation and frees dead binaries; values are kept through `Relocated`), `off` still in memory
+and separated (`off`).
 
 **Relation to R-GROW.** `X86GrowThunk` is `X86RtThunk` (`X86GrowThunk.toRt`) plus `lower` /
 `guard`: a non-collecting row whose own effect (`stack_limit`) is an ISA memory word, so its (II)
@@ -76,6 +78,7 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
         s'.proc.pendingExit = ms.proc.pendingExit)
   cursor : s'.proc.cursor = ms.proc.cursor
   sep : Separated arch abi ms → Separated arch abi s'
+  off : OffInMem prog ms ∧ OffSeparated abi prog ms → OffInMem prog s' ∧ OffSeparated abi prog s'
 
 /-- Where a collecting OSBODY thunk may write, seen from the call op's Mach state `ms`: the
 process stack below SP (`[stackLo, SP)`: x86-64's `call` pushes the return address there, and the
@@ -203,6 +206,6 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     refine ⟨sem.reloc, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩⟩
+    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off⟩
 
 end BeamcProofs.Sim

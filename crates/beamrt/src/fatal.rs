@@ -111,6 +111,22 @@ pub fn stack_too_low(lo: usize) -> ! {
     unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
 }
 
+/// The line before the abort of a process that overflowed its stack reservation
+/// (`scheduler::check_stack_overflow`), written to file descriptor 2 directly ([`report`])
+/// rather than through `std`'s stderr, which a test harness captures and loses on abort.
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+pub(crate) fn report_stack_overflow(pid: u64, kib: u64) {
+    let mut line = Line::new();
+    line.push(b"beamrt: process <0.");
+    line.push_decimal(pid);
+    line.push(b".0> overflowed its ");
+    line.push_decimal(kib);
+    line.push_end(b" KiB stack reservation\n");
+    report(line.as_bytes());
+}
+
 /// Ends the runtime instance: a collection left `free` words where the heap check that asked
 /// for it needs `need`. The collector sizes its spaces so that this cannot happen (without
 /// memory for them it ends the instance with [`out_of_memory`]), so this is a runtime bug.

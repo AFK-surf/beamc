@@ -507,6 +507,38 @@ mod tests {
         assert_eq!(table.find("mismatch", name_hash("mismatch")), None);
     }
 
+    /// `Spec.RuntimeAtomsAgree` (proofs/BeamcProofs/Spec/RuntimeAtoms.lean, the premise
+    /// `NativeModel.InternedAtomsAgree`): each atom the runtime interns by name for a field of
+    /// the runtime model gets the program table's id when the table has the name, and otherwise
+    /// an id past the table, so it never names another atom of the program.
+    #[test]
+    fn runtime_model_atoms_agree_with_the_program_table() {
+        const RUNTIME_MODEL_ATOMS: [&str; 9] = [
+            "erlang",
+            "load_nif",
+            "try_clause",
+            "EXIT",
+            "infinity",
+            "timeout_value",
+            "all",
+            "badfield",
+            "novalue",
+        ];
+        for extra in [&["m"][..], &["m", "load_nif", "novalue", "EXIT"][..]] {
+            let table = AtomTable::new();
+            let names = program_names(extra);
+            table.register(names.iter().copied()).unwrap();
+            for name in RUNTIME_MODEL_ATOMS {
+                let id = table.create(name, name_hash(name)).unwrap().1 as usize;
+                let agrees = match names.iter().position(|&n| n == name) {
+                    Some(at) => id == at,
+                    None => id >= names.len(),
+                };
+                assert!(agrees, "{name} interned as {id} with program table {extra:?}");
+            }
+        }
+    }
+
     #[test]
     fn atom_limit_includes_the_program_prefix() {
         let table = AtomTable::new();

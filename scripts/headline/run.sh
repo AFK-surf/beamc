@@ -10,7 +10,10 @@
 #        every theorem counts as unproved and the headline is 0
 # out:   <out-dir>/headline.json   the measurement (see combine.py)
 #        <out-dir>/functions.tsv   one row per function: name, index, module, module_info, then one
-#                                  verdict per census stage (accept or reject:<class>)
+#                                  verdict per census stage (accept or reject:<class>), then every
+#                                  rejection class of the function (`;`-separated, `-` for none)
+#        <out-dir>/functions-alone.tsv  the same rows from the census of each module alone (build side)
+#        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
 # exit:  0 measured. Non-zero: not measured, and the last line on stdout and on stderr is
 #        `not measured: <reason>`; nothing is left in <out-dir> that could be taken for a number.
@@ -47,10 +50,29 @@ else
   [ -z "$(git status --porcelain --untracked-files=no | head -1)" ] || sha="$sha-dirty"
 fi
 mkdir -p "$out"
-rm -f "$out"/{headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,truth.json,proved.json,provenance.json}
+rm -rf "$out"/alone; rm -f "$out"/{headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
 
 stage="census (headline bin)"
 FNS="$out/functions.tsv" cargo run --release -q -p beamc-bench --bin headline -- "${beams[@]}" > "$out/raw.json"
+stage="census of each module alone (headline bin)"
+# The build side's selection verdicts (combine.py): each .beam as its own program, as the
+# single-module certified build compiles it.
+mkdir -p "$out/alone"
+printf '%s\n' "${beams[@]}" | xargs -P "$(nproc)" -I{} sh -c \
+  'FNS="$1/alone/$(basename "$2" .beam).tsv" "$3" "$2" > /dev/null' _ "$out" {} "$root/target/release/headline"
+cat "$out"/alone/*.tsv > "$out/functions-alone.tsv"
+rm -r "$out/alone"
+stage="mutation escapes: selection (selection-mutants)"
+cargo run --release -q -p beamc-bench --bin selection-mutants -- --target linux-x86_64 \
+  --escapes "$out/mutants-selection.tsv" "${beams[@]}" > "$out/mutants-selection.json"
+stage="mutation escapes: lower_rt (stackmap_checker_mutants_corpus)"
+# The test asserts missed == 0: a non-zero exit with a report line is a measurement (mutants.py).
+lrt_rc=0
+# Only lib/*/ebin, the census's modules (a recursive walk of lib/ also finds common_test's proper_ext).
+BEAMC_MUTATION_DIRS=$(printf '%s:' "$OTP"/lib/*/ebin) cargo test --release -q -p beamc-driver --test stackmap_check_tests \
+  stackmap_checker_mutants_corpus -- --ignored --nocapture > "$out/mutants-lower_rt.log" 2>&1 || lrt_rc=$?
+python3 "$here/mutants.py" "$out/mutants-selection.json" "$out/mutants-lower_rt.log" "$lrt_rc" \
+  "$WANT_MODULES" > "$out/mutants.json"
 stage="driver build"
 cargo build --release -q -p beamc-driver --bin beamc
 stage="certified build (truth.py)"
@@ -65,6 +87,6 @@ json.dump({"beamc_sha": sha, "otp_version": otp, "otp_root": root, "corpus_sha25
            "modules": 1321, "target": "x86_64-linux", "build": "certified (beamc --certified)"}, sys.stdout)
 EOF
 python3 "$here/combine.py" "$out/raw.json" "$out/functions.tsv" "$out/truth.json" "$out/proved.json" \
-  "$out/provenance.json" "$out/summary.txt" > "$out/headline.json.tmp"
+  "$out/provenance.json" "$out/mutants.json" "$out/summary.txt" "$out/functions-alone.tsv" > "$out/headline.json.tmp"
 mv "$out/headline.json.tmp" "$out/headline.json"
 cat "$out/summary.txt"

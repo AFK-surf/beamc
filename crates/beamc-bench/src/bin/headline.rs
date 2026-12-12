@@ -4,7 +4,8 @@
 //! usage: headline <file.beam>...
 //!   prints one JSON object (the census; see `scripts/headline/combine.py` for the report) and,
 //!   with `FNS=path`, writes one TSV row per function: name, index, module, module_info, then
-//!   one verdict column per stage (`accept` or `reject:<class>`).
+//!   one verdict column per stage (`accept` or `reject:<class>`), then every rejection class of
+//!   the function (`Census::classes`, `;`-separated; `-` when none).
 //! Exit 0 when the census ran; 1 when a module does not read or the program does not get through
 //! the front end (decode, lift, IR check): then nothing is measured and nothing is printed.
 
@@ -119,6 +120,11 @@ fn main() {
                         let _ = write!(o, "\treject:{}", r.replace('\t', " "));
                     }
                 }
+            }
+            if c.classes[i].is_empty() {
+                o.push_str("\t-");
+            } else {
+                let _ = write!(o, "\t{}", c.classes[i].join(";").replace('\t', " "));
             }
             o.push('\n');
         }

@@ -236,15 +236,11 @@ structure encode.verify.Walk where
   rel : encode.verify.RelocIndex
   cov : alloc.vec.Vec Std.U8
   pend : encode.verify.Pending
-  labels : alloc.vec.Vec Std.U32
-  sp_pcs : alloc.vec.Vec Std.U32
   xentries : alloc.vec.Vec Std.U32
   xret : Std.U32
   prim_rows : Std.U32
   prim_base : Std.Usize
   tails : alloc.vec.Vec (Std.U32 × Std.U32)
-  reds : alloc.vec.Vec (Std.U32 × Std.U32)
-  step_at : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
   stub_at : alloc.vec.Vec (Std.U32 × Std.U32)
   stub_keys : alloc.vec.Vec (String × Std.I64)
   stats : Array Std.U64 32#usize
@@ -274,6 +270,14 @@ structure encode.verify.Cursor where
   in_call_stub : Bool
   next_op : Std.Usize
   label_base : Std.Usize
+
+/-- [beamc_core::encode::verify::WalkOut]
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+structure encode.verify.WalkOut where
+  labels : alloc.vec.Vec Std.U32
+  sp_pcs : alloc.vec.Vec Std.U32
+  reds : alloc.vec.Vec (Std.U32 × Std.U32)
+  step_at : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
 
 /-- [beamc_core::encode::verify::Entries]
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -485,6 +489,7 @@ structure encode.x86_64.Prog where
     Visibility: public -/
 structure encode.verify.WalkChunk where
   w : encode.verify.Walk
+  o : encode.verify.WalkOut
   lo : Std.Usize
   hi : Std.Usize
   sp : alloc.vec.Vec Std.U32

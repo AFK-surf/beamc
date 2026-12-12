@@ -13,11 +13,13 @@
 //! - a function the certified `lower_rt` rejects is lowered in production mode, so the rest of
 //!   the program can still be selected and encoded. It stays rejected at that stage and at every
 //!   later stage;
-//! - the selection checker (`linear_check`, strict: only `Accepted` counts) and `verify_encoded`
-//!   are run on the result, although the certified build does not call them today.
+//! - `verify_encoded` is run on the result, although the certified build does not call it today.
+//!
+//! The selection stage is the certified build's own gate: `linear_check_certified` per function
+//! (`check_program_strict`), so a function is accepted only on `check_func_cert`'s verdict.
 
 use beamc_core::beam::{decode_module, take_reflection_chunks, BeamProgram};
-use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::module_reflection::{self, ModuleReflection};
 use beamc_core::witness::ProgramWitness;
 use beamc_core::{build_mode, encode, lower_rt, mach, opt, ssa, CompileError, Target};
@@ -48,6 +50,12 @@ pub struct Census {
     pub modules: Vec<String>,
     pub module_info: Vec<bool>,
     pub stages: Vec<Stage>,
+    /// Every rejection class of each function, not only the first: `lower_rt:<class>` when the
+    /// certified `lower_rt` (or its re-check) rejects it; every form of the function outside the
+    /// selection checker's table as `selection:uncovered:<form>` (or, when all are inside,
+    /// `selection:<verdict class>` if `linear_check` still rejects); `encode:` / `reflection:`
+    /// when the program-level stage rejects. Empty when every stage accepts the function.
+    pub classes: Vec<Vec<String>>,
     /// The production ends' object for the census's machine program (`None` when encoding or
     /// `attach` rejects it).
     pub object: Option<encode::CompiledProgram>,
@@ -73,14 +81,29 @@ pub fn class(msg: &str) -> String {
     o.trim().to_string()
 }
 
-/// The census of one program. `Err` when the program as a whole does not get through the
-/// front end (a module that does not decode, lift or the IR check failing): then nothing is
-/// measured.
-pub fn census(
+/// The program as the certified build selects it: certified `lower_rt` (with the production
+/// fallback for the functions it rejects, see the module comment), then selection with the
+/// production ends' extra externals. Shared by the census and `selection-mutants`.
+pub struct Selected {
+    pub low: lower_rt::LowProgram,
+    pub mach: mach::PhysMachProgram,
+    /// Interprocedural match-context parameter mask per function (`linear_check`'s last input).
+    pub match_ctx: Vec<u64>,
+    /// The certified `lower_rt` (and its re-check) verdict per function.
+    pub lower: Vec<Verdict>,
+    pub reflection: Vec<ModuleReflection>,
+    pub front_s: f64,
+    pub lower_s: f64,
+    pub select_s: f64,
+}
+
+/// `Err` when the program as a whole does not get through the front end (a module that does
+/// not decode, lift or the IR check failing) or selection.
+pub fn selected_program(
     raws: &[&[u8]],
     target: Target,
     witness: impl FnOnce(&BeamProgram, &ssa::SsaProgram) -> ProgramWitness,
-) -> Result<Census, CompileError> {
+) -> Result<Selected, CompileError> {
     let t0 = std::time::Instant::now();
     let mut modules = Vec::with_capacity(raws.len());
     let mut reflection = Vec::with_capacity(raws.len());
@@ -144,15 +167,114 @@ pub fn census(
     }
     let lower_s = t1.elapsed().as_secs_f64();
 
-    // Selection with the production ends' extra externals, then the selection checker.
+    // Selection with the production ends' extra externals.
     let t2 = std::time::Instant::now();
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
     let mprog = mach::select_and_validate_with_external(&low, target, &witness.regalloc, &extra)?;
     let mctx = mach::compute_match_ctx_params_with_external(&low, &extra);
+    Ok(Selected {
+        low,
+        mach: mprog,
+        match_ctx: mctx,
+        lower: v_lower,
+        reflection,
+        front_s: front,
+        lower_s,
+        select_s: t2.elapsed().as_secs_f64(),
+    })
+}
+
+/// Every reason `linear_check`'s coverage step finds `fi` uncovered, deduplicated in order: the
+/// match-context checks it makes first, then `table_uncovered_all`.
+pub fn uncovered_all(
+    low: &lower_rt::LowProgram,
+    fi: usize,
+    target: Target,
+    match_ctx: &[u64],
+) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    if fi >= match_ctx.len() || match_ctx.len() != low.functions.len() {
+        out.push("match-context masks missing");
+    } else if match_ctx[fi] != 0 {
+        out.push("match-context parameters");
+    }
+    for w in table_uncovered_all(low, fi, target, match_ctx) {
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// Every form of function `fi` outside the selection checker's table, deduplicated, in the
+/// order `matcher::uncovered_reason` meets them (it stops at the first: the test
+/// `uncovered_all_starts_with_uncovered_reason` pins the two together).
+pub fn table_uncovered_all(
+    low: &lower_rt::LowProgram,
+    fi: usize,
+    target: Target,
+    match_ctx: &[u64],
+) -> Vec<&'static str> {
+    use beamc_core::mach_verify::linear::matcher::{classify_instr, classify_term, instr_name, term_name};
+    use beamc_core::ssa::ValType;
+    let f = &low.functions[fi].ssa;
+    let nargs = beamc_core::mach::reg_info(target).args.len();
+    let mut out: Vec<&'static str> = Vec::new();
+    let mut add = |w: &'static str| {
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    };
+    if f.blocks.is_empty() {
+        add("no blocks");
+        return out;
+    }
+    if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term {
+        add("non-Term or multi-value return type");
+    }
+    if f.blocks[0].params.len() > nargs {
+        add("parameters beyond the argument registers");
+    }
+    for blk in &f.blocks {
+        for ins in &blk.instrs {
+            if classify_instr(f, ins).is_none() {
+                add(instr_name(ins));
+            }
+        }
+        if classify_term(f, &low.atom_table, &low.functions, match_ctx, nargs, &blk.term).is_none() {
+            add(term_name(&blk.term));
+        }
+    }
+    if f.val_types.iter().any(|t| *t != ValType::Term && *t != ValType::I64) {
+        add("value type outside Term/I64");
+    }
+    out
+}
+
+/// The census of one program. `Err` when the program as a whole does not get through the
+/// front end (a module that does not decode, lift or the IR check failing): then nothing is
+/// measured.
+pub fn census(
+    raws: &[&[u8]],
+    target: Target,
+    witness: impl FnOnce(&BeamProgram, &ssa::SsaProgram) -> ProgramWitness,
+) -> Result<Census, CompileError> {
+    let Selected {
+        low,
+        mach: mprog,
+        match_ctx: mctx,
+        lower: v_lower,
+        reflection,
+        front_s: front,
+        lower_s,
+        select_s,
+    } = selected_program(raws, target, witness)?;
+    // The selection checker.
+    let t2 = std::time::Instant::now();
     let mut v_sel = Vec::with_capacity(low.functions.len());
     for (i, mf) in mprog.functions.iter().enumerate().take(low.functions.len()) {
         v_sel.push(
-            match linear_check(&low, i, target, mf, &mctx) {
+            match linear_check_certified(&low, i, target, mf, &mctx) {
                 LinearVerdict::Accepted(_) => Verdict::Accept,
                 LinearVerdict::Uncovered(why) => {
                     Verdict::Reject(format!("uncovered:{}", class(why)))
@@ -163,7 +285,7 @@ pub fn census(
             },
         );
     }
-    let selection_s = t2.elapsed().as_secs_f64();
+    let selection_s = select_s + t2.elapsed().as_secs_f64();
 
     // Encoding and `verify_encoded`: one verdict for the whole program.
     let t3 = std::time::Instant::now();
@@ -192,6 +314,27 @@ pub fn census(
     let encode_s = t3.elapsed().as_secs_f64();
 
     let n = low.functions.len();
+    let mut classes: Vec<Vec<String>> = vec![Vec::new(); n];
+    for (i, cl) in classes.iter_mut().enumerate() {
+        if let Verdict::Reject(r) = &v_lower[i] {
+            cl.push(format!("lower_rt:{r}"));
+        }
+        if let Verdict::Reject(r) = &v_sel[i] {
+            let unc = uncovered_all(&low, i, target, &mctx);
+            if unc.is_empty() {
+                cl.push(format!("selection:{r}"));
+            } else {
+                for w in unc {
+                    cl.push(format!("selection:uncovered:{}", class(w)));
+                }
+            }
+        }
+        for (name, v) in [("encode", &enc), ("reflection", &refl)] {
+            if let Verdict::Reject(r) = v {
+                cl.push(format!("{name}:{r}"));
+            }
+        }
+    }
     let mut names = Vec::with_capacity(n);
     let mut mods = Vec::with_capacity(n);
     let mut module_info = Vec::with_capacity(n);
@@ -214,6 +357,7 @@ pub fn census(
         names,
         modules: mods,
         module_info,
+        classes,
         stages: vec![
             program("decode", Verdict::Accept),
             program("lift", Verdict::Accept),
@@ -245,9 +389,36 @@ pub fn census(
 mod tests {
     use super::*;
 
+    /// `table_uncovered_all` lists every uncovered form; its first must be the one
+    /// `matcher::uncovered_reason` (what `linear_check` reports) stops at, and it is empty
+    /// exactly when that is `None`.
+    #[test]
+    fn uncovered_all_starts_with_uncovered_reason() {
+        use beamc_core::mach_verify::linear::matcher::uncovered_reason;
+        let fixtures: [&[u8]; 3] = [
+            include_bytes!("../../beamc-core/tests/fixtures/features.beam"),
+            include_bytes!("../../beamc-core/tests/fixtures/xa.beam"),
+            include_bytes!("../../beamc-core/tests/fixtures/xb.beam"),
+        ];
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let s = selected_program(&fixtures, target, |_, _| ProgramWitness::default()).expect("selected");
+            let ri = beamc_core::mach::reg_info(target);
+            let mut uncovered = 0;
+            for i in 0..s.low.functions.len() {
+                let all = table_uncovered_all(&s.low, i, target, &s.match_ctx);
+                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx, ri.args.len());
+                assert_eq!(all.first().copied(), first, "fn {i} on {target:?}: {all:?}");
+                uncovered += first.is_some() as usize;
+            }
+            assert!(uncovered > 0, "the fixtures must have an uncovered function for the test to mean something");
+        }
+    }
+
     /// Where the certified `lower_rt` accepts every function, the census runs exactly the
     /// certified build: same lowering, re-check, `extra_external`, selection, encoding and
-    /// reflection, so its object is byte for byte `compile_program_certified`'s.
+    /// reflection. When the selection gate accepts every function too, its object is byte for
+    /// byte `compile_program_certified`'s; otherwise the certified build fails at the gate
+    /// (`linear_check`), as the census says.
     #[test]
     fn census_matches_the_certified_build() {
         let fixtures: [&[u8]; 3] = [
@@ -255,20 +426,48 @@ mod tests {
             include_bytes!("../../beamc-core/tests/fixtures/xa.beam"),
             include_bytes!("../../beamc-core/tests/fixtures/xb.beam"),
         ];
-        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+        // The F0 sample, which the gate accepts: the byte comparison runs on it.
+        let f0: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let mut matched = 0usize;
+        for (fixtures, target) in [
+            (&fixtures[..], Target::LinuxX86_64),
+            (&fixtures[..], Target::LinuxAArch64),
+            (&f0[..], Target::LinuxX86_64),
+            (&f0[..], Target::LinuxAArch64),
+        ] {
             let w = ProgramWitness::default();
-            let c = census(&fixtures, target, |_, _| ProgramWitness::default()).expect("census");
+            let c = census(fixtures, target, |_, _| ProgramWitness::default()).expect("census");
             assert!(
                 c.stages[0].verdicts.iter().all(Verdict::accepted),
                 "the fixture must be accepted by the certified lower_rt for the comparison to hold"
             );
             let ours = c.object.expect("census object");
-            let certified = beamc_core::compile_program_certified(&fixtures, target, &w)
-                .expect("certified build");
-            assert_eq!(
-                ours, certified,
-                "census object differs from compile_program_certified ({target:?})"
-            );
+            let selected = c
+                .stages
+                .iter()
+                .find(|s| s.name == "selection")
+                .expect("selection stage");
+            match beamc_core::compile_program_certified(fixtures, target, &w) {
+                Ok(certified) => {
+                    matched += 1;
+                    assert!(
+                        selected.verdicts.iter().all(Verdict::accepted),
+                        "the certified build accepted what the census's gate refuses ({target:?})"
+                    );
+                    assert_eq!(
+                        ours, certified,
+                        "census object differs from compile_program_certified ({target:?})"
+                    );
+                }
+                Err(e) => {
+                    assert_eq!(e.stage, "linear_check", "{target:?}: {e:?}");
+                    assert!(
+                        !selected.verdicts.iter().all(Verdict::accepted),
+                        "the census's gate accepts what the certified build refuses ({target:?})"
+                    );
+                }
+            }
         }
+        assert!(matched > 0, "the byte comparison never ran");
     }
 }

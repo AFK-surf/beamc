@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 56] = [
+const WHY: [&str; 58] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -132,6 +132,8 @@ const WHY: [&str; 56] = [
     "labels",
     "parity",
     "entry",
+    "frame fits",
+    "ops fit",
 ];
 
 /// The text of reason code `why`.
@@ -375,10 +377,22 @@ pub struct Fx {
     pub cert: FuncCert,
 }
 
+/// `SlotIn`: the 8 bytes at `o` lie below the save area of a frame of `frame` bytes. The sum is
+/// guarded, so an offset near `u64::MAX` (a negative `i32` slot, sign-extended) cannot wrap
+/// around into range.
+fn slot_in_frame(frame: u64, save: u64, o: u64) -> bool {
+    frame < (1u64 << 31) && o <= u64::MAX - 8 - save && o + 8 + save <= frame
+}
+
+/// `Prog.FrameFits` at one function: no frame, or one that holds the save area and fits in 31 bits.
+fn frame_fits(frame: u64, save: u64) -> bool {
+    frame == 0 || (save <= frame && frame < (1u64 << 31))
+}
+
 impl Fx {
     /// `SlotIn arch prog g o`.
     fn slot_in(&self, o: u64) -> bool {
-        self.frame < (1u64 << 31) && o <= u64::MAX - 8 - self.save && o + 8 + self.save <= self.frame
+        slot_in_frame(self.frame, self.save, o)
     }
 
     /// `XOff abi o`: `o` is the `ctx` offset of an x register.
@@ -582,7 +596,7 @@ fn loc_ok(fx: &Fx, l: VLoc) -> bool {
     match l {
         VLoc::Slot(off) => {
             let o = off as u64;
-            o % 8 == 0 && o + 8 + fx.save <= fx.frame && fx.frame < (1u64 << 31)
+            o % 8 == 0 && fx.slot_in(o)
         }
         VLoc::Reg(r) => {
             r != fx.a.sp && r != fx.a.ctx && r != fx.a.heap && (fx.a.ra == NO_REG || fx.a.ra != r)
@@ -1517,6 +1531,11 @@ pub fn check_func_cert(
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
     }
+    // Op positions are stored as `u32` (`op_at`, the label table, `mend + 3`): the ops fit below
+    // `NONE - 3`.
+    if mf.ops.len() > (NONE as usize) - 3 {
+        return Err(CertReject { why: 58, row: 0 });
+    }
     // `ProgOk.labels`: each label bound once.
     let mut label_at = alloc::vec::Vec::new();
     label_at.resize(mf.num_labels as usize, NONE);
@@ -1550,6 +1569,10 @@ pub fn check_func_cert(
         block_row,
         cert: cert.clone(),
     };
+    // `FrameFits`: a frame holds its save area and fits in 31 bits.
+    if !frame_fits(fx.frame, fx.save) {
+        return Err(CertReject { why: 57, row: 0 });
+    }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });
     }
@@ -1585,5 +1608,31 @@ fn check_block(fx: &Fx, prog: &LowProgram, b: usize) -> Result<(), CertReject> {
         Err(CertReject { why: why_out, row: row_out })
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::{frame_fits, slot_in_frame};
+
+    /// A frame smaller than its save area, or of 2^31 bytes or more, is refused.
+    #[test]
+    fn frame_fits_save_area_and_31_bits() {
+        assert!(frame_fits(0, 16));
+        assert!(frame_fits(16, 16));
+        assert!(!frame_fits(8, 16));
+        assert!(!frame_fits(1u64 << 31, 0));
+        assert!(frame_fits((1u64 << 31) - 16, 8));
+    }
+
+    /// A negative slot offset is out of the frame: `(-8i32) as u64 + 8 + save` wraps to `save`,
+    /// which the unguarded sum accepted.
+    #[test]
+    fn negative_slot_is_out_of_frame() {
+        let o = (-8i32) as u64;
+        assert!(!slot_in_frame(64, 16, o));
+        assert!(o.wrapping_add(8).wrapping_add(16) <= 64, "the unguarded sum would accept it");
+        assert!(slot_in_frame(64, 16, 40));
+        assert!(!slot_in_frame(64, 16, 48));
     }
 }

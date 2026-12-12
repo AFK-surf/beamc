@@ -263,7 +263,7 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
   change StopSite runtime target t
     ((((returnValue ({ s with process := { (s.charge runtime 1).2.process with world } }) v).prepend
       [ev]).prepend left).prepend (s.charge runtime 1).1)
-  change _ = target.finishTailCall t
+  change _ = target.finishTailCall t _
     ((((returnValue ({ t with process := { (t.charge runtime 1).2.process with world } }) v).prepend
       [ev]).prepend right).prepend (t.charge runtime 1).1) at targetCall
   simp only [returnValue, returnValues, empty, TracedStep.prepend]
@@ -301,7 +301,7 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
   change StopSite runtime target t
     ((((unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack).prepend [event]).prepend
       left).prepend (s.charge runtime 1).1)
-  change _ = target.finishTailCall t
+  change _ = target.finishTailCall t _
     ((((unwind { (t.charge runtime 1).2.process with world } exc t.frame t.stack).prepend [event]).prepend
       right).prepend (t.charge runtime 1).1) at targetCall
   have exitsTarget := paired_saved_exit related.saved { (s.charge runtime 1).2.process with world }
@@ -334,7 +334,7 @@ theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
   let exc : Exception := ⟨.error, .atom atomUndef, .nil⟩
   change StopSite runtime target t
     (((unwind (s.charge runtime 1).2.process exc s.frame s.stack).prepend left).prepend (s.charge runtime 1).1)
-  change _ = target.finishTailCall t
+  change _ = target.finishTailCall t _
     (((unwind (t.charge runtime 1).2.process exc t.frame t.stack).prepend right).prepend (t.charge runtime 1).1)
       at targetCall
   have exitsTarget := paired_saved_exit related.saved (s.charge runtime 1).2.process

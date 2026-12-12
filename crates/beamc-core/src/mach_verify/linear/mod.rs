@@ -24,7 +24,7 @@ pub mod table;
 #[cfg(test)]
 mod tests;
 
-use crate::lower_rt::{compute_liveness, LowProgram};
+use crate::lower_rt::{compute_liveness, LowFunction, LowProgram};
 use crate::mach::{reg_info, validate_regalloc_w, MachOp, PhysMachFunction};
 use crate::Target;
 use matcher::{fail, uncovered_reason, Fail, Mx, NONE};
@@ -83,6 +83,89 @@ fn mismatch(e: Fail) -> LinearVerdict {
     }
 }
 
+/// Decimal digits of `n` (no `format!` in the extracted core).
+fn push_decimal(out: &mut alloc::string::String, n: u64) {
+    let mut digits = [0u8; 20];
+    let mut len = 0usize;
+    let mut v = n;
+    if v == 0 {
+        out.push('0');
+        return;
+    }
+    while v != 0 {
+        digits[len] = b'0' + (v % 10) as u8;
+        v /= 10;
+        len += 1;
+    }
+    while len != 0 {
+        len -= 1;
+        out.push(digits[len] as char);
+    }
+}
+
+/// **The strict linear check of a whole program** (the certified build): every function of
+/// `mach` must be `Accepted` by the certified gate [`linear_check_certified`] against function
+/// `i` of `low` (the walk's certificate accepted by `cert::check_func_cert`), with the
+/// match-context parameter masks the selector used (`match_ctx`). The first function that is
+/// not is an error, as the driver's `BEAMC_LINEAR_CHECK=strict` (`linear_check_labelled`,
+/// `crates/beamc-driver/src/pipeline.rs`): `Uncovered` names the function and the reason,
+/// `Mismatch` the function, block, instruction and op.
+pub fn check_program_strict(
+    low: &LowProgram,
+    target: Target,
+    mach: &crate::mach::PhysMachProgram,
+    match_ctx: &[u64],
+) -> Result<(), crate::CompileError> {
+    if mach.functions.len() != low.functions.len() || match_ctx.len() != low.functions.len() {
+        return Err(crate::CompileError::new(
+            "linear_check",
+            alloc::string::String::from("program shape differs from the lowered program"),
+        ));
+    }
+    let mut i = 0usize;
+    let mut res: Result<(), crate::CompileError> = Ok(());
+    while i < mach.functions.len() && res.is_ok() {
+        let verdict = linear_check_certified(low, i, target, &mach.functions[i], match_ctx);
+        res = strict_result(i, verdict);
+        i += 1;
+    }
+    res
+}
+
+/// The certified build's error for function `i`'s gate verdict (`Ok` only for `Accepted`).
+pub fn strict_result(i: usize, verdict: LinearVerdict) -> Result<(), crate::CompileError> {
+    match verdict {
+        LinearVerdict::Accepted(_) => Ok(()),
+        LinearVerdict::Uncovered(why) => {
+            let mut m = alloc::string::String::from("function ");
+            push_decimal(&mut m, i as u64);
+            m.push_str(" outside the linear-check fragment (");
+            m.push_str(why);
+            m.push(')');
+            Err(crate::CompileError::new("linear_check", m))
+        }
+        LinearVerdict::Mismatch {
+            why,
+            pc,
+            block,
+            instr,
+        } => {
+            let mut m = alloc::string::String::from("linear_check: ");
+            m.push_str(why);
+            m.push_str(" (function ");
+            push_decimal(&mut m, i as u64);
+            m.push_str(" block ");
+            push_decimal(&mut m, block as u64);
+            m.push_str(" instr ");
+            push_decimal(&mut m, instr as u64);
+            m.push_str(" op ");
+            push_decimal(&mut m, pc as u64);
+            m.push(')');
+            Err(crate::CompileError::new("linear_check", m))
+        }
+    }
+}
+
 /// Check function `fi` of `prog`, selected for `target` as `mf` (the final Mach).
 /// `match_ctx` is the interprocedural match-context parameter mask of every function, as the
 /// selector used it (functions with match-context parameters are outside F0, and so are tail
@@ -110,6 +193,19 @@ pub fn linear_check_certified(
 ) -> LinearVerdict {
     let mut cert = None;
     let v = linear_check_cert(prog, fi, target, mf, match_ctx, &mut cert);
+    certify(prog, fi, target, mf, v, &cert)
+}
+
+/// The certified gate's verdict from `linear_check`'s verdict `v` and certificate `cert`:
+/// `Accepted` only when `cert::check_func_cert` accepts `cert` (`v` and `cert` are untrusted).
+pub fn certify(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    v: LinearVerdict,
+    cert: &Option<crate::mach_verify::cert::FuncCert>,
+) -> LinearVerdict {
     match v {
         LinearVerdict::Accepted(stats) => match &cert {
             Some(c) => match crate::mach_verify::cert::check_func_cert(prog, fi, target, mf, c) {
@@ -145,7 +241,7 @@ pub fn linear_check_cert(
 ) -> LinearVerdict {
     let low = &prog.functions[fi];
     let f = &low.ssa;
-    let ri = reg_info(target);
+    let nargs = reg_info(target).args.len();
     if mf.id != f.id
         || mf.mod_atom != f.mod_atom
         || mf.fun_atom != f.fun_atom
@@ -167,15 +263,12 @@ pub fn linear_check_cert(
     if match_ctx[fi] != 0 {
         return LinearVerdict::Uncovered("match-context parameters");
     }
-    if let Some(why) = uncovered_reason(f, &prog.atom_table, &prog.functions, match_ctx, &ri) {
+    if let Some(why) = uncovered_reason(f, &prog.atom_table, &prog.functions, match_ctx, nargs) {
         return LinearVerdict::Uncovered(why);
     }
     // Frame: fits the saved callee-saved registers (and the AArch64 link register).
     let nsaved = mf.saved_csr_mask.count_ones() as u64
-        + match target {
-            Target::LinuxX86_64 => 0,
-            _ => 1,
-        };
+        + link_reg_slots(target);
     let fs = mf.frame_size as u64;
     if fs >= (1u64 << 31)
         || (fs != 0 && 8 * nsaved > fs)
@@ -191,11 +284,7 @@ pub fn linear_check_cert(
     }
     // Call-site alignment (MachEv `CallSiteOk`): AArch64 frames are 16-byte multiples; an
     // x86-64 frame leaves `sp` 16-byte aligned below the return address.
-    let aligned = match target {
-        Target::LinuxX86_64 => fs == 0 || (fs + 8) % 16 == 0,
-        _ => fs % 16 == 0,
-    };
-    if !aligned {
+    if !frame_aligned(target, fs) {
         return LinearVerdict::Mismatch {
             why: "misaligned frame",
             pc: 0,
@@ -246,8 +335,8 @@ pub fn linear_check_cert(
             }
         }
     };
-    let mut mx = Mx::new(low, &prog.functions, match_ctx, mf, &prog.atom_table, target, locs, lv);
-    match run(&mut mx) {
+    let mut mx = Mx::new(low, mf, target, locs, lv);
+    match run(&mut mx, low, mf, &prog.atom_table, &prog.functions, match_ctx) {
         Ok(()) => {
             *cert = Some(crate::mach_verify::cert::FuncCert {
                 rows: mx.cert_rows.clone(),
@@ -270,7 +359,8 @@ fn frameless_violation(target: Target, ops: &[MachOp]) -> Option<u32> {
     let mut i = 0;
     let mut bad: Option<u32> = None;
     while i < ops.len() {
-        let ok = match ops[i] {
+        let op = ops[i].clone();
+        let ok = match op {
             MachOp::CallFunc { .. } | MachOp::CallInd { .. } | MachOp::GrowStack { .. } => false,
             MachOp::CallRt { sym, .. } => {
                 target == Target::LinuxX86_64
@@ -286,14 +376,24 @@ fn frameless_violation(target: Target, ops: &[MachOp]) -> Option<u32> {
     bad
 }
 
-fn run(mx: &mut Mx) -> Result<(), Fail> {
-    mx.prepare()?;
-    let nb = mx.f.blocks.len();
+fn run(
+    mx: &mut Mx,
+    low: &LowFunction,
+    mf: &PhysMachFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+) -> Result<(), Fail> {
+    mx.prepare(low, mf)?;
+    let nb = low.ssa.blocks.len();
     // Function entry, then block 0 (directly, or through its label).
-    let st = mx.entry_state();
+    let st = mx.entry_state(low);
     let mut w = mx.new_walk(0, st, 0);
     w.k = NONE;
     mx.run_template(
+        low,
+        mf,
+        atoms,
         &mut w,
         Form::Entry,
         matcher::Site {
@@ -302,16 +402,21 @@ fn run(mx: &mut Mx) -> Result<(), Fail> {
             k: NONE,
         },
     )?;
-    entry_into_block0(mx, &mut w)?;
-    // Every labelled block, from its contract.
+    entry_into_block0(mx, low, mf, atoms, funcs, mctx, &mut w)?;
+    // Every labelled block, from its contract; the first failure stops the walk.
     let mut b = 0;
+    let mut res: Result<(), Fail> = Ok(());
     while b < nb {
-        if b < mx.label_at.len() && mx.label_at[b] != NONE {
-            walk_labelled(mx, b)?;
+        let r = walk_if_labelled(mx, low, mf, atoms, funcs, mctx, b);
+        if let Err(e) = r {
+            res = Err(e);
+            b = nb;
+        } else {
+            b += 1;
         }
-        b += 1;
     }
-    mx.check_sp_pairs()?;
+    res?;
+    mx.check_sp_pairs(mf)?;
     mx.all_covered()?;
     if mx.steps > mx.budget {
         return Err(fail_at0("work budget exceeded"));
@@ -319,12 +424,39 @@ fn run(mx: &mut Mx) -> Result<(), Fail> {
     Ok(())
 }
 
-fn entry_into_block0(mx: &mut Mx, w: &mut matcher::Walk) -> Result<(), Fail> {
+/// Call-site alignment of a frame of `fs` bytes (`fs < 2^31`).
+fn frame_aligned(target: Target, fs: u64) -> bool {
+    // One-line match arms: the Lean projection qualifies the constructor names in the arms,
+    // which would shift a multi-line arm's layout.
+    if link_reg_slots(target) == 0 {
+        fs == 0 || (fs + 8) % 16 == 0
+    } else {
+        fs % 16 == 0
+    }
+}
+
+/// Saved-register slots beyond the callee-saved mask: the AArch64 link register.
+fn link_reg_slots(target: Target) -> u64 {
+    match target {
+        Target::LinuxX86_64 => 0,
+        _ => 1,
+    }
+}
+
+fn entry_into_block0(
+    mx: &mut Mx,
+    low: &LowFunction,
+    mf: &PhysMachFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    w: &mut matcher::Walk,
+) -> Result<(), Fail> {
     let at = w.pc;
-    if at < mx.mf.ops.len() && mx.mf.ops[at] == MachOp::Label(0) {
-        let f = mx.f;
+    if at < mf.ops.len() && mf.ops[at] == MachOp::Label(0) {
+        let f = &low.ssa;
         let st = w.st.clone();
-        if !entry_contract(mx, &st, &f.blocks[0].params) {
+        if !entry_contract(mx, low, &st, &f.blocks[0].params) {
             return Err(fail("block-entry contract of block 0 does not hold at entry", w));
         }
         return Ok(());
@@ -332,24 +464,54 @@ fn entry_into_block0(mx: &mut Mx, w: &mut matcher::Walk) -> Result<(), Fail> {
     mx.walked[0] = true;
     w.b = 0;
     w.k = 0;
-    mx.walk_chain(w)
+    mx.walk_chain(low, mf, atoms, funcs, mctx, w)
 }
 
-fn entry_contract(mx: &mut Mx, st: &matcher::AState, params: &[crate::ssa::ValId]) -> bool {
-    mx.contract_holds(st, 0, params)
+fn entry_contract(
+    mx: &mut Mx,
+    low: &LowFunction,
+    st: &matcher::AState,
+    params: &[crate::ssa::ValId],
+) -> bool {
+    mx.contract_holds(low, st, 0, params)
 }
 
-fn walk_labelled(mx: &mut Mx, b: usize) -> Result<(), Fail> {
+/// Walk block `b` from its contract if it is labelled (the body of `run`'s block loop).
+fn walk_if_labelled(
+    mx: &mut Mx,
+    low: &LowFunction,
+    mf: &PhysMachFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    b: usize,
+) -> Result<(), Fail> {
+    if mx.is_labelled(b) {
+        walk_labelled(mx, low, mf, atoms, funcs, mctx, b)
+    } else {
+        Ok(())
+    }
+}
+
+fn walk_labelled(
+    mx: &mut Mx,
+    low: &LowFunction,
+    mf: &PhysMachFunction,
+    atoms: &[alloc::string::String],
+    funcs: &[LowFunction],
+    mctx: &[u64],
+    b: usize,
+) -> Result<(), Fail> {
     mx.ovr_st = None;
     if mx.walked[b] {
-        let w = mx.new_walk(mx.label_at[b] as usize, mx.block_state(b), b as u32);
+        let w = mx.new_walk(mx.label_at[b] as usize, mx.block_state(low, b), b as u32);
         return Err(fail("block reached both by label and by fall-through", &w));
     }
     mx.walked[b] = true;
-    mx.steps += (mx.nslots + mx.lv.live_in(b).len() + mx.f.blocks[b].params.len()) as u64;
+    mx.steps += (mx.nslots + mx.lv.live_in(b).len() + low.ssa.blocks[b].params.len()) as u64;
     let pc = mx.label_at[b] as usize;
     mx.covered[pc] = true;
-    let st = mx.block_state(b);
+    let st = mx.block_state(low, b);
     let mut w = mx.new_walk(pc + 1, st, b as u32);
-    mx.walk_chain(&mut w)
+    mx.walk_chain(low, mf, atoms, funcs, mctx, &mut w)
 }

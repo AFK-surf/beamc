@@ -308,12 +308,13 @@ structure EmissionFrame (after before : FnLift) : Prop where
   params : after.param_regs = before.param_regs
   numbers : after.ssa_of = before.ssa_of
   lay : after.lay = before.lay
+  litBase : after.lit_base = before.lit_base
 
 private theorem table_frame {before after : FnLift} (same : effectTable after = effectTable before) :
     EmissionFrame after before :=
   ⟨congrArg (fun table => table.2.2.1) same, congrArg (fun table => table.2.2.2.1) same,
     congrArg (fun table => table.2.2.2.2.1) same, congrArg (fun table => table.2.2.2.2.2.1) same,
-    congrArg (fun table => table.2.2.2.2.2.2) same⟩
+    congrArg (fun table => table.2.2.2.2.2.2.1) same, congrArg (fun table => table.2.2.2.2.2.2.2) same⟩
 
 /-- The function schedule keeps the emission frame. -/
 theorem function_emission_frame {input : LiftInput} {start finish : FnLift × Usize}

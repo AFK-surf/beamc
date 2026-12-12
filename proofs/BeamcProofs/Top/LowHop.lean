@@ -1,0 +1,27 @@
+/-
+**`lowHop` for every program** (workstream D): the certified build's `lower_rt` is one
+`StageResumable` stage from `p` to `loweredProgram p low` whenever `lower_program_mode` succeeds in a
+certified mode, `p` is in the domain of `programExt`, and no function of `p` sits in a module the
+link layer's external table names (`ExternalOutside`). No per-program premise.
+-/
+import BeamcProofs.Sim.SsaToMach.LowerRtProgramExt
+
+namespace BeamcProofs.Top
+
+open Aeneas Aeneas.Std Result BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt)
+
+/-- **`lowHop` for every program in the domain** (`DomainShape.lowHop_certified_ext`). -/
+theorem lowHop_generic {World : Type}
+    (runtime : Runtime World) {p : ssa.SsaProgram} {target : Target}
+    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
+    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
+    {external : Exports} {source : FullSsa.Program}
+    (before : programExt p external = some source)
+    (outside : ∀ f ∈ p.functions.val,
+      Sim.SsaToMach.LowerRtReductionLink.ExternalOutside external f.mod_atom.val) :
+    StageResumable runtime external p (loweredProgram p low) :=
+  Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext runtime cert run before outside
+
+end BeamcProofs.Top

@@ -190,7 +190,7 @@ theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSourceNames
     interval_cases i <;> rw [fetched _ (by decide)] at atCall <;> cases atCall
   · rintro _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
     · exact ⟨.inl ⟨caller⟩, .nil, by with_unfolding_all rfl⟩
-    · exact ⟨.inr (.inr pending), .nil, by with_unfolding_all rfl⟩
+    · exact ⟨.inr (.inr (.inl pending)), .nil, by with_unfolding_all rfl⟩
     · exact ⟨.inl ⟨callee⟩, .nil, by with_unfolding_all rfl⟩
   · rintro _ _ s' events _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) takes
     · obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic takes (sourceNext 1 (by decide))

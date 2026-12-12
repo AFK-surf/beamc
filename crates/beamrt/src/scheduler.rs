@@ -2454,11 +2454,7 @@ impl Scheduler {
 fn check_stack_overflow(p: &Process) {
     if let Some(s) = &p.stack {
         if !s.sp_ok(p.switch_sp()) {
-            eprintln!(
-                "beamrt: process <0.{}.0> overflowed its {} KiB stack reservation",
-                p.id,
-                (s.hi - s.lo) / 1024
-            );
+            crate::fatal::report_stack_overflow(p.id, ((s.hi - s.lo) / 1024) as u64);
             std::process::abort();
         }
     }

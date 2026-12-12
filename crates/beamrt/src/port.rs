@@ -2162,6 +2162,7 @@ fn close_with(
 ) -> Option<Eterm> {
     // A port ended with `kill` (`exit(Port, kill)`, a linked process exiting with `kill`)
     // exits `killed`, as a process does (OTP's `erts_deliver_port_exit`, io.c).
+    let raw_reason = reason;
     let reason = if reason == Eterm::KILL {
         Eterm::KILLED
     } else {
@@ -2217,9 +2218,14 @@ fn close_with(
             std::mem::take(&mut st.monitors),
         )
     };
+    // ERTS `erts_deliver_port_exit`: for any reason but `kill`, a TCP port with output
+    // queued writes it out before its descriptor closes (`flush_port`); its links and
+    // monitors are told now, as below.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(inet) = &pt.inet {
-        inet.close();
+        if raw_reason == Eterm::KILL || !inet.flush_then_close() {
+            inet.close();
+        }
     }
     table().remove(pt.id);
     let me = Eterm::from_port(pt.id);

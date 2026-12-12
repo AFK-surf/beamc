@@ -116,29 +116,50 @@ theorem cursor_origin {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : Li
     omega
 
 /-- A row closed by an instruction of a live emission position is the final
-emitted row. The rest of the function schedule writes only fresh rows and
-the rows of later blocks, whose numbers differ from it. -/
+emitted row, whenever the dispatch moves the cursor off it (`moved`): to `none`
+(the block ends with `Jump`, `Return`, `Switch`, …) or to a fresh row (a
+mid-block `branch_on` / `finish_branch`, which opens the continuation block).
+`inside` is read in the state after the dispatch. The rest of the block's
+emission and the block finish never write the row again and never return the
+cursor to it (`Grows.frozen`); the function schedule after the block writes
+only fresh rows and the rows of later blocks, whose numbers differ from it. -/
 theorem closed_row_final {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
-    {block index skip next : Usize} {state closed : FnLift} {current : U32}
+    {block index skip stop : Usize} {state closed : FnLift} {current : U32}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
+    (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop)
     (dispatch : FnLift.lift_instr state lifted.input index block = ok (.Ok skip, closed))
-    (finished : closed.cur = none) (inside : current.val < closed.blocks.val.length)
-    (following : next.val = block.val + 1)
-    (suffix : LiftCfgSim.FunctionEmissionSteps lifted.input (closed, next) (lifted.emitted, lifted.stop))
+    (moved : closed.cur ≠ some current) (inside : current.val < closed.blocks.val.length)
     (fits : lifted.emitted.blocks.val.length < 2 ^ 32) :
     lifted.emitted.blocks.val[current.val]? = closed.blocks.val[current.val]? := by
   have frame := lifted.emitsIn_frame emission
   have step := LiftEmissionGrowth.lift_instr_grows dispatch
-  have closedNumbers : closed.ssa_of = lifted.start.ssa_of := step.numbers.trans frame.2.1
+  obtain ⟨_, _, rest⟩ := lifted.emitsIn_successor emission active stopAt within dispatch
+  obtain ⟨next, _, blockOut, _, finish, _, _, following, suffix, _, _, remaining, last⟩ := rest
+  -- the rest of the block keeps the closed row
+  have grown := (LiftEmissionGrowth.emission_steps_grow remaining).trans (LiftEmissionGrowth.block_finish_grows last)
+  have tail := (LiftEmissionGrowth.function_steps_grow suffix).2.2.length_le
+  dsimp only at tail
+  obtain ⟨away, kept⟩ : blockOut.cur ≠ some current ∧
+      blockOut.blocks.val[current.val]? = closed.blocks.val[current.val]? := by
+    rcases grown.frozen with full | frozen
+    · omega
+    · exact frozen current inside moved
+  have outInside : current.val < blockOut.blocks.val.length := by
+    have := grown.rows.length_le
+    dsimp only at this
+    omega
+  have outNumbers : blockOut.ssa_of = lifted.start.ssa_of :=
+    grown.numbers.trans (step.numbers.trans frame.2.1)
   have scheduled := (LiftEmissionGrowth.function_steps_grow lifted.schedule).2.2.length_le
   dsimp only at scheduled
   obtain ⟨range, distinct⟩ := lifted.startNumbers (by omega)
   have origin := cursor_origin lifted emission active fits
-  refine (function_steps_freeze suffix (c := current) (by rw [finished]; exact nofun) inside ?_ fits).2
+  -- the function schedule after the block keeps it too
+  refine ((function_steps_freeze suffix (c := current) away outInside ?_ fits).2).trans kept
   intro b id later found present same
   subst same
   dsimp only at later found
-  rw [closedNumbers] at found
+  rw [outNumbers] at found
   rcases origin with own | fresh
   · have hb := (List.getElem?_eq_some_iff.mp found).1
     have hblock := (List.getElem?_eq_some_iff.mp own).1

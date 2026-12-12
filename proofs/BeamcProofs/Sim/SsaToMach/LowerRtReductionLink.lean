@@ -798,7 +798,8 @@ private theorem erased_finite (runtime : Runtime World)
   have updated := replacement_at atSlot output
   have paired := compact_eq_of_layout (checkFilter check) atSlot layout outside before after
   exact LowerRtReductionTrace.finite_of_compact_eq runtime
-    (fun _ _ _ => reference_code_shape before) (fun _ _ _ => reference_code_shape after)
+    (LowerRtReductionTrace.waitNextKept_of_reference fun _ _ _ => reference_code_shape before)
+    (LowerRtReductionTrace.waitNextKept_of_reference fun _ _ _ => reference_code_shape after)
     (keep_safe check atSlot before) (keep_safe check updated after) paired initial
 
 /-- The production reduction pass preserves finite observations. -/

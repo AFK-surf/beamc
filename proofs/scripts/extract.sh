@@ -11,6 +11,7 @@
 #   bash proofs/scripts/extract.sh --slice reflect    # beam::take_reflection_chunks, over the Beam slice's types
 #   bash proofs/scripts/extract.sh --slice attach     # module_reflection::link_reflection (how attach links the reflection table)
 #   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
+#   bash proofs/scripts/extract.sh --slice mach-verify # the F0 selection checker mach_verify::linear
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #   bash proofs/scripts/extract.sh --check-inputs  # Charon only: fail if an input changed (CI)
 #   bash proofs/scripts/extract.sh --affected-since origin/main  # Charon only: slices whose inputs
@@ -63,7 +64,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch mach-verify)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 # A check regenerates from scratch: it must not depend on a shared, mutable output cache.
 if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
@@ -514,6 +515,8 @@ extract_orch() {
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
     --opaque crate::mach::select_and_validate_with_external \
+    --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
+    --opaque crate::mach_verify::linear::check_program_strict \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
@@ -526,6 +529,54 @@ extract_orch() {
   mkdir -p "$generated"
   python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/Orch" "$HERE/BeamcCore" "$generated" \
     BeamcCore.Orch || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
+# The F0 selection checker (`mach_verify::linear::linear_check`). The certificate checks and
+# helpers it calls are translated by the stage slices: they are `--opaque` here and
+# `BeamcCore/MachVerify/FunsExternal.lean` resolves them to those translations;
+# `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
+MACH_VERIFY_OPAQUE=(
+  crate::abi::encode_atom
+  crate::abi::encode_small
+  crate::abi_names::direct_bif::call_key
+  crate::abi_names::direct_bif::lookup
+  crate::abi_names::native_thunk::NativeThunk::func_id
+  crate::abi_names::native_thunk::NativeThunk::is_reserved
+  crate::beam::keys::cmp_bytes
+  crate::lower_rt::bs_webs_lv
+  crate::lower_rt::compute_liveness
+  crate::lower_rt::stackmap_check::verify_lower_rt
+  crate::lower_rt::Liveness::live_in
+  crate::mach::csr_regs
+  crate::mach::reg_info
+  crate::mach::validate_regalloc_w
+)
+extract_mach_verify() {
+  local raw="$WORK/out-mach-verify" generated="$WORK/mach-verify" dst="$HERE/BeamcCore/MachVerify"
+  local llbc="$WORK/mach-verify.llbc" log="$WORK/mach-verify.log" item
+  local -a args=(--start-from crate::mach_verify::linear::linear_check)
+  for item in "${MACH_VERIFY_OPAQUE[@]}"; do args+=(--opaque "$item"); done
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  # `-loops-to-rec`: the template walk is mutually recursive with its loops (as in `beam`).
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -loops-to-rec -dest "$raw" \
+    -subdir BeamcCore/MachVerify -namespace BeamcCore.MachVerify "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/MachVerify" "$HERE/BeamcCore" "$generated" \
+    BeamcCore.MachVerify || return 1
   if [ "$CHECK" -eq 1 ]; then
     diff -u "$dst/Types.lean" "$generated/Types.lean" &&
       diff -u "$dst/Funs.lean" "$generated/Funs.lean"
@@ -844,6 +895,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = attach ]; then
     if extract_attach; then
       report attach proofs/BeamcCore/Attach
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = mach-verify ]; then
+    if extract_mach_verify; then
+      report mach-verify proofs/BeamcCore/MachVerify
     else
       STATUS=1
     fi

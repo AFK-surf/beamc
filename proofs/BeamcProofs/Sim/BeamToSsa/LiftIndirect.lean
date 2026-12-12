@@ -303,7 +303,7 @@ theorem CallPair.target_step {runtime : Runtime World} {source : LiftGuard.Sourc
     let raw := callee.call runtime program.tables.exports program.tables.funs t values targetMode
     LiftSsaExt.step runtime program t =
       match targetMode with
-      | .tail => program.finishTailCall t raw
+      | .tail => program.finishTailCall t (program.tailBuiltinReturns runtime t call) raw
       | _ => raw := by
   have run := pair.execute runtime program.tables (u := t) rfl
   rw [LiftSsaExt.step_of_fetch runtime program t fetched]
@@ -417,15 +417,16 @@ theorem CallPair.source_fault {runtime : Runtime World} {source : LiftGuard.Sour
   rw [pair.source_step, fault.execute]
   exact prepend_twice _ _ _
 
-private theorem no_bif_return (runtime : Runtime World) (s : State World)
-    (callee : Callee) (values : List FullVal) (caller : Option Nat) (m f : Nat) (args : List FullVal) (value : FullVal) :
-    (callee.faultTrace runtime s values).getLast? ≠ some (.evBif caller m f args (.returned value)) := by
-  intro last
-  rcases List.mem_append.mp (List.mem_of_getLast? last) with charge | event
-  · simp only [State.charge, Spec.charge] at charge
-    split at charge <;> simp [yieldTrace] at charge
-  · unfold Callee.events at event
-    split at event <;> simp at event
+theorem CallPair.tailBuiltinReturns_of_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
+    {sourceMode targetMode : CallMode} {callee : Callee} {call : FullSsa.Term} {exc : Exception}
+    (pair : CallPair source s t values sourceMode targetMode callee call)
+    (fault : Resolution program.tables.exports program.tables.funs values callee (.fault exc)) :
+    program.tailBuiltinReturns runtime t call = false := by
+  revert pair
+  cases fault <;> intro pair <;> cases pair <;> cases targetMode <;>
+    simp_all [LiftSsaExt.Program.tailBuiltinReturns, LiftSsaExt.builtinReturns]
+  all_goals (try (split <;> simp_all))
 
 theorem CallPair.target_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
@@ -437,15 +438,9 @@ theorem CallPair.target_fault {runtime : Runtime World} {source : LiftGuard.Sour
       ((t.charge runtime 1).2.raise exc).prepend (callee.faultTrace runtime t values) := by
   rw [pair.target_step fetched, fault.execute, prepend_twice]
   cases targetMode <;> try rfl
-  change program.finishTailCall t (((t.charge runtime 1).2.raise exc).prepend
-    (callee.faultTrace runtime t values)) = _
-  cases raised : (t.charge runtime 1).2.raise exc with
-  | next events arrived =>
-    have silent := LiftSsaExt.unwind_next_silent raised
-    subst events
-    simp only [TracedStep.prepend, List.append_nil]
-    exact LiftSsaExt.Program.finishTailCall_of_no_bif_return _ _ _ _ (no_bif_return runtime t callee values)
-  | done | blocked | stuck => rfl
+  change program.finishTailCall t (program.tailBuiltinReturns runtime t call)
+    (((t.charge runtime 1).2.raise exc).prepend (callee.faultTrace runtime t values)) = _
+  rw [pair.tailBuiltinReturns_of_fault fault, LiftSsaExt.Program.finishTailCall_false]
 
 theorem CallPair.caught_fault {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {s t : State World} {values : List FullVal}
