@@ -23,7 +23,6 @@ import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 import BeamcProofs.Top.Fragment
 import BeamcProofs.Top.F0.External
 import BeamcProofs.Top.F0.RuntimeLinked
-import BeamcProofs.Top.LoaderShapeCompile
 
 namespace BeamcProofs.Top
 
@@ -475,14 +474,6 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   driver : prod.driver raw target witness = some obj →
     ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
-  /-- [O] `ATOMS-FIT` (E1, `atomsFit_general`, 2026-12-12 12:00 UTC): the lifter's atom collector
-  of the certified build run holds fewer than `2^32` atom appearances (`Loader.AtomsFit`), the
-  one premise of `CompileSpec.loaderShape` that is not an obligation already. With it the
-  `InFragment` fields the certified build decides (`CompileSpec.inFragment_decided`: `F1`, `F2`,
-  `F6`, `S1`, `U2`–`U5`, handler heads) come from the run instead of the premise `fragment`.
-  Closes when `lift_prepare` refuses larger programs fail-closed. -/
-  atomsFit : ∀ extra st, CompileSpec certifiedMode (prod.canonicalOrder raw) target witness extra st →
-    Loader.AtomsFit st.beam
   /-- [S] The open obligations of the compilation the driver run denotes. -/
   compilation : ∀ st img, (∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec certifiedMode (prod.canonicalOrder raw) target witness

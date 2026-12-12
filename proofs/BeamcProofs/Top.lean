@@ -250,7 +250,7 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
   have open_ := obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees
   have inFragment := spec.inFragment_of_rest (linked _ _ st spec) open_.literalsTotal
-    (obligations.atomsFit _ st spec) (fragment _ st spec)
+    (fragment _ st spec)
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
     inFragment interned (linked _ _ st spec) open_
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
