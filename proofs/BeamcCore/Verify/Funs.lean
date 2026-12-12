@@ -28420,6 +28420,39 @@ def encode.verify.steps_by_function_loop0
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
 def encode.verify.steps_by_function_loop1.body
+  (expected : alloc.vec.Vec Std.U64) (increasing : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len expected
+  if k < i
+  then
+    let i1 ← k - 1#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        expected i1
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        expected k
+    let k1 ← k + 1#usize
+    ok (cont (increasing && (i2 < i3), k1))
+  else ok (done increasing)
+
+/-- [beamc_core::encode::verify::steps_by_function]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.steps_by_function_loop1
+  (expected : alloc.vec.Vec Std.U64) (increasing : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (increasing1, k1) => encode.verify.steps_by_function_loop1.body
+      expected increasing1 k1)
+    (increasing, k)
+
+/-- [beamc_core::encode::verify::steps_by_function]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.steps_by_function_loop2.body
   («at» : Slice (Std.U32 × Std.U32 × Std.U32))
   (keys : alloc.vec.Vec Std.U64) (order : alloc.vec.Vec Std.U32)
   (expected : alloc.vec.Vec Std.U64) (ok1 : Bool)
@@ -28451,10 +28484,10 @@ def encode.verify.steps_by_function_loop1.body
     ok (cont (ok2, flat1, j1))
   else ok (done (ok1, flat))
 
-/-- [beamc_core::encode::verify::steps_by_function]: loop 1:
+/-- [beamc_core::encode::verify::steps_by_function]: loop 2:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop]
-def encode.verify.steps_by_function_loop1
+def encode.verify.steps_by_function_loop2
   («at» : Slice (Std.U32 × Std.U32 × Std.U32))
   (keys : alloc.vec.Vec Std.U64) (order : alloc.vec.Vec Std.U32)
   (expected : alloc.vec.Vec Std.U64) (ok1 : Bool)
@@ -28462,7 +28495,7 @@ def encode.verify.steps_by_function_loop1
   Result (Bool × (alloc.vec.Vec Std.U32))
   := do
   loop
-    (fun (ok2, flat1, j1) => encode.verify.steps_by_function_loop1.body «at»
+    (fun (ok2, flat1, j1) => encode.verify.steps_by_function_loop2.body «at»
       keys order expected ok2 flat1 j1)
     (ok1, flat, j)
 
@@ -28474,34 +28507,59 @@ def encode.verify.steps_by_function
   Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
     BeamcCore.Opt.CompileError)
   := do
-  let i := Slice.len «at»
-  let keys := alloc.vec.Vec.with_capacity Std.U64 i
-  let keys1 ← encode.verify.steps_by_function_loop0 «at» keys 0#usize
-  let s := alloc.vec.Vec.deref keys1
-  let order ← encode.verify.meta.sort_idx s
-  let expected ← encode.verify.step_keys steps
-  let i1 := alloc.vec.Vec.len expected
-  let i2 := alloc.vec.Vec.len order
-  if i1 != i2
+  let i := Slice.len steps
+  let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if i > i1
   then
     let ce ←
-      encode.verify.verr (toStr "step placements do not match the steps")
+      encode.verify.verr (toStr "too many functions or steps for step keys")
     ok (core.result.Result.Err ce)
   else
-    let i3 := alloc.vec.Vec.len order
-    let flat := alloc.vec.Vec.with_capacity Std.U32 i3
-    let (ok1, flat1) ←
-      encode.verify.steps_by_function_loop1 «at» keys1 order expected true
-        flat 0#usize
-    if ok1
+    let i2 := Slice.len «at»
+    let i3 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    if i2 > i3
     then
-      let s1 := alloc.vec.Vec.deref flat1
-      let v ← encode.verify.split_rows s1 steps
-      ok (core.result.Result.Ok v)
-    else
       let ce ←
-        encode.verify.verr (toStr "step placements do not match the steps")
+        encode.verify.verr (toStr "too many functions or steps for step keys")
       ok (core.result.Result.Err ce)
+    else
+      let i4 := Slice.len «at»
+      let keys := alloc.vec.Vec.with_capacity Std.U64 i4
+      let keys1 ← encode.verify.steps_by_function_loop0 «at» keys 0#usize
+      let s := alloc.vec.Vec.deref keys1
+      let order ← encode.verify.meta.sort_idx s
+      let expected ← encode.verify.step_keys steps
+      let i5 := alloc.vec.Vec.len expected
+      let i6 := alloc.vec.Vec.len order
+      if i5 != i6
+      then
+        let ce ←
+          encode.verify.verr (toStr "step placements do not match the steps")
+        ok (core.result.Result.Err ce)
+      else
+        let increasing ←
+          encode.verify.steps_by_function_loop1 expected true 1#usize
+        if increasing
+        then
+          let i7 := alloc.vec.Vec.len order
+          let flat := alloc.vec.Vec.with_capacity Std.U32 i7
+          let (ok1, flat1) ←
+            encode.verify.steps_by_function_loop2 «at» keys1 order expected
+              true flat 0#usize
+          if ok1
+          then
+            let s1 := alloc.vec.Vec.deref flat1
+            let v ← encode.verify.split_rows s1 steps
+            ok (core.result.Result.Ok v)
+          else
+            let ce ←
+              encode.verify.verr (toStr
+                "step placements do not match the steps")
+            ok (core.result.Result.Err ce)
+        else
+          let ce ←
+            encode.verify.verr (toStr "step keys not strictly increasing")
+          ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::walk_bases_of]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/

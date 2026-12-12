@@ -2025,7 +2025,15 @@ pub fn finish_walk_sites(
 
 /// The walk's step placements as one address per witness step, per function (`step_addrs`):
 /// every step of `steps` placed exactly once, nothing else placed.
+///
+/// Fails closed unless the function index of every key fits its 32 bits (`steps` and `at` hold
+/// at most `u32::MAX` entries, so neither `fi as u32` nor `sort_idx`'s `u32` indices wrap) and
+/// the expected keys are strictly increasing (within a function, every step's first op after the
+/// one before), so a placement names exactly one step.
 fn steps_by_function(at: &[(u32, u32, u32)], steps: &[Vec<Step>]) -> Result<Vec<Vec<u32>>, CompileError> {
+    if steps.len() > u32::MAX as usize || at.len() > u32::MAX as usize {
+        return Err(verr("too many functions or steps for step keys"));
+    }
     let mut keys: Vec<u64> = Vec::with_capacity(at.len());
     let mut i = 0;
     while i < at.len() {
@@ -2036,6 +2044,15 @@ fn steps_by_function(at: &[(u32, u32, u32)], steps: &[Vec<Step>]) -> Result<Vec<
     let expected = step_keys(steps);
     if expected.len() != order.len() {
         return Err(verr("step placements do not match the steps"));
+    }
+    let mut increasing = true;
+    let mut k = 1;
+    while k < expected.len() {
+        increasing = increasing & (expected[k - 1] < expected[k]);
+        k += 1;
+    }
+    if !increasing {
+        return Err(verr("step keys not strictly increasing"));
     }
     let mut ok = true;
     let mut flat: Vec<u32> = Vec::with_capacity(order.len());
