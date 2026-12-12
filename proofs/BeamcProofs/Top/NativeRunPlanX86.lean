@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.MachToIsa.X86SitePlan
 import BeamcProofs.Sim.F0.FinishMach
 import BeamcProofs.Top.NativeFrameDepth
+import BeamcProofs.Sim.MachToIsa.X86FrameIn
 
 /-!
 # The running blocks of any program on x86-64 (`nativeMachEv`, milestone 1)
@@ -116,5 +117,79 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact hop
   exact localOp_plan quiet pcOf running pending frames rel top facts guard fn layout P allStart hop nl
     mstep (by rw [next]; exact D.next ms.func ms.m.pc op hopAt keeping) zone (by rw [next]; exact moves)
+
+/-- **`FrameEnter frame` (nonzero, with its saved CSRs)** starts a block whose exit is the next
+op's block: the pushes and `sub rsp` run within their bytes (`x86_frameEnter_machEvIn`), the frame
+goes up where the depth table says so. `hl`: the pushes leave the `ctx` heap-limit word alone
+(the stack is apart from `ctx`, `Separated`). -/
+theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {frame : Std.U32} {mask : Nat}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
+    (hop : prog.opAt ms.func ms.m.pc = some (.FrameEnter frame)) (hf0 : frame.val ≠ 0)
+    (hf : frame.val < 2 ^ 31) (hsaved : prog.saved Arch.x86 ms.func = savedCsrs Arch.x86.csrs mask)
+    (hN : 8 * (savedCsrs Arch.x86.csrs mask).length ≤ frame.val)
+    (hsize : prog.frameSize ms.func = frame.val) (room : frame.val ≤ mabi.stackGuard)
+    (flat : dep ms.func ms.m.pc = false) (up : dep ms.func (ms.m.pc + 1) = true)
+    (startNext : start ms.func (ms.m.pc + 1) = true) (h8 : frame.val % 8 = 0)
+    (hb : X86BytesAt code t.cpu.pc (frameEnterBytes frame.val mask))
+    (pos : 0 < (frameEnterBytes frame.val mask).length)
+    (zone : X86PlainZone code relocs costs t.cpu.pc
+      (t.cpu.pc + (frameEnterBytes frame.val mask).length))
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) =
+      t.cpu.pc + (frameEnterBytes frame.val mask).length)
+    (hl : ∀ m', FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' →
+      m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+        ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨x, world⟩ := t
+  obtain ⟨b, lo, hi, hsp⟩ := top
+  rw [flat] at hsp
+  simp only [Bool.false_eq_true, ↓reduceIte] at hsp
+  obtain ⟨y, m', run, pcy, post, regsRel⟩ :=
+    x86_frameEnter_machEvIn code x ms.m frame.val mask hf0 hf hN hb rel.match_.2
+  have post' : FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
+    rw [hsaved]; exact post
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m', entered := true } :=
+    MachEvStep.frameEnter running hop hf0 post'
+  have sp' : m'.regs 4 = b - BitVec.ofNat 64 frame.val := by
+    have := post'.1; simp only [Arch.x86] at this; rw [this, hsp]
+  have hpc' : m'.pc = ms.m.pc + 1 := post'.2.2.2.2.2.1
+  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true } y :=
+    IsaMachEvRelX86.moveSp (ms := { ms with entered := true })
+      { match_ := rel.match_, ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop,
+        sep := rel.sep, ret := rel.ret } frames
+      ⟨by show y.pc = opAddrOf prog ms.func m'.pc; rw [hpc', next, pcy, rel.match_.1], regsRel⟩
+      (fun r hr => post'.2.1 r (by rcases hr with rfl | rfl <;> simp [Arch.x86]))
+      (by rw [sp']; have := rel.stackLo; bv_omega) (by rw [sp']; have := rel.stackTop; bv_omega)
+      (hl m' post')
+  have top' : TopRet mabi dep prog { ms with m := m', entered := true } :=
+    ⟨b, lo, hi, by
+      show m'.regs 4 = if dep ms.func m'.pc then _ else _
+      rw [hpc', up, hsize]; exact sp'⟩
+  have facts' : TopFacts dep prog { ms with m := m', entered := true } := by
+    obtain ⟨henv, -, hal⟩ := facts
+    refine ⟨by show m'.env = _; rw [post'.2.2.2.2.2.2.1]; exact henv, fun _ => rfl, ?_⟩
+    show (m'.regs 4).toNat % 8 = 0
+    rw [sp']
+    rw [hsp] at hal
+    have hf2 : frame.val < 2147483648 := hf
+    have hfr : frame.val ≤ b.toNat := by have := lo; omega
+    have hv : (BitVec.ofNat 64 frame.val).toNat = frame.val :=
+      Nat.mod_eq_of_lt (Nat.lt_trans hf2 (by norm_num))
+    rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv]
+    omega
+  have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
+  rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
+  · subst h; omega
+  · refine ⟨n, ⟨u, world⟩, ?_⟩
+    exact exit_of_quiet (runtime := runtime)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
+      (Block := X86Block code mabi prog ret dep start)
+      qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
 end BeamcProofs.Top
