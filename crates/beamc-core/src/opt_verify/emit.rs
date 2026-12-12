@@ -107,6 +107,7 @@ pub fn emit_cert(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (u8, Option<C
             avail: frames[i].1.clone(),
             live: frames[i].0.clone(),
             mach: MachCarry { frame_live: false, flags: None, reds_owed: false, must_yield: false },
+            mach_locs: Vec::new(),
         });
         i += 1;
     }
@@ -122,6 +123,7 @@ pub fn emit_cert(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> (u8, Option<C
             decisions: decisions(&t.decisions),
             tgt_decisions: tgt_decisions(&t.tgt_decisions),
             infeasible_fact: t.infeasible_fact,
+            word_premises: Vec::new(),
         });
         p += 1;
     }
