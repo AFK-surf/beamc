@@ -8,28 +8,25 @@ on `check_func_cert`'s verdict (`mach_verify/cert.rs`), whose rows are exactly F
 narrow `machSim` is `f0_hopT` (tails on) for a general program: no new simulation, only the
 premises `HopOkT True` assembled for the certified run.
 
-* `progOf`: the `Prog` of a selected program (`progS` of `WitnessStF0` for any program). Read from
-  the selection: the ops, `frameSize`, `savedCsrMask`, `modAtom`, `stackRoots` (the roots of the
-  safepoint each `CallFunc` / `CallRt` names) and `atomName`. Parameters: `xret` (the
-  `beamc_xret` symbol, from the image), `retAddr` / `entryRet` (the layout and META-RT: the hop
-  holds for every value, `MachRel.ras` only compares them). Modelled, as in F0 (`F0-PROG-FUNCAT`):
-  `consts`, `literals`, `funcAt` (constantly `none`: the narrow rows make no indirect call into
-  compiled code, so `ProgOk.xret` holds) and `bifOfKey` (no direct BIF call).
+* The program: any `Prog` (K2's `InstanceOf` fixes it from the certified run: `Top/MachEvInst.lean`);
+  the only layout fact the hop reads beyond `Checked` is `xretNotEntry` (`beamc_xret` is not an
+  x-entry, `ProgOk.xret`).
 * `Checked`: what the certified build's strict gate gives, field by field the premises of
   `HopOkT` that depend on the program. Its sources: P2's `checkFunc_sound` / `checkFunc_wf` (rows,
   entries, the decidable fields of `Cert.WellFormed`, labels, `FrameFits`), the placement lemma
   (P1, `Placed`), V2's `strictChecked` (#1273: every function passed `check_func_cert`), and the
   tail rows' link facts.
-* `hopOkT_of_checked` / `machSim_narrow`: the assembly, and the hop.
+* `hopOkT_of_checked` / `machSim_narrow` / `machSim_narrow_live`: the assembly, the hop, and the
+  hop with liveness (`MidStop`: `Halts` or `StackExit` are the permitted middle terminals; K2).
 
-Named premises that stay premises: `ExitStacktraceErased` (temporary, as F0), `bifOnly`
+Named premises that stay premises: `ExitStacktraceErased` (temporary, as F0), `TraceReprTotal`
+(R-RT-Raise, liveness only), `bifOnly`
 (`F0ApplyBifOnly`: the builtins a `tail_mfa` row may call have no compiled export; a model clause,
 V2's narrow closure table), `xretNe` (the image's `beamc_xret` offset is not 0).
 -/
 import BeamcProofs.Sim.F0.Hop
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Sim.F0.HeapFacts
-import BeamcCore.Mach.Types
 
 open Aeneas Aeneas.Std
 
@@ -40,57 +37,6 @@ open BeamcCore.Opt
 open MachEv MachRel BeamcProofs.Sim.F0
 
 variable {W : Type}
-
-/-! ## The `Prog` of a selected program -/
-
-/-- A `StackMap` root's location (`GcLocKind`): a register or a frame slot; the saved-CSR mask is
-metadata, not a location. -/
-def flocOf (r : beamc_core.abi.StackMapRoot) : Option FLoc :=
-  match r.loc_kind with
-  | .StackSlot => some (.slot r.reg_or_slot.val.toNat)
-  | .PhysReg => some (.reg r.reg_or_slot.val.toNat)
-  | .SavedCsrMask => none
-
-/-- The safepoint the call op before op `k` names (`none` when op `k - 1` is not a call). -/
-def callSafepoint (f : BeamcCore.Mach.mach.PhysMachFunction) : Nat → Option Std.U32
-  | 0 => none
-  | k + 1 => match f.ops.val[k]? with
-    | some (.CallFunc _ sp) => some sp
-    | some (.CallRt _ sp) => some sp
-    | _ => none
-
-/-- The `StackMap` row of the call returning to op `k` of function `g`. -/
-def stackRootsOf (mfs : List BeamcCore.Mach.mach.PhysMachFunction) (g k : Nat) :
-    Option (List FLoc) := do
-  let f ← mfs[g]?
-  let sp ← callSafepoint f k
-  let row ← f.safepoints.val[sp.val]?
-  some (row.roots.val.filterMap flocOf)
-
-/-- **The `Prog` of a selected program** `mfs` with atom table `atoms`. -/
-def progOf (mfs : List BeamcCore.Mach.mach.PhysMachFunction) (atoms : List String)
-    (xret : BitVec 64) (retAddr : Nat → Nat → BitVec 64) (entryRet : BitVec 64) : Prog where
-  funcs := mfs.map (·.ops.val)
-  consts _ := {}
-  savedCsrMask g := ((mfs[g]?).map (·.saved_csr_mask.val)).getD 0
-  frameSize g := ((mfs[g]?).map (·.frame_size.val)).getD 0
-  funcAt _ := none
-  xret := xret
-  retAddr := retAddr
-  entryRet := entryRet
-  literals _ := none
-  stackRoots := stackRootsOf mfs
-  modAtom g := ((mfs[g]?).map (·.mod_atom.val)).getD 0
-  bifOfKey _ := none
-  atomName n := atoms.getD n ""
-
-/-- `ProgOk` of `progOf`: the labels from the checker, `xret` because `funcAt` is empty. -/
-theorem progOk_progOf {mfs : List BeamcCore.Mach.mach.PhysMachFunction} {atoms : List String}
-    {xret : BitVec 64} {retAddr : Nat → Nat → BitVec 64} {entryRet : BitVec 64}
-    (labels : ∀ (g : Nat) (ops : List mach.MachOp),
-      (progOf mfs atoms xret retAddr entryRet).funcs[g]? = some ops → LabelsUnique ops) :
-    ProgOk (progOf mfs atoms xret retAddr entryRet) :=
-  ⟨labels, rfl⟩
 
 /-! ## What the strict gate gives -/
 
@@ -118,7 +64,7 @@ theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (funcAt : ∀ a, prog.funcAt a = none)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code) :
@@ -128,7 +74,7 @@ theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
   hv := f0_hv
   functional := f0_functional
   notNonValue := f0_notNonValue
-  pok := ⟨chk.labels, funcAt _⟩
+  pok := ⟨chk.labels, xretNotEntry⟩
   fits := chk.fits
   certWf := chk.certWf
   entries := chk.entries
@@ -145,7 +91,7 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (funcAt : ∀ a, prog.funcAt a = none)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
@@ -163,13 +109,52 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT (hopOkT_of_checked archOk abiOk funcAt chk bifOnly xretNe linked) erased init hfc boot
-    safe
+  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased init hfc
+    boot safe
 
-/-- `progOf`'s `funcAt` is empty. -/
-theorem progOf_funcAt {mfs : List BeamcCore.Mach.mach.PhysMachFunction} {atoms : List String}
-    {xret : BitVec 64} {retAddr : Nat → Nat → BitVec 64} {entryRet : BitVec 64} (a : BitVec 64) :
-    (progOf mfs atoms xret retAddr entryRet).funcAt a = none :=
-  rfl
+/-- `FrameEnterTotal` on the two native targets, from `FrameFits`. -/
+theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (fits : prog.FrameFits arch) : FrameEnterTotal arch prog := by
+  rcases real with rfl | rfl
+  · exact frameEnterTotal_x86 fits
+  · exact frameEnterTotal_a64 fits
+
+/-- **`machSim`, narrow, with liveness** (`f0_hop_liveT`): the hop of `machSim_narrow`, whose
+related states each take a step, end, or are at a permitted middle terminal (`MidStop`: a
+runtime fail-stop `Halts` or the stack-reservation exit `StackExit`); otherwise the lowered
+program gets stuck, which `SafeFrom` excludes. -/
+theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+    {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (xretNotEntry : prog.funcAt prog.xret = none)
+    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
+    (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
+    (boot : BootOk arch abi prog s0 fc process args)
+    (safe : SafeFrom (FullSsa.step runtime code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+    ∃ hop : RankedSimulationRel
+        (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
+        (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
+        (stepEdge (resumeStep (FullSsa.step runtime code)))
+        (stepEnds (resumeStep (FullSsa.step runtime code))),
+      hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
+      (∀ {m s owed}, hop.related m s owed →
+        MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m) ∧
+      ∀ {m s owed}, hop.related m s owed →
+        (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
+          runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends arch abi prog
+          (abiTable (W := W) arch thunkOf unpack exportOf) m last final) →
+        ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
+        ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
+          s n trace s' ∧ FullSsa.step runtime code s' = .stuck :=
+  f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased
+    traces (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 end BeamcProofs.Sim.F0.Narrow
