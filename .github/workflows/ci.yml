@@ -46,6 +46,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     outputs:
       skip: ${{ steps.check-paths.outputs.skip }}
     steps:
@@ -100,13 +102,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
+          key: ci-check-v2-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
           restore-keys: |
-            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
-            ci-check-v2-${{ runner.os }}-
-            ci-check-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-            ci-check-${{ runner.os }}-
+            ci-check-v2-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v2-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v2-${{ runner.os }}-lines-
       - name: Mark the restored Cargo units (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh mark
@@ -147,6 +147,8 @@ jobs:
     if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - id: rust
@@ -159,11 +161,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+          key: ci-check-v2-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
           restore-keys: |
-            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
-            ci-check-v2-${{ runner.os }}-
+            ci-check-v2-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v2-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v2-${{ runner.os }}-lines-
       - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
         run: cargo run -q -p beamc-bench --bin beamc-verify-check -- tests/fixtures
 
@@ -173,6 +175,8 @@ jobs:
   check-aarch64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -223,11 +227,11 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-check-aarch64-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
+          key: ci-check-aarch64-v1-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
           restore-keys: |
-            ci-check-aarch64-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
-            ci-check-aarch64-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
-            ci-check-aarch64-v1-${{ runner.os }}-
+            ci-check-aarch64-v1-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-aarch64-v1-${{ runner.os }}-lines-${{ steps.rust.outputs.cachekey }}-
+            ci-check-aarch64-v1-${{ runner.os }}-lines-
       - name: Mark the restored Cargo units (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh mark
