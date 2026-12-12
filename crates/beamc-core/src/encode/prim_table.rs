@@ -219,6 +219,7 @@ mod tests {
             ops,
             jump_tables: Vec::new(),
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness { func: FuncId(id), frame_size: 0, assignments: Vec::new() },
             regalloc_source: RegAllocSource::Baseline,
             prims,

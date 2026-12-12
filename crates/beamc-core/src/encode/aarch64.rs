@@ -2237,6 +2237,7 @@ mod outline_tests {
                 kind: SwitchTableKind::Dense,
             }],
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(0),
                 frame_size: 16,
@@ -2270,6 +2271,7 @@ mod outline_tests {
             ],
             jump_tables: Vec::new(),
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(id),
                 frame_size: 16,
@@ -2358,6 +2360,7 @@ mod outline_tests {
             ],
             jump_tables: Vec::new(),
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(id),
                 frame_size: 16,

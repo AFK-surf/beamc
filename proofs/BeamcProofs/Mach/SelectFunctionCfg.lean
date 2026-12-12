@@ -52,7 +52,7 @@ theorem select_function_cfg_return_refines
     ∃ finish, Star (functionLTS target ri.sp out.ops.val) m [] finish ∧
       out.ops.val[finish.pc]? = some .Ret ∧ Q finish := by
   obtain ⟨s, prologue, selected, start, count, live, offsets, merged, safepoints,
-    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
+    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post, -⟩ :=
     select_function_stages run
   obtain ⟨_, last, _, refines, trace, retAt, value⟩ :=
     body s prologue selected start count live offsets merged safepoints init actualRegs prog targetAt
@@ -90,7 +90,7 @@ theorem select_function_cfg_refines
     ∃ finish, Star (functionLTS target ri.sp out.ops.val) m [] finish ∧
       out.ops.val[finish.pc]? = some .Ret ∧ Q finish := by
   obtain ⟨s, prologue, selected, start, count, live, offsets, merged, safepoints,
-    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post⟩ :=
+    init, actualRegs, prog, targetAt, empty, cold, hot, bound, prologueRun, blocksRun, mergeRun, points, post, -⟩ :=
     select_function_stages run
   obtain ⟨last, refines, trace, exitAt, retAt, value⟩ :=
     body s prologue selected start count live offsets merged safepoints init actualRegs prog targetAt empty cold hot bound

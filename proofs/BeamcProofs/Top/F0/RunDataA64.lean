@@ -23,7 +23,7 @@ def stF0A64 : Stages :=
     "system_limit", "normal", "kill", "killed", "exit", "throw", "nil",
     "dynamic_code_loading_disabled", "erlang", "!", "try_clause", "all", "error_handler",
     "undefined_function", "f0", "f", "module_info", "get_module_info"]) (vec [
-    (_root_.BeamcCore.Mach.mach.PhysMachFunction.mk 0#u32 31#u32 32#u32 0#u16 0#u32 1#u32 0#u32 0#u8 5#u32 (vec [(_root_.beamc_core.mach.MachOp.MovRI 0#u8 687#u64), _root_.beamc_core.mach.MachOp.Ret]) (vec []) (vec []) (_root_.BeamcCore.Opt.witness.FuncRegAllocWitness.mk 0#u32 0#u32 (vec [(1#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 0#u8))])) _root_.BeamcCore.Mach.mach.RegAllocSource.Baseline (vec [])),
+    (_root_.BeamcCore.Mach.mach.PhysMachFunction.mk 0#u32 31#u32 32#u32 0#u16 0#u32 1#u32 0#u32 0#u8 5#u32 (vec [(_root_.beamc_core.mach.MachOp.MovRI 0#u8 687#u64), _root_.beamc_core.mach.MachOp.Ret]) (vec []) (vec []) (vec []) (_root_.BeamcCore.Opt.witness.FuncRegAllocWitness.mk 0#u32 0#u32 (vec [(1#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 0#u8))])) _root_.BeamcCore.Mach.mach.RegAllocSource.Baseline (vec [])),
     (_root_.BeamcCore.Mach.mach.PhysMachFunction.mk 1#u32 31#u32 33#u32 0#u16 0#u32 1#u32 16#u32 0#u8 7#u32 (vec [
     (_root_.beamc_core.mach.MachOp.FrameEnter 16#u32),
     (_root_.beamc_core.mach.MachOp.AluRI _root_.beamc_core.mach.AluOp.Sub 27#u8 1#i32),
@@ -42,7 +42,7 @@ def stF0A64 : Stages :=
     (_root_.beamc_core.mach.MachOp.MovRI 0#u8 19#u64),
     (_root_.beamc_core.mach.MachOp.FrameExit 16#u32), _root_.beamc_core.mach.MachOp.Ret]) (vec []) (vec [
     (_root_.BeamcCore.Mach.mach.MachSafepoint.mk 0#u32 (vec [])),
-    (_root_.BeamcCore.Mach.mach.MachSafepoint.mk 0#u32 (vec []))]) (_root_.BeamcCore.Opt.witness.FuncRegAllocWitness.mk 1#u32 0#u32 (vec [(1#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 0#u8))])) _root_.BeamcCore.Mach.mach.RegAllocSource.Baseline (vec [])),
+    (_root_.BeamcCore.Mach.mach.MachSafepoint.mk 0#u32 (vec []))]) (vec [0#u64, 4294967297#u64]) (_root_.BeamcCore.Opt.witness.FuncRegAllocWitness.mk 1#u32 0#u32 (vec [(1#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 0#u8))])) _root_.BeamcCore.Mach.mach.RegAllocSource.Baseline (vec [])),
     (_root_.BeamcCore.Mach.mach.PhysMachFunction.mk 2#u32 31#u32 33#u32 1#u16 1#u32 1#u32 32#u32 0#u8 7#u32 (vec [
     (_root_.beamc_core.mach.MachOp.FrameEnter 32#u32),
     (_root_.beamc_core.mach.MachOp.AluRI _root_.beamc_core.mach.AluOp.Sub 27#u8 1#i32),
@@ -64,7 +64,7 @@ def stF0A64 : Stages :=
     (_root_.beamc_core.mach.MachOp.FrameExit 32#u32), _root_.beamc_core.mach.MachOp.Ret]) (vec []) (vec [
     (_root_.BeamcCore.Mach.mach.MachSafepoint.mk 0#u32 (vec [
     (_root_.beamc_core.abi.StackMapRoot.mk _root_.beamc_core.abi.GcLocKind.StackSlot _root_.beamc_core.abi.GcRootKind.TaggedTerm 0#i16)])),
-    (_root_.BeamcCore.Mach.mach.MachSafepoint.mk 0#u32 (vec []))]) (_root_.BeamcCore.Opt.witness.FuncRegAllocWitness.mk 2#u32 0#u32 (vec [
+    (_root_.BeamcCore.Mach.mach.MachSafepoint.mk 0#u32 (vec []))]) (vec [0#u64, 4294967297#u64]) (_root_.BeamcCore.Opt.witness.FuncRegAllocWitness.mk 2#u32 0#u32 (vec [
     (0#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 0#u8)),
     (1#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 0#u8)),
     (3#u32, (_root_.BeamcCore.Opt.witness.PhysLoc.Reg 1#u8))])) _root_.BeamcCore.Mach.mach.RegAllocSource.Baseline (vec []))]) (vec [

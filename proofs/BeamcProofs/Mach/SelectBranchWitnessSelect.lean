@@ -19,7 +19,7 @@ def machine : mach.PhysMachFunction :=
   { id := 0#u32, mod_atom := 0#u32, fun_atom := 1#u32, arity := 3#u16
     nparams := 3#u32, nrets := 1#u32, frame_size := 0#u32, saved_csr_mask := 0#u8, num_labels := 6#u32
     ops := vec finalRows (by unfold finalRows; scalar_tac)
-    jump_tables := vec [], safepoints := vec []
+    jump_tables := vec [], safepoints := vec [], safepoint_owners := vec []
     regalloc := subtractAssignment, regalloc_source := .Witness, prims := vec [] }
 
 private theorem frameBound : (8#u32 : U32) ≤ mach.MAX_FRAME_BYTES := by
@@ -100,6 +100,10 @@ theorem selected_function :
   change Std.bind (mach.omit_safepoints mergedOps.deref_mut.1 (vec [])
     (vec ([] : List U32)).deref) _ = _
   rw [omitRun, bind_ok]
+  change Std.bind (mach.retained_safepoint_owners (alloc.vec.Vec.new U64).deref
+    (alloc.vec.Vec.new U32).deref) _ = _
+  rw [BeamcProofs.Mach.retained_safepoint_owners_empty, bind_ok]
+  rw [if_neg (by decide)]
   change Std.bind (mach.finish_frame_ops .LinuxX86_64 0#u32 0#u8 8#u32 mergedOps) _ = _
   rw [frameOpsRun, bind_ok]
   change Std.bind (mach.peephole.elide_fallthrough_jmps raw.deref) _ = _

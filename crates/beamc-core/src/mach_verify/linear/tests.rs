@@ -331,6 +331,35 @@ fn f0_functions_are_accepted_on_every_target() {
     }
 }
 
+/// `safepoint_owners` names, for each retained safepoint, the Low safepoint it was allocated
+/// for, in order: a subsequence of `LowFunction::safepoints`, as long as `safepoints`. A leaf
+/// whose entry reduction check is elided keeps none of its single safepoint.
+#[test]
+fn retained_safepoint_owners_follow_the_low_safepoints() {
+    let prog = program();
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            let low = &prog.functions[i].safepoints;
+            assert_eq!(mf.safepoint_owners.len(), mf.safepoints.len(), "fn {i} on {t:?}");
+            let mut next = 0;
+            for &owner in &mf.safepoint_owners {
+                while next < low.len()
+                    && ((low[next].block as u64) << 32 | low[next].instr as u64) != owner
+                {
+                    next += 1;
+                }
+                assert!(next < low.len(), "fn {i} on {t:?}: owner {owner:#x} out of order");
+                next += 1;
+            }
+            let leaf_elided = low.len() == 1 && !mf.ops.iter().any(|op| matches!(op, MachOp::CallRt { .. }));
+            if leaf_elided {
+                assert!(mf.safepoint_owners.is_empty(), "fn {i} on {t:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn every_template_is_exercised() {
     let prog = program();

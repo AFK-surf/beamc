@@ -212,7 +212,7 @@ structure mach.JumpTable where
   targets : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach::Sel]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2211:0-2266:1 -/
 structure mach.Sel where
   prog : lower_rt.LowProgram
   f : ssa.SsaFunction
@@ -703,6 +703,7 @@ structure mach.PhysMachFunction where
   ops : alloc.vec.Vec mach.MachOp
   jump_tables : alloc.vec.Vec mach.JumpTable
   safepoints : alloc.vec.Vec mach.MachSafepoint
+  safepoint_owners : alloc.vec.Vec Std.U64
   regalloc : BeamcCore.Opt.witness.FuncRegAllocWitness
   regalloc_source : mach.RegAllocSource
   prims : alloc.vec.Vec ssa.PrimOp
@@ -727,7 +728,7 @@ structure mach.SelectionInputs where
   nothrow : Slice Bool
 
 /-- [beamc_core::mach::SelectionState]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2211:0-2266:1 -/
 structure mach.SelectionState where
   target : Target
   locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)

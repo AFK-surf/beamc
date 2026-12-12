@@ -16,6 +16,13 @@ bash proofs/scripts/audit.sh          # static scan + full build + `#print axiom
 bash proofs/scripts/audit.sh --static # static scan with a 3M heartbeat ceiling across BeamcProofs
 ```
 
+The `mach` slice is the slow one: 16 independent sub-slices of 15-35 min each (about 3.5-4 h
+in a row) whose Aeneas runs peak near 10 GiB, more than a 16 GiB task ceiling once charon and
+cargo overlap. Run it on a machine with at least 20 GiB free, or split it across machines with
+`--slice mach --mach-parts "<names>"` (names in `extract_mach`), copy every
+`proofs/.lake/extract/out-mach-<name>` into one tree and finish with
+`--slice mach --mach-merge-only`.
+
 ## Import preflight
 
 The cold gate reports import impact before building. It compares the worktree

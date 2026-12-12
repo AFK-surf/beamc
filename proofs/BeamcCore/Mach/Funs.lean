@@ -12127,12 +12127,29 @@ def mach.record_safepoint_owner
   let i1 := alloc.vec.Vec.len s.sp_owner
   if index < i1
   then
-    let i2 ← mach.safepoint_owner s.cur_b s.cur_k
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
-        s.sp_owner index
-    let v := index_mut_back i2
-    ok { s with sp_owner := v }
+    let limit ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    if s.cur_b < limit
+    then
+      if s.cur_k < limit
+      then
+        let i2 ← mach.safepoint_owner s.cur_b s.cur_k
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U64) s.sp_owner index
+        let v := index_mut_back i2
+        ok { s with sp_owner := v }
+      else
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U64) s.sp_owner index
+        let v := index_mut_back core.num.U64.MAX
+        ok { s with sp_owner := v }
+    else
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
+          s.sp_owner index
+      let v := index_mut_back core.num.U64.MAX
+      ok { s with sp_owner := v }
   else ok s
 
 /-- [beamc_core::mach::next_safepoint]:
@@ -69482,26 +69499,6 @@ def mach.type_guard.tuple_arity_fused_branches
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     ok (r1, s)
 
-/-- [beamc_core::mach::attribute_last_safepoint]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-def mach.attribute_last_safepoint
-  (s : mach.Sel) (instr : Std.Usize) : Result mach.Sel := do
-  if s.sp_next > 0#u32
-  then
-    let i ← s.sp_next - 1#u32
-    let index ← lift (UScalar.cast .Usize i)
-    let i1 := alloc.vec.Vec.len s.sp_owner
-    if index < i1
-    then
-      let i2 ← mach.safepoint_owner s.cur_b instr
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U64)
-          s.sp_owner index
-      let v := index_mut_back i2
-      ok { s with sp_owner := v }
-    else ok s
-  else ok s
-
 /-- [beamc_core::mach::emit_compare]:
     Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.emit_compare
@@ -73030,14 +73027,18 @@ def mach.emit_fused_branch
           (Option mach.Cond) (core.convert.FromSame BeamcCore.Opt.CompileError) residual
       ok (r1, s2)
   | mach.FusedBranch.RecvPeek dst =>
-    let (r, s2) ← mach.branch_fusion.recv_peek_message s dst
+    let (r, s2) ←
+      mach.branch_fusion.recv_peek_message { s with cur_k := fk } dst
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      let s3 ← mach.attribute_last_safepoint s2 fk
-      let i ← lift (UScalar.hcast .I32 beamc_core.abi.TERM_THE_NON_VALUE)
-      let s4 ← mach.emit s3 (mach.MachOp.CmpRI val i)
-      ok (core.result.Result.Ok (some mach.Cond.Ne), s4)
+      let sb1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) s.f.blocks s2.cur_b
+      let i := alloc.vec.Vec.len sb1.instrs
+      let i1 ← lift (UScalar.hcast .I32 beamc_core.abi.TERM_THE_NON_VALUE)
+      let s3 ← mach.emit { s2 with cur_k := i } (mach.MachOp.CmpRI val i1)
+      ok (core.result.Result.Ok (some mach.Cond.Ne), s3)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -85348,7 +85349,7 @@ def mach.saved_csr_mask_for_locs
   mach.saved_csr_mask_for_locs_loop t locs 0#u8 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::from_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2211:0-2266:1 -/
 def mach.Sel.from_parts
   (inputs : mach.SelectionInputs) (state : mach.SelectionState) :
   Result mach.Sel
@@ -85396,7 +85397,7 @@ def mach.Sel.from_parts
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2211:0-2266:1 -/
 def mach.Sel.into_parts
   (self : mach.Sel) :
   Result (mach.SelectionInputs × mach.SelectionState)
@@ -85441,7 +85442,7 @@ def mach.Sel.into_parts
     })
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_state]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2211:0-2266:1 -/
 def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
   ok
     {
@@ -85501,14 +85502,19 @@ def mach.safepoint_owners_match_loop.body
   then
     let sp ← Slice.index_usize safepoints i
     let i2 ← Slice.index_usize owners i
-    let i3 ← lift (UScalar.cast .Usize sp.block)
-    let i4 ← lift (UScalar.cast .Usize sp.instr)
-    let i5 ← mach.safepoint_owner i3 i4
-    let ok2 ← if i2 != i5
-                then ok false
-                else ok ok1
-    let i6 ← i + 1#usize
-    ok (cont (i6, ok2))
+    let ok2 ←
+      if i2 = core.num.U64.MAX
+      then ok false
+      else
+        do
+        let i3 ← lift (UScalar.cast .Usize sp.block)
+        let i4 ← lift (UScalar.cast .Usize sp.instr)
+        let i5 ← mach.safepoint_owner i3 i4
+        if i2 != i5
+        then ok false
+        else ok ok1
+    let i3 ← i + 1#usize
+    ok (cont (i3, ok2))
   else ok (done ok1)
 
 /-- [beamc_core::mach::safepoint_owners_match]: loop 0:
@@ -93815,6 +93821,94 @@ def mach.append_propagation
     alloc.vec.Vec.push ops3 mach.MachOp.Ret
   else ok ops
 
+/-- [beamc_core::mach::retained_safepoint_owners]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop_body]
+def mach.retained_safepoint_owners_loop0.body
+  (skipped : Slice Std.U32) (keep : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Std.Usize) (alloc.vec.Vec Bool))
+  := do
+  let i := Slice.len skipped
+  if k < i
+  then
+    let i1 ← Slice.index_usize skipped k
+    let index ← lift (UScalar.cast .Usize i1)
+    let i2 := alloc.vec.Vec.len keep
+    let keep1 ←
+      if index < i2
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+            keep index
+        ok (index_mut_back false)
+      else ok keep
+    let k1 ← k + 1#usize
+    ok (cont (keep1, k1))
+  else ok (done keep)
+
+/-- [beamc_core::mach::retained_safepoint_owners]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop]
+def mach.retained_safepoint_owners_loop0
+  (skipped : Slice Std.U32) (keep : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (alloc.vec.Vec Bool)
+  := do
+  loop
+    (fun (keep1, k1) => mach.retained_safepoint_owners_loop0.body skipped keep1
+      k1)
+    (keep, k)
+
+/-- [beamc_core::mach::retained_safepoint_owners]: loop body 1:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop_body]
+def mach.retained_safepoint_owners_loop1.body
+  (owners : Slice Std.U64) (keep : alloc.vec.Vec Bool)
+  (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U64) × Std.Usize) (alloc.vec.Vec
+    Std.U64))
+  := do
+  let i1 := Slice.len owners
+  if i < i1
+  then
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) keep i
+    let out1 ←
+      if b
+      then do
+           let i2 ← Slice.index_usize owners i
+           alloc.vec.Vec.push out i2
+      else ok out
+    let i2 ← i + 1#usize
+    ok (cont (out1, i2))
+  else ok (done out)
+
+/-- [beamc_core::mach::retained_safepoint_owners]: loop 1:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop]
+def mach.retained_safepoint_owners_loop1
+  (owners : Slice Std.U64) (keep : alloc.vec.Vec Bool)
+  (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  loop
+    (fun (out1, i1) => mach.retained_safepoint_owners_loop1.body owners keep
+      out1 i1)
+    (out, i)
+
+/-- [beamc_core::mach::retained_safepoint_owners]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.retained_safepoint_owners
+  (owners : Slice Std.U64) (skipped : Slice Std.U32) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len owners
+  let keep ← alloc.vec.from_elem_global core.clone.CloneBool true i
+  let keep1 ← mach.retained_safepoint_owners_loop0 skipped keep 0#usize
+  let i1 := Slice.len owners
+  let out := alloc.vec.Vec.with_capacity Std.U64 i1
+  mach.retained_safepoint_owners_loop1 owners keep1 out 0#usize
+
 /-- [beamc_core::mach::merge_function_ops]: loop body 0:
     Source: 'crates/beamc-core/src/mach.rs' -/
 @[rust_loop_body]
@@ -95227,45 +95321,58 @@ def mach.select_function_with_match_ctx
               let (s14, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut all1)
               let s15 := alloc.vec.Vec.deref s11.skipped_safepoints
               let (s16, val3) ← mach.omit_safepoints s14 val1 s15
-              let all2 := deref_mut_back s16
-              let (frame1, all3) ←
-                mach.finish_frame_ops target content saved_csr_mask frame all2
-              let s17 := alloc.vec.Vec.deref all3
-              let pre ← mach.peephole.elide_fallthrough_jmps s17
-              let s18 := alloc.vec.Vec.deref pre
-              let s19 := alloc.vec.Vec.deref s11.rejoin
-              let s20 := alloc.vec.Vec.deref s11.jump_tables
-              let ops ←
-                mach.forward_spill_loads s18 ri s19 s11.next_label s20
-              let s21 := alloc.vec.Vec.deref ops
-              let (s22, deref_mut_back1) ←
-                lift (alloc.vec.Vec.deref_mut s11.jump_tables)
-              let (ops1, s23, i8) ←
-                mach.peephole.run s21 s22 s11.next_label ri target
-              let ops2 ← mach.target_barriers target ops1
-              let i9 := alloc.vec.Vec.len low.ssa.param_types
-              let i10 ← lift (UScalar.cast .U32 i9)
-              let i11 := alloc.vec.Vec.len low.ssa.ret_types
-              let i12 ← lift (UScalar.cast .U32 i11)
-              let v1 := deref_mut_back1 s23
-              ok (core.result.Result.Ok
-                {
-                  id := low.ssa.id,
-                  mod_atom := low.ssa.mod_atom,
-                  fun_atom := low.ssa.fun_atom,
-                  arity := low.ssa.arity,
-                  nparams := i10,
-                  nrets := i12,
-                  frame_size := frame1,
-                  saved_csr_mask,
-                  num_labels := i8,
-                  ops := ops2,
-                  jump_tables := v1,
-                  safepoints := val3,
-                  regalloc := wit1,
-                  regalloc_source := source,
-                  prims := s11.prims
-                })
+              let s17 := alloc.vec.Vec.deref s11.sp_owner
+              let s18 := alloc.vec.Vec.deref s11.skipped_safepoints
+              let safepoint_owners ← mach.retained_safepoint_owners s17 s18
+              let i8 := alloc.vec.Vec.len safepoint_owners
+              let i9 := alloc.vec.Vec.len val3
+              if i8 != i9
+              then
+                let ce ←
+                  mach.err (toStr "internal: retained safepoint owner count")
+                ok (core.result.Result.Err ce)
+              else
+                let all2 := deref_mut_back s16
+                let (frame1, all3) ←
+                  mach.finish_frame_ops target content saved_csr_mask frame
+                    all2
+                let s19 := alloc.vec.Vec.deref all3
+                let pre ← mach.peephole.elide_fallthrough_jmps s19
+                let s20 := alloc.vec.Vec.deref pre
+                let s21 := alloc.vec.Vec.deref s11.rejoin
+                let s22 := alloc.vec.Vec.deref s11.jump_tables
+                let ops ←
+                  mach.forward_spill_loads s20 ri s21 s11.next_label s22
+                let s23 := alloc.vec.Vec.deref ops
+                let (s24, deref_mut_back1) ←
+                  lift (alloc.vec.Vec.deref_mut s11.jump_tables)
+                let (ops1, s25, i10) ←
+                  mach.peephole.run s23 s24 s11.next_label ri target
+                let ops2 ← mach.target_barriers target ops1
+                let i11 := alloc.vec.Vec.len low.ssa.param_types
+                let i12 ← lift (UScalar.cast .U32 i11)
+                let i13 := alloc.vec.Vec.len low.ssa.ret_types
+                let i14 ← lift (UScalar.cast .U32 i13)
+                let v1 := deref_mut_back1 s25
+                ok (core.result.Result.Ok
+                  {
+                    id := low.ssa.id,
+                    mod_atom := low.ssa.mod_atom,
+                    fun_atom := low.ssa.fun_atom,
+                    arity := low.ssa.arity,
+                    nparams := i12,
+                    nrets := i14,
+                    frame_size := frame1,
+                    saved_csr_mask,
+                    num_labels := i10,
+                    ops := ops2,
+                    jump_tables := v1,
+                    safepoints := val3,
+                    safepoint_owners,
+                    regalloc := wit1,
+                    regalloc_source := source,
+                    prims := s11.prims
+                  })
             else
               let ce ← mach.err (toStr "internal: safepoint owner mismatch")
               ok (core.result.Result.Err ce)

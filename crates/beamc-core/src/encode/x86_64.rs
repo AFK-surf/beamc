@@ -1784,6 +1784,7 @@ mod tests {
             ],
             jump_tables: Vec::new(),
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(id),
                 frame_size: 32,
@@ -1846,6 +1847,7 @@ mod tests {
                 roots: Vec::new(),
                 line: 1,
             }],
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(0),
                 frame_size: 32,
@@ -1891,6 +1893,7 @@ mod tests {
             ],
             jump_tables: Vec::new(),
             safepoints: Vec::new(),
+            safepoint_owners: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(id),
                 frame_size: 0,

@@ -23,6 +23,7 @@ def machine : mach.PhysMachFunction where
   ops := vec [.MovRI 0#u8 383#u64, .Ret, .Trap]
   jump_tables := vec []
   safepoints := vec []
+  safepoint_owners := vec []
   regalloc := answerAssignment
   regalloc_source := .Witness
   prims := vec []

@@ -478,7 +478,10 @@ theorem select_function_stages
       mach.emit_function_prologue s = ok (.Ok growStart, prologue) ∧
       mach.select_function_blocks prologue live offsets safepointCount = ok (.Ok selected) ∧
       mach.merge_function_ops s.frame growStart selected.ops selected.cold = ok merged ∧
-      safepoints.len = safepointCount ∧ FunctionPostprocess s selected merged safepoints out := by
+      safepoints.len = safepointCount ∧ FunctionPostprocess s selected merged safepoints out ∧
+      ∃ low, alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
+          p.functions i = ok low ∧
+        mach.safepoint_owners_match selected.sp_owner.deref low.safepoints.deref = ok true := by
   unfold mach.select_function mach.select_function_with_match_ctx at run
   obtain ⟨low, lowAt, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨live, liveAt, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -556,7 +559,7 @@ theorem select_function_stages
           | Ok selected =>
             change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue selected)) _ = _ at run
             rw [bind_ok] at run
-            obtain ⟨matched, _, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨matched, matchRun, run⟩ := (bind_eq_ok _ _ _).mp run
             have matchedTrue : matched = true := by
               cases matched with
               | true => rfl
@@ -570,6 +573,13 @@ theorem select_function_stages
             obtain ⟨ret, retAt, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨propagated, propagateRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨⟨renumbered, retained⟩, renumberRun, run⟩ := (bind_eq_ok _ _ _).mp run
+            obtain ⟨owners, -, run⟩ := (bind_eq_ok _ _ _).mp run
+            have ownersAgree : ¬ ((owners.len != retained.len) = true) := by
+              intro mismatch
+              rw [if_pos mismatch] at run
+              obtain ⟨_, _, impossible⟩ := (bind_eq_ok _ _ _).mp run
+              cases Result.ok_injective impossible
+            rw [if_neg ownersAgree] at run
             obtain ⟨⟨finalFrame, framed⟩, frameRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨pruned, pruneRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨forwarded, forwardRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -577,7 +587,8 @@ theorem select_function_stages
             obtain ⟨bracketed, barriersRun, run⟩ := (bind_eq_ok _ _ _).mp run
             have physical := core.result.Result.Ok.inj (Result.ok_injective run)
             refine ⟨_, prologue, selected, growStart, mapped.len, live, offsets.deref, merged, mapped,
-              ?_, regsAt, rfl, rfl, rfl, rfl, rfl, frameBound, into, blocks, merge, rfl, ?_⟩
+              ?_, regsAt, rfl, rfl, rfl, rfl, rfl, frameBound, into, blocks, merge, rfl, ?_,
+              low, lowAt, matchRun⟩
             · simp only [selectFunctionInit, initValue, lowAt, liveAt, websAt, allocationAt, bind_ok,
                 planAt, phantomAt, recolorAt, savedMaskAt, elideRedsAt, saveAt, stackAt, allocAt, lift, webBytesAt, frameAt,
                 ite_eq_left frameBound, safepointsAt, webLocAt, regsAt, ownersAt, detAt, offsetsAt]
