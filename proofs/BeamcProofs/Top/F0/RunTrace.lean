@@ -102,7 +102,8 @@ stated for the concrete stages of that run (not for every program), the loaded o
 source program. Every row of the closure table supplies one argument here. -/
 theorem RunTrace.sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) {prod : Production}
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) {prod : Production}
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
     {st : Stages} {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables}
     {img obj : Image}
@@ -112,11 +113,11 @@ theorem RunTrace.sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend 
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))
     (interned : model.InternedAtomsAgree)
     (linkTable : model.link.names = st.core.atom_table.val)
-    (obligations : OpenObligations isa reds model block certifiedMode st witness img obj) :
+    (obligations : OpenObligations isa reds model block envBlock certifiedMode st witness img obj) :
     ∃ source, SourceProgramOf model.link st.beam source ∧
       EndToEndRefines isa reds model obj source := by
   obtain ⟨_, _, _, spec, _, _⟩ := trace.compiled
-  exact compilation_sound isa reds model block spec trace.agrees coherent inFragment interned
+  exact compilation_sound isa reds model block envBlock spec trace.agrees coherent inFragment interned
     linkTable obligations
 
 end BeamcProofs.Top.F0

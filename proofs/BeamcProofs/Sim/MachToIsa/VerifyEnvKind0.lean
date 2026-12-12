@@ -230,7 +230,7 @@ theorem prepare_step_env {prog : mach.PhysMachProgram} {prims : encode.prim_tabl
     {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {sites sites' : encode.native.cold_copies.Sites} {relocs relocs' : alloc.vec.Vec encode.Relocation}
     {o : Option encode.verify.Expect} {op : mach.MachOp}
-    (hk : s.kind = encode.verify.STEP_OP) (hop : f.ops.val[s.first.val]? = some op)
+    (hop : f.ops.val[s.first.val]? = some op)
     (hE : EnvEffectOp op) (hout1 : s.out ≠ encode.verify.OUT_CALL_FIRST)
     (hout2 : s.out ≠ encode.verify.OUT_CALL_NEXT)
     (h : encode.verify.prepare_x86_step prog prims f s sites relocs = ok (.Ok o, sites', relocs')) :
@@ -261,7 +261,7 @@ theorem prepare_env {prog : mach.PhysMachProgram} {prims : encode.prim_table.Pri
     (hf : prog.functions.val[fi.val]? = some f)
     (hp : encode.verify.prepare_x86 prog prims fi steps = ok (.Ok pre))
     {j : Nat} {st : encode.verify.Step} {op : mach.MachOp} (hst : steps.val[j]? = some st)
-    (hk : st.kind = encode.verify.STEP_OP) (hop : f.ops.val[st.first.val]? = some op)
+    (hop : f.ops.val[st.first.val]? = some op)
     (hE : EnvEffectOp op)
     (hout1 : st.out ≠ encode.verify.OUT_CALL_FIRST) (hout2 : st.out ≠ encode.verify.OUT_CALL_NEXT) :
     ∃ ex, (alloc.vec.Vec.deref pre).val[j]? = some (some ex) ∧ ∃ sites1 sites' relocs relocs',
@@ -284,7 +284,7 @@ theorem prepare_env {prog : mach.PhysMachProgram} {prims : encode.prim_table.Pri
   obtain ⟨_, hall⟩ := prepare_loop_all prog prims f steps _ 0#usize _ _ _ _ _ rfl
     (by simp [alloc.vec.Vec.new]) hloop
   obtain ⟨o, sites2, relocs2, sites2', relocs2', hpre, hstep⟩ := hall j st (by simp) hst
-  obtain ⟨ex, sites3, rfl, hex⟩ := prepare_step_env hk hop hE hout1 hout2 hstep
+  obtain ⟨ex, sites3, rfl, hex⟩ := prepare_step_env hop hE hout1 hout2 hstep
   exact ⟨ex, by simpa [alloc.vec.Vec.deref] using hpre, _, _, _, _, hex⟩
 
 open VerifyX86 in
@@ -360,7 +360,7 @@ theorem verify_encoded_layout_divrem {prog : mach.PhysMachProgram} {out : encode
   obtain ⟨pc, pre, hsa, hpx, hpl⟩ := layout_placed_x86 ht h hf hss hst
   rw [hsa]
   obtain ⟨ex, hpre, _, _, _, _, hex⟩ := prepare_env (op := .DivRem rem) hf hpx
-    (by simpa [alloc.vec.Vec.deref] using hst) hk hop trivial hout1 hout2
+    (by simpa [alloc.vec.Vec.deref] using hst) hop trivial hout1 hout2
   obtain ⟨bs, hbs, hfields, hsps, rfl⟩ := expect_x86_emit (Q := (· = divRemBytes rem))
     (op := .DivRem rem) hk hc hop
     trivial (fun e s hl => by
@@ -389,7 +389,7 @@ theorem verify_encoded_layout_floatNeg {prog : mach.PhysMachProgram} {out : enco
   obtain ⟨pc, pre, hsa, hpx, hpl⟩ := layout_placed_x86 ht h hf hss hst
   rw [hsa]
   obtain ⟨ex, hpre, _, _, _, _, hex⟩ := prepare_env (op := .FloatNeg d s) hf hpx
-    (by simpa [alloc.vec.Vec.deref] using hst) hk hop trivial hout1 hout2
+    (by simpa [alloc.vec.Vec.deref] using hst) hop trivial hout1 hout2
   obtain ⟨bs, hbs, hfields, hsps, hblk⟩ := expect_x86_emit (op := .FloatNeg d s)
     (Q := fun bs => BlockX86 bs (effOp (.FloatNeg d s))
       (fun m => EffPre (.FloatNeg d s) m ∧ m.env.fneg = some ⟨some 47⟩)) hk hc hop
