@@ -30583,24 +30583,24 @@ def ssa.program.first_wide_module
 /-- [beamc_core::ssa::program::caught_send]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.caught_send
-  (core : ssa.SsaProgram) (mod_atom : Std.U32) (fun_atom : Std.U32)
+  (lifted : ssa.SsaProgram) (mod_atom : Std.U32) (fun_atom : Std.U32)
   (caught : Bool) :
   Result Bool
   := do
   if caught
   then
     let i ← lift (UScalar.cast .Usize mod_atom)
-    let i1 := alloc.vec.Vec.len core.atom_table
+    let i1 := alloc.vec.Vec.len lifted.atom_table
     if i < i1
     then
       let i2 ← lift (UScalar.cast .Usize fun_atom)
-      let i3 := alloc.vec.Vec.len core.atom_table
+      let i3 := alloc.vec.Vec.len lifted.atom_table
       if i2 < i3
       then
         let i4 ← lift (UScalar.cast .Usize mod_atom)
         let s ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-            core.atom_table i4
+            lifted.atom_table i4
         let b ←
           alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr
             "erlang")
@@ -30609,7 +30609,7 @@ def ssa.program.caught_send
           let i5 ← lift (UScalar.cast .Usize fun_atom)
           let s1 ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-              core.atom_table i5
+              lifted.atom_table i5
           alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
             "!")
         else ok false
@@ -30620,7 +30620,7 @@ def ssa.program.caught_send
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
-  (core : ssa.SsaProgram) (ins : ssa.SsaInstr) : Result Bool := do
+  (lifted : ssa.SsaProgram) (ins : ssa.SsaInstr) : Result Bool := do
   match ins with
   | ssa.SsaInstr.ConstSmall _ _ => ok false
   | ssa.SsaInstr.ConstAtom _ _ => ok false
@@ -30643,7 +30643,7 @@ def ssa.program.refused_instr
   | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
   | ssa.SsaInstr.CallBif _ mod_atom fun_atom _ exc =>
     let b := core.option.Option.is_some exc
-    ssa.program.caught_send core mod_atom fun_atom b
+    ssa.program.caught_send lifted mod_atom fun_atom b
   | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
   | ssa.SsaInstr.Send _ _ _ _ => ok false
   | ssa.SsaInstr.RecvPeek _ _ => ok false
@@ -30661,7 +30661,7 @@ def ssa.program.refused_instr
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.refused_block_loop.body
-  (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool)
+  (lifted : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool)
   (k : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
@@ -30674,7 +30674,7 @@ def ssa.program.refused_block_loop.body
       let si ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           ssa.SsaInstr) v k
-      let bad1 ← ssa.program.refused_instr core si
+      let bad1 ← ssa.program.refused_instr lifted si
       let k1 ← k + 1#usize
       ok (cont (bad1, k1))
     else ok (done bad)
@@ -30683,18 +30683,18 @@ def ssa.program.refused_block_loop.body
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.refused_block_loop
-  (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool)
+  (lifted : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool)
   (k : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (bad1, k1) => ssa.program.refused_block_loop.body core v bad1 k1)
+    (fun (bad1, k1) => ssa.program.refused_block_loop.body lifted v bad1 k1)
     (bad, k)
 
 /-- [beamc_core::ssa::program::refused_block]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_block
-  (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Result Bool := do
+  (lifted : ssa.SsaProgram) (b : ssa.SsaBlock) : Result Bool := do
   let bad ←
     match b.term with
     | ssa.SsaTerm.Return _ => ok false
@@ -30707,7 +30707,7 @@ def ssa.program.refused_block
     | ssa.SsaTerm.TailCallApply _ _ _ => ok true
     | ssa.SsaTerm.TailCallFun _ _ => ok false
     | ssa.SsaTerm.TailCallBif _ _ _ => ok false
-  ssa.program.refused_block_loop core b.instrs bad 0#usize
+  ssa.program.refused_block_loop lifted b.instrs bad 0#usize
 
 /-- [beamc_core::ssa::program::first_refused_function]: loop body 1:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -30803,16 +30803,16 @@ def ssa.program.first_refused_function_loop0
 /-- [beamc_core::ssa::program::first_refused_function]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.first_refused_function
-  (core : ssa.SsaProgram) : Result Std.Usize := do
-  let bad := alloc.vec.Vec.len core.functions
-  ssa.program.first_refused_function_loop0 core.atom_table core.functions
-    core.exports core.literals core.on_load core.records bad 0#usize
+  (lifted : ssa.SsaProgram) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len lifted.functions
+  ssa.program.first_refused_function_loop0 lifted.atom_table lifted.functions
+    lifted.exports lifted.literals lifted.on_load lifted.records bad 0#usize
 
 /-- [beamc_core::ssa::program::check_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 def ssa.program.check_narrow
-  (prog : beam.BeamProgram) (core : ssa.SsaProgram) (certified : Bool) :
+  (prog : beam.BeamProgram) (lifted : ssa.SsaProgram) (certified : Bool) :
   Result (core.result.Result Unit CompileError)
   := do
   if certified
@@ -30826,8 +30826,8 @@ def ssa.program.check_narrow
           "instruction outside the certified build\'s allowlist")
       ok (core.result.Result.Err ce)
     else
-      let f ← ssa.program.first_refused_function core
-      let i1 := alloc.vec.Vec.len core.functions
+      let f ← ssa.program.first_refused_function lifted
+      let i1 := alloc.vec.Vec.len lifted.functions
       if f < i1
       then
         let ce ←

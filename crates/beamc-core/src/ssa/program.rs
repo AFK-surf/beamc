@@ -1037,51 +1037,51 @@ fn first_wide_module(prog: &BeamProgram) -> usize {
 
 /// `erlang:'!'/2` called through the builtin path with an exception edge: a `send` inside an
 /// active try handler (`RECV-SEND-CAUGHT`; the lifter emits `SsaInstr::Send` outside handlers).
-fn caught_send(core: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) -> bool {
+fn caught_send(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) -> bool {
     caught
-        && (mod_atom as usize) < core.atom_table.len()
-        && (fun_atom as usize) < core.atom_table.len()
-        && core.atom_table[mod_atom as usize] == "erlang"
-        && core.atom_table[fun_atom as usize] == "!"
+        && (mod_atom as usize) < lifted.atom_table.len()
+        && (fun_atom as usize) < lifted.atom_table.len()
+        && lifted.atom_table[mod_atom as usize] == "erlang"
+        && lifted.atom_table[fun_atom as usize] == "!"
 }
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), or a caught `send`.
-fn refused_instr(core: &SsaProgram, ins: &SsaInstr) -> bool {
+fn refused_instr(lifted: &SsaProgram, ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
         SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
-            caught_send(core, *mod_atom, *fun_atom, exc.is_some())
+            caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
         }
         _ => false,
     }
 }
 
-fn refused_block(core: &SsaProgram, b: &super::SsaBlock) -> bool {
+fn refused_block(lifted: &SsaProgram, b: &super::SsaBlock) -> bool {
     let mut bad = matches!(b.term, SsaTerm::TailCallApply { .. });
     let mut k = 0;
     while !bad && k < b.instrs.len() {
-        bad = refused_instr(core, &b.instrs[k]);
+        bad = refused_instr(lifted, &b.instrs[k]);
         k += 1;
     }
     bad
 }
 
 /// Index of the first function with a refused call (`len` if none).
-fn first_refused_function(core: &SsaProgram) -> usize {
-    let mut bad = core.functions.len();
+fn first_refused_function(lifted: &SsaProgram) -> usize {
+    let mut bad = lifted.functions.len();
     let mut f = 0;
-    while f < core.functions.len() {
-        let blocks = &core.functions[f].blocks;
+    while f < lifted.functions.len() {
+        let blocks = &lifted.functions[f].blocks;
         let mut found = false;
         let mut b = 0;
         while !found && b < blocks.len() {
-            found = refused_block(core, &blocks[b]);
+            found = refused_block(lifted, &blocks[b]);
             b += 1;
         }
         if found {
             bad = f;
-            f = core.functions.len();
+            f = lifted.functions.len();
         } else {
             f += 1;
         }
@@ -1098,7 +1098,7 @@ fn first_refused_function(core: &SsaProgram) -> usize {
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge).
 pub fn check_narrow(
     prog: &BeamProgram,
-    core: &SsaProgram,
+    lifted: &SsaProgram,
     certified: bool,
 ) -> Result<(), CompileError> {
     if !certified {
@@ -1108,8 +1108,8 @@ pub fn check_narrow(
     if m < prog.modules.len() {
         return Err(lerr("instruction outside the certified build's allowlist"));
     }
-    let f = first_refused_function(core);
-    if f < core.functions.len() {
+    let f = first_refused_function(lifted);
+    if f < lifted.functions.len() {
         return Err(lerr("fallback apply or caught send in the certified build"));
     }
     Ok(())

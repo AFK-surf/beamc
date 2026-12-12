@@ -19,7 +19,7 @@ import BeamcProofs.Lift.AtomTable
 
 namespace BeamcProofs.Top.Narrow
 
-open Aeneas Aeneas.Std Result ControlFlow
+open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Instr F0Src F0Opcodes)
