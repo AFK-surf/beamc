@@ -159,15 +159,21 @@ def main():
         # exit 0: nothing affected; 1: affected slices listed; 2: an incomplete run (cannot tell)
         base, head, name = read_log(sys.argv[2]), read_log(sys.argv[3]), sys.argv[4]
         slices = expand(sys.argv[5:])
-        broken = {**{f'{s} at {name}': n for s, n in short_runs(base, slices).items()},
-                  **{f'{s} in the work tree': n for s, n in short_runs(head, slices).items()}}
+        # A slice the work tree extracts completely but the base cannot (its start functions are
+        # new, or the base fails to translate) is affected: its runs can never all match the base.
+        # Only an incomplete run in the work tree leaves the affected set unknown.
+        broken = {f'{s} in the work tree': n for s, n in short_runs(head, slices).items()}
+        new_at_head = sorted(short_runs(base, slices))
         if broken:
             for where, n in sorted(broken.items()):
                 print(f'extract-inputs: {where}: only {n} extraction run(s) recorded; Charon failed '
                       f'part-way (see .lake/extract/inputs-*.out): the affected set is unknown')
             return 2
-        changed = {}
+        changed = {s: [f'{s}: incomplete at {name} (Charon failed there; new or untranslatable start '
+                       f'functions), complete in the work tree'] for s in new_at_head}
         for key in sorted(set(base) | set(head)):
+            if key.split('/', 1)[0] in new_at_head:
+                continue
             if base.get(key) != head.get(key):
                 why = (f'no longer extracted (was at {name})' if key not in head else
                        f'new extraction run (not at {name})' if key not in base else 'input changed')

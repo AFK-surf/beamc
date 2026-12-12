@@ -192,40 +192,61 @@ fn record_atoms(etf: &[u8], out: &mut Vec<String>) {
     }
 }
 
-/// Add the data to .rodata and link it via a displacement in the export header.
-pub fn attach(
-    program: &mut CompiledProgram,
-    mut modules: Vec<ModuleReflection>,
-) -> Result<(), CompileError> {
-    let error = |msg: &str| CompileError::new("module reflection", msg.into());
+fn error(msg: &str) -> CompileError {
+    CompileError::new("module reflection", msg.into())
+}
+
+fn len32(len: usize) -> Result<u32, CompileError> {
+    u32::try_from(len).map_err(|_| error("reflection table is too large"))
+}
+
+/// Byte offset of the export header's `extra` word, which `link_reflection` rewrites.
+const EXPORT_EXTRA: usize = 4;
+const _: () = assert!(offset_of!(TableHeader, extra) == EXPORT_EXTRA);
+
+fn export_table_offset(program: &CompiledProgram) -> Result<usize, CompileError> {
     let table = program
         .symbols
         .iter()
         .find(|symbol| symbol.name == SYM_EXPORT_TABLE)
         .ok_or_else(|| error("missing export table"))?;
-    let export_offset = table.offset as usize;
-    let marker = export_offset + offset_of!(TableHeader, extra);
+    Ok(table.offset as usize)
+}
 
+fn sort_modules(modules: &mut [ModuleReflection]) {
     modules.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-    for module in &modules {
-        record_atoms(&module.attributes, &mut program.reflection_atoms);
-        record_atoms(&module.compile, &mut program.reflection_atoms);
+}
+
+fn record_module_atoms(modules: &[ModuleReflection], out: &mut Vec<String>) {
+    for module in modules {
+        record_atoms(&module.attributes, out);
+        record_atoms(&module.compile, out);
     }
-    let funs = linked_funs(program, &modules);
+}
+
+/// Linked local fun rows of `modules` (sorted by name), rejecting two rows with one key.
+fn unique_linked_funs(
+    program: &CompiledProgram,
+    modules: &[ModuleReflection],
+) -> Result<Vec<LocalFunEntry>, CompileError> {
+    let funs = linked_funs(program, modules);
     if funs.windows(2).any(|pair| pair[0].key() == pair[1].key()) {
         return Err(error("ambiguous local fun metadata"));
     }
-    let len32 = |len| u32::try_from(len).map_err(|_| error("reflection table is too large"));
+    Ok(funs)
+}
 
-    let aligned = (program.rodata.len() + 7) & !7;
-    program.rodata.resize(aligned, 0);
-    let displacement = len32(program.rodata.len() - export_offset)?;
-    if displacement & CODE_EXPORT_REFLECTION != 0 {
-        return Err(error("reflection table is out of range"));
-    }
+/// The reflection table as it follows the export table's 8-aligned end of `.rodata`: header,
+/// one row per module in atom order, the concatenated Attr and CInf blobs, then (when `funs`
+/// is not empty) the local fun table, 8-aligned relative to the start.
+fn reflection_tail(
+    atom_table: &[String],
+    modules: &[ModuleReflection],
+    funs: Vec<LocalFunEntry>,
+) -> Result<Vec<u8>, CompileError> {
     let mut entries = Vec::with_capacity(modules.len());
     let mut blob_offset = 0;
-    for (atom, name) in program.atom_table.iter().enumerate() {
+    for (atom, name) in atom_table.iter().enumerate() {
         if let Ok(index) = modules.binary_search_by(|module| module.name.cmp(name)) {
             let module = &modules[index];
             let entry = ModuleReflectionEntry {
@@ -239,34 +260,140 @@ pub fn attach(
             blob_offset += module.attributes.len() + module.compile.len();
         }
     }
-    let mut format = CODE_EXPORT_REFLECTION | displacement;
-    if !funs.is_empty() {
-        format |= CODE_EXPORT_LOCAL_FUNS;
-    }
-    program.rodata[marker..marker + 4].copy_from_slice(&format.to_le_bytes());
+    let mut tail = Vec::new();
     TableHeader {
         count: len32(entries.len())?,
         extra: len32(blob_offset)?,
     }
-    .write_to(&mut program.rodata);
+    .write_to(&mut tail);
     for (entry, _) in &entries {
-        entry.write_to(&mut program.rodata);
+        entry.write_to(&mut tail);
     }
     for (_, module) in entries {
-        program.rodata.extend_from_slice(&module.attributes);
-        program.rodata.extend_from_slice(&module.compile);
+        tail.extend_from_slice(&module.attributes);
+        tail.extend_from_slice(&module.compile);
     }
     if !funs.is_empty() {
-        let aligned = (program.rodata.len() + 7) & !7;
-        program.rodata.resize(aligned, 0);
+        let aligned = (tail.len() + 7) & !7;
+        tail.resize(aligned, 0);
         TableHeader {
             count: len32(funs.len())?,
             extra: 0,
         }
-        .write_to(&mut program.rodata);
+        .write_to(&mut tail);
         for fun in funs {
-            fun.write_to(&mut program.rodata);
+            fun.write_to(&mut tail);
         }
     }
+    Ok(tail)
+}
+
+/// Why [`link_reflection`] refused to link a reflection table.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LinkError {
+    /// The export header is not 8-aligned or does not lie inside `.rodata`.
+    Misplaced,
+    /// The displacement to the reflection table reaches bit 31.
+    OutOfRange,
+}
+
+impl LinkError {
+    fn into_compile_error(self) -> CompileError {
+        match self {
+            LinkError::Misplaced => error("export table is misplaced"),
+            LinkError::OutOfRange => error("reflection table is out of range"),
+        }
+    }
+}
+
+/// Links `tail` into `.rodata` behind the export table at `export_offset`: pads `.rodata` to 8
+/// bytes with zeros, appends `tail`, and rewrites only the export header's `extra` word to
+/// `CODE_EXPORT_REFLECTION | displacement` (plus `CODE_EXPORT_LOCAL_FUNS` when `local_funs`).
+/// Fails closed, before changing anything, unless the header lies inside `.rodata` at an
+/// 8-aligned offset (so the displacement's low bits are free for the flags) and the
+/// displacement fits below bit 31.
+pub(crate) fn link_reflection(
+    rodata: &mut Vec<u8>,
+    export_offset: usize,
+    tail: &[u8],
+    local_funs: bool,
+) -> Result<(), LinkError> {
+    let len = rodata.len();
+    if export_offset & 7 != 0 || export_offset > len || len - export_offset < EXPORT_EXTRA + 4 {
+        return Err(LinkError::Misplaced);
+    }
+    let aligned = len + (8 - len % 8) % 8;
+    let displacement = aligned - export_offset;
+    if displacement >= CODE_EXPORT_REFLECTION as usize {
+        return Err(LinkError::OutOfRange);
+    }
+    let mut format = CODE_EXPORT_REFLECTION | displacement as u32;
+    if local_funs {
+        format |= CODE_EXPORT_LOCAL_FUNS;
+    }
+    rodata.resize(aligned, 0);
+    let marker = export_offset + EXPORT_EXTRA;
+    let bytes = format.to_le_bytes();
+    rodata[marker] = bytes[0];
+    rodata[marker + 1] = bytes[1];
+    rodata[marker + 2] = bytes[2];
+    rodata[marker + 3] = bytes[3];
+    rodata.extend_from_slice(tail);
     Ok(())
+}
+
+/// Add the data to .rodata and link it via a displacement in the export header.
+pub fn attach(
+    program: &mut CompiledProgram,
+    mut modules: Vec<ModuleReflection>,
+) -> Result<(), CompileError> {
+    let export_offset = export_table_offset(program)?;
+    sort_modules(&mut modules);
+    record_module_atoms(&modules, &mut program.reflection_atoms);
+    let funs = unique_linked_funs(program, &modules)?;
+    let local_funs = !funs.is_empty();
+    let tail = reflection_tail(&program.atom_table, &modules, funs)?;
+    link_reflection(&mut program.rodata, export_offset, &tail, local_funs)
+        .map_err(LinkError::into_compile_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(extra: u32) -> Vec<u8> {
+        let mut rodata = Vec::new();
+        TableHeader { count: 0, extra }.write_to(&mut rodata);
+        rodata
+    }
+
+    #[test]
+    fn link_reflection_rewrites_only_the_extra_word_and_appends() {
+        let mut rodata = alloc::vec![9u8; 8];
+        rodata.extend(header(1));
+        rodata.extend([7u8; 3]);
+        let before = rodata.clone();
+        link_reflection(&mut rodata, 8, &[5, 6], true).unwrap();
+        assert_eq!(rodata.len(), 24 + 2);
+        assert_eq!(&rodata[..12], &before[..12]);
+        let format = u32::from_le_bytes(rodata[12..16].try_into().unwrap());
+        assert_eq!(format, CODE_EXPORT_REFLECTION | 16 | CODE_EXPORT_LOCAL_FUNS);
+        assert_eq!(&rodata[16..19], &before[16..19]);
+        assert_eq!(&rodata[19..24], &[0; 5]);
+        assert_eq!(&rodata[24..], &[5, 6]);
+    }
+
+    #[test]
+    fn link_reflection_rejects_a_misplaced_export_table() {
+        // Unaligned: the displacement's low bits would collide with the flags.
+        let mut rodata = alloc::vec![0u8; 4];
+        rodata.extend(header(1));
+        let before = rodata.clone();
+        assert_eq!(link_reflection(&mut rodata, 4, &[], false), Err(LinkError::Misplaced));
+        assert_eq!(rodata, before);
+        // Header outside `.rodata`.
+        assert!(link_reflection(&mut rodata, 8, &[], false).is_err());
+        assert!(link_reflection(&mut rodata, 16, &[], false).is_err());
+        assert_eq!(rodata, before);
+    }
 }
