@@ -36,7 +36,8 @@ theorem local_env_primDesc {prog : mach.PhysMachProgram} {out : encode.CompiledP
         encAddr out addrs i (k + 1) = encAddr out addrs i k + bs.length ∧
         BlockInX86 bs (effOp (.PrimDesc d l)) (fun m => EffPre (.PrimDesc d l) m ∧
           m.env.prims l = (((wit.prims.ids.val[((wit.prims.starts.val[i]?).map (·.val)).getD 0 +
-            l.val]?).map (·.bv.setWidth 64)).getD 0)) := by
+            l.val]?).map (·.bv.setWidth 64)).getD 0)) ∧
+        l.val < (((prog.functions.val[i]?).map (·.prims.val.length)).getD 0) := by
   obtain ⟨pre, Ws, Cs, H⟩ := layout_ops ht h hw
   intro i hi k d l hop
   obtain ⟨fi, rfl⟩ := fn_usize hi
@@ -63,6 +64,7 @@ theorem local_env_primDesc {prog : mach.PhysMachProgram} {out : encode.CompiledP
   obtain ⟨id, hbytes, -, w0, w1, hcp⟩ :=
     VerifyEnvPrim.verify_encoded_layout_primDesc ht h hf hv hst hkd hc hout1 hout2 hop' hd
   obtain ⟨s0, hs0, hid⟩ := BeamcProofs.EncodeVerify.PrimId.check_prim_id hcp
+  obtain ⟨_, hlr⟩ := BeamcProofs.EncodeVerify.PrimId.check_prim_range hcp
   obtain ⟨ex, sites1, rfl, hex⟩ := VerifyEnvKind0.prepare_step_env hop' trivial hout1 hout2 hstep
   obtain ⟨p, hbs, hfs, -, -⟩ := VerifyEnvPrim.expect_x86_prim hkd hc hop' hex
   obtain ⟨w2, w3, hcb'⟩ := hcb ex rfl
@@ -75,7 +77,7 @@ theorem local_env_primDesc {prog : mach.PhysMachProgram} {out : encode.CompiledP
   have hlen : len.val = (primIdBytes d id.bv).length := by
     rw [hn, cast_len_small _ (by rw [hbs]; omega), hbs, hpl]
   rw [encAddr_eq_stepAddr h hv hkv]
-  refine ⟨primIdBytes d id.bv, hbytes, ?_, ?_⟩
+  refine ⟨primIdBytes d id.bv, hbytes, ?_, ?_, by simpa [hf] using hlr⟩
   · rw [henc (k + 1) (by omega), ← encAddr_eq_stepAddr h hv hkv, henc k (by omega), hl, hlen]
   · refine (x86_primDesc_blockIn d l id.bv hd).mono (fun m hm => ⟨hm.1, ?_⟩)
     rw [hm.2, hs0]

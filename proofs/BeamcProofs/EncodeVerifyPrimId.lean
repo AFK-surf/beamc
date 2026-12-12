@@ -67,6 +67,29 @@ theorem check_prim_id {prog : mach.PhysMachProgram} {out : encode.CompiledProgra
     subst hid
     exact local_id_spec ho
 
+/-- **`check_prim` bounds the local index**: accepting, `l` indexes function `fi`'s descriptors. -/
+theorem check_prim_range {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
+    {l id : Std.U32}
+    (h : encode.verify.check_prim prog out prims w fi l id = ok (.Ok (), w')) :
+    ∃ hi : fi.val < prog.functions.val.length,
+      l.val < (prog.functions.val[fi.val]).prims.val.length := by
+  unfold encode.verify.check_prim at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨f, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hi, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hf
+  refine ⟨hi, ?_⟩
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+  rename_i hlt
+  have hc : (UScalar.cast .Usize l).val = l.val := BeamcProofs.Ssa.cast_usize _
+  have h2 : ¬ ((UScalar.cast .Usize l).val ≥
+      (alloc.vec.Vec.len (prog.functions.val[fi.val]).prims).val) := hlt
+  simp only [alloc.vec.Vec.len_val, ge_iff_le, not_le] at h2
+  have h3 : (prog.functions.val[fi.val]).prims.length =
+      (prog.functions.val[fi.val]).prims.val.length := rfl
+  omega
+
 /-! ## `.text` fits in 32 bits -/
 
 /-- **`walk_bases` bounds `.text`**: accepting, `.text` has at most `u32::MAX` bytes. -/
