@@ -18,7 +18,7 @@
 | 9 | OPT-IN-LINK `inputLinks` | lifter side yes | no | yes | with #1099 the optimizer does not run, so this is `programExt (lift) = some` on the program (C3 promised `programExt … isSome`) | C3 | P0, 7 |
 | 10 | OPT-RTLINK | yes (#1086, pending) | yes (`echo_agrees`) | n/a | — | P1 | — |
 | 11 | OPT-ENTRY `entries` | no | no | yes | after 5 | E1 | 5 |
-| 12 | optimizer stages | identity under #1099 | n/a | yes | with #1099: `OptimizeStep` = `wf` ok ∧ `q = p` (P3: `hopt`) | P3 | P0 |
+| 12 | optimizer stages | identity in plain `--certified` (`certifiedOpt_certifiedMode`) | n/a | yes | `OptimizeStep` = `wf` ok ∧ `q = p`; `optimize_certified` only with `CERTIFIED_OPT` (`--certified-opt`): [O] CERT-OPT (owner LV), closed on F0 by `f0_certOpt_at` | P3 / LV | P0 |
 | 13 | P-LOWSEM-LINK `lowLinks` | no | no | yes | `CoreToFullSsa.programExt` on the lowered program | C2 / C3 | 14 |
 | 14 | P-LOWSEM `lowHop` (spine) | L2, L3, L5 | no | L2, L3 yes; L1, L4, L5 off the certified path after C2's PR | L6 on `programExt`; `CheckedLowering` witness by `rfl` on a real function | C2, 12-11 12:00 | P0 |
 | 15 | P-FNS `fnsPipeline` | no | no | yes | the selector's stack-map data for the program | V2, C2 | 14 |

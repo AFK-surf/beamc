@@ -29,7 +29,7 @@ pub use cabi_scan::{
     wasm_link_extra_static_nifs,
 };
 pub use pipeline::{
-    certified_build, checked_objects, fresh_build_required, opt_verify_enabled, opt_verify_report, set_certified_build,
+    certified_build, certified_opt, checked_objects, fresh_build_required, opt_verify_enabled, opt_verify_report, set_certified_build,
     set_opt_verify, set_strict_opt_verify, set_verify_encoded, verified_outputs, verify_encoded_enabled,
     Timings,
 };
@@ -619,7 +619,8 @@ impl<T> Drop for JoinOnDrop<T> {
 
 /// Certified build (`--certified`, lead ruling DRIVER-PIPELINE 2026-12-10): the image is exactly
 /// what core `compile_program_certified` returns, the function the top theorems are stated over
-/// (decode, lift, certified optimizer, lower, select, encode, attach).
+/// (decode, lift, lower, select, encode, attach; the certified build does not run the optimizer;
+/// with `--certified-opt`, core `compile_program_certified_opt` adds the certified optimizer).
 /// The driver only inflates gzip inputs, puts the modules in [`canonical_module_order`] and
 /// computes the oracle witness, which core validates (untrusted, as everywhere). None of the
 /// driver's own parallel pipeline runs: no function masks (tree-shake keeps whole modules), no
@@ -663,7 +664,11 @@ fn compile_certified(
         ProgramWitness::default()
     };
     t.mark("certified.witness");
-    let program = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    let program = if certified_opt() {
+        beamc_core::compile_program_certified_opt(&inputs, target, &witness)?
+    } else {
+        beamc_core::compile_program_certified(&inputs, target, &witness)?
+    };
     t.mark("certified.compile_program");
     Ok(BuildOutput {
         program,

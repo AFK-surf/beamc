@@ -118,23 +118,6 @@ def beam.reader.push_u64 (s : String) (v : Std.U64) : Result String := do
     let (digits1, n) ← beam.reader.push_u64_loop0 digits 0#usize v
     beam.reader.push_u64_loop1 s digits1 n
 
-/-- [beamc_core::build_mode::CERTIFIED]
-    Source: 'crates/beamc-core/src/build_mode.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def build_mode.CERTIFIED : Std.U64 := 1#u64
-
-/-- [beamc_core::build_mode::OPT_VERIFY]
-    Source: 'crates/beamc-core/src/build_mode.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def build_mode.OPT_VERIFY : Std.U64 := 2#u64
-
-/-- [beamc_core::build_mode::CERTIFIED_BUILD]
-    Source: 'crates/beamc-core/src/build_mode.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def build_mode.CERTIFIED_BUILD : Std.U64 :=
-  build_mode.CERTIFIED ||| build_mode.OPT_VERIFY
-
 /-- [beamc_core::build_mode::OPT_SCHEDULE]
     Source: 'crates/beamc-core/src/build_mode.rs'
     Visibility: public -/
@@ -215,23 +198,13 @@ def build_mode.CERTIFIED_BUILD : Std.U64 :=
     Visibility: public -/
 @[global_simps, irreducible] def build_mode.OPT_STAGE_END : Std.U32 := 21#u32
 
-/-- [beamc_core::build_mode::stage_proven]:
+/-- [beamc_core::build_mode::stage_gated]:
     Source: 'crates/beamc-core/src/build_mode.rs'
     Visibility: public -/
-def build_mode.stage_proven
-  (mode : Std.U64) (stage : Std.U32) : Result Bool := do
-  let i ← lift (mode &&& build_mode.CERTIFIED)
-  if i = 0#u64
+def build_mode.stage_gated (stage : Std.U32) : Result Bool := do
+  if stage = build_mode.OPT_SCHEDULE
   then ok true
-  else
-    if stage = build_mode.OPT_SCHEDULE
-    then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
-         ok (i1 != 0#u64)
-    else
-      if stage = build_mode.OPT_REMAT
-      then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
-           ok (i1 != 0#u64)
-      else ok false
+  else ok (stage = build_mode.OPT_REMAT)
 
 /-- [beamc_core::{beamc_core::CompileError}::new]:
     Source: 'crates/beamc-core/src/lib.rs'
@@ -14008,7 +13981,7 @@ def opt.cert_function_loop.body
   if k < i
   then
     let s ← opt.cert_stage k
-    let b ← build_mode.stage_proven build_mode.CERTIFIED_BUILD s
+    let b ← build_mode.stage_gated s
     let (f1, st1, seen1) ←
       if b
       then

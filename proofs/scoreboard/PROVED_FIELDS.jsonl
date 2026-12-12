@@ -1,4 +1,4 @@
 # Top-level fields proved and deleted (each a former [O] row); evidence keys "FIELD <name>".
-# prepareStage (an identity stage) is default-build only: the certified build runs only opt::optimize_certified (CERT-OPT).
+# prepareStage (an identity stage) is default-build only: the certified build does not run the optimizer.
 #kind list
 "orchestration"

@@ -702,7 +702,7 @@ pub fn optimize_program_with_verify(
 // wrapper directly, so the per-clone O(program_size) scan is gone.
 
 // ---------------------------------------------------------------------------------------
-// Certified build (workflow C): the optimizer restricted to proven stages.
+// Certified optimizer (workflow C, `build_mode::CERTIFIED_OPT`): gated stages, each change validated.
 // ---------------------------------------------------------------------------------------
 
 /// Per-stage counters of `optimize_certified_with_stats`, indexed by optimizer stage id
@@ -778,9 +778,9 @@ pub fn cert_stage(k: u32) -> u32 {
     }
 }
 
-/// Run proven stage `stage` on `f` as a validated step: a changed output replaces `f` only when
+/// Run gated stage `stage` on `f` as a validated step: a changed output replaces `f` only when
 /// the Route B validator accepts it (`st` counts it), otherwise `f` is kept. Stages without a
-/// validated form here leave `f` unchanged (they are never proven before they get one).
+/// validated form here leave `f` unchanged (they are never gated before they get one).
 fn cert_step(f: &mut crate::ssa::SsaFunction, stage: u32, st: &mut OptStats) {
     if stage == build_mode::OPT_SCHEDULE {
         let _ = rewrite::schedule_validated(f, st);
@@ -789,14 +789,14 @@ fn cert_step(f: &mut crate::ssa::SsaFunction, stage: u32, st: &mut OptStats) {
     }
 }
 
-/// The certified schedule of one function: every proven stage of `cert_stage` in order, each
+/// The certified schedule of one function: every gated stage of `cert_stage` in order, each
 /// change validated (`cert_step`). `seen[s]` collects bit 1 (changed), 2 (accepted), 4
 /// (rejected) for stage `s`.
 fn cert_function(f: &mut crate::ssa::SsaFunction, st: &mut OptStats, seen: &mut [u8]) {
     let mut k = 0;
     while k < CERT_STAGES {
         let s = cert_stage(k);
-        if build_mode::stage_proven(build_mode::CERTIFIED_BUILD, s) {
+        if build_mode::stage_gated(s) {
             let ok0 = st.opt_verify_validated;
             let bad0 = st.opt_verify_rejected;
             cert_step(f, s, st);
@@ -874,9 +874,9 @@ pub fn optimize_certified_with_stats(prog: &SsaProgram) -> (SsaProgram, OptStats
     }
 }
 
-/// The optimizer of the certified build (`build_mode::CERTIFIED_BUILD`): each function runs
-/// the intraprocedural stages of `optimize_program_with_stats` in order (`cert_stage`), only
-/// those with `build_mode::stage_proven(CERTIFIED_BUILD, s)`, and every change they make is
+/// The certified optimizer (`build_mode::CERTIFIED_OPT`): each function runs the
+/// intraprocedural stages of `optimize_program_with_stats` in order (`cert_stage`), only those
+/// with `build_mode::stage_gated(s)`, and every change they make is
 /// taken only when the Route B validator accepts it. The program-level final check of
 /// `opt_finish` closes it: on failure the input is returned. Precondition (the caller checks
 /// it first, as `compile_program_with` does): `wf::check_program(prog)` is `Ok`. The witness is

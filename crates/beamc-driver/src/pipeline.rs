@@ -1904,14 +1904,27 @@ pub fn certified_selection_gate() -> Result<(), crate::CompileError> {
 /// Certified build (`--certified`, DRIVER-PIPELINE ruling 2026-12-10): the program is compiled
 /// by core `compile_program_certified` (the function the top theorems are stated over) instead of
 /// this parallel pipeline; see `compile_certified` in `lib.rs`. In the build mode it fixes
-/// (`build_mode::CERTIFIED_BUILD`) the certified build runs only the proven optimizer stages,
-/// every change validated (`opt::optimize_certified`).
+/// (`build_mode::CERTIFIED_BUILD`) the certified build does not run the optimizer.
 pub fn set_certified_build(on: bool) {
     CERTIFIED_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn certified_build() -> bool {
     CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static CERTIFIED_OPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--certified-opt`: the certified build with the certified optimizer (core
+/// `compile_program_certified_opt`, mode `build_mode::CERTIFIED_OPT_BUILD`: the gated stages,
+/// every change validated, `opt::optimize_certified`). Its optimizer hop is the open obligation
+/// `CERT-OPT`, so this is not the build the top theorems are stated over.
+pub fn set_certified_opt(on: bool) {
+    CERTIFIED_OPT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn certified_opt() -> bool {
+    CERTIFIED_OPT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A certified build uses no build cache: every cached artifact (IRC witnesses, whole-program

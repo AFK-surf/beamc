@@ -62,10 +62,11 @@ pub(crate) trait PipelineEnds<O> {
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
 /// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
 /// `0` production, `CERTIFIED_BUILD` the certified build the top theorems speak about).
-/// In the certified build the lifted program, checked by the read-only `opt::wf::check_program`,
-/// goes through `opt::optimize_certified` (proven stages only, every change validated). Lowering
-/// reads the mode (`lower_rt::lower_program_mode`), and a certified build checks the lowered
-/// program again (`recheck_lowered`).
+/// In the certified build the lifted program is checked by the read-only
+/// `opt::wf::check_program` and then goes to `lower_rt` unchanged, or, with `CERTIFIED_OPT`,
+/// through `opt::optimize_certified` (the gated stages, every change validated). Lowering reads
+/// the mode (`lower_rt::lower_program_mode`), and a certified build checks the lowered program
+/// again (`recheck_lowered`).
 pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     inputs: &I,
     target: Target,
@@ -87,11 +88,15 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
     // Certified build: the IR contract check first (the certified build accepts no program the
-    // default build rejects there), then the optimizer restricted to proven stages, each change
-    // validated (`opt::optimize_certified`).
+    // default build rejects there); the optimizer does not run, except, with `CERTIFIED_OPT`,
+    // the certified optimizer (gated stages, each change validated: `opt::optimize_certified`).
     let opt_ssa = if mode & build_mode::CERTIFIED != 0 {
         opt::wf::check_program(&core_ssa)?;
-        opt::optimize_certified(&core_ssa, program_witness)?
+        if mode & build_mode::CERTIFIED_OPT != 0 {
+            opt::optimize_certified(&core_ssa, program_witness)?
+        } else {
+            core_ssa
+        }
     } else {
         opt::optimize_program(&core_ssa, program_witness)?
     };
@@ -215,6 +220,24 @@ pub fn compile_program_certified(
     )
 }
 
+/// The certified build with the certified optimizer (`--certified-opt`): `compile_program_with`
+/// with the production ends in mode `CERTIFIED_OPT_BUILD`. Its optimizer hop is the open
+/// obligation `CERT-OPT`; the top theorems' build is `compile_program_certified`.
+pub fn compile_program_certified_opt(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    compile_program_with(
+        &SliceModules(raw_modules),
+        target,
+        program_witness,
+        build_mode::CERTIFIED_OPT_BUILD,
+        &mut ends,
+    )
+}
+
 pub mod abi_names;
 
 #[cfg(test)]
@@ -238,12 +261,13 @@ mod certified_build_tests {
         }
     }
 
-    /// The certified build is decode → take reflection chunks → lift → `wf` check →
-    /// `opt::optimize_certified` → `lower_rt` in the certified mode (re-checked) → select, and the
-    /// certified optimizer runs only the Route B validated stages (schedule, remat): every output
-    /// function is its input or a rewrite the validator accepts against it.
+    /// The certified build is decode → take reflection chunks → lift → `wf` check → `lower_rt`
+    /// in the certified mode (re-checked) → select: the optimizer is not on the path. With
+    /// `CERTIFIED_OPT` the certified optimizer runs between the check and `lower_rt`, and it runs
+    /// only the gated stages (schedule, remat): every output function is its input or a rewrite
+    /// the validator accepts against it.
     #[test]
-    fn certified_build_runs_only_validated_stages() {
+    fn certified_build_skips_the_optimizer_unless_certified_opt() {
         let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
         let w = witness::ProgramWitness::default();
         let mut modules = Vec::new();
@@ -276,19 +300,16 @@ mod certified_build_tests {
         }
         assert!(changed > 0 && changed <= taken);
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
-            let low = lower_rt::lower_program_mode(&opt_ssa, target, build_mode::CERTIFIED_BUILD)
-                .expect("lowers");
-            let expected =
-                mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
-            let certified = compile_program_with(
-                &SliceModules(&raws),
-                target,
-                &w,
-                build_mode::CERTIFIED_BUILD,
-                &mut MachEnds,
-            )
-            .expect("certified build compiles");
-            assert_eq!(certified, expected);
+            for (mode, optimized) in
+                [(build_mode::CERTIFIED_BUILD, &core_ssa), (build_mode::CERTIFIED_OPT_BUILD, &opt_ssa)]
+            {
+                let low = lower_rt::lower_program_mode(optimized, target, mode).expect("lowers");
+                let expected =
+                    mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
+                let certified = compile_program_with(&SliceModules(&raws), target, &w, mode, &mut MachEnds)
+                    .expect("certified build compiles");
+                assert_eq!(certified, expected, "mode {mode}");
+            }
         }
     }
 }

@@ -52,8 +52,9 @@ theorem instead, and a line `-- CLOSED: <field> <theorem>` in the block records 
 the proof, and that the binder list holds nothing else.
 
 The optimizer field is not a parameter: it is owed only outside the certified build
-(`certified_certifiedMode`). Its certified counterpart `certOpt` is closed on F0
-(`LinkAny.f0_certOpt_at`: the run's optimized program is its lifted one).
+(`certified_certifiedMode`). Its certified-optimizer counterpart `certOpt` is closed on F0
+(`LinkAny.f0_certOpt_at`: F0 runs plain `--certified`, so the run's optimized program is its
+lifted one).
 -/
 
 namespace BeamcProofs.Top.F0
