@@ -823,9 +823,123 @@ theorem contains_val_ok {vs : Slice ssa.ValId} {v : U32} {b : Bool}
   have := contains_val_loop_ok _ 0#usize false b rfl h
   simpa using this
 
+/-- Positions `a` and `b` of `vs` hold different values. -/
+def Differ (vs : List ssa.ValId) (a b : Nat) : Prop := vs[a]?.map (·.val) ≠ vs[b]?.map (·.val)
+
+theorem nodup_inner_ok {vs : Slice ssa.ValId} {i : Usize} :
+    ∀ n (j : Usize) (ok1 r : Bool), vs.val.length - j.val = n →
+      mach_verify.cert.nodup_loop0_loop0 vs i ok1 j = .ok r →
+      (r = true ↔ ok1 = true ∧ ∀ k, j.val ≤ k → k < vs.val.length → Differ vs.val i.val k) := by
+  intro n
+  induction n with
+  | zero =>
+    intro j ok1 r hn h
+    rw [mach_verify.cert.nodup_loop0_loop0] at h
+    split at h
+    · rename_i hj; have : j.val < vs.val.length := by simpa [Slice.len] using hj
+      omega
+    · have h' := (Result.ok_injective h).symm; rw [h']
+      constructor
+      · intro q; exact ⟨q, fun k hk hk' => absurd hk' (by omega)⟩
+      · exact fun q => q.1
+  | succ n ih =>
+    intro j ok1 r hn h
+    rw [mach_verify.cert.nodup_loop0_loop0] at h
+    split at h
+    · rename_i hj
+      have hj' : j.val < vs.val.length := by simpa [Slice.len] using hj
+      obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨hi, hvi'⟩ := sidx_ok _ _ _ hvi
+      obtain ⟨vj, hvj, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, hvj'⟩ := sidx_ok _ _ _ hvj
+      obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hj1v := add1_ok _ _ hj1
+      have r' := ih j1 ok2 r (by omega) h
+      rw [hj1v] at r'
+      have hdiff : Differ vs.val i.val j.val ↔ vi.val ≠ vj.val := by
+        unfold Differ
+        rw [List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hj', ← hvi', ← hvj']
+        simp
+      have hok2 : ok2 = true ↔ ok1 = true ∧ vi.val ≠ vj.val := by
+        split at hok2
+        · rename_i e
+          have e' := (Result.ok_injective hok2).symm; rw [e']
+          have : vi.val = vj.val := by rw [e]
+          simp [this]
+        · rename_i e
+          have e' := (Result.ok_injective hok2).symm; rw [e']
+          have : vi.val ≠ vj.val := fun q => e (UScalar.eq_of_val_eq q)
+          simp [this]
+      rw [r', hok2, ← hdiff]
+      constructor
+      · rintro ⟨⟨h1, h2⟩, h3⟩
+        refine ⟨h1, fun k hk hk' => ?_⟩
+        rcases Nat.lt_or_ge j.val k with hlt | hge
+        · exact h3 k (by omega) hk'
+        · have : k = j.val := by omega
+          subst this; exact h2
+      · rintro ⟨h1, h3⟩
+        exact ⟨⟨h1, h3 j.val (le_refl _) hj'⟩, fun k hk hk' => h3 k (by omega) hk'⟩
+    · rename_i hj; have : ¬ j.val < vs.val.length := by simpa [Slice.len] using hj
+      omega
+
+theorem nodup_outer_ok {vs : Slice ssa.ValId} :
+    ∀ n (i : Usize) (ok1 r : Bool), vs.val.length - i.val = n →
+      mach_verify.cert.nodup_loop0 vs i ok1 = .ok r →
+      (r = true ↔ ok1 = true ∧
+        ∀ a c, i.val ≤ a → a < c → c < vs.val.length → Differ vs.val a c) := by
+  intro n
+  induction n with
+  | zero =>
+    intro i ok1 r hn h
+    rw [mach_verify.cert.nodup_loop0] at h
+    split at h
+    · rename_i hi; have : i.val < vs.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; rw [h']
+      constructor
+      · intro q; exact ⟨q, fun a c ha hac hc => absurd hc (by omega)⟩
+      · exact fun q => q.1
+  | succ n ih =>
+    intro i ok1 r hn h
+    rw [mach_verify.cert.nodup_loop0] at h
+    split at h
+    · rename_i hi
+      have hi' : i.val < vs.val.length := by simpa [Slice.len] using hi
+      obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hjv := add1_ok _ _ hj
+      obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have inner := nodup_inner_ok _ j ok1 ok2 rfl hok2
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi2v := add1_ok _ _ hi2
+      have r' := ih i2 ok2 r (by omega) h
+      rw [r', inner, hi2v, hjv]
+      constructor
+      · rintro ⟨⟨h1, h2⟩, h3⟩
+        refine ⟨h1, fun a c ha hac hc => ?_⟩
+        rcases Nat.lt_or_ge i.val a with hlt | hge
+        · exact h3 a c (by omega) hac hc
+        · have : a = i.val := by omega
+          subst this; exact h2 c (by omega) hc
+      · rintro ⟨h1, h3⟩
+        exact ⟨⟨h1, fun k hk hk' => h3 i.val k (le_refl _) (by omega) hk'⟩,
+          fun a c ha hac hc => h3 a c (by omega) hac hc⟩
+    · rename_i hi; have : ¬ i.val < vs.val.length := by simpa [Slice.len] using hi
+      omega
+
 theorem nodup_ok {vs : Slice ssa.ValId} {b : Bool} (h : mach_verify.cert.nodup vs = .ok b) :
     b = nodupB vs.val := by
-  sorry
+  unfold mach_verify.cert.nodup at h
+  have o := nodup_outer_ok _ 0#usize true b rfl h
+  apply Bool.eq_iff_iff.mpr
+  rw [o]
+  simp only [nodupB, List.all_eq_true, List.mem_range, decide_eq_true_eq, true_and]
+  constructor
+  · intro q a ha c hc hac
+    exact q a c (Nat.zero_le _) hac hc
+  · intro q a c _ hac hc
+    exact q a (by omega) c hc hac
 
 theorem contains_u8_loop_ok {rs : Slice U8} {r : U8} :
     ∀ n (i : Usize) (found b : Bool), rs.val.length - i.val = n →
