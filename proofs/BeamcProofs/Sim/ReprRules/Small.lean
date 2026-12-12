@@ -15,6 +15,15 @@ lifted to `FullRepr` where the result is a term:
   small (`rule_box_small`).
 * `R_BOOL_TERM`: `(b << 6) | 0x0B` is the atom `false` / `true` (`rule_bool_term`; atom ids 0 / 1,
   `abi::ATOM_FALSE` / `ATOM_TRUE`).
+
+Bridges for the checker (`certcheck_mach.rs`), on the tagged words `wa = smallWord a`,
+`wb = smallWord b`:
+
+* the result word is `wa + (wb - 15)` / `wa - (wb - 15)`, and the no-overflow fact the checker reads
+  from the flags (L1) is `¬ saddOverflow wa (wb - 15)` / `¬ ssubOverflow wa (wb - 15)`; with both
+  operands fixnums it makes the result a fixnum and the word its small (`small_add_noOvf`,
+  `small_sub_noOvf`, lifted to `FullRepr` by `rule_term_add_noOvf`, `rule_term_sub_noOvf`);
+* the double-AND small test `((x & y) & 15) == 15` gives both tags (`small_tag_and_and`).
 -/
 import BeamcProofs.Sim.FullRepr
 
@@ -133,5 +142,67 @@ theorem rule_bool_term {h : HeapView} (b : Bool) :
     cases b <;> rfl
   rw [e]
   exact fullRepr_atom (by cases b <;> decide)
+
+/-- Add without signed overflow: two fixnums whose tagged words add without overflow (after
+untagging the second) give a fixnum, and the word is its small. -/
+theorem small_add_noOvf {a b : Int} (ha : IsFixnum a) (hb : IsFixnum b)
+    (novf : (smallWord a).saddOverflow (smallWord b - 15#64) = false) :
+    IsFixnum (a + b) ∧ smallWord a + (smallWord b - 15#64) = smallWord (a + b) := by
+  have na := toNat_smallWord a
+  have nb := toNat_smallWord b
+  have nab := toNat_smallWord (a + b)
+  have ia := BitVec.toInt_eq_toNat_cond (smallWord a)
+  have ib := BitVec.toInt_eq_toNat_cond (smallWord b - 15#64)
+  have sb : (smallWord b - 15#64).toNat = ((smallWord b).toNat + (2 ^ 64 - 15)) % 2 ^ 64 := by
+    simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+  unfold IsFixnum fixMin fixMax at ha hb
+  rw [BitVec.saddOverflow] at novf
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not] at novf
+  refine ⟨?_, ?_⟩
+  · unfold IsFixnum fixMin fixMax
+    split at ia <;> split at ib <;> omega
+  · apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_add]
+    omega
+
+/-- Subtract without signed overflow, as `small_add_noOvf`. -/
+theorem small_sub_noOvf {a b : Int} (ha : IsFixnum a) (hb : IsFixnum b)
+    (novf : (smallWord a).ssubOverflow (smallWord b - 15#64) = false) :
+    IsFixnum (a - b) ∧ smallWord a - (smallWord b - 15#64) = smallWord (a - b) := by
+  have na := toNat_smallWord a
+  have nb := toNat_smallWord b
+  have nab := toNat_smallWord (a - b)
+  have ia := BitVec.toInt_eq_toNat_cond (smallWord a)
+  have ib := BitVec.toInt_eq_toNat_cond (smallWord b - 15#64)
+  have sb : (smallWord b - 15#64).toNat = ((smallWord b).toNat + (2 ^ 64 - 15)) % 2 ^ 64 := by
+    simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+  unfold IsFixnum fixMin fixMax at ha hb
+  rw [BitVec.ssubOverflow] at novf
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not] at novf
+  refine ⟨?_, ?_⟩
+  · unfold IsFixnum fixMin fixMax
+    split at ia <;> split at ib <;> omega
+  · apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+    omega
+
+/-- `small_add_noOvf` as a representation fact. -/
+theorem rule_term_add_noOvf {h : HeapView} {a b : Int} (ha : IsFixnum a) (hb : IsFixnum b)
+    (novf : (smallWord a).saddOverflow (smallWord b - 15#64) = false) :
+    FullRepr h (smallWord a + (smallWord b - 15#64)) (.int (a + b)) := by
+  obtain ⟨fx, e⟩ := small_add_noOvf ha hb novf
+  rw [e]; exact fullRepr_small fx
+
+/-- `small_sub_noOvf` as a representation fact. -/
+theorem rule_term_sub_noOvf {h : HeapView} {a b : Int} (ha : IsFixnum a) (hb : IsFixnum b)
+    (novf : (smallWord a).ssubOverflow (smallWord b - 15#64) = false) :
+    FullRepr h (smallWord a - (smallWord b - 15#64)) (.int (a - b)) := by
+  obtain ⟨fx, e⟩ := small_sub_noOvf ha hb novf
+  rw [e]; exact fullRepr_small fx
+
+/-- The double-AND small test: `((x & y) & 15) == 15` puts the small tag on both words. -/
+theorem small_tag_and_and {x y : BitVec 64} (h : (x &&& y) &&& 15#64 = 15#64) :
+    x &&& 15#64 = 15#64 ∧ y &&& 15#64 = 15#64 := by
+  constructor <;> bv_decide
 
 end BeamcProofs.Sim.ReprRules
