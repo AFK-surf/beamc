@@ -367,6 +367,25 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
     }
 }
 
+/// The value a write stores, resolved before the step (`NONE`-valued writes clobber).
+fn write_val(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
+    if w.val == NONE {
+        ar.fresh()
+    } else if w.loc == Loc::Flags {
+        subst_flags(ar, st, w.val)
+    } else {
+        subst(ar, st, w.val)
+    }
+}
+
+/// The address a memory write stores to, resolved before the step (`0` for other locations).
+fn write_addr(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
+    match &w.loc {
+        Loc::Mem { addr, .. } => subst(ar, st, *addr),
+        _ => 0,
+    }
+}
+
 /// Apply a step's writes: every value is resolved in the state before the step, then all are
 /// written (`NONE`: clobber to a fresh node). `false` when a value cannot be resolved.
 pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
@@ -375,17 +394,8 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < ws.len() && ok {
-        let v = if ws[i].val == NONE {
-            ar.fresh()
-        } else if ws[i].loc == Loc::Flags {
-            subst_flags(ar, st, ws[i].val)
-        } else {
-            subst(ar, st, ws[i].val)
-        };
-        let a = match &ws[i].loc {
-            Loc::Mem { addr, .. } => subst(ar, st, *addr),
-            _ => 0,
-        };
+        let v = write_val(ar, st, &ws[i]);
+        let a = write_addr(ar, st, &ws[i]);
         if v == NONE || a == NONE {
             ok = false;
         }
@@ -1148,28 +1158,32 @@ mod path_check {
         let mut work: u64 = 0;
         let mut p = 0;
         while p < c.paths.len() && code == VALID {
-            let pc = &c.paths[p];
-            if pc.g_blocks.len() != 1 {
-                code = CC_FORMAT;
-            } else {
-                let ci = find_cut(&c.cuts, pc.g_blocks[0]);
-                if ci == NONE {
-                    code = CC_FORMAT;
-                } else {
-                    work += seg_work(&segs[ci as usize]) + walk_work(f, &pc.f_blocks);
-                    if work > budget {
-                        code = CC_WORK;
-                    } else {
-                        code = path(ar, f, segs, cert, p, ci as usize, &mut work);
-                        if code == VALID && work > budget {
-                            code = CC_WORK;
-                        }
-                    }
-                }
-            }
+            code = path_code(ar, f, segs, cert, p, budget, &mut work);
             p += 1;
         }
         code
+    }
+
+    /// Path `p`: its start cut, its work charged before the walk, then the walk.
+    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, work: &mut u64) -> u8 {
+        let pc = &cert.cut.paths[p];
+        if pc.g_blocks.len() != 1 {
+            return CC_FORMAT;
+        }
+        let ci = find_cut(&cert.cut.cuts, pc.g_blocks[0]);
+        if ci == NONE {
+            return CC_FORMAT;
+        }
+        *work += seg_work(&segs[ci as usize]) + walk_work(f, &pc.f_blocks);
+        if *work > budget {
+            return CC_WORK;
+        }
+        let code = path(ar, f, segs, cert, p, ci as usize, work);
+        if code == VALID && *work > budget {
+            CC_WORK
+        } else {
+            code
+        }
     }
 
     fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, work: &mut u64) -> u8 {
@@ -1180,29 +1194,14 @@ mod path_check {
         let seg = &segs[ci];
         // Target start state from the contract.
         let mut st = MState::new();
+        let mut code = VALID;
         let mut i = 0;
-        while i < k.mach_locs.len() {
-            let (l, mng) = &k.mach_locs[i];
-            let v = meaning_node(ar, f, mng);
-            if v == NONE {
-                return CC_UNDEF;
-            }
-            let lits0 = Lits::new();
-            let w = match mng {
-                LocMeaning::Val { .. } => wexpand(ar, &lits0, v, 0, work),
-                LocMeaning::EntryWord { .. } => v,
-            };
-            if w == NONE {
-                return CC_UNDEF;
-            }
-            match l {
-                MachLoc::Reg(r) => reg_set(&mut st, *r, w),
-                _ => match loc_node(ar, l) {
-                    Some((a, wd)) => st.mem.push((a, wd, w)),
-                    None => return CC_FORMAT,
-                },
-            }
+        while i < k.mach_locs.len() && code == VALID {
+            code = start_loc(ar, f, &k.mach_locs[i], &mut st, work);
             i += 1;
+        }
+        if code != VALID {
+            return code;
         }
         let mut ps = P {
             env: Vec::new(),
@@ -1220,71 +1219,26 @@ mod path_check {
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
-        let facts = &c.inv[ci].facts;
-        let mut j = 0;
-        while j < facts.len() {
-            let fix = match facts[j].1 {
-                crate::witness::ValFact::SmallInt { lo, hi } => lo >= -(1i64 << 59) && hi < (1i64 << 59),
-                _ => false,
-            };
-            if fix {
-                let x = ar.val(facts[j].0);
-                let fif = ar.imm(15);
-                let t = ar.alu(crate::mach::AluOp::And, x, fif);
-                let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, fif));
-                ps.lits.push(l, true);
-            }
-            j += 1;
-        }
+        start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
         // 1. The whole tgt walk: barriers get shared fresh results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
         let mut running = true;
-        while running {
+        while running && code == VALID {
             let ev = next_event(ar, seg, &mut st, &pc.g_arms, &mut cur);
             *work += 1;
-            match ev {
-                Ev::Bad(x) => return x,
-                Ev::Branch { step, cond, taken } => {
-                    ps.lits.push(cond, taken);
-                    ps.lit_at.push((step, cond, taken));
-                }
-                Ev::Fails { step, fails, failed } => {
-                    ps.lits.push(fails, failed);
-                    ps.lit_at.push((step, fails, failed));
-                    if failed {
-                        // A failure exit of a tgt float step leaves the segment: v0 does not
-                        // relate it (uncovered).
-                        return CC_END;
-                    }
-                }
-                Ev::Barrier { step, op, imm, args } => {
-                    let mut nres = 0;
-                    let ws = &seg.steps[step as usize].writes;
-                    let mut w = 0;
-                    while w < ws.len() {
-                        if ws[w].val != NONE {
-                            nres += 1;
-                        }
-                        w += 1;
-                    }
-                    let mut res: Vec<u32> = Vec::new();
-                    let mut r = 0;
-                    while r < nres {
-                        res.push(ar.fresh());
-                        r += 1;
-                    }
-                    if !finish_barrier(ar, seg, &mut st, step, &res, &mut cur) {
-                        return CC_SYNC;
-                    }
-                    ps.bars.push(Bar { step, op, imm, args, results: res });
-                }
-                Ev::Gc { .. } => {}
-                Ev::End { end: e, .. } => {
+            let (c2, e2) = tgt_event(ar, seg, &mut st, &mut ps, &mut cur, ev);
+            code = c2;
+            match e2 {
+                Some(e) => {
                     end = Some(e);
                     running = false;
                 }
+                None => {}
             }
+        }
+        if code != VALID {
+            return code;
         }
         if (cur.choice as usize) != pc.g_arms.len() {
             return CC_SYNC;
@@ -1338,40 +1292,161 @@ mod path_check {
             q += 1;
         }
         let ek = &cert.contracts[ec as usize];
+        let mut code = VALID;
         let mut i = 0;
-        while i < ek.mach_locs.len() {
-            let (l, mng) = &ek.mach_locs[i];
-            let want = match mng {
-                LocMeaning::Val { e, .. } => {
-                    let v = match e {
-                        ValExpr::Val(u) => src_val(ar, f, &ps, *u),
-                        ValExpr::Const(u) => const_node(ar, f, *u),
-                        _ => NONE,
-                    };
-                    if v == NONE {
-                        NONE
-                    } else {
-                        wexpand(ar, &ps.lits, v, st.epoch, work)
-                    }
-                }
-                LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
-            };
-            if want == NONE {
-                return CC_UNDEF;
-            }
-            let got = match l {
-                MachLoc::Reg(r) => reg_get(ar, &mut st, *r),
-                _ => match loc_node(ar, l) {
-                    Some((a, wd)) => mem_read(ar, &st, a, wd),
-                    None => NONE,
-                },
-            };
-            if got != want {
-                return CC_END;
-            }
+        while i < ek.mach_locs.len() && code == VALID {
+            code = end_loc(ar, f, &ps, &mut st, &ek.mach_locs[i], work);
             i += 1;
         }
-        VALID
+        code
+    }
+
+    /// The start state's word at contract location `e.0` (meaning `e.1`).
+    fn start_loc(ar: &mut Arena, f: &SsaFunction, e: &(MachLoc, LocMeaning), st: &mut MState, work: &mut u64) -> u8 {
+        let (l, mng) = e;
+        let v = meaning_node(ar, f, mng);
+        if v == NONE {
+            return CC_UNDEF;
+        }
+        let lits0 = Lits::new();
+        let w = match mng {
+            LocMeaning::Val { .. } => wexpand(ar, &lits0, v, 0, work),
+            LocMeaning::EntryWord { .. } => v,
+        };
+        if w == NONE {
+            return CC_UNDEF;
+        }
+        match l {
+            MachLoc::Reg(r) => {
+                reg_set(st, *r, w);
+                VALID
+            }
+            _ => match loc_node(ar, l) {
+                Some((a, wd)) => {
+                    st.mem.push((a, wd, w));
+                    VALID
+                }
+                None => CC_FORMAT,
+            },
+        }
+    }
+
+    /// Start facts: a fixnum fact on a value is the tag-test literal on its word.
+    fn start_facts(ar: &mut Arena, facts: &[(u32, crate::witness::ValFact)], lits: &mut Lits) {
+        let mut j = 0;
+        while j < facts.len() {
+            if fixnum_fact(facts[j].1) {
+                fix_lit(ar, facts[j].0, lits);
+            }
+            j += 1;
+        }
+    }
+
+    fn fixnum_fact(x: crate::witness::ValFact) -> bool {
+        match x {
+            crate::witness::ValFact::SmallInt { lo, hi } => lo >= -(1i64 << 59) && hi < (1i64 << 59),
+            _ => false,
+        }
+    }
+
+    fn fix_lit(ar: &mut Arena, u: u32, lits: &mut Lits) {
+        let x = ar.val(u);
+        let fif = ar.imm(15);
+        let t = ar.alu(crate::mach::AluOp::And, x, fif);
+        let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, fif));
+        lits.push(l, true);
+    }
+
+    /// One tgt event: literals recorded, barriers given shared fresh results. Returns the code
+    /// and the segment end when the walk ended.
+    fn tgt_event(ar: &mut Arena, seg: &Segment, st: &mut MState, ps: &mut P, cur: &mut Cursor, ev: Ev) -> (u8, Option<SegEnd>) {
+        match ev {
+            Ev::Bad(x) => (x, None),
+            Ev::Branch { step, cond, taken } => {
+                ps.lits.push(cond, taken);
+                ps.lit_at.push((step, cond, taken));
+                (VALID, None)
+            }
+            Ev::Fails { step, fails, failed } => {
+                ps.lits.push(fails, failed);
+                ps.lit_at.push((step, fails, failed));
+                // A failure exit of a tgt float step leaves the segment: v0 does not relate it
+                // (uncovered).
+                if failed {
+                    (CC_END, None)
+                } else {
+                    (VALID, None)
+                }
+            }
+            Ev::Barrier { step, op, imm, args } => {
+                let nres = result_count(&seg.steps[step as usize].writes);
+                let mut res: Vec<u32> = Vec::new();
+                let mut r = 0;
+                while r < nres {
+                    res.push(ar.fresh());
+                    r += 1;
+                }
+                if finish_barrier(ar, seg, st, step, &res, cur) {
+                    ps.bars.push(Bar { step, op, imm, args, results: res });
+                    (VALID, None)
+                } else {
+                    (CC_SYNC, None)
+                }
+            }
+            Ev::Gc { .. } => (VALID, None),
+            Ev::End { end: e, .. } => (VALID, Some(e)),
+        }
+    }
+
+    fn result_count(ws: &[Write]) -> usize {
+        let mut n = 0;
+        let mut w = 0;
+        while w < ws.len() {
+            if ws[w].val != NONE {
+                n += 1;
+            }
+            w += 1;
+        }
+        n
+    }
+
+    /// The end contract's location `e.0` holds the word of meaning `e.1` in the end state.
+    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &mut MState, e: &(MachLoc, LocMeaning), work: &mut u64) -> u8 {
+        let (l, mng) = e;
+        let want = want_word(ar, f, ps, mng, st.epoch, work);
+        if want == NONE {
+            return CC_UNDEF;
+        }
+        let got = match l {
+            MachLoc::Reg(r) => reg_get(ar, st, *r),
+            _ => match loc_node(ar, l) {
+                Some((a, wd)) => mem_read(ar, st, a, wd),
+                None => NONE,
+            },
+        };
+        if got != want {
+            CC_END
+        } else {
+            VALID
+        }
+    }
+
+    fn want_word(ar: &mut Arena, f: &SsaFunction, ps: &P, mng: &LocMeaning, epoch: u32, work: &mut u64) -> u32 {
+        match mng {
+            LocMeaning::Val { e, .. } => {
+                let v = match e {
+                    ValExpr::Val(u) => src_val(ar, f, ps, *u),
+                    ValExpr::Const(u) => const_node(ar, f, *u),
+                    _ => NONE,
+                };
+                if v == NONE {
+                    NONE
+                } else {
+                    wexpand(ar, &ps.lits, v, epoch, work)
+                }
+            }
+            LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
+        }
     }
 
     /// A src value's node on this path: defined on the path, or readable from the start
@@ -1635,74 +1710,94 @@ mod path_check {
         let mut bi = 0;
         let mut going = true;
         while going && bi < pc.f_blocks.len() {
-            let b = pc.f_blocks[bi] as usize;
-            if b >= f.blocks.len() {
-                return SrcOut::Bad(CC_FORMAT);
-            }
-            let blk = &f.blocks[b];
-            let arm = pc.f_arms[bi];
-            let fr = failure_row(blk, arm);
-            let mut nfail: u32 = 0;
-            let mut k = 0;
-            while k < blk.instrs.len() {
-                if instr_edge(&blk.instrs[k]).is_some() {
-                    nfail += 1;
-                }
-                k += 1;
-            }
-            let mut k = 0;
-            let mut left: Option<SrcOut> = None;
-            while k < blk.instrs.len() && left.is_none() {
-                let takes = fr != NONE && fr as usize == k;
-                let r = src_row(ar, f, px, ps, b, k, takes, work);
-                match r {
-                    RowOut::Next => {}
-                    RowOut::Left(t, a) => left = Some(SrcOut::Edge(t, a)),
-                    RowOut::Bad(x) => left = Some(SrcOut::Bad(x)),
-                }
-                ps.step += 1;
-                k += 1;
-            }
-            let res = match left {
-                Some(x) => x,
-                None => {
-                    if arm < nfail {
-                        SrcOut::Bad(CC_FORMAT)
-                    } else {
-                        let r = src_term(ar, f, px, ps, b, arm - nfail, work);
-                        ps.step += 1;
-                        r
-                    }
-                }
-            };
-            match res {
-                SrcOut::Edge(t, a) => {
-                    if bi + 1 < pc.f_blocks.len() {
-                        if pc.f_blocks[bi + 1] != t {
-                            return SrcOut::Bad(CC_FORMAT);
-                        }
-                        let prm = &f.blocks[t as usize].params;
-                        if prm.len() != a.len() {
-                            return SrcOut::Bad(CC_FORMAT);
-                        }
-                        let mut q = 0;
-                        while q < prm.len() {
-                            ps.env[prm[q].0 as usize] = a[q];
-                            q += 1;
-                        }
-                    } else {
-                        out = SrcOut::Edge(t, a);
-                        going = false;
-                    }
-                }
-                other => {
-                    out = other;
-                    going = false;
-                }
-            }
+            let (o, more) = src_block(ar, f, px, pc, ps, bi, work);
+            out = o;
+            going = more;
             bi += 1;
         }
         out
+    }
+
+    /// Block `bi` of the src walk: its rows and its terminator. `true` when the walk goes on
+    /// into the next block (the edge's arguments are bound to that block's parameters).
+    fn src_block(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, bi: usize, work: &mut u64) -> (SrcOut, bool) {
+        let b = pc.f_blocks[bi] as usize;
+        if b >= f.blocks.len() {
+            return (SrcOut::Bad(CC_FORMAT), false);
+        }
+        let arm = pc.f_arms[bi];
+        let fr = failure_row(&f.blocks[b], arm);
+        let nfail = fail_rows(&f.blocks[b].instrs);
+        let n = f.blocks[b].instrs.len();
+        let mut k = 0;
+        let mut left: Option<SrcOut> = None;
+        while k < n && left.is_none() {
+            let takes = fr != NONE && fr as usize == k;
+            let r = src_row(ar, f, px, ps, b, k, takes, work);
+            left = row_left(r);
+            ps.step += 1;
+            k += 1;
+        }
+        let res = match left {
+            Some(x) => x,
+            None => {
+                if arm < nfail {
+                    SrcOut::Bad(CC_FORMAT)
+                } else {
+                    let r = src_term(ar, f, px, ps, b, arm - nfail, work);
+                    ps.step += 1;
+                    r
+                }
+            }
+        };
+        match res {
+            SrcOut::Edge(t, a) => {
+                if bi + 1 < pc.f_blocks.len() {
+                    if pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
+                        (SrcOut::Bad(CC_FORMAT), false)
+                    } else {
+                        (SrcOut::Edge(t, a), true)
+                    }
+                } else {
+                    (SrcOut::Edge(t, a), false)
+                }
+            }
+            other => (other, false),
+        }
+    }
+
+    fn row_left(r: RowOut) -> Option<SrcOut> {
+        match r {
+            RowOut::Next => None,
+            RowOut::Left(t, a) => Some(SrcOut::Edge(t, a)),
+            RowOut::Bad(x) => Some(SrcOut::Bad(x)),
+        }
+    }
+
+    fn fail_rows(instrs: &[SsaInstr]) -> u32 {
+        let mut n: u32 = 0;
+        let mut k = 0;
+        while k < instrs.len() {
+            if instr_edge(&instrs[k]).is_some() {
+                n += 1;
+            }
+            k += 1;
+        }
+        n
+    }
+
+    /// Bind block `t`'s parameters to `a`; `false` on an arity mismatch.
+    fn bind_params(f: &SsaFunction, ps: &mut P, t: u32, a: &[u32]) -> bool {
+        let prm = &f.blocks[t as usize].params;
+        if prm.len() != a.len() {
+            return false;
+        }
+        let mut q = 0;
+        while q < prm.len() {
+            ps.env[prm[q].0 as usize] = a[q];
+            q += 1;
+        }
+        true
     }
 
     fn block_params(ar: &mut Arena, f: &SsaFunction, ps: &P, b: u32) -> Vec<u32> {
@@ -1786,24 +1881,11 @@ mod path_check {
                 if ts != bar.step || ss != ps.step || bar.op != key.0 || bar.imm != key.1 || bar.args.len() != key.2.len() {
                     return RowOut::Bad(CC_SYNC);
                 }
-                let mut i = 0;
-                while i < key.2.len() {
-                    let v = src_val(ar, f, ps, key.2[i].0);
-                    let w = if v == NONE { NONE } else { wexpand(ar, &ps.lits, v, ps.epoch, work) };
-                    if w == NONE || w != ps.bars[ps.next_bar].args[i] {
-                        return RowOut::Bad(CC_SYNC);
-                    }
-                    i += 1;
+                if !bar_args_ok(ar, f, ps, &key.2, work) {
+                    return RowOut::Bad(CC_SYNC);
                 }
                 // Results: the src row's defs take the barrier's shared result nodes.
-                let res = &ps.bars[ps.next_bar].results;
-                let mut nd = 0;
-                let mut d = 0;
-                while d < s.defs.len() {
-                    nd += 1;
-                    d += 1;
-                }
-                if nd != res.len() {
+                if s.defs.len() != ps.bars[ps.next_bar].results.len() {
                     return RowOut::Bad(CC_SYNC);
                 }
                 let mut d = 0;
@@ -1816,6 +1898,27 @@ mod path_check {
                 ps.next_pair += 1;
                 RowOut::Next
             }
+        }
+    }
+
+    /// Each operand of the src barrier row expands to the paired tgt barrier's argument word.
+    fn bar_args_ok(ar: &mut Arena, f: &SsaFunction, ps: &P, vs: &[ValId], work: &mut u64) -> bool {
+        let mut ok = true;
+        let mut i = 0;
+        while i < vs.len() && ok {
+            let w = arg_word(ar, f, ps, vs[i].0, work);
+            ok = w != NONE && w == ps.bars[ps.next_bar].args[i];
+            i += 1;
+        }
+        ok
+    }
+
+    fn arg_word(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, work: &mut u64) -> u32 {
+        let v = src_val(ar, f, ps, u);
+        if v == NONE {
+            NONE
+        } else {
+            wexpand(ar, &ps.lits, v, ps.epoch, work)
         }
     }
 
@@ -2004,7 +2107,7 @@ mod path_check {
             let f = max_fn();
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
-            assert_eq!(check_mach(&mut ar, &f, &[seg.clone()], &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
             let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)] };
             assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
@@ -2064,7 +2167,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
-            assert_eq!(check_mach(&mut ar, &f, &[seg.clone()], &atom_cert(), &one), VALID);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &atom_cert(), &one), VALID);
             // `is_pid` has boxed forms (external pids): a failed tag test does not decide false.
             let g = atom_test_fn(crate::ssa::TypeTest::Pid);
             assert_eq!(check_mach(&mut ar, &g, &[seg], &atom_cert(), &one), CC_DECIDE);
