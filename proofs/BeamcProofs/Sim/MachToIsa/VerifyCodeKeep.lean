@@ -7,6 +7,7 @@ Workflow E, E3-In (x86-64), clause 5: the walk's code marks. A byte of `cov` mar
 import BeamcProofs.Sim.MachToIsa.VerifyBranchKeep
 import BeamcProofs.Sim.MachToIsa.VerifyEnvField
 import BeamcProofs.Sim.MachToIsa.VerifyLocalX86
+import BeamcProofs.Sim.MachToIsa.ExternReloc
 
 open Aeneas Aeneas.Std Result ControlFlow
 
@@ -15,7 +16,7 @@ namespace BeamcProofs.Sim.VerifyLocalX86
 open beamc_core BeamcCore.Mach BeamcCore.Verify
 
 /-- A relocation's patch window. -/
-def relocWidth (r : encode.Relocation) : Nat := if r.kind = .Abs64 then 8 else 4
+def relocWidth (r : encode.Relocation) : Nat := BeamcProofs.Sim.relocWidth r.kind
 
 /-- No relocation's window holds byte `p`. -/
 def NoRelocAt (relocs : List encode.Relocation) (p : Nat) : Prop :=
@@ -2041,8 +2042,8 @@ theorem reloc_width_val {out : encode.CompiledProgram} {k : Std.Usize} {wd : Std
   obtain ⟨hl, rfl⟩ := vidx_ok _ _ _ hr
   rw [List.getElem?_eq_getElem hl, Option.some.injEq] at hk
   subst hk
-  unfold relocWidth
-  split at h <;> (cases Result.ok_injective h; rename_i hkd; simp [hkd])
+  unfold VerifyLocalX86.relocWidth
+  split at h <;> (cases Result.ok_injective h; rename_i hkd; simp [hkd, BeamcProofs.Sim.relocWidth])
 
 /-- **`check_reloc_cover` accepting**: no byte of any relocation's window is marked code. -/
 theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
@@ -2139,7 +2140,7 @@ theorem noReloc_of_code {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   intro rr hrr ⟨h1, h2⟩
   obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hrr
   have := reloc_cover_spec h k _ (List.getElem?_eq_getElem hk) (p - out.relocs.val[k].offset.val)
-    (by unfold relocWidth at h2; omega)
+    (by omega)
   rw [show out.relocs.val[k].offset.val + (p - out.relocs.val[k].offset.val) = p by omega] at this
   exact this hp
 
