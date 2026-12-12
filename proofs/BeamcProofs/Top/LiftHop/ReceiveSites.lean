@@ -198,6 +198,54 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
     | @recvEnd l target targetOf =>
       exact ⟨none, .placed site (LiftRecv.recv_end_piece_site site projected unique fits bytecode
         (opcode_of hop rfl) hargs targetOf dispatch stopAt within agree.process fetched)⟩
+    | @markerClear r x xOf =>
+      have single : rest = [] := shape.resolve_right (by omega)
+      subst single
+      have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site bytecode lowered
+      have reads := inputs.reads runtime core real lifted folded _ _ setting site dispatch
+      have step := moves
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at step
+      cases vx : x.read s.frame.regs with
+      | none => simp [FullBeam.exec, vx] at step
+      | some xv =>
+      cases evaluated : Prim.eval runtime s.currentModule s.process .recvMarkerClear [xv] with
+      | values results process left =>
+        have empty : results = [] := by
+          cases xv <;> simp only [Prim.eval, evalIndependent] at evaluated <;>
+            (try split at evaluated) <;> cases evaluated <;> rfl
+        subst empty
+        exact ⟨none, .placed site (LiftRecv.marker_alter_site site projected unique fits false bytecode
+          (opcode_of hop rfl) dispatch stopAt within reads offset agree.process (by simp [hargs]) xOf
+          fetched vx evaluated)⟩
+      | malformed => simp [FullBeam.exec, vx, evaluated] at step
+      | failed e p l =>
+        exfalso
+        cases xv <;> simp only [Prim.eval, evalIndependent] at evaluated <;>
+          (try split at evaluated) <;> cases evaluated
+    | @markerUse r x xOf =>
+      have single : rest = [] := shape.resolve_right (by omega)
+      subst single
+      have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site bytecode lowered
+      have reads := inputs.reads runtime core real lifted folded _ _ setting site dispatch
+      have step := moves
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at step
+      cases vx : x.read s.frame.regs with
+      | none => simp [FullBeam.exec, vx] at step
+      | some xv =>
+      cases evaluated : Prim.eval runtime s.currentModule s.process .recvMarkerUse [xv] with
+      | values results process left =>
+        have empty : results = [] := by
+          cases xv <;> simp only [Prim.eval, evalIndependent] at evaluated <;>
+            (try split at evaluated) <;> cases evaluated <;> rfl
+        subst empty
+        exact ⟨none, .placed site (LiftRecv.marker_alter_site site projected unique fits true bytecode
+          (opcode_of hop rfl) dispatch stopAt within reads offset agree.process (by simp [hargs]) xOf
+          fetched vx evaluated)⟩
+      | malformed => simp [FullBeam.exec, vx, evaluated] at step
+      | failed e p l =>
+        exfalso
+        cases xv <;> simp only [Prim.eval, evalIndependent] at evaluated <;>
+          (try split at evaluated) <;> cases evaluated
     | _ => sorry
   | _ => simp [instrFamily] at family
 
