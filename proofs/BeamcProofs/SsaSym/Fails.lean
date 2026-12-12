@@ -50,7 +50,7 @@ theorem failsOp_true_eval {o : Nat} {a : FullVal} {b : Option FullVal}
         p.eval runtime caller process args = .failed exc process [] := by
   obtain ⟨p, args, exc, row, failed⟩ := (failsOp_true_iff o a b).mp fails
   refine ⟨p, args, exc, row, fun runtime caller process => ?_⟩
-  rw [eval_pure p (opRow_pure row), failed]
+  rw [eval_pureOp p (opRow_pure row), failed]
   rfl
 
 theorem failsOp_false_eval {o : Nat} {a : FullVal} {b : Option FullVal}
@@ -60,7 +60,7 @@ theorem failsOp_false_eval {o : Nat} {a : FullVal} {b : Option FullVal}
         p.eval runtime caller process args = .values [v] process [] := by
   obtain ⟨p, args, v, row, ev, value⟩ := (failsOp_false_iff o a b).mp fails
   refine ⟨p, args, v, row, value, fun runtime caller process => ?_⟩
-  rw [eval_pure p (opRow_pure row), ev]
+  rw [eval_pureOp p (opRow_pure row), ev]
   rfl
 
 theorem failsOp_false_iff_isSome (o : Nat) (a : FullVal) (b : Option FullVal) :
@@ -164,13 +164,26 @@ private theorem failed_consTail {args : List FullVal} {exc : Exception}
   all_goals (try split at h)
   all_goals (cases h)
 
-/-- Only the partial `Op` codes (`OP_ADD_*`, `OP_SUB_*`, `OP_MUL_*`) fail; the others never
-fail. The exception is `failExc`: `badarith`, or `system_limit` for an integer result that is
+private theorem failed_boxI64 {args : List FullVal} {exc : Exception}
+    (h : pureEval .boxI64 args = .failed exc) : False := by
+  rcases args with _ | ⟨a, _ | ⟨b, r⟩⟩
+  all_goals (try (cases h; done))
+  all_goals (cases a <;> cases h)
+
+private theorem failed_floatBox {args : List FullVal} {exc : Exception}
+    (h : pureEval .floatBox args = .failed exc) : False := by
+  rcases args with _ | ⟨a, _ | ⟨b, r⟩⟩
+  all_goals (try (cases h; done))
+  all_goals (cases a <;> cases h)
+
+/-- Only the partial `Op` codes (`OP_ADD_*`, `OP_SUB_*`, `OP_MUL_*`, and the unboxings
+`OP_UNBOX_I64` / `OP_FLOAT_UNBOX` with `badarg`) fail; the others never fail. The exception is `failExc`: `badarith`, or `system_limit` for an integer result that is
 not a term. -/
 theorem failsOp_partial {o : Nat} {a : FullVal} {b : Option FullVal} {p : Prim}
     {args : List FullVal} {exc : Exception}
     (row : opRow o a b = some (p, args)) (failed : pureEval p args = .failed exc) :
-    o ∈ [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64, OP_MUL_TERM] := by
+    o ∈ [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64, OP_MUL_TERM,
+      OP_UNBOX_I64, OP_FLOAT_UNBOX] := by
   unfold opRow at row
   split at row <;> (try split_ifs at row)
   all_goals
@@ -187,5 +200,7 @@ theorem failsOp_partial {o : Nat} {a : FullVal} {b : Option FullVal} {p : Prim}
     | exact (failed_tupleGet _ failed).elim
     | exact (failed_consHead failed).elim
     | exact (failed_consTail failed).elim
+    | exact (failed_boxI64 failed).elim
+    | exact (failed_floatBox failed).elim
 
 end BeamcProofs.SsaSym

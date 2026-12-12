@@ -62,6 +62,13 @@ result with a checked one. -/
 def OP_ADD_I64_WRAP : Nat := 19
 def OP_SUB_I64_WRAP : Nat := 20
 def OP_MUL_I64_WRAP : Nat := 21
+/-- `OP_BOX_I64` / `OP_UNBOX_I64` / `OP_FLOAT_BOX` / `OP_FLOAT_UNBOX`: the representation
+changes (`Prim.boxI64`, `unboxI64`, `floatBox`, `floatUnbox`), as cut certificates' `ValExpr`
+instantiates them (`certcheck::denote`). -/
+def OP_BOX_I64 : Nat := 17
+def OP_UNBOX_I64 : Nat := 18
+def OP_FLOAT_BOX : Nat := 22
+def OP_FLOAT_UNBOX : Nat := 23
 
 /-- The value layer of `ssa_sym::sym::Node`. -/
 inductive Node where
