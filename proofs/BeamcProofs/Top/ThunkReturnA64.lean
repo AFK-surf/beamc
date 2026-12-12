@@ -17,7 +17,8 @@ stack and `bl`s the thunk; after the `bl` the compiled code reloads `SP`, `x26` 
 * **returns** (`A64RtReturn`): every native edge from the entry is a return in the state of some
   `RowSat` successor `s'` of the call op under the callee's row: to `ra` with the registers related
   but `x26` / `x27` / `SP`, whose values `s'` has are in `ctx`'s `heap_top` / `reds_left` /
-  `saved_sp` (a row resuming at the next op), or at the restart op related (as on x86-64);
+  `saved_sp` (a row resuming at the next op), or at the restarted function's x-entry
+  (`A64RtRestartAt`, lead ruling 12-12 13:30);
 * **never returns from the instance** at the entry, and **terminates** (as on x86-64).
 
 The post-`bl` reloads are compiled code, run by the engine (not trusted). `GrowStack` keeps its own
@@ -58,10 +59,17 @@ def A64RtEnter (mabi : Abi) (osOff : Nat) (ms1 : State W) (ra : Nat) (t : A64St)
 def a64RtOpen (m : MState) (x : A64St) : MState :=
   ((m.set 26 (x.x 26)).set 27 (x.x 27)).set 31 x.sp
 
+/-- A restart's landing (AArch64, as `X86RtRestartAt`): at the restarted function's x-entry `a`,
+related to some `m₀` (`ctx` in `x28`) whose x-entry post-state is `s'`. -/
+def A64RtRestartAt (mabi : Abi) (prog : Prog) (s' : State W) (x : A64St) : Prop :=
+  ∃ a m₀, prog.funcAt a = some s'.func ∧ x.pc = a.toNat ∧ RegsRel m₀ x ∧
+    m₀.regs 28 = s'.proc.ctxAddr ∧
+    s'.m = xentryState Arch.a64 (fun i => ctxWord mabi s' (.xReg i)) (prog.nparams s'.func) m₀
+
 /-- A return to compiled code from the thunk of `c` entered at `ms1` (AArch64), in the state of a
 `RowSat` successor `s'` of `ms1` under `c`'s row: a row that resumes at the next op returns to `ra`
 (the reloads after the `bl`) related but `x26` / `x27` / `SP`, which `ctx` holds; a restart lands at
-its op related (as on x86-64). -/
+the restarted function's x-entry (`A64RtRestartAt`). -/
 def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (ra : Nat) (out : Trace) (v : EventState A64St W) : Prop :=
   ∃ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
@@ -71,7 +79,7 @@ def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable
         ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .savedSp = s'.m.regs 31 ∧
         ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .heapTop = s'.m.regs 26 ∧
         ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .redsLeft = s'.m.regs 27
-    | .restart => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
+    | .restart => A64RtRestartAt mabi prog s' v.cpu
 
 /-- **`THUNK-RETURN-A64`**: the runtime at the entry of every `CallRt` thunk (`sym c`, the symbol
 of the `bl`'s relocation; `ra` the address after it; `osOff` the `ctx` offset of the OS stack pointer). -/

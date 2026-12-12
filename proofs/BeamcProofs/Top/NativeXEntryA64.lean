@@ -136,16 +136,15 @@ variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI A
 /-- **Through the x-entry stub** (AArch64): from `x₁` at the stub of `f`, related to `m₁` (`x28`
 the `ctx` base, whose x-register words are `xWords`), the stub runs within its words to op 0 of
 `f`, related to `xentryState`; the run is quiet, or empty. -/
-theorem xentry_laneA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
-    {x₁ : A64St} {m₁ : MState} {f : Nat} {ctx : BitVec 64} {xWords : Nat → BitVec 64}
+theorem xentry_withinA64 {x₁ : A64St} {m₁ : MState} {f : Nat} {ctx : BitVec 64}
+    {xWords : Nat → BitVec 64}
     (stub : XEntryStubA64 code relocs costs mabi prog x₁.pc f) (regs : RegsRel m₁ x₁)
     (r28 : m₁.regs 28 = ctx)
     (xw : ∀ i < prog.nparams f, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
       xWords i) :
-    ∃ y, y.pc = opAddrOf prog f 0 ∧
+    ∃ y hi, y.pc = opAddrOf prog f 0 ∧
       RegsRel (xentryState Arch.a64 xWords (prog.nparams f) m₁) y ∧
-      (x₁ = y ∨ ∃ k u, QuietN (a64LTSR code relocs) abi reds costs k x₁ u ∧
-        QuietPoint (a64LTSR code relocs) abi reds costs u ∧ (a64LTSR code relocs).step u none y) := by
+      A64PlainZone code relocs costs x₁.pc hi ∧ RunWithin (a64LTS code) A64St.pc x₁.pc hi x₁ y := by
   obtain ⟨hn8, -, wOf, wb, d, hw, hc, hdb, tgt, zone⟩ := stub
   obtain ⟨hcL, hcB⟩ := codeAt_append hc
   simp only [List.length_map, List.length_range] at hcB
@@ -166,7 +165,23 @@ theorem xentry_laneA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
     rw [hdb] at hd'; cases hd'
     exact a64_exec_det hex' hexb (by rintro ⟨_, _, h, _⟩; cases h)
   have run := (run1.mono (Nat.le_refl _) (by omega)).trans run2
-  exact ⟨y, rfl, rel1, quiet_of_runWithinA64 quiet pcOf zone run⟩
+  exact ⟨y, _, rfl, rel1, zone, run⟩
+
+/-- **Through the x-entry stub** (AArch64): from `x₁` at the stub of `f`, related to `m₁` (`x28`
+the `ctx` base, whose x-register words are `xWords`), the stub runs within its words to op 0 of
+`f`, related to `xentryState`; the run is quiet, or empty. -/
+theorem xentry_laneA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {x₁ : A64St} {m₁ : MState} {f : Nat} {ctx : BitVec 64} {xWords : Nat → BitVec 64}
+    (stub : XEntryStubA64 code relocs costs mabi prog x₁.pc f) (regs : RegsRel m₁ x₁)
+    (r28 : m₁.regs 28 = ctx)
+    (xw : ∀ i < prog.nparams f, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
+      xWords i) :
+    ∃ y, y.pc = opAddrOf prog f 0 ∧
+      RegsRel (xentryState Arch.a64 xWords (prog.nparams f) m₁) y ∧
+      (x₁ = y ∨ ∃ k u, QuietN (a64LTSR code relocs) abi reds costs k x₁ u ∧
+        QuietPoint (a64LTSR code relocs) abi reds costs u ∧ (a64LTSR code relocs).step u none y) := by
+  obtain ⟨y, hi, hpc, hrel, zone, run⟩ := xentry_withinA64 stub regs r28 xw
+  exact ⟨y, hpc, hrel, quiet_of_runWithinA64 quiet pcOf zone run⟩
 
 variable {runtime : Runtime W} {tbl : AbiTable W} {ret : Nat} {dep : Nat → Nat → Bool}
   {start : Nat → Nat → Bool}

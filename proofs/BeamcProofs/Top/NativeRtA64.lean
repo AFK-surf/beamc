@@ -329,7 +329,8 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents) in
 /-- **A runtime call site's block** (AArch64): the nine words to the thunk entry are the lane, the
 entry the exit; each native edge there is a return `THUNK-RETURN-A64` allows: at the reloads after
 the `bl` (a block start ahead of the next op's: `a64_rtReload`) or at a restart op, the `rtCall`
-edge to its `RowSat` successor; an end there is `MachEv`'s end at the call op. -/
+edge to its `RowSat` successor; an end there is `MachEv`'s end at the call op. A restart lands at
+an x-entry (`restartBlock`, `restartBlockA64`). -/
 theorem rtSite_planA64 {sym : Callee → String} {osOff : Nat}
     (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym osOff)
@@ -344,8 +345,11 @@ theorem rtSite_planA64 {sym : Callee → String} {osOff : Nat}
     (next : opAddrOf prog ms.func (ms.m.pc + 1) = x.pc + 52)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc) (entry0 : ∀ f, dep f 0 = false)
-    (restart : ∀ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
-      (tbl.row c).resumes = .restart → TopRetA64 mabi dep prog s' ∧ (s'.m.regs 31).toNat % 16 = 0) :
+    (restartBlock : ∀ tr s' (v : EventState A64St W),
+      RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → v.world = s'.proc.world → s'.proc.pendingExit = none →
+      Separated Arch.a64 mabi s' → A64RtRestartAt mabi prog s' v.cpu →
+      A64Block code relocs costs mabi prog ret dep start v s' []) :
     ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n
         ⟨x, ms.proc.world⟩ u ∧
       A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
@@ -397,26 +401,49 @@ theorem rtSite_planA64 {sym : Callee → String} {osOff : Nat}
         · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
           rw [sp', htop]; exact rel.stackTop
       | restart =>
-        obtain ⟨top', al'⟩ := restart tr s' rs0 hR
-        rw [hR] at hres hret
-        obtain ⟨hpc0, hframes, hent, -, -⟩ := hres
-        obtain ⟨vpc, regs'⟩ := hret
-        have hd0 : dep s'.func s'.m.pc = false := by rw [hpc0]; exact entry0 _
-        have top'' := top'
-        obtain ⟨b, lo, hi, -, -, hsp0⟩ := top'
-        rw [hframes, hd0] at hsp0
-        simp only [Bool.false_eq_true, ↓reduceIte, actSpA64] at hsp0
-        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨vpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, top'', ?_,
-          allStart _ _, hvw⟩⟩
-        · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
-          rw [hsp0]; omega
-        · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
-          rw [hsp0]; omega
-        · refine ⟨henv, fun h => ?_, al'⟩
-          rw [hd0] at h; cases h
+        rw [hR] at hret
+        exact restartBlock tr s' v rs0 hR hvw pending' (hsep rel.sep) hret
     exact ⟨1, tr ++ [], s', [], by omega, RelSeg.cons edge (.nil _), block, by
       simp only [List.nil_append, List.append_nil]; exact erased⟩
   · obtain ⟨last, hE, same⟩ := ends out final ended
     exact ⟨0, [], ms, last, .nil _, BeamcProofs.Top.EndsUpTo.exact hE, by simpa using same⟩
+
+open BeamcProofs.Sim.MachEv in
+/-- **A restart's landing is a block start** (AArch64, as `restartBlockX86`). -/
+theorem restartBlockA64
+    (entryStub : ∀ a f, prog.funcAt a = some f → XEntryStubA64 code relocs costs mabi prog a.toNat f)
+    (restart : ∀ (ms : State W) c tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → TopRetA64 mabi dep prog s' ∧ (s'.m.regs 31).toNat % 16 = 0)
+    (entry0 : ∀ f, dep f 0 = false) (allStart : ∀ f k, start f k = true)
+    (ms : State W) (c : Callee) :
+    ∀ tr s' (v : EventState A64St W),
+      RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → v.world = s'.proc.world → s'.proc.pendingExit = none →
+      Separated Arch.a64 mabi s' → A64RtRestartAt mabi prog s' v.cpu →
+      A64Block code relocs costs mabi prog ret dep start v s' [] := by
+  intro tr s' v rs hR hvw pending' sep ⟨a, m₀, hfa, vpc, regs0, ctx0, hs'⟩
+  obtain ⟨top', al'⟩ := restart ms c tr s' rs hR
+  obtain ⟨hres, hout, -, -, henv, -⟩ := rs
+  rw [hR] at hres
+  obtain ⟨hpc0, hframes, hent, -, -⟩ := hres
+  have hmem : s'.m.mem = m₀.mem := by rw [hs']; rfl
+  obtain ⟨y, hi, ypc, yrel, zone, run⟩ := xentry_withinA64 (x₁ := v.cpu)
+    (by rw [vpc]; exact entryStub a s'.func hfa) regs0 ctx0
+    (xWords := fun i => ctxWord mabi s' (.xReg i)) (fun i _ => by simp only [ctxWord]; rw [hmem])
+  rw [← hs'] at yrel
+  have hd0 : dep s'.func s'.m.pc = false := by rw [hpc0]; exact entry0 _
+  have top'' := top'
+  obtain ⟨b, lo, hi', -, -, hsp0⟩ := top'
+  rw [hframes, hd0] at hsp0
+  simp only [Bool.false_eq_true, ↓reduceIte, actSpA64] at hsp0
+  have ctx' : s'.m.regs 28 = s'.proc.ctxAddr := by
+    rw [hs', xentryState_keep (by simp [Arch.a64])]; exact ctx0
+  refine ⟨rfl, Or.inr (Or.inr (Or.inr ⟨hout, pending', top'',
+    ⟨henv, (fun h => by rw [hd0] at h; cases h), al'⟩, allStart _ _, hvw, hi, y, zone, run,
+    ⟨⟨by rw [ypc, hpc0], yrel⟩, ctx', ?_, ?_, sep⟩⟩))⟩
+  · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
+    rw [hsp0]; omega
+  · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
+    rw [hsp0]; omega
 
 end BeamcProofs.Top
