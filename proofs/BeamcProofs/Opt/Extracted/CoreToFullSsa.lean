@@ -297,6 +297,7 @@ def prim : ssa.PrimOp → Option Prim
   | .BsSetPosition => some .bsSetPosition
   | .BsGetTail => some .bsGetTail
   | .RecvNext => some .recvNext
+  | .RecvTimeout => some .recvTimeout
   | .RecvMarkerReserve => some .recvMarkerReserve
   | .RecvMarkerBind => some .recvMarkerBind
   | .RecvMarkerUse => some .recvMarkerUse
