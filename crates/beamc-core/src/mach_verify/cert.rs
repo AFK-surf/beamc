@@ -1768,6 +1768,11 @@ fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
     fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
 }
 
+/// `a == b` (a function, so the extraction types the comparison as a `Bool`).
+fn same(a: bool, b: bool) -> bool {
+    a == b
+}
+
 /// The conditions on op `op` itself (`frame` the function's frame, `d` / `d1` the depth at it
 /// and after it).
 fn depth_here(op: &MachOp, frame: u64, d: bool, d1: bool) -> bool {
@@ -1794,10 +1799,10 @@ fn frame_depth_ok(fx: &Fx) -> bool {
         let d = depth(fx, q, kc, k);
         let d1 = depth(fx, q, kc, k + 1);
         let here = depth_here(&fx.mf.ops[k], fx.frame, d, d1);
-        let keep = !depth_keeping(&fx.mf.ops[k]) || d1 == d;
+        let keep = !depth_keeping(&fx.mf.ops[k]) || same(d1, d);
         let l = jump_label(&fx.mf.ops[k]);
         let j = if l == NONE { NONE } else { fx.label_pos(l) };
-        let target = j == NONE || depth(fx, q, kc, j as usize) == d;
+        let target = j == NONE || same(depth(fx, q, kc, j as usize), d);
         if !(here && keep && target) {
             ok = false;
         }

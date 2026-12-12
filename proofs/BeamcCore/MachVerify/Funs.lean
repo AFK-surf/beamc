@@ -13353,6 +13353,11 @@ def mach_verify.cert.depth_here
   | beamc_core.mach.MachOp.FloatToInt _ _ => ok true
   | beamc_core.mach.MachOp.FloatCmp _ _ => ok true
 
+/-- [beamc_core::mach_verify::cert::same]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.same (a : Bool) (b : Bool) : Result Bool := do
+  ok (a = b)
+
 /-- [beamc_core::mach_verify::cert::depth]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
 def mach_verify.cert.depth
@@ -13734,7 +13739,7 @@ def mach_verify.cert.frame_depth_ok_loop
     let here ← mach_verify.cert.depth_here mo i8 d d1
     let b ← mach_verify.cert.depth_keeping mo
     let keep ← if b
-                 then ok (d1 = d)
+                 then mach_verify.cert.same d1 d
                  else ok true
     let l ← mach_verify.cert.jump_label mo
     let j ←
@@ -13804,7 +13809,7 @@ def mach_verify.cert.frame_depth_ok_loop
               block_row := v5,
               cert := fc
             } q kc i12
-        ok (b1 = d)
+        mach_verify.cert.same b1 d
     let ok2 ←
       if here
       then if keep
