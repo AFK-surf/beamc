@@ -406,6 +406,10 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
   stk : t.stack = []
   safe : SafeFrom (FullSsa.step runtime code) t
   hfc : cert.funcs s.func = some fc
+  /-- Every boundary keeps the heap-limit word at its next write (`hopR_storeKept`): what a
+  flight whose last step is a `Label` needs of the boundary it completes at. -/
+  kept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
+    HopR arch abi prog cert bootSp runtime code m t' → MachEv.StoreKept abi prog m
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk
@@ -450,7 +454,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
   have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
       t [] s' :=
     ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
-  refine MFlight.ofRunTo (fun h => (h rfl).elim) 4 run rfl done (fun heq => ?_)
+  refine MFlight.ofRunTo (fun h => (h rfl).elim) at_.kept 4 run rfl done (fun heq => ?_)
   rw [heq] at rel'
   have sameOp : fc.opAt t'.frame.point.pc = fc.opAt t.frame.point.pc := by
     rw [(here_fc rel' at_.hfc).2, at_.op]
@@ -567,7 +571,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
               (HopR arch abi prog cert bootSp runtime code) t ([] ++ [.evYield]) sf :=
             ⟨1, tr' ++ [], t'', Nat.one_pos, seg, by rw [List.append_nil, htr']; rfl, rel3, stk'',
               safe'⟩
-          exact MFlight.postRun (fun _ => realized_yield t) 3 run3 rfl done)
+          exact MFlight.postRun (fun _ => realized_yield t) at_.kept 3 run3 rfl done)
       obtain ⟨b, h⟩ := MFlight.ofRun (fun h => (h rfl).elim) runC (by simp) callAt
       exact ⟨b, h⟩
 
@@ -610,7 +614,7 @@ theorem flight_jump (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
     have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
         t [] s' :=
       ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
-    exact MFlight.ofRunDone (fun h => (h rfl).elim) 4 run rfl e d done
+    exact MFlight.ofRunDone (fun h => (h rfl).elim) at_.kept 4 run rfl e d done
 
 /-- The ends of a top-level return. -/
 theorem flight_return (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
