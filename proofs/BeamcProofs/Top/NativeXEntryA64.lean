@@ -186,7 +186,7 @@ theorem xentry_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
     (hlane : x₁ = y ∨ ∃ k u, QuietN (a64LTSR code relocs) abi reds costs k x₁ u ∧
         QuietPoint (a64LTSR code relocs) abi reds costs u ∧ (a64LTSR code relocs).step u none y)
     (edge : MachEvStep Arch.a64 mabi prog tbl runtime ms [] ms2)
-    (block : A64Block code mabi prog ret dep start ⟨y, world⟩ ms2 []) :
+    (block : A64Block code relocs costs mabi prog ret dep start ⟨y, world⟩ ms2 []) :
     ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
       A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x hc.lt_length
@@ -197,13 +197,13 @@ theorem xentry_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
   · refine ⟨k + 1, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       (.succ qp₀ step₀ qrun) qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
 /-- **`CallInd r` to a function** (AArch64, `blr`): `x30` := the next address, then the callee's

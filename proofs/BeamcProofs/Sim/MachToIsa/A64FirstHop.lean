@@ -208,6 +208,44 @@ theorem a64LTSR_det_of {code : List Std.U8} {relocs : List Reloc} {s : A64St}
   · exact absurd ext' ne
   · exact a64_step_det h₁ h₂ nn
 
+/-- The words `[lo, hi)` where the instruction edge is the only native edge (AArch64). -/
+def A64PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
+    (lo hi : Nat) : Prop :=
+  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
+    costs p = none ∧ ¬ A64ExternAt code relocs p ∧ NoRelocIn relocs p 4
+
+/-- A forced quiet step in front of a lane (any machine). -/
+theorem lane_quietCons_gen {World : Type} {I : LTS} {abi : EventABI I.St World}
+    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
+    {n : Nat} {s s' : I.St} {u : EventState I.St World} {world : World}
+    (here : QuietPoint I abi reds costs s) (first : I.step s none s')
+    (rest : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨s', world⟩ u) :
+    Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (n + 1) ⟨s, world⟩ u := by
+  refine .succ (fun _ _ => here.not_final) (fun _ _ stepped => (here.edge stepped).1) ?_
+    ⟨[], ⟨s', world⟩, .instruction here.noSite first⟩
+  intro out v stepped
+  obtain ⟨_, sameWorld, step⟩ := here.edge stepped
+  have same : v.cpu = s' := here.det _ _ _ _ step first
+  obtain ⟨cpu, w⟩ := v
+  simp only at sameWorld same
+  subst sameWorld same
+  exact rest
+
+/-- A quiet run, then one more quiet step, in front of a lane (any machine). -/
+theorem lane_append_quiet_gen {World : Type} {I : LTS} {abi : EventABI I.St World}
+    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
+    {n : Nat} {u y : I.St} {v : EventState I.St World} {w : World}
+    (qu : QuietPoint I abi reds costs u) (last : I.step u none y)
+    (lane : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨y, w⟩ v) :
+    ∀ {k : Nat} {x : I.St}, QuietN I abi reds costs k x u →
+      Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (k + 1 + n) ⟨x, w⟩ v
+  | _, _, .zero _ => by
+    have := lane_quietCons_gen (runtime := runtime) qu last lane
+    rwa [show 0 + 1 + n = n + 1 by omega]
+  | _, _, .succ (n := k') here st rest => by
+    have := lane_quietCons_gen (runtime := runtime) here st (lane_append_quiet_gen qu last lane rest)
+    rwa [show k' + 1 + 1 + n = k' + 1 + n + 1 by omega]
+
 section Blocks
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A64St W)
@@ -218,7 +256,9 @@ variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A64St W)
 /-- The native edges of the code on the relocation-aware AArch64 machine. -/
 abbrev A64Edge := EventEdge (a64LTSR code relocs) abi runtime reds costs
 
-/-- The block starts of the AArch64 first hop. -/
+/-- The block starts of the AArch64 first hop. The last kind is a running state ahead of its
+block start: words in a plain zone that run within themselves to a related state (the reloads after
+a runtime call's `bl`, which the runtime returns to: THUNK-RETURN-A64). -/
 def A64Block (t : EventState A64St W) (ms : State W) (owed : Trace) : Prop :=
   owed = [] ∧
   ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧
@@ -226,14 +266,19 @@ def A64Block (t : EventState A64St W) (ms : State W) (owed : Trace) : Prop :=
       start ms.func ms.m.pc = true ∧ t.world = ms.proc.world) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
       t.cpu.x 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
-   (ms.outcome = .fault ∧ CodeAt code t.cpu.pc [encode.aarch64.BRK0.bv]))
+   (ms.outcome = .fault ∧ CodeAt code t.cpu.pc [encode.aarch64.BRK0.bv]) ∨
+   (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRetA64 mabi dep prog ms ∧
+      TopFactsA64 dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
+      A64PlainZone code relocs costs t.cpu.pc (opAddrOf prog ms.func ms.m.pc) ∧
+      ∃ y, RunWithin (a64LTS code) A64St.pc t.cpu.pc (opAddrOf prog ms.func ms.m.pc) t.cpu y ∧
+        A64Rel mabi prog ms y))
 
 abbrev A64Exit (ms : State W) (u : EventState A64St W) : Prop :=
   BlockExit (A64Edge code relocs abi runtime reds costs) (EventFinal abi)
     (fun u => abi.failStopAt u.cpu)
     (MachEvStep Arch.a64 mabi prog tbl runtime)
     (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-    (fun ms => ms.outcome = .fault) (A64Block code mabi prog ret dep start) ms [] u
+    (fun ms => ms.outcome = .fault) (A64Block code relocs costs mabi prog ret dep start) ms [] u
 
 variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
 
@@ -311,12 +356,6 @@ theorem fault_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s =
     | exited at_ => exact noExit _ at_
     | returned at_ => exact noReturn _ at_
 
-/-- The words `[lo, hi)` where the instruction edge is the only native edge (AArch64). -/
-def A64PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
-    (lo hi : Nat) : Prop :=
-  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
-    costs p = none ∧ ¬ A64ExternAt code relocs p ∧ NoRelocIn relocs p 4
-
 /-- **A run inside a plain zone is quiet** (AArch64). -/
 theorem quiet_of_runWithinA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {lo hi : Nat} (zone : A64PlainZone code relocs costs lo hi) {x y : (a64LTS code).St}
@@ -360,20 +399,19 @@ theorem local_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s =
     (heapLimit : HeapLimitKept mabi ms m') :
     (∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
         A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) ∨
-      (A64Block code mabi prog ret dep start ⟨x, world⟩ { ms with m := m' } [] ∧
-        MachEvStep Arch.a64 mabi prog tbl runtime ms [] { ms with m := m' }) := by
+      A64Match (opAddrOf prog ms.func) m' x := by
   have matched0 : A64FusedMatch (opAddrOf prog ms.func) (fun _ => none) ms.m x :=
     (a64_fused_match_boundary rfl).mpr rel.match_
   obtain ⟨y, run, matched, edge⟩ := a64_local_machEv (arch := Arch.a64) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout owned matched0 mstep heapLimit
   have matched' : A64Match (opAddrOf prog ms.func) m' y := (a64_fused_match_boundary rfl).mp matched
-  have block : A64Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
+  have block : A64Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel.keep matched' keep heapLimit, top', facts', start', hw⟩⟩
   rcases quiet_of_runWithinA64 quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
-  · exact Or.inr ⟨block, edge⟩
+  · exact Or.inr matched'
   · exact Or.inl ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block⟩
 
 variable (code relocs abi runtime reds costs mabi prog tbl ret dep start) in
@@ -399,10 +437,10 @@ def a64Cover (inv : State W → Prop)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.a64 mabi prog tbl runtime)
       (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (fun ms => ms.outcome = .fault) (Guard Arch.a64 mabi prog tbl) where
-  Block t ms owed := A64Block code mabi prog ret dep start t ms owed ∧ inv ms
+  Block t ms owed := A64Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rx, mem⟩ | ⟨faulted, brk⟩⟩, hinv⟩
-      guarded
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rx, mem⟩ | ⟨faulted, brk⟩ |
+      ⟨outcome, pending, top, facts, starts, hw, zone, y, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
@@ -411,6 +449,14 @@ def a64Cover (inv : State W → Prop)
           atRet rx mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exitA64 quiet pcOf trapNoSite faulted brk).withInv (inv := inv)
         (fun _ _ _ ha e => closed ha e) hinv⟩
+    · obtain ⟨x, world⟩ := t
+      obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
+        hw hinv guarded
+      have exit' := exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv
+      rcases quiet_of_runWithinA64 quiet pcOf zone run with h | ⟨k, u', qrun, qu, last⟩
+      · simp only at h; subst h
+        exact ⟨n, u, lane, exit'⟩
+      · exact ⟨k + 1 + n, u, lane_append_quiet_gen qu last lane qrun, exit'⟩
   realize := by
     rintro t ms owed ⟨⟨rfl, -⟩, -⟩ _ nonempty
     exact absurd rfl nonempty

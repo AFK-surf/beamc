@@ -97,7 +97,7 @@ theorem frameEnterGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, red
     rw [hsp] at hal
     have := hf.al
     omega
-  have block : A64Block code mabi prog ret dep start ⟨y, world⟩
+  have block : A64Block code relocs costs mabi prog ret dep start ⟨y, world⟩
       { ms with m := m', entered := true } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
   rcases quiet_of_runWithinA64 quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
@@ -106,7 +106,7 @@ theorem frameEnterGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, red
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
 /-- **`FrameExit frame`** (AArch64): the CSR/LR reloads and `add sp` run within their words; the
@@ -183,7 +183,7 @@ theorem frameExitGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds
       rw [hsp, hsub] at hal
       have := hf.al
       omega
-  have block : A64Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
+  have block : A64Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
   rcases quiet_of_runWithinA64 quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
@@ -191,7 +191,7 @@ theorem frameExitGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
 end BeamcProofs.Top

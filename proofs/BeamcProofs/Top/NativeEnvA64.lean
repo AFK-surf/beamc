@@ -85,14 +85,14 @@ theorem envOp_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s =
   have heapLimit := heapLimit_of_guardA64 guard fn hop nl mstep
   have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms [] { ms with m := m' } :=
     .localOp running fn mstep heapLimit
-  have block : A64Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
+  have block : A64Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', allStart _ _, hw⟩⟩
   rcases quiet_of_runWithinA64 quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact absurd (matched.1.symm.trans rel.match_.1) moves
   · have ex := exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
     exact ⟨n, ⟨u, world⟩, ex⟩
 

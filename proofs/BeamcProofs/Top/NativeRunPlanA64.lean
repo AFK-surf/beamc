@@ -71,11 +71,9 @@ theorem localOp_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s
   rcases local_planA64 (tbl := tbl) (runtime := runtime) (ret := ret) (world := world) quiet pcOf
       running pending hw rel fn layout owned mstep top' facts' (allStart _ _) zone keep
       (heapLimit_of_guardA64 guard fn hop nl mstep) with
-    h | ⟨⟨-, runs | ⟨w, returned, -⟩ | ⟨faulted, -⟩⟩, -⟩
+    h | matched
   · exact h
-  · exact absurd (runs.2.2.1.match_.1.symm.trans rel.match_.1) moves
-  · simp only at returned; rw [running] at returned; cases returned
-  · simp only at faulted; rw [running] at faulted; cases faulted
+  · exact absurd (matched.1.symm.trans rel.match_.1) moves
 
 /-- **A block of one native instruction** (AArch64). -/
 theorem single_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -85,7 +83,7 @@ theorem single_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
       (a64LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
     (step : (a64LTSR code relocs).step x none y) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.a64 mabi prog tbl runtime) ms k [] ms')
-    (block : A64Block code mabi prog ret dep start ⟨y, world⟩ ms' []) :
+    (block : A64Block code relocs costs mabi prog ret dep start ⟨y, world⟩ ms' []) :
     A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms ⟨x, world⟩ := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
   have here : QuietPoint (a64LTSR code relocs) abi reds costs x :=
@@ -93,7 +91,7 @@ theorem single_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
   exact (exit_of_quiet (I := a64LTSR code relocs) (abi := abi) (reds := reds) (costs := costs)
     (runtime := runtime)
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-    (Block := A64Block code mabi prog ret dep start) (.zero x) here step pos path rfl world block).2
+    (Block := A64Block code relocs costs mabi prog ret dep start) (.zero x) here step pos path rfl world block).2
 
 /-- **`Trap`** (AArch64): the `MachEv` edge to `.fault`, the `brk #0` block. -/
 theorem trap_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)

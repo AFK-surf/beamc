@@ -124,7 +124,7 @@ theorem xretTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s
   have hpc : (ms.m.regs 30).toNat = ret := by
     rw [← landing]
     exact congrArg BitVec.toNat ra
-  have block : A64Block code mabi prog ret dep start
+  have block : A64Block code relocs costs mabi prog ret dep start
       ⟨{ x with pc := (ms.m.regs 30).toNat, x := Function.update x.x 0 (ctxWord mabi ms (.xReg 0)) }, world⟩
       { ms with outcome := .returned (ctxWord mabi ms (.xReg 0)) } [] :=
     ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, hpc,
@@ -135,7 +135,7 @@ theorem xretTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s
   have ex := exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
   exact ⟨2, ⟨u, world⟩, ex⟩
 
@@ -215,7 +215,7 @@ theorem xretNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
     refine ⟨rfl, fun _ => rfl, ?_⟩
     show (m'.regs 31).toNat % 16 = 0
     rw [sp2]; exact chAl
-  have block : A64Block code mabi prog ret dep start
+  have block : A64Block code relocs costs mabi prog ret dep start
       ⟨{ x with pc := (ms.m.regs 30).toNat, x := Function.update x.x 0 v }, world⟩ ms2 [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
   have hvx : ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg 0))) = v := rfl
@@ -223,7 +223,7 @@ theorem xretNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
   have ex := exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (Block := A64Block code mabi prog ret dep start)
+      (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
   exact ⟨2, ⟨u, world⟩, ex⟩
 
