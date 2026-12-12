@@ -772,8 +772,10 @@ pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
 ///
 /// The compiler does not put a name OTP registers as a BIF in the export table (calls resolve it
 /// BIF first; the module's stub is never a call target), but OTP still lists it among the
-/// module's exports. Every `is_otp_bif` entry is exported by its module in OTP 29.1.2, so a
-/// module of the program lists exactly the rows it had before.
+/// module's exports. Every `is_otp_bif` entry is exported by its module in OTP 29.1.2, so OTP's
+/// own modules list exactly the rows they had before. This assumes a program module named after
+/// an OTP module (`erlang`, `lists`, ...) is OTP's: a replacement that does not export one of the
+/// module's BIF names would still list it here.
 pub(crate) fn module_exports(module: u32) -> Vec<(u32, u32)> {
     let (mut rows, in_program) = {
         let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
