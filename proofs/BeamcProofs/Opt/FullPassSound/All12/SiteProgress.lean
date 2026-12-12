@@ -371,11 +371,11 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
     have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
     have worlds := congrArg (fun p : Process World => p.world) same
     change s.process.world = t.process.world at worlds
-    let req : BifRequest := BifRequest.at runtime.atoms t.frame.point.modAtom m n args
-    have hReqS : BifRequest.at runtime.atoms s.frame.point.modAtom m n args = req := by
-      simpa only [req, State.currentModule] using congrArg (fun mod => BifRequest.at runtime.atoms mod m n args) caller
-    cases hInv : runtime.invokeBif t.process.world req with
-    | mk outcome world' =>
+    have hCall : s.frame.point.modAtom = t.frame.point.modAtom := by
+      simpa only [State.currentModule] using caller
+    cases hInv : runtime.bifStep t.process.world t.frame.point.modAtom m n args with
+    | mk outcome rest =>
+      obtain ⟨world', bt⟩ := rest
       let sProc : Process World := { (s.charge runtime 1).2.process with world := world' }
       let tProc : Process World := { (t.charge runtime 1).2.process with world := world' }
       let sCharged : State World := { s with process := sProc }
@@ -383,28 +383,28 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
       cases outcome with
       | returned value =>
         have hLeft : FullSsa.step runtime source s =
-            .next ((s.charge runtime 1).1 ++ [req.event (.returned value)])
+            .next ((s.charge runtime 1).1 ++ bt)
               (sCharged.advance.withRegs (s.frame.regs.write sd value)) := by
           change (match CoreToFullSsa.codeAt source s with
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime source s block) = _
           simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt, invokeExport,
-            sourceExport, State.charge, Runtime.callBif, State.currentModule, worlds, hReqS, hInv,
+            sourceExport, State.charge, Runtime.callBif_bifStep, State.currentModule, worlds, hCall, hInv,
             TracedStep.prepend, sCharged, sProc]
-          rfl
+          simp [returnCall, TracedStep.prepend]
         have hRight : FullSsa.step runtime target t =
-            .next ((t.charge runtime 1).1 ++ [req.event (.returned value)])
+            .next ((t.charge runtime 1).1 ++ bt)
               (tCharged.advance.withRegs (t.frame.regs.write td value)) := by
           change (match CoreToFullSsa.codeAt target t with
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime target t block) = _
           simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport,
-            targetExport, State.charge, Runtime.callBif, State.currentModule, req, hInv,
+            targetExport, State.charge, Runtime.callBif_bifStep, State.currentModule, hInv,
             TracedStep.prepend, tCharged, tProc]
-          rfl
+          simp [returnCall, TracedStep.prepend]
         rw [hRight, TracedStep.next.injEq] at targetStep
         obtain ⟨rfl, rfl⟩ := targetStep
-        refine ⟨(s.charge runtime 1).1 ++ [req.event (.returned value)], _, hLeft,
+        refine ⟨(s.charge runtime 1).1 ++ bt, _, hLeft,
           ⟨⟨advanced, preserved.write (layout.injective _ _) destinations value,
             related.frame.sourceHandlers, related.frame.targetHandlers,
             related.frame.sourceCaught, related.frame.targetCaught⟩,
@@ -417,13 +417,13 @@ theorem programSite_one_step {World : Type} {runtime : Runtime World}
           (target_stack_plain related.stack)
         dsimp only [tProc, State.charge] at hUnw
         have hRight : FullSsa.step runtime target t =
-            .done ((t.charge runtime 1).1 ++ (req.event (.raised exc) :: [.evExit exc])) (.exited exc) := by
+            .done ((t.charge runtime 1).1 ++ (bt ++ [.evExit exc])) (.exited exc) := by
           change (match CoreToFullSsa.codeAt target t with
             | none => TracedStep.stuck
             | some block => FullSsa.exec runtime target t block) = _
           simp only [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt, invokeExport,
-            targetExport, State.charge, Runtime.callBif, State.currentModule, req, hInv,
-            State.raise, hUnw, TracedStep.prepend, List.cons_append, List.nil_append]
+            targetExport, State.charge, Runtime.callBif_bifStep, State.currentModule, hInv,
+            State.raise, hUnw, TracedStep.prepend, List.append_assoc, List.nil_append]
         rw [hRight] at targetStep
         cases targetStep
   | @primitive before after args results first last sp tp written

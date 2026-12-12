@@ -584,11 +584,11 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
       cases outcome with
       | raised exc =>
         have hS' : FullSsa.step runtime source s =
-            TracedStep.done (tr ++ [ev, .evExit exc]) (.exited exc) := by
+            TracedStep.done (tr ++ (ev ++ [.evExit exc])) (.exited exc) := by
           have hr := raise_eq_done (s := { s1 with process := proc' }) (exc := exc) hhsS1 hstkS1
           simpa [hr, TracedStep.prepend, List.append_assoc] using hS
         have hT' : FullSsa.step runtime target t =
-            TracedStep.done (tr ++ [ev, .evExit exc]) (.exited exc) := by
+            TracedStep.done (tr ++ (ev ++ [.evExit exc])) (.exited exc) := by
           have hr := raise_eq_done (s := { t1 with process := proc' }) (exc := exc) hhsT1 hstkT1
           simpa [hr, TracedStep.prepend, List.append_assoc] using hT
         exact intStep_done runtime env hS' hT' rfl
@@ -599,7 +599,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
               | .keep d => .next [] ({ s1 with process := proc' }.advance.withRegs (s1.frame.regs.write d val))
               | .keepMany dsts => match dsts with
                 | [d] => .next [] ({ s1 with process := proc' }.advance.withRegs (s1.frame.regs.write d val))
-                | _ => .stuck).prepend (tr ++ [ev]) := by
+                | _ => .stuck).prepend (tr ++ ev) := by
           rw [hpreC] at hS
           cases mode with
           | tail => exact hS
@@ -615,7 +615,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
               | .keep d => .next [] ({ t1 with process := proc' }.advance.withRegs (t1.frame.regs.write d val))
               | .keepMany dsts => match dsts with
                 | [d] => .next [] ({ t1 with process := proc' }.advance.withRegs (t1.frame.regs.write d val))
-                | _ => .stuck).prepend (tr ++ [ev]) := by
+                | _ => .stuck).prepend (tr ++ ev) := by
           rw [hpreC] at hT
           cases mode with
           | tail => exact hT
@@ -625,7 +625,7 @@ theorem unboxInts_invokeExport_step (runtime : Runtime World) (env : UnboxIntsEn
             | cons d0 drest => cases drest with
               | nil => exact hT
               | cons _ _ => exact hT
-        exact hretImport val proc' [ev] hS' hT'
+        exact hretImport val proc' ev hS' hT'
     | undefined =>
       simp only [hev] at hS hT
       rw [raise_eq_done hhsS1 hstkS1] at hS

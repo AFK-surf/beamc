@@ -183,21 +183,134 @@ theorem EncodingCompatible.wait_eq {rename : Rename} {runtime : Runtime World}
   obtain ⟨result, worlds⟩ := compat.wait world (worldMap world) rfl pid duration
   exact Prod.ext result worlds.symm
 
+private theorem bifError_rename (rename : Rename) (r : Nat) :
+    bifOutcome rename (bifError r) = bifError r := by
+  simp [bifOutcome, exception, bifError, value]
+
+private theorem intOutcome_rename (rename : Rename) (n : Int) :
+    bifOutcome rename (intOutcome n) = intOutcome n := by
+  unfold intOutcome; split
+  · simp [bifOutcome, value]
+  · exact bifError_rename rename _
+
+private theorem sqrtOfDouble_rename (rename : Rename) (bits : UInt64) :
+    bifOutcome rename (sqrtOfDouble bits) = sqrtOfDouble bits := by
+  unfold sqrtOfDouble
+  split_ifs
+  · simp [bifOutcome, value]
+  · exact bifError_rename rename _
+
+private theorem hdOutcome_rename (rename : Rename) (a : FullVal) :
+    hdOutcome [value rename a] = bifOutcome rename (hdOutcome [a]) := by
+  cases a <;> simp [hdOutcome, value, bifOutcome, exception, bifError]
+
+private theorem tlOutcome_rename (rename : Rename) (a : FullVal) :
+    tlOutcome [value rename a] = bifOutcome rename (tlOutcome [a]) := by
+  cases a <;> simp [tlOutcome, value, bifOutcome, exception, bifError]
+
+private theorem truncOutcome_rename (rename : Rename) (a : FullVal) :
+    truncOutcome [value rename a] = bifOutcome rename (truncOutcome [a]) := by
+  cases a <;> first
+    | (simp [truncOutcome, value, intOutcome_rename]; done)
+    | (simp only [truncOutcome, value]
+       split_ifs
+       · exact (intOutcome_rename rename _).symm
+       · exact (bifError_rename rename _).symm)
+    | (simp [truncOutcome, value, bifOutcome, exception, bifError]; done)
+
+private theorem sqrtOutcome_rename (rename : Rename) (a : FullVal) :
+    sqrtOutcome [value rename a] = bifOutcome rename (sqrtOutcome [a]) := by
+  cases a
+  case int n =>
+    simp only [sqrtOutcome, numberDouble, value]
+    cases integerFloatBits n with
+    | none => exact (bifError_rename rename _).symm
+    | some bits => exact (sqrtOfDouble_rename rename bits).symm
+  case floatBits bits =>
+    simp only [sqrtOutcome, numberDouble, value]
+    exact (sqrtOfDouble_rename rename bits).symm
+  all_goals simp [sqrtOutcome, numberDouble, value, bifOutcome, exception, bifError]
+
+private theorem elementOutcome_tuple_rename (rename : Rename) (index : Int) (elems : List FullVal) :
+    elementOutcome [.int index, .tuple (values rename elems)] =
+      bifOutcome rename (elementOutcome [.int index, .tuple elems]) := by
+  simp only [elementOutcome, values_map, List.getElem?_map]
+  split_ifs
+  · cases elems[(index - 1).toNat]? <;> simp [bifOutcome, exception, bifError, value]
+  · simp [bifOutcome, exception, bifError, value]
+
+set_option maxHeartbeats 1000000 in
+private theorem elementOutcome_rename (rename : Rename) (a b : FullVal) :
+    elementOutcome [value rename a, value rename b] = bifOutcome rename (elementOutcome [a, b]) := by
+  cases a <;> cases b <;> simp only [value] <;> first
+    | exact elementOutcome_tuple_rename rename _ _
+    | (simp [elementOutcome, bifOutcome, exception, bifError, value]; done)
+
+set_option maxHeartbeats 1000000 in
+/-- A pure-BIF table outcome commutes with renaming: the table's BIFs read and build only
+integers, sizes, floats and list/tuple structure, and their errors carry atoms. -/
+theorem inlineBifOutcome_rename (rename : Rename) (b : BeamcCore.Opt.ssa.InlineBif)
+    (args : List FullVal) :
+    inlineBifOutcome b (values rename args) = bifOutcome rename (inlineBifOutcome b args) := by
+  have hErr := bifError_rename rename
+  have hInt := intOutcome_rename rename
+  have hSize : ∀ n, bifOutcome rename (sizeOutcome n) = sizeOutcome n := by
+    intro n; unfold sizeOutcome; split <;> simp [hInt, hErr]
+  have hShift : ∀ x k, bifOutcome rename (shiftOutcome x k) = shiftOutcome x k := by
+    intro x k; unfold shiftOutcome
+    split_ifs <;> first | exact hErr _ | exact hInt _ | simp [bifOutcome, value]
+  have hSqrt := sqrtOfDouble_rename rename
+  have hRem : ∀ x y : Int, bifOutcome rename (if y = 0 then bifError atomBadarith else intOutcome (x.tmod y)) =
+      (if y = 0 then bifError atomBadarith else intOutcome (x.tmod y)) := by
+    intro x y; split <;> simp [hInt, hErr]
+  have hDiv : ∀ x y : Int, bifOutcome rename (if y = 0 then bifError atomBadarith else intOutcome (x.tdiv y)) =
+      (if y = 0 then bifError atomBadarith else intOutcome (x.tdiv y)) := by
+    intro x y; split <;> simp [hInt, hErr]
+  rw [values_map]
+  cases b <;> simp only [inlineBifOutcome]
+  all_goals
+    rcases args with _ | ⟨a, _ | ⟨a2, _ | ⟨a3, rest⟩⟩⟩
+  all_goals first
+    | (simp only [List.map_cons, List.map_nil]
+       first
+         | exact elementOutcome_rename rename _ _
+         | exact hdOutcome_rename rename _
+         | exact tlOutcome_rename rename _
+         | exact truncOutcome_rename rename _
+         | exact sqrtOutcome_rename rename _)
+    | (simp [elementOutcome, tupleSizeOutcome, hdOutcome, tlOutcome, byteSizeOutcome, bitSizeOutcome,
+        sqrtOutcome, truncOutcome, intBinOutcome, bnotOutcome, hErr]; done)
+    | (cases a <;> simp [elementOutcome, tupleSizeOutcome, hdOutcome, tlOutcome, byteSizeOutcome,
+        bitSizeOutcome, sqrtOutcome, truncOutcome, bnotOutcome, numberDouble, value, values_map,
+        hErr, hInt, hSize, hSqrt]; done)
+    | (cases a <;> cases a2 <;> simp [elementOutcome, intBinOutcome, value, values_map, hErr, hInt,
+        hShift, hRem, hDiv] <;> (try split) <;> simp_all [List.getElem?_map, bifOutcome]; done)
+
 theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     let (result, updated, emitted) := runtime.callBif p caller m f args
     runtime.callBif (processWith rename worldMap p) caller m f (values rename args) =
-      (bifOutcome rename result, processWith rename worldMap updated, event rename emitted) := by
-  let before := BifRequest.at runtime.atoms caller m f args
-  let after := BifRequest.at runtime.atoms caller m f (values rename args)
-  change (match runtime.invokeBif (worldMap p.world) after with
-    | (answer, world) => (answer, { processWith rename worldMap p with world := world }, after.event answer)) =
-    (match runtime.invokeBif p.world before with
-    | (answer, world) => (bifOutcome rename answer, processWith rename worldMap { p with world := world },
-        event rename (before.event answer)))
-  rw [show runtime.invokeBif (worldMap p.world) after = _ from compat.invoke_eq p.world caller m f args]
-  cases runtime.invokeBif p.world before
-  simp [event, BifRequest.event, BifRequest.at, before, after, processWith]
+      (bifOutcome rename result, processWith rename worldMap updated, trace rename emitted) := by
+  cases hp : pureBif runtime.atomNames m f args.length with
+  | some b =>
+    have hp' : pureBif runtime.atomNames m f (values rename args).length = some b := by
+      rw [values_length]; exact hp
+    rw [Runtime.callBif_pure hp, Runtime.callBif_pure hp']
+    simp only [inlineBifOutcome_rename, trace, List.map_nil]
+  | none =>
+    have hp' : pureBif runtime.atomNames m f (values rename args).length = none := by
+      rw [values_length]; exact hp
+    let before := BifRequest.at runtime.atoms caller m f args
+    let after := BifRequest.at runtime.atoms caller m f (values rename args)
+    rw [Runtime.callBif_oracle hp, Runtime.callBif_oracle hp']
+    change (match runtime.invokeBif (worldMap p.world) after with
+      | (answer, world) => (answer, { processWith rename worldMap p with world := world }, [after.event answer])) =
+      (match runtime.invokeBif p.world before with
+      | (answer, world) => (bifOutcome rename answer, processWith rename worldMap { p with world := world },
+          trace rename [before.event answer]))
+    rw [show runtime.invokeBif (worldMap p.world) after = _ from compat.invoke_eq p.world caller m f args]
+    cases runtime.invokeBif p.world before
+    simp [event, trace, BifRequest.event, BifRequest.at, before, after, processWith]
 
 theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (exports : Exports) (s : State World)
@@ -212,11 +325,11 @@ theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
     have invoke := call_bif_renamed compat s.process s.currentModule m f args
     change runtime.callBif (processWith rename worldMap s.process) s.currentModule m f (values rename args) =
       (match runtime.callBif s.process s.currentModule m f args with
-      | (result, updated, emitted) => (bifOutcome rename result, processWith rename worldMap updated, event rename emitted)) at invoke
+      | (result, updated, emitted) => (bifOutcome rename result, processWith rename worldMap updated, trace rename emitted)) at invoke
     change (let (answer, next, ev) := runtime.callBif (processWith rename worldMap s.process) s.currentModule m f (values rename args)
       (match answer with
        | .returned v => returnCallOperation { stateWith rename worldMap s with process := next } mode v
-       | .raised e => ({ stateWith rename worldMap s with process := next } : State World).raise e).prepend [ev]) = _
+       | .raised e => ({ stateWith rename worldMap s with process := next } : State World).raise e).prepend ev) = _
     cases ran : runtime.callBif s.process s.currentModule m f args with
     | mk result rest =>
       obtain ⟨updated, emitted⟩ := rest
@@ -224,10 +337,10 @@ theorem invoke_export_renamed {rename : Rename} {runtime : Runtime World}
       simp only [prepend]
       cases result with
       | returned v =>
-        exact congrArg (TracedStep.prepend [event rename emitted])
+        exact congrArg (TracedStep.prepend (trace rename emitted))
           (return_call_renamed rename ({ s with process := updated }) mode v)
       | raised exc =>
-        exact congrArg (TracedStep.prepend [event rename emitted])
+        exact congrArg (TracedStep.prepend (trace rename emitted))
           (raise_renamed rename ({ s with process := updated }) exc)
 
 theorem call_local_renamed (rename : Rename) (runtime : Runtime World) (s : State World)

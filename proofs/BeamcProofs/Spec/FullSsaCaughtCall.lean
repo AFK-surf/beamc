@@ -73,7 +73,7 @@ theorem caughtCall_builtin_raise_lands (runtime : Runtime World) (p : Program) (
     (edge : ExceptionTarget)
     (clear : s.frame.handlers = []) (reads : args.mapM (Operand.read s.frame.regs) = some values)
     (builtin : p.exports modAtom funAtom values.length = .builtin)
-    (exc : Exception) (process : Process World) (ev : Event)
+    (exc : Exception) (process : Process World) (ev : Trace)
     (raised : runtime.callBif { s.process with reds := (Spec.charge runtime.sliceReds s.process.reds 1).2 }
       s.frame.point.modAtom modAtom funAtom values = (.raised exc, process, ev)) :
     ∃ trace landed,

@@ -94,7 +94,7 @@ def DynamicTailsBoxed (core : ssa.SsaProgram) : Prop :=
 /-- **Named premise (R-RT-BIF-TERM).** A builtin's result is a `Term`. -/
 def BifResultsTerm (runtime : Runtime World) : Prop :=
   ∀ {process process' : Process World} {caller m n : Nat} {args : List FullVal} {value : FullVal}
-    {event : Event}, runtime.callBif process caller m n args = (.returned value, process', event) →
+    {event : Trace}, runtime.callBif process caller m n args = (.returned value, process', event) →
     ReprOf .Term value
 
 /-! ## The invariant -/

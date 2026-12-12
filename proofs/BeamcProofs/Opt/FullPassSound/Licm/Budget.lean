@@ -171,16 +171,15 @@ theorem primitive_budget (runtime : Runtime World) (caller : Nat) (process : Pro
   · repeat' (first | rfl | split)
   · repeat' (first | rfl | split)
   · rename_i modAtom funAtom
-    simp only [Runtime.callBif]
-    generalize call : runtime.invokeBif process.world (BifRequest.at runtime.atoms caller modAtom funAtom args) =
-      response
-    obtain ⟨outcome, world⟩ := response
+    simp only [Runtime.callBif_bifStep]
+    generalize call : runtime.bifStep process.world caller modAtom funAtom args = response
+    obtain ⟨outcome, world, trace⟩ := response
     cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
   · rename_i modAtom funAtom
-    simp only [size_args_budget, Runtime.callBif]
-    generalize call : runtime.invokeBif process.world
-      (BifRequest.at runtime.atoms caller modAtom funAtom (bitstringSizeArgs process args)) = response
-    obtain ⟨outcome, world⟩ := response
+    simp only [size_args_budget, Runtime.callBif_bifStep]
+    generalize call : runtime.bifStep process.world caller modAtom funAtom (bitstringSizeArgs process args) =
+      response
+    obtain ⟨outcome, world, trace⟩ := response
     cases outcome <;> cases runtime <;> simp_all [outcomeBudget]
   · exact independent_budget runtime process budget _ args
 
@@ -309,10 +308,9 @@ private theorem invokeExport_budget (runtime : Runtime World) (exports : Exports
       enterCall_budget s budget ⟨modAtom, pc⟩ args mode
   case undefined => simp only [invokeExport, answer, raise_budget]
   case builtin =>
-    simp only [invokeExport, answer, Runtime.callBif, withBudget, State.currentModule]
-    generalize r : runtime.invokeBif s.process.world
-      (BifRequest.at runtime.atoms s.frame.point.modAtom modAtom fn args) = response
-    obtain ⟨outcome, world⟩ := response
+    simp only [invokeExport, answer, Runtime.callBif_bifStep, withBudget, State.currentModule]
+    generalize r : runtime.bifStep s.process.world s.frame.point.modAtom modAtom fn args = response
+    obtain ⟨outcome, world, trace⟩ := response
     cases outcome with
     | returned value =>
       cases runtime

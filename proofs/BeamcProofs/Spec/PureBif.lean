@@ -1,0 +1,286 @@
+import BeamcProofs.Spec.EventTrace
+import BeamcProofs.Sim.MachToIsa.FloatArithmetic
+import BeamcCore.Opt.Types
+
+/-! # The pure-BIF table
+
+The MFAs whose call is not an observable event at any layer (lead's ruling 12-12): `pureBif`
+names them, `inlineBifOutcome` is their meaning. `Runtime.callBif` (`Spec/FullRuntime.lean`)
+consults the table before the oracle: a call of a table MFA does not reach `invokeBif`, leaves
+the world unchanged and emits no event, so source, FullSsa, MachEv and the native trace all treat
+it as a value.
+
+The set is production's: `Opt/FullPassSound/Fold/PureBifTable.lean` proves `pureBif` equal to the
+extracted `opt.fold.inline_bif_of` (`crates/beamc-core/src/opt/fold.rs`), the function `fold_one`
+rewrites `CallBif` to `Prim Bif` with, so the two cannot drift. That the outcomes are OTP 29.1.2's
+is a fixed model clause (`TCB-ORACLE`, `U-INLINE-BIF-OUTCOME`), checked by
+`scripts/specfuzz/inlinebif.sh`.
+
+## Inline BIF outcomes
+
+`inlineBifOutcome` is the reference outcome of every inline BIF (`ssa::InlineBif`) on its
+argument list, success and error alike, as in OTP 29.1.2: the value it returns, or the exception
+it raises. One function covers every intrinsic, and it is the table MFAs' meaning in
+`Runtime.bifStep`.
+
+Evidence: `scripts/specfuzz/inlinebif.sh` evaluates `inlineBifOutcome` on every OTP 29.1.2
+answer of these BIFs in `SpecFuzz/corpus/bif_answers.txt` plus generated success and error edge
+cases (`SpecFuzz/README.md`, "Inline-BIF outcomes") and compares each result with OTP's byte for
+byte, failing on any mismatch, missing or unevaluated result. The values and exception classes
+also follow OTP's source, cited below per case. Agreement outside those cases stays a trusted
+clause.
+
+- Every integer result goes through `intOutcome`: an integer term is returned, a larger one raises
+  `system_limit`. That is the bignum size rule of `Spec.intFits`, shared with `+ - *`.
+- `tuple_size`, `byte_size` and `bit_size` measure an object in memory, which is a fixnum
+  (`sizeOutcome`).
+- The exception of a wrong operand is OTP's: `badarith` for `div rem band bor bxor bnot bsl bsr`
+  (`erl_arith.c`), `badarg` for `element tuple_size hd tl byte_size bit_size trunc` and for a
+  non-number given to `math:sqrt`, `badarith` for a `math:sqrt` whose result is not a float
+  (`erl_math.c` `math_call_1`).
+- `bsl` / `bsr` are evaluated by `shiftOutcome`, which never forms `2 ^ |k|` for a shift past the
+  size limit or past the operand's bit length (OTP gives `system_limit`, 0 or -1 there,
+  `erl_arith.c` `erts_shift`); `shiftOutcome_eq` proves it equal to `erlangShiftLeft`.
+
+The numeric helpers they share with `FullPrim` (`intFits`, `numberDouble`) live here too.
+-/
+
+namespace BeamcProofs.Spec
+
+open BeamcCore.Opt
+
+/-- `system_limit`, preassigned by the compiler ABI (`beamc_core::abi::ATOM_SYSTEM_LIMIT`). -/
+def atomSystemLimit : Nat := 17
+
+/-- OTP's bignum size limit: on a 64-bit emulator a bignum has at most `BIG_ARITY_MAX`
+= 65,535 digits of 64 bits (`erl_term.h:466`). -/
+def bigArityMax : Nat := 65535
+
+/-- Whether an integer is a term: its magnitude fits in `bigArityMax` 64-bit digits. An
+arithmetic result that does not fit raises `system_limit` (`erl_arith.c` `do_big`, e.g.
+`:434-447`; `big.c:3360`, `:3453`). One rule for every integer result.
+
+Irreducible: the bound is `2 ^ 4194240`, which definitional unfolding must never try to
+evaluate; proofs use `intFits_of_lt` and friends. -/
+def intFits (n : Int) : Bool := decide (n.natAbs < 2 ^ (64 * bigArityMax))
+
+/-- The only way to open `intFits`: it states the bound without evaluating it. -/
+theorem intFits_iff (n : Int) : intFits n = true ↔ n.natAbs < 2 ^ (64 * bigArityMax) :=
+  decide_eq_true_iff
+
+attribute [irreducible] intFits
+
+/-- Integer to binary64 conversion as in OTP 29.1.2 `fconv`. Small integers use the C conversion `(double) signed_val`
+(`erts/emulator/beam/emu/float_instrs.tab`, `fconv`), which rounds to nearest,
+ties to even. Bignums use `big_to_double` (`erts/emulator/beam/big.c:2412`),
+which rounds the exact integer once to nearest, ties to even, and fails when
+the magnitude is at least 2^1024 or rounds up to 2^1024. A failure raises
+`badarith`. -/
+def integerFloatBits (value : Int) : Option UInt64 :=
+  if fixMin ≤ value ∧ value ≤ fixMax then
+    some (UInt64.ofNat (Sim.F64.ofSigned (BitVec.ofInt 64 value)).toNat)
+  else
+    let bits := Sim.F64.rounded (Rat.ofInt value) false
+    if Sim.F64.exponent bits < 2047 then some (UInt64.ofNat bits.toNat) else none
+
+/-- The double that a number operand of mixed arithmetic converts to. -/
+def numberDouble : FullVal → Option (Option UInt64)
+  | .floatBits bits => some (some bits)
+  | .int value => some (integerFloatBits value)
+  | _ => none
+
+/-- Two's-complement arbitrary-precision bitwise AND on `Int` (Erlang `band`). -/
+def intLand : Int → Int → Int
+  | .ofNat m, .ofNat n => .ofNat (m &&& n)
+  | .ofNat m, .negSucc n => .ofNat (Nat.ldiff m n)
+  | .negSucc m, .ofNat n => .ofNat (Nat.ldiff n m)
+  | .negSucc m, .negSucc n => .negSucc (m ||| n)
+
+/-- Two's-complement arbitrary-precision bitwise OR on `Int` (Erlang `bor`). -/
+def intLor : Int → Int → Int
+  | .ofNat m, .ofNat n => .ofNat (m ||| n)
+  | .ofNat m, .negSucc n => .negSucc (Nat.ldiff n m)
+  | .negSucc m, .ofNat n => .negSucc (Nat.ldiff m n)
+  | .negSucc m, .negSucc n => .negSucc (m &&& n)
+
+/-- Two's-complement arbitrary-precision bitwise XOR on `Int` (Erlang `bxor`). -/
+def intXor : Int → Int → Int
+  | .ofNat m, .ofNat n => .ofNat (m ^^^ n)
+  | .ofNat m, .negSucc n => .negSucc (m ^^^ n)
+  | .negSucc m, .ofNat n => .negSucc (m ^^^ n)
+  | .negSucc m, .negSucc n => .ofNat (m ^^^ n)
+
+/-- Two's-complement bitwise NOT on `Int` (Erlang `bnot`). -/
+def intBnot (x : Int) : Int := -x - 1
+
+/-- The exception `error:Reason`. The stack trace is always `.nil`: stack traces are outside
+what the reference semantics compares (the differentials drop them before comparing, SPEC-OTP
+`STACKTRACE-NIL`), and every BIF oracle of the spec gives `.nil`. -/
+def bifError (reason : Nat) : BifOutcome := .raised ⟨.error, .atom reason, .nil⟩
+
+/-- An integer result: returned when it is an integer term, `system_limit` otherwise. -/
+def intOutcome (n : Int) : BifOutcome :=
+  if intFits n then .returned (.int n) else bifError atomSystemLimit
+
+/-- The size of an object in memory. It is a fixnum for every object a 64-bit address space can
+hold (2^59 elements or bits need 2^56 bytes or more), and production's fact transfer relies on
+that (`facts.rs`: `TupleSize | ByteSize | BitSize` give `SmallInt { lo: 0, hi: FIX_MAX }`). A
+larger size is not representable as a fixnum and raises `system_limit`; OTP never meets it. -/
+def sizeOutcome (n : Nat) : BifOutcome :=
+  if (n : Int) ≤ fixMax then intOutcome n else bifError atomSystemLimit
+
+/-- `x bsl k` (`bsr` is `x bsl -k`). A left shift of a non-zero `x` by at least
+`64 * bigArityMax` bits has a magnitude of at least `2 ^ (64 * bigArityMax)`, so it raises
+`system_limit` without computing it. A right shift by more than the bit length of `x` gives 0 or
+-1. Otherwise the power is taken in `Nat` (GMP in compiled code). -/
+def shiftOutcome (x k : Int) : BifOutcome :=
+  if x = 0 then .returned (.int 0)
+  else if 0 ≤ k then
+    if 64 * bigArityMax ≤ k.toNat then bifError atomSystemLimit
+    else intOutcome (x * ((2 ^ k.toNat : Nat) : Int))
+  else if x.natAbs.log2 < (-k).toNat then .returned (.int (if x < 0 then -1 else 0))
+  else intOutcome (x.fdiv ((2 ^ (-k).toNat : Nat) : Int))
+
+/-- An integer operation on two integers; any other operand raises `badarith`. -/
+def intBinOutcome (f : Int → Int → BifOutcome) : List FullVal → BifOutcome
+  | [.int x, .int y] => f x y
+  | _ => bifError atomBadarith
+
+/-- `element/2`: the `index`-th element (1-based) of a tuple. -/
+def elementOutcome : List FullVal → BifOutcome
+  | [.int index, .tuple elems] =>
+    if 1 ≤ index then
+      match elems[(index - 1).toNat]? with
+      | some value => .returned value
+      | none => bifError atomBadarg
+    else bifError atomBadarg
+  | _ => bifError atomBadarg
+
+def tupleSizeOutcome : List FullVal → BifOutcome
+  | [.tuple elems] => sizeOutcome elems.length
+  | _ => bifError atomBadarg
+
+def hdOutcome : List FullVal → BifOutcome
+  | [.cons head _] => .returned head
+  | _ => bifError atomBadarg
+
+def tlOutcome : List FullVal → BifOutcome
+  | [.cons _ tail] => .returned tail
+  | _ => bifError atomBadarg
+
+def byteSizeOutcome : List FullVal → BifOutcome
+  | [.bitstring slice] => sizeOutcome ((slice.bits.length + 7) / 8)
+  | _ => bifError atomBadarg
+
+def bitSizeOutcome : List FullVal → BifOutcome
+  | [.bitstring slice] => sizeOutcome slice.bits.length
+  | _ => bifError atomBadarg
+
+/-- The result of `math:sqrt` on a double: `badarith` unless it is a float (`erl_math.c`). -/
+def sqrtOfDouble (bits : UInt64) : BifOutcome :=
+  if Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 ∧
+      0 ≤ Sim.F64.decoded (BitVec.ofNat 64 bits.toNat) then
+    .returned (.floatBits (UInt64.ofNat (Sim.F64.sqrtWord (BitVec.ofNat 64 bits.toNat)).toNat))
+  else bifError atomBadarith
+
+/-- `math:sqrt/1`: a non-number is `badarg`, a bignum without a double `badarith`. -/
+def sqrtOutcome : List FullVal → BifOutcome
+  | [operand] =>
+    match numberDouble operand with
+    | some (some bits) => sqrtOfDouble bits
+    | some none => bifError atomBadarith
+    | none => bifError atomBadarg
+  | _ => bifError atomBadarg
+
+/-- `trunc/1` of a finite double: the exact integer part (`Sim.F64.trunc`, no rounding). -/
+def truncOutcome : List FullVal → BifOutcome
+  | [.int n] => intOutcome n
+  | [.floatBits bits] =>
+    if Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 then
+      intOutcome (Sim.F64.trunc (BitVec.ofNat 64 bits.toNat))
+    else bifError atomBadarg
+  | _ => bifError atomBadarg
+
+def bnotOutcome : List FullVal → BifOutcome
+  | [.int x] => intOutcome (intBnot x)
+  | _ => bifError atomBadarith
+
+/-- The reference outcome of an inline BIF on its arguments. -/
+def inlineBifOutcome (intrinsic : ssa.InlineBif) (arguments : List FullVal) : BifOutcome :=
+  match intrinsic with
+  | .Element => elementOutcome arguments
+  | .TupleSize => tupleSizeOutcome arguments
+  | .Hd => hdOutcome arguments
+  | .Tl => tlOutcome arguments
+  | .ByteSize => byteSizeOutcome arguments
+  | .BitSize => bitSizeOutcome arguments
+  | .MathSqrt => sqrtOutcome arguments
+  | .Trunc => truncOutcome arguments
+  | .Rem =>
+    intBinOutcome (fun x y => if y = 0 then bifError atomBadarith else intOutcome (x.tmod y)) arguments
+  | .Div =>
+    intBinOutcome (fun x y => if y = 0 then bifError atomBadarith else intOutcome (x.tdiv y)) arguments
+  | .Band => intBinOutcome (fun x y => intOutcome (intLand x y)) arguments
+  | .Bor => intBinOutcome (fun x y => intOutcome (intLor x y)) arguments
+  | .Bxor => intBinOutcome (fun x y => intOutcome (intXor x y)) arguments
+  | .Bsl => intBinOutcome shiftOutcome arguments
+  | .Bsr => intBinOutcome (fun x k => shiftOutcome x (-k)) arguments
+  | .Bnot => bnotOutcome arguments
+
+
+/-- The arity-1 `erlang` entries of the pure-BIF table. -/
+def pureUnaryByName (funName : String) : Option ssa.InlineBif :=
+  if funName = "bnot" then some .Bnot
+  else if funName = "tuple_size" then some .TupleSize
+  else if funName = "hd" then some .Hd
+  else if funName = "tl" then some .Tl
+  else if funName = "byte_size" then some .ByteSize
+  else if funName = "bit_size" then some .BitSize
+  else if funName = "trunc" then some .Trunc
+  else none
+
+/-- The arity-2 `erlang` entries of the pure-BIF table. -/
+def pureBinaryByName (funName : String) : Option ssa.InlineBif :=
+  if funName = "element" then some .Element
+  else if funName = "rem" then some .Rem
+  else if funName = "div" then some .Div
+  else if funName = "band" then some .Band
+  else if funName = "bor" then some .Bor
+  else if funName = "bxor" then some .Bxor
+  else if funName = "bsl" then some .Bsl
+  else if funName = "bsr" then some .Bsr
+  else none
+
+/-- The pure-BIF table by name: `erlang` `bnot tuple_size hd tl byte_size bit_size trunc` (arity
+1), `element rem div band bor bxor bsl bsr` (arity 2), and `math:sqrt/1`. -/
+def pureBifByName (modName funName : String) (arity : Nat) : Option ssa.InlineBif :=
+  if modName = "erlang" then
+    match arity with
+    | 1 => pureUnaryByName funName
+    | 2 => pureBinaryByName funName
+    | _ => none
+  else if arity = 1 ∧ modName = "math" ∧ funName = "sqrt" then some .MathSqrt
+  else none
+
+/-- The table on atom ids, read through the linked atom table `names` (an id past the table names
+no atom and is not in it). -/
+def pureBif (names : List String) (modAtom funAtom arity : Nat) : Option ssa.InlineBif :=
+  match names[modAtom]?, names[funAtom]? with
+  | some modName, some funName => pureBifByName modName funName arity
+  | _, _ => none
+
+/-- `load_nif` is not in the table, whatever its module and arity. -/
+theorem pureBif_load_nif {names : List String} {modAtom funAtom arity : Nat}
+    (named : names[funAtom]? = some "load_nif") : pureBif names modAtom funAtom arity = none := by
+  unfold pureBif
+  rw [named]
+  cases names[modAtom]? with
+  | none => rfl
+  | some modName =>
+    simp only [pureBifByName]
+    split_ifs with erlang math
+    · split <;> simp [pureUnaryByName, pureBinaryByName]
+    · simp at math
+    · rfl
+
+end BeamcProofs.Spec

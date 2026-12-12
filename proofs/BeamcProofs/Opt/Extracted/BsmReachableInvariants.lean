@@ -154,10 +154,10 @@ private theorem invokeExport_heap_eq (runtime : Runtime World) (exports : Export
     rcases FullMachine.invokeExport_builtin_cases runtime exports s m n vals mode hexp h with
       ⟨val, ⟨rfl, tr1, hrv⟩ | ⟨dst, rfl, rfl⟩ | ⟨dst, rfl, rfl⟩⟩ | ⟨exc, tr1, hrz⟩
     · unfold returnValue at hrv
-      simpa [Runtime.callBif] using (returnValues_next_heap hrv).1
-    · simp [State.withRegs, State.advance, State.atPc, Runtime.callBif]
-    · simp [State.withRegs, State.advance, State.atPc, Runtime.callBif]
-    · simpa [Runtime.callBif] using raise_heap_eq hrz
+      simpa [Runtime.callBif_heap] using (returnValues_next_heap hrv).1
+    · simp [State.withRegs, State.advance, State.atPc, Runtime.callBif_heap]
+    · simp [State.withRegs, State.advance, State.atPc, Runtime.callBif_heap]
+    · simpa [Runtime.callBif_heap] using raise_heap_eq hrz
   | undefined =>
     simp only [hexp] at h
     exact raise_heap_eq h
@@ -1388,7 +1388,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
     · unfold returnValue at hrv
       obtain ⟨hheap, c, rest, hstS, hstS', hpt, hh, hwr⟩ := returnValues_next_heap hrv
       have hheapEq : s'.process.heap.size = s.process.heap.size := by
-        simpa [Runtime.callBif] using congrArg Array.size hheap
+        simpa [Runtime.callBif_heap] using congrArg Array.size hheap
       exact sourceReachableInv_of_return lay hswf hinv (Nat.le_of_eq hheapEq.symm)
         hstS hstS' hpt hh hwr
     · obtain ⟨hrow, hins, hneStart, hkeep, _⟩ := hnonTail (by intro h; cases h)
@@ -1397,7 +1397,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
         rw [← hkeep dst rfl]; rfl
       have ⟨hctx', hdef'⟩ := advance_nonStart_inv lay hswf hblk hrow hins hneStart hwr hctx hdef (Nat.le_refl _)
       have hheapEq : (runtime.callBif s.process s.currentModule m n vals).2.1.heap.size = s.process.heap.size := by
-        simp [Runtime.callBif]
+        simp [Runtime.callBif_heap]
       refine ⟨hinv.frameHandlers, hinv.stackHandlers, fun _ b' blk' row' hblk' hrow' hpc' => ?_,
         fun c hc => by simp only [State.withRegs, State.advance, State.atPc, hheapEq]; exact hinv.stackInv c hc⟩
       have hpcAdv : ({ s with process := (runtime.callBif s.process s.currentModule m n vals).2.1 }.advance.withRegs
@@ -1413,7 +1413,7 @@ private theorem sourceReachableInv_of_invokeExport {runtime : Runtime World} {so
         rw [← hkeepMany [dst] rfl]; rfl
       have ⟨hctx', hdef'⟩ := advance_nonStart_inv lay hswf hblk hrow hins hneStart hwr hctx hdef (Nat.le_refl _)
       have hheapEq : (runtime.callBif s.process s.currentModule m n vals).2.1.heap.size = s.process.heap.size := by
-        simp [Runtime.callBif]
+        simp [Runtime.callBif_heap]
       refine ⟨hinv.frameHandlers, hinv.stackHandlers, fun _ b' blk' row' hblk' hrow' hpc' => ?_,
         fun c hc => by simp only [State.withRegs, State.advance, State.atPc, hheapEq]; exact hinv.stackInv c hc⟩
       have hpcAdv : ({ s with process := (runtime.callBif s.process s.currentModule m n vals).2.1 }.advance.withRegs

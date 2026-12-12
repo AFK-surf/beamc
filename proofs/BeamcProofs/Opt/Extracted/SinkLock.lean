@@ -289,7 +289,9 @@ theorem callBif_same (runtime : Runtime World) {p q : Process World} (worlds : p
       (runtime.callBif p cm m n args).2.1 = { p with world := (runtime.callBif p cm m n args).2.1.world } ∧
       (runtime.callBif q cm' m n args).2.1 = { q with world := (runtime.callBif q cm' m n args).2.1.world } := by
   subst callers
-  simp [Runtime.callBif, worlds]
+  rw [Runtime.callBif_bifStep, Runtime.callBif_bifStep, worlds]
+  rcases runtime.bifStep q.world cm m n args with ⟨o, w, t⟩
+  simp
 
 theorem Related.invokeExport (runtime : Runtime World) (exports : Exports) {s t : State World}
     (related : Related rel live s t) {m n : Nat} {args : List FullVal} {mode : CallMode}

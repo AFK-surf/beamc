@@ -151,16 +151,16 @@ theorem caught_indirect_raise_steps (runtime : Runtime World) (p : Program) (cal
 same protected landing after the call events. -/
 theorem caught_indirect_builtin_raise_steps (runtime : Runtime World) (p : Program) (caller : State World)
     {dst m n : Nat} {call : FullSsa.Term} {values : List FullVal} {events : Trace}
-    {edge : ExceptionTarget} {exc : Exception} {process : Process World} {event : Event}
+    {edge : ExceptionTarget} {exc : Exception} {process : Process World} {bifTrace : Trace}
     (site : ExportCallSite caller.frame.regs m n values (.keep dst) call events)
     (fetched : p.fetch caller.frame.point = some (.caughtCall call edge)) (clear : caller.frame.handlers = [])
     (builtin : p.tables.exports m n values.length = .builtin)
     (called : runtime.callBif (caller.charge runtime 1).2.process caller.currentModule m n values =
-      (.raised exc, process, event)) :
-    Steps (step runtime p) caller ((caller.charge runtime 1).1 ++ events ++ [event])
+      (.raised exc, process, bifTrace)) :
+    Steps (step runtime p) caller ((caller.charge runtime 1).1 ++ events ++ bifTrace)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, process⟩ := by
   have run := caught_export_builtin runtime p caller site fetched clear builtin called
-  have landing : step runtime p caller = .next ((caller.charge runtime 1).1 ++ events ++ [event])
+  have landing : step runtime p caller = .next ((caller.charge runtime 1).1 ++ events ++ bifTrace)
       ⟨handlerLanding caller.frame edge.handler [] exc, caller.stack, process⟩ := by
     simpa [exceptionEdge, handlerLanding, ExceptionTarget.handler, State.atPc, TracedStep.prepend, clear] using run
   simpa only [List.append_nil] using Steps.next landing (.refl _)

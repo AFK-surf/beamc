@@ -303,7 +303,9 @@ are the linked table's where the table has the name, and otherwise lie past the 
 never name another atom of the program. -/
 def NativeModel.InternedAtomsAgree {St World : Type} (model : NativeModel St World) : Prop :=
   FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.erlang "erlang" ∧
-    FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.loadNif "load_nif"
+    FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.loadNif "load_nif" ∧
+    -- The runtime reads the pure-BIF table (`Spec/PureBif.lean`) through the linked names.
+    model.runtime.atomNames = model.link.names
 
 /-- One native step: an instruction, a reduction check at a site of the image, or a runtime
 event. -/

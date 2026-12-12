@@ -26,12 +26,13 @@ ids do. -/
 theorem interned_of {St World : Type} {model : NativeModel St World} {table : List String}
     {erlang loadNif : Nat} (names : model.link.names = table)
     (ids : model.runtime.atoms = ⟨erlang, loadNif⟩)
+    (atomNames : model.runtime.atomNames = table)
     (agrees : FullSsa.AtomIdAgrees table erlang "erlang" ∧
       FullSsa.AtomIdAgrees table loadNif "load_nif") :
     model.InternedAtomsAgree := by
   unfold NativeModel.InternedAtomsAgree
   rw [names, ids]
-  exact agrees
+  exact ⟨agrees.1, agrees.2, atomNames⟩
 
 /-- The echo program mentions `load_nif`: both ids are the table's. -/
 theorem echo_agrees :

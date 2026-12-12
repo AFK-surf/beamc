@@ -596,8 +596,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       2 + arity ≤ arch.cArgs.length ∧
       F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
       ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
-      let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
-      runtime.invokeBif s.proc.world req = (outcome, w₁) ∧ tr = [req.event outcome] ∧
+      runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
       match outcome with
       | .returned v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
       | .raised e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
@@ -617,8 +616,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         ∃ vals outcome,
           ArgsRepr (heapView arch prog s)
             ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
-          let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
-          runtime.invokeBif s.proc.world req = (outcome, w₁) ∧ tr = [req.event outcome] ∧
+          runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
           match outcome with
           | .returned v => s'.m.regs arch.retReg = prog.xret ∧
               FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v

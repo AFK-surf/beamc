@@ -182,15 +182,15 @@ BIF raises. The same witness handles imported, applied and exported closures. -/
 theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {m f dst : Nat} {values : List FullVal} {term : FullSsa.Term}
-    {left right events : Trace} {final : Final} {exc : Exception} {world : World}
+    {left right events : Trace} {final : Final} {exc : Exception} {world : World} {bifTrace : Trace}
     (pair : ExportCallPair source s t m f values dst term left right)
     (fetched : target.fetch t.frame.point = some (.reference (.control term)))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
-      (.raised exc, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+      (.raised exc, world, bifTrace))
     (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
@@ -201,11 +201,10 @@ theorem export_builtin_raise {runtime : Runtime World} {source : SourceProgram}
     beam] at sourceCall
   rw [invokeExport, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
     ssa] at targetCall
-  let event := (BifRequest.at runtime.atoms s.currentModule m f values).event (.raised exc)
   simp only [LiftIndirect.prepend_twice] at sourceCall targetCall
   refine saved_exception (targetProcess := { (t.charge runtime 1).2.process with world })
-    (left := (s.charge runtime 1).1 ++ (left ++ [event]))
-    (right := (t.charge runtime 1).1 ++ (right ++ [event]))
+    (left := (s.charge runtime 1).1 ++ (left ++ bifTrace))
+    (right := (t.charge runtime 1).1 ++ (right ++ bifTrace))
     related (LiftBranchTrace.Prefix.refl runtime target t) sourceClear targetClear sourceCall targetCall ?_ exits
   simp only [eraseRuntimeEvents_append, charge_silent, List.nil_append, same]
 
@@ -238,7 +237,7 @@ The source and target dispatch witnesses allow call events before the return. -/
 theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {m f : Nat} {args : List FullVal} {call : FullSsa.Term} {left right : Trace}
-    {v : FullVal} {world : World}
+    {v : FullVal} {world : World} {bifTrace : Trace}
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceCall : LiftGuard.sourceStep runtime source s =
       (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f args .tail).prepend left).prepend
@@ -247,8 +246,8 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f args.length = .builtin)
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
-      (.returned v, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f args =
+      (.returned v, world, bifTrace))
     (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
     (empty : s.stack = []) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
@@ -258,14 +257,13 @@ theorem tail_export_return {runtime : Runtime World} {source : SourceProgram}
   have targetCall := LiftSsaExt.TailExportSite.step runtime target site fetched
   rw [invokeExport, ssaBuiltin, ssaModule, ssa] at targetCall
   rw [sourceCall, invokeExport, beamBuiltin, beamModule, beam]
-  let ev := (BifRequest.at runtime.atoms s.currentModule m f args).event (.returned v)
   have emptyTarget := stack_empty related empty
   change StopSite runtime target t
     ((((returnValue ({ s with process := { (s.charge runtime 1).2.process with world } }) v).prepend
-      [ev]).prepend left).prepend (s.charge runtime 1).1)
+      bifTrace).prepend left).prepend (s.charge runtime 1).1)
   change _ = target.finishTailCall t _
     ((((returnValue ({ t with process := { (t.charge runtime 1).2.process with world } }) v).prepend
-      [ev]).prepend right).prepend (t.charge runtime 1).1) at targetCall
+      bifTrace).prepend right).prepend (t.charge runtime 1).1) at targetCall
   simp only [returnValue, returnValues, empty, TracedStep.prepend]
   simp only [returnValue, returnValues, emptyTarget, TracedStep.prepend] at targetCall
   refine .done (.refl _) rfl targetCall ?_
@@ -276,7 +274,7 @@ untouched by the ordinary tail return cleanup. -/
 theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {m f : Nat} {args : List FullVal} {call : FullSsa.Term} {left right events : Trace}
-    {exc : Exception} {world : World} {final : Final}
+    {exc : Exception} {world : World} {bifTrace : Trace} {final : Final}
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceCall : LiftGuard.sourceStep runtime source s =
       (((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f args .tail).prepend left).prepend
@@ -285,8 +283,8 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f args.length = .builtin)
     (ssaBuiltin : target.tables.exports m f args.length = .builtin)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f args) =
-      (.raised exc, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f args =
+      (.raised exc, world, bifTrace))
     (same : eraseRuntimeEvents left = eraseRuntimeEvents right)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
@@ -297,12 +295,11 @@ theorem tail_export_raise {runtime : Runtime World} {source : SourceProgram}
     ssa] at targetCall
   rw [sourceCall, invokeExport, beamBuiltin, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
     beam]
-  let event := (BifRequest.at runtime.atoms s.currentModule m f args).event (.raised exc)
   change StopSite runtime target t
-    ((((unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack).prepend [event]).prepend
+    ((((unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack).prepend bifTrace).prepend
       left).prepend (s.charge runtime 1).1)
   change _ = target.finishTailCall t _
-    ((((unwind { (t.charge runtime 1).2.process with world } exc t.frame t.stack).prepend [event]).prepend
+    ((((unwind { (t.charge runtime 1).2.process with world } exc t.frame t.stack).prepend bifTrace).prepend
       right).prepend (t.charge runtime 1).1) at targetCall
   have exitsTarget := paired_saved_exit related.saved { (s.charge runtime 1).2.process with world }
     { (t.charge runtime 1).2.process with world } exc s.frame t.frame sourceClear targetClear exits
@@ -348,14 +345,14 @@ theorem tail_export_undefined {runtime : Runtime World} {source : SourceProgram}
 theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
-    {m f : Nat} {v : FullVal} {world : World}
+    {m f : Nat} {v : FullVal} {world : World} {bifTrace : Trace}
     (pair : LiftIndirect.CallPair source s t values .tail .tail callee call)
     (exported : LiftIndirect.ExportTarget values callee m f)
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
-      (.returned v, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+      (.returned v, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (empty : s.stack = []) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
@@ -366,14 +363,14 @@ theorem indirect_tail_return {runtime : Runtime World} {source : SourceProgram}
 theorem indirect_tail_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
-    {m f : Nat} {exc : Exception} {world : World} {events : Trace} {final : Final}
+    {m f : Nat} {exc : Exception} {world : World} {bifTrace : Trace} {events : Trace} {final : Final}
     (pair : LiftIndirect.CallPair source s t values .tail .tail callee call)
     (exported : LiftIndirect.ExportTarget values callee m f)
     (fetched : target.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
-      (.raised exc, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+      (.raised exc, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
@@ -414,15 +411,15 @@ private theorem tail_import_source_step {runtime : Runtime World} {source : Sour
 theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {m f : Nat} {args : List FullBeam.Src} {operands : List FullSsa.Operand}
-    {values : List FullVal} {v : FullVal} {world : World}
+    {values : List FullVal} {v : FullVal} {world : World} {bifTrace : Trace}
     (sourceAt : source.fetch s.frame.point = some (.reference (.callExt m f args .tail)))
     (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some values)
     (targetAt : target.fetch t.frame.point = some (.reference (.control (.callImport m f operands .tail))))
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
-      (.returned v, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+      (.returned v, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (empty : s.stack = []) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) :=
@@ -432,15 +429,15 @@ theorem import_tail_return {runtime : Runtime World} {source : SourceProgram}
 theorem import_tail_raise {runtime : Runtime World} {source : SourceProgram}
     {target : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
     {m f : Nat} {args : List FullBeam.Src} {operands : List FullSsa.Operand}
-    {values : List FullVal} {exc : Exception} {world : World} {events : Trace} {final : Final}
+    {values : List FullVal} {exc : Exception} {world : World} {bifTrace : Trace} {events : Trace} {final : Final}
     (sourceAt : source.fetch s.frame.point = some (.reference (.callExt m f args .tail)))
     (sourceRead : args.mapM (FullBeam.Src.read s.frame.regs) = some values)
     (targetAt : target.fetch t.frame.point = some (.reference (.control (.callImport m f operands .tail))))
     (targetRead : operands.mapM (FullSsa.Operand.read t.frame.regs) = some values)
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : target.tables.exports m f values.length = .builtin)
-    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
-      (.raised exc, world))
+    (invoked : runtime.bifStep s.process.world s.currentModule m f values =
+      (.raised exc, world, bifTrace))
     (related : StatesAgree core target s t) (sameModule : s.currentModule = t.currentModule)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
     (exits : unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done events final) :
