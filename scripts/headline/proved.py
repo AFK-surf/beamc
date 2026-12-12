@@ -9,13 +9,14 @@ The rows come from `proofs/BeamcProofs/Top/General.stages.tsv`, maintained with 
 (columns: stage, lemma, statement, rust, obligation). A row is proved only when, at this commit,
 `example : <statement> := @<lemma>` type-checks and `#print axioms <lemma>` lists only propext,
 Classical.choice and Quot.sound. A stage is proved only when all of its rows are. The headline
-may be non-zero only when the `headline` row (`certifiedObligations_all`) is proved. Rows are read
+may be non-zero only when the `headline` row (`endToEnd_all`, the end-to-end statement with
+program-independent premises only, lead's D3 12-12) is proved. Rows are read
 as they come (the table grows); nothing here depends on how many there are. Anything
 missing (the table, a constant, the build) counts as unproved: fail closed.
 
 The table's text is never trusted as Lean: both columns must be qualified names, the statement a
 `Stmt.*` definition of `General.lean`, and the headline row is fixed here
-(`certifiedObligations_all : Stmt.certifiedObligations`). A row that breaks this is unproved.
+(`endToEnd_all : Stmt.endToEnd`). A row that breaks this is unproved.
 """
 import json, os, re, subprocess, sys, tempfile
 
@@ -25,7 +26,7 @@ MODULE = "BeamcProofs.Top.General"
 SOURCE = "proofs/BeamcProofs/Top/General.lean"
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.']*")
 STMT = MODULE + ".Stmt."
-HEADLINE = (MODULE + ".certifiedObligations_all", STMT + "certifiedObligations")
+HEADLINE = (MODULE + ".endToEnd_all", STMT + "endToEnd")
 CLEAN = {"propext", "Classical.choice", "Quot.sound"}
 
 
