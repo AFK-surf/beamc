@@ -2,11 +2,13 @@
 `ORCH`: `compile_program` is the extracted stages in the order of `crates/beamc-core/src/lib.rs`.
 
 `compile_program` is `compile_program_with` (extracted: `proofs/BeamcCore/Orch`) at the
-production `PipelineEnds` (module reflection, `encode_program`, `module_reflection::attach`,
-which stay outside the extraction: `META-EXTRACT-ENCODE`) over the raw modules.
+production `PipelineEnds` (module reflection, the encoder and the reflection table's contents,
+which stay outside the extraction and are not trusted) over the raw modules.
 `compile_program_with_spec` reads one successful run of the extracted orchestration, for any
 `RawModules` / `PipelineEnds` instances, as a `CompileSpec` (decode, take the reflection chunks,
-lift, optimize, lower, select and validate) followed by the ends' `extra_external` and `finish`.
+lift, optimize, lower, select and validate) followed by the ends' `extra_external` and
+`finish_checked` (the ends' encoding validated by `verify_encoded_layout`, the reflection table
+linked by `link_reflection`).
 -/
 import BeamcCore.Orch.Funs
 import BeamcProofs.Top.Pipeline
@@ -139,9 +141,9 @@ def Decoded {I : Type} (inp : BeamcCore.Orch.RawModules I) (inputs : I) (i : Nat
     m = stripReflection decoded) raw modules
 
 /-- One iteration of the decode loop, or its exit into the stages. -/
-theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
-    (ends : BeamcCore.Orch.PipelineEnds E O) (inputs : I) (target : Target)
-    (w : witness.ProgramWitness) (mode : Std.U64) (n : Std.Usize) (e1 : E) (img : O) :
+theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
+    (ends : BeamcCore.Orch.PipelineEnds E) (inputs : I) (target : Target)
+    (w : witness.ProgramWitness) (mode : Std.U64) (n : Std.Usize) (e1 : E) (img : BeamcCore.Verify.encode.CompiledProgram) :
     ∀ x : E × alloc.vec.Vec beamc_core.beam.BeamModule × Std.Usize,
       (x.2.2.val ≤ n.val ∧ ∃ raw, Decoded inp inputs x.2.2.val raw x.2.1.val) →
       (∀ y, BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
@@ -152,7 +154,7 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
           Decoded inp inputs n.val raw st.modules ∧
           CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
           ends.extra_external eR st.low = ok extra ∧
-          ends.finish eR st.mach target = ok (.Ok img, e1)) ∧
+          BeamcCore.Orch.finish_checked ends eR st.mach target = ok (.Ok img, e1)) ∧
       (∀ x', BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
           x.2.2
           = ok (cont x') →
@@ -379,16 +381,16 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
 /-- **ORCH** (for the extracted `compile_program_with`): a successful run read `count` raw
 modules, and its result is a `CompileSpec` run of the extracted stages over them followed by the
 ends' `extra_external` and `finish` (at the ends' state after recording every module). -/
-theorem compile_program_with_spec {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
-    (ends : BeamcCore.Orch.PipelineEnds E O) (inputs : I) (target : Target)
-    (w : witness.ProgramWitness) (mode : Std.U64) (e0 e1 : E) (img : O)
+theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules I)
+    (ends : BeamcCore.Orch.PipelineEnds E) (inputs : I) (target : Target)
+    (w : witness.ProgramWitness) (mode : Std.U64) (e0 e1 : E) (img : BeamcCore.Verify.encode.CompiledProgram)
     (h : BeamcCore.Orch.compile_program_with inp ends inputs target w mode e0 = ok (.Ok img, e1)) :
     ∃ (n : Std.Usize) (raw : List (Slice Std.U8)) (st : Stages) (eR : E)
       (extra : alloc.vec.Vec ssa.FuncId),
       inp.count inputs = ok n ∧ Decoded inp inputs n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
-      ends.finish eR st.mach target = ok (.Ok img, e1) := by
+      BeamcCore.Orch.finish_checked ends eR st.mach target = ok (.Ok img, e1) := by
   unfold BeamcCore.Orch.compile_program_with at h
   rw [bind_eq_ok] at h
   obtain ⟨n, hn, h⟩ := h
@@ -400,7 +402,7 @@ theorem compile_program_with_spec {I E O : Type} (inp : BeamcCore.Orch.RawModule
       Decoded inp inputs n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
-      ends.finish eR st.mach target = ok (.Ok img, e1))
+      BeamcCore.Orch.finish_checked ends eR st.mach target = ok (.Ok img, e1))
     (step inp ends inputs target w mode n e1 img) (e0, alloc.vec.Vec.with_capacity _ n, 0#usize) _
     ⟨by simp, [], by simp [Decoded, alloc.vec.Vec.with_capacity]⟩ h rfl
   obtain ⟨raw, st, eR, extra, hd, hs, hx, hf⟩ := key
@@ -449,7 +451,7 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
     ∃ (st : Stages) (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec mode raw target witness (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
-      prod.ends.finish eR st.mach target = ok (.Ok img, e1) := by
+      prod.Finished eR st.mach target img e1 := by
   unfold Production.compileProgram at h
   split at h
   · rename_i hex
@@ -459,7 +461,7 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
       compile_program_with_spec listModules prod.ends raw target witness mode prod.ends0 e1 _ hrun
     have := listModules_raw raw n raw' st.modules hn hd
     subst this
-    exact ⟨st, eR, extra, e1, hs, hx, hf⟩
+    exact ⟨st, eR, extra, e1, hs, hx, _, hf, rfl⟩
   · simp at h
 
 end BeamcProofs.Top.Orch

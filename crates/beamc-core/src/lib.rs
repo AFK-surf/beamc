@@ -48,31 +48,45 @@ pub(crate) trait RawModules {
     fn module(&self, i: usize) -> &[u8];
 }
 
-/// The non-extracted ends of the pipeline (`compile_program_with`): module reflection is kept
-/// per module (`record`, given the chunks `beam::take_reflection_chunks` took out of it), names
-/// the extra external functions instruction selection must keep (`extra_external`), and the
-/// encoder plus `module_reflection::attach` produce the output (`finish`).
-pub(crate) trait PipelineEnds<O> {
+/// The non-extracted, untrusted ends of the pipeline (`compile_program_with`): module reflection
+/// is kept per module (`record`, given the chunks `beam::take_reflection_chunks` took out of it),
+/// names the extra external functions instruction selection must keep (`extra_external`), the
+/// encoder with its witness (`encode`), and the reflection table's contents (`reflection`).
+/// Nothing they return is trusted: `compile_program_with` validates the encoding itself
+/// (`encode::verify::verify_encoded_layout`) and links the reflection table itself
+/// (`module_reflection::link_reflection`).
+pub(crate) trait PipelineEnds {
     fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]);
     fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId>;
-    fn finish(&mut self, mach: &mach::PhysMachProgram, target: Target) -> Result<O, CompileError>;
+    fn encode(
+        &mut self,
+        mach: &mach::PhysMachProgram,
+        target: Target,
+    ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError>;
+    /// For the validated `out`: the atoms its reflection data yields at run time
+    /// (`reflection_atoms`), the reflection table to append to `.rodata`, and whether it holds a
+    /// local fun table (`module_reflection::reflection_parts`).
+    fn reflection(&mut self, out: &encode::CompiledProgram)
+        -> Result<(Vec<String>, Vec<u8>, bool), CompileError>;
 }
 
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
-/// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
+/// select and validate, then the ends' `encode`, validated here (`verify_encoded_layout`, fail
+/// closed), and the ends' reflection table, linked here behind the validated export table
+/// (`link_reflection`). `mode` is the build mode (`build_mode`:
 /// `0` production, `CERTIFIED_BUILD` the certified build the top theorems speak about).
 /// In the certified build the optimizer does not run: the lifted program, checked by the
 /// read-only `opt::wf::check_program`, goes to `lower_rt` unchanged. Lowering reads the mode
 /// (`lower_rt::lower_program_mode`), and a certified build checks the lowered program again
 /// (`recheck_lowered`).
-pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
+pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
     inputs: &I,
     target: Target,
     program_witness: &witness::ProgramWitness,
     mode: u64,
     ends: &mut E,
-) -> Result<O, CompileError> {
+) -> Result<encode::CompiledProgram, CompileError> {
     let n = inputs.count();
     let mut modules = Vec::with_capacity(n);
     let mut i = 0;
@@ -106,7 +120,66 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
         &program_witness.regalloc,
         &extra_external,
     )?;
-    ends.finish(&mach_prog, target)
+    finish_checked(ends, &mach_prog, target)
+}
+
+/// The end of `compile_program_with`: the ends' encoding of `mach`, validated against it
+/// (`verify_encoded_layout`, fail closed), with the walk's reduction-check sites, step addresses
+/// and safepoint return addresses recorded, and the ends' reflection table linked behind the
+/// validated export table (`link_reflection`, fail closed). Nothing the ends return is trusted.
+fn finish_checked<E: PipelineEnds>(
+    ends: &mut E,
+    mach_prog: &mach::PhysMachProgram,
+    target: Target,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let (out, w) = ends.encode(mach_prog, target)?;
+    // The validator reads the target from `out` itself: an encoding for another target (e.g.
+    // macOS for Linux AArch64) would pass it.
+    if out.target != target {
+        return Err(CompileError::new("encode", String::from("encoding is for another target")));
+    }
+    let (sites, steps, rets) = encode::verify::verify_encoded_layout(mach_prog, &out, &w)?;
+    let mut out = out;
+    out.reds_sites = sites;
+    out.step_addrs = steps;
+    out.safepoint_rets = rets;
+    let (atoms, tail, local_funs) = ends.reflection(&out)?;
+    // The ends may only add reflection atoms: the validated program's own stay first.
+    if !extends_strings(&atoms, &out.reflection_atoms) {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("reflection atoms do not extend the program's"),
+        ));
+    }
+    match encode::verify::export_table_offset(&out) {
+        Some(export_offset) => {
+            out.reflection_atoms = atoms;
+            // `link_reflection` fails closed before changing anything: the export header
+            // outside `.rodata` or not 8-aligned, or the table out of reach.
+            match module_reflection::link_reflection(&mut out.rodata, export_offset, &tail, local_funs) {
+                Ok(()) => Ok(out),
+                Err(_) => Err(CompileError::new(
+                    "module reflection",
+                    String::from("reflection table cannot be linked behind the export table"),
+                )),
+            }
+        }
+        None => Err(CompileError::new("module reflection", String::from("missing export table"))),
+    }
+}
+
+/// Whether `prefix` is a prefix of `v`.
+fn extends_strings(v: &[String], prefix: &[String]) -> bool {
+    if v.len() < prefix.len() {
+        return false;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < prefix.len() {
+        same &= v[i] == prefix[i];
+        i += 1;
+    }
+    same
 }
 
 /// Certified build: the lowered program passes the optimizer's checks again, per function
@@ -158,13 +231,13 @@ impl RawModules for SliceModules<'_> {
     }
 }
 
-/// The production ends: `ModuleReflection`, `reflected_fun_ids_for_low`, `encode_program` and
-/// `module_reflection::attach`.
+/// The production ends: `ModuleReflection`, `reflected_fun_ids_for_low`,
+/// `encode_program_witness` and `module_reflection::reflection_parts`.
 struct ProductionEnds {
     reflection: Vec<module_reflection::ModuleReflection>,
 }
 
-impl PipelineEnds<encode::CompiledProgram> for ProductionEnds {
+impl PipelineEnds for ProductionEnds {
     fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
         self.reflection.push(module_reflection::ModuleReflection::from_parts(
             module, attributes, compile, raw,
@@ -173,14 +246,18 @@ impl PipelineEnds<encode::CompiledProgram> for ProductionEnds {
     fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
         module_reflection::reflected_fun_ids_for_low(low, &self.reflection)
     }
-    fn finish(
+    fn encode(
         &mut self,
         mach: &mach::PhysMachProgram,
         target: Target,
-    ) -> Result<encode::CompiledProgram, CompileError> {
-        let mut program = encode::encode_program(mach, target)?;
-        module_reflection::attach(&mut program, core::mem::take(&mut self.reflection))?;
-        Ok(program)
+    ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+        encode::encode_program_witness(mach, target)
+    }
+    fn reflection(
+        &mut self,
+        out: &encode::CompiledProgram,
+    ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+        module_reflection::reflection_parts(out, core::mem::take(&mut self.reflection))
     }
 }
 
@@ -221,20 +298,27 @@ pub mod abi_names;
 mod certified_build_tests {
     use super::*;
 
-    /// Ends that keep the selected machine program instead of encoding it.
-    struct MachEnds;
+    /// Ends that keep the selected machine program and stop before encoding.
+    struct MachEnds(Option<mach::PhysMachProgram>);
 
-    impl PipelineEnds<mach::PhysMachProgram> for MachEnds {
+    impl PipelineEnds for MachEnds {
         fn record(&mut self, _: &beam::BeamModule, _: Vec<u8>, _: Vec<u8>, _: &[u8]) {}
         fn extra_external(&self, _: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
             Vec::new()
         }
-        fn finish(
+        fn encode(
             &mut self,
             mach: &mach::PhysMachProgram,
             _: Target,
-        ) -> Result<mach::PhysMachProgram, CompileError> {
-            Ok(mach.clone())
+        ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+            self.0 = Some(mach.clone());
+            Err(CompileError::new("test", String::from("stop after selection")))
+        }
+        fn reflection(
+            &mut self,
+            _: &encode::CompiledProgram,
+        ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+            unreachable!("encode stops the pipeline")
         }
     }
 
@@ -257,15 +341,16 @@ mod certified_build_tests {
                 .expect("lowers");
             let expected =
                 mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
-            let certified = compile_program_with(
+            let mut ends = MachEnds(None);
+            let stopped = compile_program_with(
                 &SliceModules(&raws),
                 target,
                 &w,
                 build_mode::CERTIFIED_BUILD,
-                &mut MachEnds,
-            )
-            .expect("certified build compiles");
-            assert_eq!(certified, expected);
+                &mut ends,
+            );
+            assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
+            assert_eq!(ends.0.expect("certified build selects"), expected);
         }
     }
 }
