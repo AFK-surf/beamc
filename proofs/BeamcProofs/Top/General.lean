@@ -65,20 +65,26 @@ theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
   ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
 
 /-- The certified build's run below the driver: the extracted stages' `Ok`s (`CompileSpec`) and
-the encoder's ends, as `EndToEndObligations.compilation` receives them. -/
+the extracted `finish_checked`'s `Ok` (`Production.Finished`), as `EndToEndObligations.compilation`
+receives them. The ends (`encode`, `reflection`) stay arbitrary: every fact about their product is
+owed from the checks `finish_checked` runs on it (`verify_encoded_layout`, `link_reflection`,
+fail closed), and `img` is its output under the fixed reading `Image.ofProgram`. -/
 def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : witness.ProgramWitness) (st : Stages) (img : Image) : Prop :=
   ∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
     CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
       (alloc.vec.Vec.deref extra) st ∧
     prod.ends.extra_external eR st.low = ok extra ∧
-    prod.ends.finish eR st.mach target = ok (.Ok img, e1)
+    prod.Finished eR st.mach target img e1
 
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 
-/-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_all`): for every
+/-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_of_all`): for every
 certified run and every linked lifter output, from the lifter's initial state of a valid exported
-call to the canonical source start, under `SourceBoot` only (no native model). -/
+call to the canonical source start, under `SourceBoot` only (no native model). As in G0, the
+linkage is the run's own (`RealOutput st.core link rawMods names`, given by `Stmt.realLift`) and
+the runtime's well-known atoms agree with its names (`RuntimeAtomsAgree`, the headline's
+`InternedAtomsAgree`): for an arbitrary `link` or runtime the statement is false. -/
 def Stmt.liftHop : Prop :=
   ∀ (W : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
@@ -88,12 +94,28 @@ def Stmt.liftHop : Prop :=
       ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
         LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
           some (rawMods, names) →
+        LiftHopGeneric.RealOutput st.core link rawMods names →
+        RuntimeAtomsAgree link.names runtime →
         ∀ (call : ExportedCall) (process : Process W) s start,
           call.entry (LiftVertical.project lifted) = some s →
           SourceBoot (LiftSourceNames.canonicalModules names rawMods) call process start →
           SafeHop (FullSsa.step runtime (LiftVertical.project lifted))
             (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names rawMods))
             (State.initial s process call.args) start
+
+/-- `LIFT-REAL-NONEMPTY` (A / V5, 12-13 12:00): a certified run's lifter output, projected under a
+linkage whose names are the compiler's atom table, is a `RealLift` (`RealOutput`): its fields are
+the run's (`CompileSpec.decoded`, `lifts`, `inFragment`) except the lifter's closure tail-call
+decision `tailSites` (`TailSitesExact`), which must be shown to exist. -/
+def Stmt.realLift : Prop :=
+  ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
+    CertifiedRun prod raw target witness st img →
+    ∀ (link : Frontend.Linkage), link.names = st.core.atom_table.val →
+    ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+      LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
+        some (rawMods, names) →
+      LiftHopGeneric.RealOutput st.core link rawMods names
 
 /-- Closed statement of `literalsTotal_general`. -/
 def Stmt.literalsTotal : Prop :=
@@ -143,9 +165,9 @@ def Stmt.imageAtoms : Prop :=
 def Stmt.bootExported : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
-    (st : Stages) (img obj : Image),
+    (st : Stages) (img obj : Image) (pc : isa.St → Nat),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img),
+    (agrees : DriverAgrees obj img) (booting : model.BootsAtExports pc),
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start
@@ -192,9 +214,9 @@ def Stmt.liftProject : Prop :=
 def Stmt.entries : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
-    (st : Stages) (img obj : Image),
+    (st : Stages) (img obj : Image) (pc : isa.St → Nat),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {input : FullSsa.Program}
+    (agrees : DriverAgrees obj img) (booting : model.BootsAtExports pc) {input : FullSsa.Program}
     (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
     ∃ linkedStart : ExportedCall → Process World → State World,
       ∀ call process native, model.boot obj call process native →
@@ -270,7 +292,17 @@ each a closed `Stmt.*` for every program. Every field is the general form of row
 already counts; the owner and the date are in `workflow-a.md` and the row in `General.stages.tsv`
 (lemma `<field>_all`). A field is discharged by proving `<field>_all : Stmt.<field>`; it is never
 assumed anywhere but as this structure, an explicit premise of `endToEnd_of_obligations` and
-`certifiedObligations_of_obligations`. -/
+`certifiedObligations_of_obligations`.
+
+**Not inhabitable today (R10).** Until the fields below change shape, `GeneralObligations` cannot be
+proved, so `endToEnd_of_obligations` / `certifiedObligations_of_obligations` are the composition
+only, not progress on the headline:
+* `literalsTotal` (`DECODE-LIT-TOTAL`, E1): false for a general program until the decoder fails
+  closed on a missing atom, a native record with flags > 1 and a map with unequal key / value counts;
+* `backendParts`: its `encodedOps` (`ENCODE-FUSED-SHAPE`, V1b, restated per `StepEncoded`, #1242)
+  and `redsSites` (`REDS-SITES-SOURCE`, A shape / E landing: `obj.redsSites` is not compared with
+  `img` by `DriverAgrees`) are false or unprovable as stated.
+Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
   /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
   missing atom, a native record with flags > 1 and a map with unequal key / value counts
@@ -294,8 +326,10 @@ structure GeneralObligations : Prop where
   liftProject : Stmt.liftProject
   /-- `OPT-ENTRY` (A loader model + D lifter entries). -/
   entries : Stmt.entries
-  /-- `LIFT-HOP` (D, Front C, G0 `liftHop_generic`). -/
+  /-- `LIFT-HOP` (D, Front C, G0 `liftHop_of_all`). -/
   liftHop : Stmt.liftHop
+  /-- `LIFT-REAL-NONEMPTY` (A / V5, 12-13 12:00): the run's lifter output is a `RealLift`. -/
+  realLift : Stmt.realLift
   /-- `P-LOWSEM-LINK` (D, C2: `lowHop_generic`). -/
   lowLinks : Stmt.lowLinks
   /-- `P-LOWSEM` (D, C2: `lowHop_generic`). -/
@@ -349,11 +383,11 @@ theorem sourceProjects_general (G : GeneralObligations) (run : CertifiedRun prod
 
 /-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
 theorem bootExported_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) :
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.BootsAtExports pc) :
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start :=
-  G.bootExported World isa model prod raw target witness st img obj run agrees
+  G.bootExported World isa model prod raw target witness st img obj pc run agrees booting
 
 /-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
 theorem exportsEntered_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
@@ -386,17 +420,19 @@ theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod ra
 call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
 initial state. -/
 theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {input : FullSsa.Program}
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.BootsAtExports pc)
+    {input : FullSsa.Program}
     (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
     ∃ linkedStart : ExportedCall → Process World → State World,
       ∀ call process native, model.boot obj call process native →
         ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
           linkedStart call process = State.initial s process call.args :=
-  G.entries World isa model prod raw target witness st img obj run agrees full
+  G.entries World isa model prod raw target witness st img obj pc run agrees booting full
 
 /-- The obligation field `liftHop` from `Stmt.liftHop`: `entries` fixes `linkedStart` at the
 lifter's initial state, and `liftProject` identifies the lifted program with `input`. -/
 theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
     {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
     (proj : LiftVertical.project lifted = input)
@@ -412,11 +448,13 @@ theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw ta
         SafeHop (FullSsa.step model.runtime (LiftVertical.project lifted))
           (LiftGuard.sourceStep model.runtime (LiftSourceNames.canonicalModules names raw))
           (linkedStart call process) start := by
-  intro plan raw' names prep projected call process native start booted sboot
+  intro plan raw' names' prep projected call process native start booted sboot
   obtain ⟨s, -, hs, hstart⟩ := entries call process native booted
   rw [hstart]
   exact G.liftHop World prod raw target witness st img run model.runtime model.link lifted linked
-    plan raw' names prep projected call process s start (proj ▸ hs) sboot
+    plan raw' names' prep projected
+    (G.realLift prod raw target witness st img run model.link names plan raw' names' prep projected)
+    interned call process s start (proj ▸ hs) sboot
 
 /-! ### The optimizer (workflow C): nothing is owed in the certified build -/
 
@@ -517,23 +555,25 @@ variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel 
 /-- **The open obligations of any certified compilation**, from the stage interfaces. -/
 theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj : Image}
     (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
-    (names : model.link.names = st.core.atom_table.val) :
+    (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
+    (booting : model.BootsAtExports reds.pc) :
     Nonempty (OpenObligations isa reds model block certifiedMode st witness img obj) := by
   obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
   obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
-  obtain ⟨linkedStart, entries⟩ := entries_general G run agrees inputLinks
+  obtain ⟨linkedStart, entries⟩ := entries_general G run agrees booting inputLinks
   obtain ⟨parts, rfl⟩ := backendParts_general (isa := isa) (reds := reds) (block := block) G run
     agrees lowLinks
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
     sourceProjects := sourceProjects_general G run names
-    bootExported := bootExported_general G run agrees
+    bootExported := bootExported_general G run agrees booting
     exportsEntered := exportsEntered_general G run agrees
     lifted := lifted
     liftLinks := liftLinks
     linkedStart := linkedStart
-    liftHop := liftHop_general G run liftLinks (liftProject_general G run liftLinks inputLinks) entries
+    liftHop := liftHop_general G run names interned liftLinks
+      (liftProject_general G run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
     liftProject := liftProject_general G run liftLinks inputLinks
@@ -545,11 +585,12 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
 /-- **Workflow A's theorem**: for every input, a certified driver run meets the end-to-end
 obligations, under the fixed premises and the stage interfaces only. -/
 theorem certified_obligations (G : GeneralObligations) {obj : Image} (fixed : FixedModel prod target)
+    (interned : model.InternedAtomsAgree) (booting : model.BootsAtExports reds.pc)
     (ran : prod.driver raw target witness = some obj) :
     Nonempty (EndToEndObligations isa reds model block prod raw target witness obj) :=
   ⟨{ driver := fixed.driverChecked raw witness obj
      compilation := fun st img run agrees names =>
-       Classical.choice (openObligations_general G run agrees names) }⟩
+       Classical.choice (openObligations_general G run agrees names interned booting) }⟩
 
 end Master
 
@@ -560,11 +601,12 @@ def Stmt.certifiedObligations : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
-    (obj : Image), FixedModel prod target → prod.driver raw target witness = some obj →
+    (obj : Image), FixedModel prod target → model.InternedAtomsAgree → model.BootsAtExports reds.pc →
+    prod.driver raw target witness = some obj →
     Nonempty (EndToEndObligations isa reds model block prod raw target witness obj)
 
 theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.certifiedObligations :=
-  fun _ _ _ _ _ _ _ _ _ _ fixed ran => certified_obligations G fixed ran
+  fun _ _ _ _ _ _ _ _ _ _ fixed interned booting ran => certified_obligations G fixed interned booting ran
 
 /-! ## The headline statement
 
@@ -594,8 +636,8 @@ theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : BeamcCore.Opt.witness.ProgramWitness} {obj : Image}
     (G : GeneralObligations) (fixed : FixedModel prod target) (coherent : model.Coherent)
-    (interned : model.InternedAtomsAgree) (loads : model.link.names = obj.atoms)
-    (ran : prod.driver raw target witness = some obj) :
+    (interned : model.InternedAtomsAgree) (booting : model.BootsAtExports reds.pc)
+    (loads : model.link.names = obj.atoms) (ran : prod.driver raw target witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := fixed.driverChecked raw witness obj ran
@@ -606,7 +648,7 @@ theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
     loads.trans (agrees.2.2.2.1.trans (imageAtoms_general G run))
   obtain ⟨obligations⟩ :=
     openObligations_general (isa := isa) (reds := reds) (model := model) (block := block) G run agrees
-      names
+      names interned booting
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
     (inFragment_general (model := model) G run names)
     interned names obligations
@@ -646,14 +688,14 @@ theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
         rw [booted]
         exact b.boot_nonempty process accepted found,
       endToEnd_generic (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod
-        G fixed coherent interned loads ran⟩,
+        G fixed coherent interned booting loads ran⟩,
    fun _ obj model prod _ _ _ fixed coherent interned booting loads ran =>
     ⟨fun _ process _ accepted found => by
         obtain ⟨b, booted⟩ := booting
         rw [booted]
         exact b.boot_nonempty process accepted found,
       endToEnd_generic (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod
-        G fixed coherent interned loads ran⟩⟩
+        G fixed coherent interned booting loads ran⟩⟩
 
 end Headline
 
