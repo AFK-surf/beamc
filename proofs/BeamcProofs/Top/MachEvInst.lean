@@ -136,6 +136,10 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   retAddrInj : ∀ g k g' k', i.prog.retAddr g k = i.prog.retAddr g' k' → g = g' ∧ k = k'
   retAddrBoot : ∀ g k, i.prog.retAddr g k ≠ i.prog.entryRet
   retAddrNotEntry : ∀ g k, i.prog.funcAt (i.prog.retAddr g (k + 1)) = none
+  /-- Layout (V2, for `machSim`'s `TailJmpInd` to `beamc_xret`): the runtime's `beamc_xret` stub
+  is not an x-entry and not address 0 (F0's `xretNe`). -/
+  xretNotEntry : i.prog.funcAt i.prog.xret = none
+  xretNe : i.prog.xret ≠ 0
   /-- `funcAt` resolves exactly one x-entry per selected function. -/
   entryAddr : ∃ entry : Nat → BitVec 64,
     (∀ g, g < st.mach.functions.val.length → i.prog.funcAt (entry g) = some g) ∧
