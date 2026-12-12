@@ -119,15 +119,59 @@ theorem check_instrs_loop_table {m : BeamModule} {defined : Slice Bool} :
       have next := add_one_val hi1
       exact ih a1 c1 err i1 arity' count' (by omega) h (check_instr_entry_table hr held)
 
+theorem check_instrs_loop_len {m : BeamModule} {defined : Slice Bool} :
+    ∀ (k : Nat) (arity : Slice Std.U32) (count : Std.U32) (err : Option CompileError)
+      (i : Usize) (arity' : Slice Std.U32) (count' : Std.U32),
+      m.code.val.length - i.val = k →
+      beam.validate.check_instrs_loop m defined arity count err i = ok (arity', count', none) →
+      arity'.val.length = arity.val.length := by
+  intro k
+  induction k with
+  | zero =>
+    intro arity count err i arity' count' hn h
+    have hge : ¬ i < alloc.vec.Vec.len m.code := by
+      intro lt
+      have : i.val < (alloc.vec.Vec.len m.code).val := lt
+      rw [alloc.vec.Vec.len_val] at this; simp only [alloc.vec.Vec.length] at this; omega
+    unfold beam.validate.check_instrs_loop at h
+    simp only [hge, ↓reduceIte] at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -, -⟩ := e
+    rfl
+  | succ k ih =>
+    intro arity count err i arity' count' hn h
+    have hlt : i < alloc.vec.Vec.len m.code := by
+      show i.val < (alloc.vec.Vec.len m.code).val
+      rw [alloc.vec.Vec.len_val]; simp only [alloc.vec.Vec.length]; omega
+    unfold beam.validate.check_instrs_loop at h
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨⟨r, a1⟩, hr, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    cases r with
+    | Err ce =>
+      try simp only at h
+      unfold beam.validate.check_instrs_loop at h
+      simp at h
+    | Ok b =>
+      try simp only at h
+      obtain ⟨c1, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      obtain ⟨i1, hi1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      have next := add_one_val hi1
+      rw [ih a1 c1 err i1 arity' count' (by omega) h]
+      rcases check_instr_table hr with rfl | ⟨_, _, _, _, _, _, _, _, _, _, _, updated⟩
+      · rfl
+      · rw [update_val updated, List.length_set]
+
 /-- **The entry-arity table `check_code` returns is explained by the module's `func_info`s.** -/
 theorem check_code_table {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
-    (h : beam.validate.check_code m = ok (.Ok ea)) : EntryTable m ea.val := by
+    (h : beam.validate.check_code m = ok (.Ok ea)) :
+    EntryTable m ea.val ∧ ea.val.length = (UScalar.cast .Usize m.label_count).val := by
   unfold beam.validate.check_code at h
   obtain ⟨r, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
   obtain ⟨cf, hcf, h⟩ := (bind_tc_ok_iff _ _ _).mp h
   rcases branch_ok_cases hcf with ⟨v, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
   · try dsimp only at h
-    obtain ⟨i, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    obtain ⟨i, hi, h⟩ := (bind_tc_ok_iff _ _ _).mp h
     obtain ⟨d0, hd0, h⟩ := (bind_tc_ok_iff _ _ _).mp h
     obtain ⟨⟨s, back⟩, hsb, h⟩ := (bind_tc_ok_iff _ _ _).mp h
     have hp : (s, back) = alloc.vec.Vec.deref_mut d0 := (Result.ok_injective hsb).symm
@@ -164,8 +208,18 @@ theorem check_code_table {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
             simp [List.getElem?_replicate] at at''
             exact absurd at''.2.symm ne
           have final := check_instrs_loop_table _ s 0#u32 none 0#usize a1 fc rfl hloop zero
+          have lenFinal := check_instrs_loop_len _ s 0#u32 none 0#usize a1 fc rfl hloop
           rw [← e, hback]
-          first | exact final | simpa [alloc.vec.Vec.deref_mut, alloc.vec.Vec.slice] using final
+          refine ⟨?_, ?_⟩
+          · first | exact final | simpa [alloc.vec.Vec.deref_mut, alloc.vec.Vec.slice] using final
+          · have iv : i = UScalar.cast .Usize m.label_count := (Result.ok_injective hi).symm
+            subst iv
+            rw [hs] at lenFinal
+            have d0len : d0.val.length = (UScalar.cast .Usize m.label_count).val := by
+              rw [hd0']; simp [alloc.vec.Vec.new, List.resize]
+            have l2 : a1.val.length = d0.val.length := lenFinal
+            show a1.val.length = (UScalar.cast .Usize m.label_count).val
+            rw [l2]; exact d0len
       · exact absurd h (from_residual_ne_ok _ _ _)
     · exact absurd h (from_residual_ne_ok _ _ _)
   · exact absurd h (from_residual_ne_ok _ _ _)
@@ -232,7 +286,7 @@ theorem validate_exports {m : BeamModule} (h : beam.validate.validate_module m =
       obtain ⟨r2, hr2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       obtain ⟨cf2, hcf2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       rcases branch_ok_cases hcf2 with ⟨v2, rfl, rfl⟩ | ⟨e2, rfl, rfl⟩
-      · refine ⟨ea, check_code_table hr, ?_, by cases v2; exact hr2⟩
+      · refine ⟨ea, (check_code_table hr).1, ?_, by cases v2; exact hr2⟩
         -- `check_entry_tables`: no bad export
         unfold beam.validate.check_entry_tables at hr1
         obtain ⟨out, hout, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1

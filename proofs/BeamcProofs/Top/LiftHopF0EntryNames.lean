@@ -33,6 +33,7 @@ theorem label_of_none_past {m : BeamModule} {i1 : Usize} {l : U32}
     simpa [alloc.vec.Vec.length] using this
   · simp at h
 
+set_option maxHeartbeats 1000000 in
 /-- The loop of `entry_names` keeps `NamesInv`; at its end every `func_info` has been seen. -/
 theorem entry_names_loop_inv {m : BeamModule} :
     ∀ (K : Nat) (names : alloc.vec.Vec U32) (i4 : Usize) (out : alloc.vec.Vec U32),
@@ -42,12 +43,12 @@ theorem entry_names_loop_inv {m : BeamModule} :
         m.line_files m.meta_chunk m.attr_chunk m.cinf_chunk m.on_load m.nifs m.code_format names i4 =
           ok out →
       NamesInv m names.val i4.val →
-      ∀ (l : Nat) (v : U32), out.val[l]? = some v →
+      out.val.length = names.val.length ∧ ∀ (l : Nat) (v : U32), out.val[l]? = some v →
         (v = core.num.U32.MAX ∧ ∀ i w, ¬ EntryAt m i l w) ∨ ∃ i, EntryAt m i l v := by
   intro K
   induction K with
   | zero =>
-    intro names i4 out hK h inv l v at'
+    intro names i4 out hK h inv
     unfold beam.validate.entry_names_loop at h
     obtain ⟨i5, hi5, h⟩ := (bind_ok_iff _ _ _).mp h
     have n5 := add_one_val hi5
@@ -57,6 +58,7 @@ theorem entry_names_loop_inv {m : BeamModule} :
       rw [alloc.vec.Vec.len_val] at this; simp only [alloc.vec.Vec.length] at this; omega
     simp only [hge, ↓reduceIte] at h
     obtain rfl := Result.ok_injective h
+    refine ⟨rfl, fun l v at' => ?_⟩
     rcases inv l v at' with ⟨hmax, none⟩ | ⟨i, _, e⟩
     · left
       refine ⟨hmax, fun i w e => ?_⟩
@@ -67,7 +69,7 @@ theorem entry_names_loop_inv {m : BeamModule} :
         omega
     · exact .inr ⟨i, e⟩
   | succ K ih =>
-    intro names i4 out hK h inv l v at'
+    intro names i4 out hK h inv
     unfold beam.validate.entry_names_loop at h
     obtain ⟨i5, hi5, h⟩ := (bind_ok_iff _ _ _).mp h
     have n5 := add_one_val hi5
@@ -139,47 +141,54 @@ theorem entry_names_loop_inv {m : BeamModule} :
           rw [codeAt] at insAt
           obtain rfl := Option.some.inj insAt
           exact notFi op
-      apply ih names1 i5 out (by omega) h ?_ l v at'
-      intro l2 v2 at2
-      rcases step with ⟨rfl, noWrite⟩ | ⟨l1, w1, e1, inside, set⟩
-      · rcases inv l2 v2 at2 with ⟨hmax, none⟩ | ⟨i, lt, e⟩
-        · left
-          refine ⟨hmax, fun i lt w e => ?_⟩
-          rcases Nat.lt_or_ge i i4.val with lt' | ge
-          · exact none i lt' w e
-          · have : i = i4.val := by omega
-            subst this
-            have inside2 : l2 < names1.val.length := (List.getElem?_eq_some_iff.mp at2).1
-            exact noWrite l2 w inside2 e
-        · exact .inr ⟨i, by omega, e⟩
-      · rw [set, List.getElem?_set] at at2
-        by_cases same : l1 = l2
-        · rw [if_pos same] at at2
-          subst same
-          have : v2 = w1 := by
-            simp at at2
-            first | exact at2.symm | exact at2.2.symm
-          subst this
-          exact .inr ⟨i4.val, by omega, e1⟩
-        · rw [if_neg same] at at2
-          rcases inv l2 v2 at2 with ⟨hmax, none⟩ | ⟨i, lt, e⟩
+      have names1Len : names1.val.length = names.val.length := by
+        rcases step with ⟨rfl, _⟩ | ⟨_, _, _, _, set⟩
+        · rfl
+        · rw [set, List.length_set]
+      have inv1 : NamesInv m names1.val i5.val := by
+        intro l2 v2 at2
+        rcases step with ⟨rfl, noWrite⟩ | ⟨l1, w1, e1, inside, set⟩
+        · rcases inv l2 v2 at2 with ⟨hmax, none⟩ | ⟨i, lt, e⟩
           · left
             refine ⟨hmax, fun i lt w e => ?_⟩
             rcases Nat.lt_or_ge i i4.val with lt' | ge
             · exact none i lt' w e
             · have : i = i4.val := by omega
               subst this
-              obtain ⟨_, a1, _, _, j1, l1', j1v, lab1, l1v⟩ := e1
-              obtain ⟨_, a2, _, _, j2, l2', j2v, lab2, l2v⟩ := e
-              have : j1 = j2 := UScalar.eq_of_val_eq (by omega)
-              subst this
-              rw [lab1] at lab2
-              have := Option.some.inj (Result.ok_injective lab2)
-              subst this
-              exact same (l1v.symm.trans l2v)
+              have inside2 : l2 < names1.val.length := (List.getElem?_eq_some_iff.mp at2).1
+              exact noWrite l2 w inside2 e
           · exact .inr ⟨i, by omega, e⟩
+        · rw [set, List.getElem?_set] at at2
+          by_cases same : l1 = l2
+          · rw [if_pos same] at at2
+            subst same
+            have : v2 = w1 := by
+              simp at at2
+              first | exact at2.symm | exact at2.2.symm
+            subst this
+            exact .inr ⟨i4.val, by omega, e1⟩
+          · rw [if_neg same] at at2
+            rcases inv l2 v2 at2 with ⟨hmax, none⟩ | ⟨i, lt, e⟩
+            · left
+              refine ⟨hmax, fun i lt w e => ?_⟩
+              rcases Nat.lt_or_ge i i4.val with lt' | ge
+              · exact none i lt' w e
+              · have : i = i4.val := by omega
+                subst this
+                obtain ⟨_, a1, _, _, j1, l1', j1v, lab1, l1v⟩ := e1
+                obtain ⟨_, a2, _, _, j2, l2', j2v, lab2, l2v⟩ := e
+                have : j1 = j2 := UScalar.eq_of_val_eq (by omega)
+                subst this
+                rw [lab1] at lab2
+                have := Option.some.inj (Result.ok_injective lab2)
+                subst this
+                exact same (l1v.symm.trans l2v)
+            · exact .inr ⟨i, by omega, e⟩
+      have r := ih names1 i5 out (by omega) h inv1
+      exact ⟨r.1.trans names1Len, r.2⟩
     · rename_i ge
       obtain rfl := Result.ok_injective h
+      refine ⟨rfl, fun l v at' => ?_⟩
       rcases inv l v at' with ⟨hmax, none⟩ | ⟨i, _, e⟩
       · left
         refine ⟨hmax, fun i w e => ?_⟩
