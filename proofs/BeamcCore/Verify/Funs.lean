@@ -2934,6 +2934,37 @@ def encode.native.flow.reg_dead_after
       else ok false
   else ok false
 
+/-- [beamc_core::encode::prim_table::{beamc_core::encode::prim_table::PrimTable}::local_id]:
+    Source: 'crates/beamc-core/src/encode/prim_table.rs' -/
+def encode.prim_table.PrimTable.local_id
+  (self : encode.prim_table.PrimTable) (fi : Std.Usize) («local» : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  let i ← fi + 1#usize
+  let i1 := alloc.vec.Vec.len self.starts
+  if i >= i1
+  then ok none
+  else
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        self.starts fi
+    let i3 ← lift (UScalar.cast .Usize «local»)
+    let k ← i2 + i3
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        self.starts i
+    if k >= i4
+    then ok none
+    else
+      let i5 := alloc.vec.Vec.len self.ids
+      if k >= i5
+      then ok none
+      else
+        let i6 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            self.ids k
+        ok (some i6)
+
 /-- [beamc_core::encode::thunk_calls::thunk_call]:
     Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
 def encode.thunk_calls.thunk_call
@@ -6091,85 +6122,100 @@ def encode.verify.check_prim
     let ce ← encode.verify.verr (toStr "primitive descriptor out of range")
     ok (core.result.Result.Err ce, w)
   else
-    if id >= w.prim_rows
-    then
-      let ce ← encode.verify.verr (toStr "primitive ID out of range")
+    let o ← encode.prim_table.PrimTable.local_id prims fi «local»
+    match o with
+    | none =>
+      let ce ← encode.verify.verr (toStr "primitive descriptor out of range")
       ok (core.result.Result.Err ce, w)
-    else
-      let i2 ← w.prim_base + 8#usize
-      let i3 ← lift (UScalar.cast .Usize id)
-      let i4 ← 16#usize * i3
-      let row ← i2 + i4
-      let s := alloc.vec.Vec.deref out.rodata
-      let opcode ← encode.verify.rd32 s row
-      let s1 := alloc.vec.Vec.deref out.rodata
-      let i5 ← row + 4#usize
-      let poff ← encode.verify.rd32 s1 i5
-      let s2 := alloc.vec.Vec.deref out.rodata
-      let i6 ← row + 8#usize
-      let plen ← encode.verify.rd32 s2 i6
-      let i7 ← lift (UScalar.cast .Usize «local»)
-      let po ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.PrimOp)
-          f.prims i7
-      let (want_op, want) ←
-        encode.serialize_prim po (alloc.vec.Vec.new Std.U8)
-      match opcode with
-      | none =>
-        let ce ← encode.verify.verr (toStr "primitive table truncated")
+    | some want =>
+      if id != want
+      then
+        let ce ←
+          encode.verify.verr (toStr "primitive ID differs from the table")
         ok (core.result.Result.Err ce, w)
-      | some o =>
-        match poff with
-        | none =>
-          let ce ← encode.verify.verr (toStr "primitive table truncated")
+      else
+        if id >= w.prim_rows
+        then
+          let ce ← encode.verify.verr (toStr "primitive ID out of range")
           ok (core.result.Result.Err ce, w)
-        | some po1 =>
-          match plen with
+        else
+          let i2 ← w.prim_base + 8#usize
+          let i3 ← lift (UScalar.cast .Usize id)
+          let i4 ← 16#usize * i3
+          let row ← i2 + i4
+          let s := alloc.vec.Vec.deref out.rodata
+          let opcode ← encode.verify.rd32 s row
+          let s1 := alloc.vec.Vec.deref out.rodata
+          let i5 ← row + 4#usize
+          let poff ← encode.verify.rd32 s1 i5
+          let s2 := alloc.vec.Vec.deref out.rodata
+          let i6 ← row + 8#usize
+          let plen ← encode.verify.rd32 s2 i6
+          let i7 ← lift (UScalar.cast .Usize «local»)
+          let po ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.PrimOp) f.prims i7
+          let (want_op, want1) ←
+            encode.serialize_prim po (alloc.vec.Vec.new Std.U8)
+          match opcode with
           | none =>
             let ce ← encode.verify.verr (toStr "primitive table truncated")
             ok (core.result.Result.Err ce, w)
-          | some pl =>
-            let i8 ← lift (UScalar.cast .Usize w.prim_rows)
-            let i9 ← 16#usize * i8
-            let i10 ← i2 + i9
-            let i11 ← lift (UScalar.cast .Usize po1)
-            let blob ← i10 + i11
-            if o != want_op
-            then
-              let ce ←
-                encode.verify.verr (toStr "primitive descriptor differs")
+          | some o1 =>
+            match poff with
+            | none =>
+              let ce ← encode.verify.verr (toStr "primitive table truncated")
               ok (core.result.Result.Err ce, w)
-            else
-              let i12 ← lift (UScalar.cast .Usize pl)
-              let i13 := alloc.vec.Vec.len want
-              if i12 != i13
-              then
+            | some po1 =>
+              match plen with
+              | none =>
                 let ce ←
-                  encode.verify.verr (toStr "primitive descriptor differs")
+                  encode.verify.verr (toStr "primitive table truncated")
                 ok (core.result.Result.Err ce, w)
-              else
-                let i14 := alloc.vec.Vec.len want
-                let i15 ← blob + i14
-                let i16 := alloc.vec.Vec.len out.rodata
-                if i15 > i16
+              | some pl =>
+                let i8 ← lift (UScalar.cast .Usize w.prim_rows)
+                let i9 ← 16#usize * i8
+                let i10 ← i2 + i9
+                let i11 ← lift (UScalar.cast .Usize po1)
+                let blob ← i10 + i11
+                if o1 != want_op
                 then
                   let ce ←
                     encode.verify.verr (toStr "primitive descriptor differs")
                   ok (core.result.Result.Err ce, w)
                 else
-                  let same ←
-                    encode.verify.check_prim_loop out.rodata want blob true
-                      0#usize
-                  if same
+                  let i12 ← lift (UScalar.cast .Usize pl)
+                  let i13 := alloc.vec.Vec.len want1
+                  if i12 != i13
                   then
-                    let i17 ← Array.index_usize w.stats 3#usize
-                    let i18 ← i17 + 1#u64
-                    let a ← Array.update w.stats 3#usize i18
-                    ok (core.result.Result.Ok (), { w with stats := a })
-                  else
                     let ce ←
-                      encode.verify.verr (toStr "primitive payload differs")
+                      encode.verify.verr (toStr "primitive descriptor differs")
                     ok (core.result.Result.Err ce, w)
+                  else
+                    let i14 := alloc.vec.Vec.len want1
+                    let i15 ← blob + i14
+                    let i16 := alloc.vec.Vec.len out.rodata
+                    if i15 > i16
+                    then
+                      let ce ←
+                        encode.verify.verr (toStr
+                          "primitive descriptor differs")
+                      ok (core.result.Result.Err ce, w)
+                    else
+                      let same ←
+                        encode.verify.check_prim_loop out.rodata want1 blob
+                          true 0#usize
+                      if same
+                      then
+                        let i17 ← Array.index_usize w.stats 3#usize
+                        let i18 ← i17 + 1#u64
+                        let a ← Array.update w.stats 3#usize i18
+                        ok (core.result.Result.Ok (), { w with stats := a })
+                      else
+                        let ce ←
+                          encode.verify.verr (toStr
+                            "primitive payload differs")
+                        ok (core.result.Result.Err ce, w)
 
 /-- [beamc_core::encode::verify::a64::field_prim]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -28959,15 +29005,14 @@ def encode.verify.finish_walk_sites
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let r2 ← encode.verify.check_reloc_cover prog out wit.prims m
+          let (r2, m1) ← encode.verify.check_xret prog out wit.prims m is_a64
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let (r3, m1) ←
-              encode.verify.check_xret prog out wit.prims m is_a64
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let r3 ← encode.verify.check_reloc_cover prog out wit.prims m1
             let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
             match cf3 with
-            | core.ops.control_flow.ControlFlow.Continue val =>
+            | core.ops.control_flow.ControlFlow.Continue _ =>
               let r4 ← encode.verify.check_tails prog out wit.prims m1
               let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
               match cf4 with
@@ -29412,30 +29457,37 @@ def encode.verify.walk_bases
   (out : encode.CompiledProgram) :
   Result (core.result.Result (Std.U32 × Std.Usize × Std.U32) BeamcCore.Opt.CompileError)
   := do
-  let o ← encode.verify.find_symbol out beamc_core.abi.SYM_XRET
-  match o with
-  | none =>
-    let ce ← encode.verify.verr (toStr "missing beamc_xret")
+  let i := alloc.vec.Vec.len out.text
+  let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if i > i1
+  then
+    let ce ← encode.verify.verr (toStr ".text larger than 4 GiB")
     ok (core.result.Result.Err ce)
-  | some i =>
-    let ds ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        encode.DefinedSymbol) out.symbols i
-    let o1 ← encode.verify.find_symbol out beamc_core.abi.SYM_PRIM_TABLE
-    match o1 with
-    | none => ok (core.result.Result.Ok (ds.offset, 0#usize, 0#u32))
-    | some i1 =>
-      let ds1 ←
+  else
+    let o ← encode.verify.find_symbol out beamc_core.abi.SYM_XRET
+    match o with
+    | none =>
+      let ce ← encode.verify.verr (toStr "missing beamc_xret")
+      ok (core.result.Result.Err ce)
+    | some i2 =>
+      let ds ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.DefinedSymbol) out.symbols i1
-      let b ← lift (UScalar.cast .Usize ds1.offset)
-      let s := alloc.vec.Vec.deref out.rodata
-      let o2 ← encode.verify.rd32 s b
-      match o2 with
-      | none =>
-        let ce ← encode.verify.verr (toStr "primitive table truncated")
-        ok (core.result.Result.Err ce)
-      | some c => ok (core.result.Result.Ok (ds.offset, b, c))
+          encode.DefinedSymbol) out.symbols i2
+      let o1 ← encode.verify.find_symbol out beamc_core.abi.SYM_PRIM_TABLE
+      match o1 with
+      | none => ok (core.result.Result.Ok (ds.offset, 0#usize, 0#u32))
+      | some i3 =>
+        let ds1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            encode.DefinedSymbol) out.symbols i3
+        let b ← lift (UScalar.cast .Usize ds1.offset)
+        let s := alloc.vec.Vec.deref out.rodata
+        let o2 ← encode.verify.rd32 s b
+        match o2 with
+        | none =>
+          let ce ← encode.verify.verr (toStr "primitive table truncated")
+          ok (core.result.Result.Err ce)
+        | some c => ok (core.result.Result.Ok (ds.offset, b, c))
 
 /-- [beamc_core::encode::verify::walk_chunk]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'

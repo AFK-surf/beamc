@@ -192,6 +192,11 @@ theorem kb_check_prim {prog out prims w fi loc id res}
   vbk_bnd; vbk_bnd
   vbk_spl
   · vbk_efin
+  vbk_bnd
+  vbk_spl
+  · vbk_efin
+  vbk_spl
+  · vbk_efin
   vbk_spl
   · vbk_efin
   repeat vbk_bnd

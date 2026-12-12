@@ -1157,8 +1157,8 @@ theorem finish_sbf (P : Std.U32 × Std.U32 × Std.U32 → Prop) {prog : mach.Phy
   vsplit
   chk u0
   chk u1
-  chk u2
   chk2 val m1
+  chk u2
   chk u4
   chk u5
   chk u6
