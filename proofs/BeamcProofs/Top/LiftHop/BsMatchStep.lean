@@ -233,4 +233,39 @@ theorem piece_values_step {World : Type} {runtime : Runtime World} {source : Lif
   rw [setup.stack]
   exact saved
 
+/-- `prim1` allocates one value and appends its primitive row to the active row. -/
+theorem prim1_shape {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {ty : ssa.ValType} {id : ssa.ValId} {current : U32} {row : ssa.SsaBlock}
+    (run : FnLift.prim1 state op args ty none = ok (id, after))
+    (fits : state.val_types.val.length < 2 ^ 32)
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
+    ∃ (nextRow : ssa.SsaBlock) (dsts : alloc.vec.Vec ssa.ValId),
+      after = { state with val_types := after.val_types, blocks := after.blocks } ∧
+      after.val_types.val = state.val_types.val ++ [ty] ∧ id.val = state.val_types.val.length ∧
+      after.blocks.val[current.val]? = some nextRow ∧ dsts.val = [id] ∧
+      nextRow.instrs.val = row.instrs.val ++ [.Prim dsts op args none] := by
+  unfold FnLift.prim1 at run
+  obtain ⟨⟨dst, allocated⟩, fresh, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨instruction, made, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨emitted, emitRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  obtain ⟨allocatedEq, types, number⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape fresh fits
+  obtain ⟨emittedEq, blocks⟩ := LiftLiteral.emit_fields emitRun
+  have activeAllocated : allocated.cur = some current := by rw [allocatedEq]; exact active
+  rw [activeAllocated] at blocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := blocks
+  have sameBlocks : allocated.blocks = state.blocks := by rw [allocatedEq]
+  rw [sameBlocks, rowAt] at found
+  obtain rfl := Option.some.inj found
+  have inside := (List.getElem?_eq_some_iff.mp rowAt).1
+  simp only [ssa.lift.result_primitive, alloc.vec.Vec.with_capacity, bind_ok] at made
+  obtain ⟨dsts, pushed, made⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp made
+  have dstsVal := BeamcProofs.Ssa.push_ok _ _ _ pushed
+  cases Result.ok_injective made
+  refine ⟨{ row with instrs }, dsts, ?_, ?_, number, ?_, by simpa using dstsVal, appended⟩
+  · rw [emittedEq, allocatedEq]
+  · rw [emittedEq]; exact types
+  · rw [updated, sameBlocks]
+    simp [inside]
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
