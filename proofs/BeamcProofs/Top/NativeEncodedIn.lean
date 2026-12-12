@@ -248,7 +248,40 @@ def EncodedInX86 : Prop :=
       X86EnvLayout (fnOps prog i) out.text.val out.relocs.val (encAddr out addrs i)
         (X86EnvOk prog out w i) (x86SymLitName prog) (x86XSymAddr out)
 
-/-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
+open BeamcProofs.A64 in
+/-- **The env ops' layout on AArch64** (ENC-IN, third part): a block under `EffPre ∧ envOk m.env`
+for `DivRem` (`sdiv` + `msub`), `FloatNeg` and `PrimDesc` (`mov_imm` of the global id); every
+`LeaSym` (literal, x-entry or `beamc_xret`) is `adrp` + `add` with its `AArch64AdrpPage21` /
+`AArch64AddLo12` relocations (`aarch64.rs:1019`, all resolved by the linker; run by
+ISA-DATA-RELOC). -/
+structure A64EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : List Reloc)
+    (addr : Nat → Nat) (envOk : MachConsts → Prop) (symName : mach.SymRef → String) : Prop where
+  block : ∀ k op, ops[k]? = some op → EnvEffectOp op → (∀ d sym, op ≠ .LeaSym d sym) → ∃ ws,
+    CodeAt code (addr k) ws ∧ addr (k + 1) = addr k + 4 * ws.length ∧
+      BlockInA64 ws (effOp op) (fun m => EffPre op m ∧ envOk m.env)
+  leaSym : ∀ k d sym, ops[k]? = some (.LeaSym d sym) → ∃ (w1 w2 : BitVec 32) (lo : BitVec 2)
+    (hi : BitVec 19) (imm12 : BitVec 12),
+    CodeAt code (addr k) [w1, w2] ∧
+    decodeA64 w1 = some (.adr true (d.bv.setWidth 5) lo hi) ∧
+    decodeA64 w2 = some (.addSubImm false false false (d.bv.setWidth 5) (d.bv.setWidth 5) imm12) ∧
+    (∃ rr ∈ relocs, rr.offset.val = addr k ∧ rr.symbol = symName sym ∧
+      rr.kind = .AArch64AdrpPage21 ∧ rr.addend.val = 0) ∧
+    (∃ rr ∈ relocs, rr.offset.val = addr k + 4 ∧ rr.symbol = symName sym ∧
+      rr.kind = .AArch64AddLo12 ∧ rr.addend.val = 0) ∧
+    addr (k + 1) = addr k + 8
+
+/-- **The AArch64 configuration of function `i`'s constants**: the `DivRem` expansion
+(`a64_divrem_block`), `FloatNeg` (`a64_emit_floatNeg`) and each local primitive descriptor's global
+id (`wit.prims`, as on x86-64). The symbols' addresses are the linker's (ISA-DATA-RELOC). -/
+def A64EnvOk (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (i : Nat)
+    (env : MachConsts) : Prop :=
+  env.div = some ⟨17, 15, false⟩ ∧ env.fneg = some ⟨none⟩ ∧
+    ∀ l : Std.U32, l.val < (((prog.functions.val[i]?).map (·.prims.val.length)).getD 0) →
+      env.prims l = (((w.prims.ids.val[((w.prims.starts.val[i]?).map (·.val)).getD 0 + l.val]?).map
+        (·.bv.setWidth 64)).getD 0)
+
+/-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves: the local
+layout of the non-env ops, the site clause and step size of `SiteOp`s, the env layout. -/
 def EncodedInA64 : Prop :=
   ∀ (prog : mach.PhysMachProgram) (out : encode.CompiledProgram) (w : encode.EncodeWitness)
     (reds : alloc.vec.Vec (Std.U32 × Std.U32)) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -256,11 +289,16 @@ def EncodedInA64 : Prop :=
     out.target ≠ .LinuxX86_64 → NarrowKinds w →
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
-      A64LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (fun _ => none) (fun _ => True) ∧
-      ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+      A64LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (fun _ => none)
+        (NotEnvAt (fnOps prog i)) ∧
+      (∀ k op, (fnOps prog i)[k]? = some op → SiteOp op →
         A64SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (encAddr out addrs i k) op
-          (fnMask prog i)
-
-
+          (fnMask prog i)) ∧
+      (∀ k op r, (fnOps prog i)[k]? = some op → SiteOp op →
+        encode.aarch64.emit_op ⟨alloc.vec.Vec.new _⟩ (a64OpsStateMask (fnMask prog i)) (oneOp op)
+          0#usize 0#u32 = .ok r →
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + r.2.1.buf.val.length) ∧
+      A64EnvLayout (fnOps prog i) out.text.val out.relocs.val (encAddr out addrs i)
+        (A64EnvOk prog w i) (x86SymLitName prog)
 
 end BeamcProofs.Top
