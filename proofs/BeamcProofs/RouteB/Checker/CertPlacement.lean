@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Shared.FunctionEdit
 import BeamcProofs.Opt.Extracted.CoreToFullSsaLink
 import BeamcProofs.Opt.FullPassSound.Gvn.LoweringSubstitution
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtRelocate
+import BeamcProofs.Opt.Extracted.RelocatedCodeRows
 
 /-!
 # `CERT-OPT`: where the functions land after a certified optimization (LV, 12-12)
@@ -43,17 +44,15 @@ theorem blockPc_add_base (f : ssa.SsaFunction) (base row : Nat) :
     blockPc f base row = base + blockPc f 0 row :=
   BeamcProofs.Opt.FullPassSound.reference_blockPc_add_base f base row
 
-/-- `pc` is in the placed function's interval, or is its entry. -/
-def Covers (x : ssa.SsaFunction × Nat) (pc : Nat) : Prop := x.2 ≤ pc ∧ (pc < fend x ∨ pc = x.2)
-
-instance (x : ssa.SsaFunction × Nat) (pc : Nat) : Decidable (Covers x pc) := by
-  unfold Covers; infer_instance
-
-/-- The PC map between two placements of one module: the first function whose interval (or
-entry) covers `pc` translates it to its counterpart. -/
-def relocPc : List (ssa.SsaFunction × Nat) → List (ssa.SsaFunction × Nat) → Nat → Nat
-  | x :: xs, y :: ys, pc => if Covers x pc then y.2 + (pc - x.2) else relocPc xs ys pc
-  | _, _, pc => pc
+/-- The PC map between two placements of one module, whose remaining functions start at `s`
+(input) and `s'` (output). A PC in a function's interval keeps its offset from the function's
+base, clamped to the counterpart's last row; past every function it keeps its offset from the
+end. The map is monotone (`relocPc_mono`), and a translation on unchanged functions. -/
+def relocPc : List (ssa.SsaFunction × Nat) → List (ssa.SsaFunction × Nat) → Nat → Nat → Nat → Nat
+  | x :: xs, y :: ys, s, s', pc =>
+    if pc < fend x then y.2 + min (pc - x.2) (fend y - y.2 - 1)
+    else relocPc xs ys (fend x) (fend y) pc
+  | _, _, s, s', pc => s' + (pc - s)
 
 theorem place_cons (f : ssa.SsaFunction) (rest : List ssa.SsaFunction) (pc : Nat) :
     placeFunctions (f :: rest) pc = (f, pc) :: placeFunctions rest (blockPc f pc f.blocks.val.length) :=
@@ -93,34 +92,114 @@ theorem place_forall₂ {l l' : List ssa.SsaFunction} (paired : List.Forall₂ S
     rw [place_cons, place_cons]
     exact .cons head (ih _ _)
 
-/-- **The translation of a paired placement.** For a positionally paired `(x, y)` whose interval
-(or entry) covers `pc`, the map sends `pc` to the same offset from `y`'s base. -/
+theorem fend_cons (f : ssa.SsaFunction) (s : Nat) : fend (f, s) = blockPc f s f.blocks.val.length := rfl
+
+/-- **The map at a paired placement.** For a positionally paired `(x, y)` whose interval holds
+`pc`, the map keeps `pc`'s offset, clamped to `y`'s last row. -/
 theorem relocPc_place {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l')
-    (nonempty : ∀ f ∈ l, 0 < f.blocks.val.length) (b b' pc : Nat)
-    {x y : ssa.SsaFunction × Nat} (pair : (x, y) ∈ (placeFunctions l b).zip (placeFunctions l' b'))
-    (covers : Covers x pc) :
-    relocPc (placeFunctions l b) (placeFunctions l' b') pc = y.2 + (pc - x.2) := by
-  induction paired generalizing b b' with
+    (s s' pc : Nat)
+    {x y : ssa.SsaFunction × Nat} (pair : (x, y) ∈ (placeFunctions l s).zip (placeFunctions l' s'))
+    (low : x.2 ≤ pc) (high : pc < fend x) :
+    relocPc (placeFunctions l s) (placeFunctions l' s') s s' pc =
+      y.2 + min (pc - x.2) (fend y - y.2 - 1) := by
+  induction paired generalizing s s' with
   | nil => simp [place_nil] at pair
   | @cons f g rest rest' head tail ih =>
     rw [place_cons, place_cons] at pair ⊢
     simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at pair
     unfold relocPc
     rcases pair with ⟨rfl, rfl⟩ | later
-    · rw [if_pos covers]
-    · have tailNonempty : ∀ f ∈ rest, 0 < f.blocks.val.length :=
-        fun h m => nonempty h (List.mem_cons_of_mem _ m)
-      have notHere : ¬ Covers (f, b) pc := by
-        have xMember : x ∈ placeFunctions rest (blockPc f b f.blocks.val.length) :=
-          (List.of_mem_zip later).1
-        have xLow := place_ge xMember
-        have grows : b < blockPc f b f.blocks.val.length :=
-          blockPc_pos (nonempty f List.mem_cons_self) le_rfl
-        obtain ⟨low, -⟩ := covers
-        unfold Covers fend
-        dsimp only
-        omega
+    · rw [if_pos high]
+    · have xLow := place_ge (List.of_mem_zip later).1
+      have notHere : ¬ pc < fend (f, s) := by rw [fend_cons]; omega
       rw [if_neg notHere]
+      exact ih _ _ later
+
+/-- The map never goes below the output start. -/
+theorem relocPc_lower {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l') :
+    ∀ (s s' pc : Nat), s' ≤ relocPc (placeFunctions l s) (placeFunctions l' s') s s' pc := by
+  induction paired with
+  | nil => intro s s' pc; rw [place_nil, place_nil]; unfold relocPc; omega
+  | @cons f g rest rest' head tail ih =>
+    intro s s' pc
+    rw [place_cons, place_cons]
+    unfold relocPc
+    split
+    · dsimp only; omega
+    · have := ih (fend (f, s)) (fend (g, s')) pc
+      have grow : s' ≤ fend (g, s') := by rw [fend_cons, blockPc_add_base]; omega
+      exact grow.trans this
+
+/-- **The map is monotone.** -/
+theorem relocPc_mono {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l') :
+    ∀ (s s' p q : Nat), p ≤ q →
+      relocPc (placeFunctions l s) (placeFunctions l' s') s s' p ≤
+        relocPc (placeFunctions l s) (placeFunctions l' s') s s' q := by
+  induction paired with
+  | nil => intro s s' p q le; rw [place_nil, place_nil]; unfold relocPc; omega
+  | @cons f g rest rest' head tail ih =>
+    intro s s' p q le
+    rw [place_cons, place_cons]
+    unfold relocPc
+    have lower := relocPc_lower tail (fend (f, s)) (fend (g, s')) q
+    have gEnd : s' ≤ fend (g, s') := by rw [fend_cons, blockPc_add_base]; omega
+    by_cases hp : p < fend (f, s) <;> by_cases hq : q < fend (f, s)
+    · rw [if_pos hp, if_pos hq]; simp only [fend] at *; omega
+    · rw [if_pos hp, if_neg hq]; simp only [fend] at *; omega
+    · omega
+    · rw [if_neg hp, if_neg hq]; exact ih _ _ _ _ le
+
+/-- At the start of nonempty placements the map gives the output start. -/
+theorem relocPc_start {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l')
+    (nonempty : ∀ f ∈ l, 0 < f.blocks.val.length) (s s' : Nat) :
+    relocPc (placeFunctions l s) (placeFunctions l' s') s s' s = s' := by
+  cases paired with
+  | nil => rw [place_nil, place_nil]; unfold relocPc; omega
+  | @cons f g rest rest' head tail =>
+    rw [place_cons, place_cons]
+    unfold relocPc
+    have grows : s < fend (f, s) := blockPc_pos (nonempty f List.mem_cons_self) le_rfl
+    rw [if_pos grows]
+    dsimp only
+    omega
+
+/-- **Inside an unchanged function the map steps by one**: the next PC, in the function or at
+its end, maps to the next PC. -/
+theorem relocPc_succ {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l')
+    (nonempty : ∀ f ∈ l, 0 < f.blocks.val.length) (s s' pc : Nat)
+    {f : ssa.SsaFunction} {b b' : Nat}
+    (pair : ((f, b), (f, b')) ∈ (placeFunctions l s).zip (placeFunctions l' s'))
+    (low : b ≤ pc) (high : pc < fend (f, b)) :
+    relocPc (placeFunctions l s) (placeFunctions l' s') s s' (pc + 1) =
+      relocPc (placeFunctions l s) (placeFunctions l' s') s s' pc + 1 := by
+  induction paired generalizing s s' with
+  | nil => simp [place_nil] at pair
+  | @cons g g' rest rest' head tail ih =>
+    have tailNonempty : ∀ f ∈ rest, 0 < f.blocks.val.length :=
+      fun h m => nonempty h (List.mem_cons_of_mem _ m)
+    rw [place_cons, place_cons] at pair ⊢
+    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at pair
+    unfold relocPc
+    rcases pair with ⟨⟨h1, h2⟩, ⟨h3, h4⟩⟩ | later
+    · subst h1 h2 h3 h4
+      have sameEnd : fend (f, b') - b' = fend (f, b) - b := by
+        rw [fend_cons, fend_cons, blockPc_add_base f b', blockPc_add_base f b]; omega
+      rw [if_pos high]
+      by_cases next : pc + 1 < fend (f, b)
+      · rw [if_pos next]; simp only [fend] at *; omega
+      · rw [if_neg next]
+        have atEnd : pc + 1 = fend (f, b) := by omega
+        rw [atEnd]
+        have st := relocPc_start tail tailNonempty (blockPc f b f.blocks.val.length)
+          (blockPc f b' f.blocks.val.length)
+        simp only [fend] at *
+        rw [st]
+        omega
+    · have xLow := place_ge (List.of_mem_zip later).1
+      dsimp only at xLow
+      have notHere : ¬ pc < fend (g, s) := by rw [fend_cons]; omega
+      have notNext : ¬ pc + 1 < fend (g, s) := by rw [fend_cons] at notHere ⊢; omega
+      rw [if_neg notHere, if_neg notNext]
       exact ih tailNonempty _ _ later
 
 theorem filter_forall₂ {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l')
@@ -145,27 +224,26 @@ theorem located {input optimized : ssa.SsaProgram}
       moduleLayout optimized modAtom = placeFunctions l' 0 :=
   ⟨_, _, filter_forall₂ paired modAtom, fun _ m => (List.mem_filter.mp m).1, rfl, rfl⟩
 
-/-- **The PC map of a certified optimization**: module by module, the translation of the paired
+/-- **The PC map of a certified optimization**: module by module, the map of the paired
 placements. -/
 def certLayout (input optimized : ssa.SsaProgram) : PcLayout :=
-  fun modAtom => relocPc (moduleLayout input modAtom) (moduleLayout optimized modAtom)
+  fun modAtom => relocPc (moduleLayout input modAtom) (moduleLayout optimized modAtom) 0 0
 
 /-- Two placed functions at the same position of a module's placements. -/
 def PlacedPair (input optimized : ssa.SsaProgram) (modAtom : Nat) (x y : ssa.SsaFunction × Nat) :
     Prop :=
   (x, y) ∈ (moduleLayout input modAtom).zip (moduleLayout optimized modAtom)
 
-theorem certLayout_covers {input optimized : ssa.SsaProgram}
+theorem certLayout_place {input optimized : ssa.SsaProgram}
     (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
-    (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length)
     {modAtom pc : Nat} {x y : ssa.SsaFunction × Nat} (pair : PlacedPair input optimized modAtom x y)
-    (covers : Covers x pc) :
-    certLayout input optimized modAtom pc = y.2 + (pc - x.2) := by
-  obtain ⟨l, l', pl, sub, hi, ho⟩ := located paired modAtom
+    (low : x.2 ≤ pc) (high : pc < fend x) :
+    certLayout input optimized modAtom pc = y.2 + min (pc - x.2) (fend y - y.2 - 1) := by
+  obtain ⟨l, l', pl, -, hi, ho⟩ := located paired modAtom
   unfold PlacedPair at pair
   unfold certLayout
   rw [hi, ho] at pair ⊢
-  exact relocPc_place pl (fun f m => nonempty f (sub f m)) 0 0 pc pair covers
+  exact relocPc_place pl 0 0 pc pair low high
 
 /-- **Entries go to entries**: the entry PC of every placed function, changed or not, maps to
 its counterpart's. -/
@@ -174,21 +252,50 @@ theorem certLayout_entry {input optimized : ssa.SsaProgram}
     (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length)
     {modAtom : Nat} {x y : ssa.SsaFunction × Nat} (pair : PlacedPair input optimized modAtom x y) :
     certLayout input optimized modAtom x.2 = y.2 := by
-  rw [certLayout_covers paired nonempty pair ⟨le_rfl, .inr rfl⟩, Nat.sub_self, Nat.add_zero]
+  have member := (List.of_mem_zip pair).1
+  have grows : x.2 < fend x := blockPc_pos
+    (nonempty _ (List.mem_filter.mp (place_origin (start := 0) member)).1) le_rfl
+  rw [certLayout_place paired pair le_rfl grows]
+  omega
 
 /-- **Inside an unchanged function** the map is the translation of its interval. -/
 theorem certLayout_inside {input optimized : ssa.SsaProgram}
     (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    {modAtom pc : Nat} {f : ssa.SsaFunction} {b b' : Nat}
+    (pair : PlacedPair input optimized modAtom (f, b) (f, b'))
+    (low : b ≤ pc) (high : pc < fend (f, b)) :
+    certLayout input optimized modAtom pc = b' + (pc - b) := by
+  rw [certLayout_place paired pair low high]
+  have sameEnd : fend (f, b') - b' = fend (f, b) - b := by
+    rw [fend_cons, fend_cons, blockPc_add_base f b', blockPc_add_base f b]; omega
+  dsimp only
+  omega
+
+theorem certLayout_mono {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    (modAtom : Nat) {p q : Nat} (le : p ≤ q) :
+    certLayout input optimized modAtom p ≤ certLayout input optimized modAtom q := by
+  obtain ⟨l, l', pl, -, hi, ho⟩ := located paired modAtom
+  unfold certLayout
+  rw [hi, ho]
+  exact relocPc_mono pl 0 0 p q le
+
+theorem certLayout_succ {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
     (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length)
-    {modAtom pc : Nat} {x y : ssa.SsaFunction × Nat} (pair : PlacedPair input optimized modAtom x y)
-    (low : x.2 ≤ pc) (high : pc < fend x) :
-    certLayout input optimized modAtom pc = y.2 + (pc - x.2) :=
-  certLayout_covers paired nonempty pair ⟨low, .inl high⟩
+    {modAtom pc : Nat} {f : ssa.SsaFunction} {b b' : Nat}
+    (pair : PlacedPair input optimized modAtom (f, b) (f, b'))
+    (low : b ≤ pc) (high : pc < fend (f, b)) :
+    certLayout input optimized modAtom (pc + 1) = certLayout input optimized modAtom pc + 1 := by
+  obtain ⟨l, l', pl, sub, hi, ho⟩ := located paired modAtom
+  unfold PlacedPair at pair
+  unfold certLayout
+  rw [hi, ho] at pair ⊢
+  exact relocPc_succ pl (fun f m => nonempty f (sub f m)) 0 0 pc pair low high
 
 /-- Block entries of an unchanged function move with it (`ReferenceRelocation.blockLocation`). -/
 theorem certLayout_block {input optimized : ssa.SsaProgram}
     (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
-    (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length)
     {modAtom : Nat} {f : ssa.SsaFunction} {base relocated : Nat}
     (pair : PlacedPair input optimized modAtom (f, base) (f, relocated))
     {row : Nat} (within : row < f.blocks.val.length) :
@@ -201,7 +308,7 @@ theorem certLayout_block {input optimized : ssa.SsaProgram}
     unfold fend
     dsimp only
     omega
-  rw [certLayout_inside paired nonempty pair low high, blockPc_add_base f relocated,
+  rw [certLayout_inside paired pair low high, blockPc_add_base f relocated,
     blockPc_add_base f base]
   omega
 
@@ -335,7 +442,7 @@ theorem CertParts.relocation (parts : CertParts input optimized) {g : ssa.SsaFun
     {base relocated : Nat} (pair : PlacedPair input optimized g.mod_atom.val (g, base) (g, relocated)) :
     ReferenceRelocation (certLayout input optimized) g g base relocated (programLink input)
       (programLink optimized) :=
-  ⟨rfl, rfl, fun _ => rfl, fun _ within => certLayout_block parts.paired parts.nonempty pair within,
+  ⟨rfl, rfl, fun _ => rfl, fun _ within => certLayout_block parts.paired pair within,
     certLayout_callee parts.paired parts.nonempty, parts.exportIds,
     by rw [parts.closures]; exact BeamcProofs.Opt.FullPassSound.PcLayout.closure_signatures _ _,
     parts.literals⟩
@@ -398,10 +505,9 @@ theorem CertParts.read (parts : CertParts input optimized) {external external' :
   have names : new.names = old.names := by
     rw [newNames, oldNames, parts.shape]
   have layoutPc : certLayout input optimized g.mod_atom.val pc = blockPc g base' n + index := by
-    rw [certLayout_inside parts.paired parts.nonempty pair low high]
+    rw [certLayout_inside parts.paired pair low high]
     have e1 := blockPc_add_base g base n
     have e2 := blockPc_add_base g base' n
-    dsimp only
     omega
   rcases origin with ⟨i, instrAt, translated⟩ | ⟨last, translated⟩
   · obtain ⟨actual, arrived, lowered⟩ := new.instruction_at rowAt instrAt
@@ -425,5 +531,77 @@ theorem CertParts.read (parts : CertParts input optimized) {external external' :
     rw [relocated, translated, Option.map_some] at lowered
     rw [layoutPc, last, Option.some.inj lowered]
     exact arrived
+
+/-! ## The row checks of an unchanged function -/
+
+open BeamcProofs.Opt.Extracted.RelocatedCodeRegion (RowLayout)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (termBlockExt)
+open BeamcProofs.Spec.FullSsa
+
+/-- A terminator row is not a wait row (as `LowerRtReductionLink.termBlockExt_not_wait`). -/
+theorem termBlockExt_not_wait {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {control : ssa.SsaTerm} {link : BeamcProofs.Opt.Extracted.CoreToFullSsa.Link} {pc : Nat}
+    {body : ExtBlock}
+    (run : termBlockExt f base entry control link pc = some (.ext body)) : ¬ body.waits := by
+  unfold termBlockExt at run
+  split at run
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at run
+    obtain ⟨_, _, _, _, run⟩ := run
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerSelect at run
+    repeat' split at run
+    all_goals
+      (try simp only [Block.ext.injEq] at run)
+      (try subst run)
+      simp_all [ExtBlock.waits]
+  · simp [Option.map_eq_some_iff] at run
+
+/-- **Every row of an unchanged function passes the row check of the map** (`RelocParts.checked`):
+the map steps by one inside the function and is monotone, so fallthroughs stay adjacent and
+every jump keeps its direction. -/
+theorem CertParts.checked (parts : CertParts input optimized) {external : Exports}
+    {source : FullSsa.Program} (before : programExt input external = some source)
+    {point : Point} {row : FullSsa.Block}
+    (read : (source.blocks point.modAtom)[point.pc]? = some row)
+    (unchanged : ∀ g base, (g, base) ∈ moduleLayout input point.modAtom → base ≤ point.pc →
+      point.pc < fend (g, base) →
+      ∃ base', PlacedPair input optimized point.modAtom (g, base) (g, base')) :
+    RowLayout (certLayout input optimized) point row := by
+  obtain ⟨g, base, old, -, moduleEq, location, -, -, low, cell⟩ := programExt_pc_origin before read
+  obtain ⟨n, b, index, rowAt, atPc, origin⟩ :=
+    functionExt_position old.entryRead old.lowered (offset := point.pc - base) cell
+  have ends := terminator_before_end (base := base) rowAt
+  have high : point.pc < fend (g, base) := by
+    unfold fend
+    dsimp only
+    rcases origin with ⟨i, instrAt, -⟩ | ⟨last, -⟩
+    · have := (List.getElem?_eq_some_iff.mp instrAt).1
+      omega
+    · omega
+  have location' : (g, base) ∈ moduleLayout input point.modAtom := by rw [← moduleEq]; exact location
+  obtain ⟨base', pair⟩ := unchanged g base location' low high
+  have step := certLayout_succ parts.paired parts.nonempty pair low high
+  have mono := fun {p q : Nat} (le : p ≤ q) => certLayout_mono parts.paired point.modAtom
+    (input := input) (optimized := optimized) le
+  refine ⟨fun _ => step, fun dest _ => ⟨fun h => ?_, fun h => mono h⟩, ?_⟩
+  · by_contra over
+    have := mono (show point.pc + 1 ≤ dest by omega)
+    omega
+  · intro body isExt waits dest
+    -- a wait row translates an instruction, so the next row is still in the function
+    have inside : point.pc + 1 < fend (g, base) := by
+      rcases origin with ⟨i, instrAt, -⟩ | ⟨last, translated⟩
+      · have := (List.getElem?_eq_some_iff.mp instrAt).1
+        unfold fend
+        dsimp only
+        omega
+      · exfalso
+        have rowEq : row = .ext body := isExt
+        rw [rowEq] at translated
+        exact termBlockExt_not_wait translated waits
+    have step' := certLayout_succ parts.paired parts.nonempty pair (by omega) inside
+    refine ⟨fun h => ?_, fun h => mono h⟩
+    by_contra over
+    have := mono (show point.pc + 1 + 1 ≤ dest by omega)
+    omega
 
 end BeamcProofs.RouteB.Checker.Placement
