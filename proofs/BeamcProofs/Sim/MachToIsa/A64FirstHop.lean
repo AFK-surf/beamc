@@ -225,8 +225,8 @@ variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A64St W)
 abbrev A64Edge := EventEdge (a64LTSR code relocs) abi runtime reds costs
 
 /-- The block starts of the AArch64 first hop. The last kind is a running state ahead of its
-block start: words in a plain zone that run within themselves to a related state (the reloads after
-a runtime call's `bl`, which the runtime returns to: THUNK-RETURN-A64). -/
+block start: words in a plain zone that run within themselves to a related state (a restart's x-entry stub,
+which the runtime lands on: THUNK-RETURN-A64). -/
 def A64Block (t : EventState A64St W) (ms : State W) (owed : Trace) : Prop :=
   owed = [] ∧
   ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧
