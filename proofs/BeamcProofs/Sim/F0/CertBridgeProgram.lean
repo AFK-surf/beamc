@@ -151,16 +151,50 @@ theorem strict_loop :
 
 end loop
 
+/-- `NativeThunk::FIRST_FUNC_ID`: the function ids below the 25 reserved thunk ids. -/
+theorem first_func_id_ok :
+    BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID = .ok 4294967271#u32 := by
+  have c25 : ∀ p, (UScalar.cast .U32 (Usize.ofNatCore 25 p) : U32) = 25#u32 := fun p => by
+    apply UScalar.eq_of_val_eq
+    rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simp [Usize.ofNatCore] <;> decide)]
+    first | rfl | simp [Usize.ofNatCore]
+  have s1 : (25#u32 - 1#u32 : Result U32) = .ok 24#u32 := rfl
+  have s2 : (core.num.U32.MAX - 24#u32 : Result U32) = .ok 4294967271#u32 := by
+    first | rfl | (unfold core.num.U32.MAX; rfl) | decide
+  unfold BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
+    BeamcCore.MachVerify.abi_names.native_thunk.NativeThunk.ALL
+  simp [lift, Array.to_slice, Slice.len]
+  simp only [c25, s1, bind_ok, s2]
+
 /-- **`check_program_strict` unfolded.** -/
 theorem check_program_strict_ok {low : BeamcCore.Mach.lower_rt.LowProgram}
     {target : BeamcCore.Opt.Target} {mach : BeamcCore.Mach.mach.PhysMachProgram}
     {ctx : Slice U64}
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
+    low.functions.val.length ≤ 4294967271 ∧
     mach.functions.val.length = low.functions.val.length ∧
     ctx.val.length = low.functions.val.length ∧
     ∀ (i : Usize) (hi : i.val < mach.functions.val.length),
       FuncAccepted low target ctx i mach.functions.val[i.val] := by
   unfold mach_verify.linear.check_program_strict at h
+  obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+  rw [first_func_id_ok] at hi1
+  have e1 := Result.ok_injective hi1
+  subst e1
+  try simp only [lift, bind_ok] at h
+  have hcast : (UScalar.cast .Usize 4294967271#u32 : Usize).val = 4294967271 := by
+    rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; rfl
+  by_cases c0 : alloc.vec.Vec.len low.functions > (UScalar.cast .Usize 4294967271#u32 : Usize)
+  · rw [if_pos c0] at h
+    iterate 2 (obtain ⟨_, _, h⟩ := bind_ok_iff.mp h)
+    simp at h
+  rw [if_neg c0] at h
+  have l0 : low.functions.val.length ≤ 4294967271 := by
+    have : ¬ (UScalar.cast .Usize 4294967271#u32 : Usize).val < (alloc.vec.Vec.len low.functions).val := c0
+    rw [hcast] at this
+    simp at this
+    omega
+  refine ⟨l0, ?_⟩
   by_cases c1 : (alloc.vec.Vec.len mach.functions != alloc.vec.Vec.len low.functions) = true
   · rw [if_pos c1] at h
     iterate 2 (obtain ⟨_, _, h⟩ := bind_ok_iff.mp h)
