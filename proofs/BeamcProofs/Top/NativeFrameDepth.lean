@@ -61,4 +61,27 @@ def PinnedSafe (pinned : List Nat) (prog : Prog) : Prop :=
   ∀ (f : Nat) ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
     ∀ r ∈ pinned, m'.regs r = m.regs r
 
+/-- **Every local step keeps the depth table**: straight steps fall through to an op of the same
+depth (`next`), local jumps land on a label of the same depth (`jmp`, `jcc`). -/
+theorem FrameDepth.step {prog : Prog} {dep : Nat → Nat → Bool} (D : FrameDepth prog dep)
+    {f : Nat} {ops : List mach.MachOp} {m m' : MState} (fn : prog.funcs[f]? = some ops)
+    (mstep : MachStep ops m m') : dep f m'.pc = dep f m.pc := by
+  have opAt : ∀ op, ops[m.pc]? = some op → prog.opAt f m.pc = some op := by
+    intro op h; simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact h
+  have shiftPc : ∀ op d n amt, (m.shift op d n amt).pc = m.pc := by
+    intro op d n amt; simp only [MState.shift]; split <;> rfl
+  have negPc : ∀ d s, (m.floatNeg d s).pc = m.pc := by
+    intro d s; unfold MState.floatNeg; split <;> rfl
+  cases mstep with
+  | jmp h hl => exact D.jmp f m.pc _ _ ops fn h hl
+  | jccTaken h _ hl => exact D.jcc f m.pc _ _ _ ops fn h hl
+  | _ =>
+    all_goals
+      refine (congrArg (dep f) (?_ : _ = m.pc + 1)).trans
+        (D.next f m.pc _ (opAt _ (by assumption)) (by unfold DepthKeeping; simp))
+      first
+        | rfl
+        | simp only [MState.adv, MState.alu_pc, shiftPc, negPc]
+        | simp [MState.adv, MState.set, MState.setFlags, MState.load64]
+
 end BeamcProofs.Top
