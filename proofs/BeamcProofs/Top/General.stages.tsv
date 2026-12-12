@@ -1,0 +1,66 @@
+# stage	lemma	statement	rust	obligation
+# Machine-readable stage <-> lemma list for `Top/General.lean` (owner V5). Rules (fail-closed):
+# a row is proved at a SHA iff (1) the constant in `lemma` exists, (2) `example : <statement> := <lemma>`
+# type-checks, (3) `#print axioms <lemma>` lists only propext, Classical.choice, Quot.sound.
+# Open rows: every open `_all` is reserved (missing = unproved); its statement is a field of `GeneralObligations` (`Top/General.lean`), the only place it is assumed. Proving `<field>_all` discharges that field.
+# A stage is proved iff every row of it is proved. A missing constant (reserved name) = not proved.
+# Dependency: `lift` (liftHop_all) needs CertifiedRun -> InFragment, i.e. the `fragment` row (E1 fail-closed check); it cannot be proved before that row.
+# Stage `headline` is the final statement `Stmt.endToEnd` (`Top/General.lean`, endToEnd_all = endToEnd_of_obligations generalObligations, reserved: driver Ok => EndToEndRefines on x86-64 and AArch64, premises FixedModel + fixed model clauses only; LinkAgrees / InFragmentAll / EndToEndObligations derived): headline > 0 requires it proved. Checking a row imports BeamcProofs.Top.General. certifiedObligations_all is the intermediate stage `obligations`.
+# Reserved (constant not yet present = not proved): fnsPipeline/selectionRoots/frameReturns/machSim (V2, feat/v2-general-witness 12-12 12:00), nativeMachEv (K2: statement 12-12 08:00, proof 12-15 12:00; lead 12-11 17:20), reflectionAttach (C3: Draft 12-12 18:00, Ready 12-12 20:00; needs the Aeneas extraction of module_reflection::attach, META-EXTRACT-ENCODE).
+# inFragment_all reserved (statement Stmt.inFragment by A, field GeneralObligations.inFragment): owner E1, proof 12-12 16:00 (U1 date by 12-12 10:00).
+# Lift parts (workstream D, #1254 `Top/LiftHopGeneric.lean`): one row per closed Prop of `liftHop_generic`'s parts; reserved lemma = lowerCamel of the Prop (FamilySites .f -> familySites_f) in the same namespace. Until #1254 is on main the statement constants are missing too: not proved. `nif` family row (familySites_nif, F-B) comes with NifStart #1248. RealOutput is V5 glue (CertifiedRun + fragment row), not a row.
+# G3b shared placement statements (#1297, Top/LiftHopShared.lean, Front C, proofs with G3b Ready 12-12 15:00): PlacementPieces, PlacementInsideAll, InBlockWidth/InBlock, PlacementValidated, RegistersBelow, LayoutWide, LayoutBelow, UniqueIds, PlacementFits, PlacementCaughtKind, TryCaseSuccessor; they are parts of liftHop, not rows of their own.
+# Owed for imageAtoms (lead 12-12 D2, V1b Rust Draft 12-13 04:00): verify_encoded + attach move into compile_program_with; check_atoms_sound (#1269) gives out = mach; machAtoms_of_run (st.mach.atom_table = st.core.atom_table, V5, 12-13 04:00) gives mach = core.
+# Owed for widening CERT-OPT (LV, 12-13 06:00, stacked on #1287): optimize_certified_keeps (atom_table, literals, function count, signatures). First closure: identity optimizer, certOpt_all proved.
+# Model clauses jointly satisfiable for every certified obj (Coherent, InternedAtomsAgree, BootsAtExports, link.names = obj.atoms; lead 12-12 D4): V5, statement and proof 12-13 12:00.
+headline	BeamcProofs.Top.General.endToEnd_all	BeamcProofs.Top.General.Stmt.endToEnd	lib::compile_program_with (crates/beamc-core/src/lib.rs:67) + beamc-driver	END-TO-END
+obligations	BeamcProofs.Top.General.certifiedObligations_all	BeamcProofs.Top.General.Stmt.certifiedObligations	lib::compile_program_with (crates/beamc-core/src/lib.rs:67)	END-TO-END
+decode	BeamcProofs.Top.General.literalsTotal_all	BeamcProofs.Top.General.Stmt.literalsTotal	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-LIT-TOTAL
+decode	BeamcProofs.Top.General.sourceProjects_all	BeamcProofs.Top.General.Stmt.sourceProjects	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-PROJ
+fragment	BeamcProofs.Top.General.inFragment_all	BeamcProofs.Top.General.Stmt.inFragment	beam::validate (crates/beamc-core/src/beam/validate.rs)	FRAGMENT-DECIDE
+fragment	BeamcProofs.Top.General.atomsFit_all	BeamcProofs.Top.General.Stmt.atomsFit	ssa::program collect_input_modules: appearances.len() <= u32 fail-closed (lift slice re-extraction)	ATOMS-FIT (E1, 12-12 12:00; also discharges CompileSpec.loaderShape's fits)
+reflection	BeamcProofs.Top.General.reflectionAttach_all	BeamcProofs.Top.General.Stmt.reflectionAttach	beam::take_reflection_chunks + module_reflection::attach (crates/beamc-core/src/module_reflection.rs:196)	REFLECTION-ATTACH
+lift	BeamcProofs.Top.General.liftLinks_all	BeamcProofs.Top.General.Stmt.liftLinks	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-LINK
+lift	BeamcProofs.Top.General.inputLinks_all	BeamcProofs.Top.General.Stmt.inputLinks	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	OPT-IN-LINK
+lift	BeamcProofs.Top.General.liftProject_all	BeamcProofs.Top.General.Stmt.liftProject	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-PROJECT
+lift	BeamcProofs.Top.General.entries_all	BeamcProofs.Top.General.Stmt.entries	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	OPT-ENTRY
+lift	BeamcProofs.Top.General.liftHop_all	BeamcProofs.Top.General.Stmt.liftHop	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP
+lift	BeamcProofs.Top.LiftHopGeneric.linksAll	BeamcProofs.Top.LiftHopGeneric.LinksAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G8a LIFT-LINK (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.representableAll	BeamcProofs.Top.LiftHopGeneric.RepresentableAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G1 (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.projectsAll	BeamcProofs.Top.LiftHopGeneric.ProjectsAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G8b/L1 LIFT-PROJECT (C3)
+lift	BeamcProofs.Top.LiftHopGeneric.entryAll	BeamcProofs.Top.LiftHopGeneric.EntryAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G2a (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.foldedHopAll	BeamcProofs.Top.LiftHopGeneric.FoldedHopAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G7 (Front C, #1253)
+lift	BeamcProofs.Top.LiftHopGeneric.placementDecodes	BeamcProofs.Top.LiftHopGeneric.PlacementDecodes	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G3b (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.pendingDecodes	BeamcProofs.Top.LiftHopGeneric.PendingDecodes	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G3b (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.placementInside	BeamcProofs.Top.LiftHopGeneric.PlacementInside	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G3b PlacementInside (Front C; shared by every family but jump, C3 16:00; Prop lands with G3b)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_jump	BeamcProofs.Top.LiftHopGeneric.FamilySites .jump	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 jump (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_arith	BeamcProofs.Top.LiftHopGeneric.FamilySites .arith	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 arith (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_call	BeamcProofs.Top.LiftHopGeneric.FamilySites .call	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 call (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_frame	BeamcProofs.Top.LiftHopGeneric.FamilySites .frame	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 frame (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_try	BeamcProofs.Top.LiftHopGeneric.FamilySites .try	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 try (G4-try)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_receive	BeamcProofs.Top.LiftHopGeneric.FamilySites .receive	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 receive (C2)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_binary	BeamcProofs.Top.LiftHopGeneric.FamilySites .binary	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 binary (C3)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_map	BeamcProofs.Top.LiftHopGeneric.FamilySites .map	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 map (F-A)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_select	BeamcProofs.Top.LiftHopGeneric.FamilySites .select	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 select (F-A)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_record	BeamcProofs.Top.LiftHopGeneric.FamilySites .record	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 record (F-B)
+lift	BeamcProofs.Top.LiftHopGeneric.familySites_bif	BeamcProofs.Top.LiftHopGeneric.FamilySites .bif	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G4 bif (F-B)
+lift	BeamcProofs.Top.LiftHopGeneric.coverageAll	BeamcProofs.Top.LiftHopGeneric.CoverageAll	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-HOP/G2b-G6 (Front C)
+lift	BeamcProofs.Top.LiftHopGeneric.liftHopParts_of_all	type_of% @BeamcProofs.Top.LiftHopGeneric.liftHopParts_of_all	(proof only: assembly)	LIFT-HOP (Front C, proved in #1254)
+lift	BeamcProofs.Top.LiftHopGeneric.liftHop_of_all	type_of% @BeamcProofs.Top.LiftHopGeneric.liftHop_of_all	(proof only: assembly)	LIFT-HOP (Front C, proved in #1254)
+lift	BeamcProofs.Top.General.realLift_all	BeamcProofs.Top.General.Stmt.realLift	ssa::program::lift_program (crates/beamc-core/src/ssa/program.rs:661)	LIFT-REAL-NONEMPTY (V5, 12-13 12:00; until closed no *All row counts)
+lift	BeamcProofs.Top.General.extraAtoms_all	BeamcProofs.Top.General.Stmt.extraAtoms	ssa::program lift_prepare extra atom table XA_* (crates/beamc-core/src/ssa/program.rs:47)	EXTRA-ATOMS (E1, 12-12 22:00; on Lift/AtomCollect lift_prepare_atoms; includes "infinity" in atom_table for wait)
+wf	BeamcProofs.Top.General.certOpt_all	BeamcProofs.Top.General.Stmt.certOpt	opt::wf::check_program (crates/beamc-core/src/opt/wf.rs:27)	CERT-OPT
+opt	BeamcProofs.Top.General.optimizer_all	BeamcProofs.Top.General.Stmt.optimizer	opt::optimize_program (crates/beamc-core/src/opt.rs:103)	OPT-PARTS
+lower_rt	BeamcProofs.Top.General.lowLinks_all	BeamcProofs.Top.General.Stmt.lowLinks	lower_rt::lower_program (crates/beamc-core/src/lower_rt.rs:3499)	P-LOWSEM-LINK
+lower_rt	BeamcProofs.Top.General.lowHop_all	BeamcProofs.Top.General.Stmt.lowHop	lower_rt::lower_program (crates/beamc-core/src/lower_rt.rs:3499)	P-LOWSEM
+selection	BeamcProofs.Top.General.fnsPipeline_all	BeamcProofs.Top.General.Stmt.fnsPipeline	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	P-FNS
+selection	BeamcProofs.Top.General.selectionRoots_all	BeamcProofs.Top.General.Stmt.selectionRoots	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	SELECTION-ROOTS
+selection	BeamcProofs.Top.General.frameReturns_all	BeamcProofs.Top.General.Stmt.frameReturns	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	P-RA-FRAME
+selection	BeamcProofs.Top.General.machSim_all	BeamcProofs.Top.General.Stmt.machSim	mach::select_and_validate_with_external (crates/beamc-core/src/mach.rs:11561)	BACKEND-COMPOSE/MACHSIM-RA-PHYS
+encode	BeamcProofs.Top.General.backendParts_all	BeamcProofs.Top.General.Stmt.backendParts	encode::encode_program + encode::verify::verify_encoded (crates/beamc-core/src/encode/mod.rs:143, encode/verify.rs:1600)	ENCODE/P-B2/REDS-SITE
+encode	BeamcProofs.Top.General.nativeMachEv_all	BeamcProofs.Top.General.Stmt.nativeMachEv	encode::encode_program + encode::verify::verify_encoded (crates/beamc-core/src/encode/mod.rs:143, encode/verify.rs:1600)	BACKEND-COMPOSE/FIRST-HOP
+encode	BeamcProofs.Top.General.imageAtoms_all	BeamcProofs.Top.General.Stmt.imageAtoms	encode::encode_program atom_table -> beamc_atom_table (crates/beamc-core/src/encode/mod.rs:9,121)	IMAGE-ATOMS (V1b: check_atoms lemma 12-12 08:00, assembled 12-12 20:00; '= ok' and Image.ofCompiled on META-EXTRACT-ENCODE; st.mach atom_table = st.core atom_table glue: A)
+compose	BeamcProofs.Top.General.compose_all	BeamcProofs.Top.General.Stmt.compose	(proof only: machSim + nativeMachEv + GcCovered)	BACKEND-COMPOSE
+link	BeamcProofs.Top.General.bootExported_all	BeamcProofs.Top.General.Stmt.bootExported	encode::verify::objtab::verify_object_tables (crates/beamc-core/src/encode/verify/objtab.rs:775) + loader	BOOT-EXPORT
+link	BeamcProofs.Top.General.exportsEntered_all	BeamcProofs.Top.General.Stmt.exportsEntered	encode::verify::objtab::verify_object_tables (crates/beamc-core/src/encode/verify/objtab.rs:775)	BOOT-ENTRY
+lift	BeamcProofs.Top.General.tryClauseAtom_all	BeamcProofs.Top.General.Stmt.tryClauseAtom	ssa::program lift_prepare XA_TRY_CLAUSE + beamrt try_clause atom (G4 TryOpen.TryClauseAtom)	TRY-CLAUSE-ATOM (G4 TryOpen.tryClause, antecedent RuntimeAtomsAgree from headline InternedAtomsAgree, V5 PR 12-12 06:00; + extraAtoms E1 12-12 22:00)
