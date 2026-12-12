@@ -161,7 +161,7 @@ theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     site.lifted.emitsIn_names site.emission i id bound
   have argBelow : ArgInRange site.state contextArg :=
     argInRange_of_below (inRange contextArg (by rw [arguments]; simp))
-  obtain ⟨ready, events, prefixRun, done, operandRead⟩ := read_prefix site projected unique fits readRun
+  obtain ⟨ready, events, prefixRun, done, operandRead⟩ := read_prefix site.toRowSite projected unique fits readRun
     decoded read argBelow below linked litsKept rowAt later typesKept leaves encodings litsFit valuesFit
   obtain ⟨_, sameRegs, sameLay, _, sameStack, _⟩ := done.frame
   have activeRead : afterRead.cur = some site.current := done.frame.1.trans site.active
@@ -182,7 +182,7 @@ theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
       simpa [caughtPayload, done.handlersTarget.2] using payload
   have snapshot : (s.advance.withRegs (s.frame.regs.write 2048 value)).frame.regs 2048 =
       ready.frame.regs (CoreToFullSsa.slot site.entry.params.val context) := by
-    simp only [CoreToFullSsa.operand, FullSsa.Operand.read] at operandRead
+    simp only [CoreToFullSsa.operand, FullSsa.Operand.read, FramePlacement.toRowSite] at operandRead
     simp [State.advance, State.atPc, State.withRegs, RegFile.write, operandRead]
   have rowLe := grows.length_le
   refine ⟨ready, events, prefixRun, ?_⟩
@@ -203,7 +203,7 @@ theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     have nextEq : nextIndex.val = site.bytecode.val + 1 := by simpa using width
     exact ⟨site.advance (next := nextIndex) stopAt within dispatch (by simpa using width) activeRead rowAt
       (by rw [nextEq]; simpa [State.advance, State.atPc, State.withRegs] using offsetsNext) rfl
-      (by rw [done.point]) registers sized handlers⟩
+      (by rw [done.point]; rfl) registers sized handlers⟩
   · -- The pair stands on the first command.
     right
     have pending : (0#usize).val < commands.val.length := by
@@ -226,7 +226,7 @@ theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
         offsetEq := rfl, targetPc := ?_, registers := registers, registerWidth := sized,
         handlers := handlers, snapshot := snapshot }
     rw [done.point, site.targetPc, site.offsetEq]
-    simp only [Point.mk.injEq, true_and]
+    simp only [Point.mk.injEq, true_and, FramePlacement.toRowSite]
     omega
 
 end BeamcProofs.Top.LiftReadPrefix

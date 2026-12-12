@@ -115,4 +115,26 @@ theorem MatchPiecePlacement.fetch_terminal {core : ssa.SsaProgram} {s t : Frame}
       omega
     simpa only [position] using fetched
 
+/-- The row view of a `bs_match` piece: its own row and compiler state, the instruction start's
+function. -/
+def MatchPiecePlacement.toRowSite {core : ssa.SsaProgram} {s t : Frame} (piece : MatchPiecePlacement core s t) :
+    RowSite core s t where
+  fn := piece.site.fn
+  lifted := piece.site.lifted
+  context := piece.site.context
+  bytecode := piece.site.bytecode
+  state := piece.state
+  base := piece.site.base
+  current := piece.current
+  original := piece.original
+  prefixRow := piece.prefixRow
+  entry := piece.site.entry
+  active := piece.active
+  prefixAt := piece.prefixAt
+  linked := piece.site.linked
+  registers := piece.registers
+  fetchData := by
+    intro _ _ projected located fits _ _ emitted noEdge
+    exact piece.fetch_data_instruction projected located fits emitted noEdge
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
