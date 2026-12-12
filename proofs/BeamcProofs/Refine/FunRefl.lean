@@ -89,8 +89,7 @@ def refl (layout : PcLayout) (i : Nat)
         {pushed : List Continuation} {process' : Process World}, Owned layout owner i frame →
       (frameStep runtime source frame process = .next tr frame' pushed process' ∨
         frameStep runtime source frame process = .blocked tr frame' pushed process') →
-      (pushed = [] → Owned layout owner i frame') ∧
-        (pushed ≠ [] → Entry (layout.frame frame') frame') ∧
+      ((pushed = [] ∧ Owned layout owner i frame') ∨ Entry (layout.frame frame') frame') ∧
         ∀ c ∈ pushed, ContOwned layout owner i c)
     (procIff : ∀ a b : Process World, proc a b ↔ { a with reds := 0 } = { b with reds := 0 }) :
     FunSim runtime target source owner proc Entry i where
@@ -116,24 +115,22 @@ def refl (layout : PcLayout) (i : Nat)
         FrameOut.ret.injEq, FrameOut.raise.injEq, FrameOut.final.injEq] at hobs
     case next.next tr₁ fr₁ pu₁ p₁ tr₂ fr₂ pu₂ p₂ =>
       obtain ⟨ht, rfl, rfl, hp'⟩ := hobs
-      obtain ⟨inFun, entered, conts⟩ := closed own (.inl hog)
-      cases pu₁ with
-      | nil =>
+      obtain ⟨stays | entered, conts⟩ := closed own (.inl hog)
+      · obtain ⟨rfl, inFun⟩ := stays
         exact ⟨1, tr₂ ++ [], fr₁, p₂, .cons hof (.nil _ _),
-          .inl ⟨tr₁, layout.frame fr₁, p₁, rfl, ⟨rfl, hp', inFun rfl⟩, by simp [ht],
+          .inl ⟨tr₁, layout.frame fr₁, p₁, rfl, ⟨rfl, hp', inFun⟩, by simp [ht],
             fun h => absurd h (by omega)⟩⟩
-      | cons c cs =>
-        refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
-        · exact ⟨.inr ⟨entered (by simp), (procIff _ _).2 hp'⟩, forall₂_relocated layout conts⟩
+      · refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+        · exact ⟨.inr ⟨entered, (procIff _ _).2 hp'⟩, forall₂_relocated layout conts⟩
         · simp [outTrace, relocOut, ht]
     case blocked.blocked tr₁ fr₁ pu₁ p₁ tr₂ fr₂ pu₂ p₂ =>
       obtain ⟨ht, rfl, rfl, hp'⟩ := hobs
-      obtain ⟨inFun, entered, conts⟩ := closed own (.inr hog)
+      obtain ⟨landing, conts⟩ := closed own (.inr hog)
       refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
       · refine ⟨?_, forall₂_relocated layout conts⟩
-        cases pu₁ with
-        | nil => exact .inl ⟨rfl, hp', inFun rfl⟩
-        | cons c cs => exact .inr ⟨entered (by simp), (procIff _ _).2 hp'⟩
+        rcases landing with ⟨-, inFun⟩ | entered
+        · exact .inl ⟨rfl, hp', inFun⟩
+        · exact .inr ⟨entered, (procIff _ _).2 hp'⟩
       · simp [outTrace, relocOut, ht]
     case ret.ret =>
       obtain ⟨ht, rfl, hp'⟩ := hobs

@@ -47,8 +47,7 @@ structure RelocParts (runtime : Runtime World) (target source : FullSsa.Program)
       {pushed : List Continuation} {process' : Process World}, Owned layout owner i frame →
     (frameStep runtime source frame process = .next tr frame' pushed process' ∨
       frameStep runtime source frame process = .blocked tr frame' pushed process') →
-    (pushed = [] → Owned layout owner i frame') ∧
-      (pushed ≠ [] → Entry (layout.frame frame') frame') ∧
+    ((pushed = [] ∧ Owned layout owner i frame') ∨ Entry (layout.frame frame') frame') ∧
       ∀ c ∈ pushed, ContOwned layout owner i c
 
 variable {runtime : Runtime World} {target source : FullSsa.Program} {layout : PcLayout}
