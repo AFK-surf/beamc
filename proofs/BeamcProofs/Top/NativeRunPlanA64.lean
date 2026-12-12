@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.MachToIsa.A64FirstHop
 import BeamcProofs.Top.NativeRunPlanX86
+import BeamcProofs.Sim.MachToIsa.A64CallEv
 
 /-!
 # The running blocks of any program on AArch64 (`nativeMachEv`)
@@ -206,6 +207,104 @@ theorem retNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc
     refine ⟨rfl, fun _ => rfl, ?_⟩
     show (m'.regs 31).toNat % 16 = 0
     rw [sp2]; exact chAl
+  exact ⟨0, ⟨x, world⟩, .zero _, single_exitA64 quiet pcOf hc.lt_length noSite det step
+    (k := 1) (by omega) (RelSeg.cons edge (.nil _))
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩⟩
+
+/-- The state after a `bl` / `blr` to `t`: LR := the next address. -/
+def a64Linked (x : A64St) (t : Nat) : A64St :=
+  { x with pc := t, x := Function.update x.x 30 (BitVec.ofNat 64 (x.pc + 4)) }
+
+/-- The `MachEv` state after a call edge into function `g`. -/
+def calledState (ms : State W) (m' : MState) (g : Nat) : State W :=
+  { ms with m := m', func := g, entered := false, frames := ⟨ms.func, ms.m.pc + 1, m'.regs 31⟩ :: ms.frames }
+
+/-- **`CallFunc g` to a function** (AArch64, direct `bl`): one `bl` to op 0 of `g` (`x30` := the
+next op's address, SP unchanged), the caller's activation a ghost frame at the current SP. -/
+theorem callFunc_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState A64St W} {ms : State W} {g : Std.U32} {n : Std.U32} {w : BitVec 32}
+    {imm26 : BitVec 26}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
+    (rel : A64Rel mabi prog ms t.cpu) (top : TopRetA64 mabi dep prog ms)
+    (facts : TopFactsA64 dep prog ms) (allStart : ∀ f k, start f k = true)
+    (flagless : (prog.consts g.val).logicFlags = false ∧ (prog.consts g.val).shiftFlags = false)
+    (hop : prog.opAt ms.func ms.m.pc = some (.CallFunc g n)) (thunk : tbl.thunkOf g.val = none)
+    (inb : g.val < prog.funcs.length)
+    (room : ms.stackLo.toNat + 0 ≤ (ms.m.regs 31).toNat)
+    (up : dep ms.func ms.m.pc = true) (upNext : dep ms.func (ms.m.pc + 1) = true)
+    (entry0 : dep g.val 0 = false)
+    (hc : CodeAt code t.cpu.pc [w]) (hd : decodeA64 w = some (.branch true imm26))
+    (target : brTarget t.cpu.pc imm26.toInt = some (opAddrOf prog g.val 0))
+    (zone : A64PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 4))
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) = t.cpu.pc + 4) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨b0, lo, hi, ch, roomT, hsp⟩ := top
+  have roomE := roomT up
+  rw [up] at hsp
+  simp only [↓reduceIte] at hsp
+  generalize he : actSpA64 b0 ms.frames = e at hsp roomE
+  obtain ⟨x, world⟩ := t
+  simp only at rel hc target zone next
+  have regs := rel.match_.2
+  obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (by omega)
+  let x' : A64St := a64Linked x (opAddrOf prog g.val 0)
+  have step0 : (a64LTS code).step x none x' := by
+    have h := a64_step (codeAt_head hc) hd (ExecA64.branchLink target)
+    convert h using 2
+    simp only [x', a64Linked, A64St.wz, if_neg (show (30 : Reg) ≠ 31 by decide)]
+    all_goals rfl
+  have step : (a64LTSR code relocs).step x none x' := a64LTSR_step_of notExtern noReloc step0
+  have det := a64LTSR_det_of (relocs := relocs) notExtern (by
+    rintro ⟨w', i, hf, hd', d, a, rfl, -⟩
+    rw [codeAt_head hc] at hf; cases hf
+    rw [hd] at hd'; cases hd')
+  have ra : prog.retAddr ms.func (ms.m.pc + 1) = BitVec.ofNat 64 (x.pc + 4) := by
+    rw [← next]; simp [opAddrOf]
+  let m' := a64CallM ms.m (prog.consts g.val) (prog.retAddr ms.func (ms.m.pc + 1))
+  have room' : ms.stackLo.toNat + Arch.a64.raPush ≤ (ms.m.regs Arch.a64.spReg).toNat := room
+  have edge := MachEvStep.callFunc (arch := Arch.a64) (abi := mabi) (tbl := tbl)
+    (runtime := runtime) running hop thunk inb room' (a64CallM_post ms.m _ _)
+  have regs2 : RegsRel m' x' := by
+    have := a64CallM_rel (env := prog.consts g.val) (ra := BitVec.ofNat 64 (x.pc + 4))
+      (opAddrOf prog g.val 0) regs flagless
+    simp only [m', x', a64Linked, ra]; exact this
+  have sp' : m'.regs 31 = ms.m.regs 31 := by simp [m', a64CallM, Function.update]
+  have stTop := rel.stackTop
+  change (ms.m.regs 31).toNat ≤ ms.stackTop.toNat at stTop
+  let ms2 : State W := calledState ms m' g.val
+  have rel2 : A64Rel mabi prog ms2 x' := by
+    refine ⟨⟨rfl, regs2⟩, ?_, ?_, ?_, ?_⟩
+    · show m'.regs 28 = ms.proc.ctxAddr
+      simp only [m', a64CallM]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
+    · show ms.stackLo.toNat ≤ (m'.regs 31).toNat
+      rw [sp']; exact rel.stackLo
+    · show (m'.regs 31).toNat ≤ ms.stackTop.toNat
+      rw [sp']; exact stTop
+    · have h := rel.sep
+      unfold Separated ctxWord at h ⊢
+      simpa [ms2, calledState, m', a64CallM, Function.update, Arch.a64] using h
+  have hv : (BitVec.ofNat 64 (prog.frameSize ms.func)).toNat = prog.frameSize ms.func :=
+    Nat.mod_eq_of_lt (by have := e.isLt; omega)
+  have spNat : (ms.m.regs 31).toNat = e.toNat - prog.frameSize ms.func := by
+    rw [hsp, BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; omega), hv]
+  have al := facts.2.2
+  have top2 : TopRetA64 mabi dep prog ms2 := by
+    refine ⟨b0, lo, hi, ⟨?_, upNext, ?_, ?_, ch⟩, fun h => absurd h (by
+      show ¬ dep g.val 0 = true; rw [entry0]; decide), ?_⟩
+    · show (m'.regs 31).toNat + prog.frameSize ms.func = (actSpA64 b0 ms.frames).toNat
+      rw [sp', he]; omega
+    · show (m'.regs 31).toNat ≤ ms.stackTop.toNat
+      rw [sp']; exact stTop
+    · show (m'.regs 31).toNat % 16 = 0
+      rw [sp']; exact al
+    · show m'.regs 31 = if dep g.val 0 then _ else _
+      rw [entry0]; rfl
+  have facts2 : TopFactsA64 dep prog ms2 := by
+    refine ⟨rfl, fun h => absurd h (by show ¬ dep g.val 0 = true; rw [entry0]; decide), ?_⟩
+    show (m'.regs 31).toNat % 16 = 0
+    rw [sp']; exact al
   exact ⟨0, ⟨x, world⟩, .zero _, single_exitA64 quiet pcOf hc.lt_length noSite det step
     (k := 1) (by omega) (RelSeg.cons edge (.nil _))
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩⟩
