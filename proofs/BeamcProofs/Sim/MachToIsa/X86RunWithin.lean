@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.MachToIsa.X86Det
 import BeamcProofs.Sim.MachToIsa.LocalLayout
+import BeamcProofs.Sim.MachToIsa.X86Block
 
 /-!
 # From a native run to a run within a byte range (`runWithin_of_star`)
@@ -43,5 +44,25 @@ theorem runWithin_of_star {code : List Std.U8} {lo hi : Nat} {x y : X86St}
       Star (x86LTS code) v [] y → lo ≤ u.pc ∧ u.pc < hi ∧ ¬ X86NanSelfAt code u) :
     RunWithin (x86LTS code) X86St.pc lo hi x y :=
   runWithin_of_star_aux inside run
+
+/-- **One instruction, forced** (`x86_run_one` as a run within the instruction's bytes): outside
+the NaN case it is the only step from its state. Multi-instruction block lemmas built from
+`x86_run_one` and `Star.trans` give `RunWithin` from this and `RunWithin.trans` /
+`RunWithin.mono` (lead ruling 12-12 09:09, the primitive rather than a lift of `Star`). -/
+theorem x86_within_one {code : List Std.U8} {s s' : X86St} {bs : List Std.U8} {i : Inst}
+    (hf : X86BytesAt code s.pc bs) (hd : decodeX86 (bs.map (·.bv)) = some i)
+    (hx : ExecX86 bs.length s i s') (nonan : ¬ X86NanSelf s i) (pos : 0 < bs.length) :
+    RunWithin (x86LTS code) X86St.pc s.pc (s.pc + bs.length) s s' :=
+  .step (Nat.le_refl _) (by omega) (x86_step hf hd hx)
+    (fun _ _ h => x86_step_det h (x86_step hf hd hx) (fun ⟨bs', i', at', d', ns⟩ => by
+      obtain ⟨rfl, rfl⟩ := x86_decode_boundary hf hd at' d'
+      exact nonan ns))
+    (.refl _)
+
+/-- Two runs within adjacent ranges are a run within their union. -/
+theorem RunWithin.append {code : List Std.U8} {a b c : Nat} {s1 s2 s3 : X86St}
+    (h1 : RunWithin (x86LTS code) X86St.pc a b s1 s2) (h2 : RunWithin (x86LTS code) X86St.pc b c s2 s3)
+    (hab : a ≤ b) (hbc : b ≤ c) : RunWithin (x86LTS code) X86St.pc a c s1 s3 :=
+  (h1.mono (Nat.le_refl _) hbc).trans (h2.mono hab (Nat.le_refl _))
 
 end BeamcProofs.Sim
