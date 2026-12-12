@@ -1,0 +1,113 @@
+name: Prune Actions caches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Show the deletion plan without deleting caches
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: ci-cache-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Prune old main caches and closed PR caches
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          from collections import defaultdict
+          from datetime import datetime
+
+          repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
+          dry_run = os.environ["DRY_RUN"].lower() != "false"
+
+          def pages(endpoint):
+              data = subprocess.check_output(["gh", "api", "--paginate", "--slurp", f"{repo}/{endpoint}"])
+              return json.loads(data)
+
+          # Finish both paginated reads before deleting anything. A failed page
+          # must never turn a partial list of open PRs into a deletion plan.
+          caches = [c for page in pages("actions/caches?per_page=100") for c in page["actions_caches"]]
+          pulls = pages("pulls?state=open&per_page=100")
+          if not pulls or not all(isinstance(page, list) for page in pulls):
+              raise SystemExit("Missing or invalid open PR list")
+          open_prs = {int(pr["number"]) for page in pulls for pr in page}
+
+          # Group across toolchain and lockfile changes. Only daily Cargo keys
+          # have a date suffix. Bench base binaries are keyed by commit.
+          daily = re.compile(
+              r"((?:ci-check-v2|ci-check-aarch64-v1|ci-wasm-v2)-[^-]+|bench-v2-linux-(?:x86_64|aarch64))"
+              r"-.+-\d{4}-\d{2}-\d{2}"
+          )
+          base = re.compile(r"(bench-base-bin-v1-linux-(?:x86_64|aarch64))-.+")
+          groups = defaultdict(list)
+          plan = {"daily": [], "bench-base": [], "closed-PR": []}
+          for cache in caches:
+              ref = cache["ref"]
+              if ref == "refs/heads/main":
+                  if match := daily.fullmatch(cache["key"]):
+                      groups["daily", match[1]].append(cache)
+                  elif match := base.fullmatch(cache["key"]):
+                      groups["bench-base", match[1]].append(cache)
+              elif match := re.fullmatch(r"refs/pull/(\d+)/merge", ref):
+                  if int(match[1]) not in open_prs:
+                      plan["closed-PR"].append(cache)
+
+          for (rule, group), entries in groups.items():
+              entries.sort(key=lambda c: (datetime.fromisoformat(c["created_at"]), c["id"]), reverse=True)
+              keep = 1 if rule == "daily" else 10
+              plan[rule].extend(entries[keep:])
+
+          def summary(entries):
+              size = sum(c["size_in_bytes"] for c in entries)
+              return f"{len(entries)} caches ({size / 2**20:.2f} MiB)"
+
+          print(f"dry_run={dry_run} total: {summary(caches)}")
+          for rule, entries in plan.items():
+              print(f"Planned {rule}: {summary(entries)}")
+
+          deleted = ignored = failed = 0
+          removed = set()
+          for rule, entries in plan.items():
+              for cache in entries:
+                  cache_id = cache["id"]
+                  if dry_run:
+                      print(f"Would delete {rule} cache {cache_id}")
+                  else:
+                      result = subprocess.run(
+                          ["gh", "api", "--include", "-X", "DELETE", f"{repo}/actions/caches/{cache_id}"],
+                          capture_output=True, text=True,
+                      )
+                      if result.returncode == 0:
+                          deleted += 1
+                      elif re.match(r"HTTP/\S+ 404\b", result.stdout):
+                          ignored += 1  # Already evicted or deleted.
+                      else:
+                          print(f"Failed to delete cache {cache_id}: {result.stderr.strip()}")
+                          failed += 1
+                          continue
+                  removed.add(cache_id)
+
+          print(f"Deleted={deleted} ignored={ignored} failed={failed}")
+          print("Estimated remaining:", summary([c for c in caches if c["id"] not in removed]))
+          if failed:
+              raise SystemExit(1)
