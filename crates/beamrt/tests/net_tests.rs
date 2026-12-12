@@ -11,6 +11,35 @@ static NODE_IDENTITY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const MAGIC: i64 = 0x03f1_a300;
 
+/// CI diagnostics for an intermittent abort of this test process (run 48959000773): a panic
+/// in a runtime process body ends the program (`scheduler::rust_entry`), and the test harness
+/// captures the panic's text with the test's output, so it never reaches the log. This hook
+/// writes the panic, its thread and a backtrace straight to file descriptor 2 first.
+fn report_panics_to_stderr() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let thread = std::thread::current();
+            let text = format!(
+                "net_tests: panic on thread {}: {info}\n{}\n",
+                thread.name().unwrap_or("<unnamed>"),
+                std::backtrace::Backtrace::force_capture()
+            );
+            let mut rest = text.as_bytes();
+            while !rest.is_empty() {
+                // SAFETY: writes the bytes of a live buffer to fd 2.
+                let n = unsafe { libc::write(2, rest.as_ptr().cast(), rest.len()) };
+                if n <= 0 {
+                    break;
+                }
+                rest = &rest[n as usize..];
+            }
+            previous(info);
+        }));
+    });
+}
+
 fn control(p: &mut Proc, port: Eterm, op: i64, data: &[u8]) -> Vec<u8> {
     let input = p.binary(data);
     p.call_bif(
@@ -40,6 +69,7 @@ fn expect_inet(p: &mut Proc, port: Eterm, reference: u16) -> Eterm {
 
 #[test]
 fn inet_accept_timeout_and_fd_cleanup_on_owner_exit() {
+    report_panics_to_stderr();
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let port = rx.recv().expect("TCP listener");
@@ -94,6 +124,7 @@ fn inet_accept_timeout_and_fd_cleanup_on_owner_exit() {
 
 #[test]
 fn port_monitor_reference_survives_driver_etf() {
+    report_panics_to_stderr();
     let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
     let result = scheduler::spawn_and_wait(
         |p| {
@@ -138,6 +169,7 @@ fn port_monitor_reference_survives_driver_etf() {
 #[test]
 #[ignore = "requires the stock OTP 29.1.2 native libraries (BEAMC_OTP29)"]
 fn otp29_native_library_abi() {
+    report_panics_to_stderr();
     use beamrt::nif::heap::{self, Heap};
     use beamrt::nif::{self, Caller, NifOutcome};
     use std::path::{Path, PathBuf};
@@ -198,6 +230,7 @@ fn otp29_native_library_abi() {
 
 #[test]
 fn external_port_roundtrips_full_v4_nc_identifier() {
+    report_panics_to_stderr();
     use beamrt::dist::etf;
     use beamrt::heap::{self, HeapFrag};
     use beamrt::nif::heap::{self as nh, Heap};
@@ -232,6 +265,7 @@ fn external_port_roundtrips_full_v4_nc_identifier() {
 
 #[test]
 fn distribution_process_controller_io_and_generation() {
+    report_panics_to_stderr();
     beamrt::bif::link_all_bif_families();
     use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
     use beamrt::nif::heap::{self as nh, Heap};
@@ -443,6 +477,7 @@ fn distribution_process_controller_io_and_generation() {
 /// never with the process that reads the connection, which builds nothing on its own heap.
 #[test]
 fn distribution_spawn_request_links_and_monitors_the_requester() {
+    report_panics_to_stderr();
     beamrt::bif::link_all_bif_families();
     use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
     use beamrt::nif::heap::{self as nh, Heap};
@@ -756,6 +791,7 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
 
 #[test]
 fn distribution_tcp_port_uses_inet_packet_four() {
+    report_panics_to_stderr();
     beamrt::bif::link_all_bif_families();
     use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
     use beamrt::nif::heap::{self as nh, Heap};
@@ -926,6 +962,7 @@ fn bystander_exit(p: &mut Proc, bystander: Eterm) -> Eterm {
 /// signal; another linked process that traps exits gets `{'EXIT', Port, econnreset}`.
 #[test]
 fn tcp_read_error_ends_the_port_with_the_error() {
+    report_panics_to_stderr();
     let (tx, rx) = std::sync::mpsc::channel();
     let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
     let peer = std::thread::spawn(move || {
@@ -1004,6 +1041,7 @@ fn tcp_read_error_ends_the_port_with_the_error() {
 /// not the reason the end of the socket gives (`distribution_tcp_port_uses_inet_packet_four`).
 #[test]
 fn distribution_tcp_port_bad_frame_kills_the_controller() {
+    report_panics_to_stderr();
     beamrt::bif::link_all_bif_families();
     use beamrt::dist::{etf, BEAMRT_DFLAGS};
     use beamrt::nif::heap::{self as nh, Heap};
@@ -1095,6 +1133,7 @@ fn distribution_tcp_port_bad_frame_kills_the_controller() {
 #[test]
 #[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
 fn otp29_beamfile_metadata_parity() {
+    report_panics_to_stderr();
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -1157,6 +1196,7 @@ fn otp29_beamfile_metadata_parity() {
 
 #[test]
 fn process_info_for_an_unnamed_process_matches_otp() {
+    report_panics_to_stderr();
     let result = scheduler::spawn_and_wait(
         |p| {
             let pid = p.pid();
@@ -1395,12 +1435,14 @@ fn assert_all_queued_output(read: &PeerRead) {
 /// chunked HTTP response, sent just before the connection process stopped, was lost).
 #[test]
 fn queued_tcp_output_is_flushed_when_the_owner_exits_normally() {
+    report_panics_to_stderr();
     assert_all_queued_output(&queued_output_after_owner_end(Flush::new(OwnerEnd::Normal)));
 }
 
 /// The same when the owner is exited by another process (any reason but `kill`).
 #[test]
 fn queued_tcp_output_is_flushed_when_the_owner_is_exited() {
+    report_panics_to_stderr();
     assert_all_queued_output(&queued_output_after_owner_end(Flush::new(OwnerEnd::Shutdown)));
 }
 
@@ -1408,6 +1450,7 @@ fn queued_tcp_output_is_flushed_when_the_owner_is_exited() {
 /// terminates without flushing for `kill`).
 #[test]
 fn queued_tcp_output_is_discarded_when_the_port_is_killed() {
+    report_panics_to_stderr();
     let read = queued_output_after_owner_end(Flush::new(OwnerEnd::KillPort));
     assert!(read.got.len() < QUEUED_TOTAL, "read {} of {QUEUED_TOTAL}", read.got.len());
 }
@@ -1418,6 +1461,7 @@ fn queued_tcp_output_is_discarded_when_the_port_is_killed() {
 /// bytes and `closed` here; with `{active, false}` or `once` it reads nothing and resets.
 #[test]
 fn queued_tcp_output_of_an_active_socket_is_flushed_while_the_peer_sends() {
+    report_panics_to_stderr();
     let mut f = Flush::new(OwnerEnd::Normal);
     f.active = true;
     f.peer_sends = true;
@@ -1429,6 +1473,7 @@ fn queued_tcp_output_of_an_active_socket_is_flushed_while_the_peer_sends() {
 /// reading cannot keep the port and its descriptor forever.
 #[test]
 fn flushing_tcp_port_closes_on_send_timeout_close() {
+    report_panics_to_stderr();
     let mut f = Flush::new(OwnerEnd::Normal);
     f.busy_send_timeout_close = true;
     f.read_after = Duration::from_millis(1500);
@@ -1452,6 +1497,7 @@ fn flushing_tcp_port_closes_on_send_timeout_close() {
 /// shut down writing and reads later, gets 2,614,080 of 33,554,437 bytes and `closed`.
 #[test]
 fn flushing_active_tcp_port_ends_when_the_peer_shuts_down_writing() {
+    report_panics_to_stderr();
     let mut f = Flush::new(OwnerEnd::Normal);
     f.active = true;
     f.peer_shutdown_write = true;
@@ -1470,6 +1516,7 @@ fn flushing_active_tcp_port_ends_when_the_peer_shuts_down_writing() {
 /// its queue out (OTP 29.1.2: 33,554,437 of 33,554,437 bytes, then `closed`).
 #[test]
 fn flushing_passive_tcp_port_writes_out_after_the_peer_shuts_down_writing() {
+    report_panics_to_stderr();
     let mut f = Flush::new(OwnerEnd::Normal);
     f.peer_shutdown_write = true;
     assert_all_queued_output(&queued_output_after_owner_end(f));
