@@ -206,7 +206,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
       ok.laid ok.movesOk (machRel_moveEnv rel)
   let m2 := (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).adv
   have eSub : MachEvStep arch abi prog tbl runtime { s with m := m1 } [] { s with m := m2 } :=
-    .localOp rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds)
+    .localOp rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds) (.of_mem rfl)
   have deSub : Det arch abi prog tbl runtime { s with m := m1 } [] { s with m := m2 } :=
     step_local' (s := { s with m := m1 }) pok rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds)
   have regs2 : ∀ r, r ≠ reds.val → m2.regs r = m1.regs r := by
@@ -233,13 +233,13 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     let m4 := m3.adv
     have eJcc : MachEvStep arch abi prog tbl runtime { s with m := m2 } [] { s with m := m3 } :=
       .localOp rel.running ok.funcs
-        (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond)
+        (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { s with m := m2 } [] { s with m := m3 } :=
       step_local' (s := { s with m := m2 }) pok rel.running ok.funcs
         (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond)
     have eLabel : MachEvStep arch abi prog tbl runtime { s with m := m3 } [] { s with m := m4 } :=
       .localOp rel.running ok.funcs
-        (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback))
+        (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback)) (.of_mem rfl)
     have deLabel : Det arch abi prog tbl runtime { s with m := m3 } [] { s with m := m4 } :=
       step_local' (s := { s with m := m3 }) pok rel.running ok.funcs
         (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback))
@@ -254,7 +254,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   | true =>
     rw [hb] at hcond
     have eJcc : MachEvStep arch abi prog tbl runtime { s with m := m2 } [] { s with m := m2.goto kc } :=
-      .localOp rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold)
+      .localOp rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { s with m := m2 } [] { s with m := m2.goto kc } :=
       step_local' (s := { s with m := m2 }) pok rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold)
     refine ⟨tr, t', step, htr, hpoint, .inr ⟨m2.goto kc, ?_, rfl, ?_⟩⟩

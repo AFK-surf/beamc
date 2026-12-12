@@ -299,7 +299,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have eCmp : MachEvStep arch abi prog tbl runtime sr [] { sr with m := m4 } := by
     have := MachEvStep.localOp (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
       (s := sr) cr.running (by rw [funcR]; exact hops)
-      (MachStep.cmpRI (by rw [pcR]; exact hcmp) hcretGpr)
+      (MachStep.cmpRI (by rw [pcR]; exact hcmp) hcretGpr) (.of_mem rfl)
     exact this
   have deCmp : Det arch abi prog tbl runtime sr [] { sr with m := m4 } := by
     have := step_local' pok (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
@@ -317,7 +317,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     let m5 := m4.adv
     have eJcc : MachEvStep arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
       .localOp cr.running (by rw [funcR]; exact hops)
-        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
+        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
       step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
         (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
@@ -359,14 +359,14 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     have eJcc : MachEvStep arch abi prog tbl runtime { sr with m := m4 } []
         { sr with m := m4.goto kCold } :=
       .localOp cr.running (by rw [funcR]; exact hops)
-        (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold)
+        (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } []
         { sr with m := m4.goto kCold } :=
       step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
         (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold)
     have eLab : MachEvStep arch abi prog tbl runtime { sr with m := m4.goto kCold } []
         { sr with m := m5 } :=
-      .localOp cr.running (by rw [funcR]; exact hops) (.label hcold)
+      .localOp cr.running (by rw [funcR]; exact hops) (.label hcold) (.of_mem rfl)
     have deLab : Det arch abi prog tbl runtime { sr with m := m4.goto kCold } []
         { sr with m := m5 } :=
       step_local' (s := { sr with m := m4.goto kCold }) pok cr.running (by rw [funcR]; exact hops) (.label hcold)

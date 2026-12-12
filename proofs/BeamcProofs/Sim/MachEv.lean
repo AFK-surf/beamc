@@ -781,12 +781,28 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
 end MachEv
 
 open MachEv in
+/-- A local step leaves the `ctx` heap-limit word as it was. Only the runtime (in a runtime
+call) moves the heap limit; a local op that would change it has no `MachEv` edge (lead ruling
+12-12 06:35 (a)). This is not a runtime guard: native code would run such a store. The SSA →
+`MachEv` hop's progress proves no such store occurs (every store's address is a heap, stack or
+other `ctx` word; no production template writes `CTX_OFF_HEAP_LIMIT`, `abi.rs:105`). -/
+def HeapLimitKept {W : Type} (abi : Abi) (s : State W) (m' : MState) : Prop :=
+  m'.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
+    s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit))
+
+open MachEv in
+/-- A step that keeps the memory keeps the heap-limit word. -/
+theorem HeapLimitKept.of_mem {W : Type} {abi : Abi} {s : State W} {m' : MState}
+    (h : m'.mem = s.m.mem) : HeapLimitKept abi s m' := by
+  unfold HeapLimitKept; rw [h]
+
+open MachEv in
 /-- One `MachEv` edge. Every edge starts from a `running` state. -/
 inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
     (runtime : Runtime W) : State W → Trace → State W → Prop where
   /-- Local ops: `MachStep` in the current function. -/
   | localOp {s ops m'} : s.outcome = .running → prog.funcs[s.func]? = some ops →
-      MachStep ops s.m m' →
+      MachStep ops s.m m' → HeapLimitKept abi s m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   /-- **The runtime-call edge**: the step satisfies its row, at a call site that satisfies
   `CallSiteOk`. -/
