@@ -18,7 +18,7 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   process trampoline), a reservation `[stack_lo, stack_hi)` above `2^31 + 64`
   (`stack_lo_supported`, tested `asm_ctx.rs:3974-3979`); `stackLo = stack_lo + CTX_X_EXTRA_COUNT
   * 8` (`exports.rs:1708-1710`), `stack_limit ≥ stack_lo + STACK_GUARD` (`exports.rs:875-888`);
-  `stack_limit ≤ sp`: see `limitHi` below;
+  `stack_limit ≤ sp`: see `limitHi` below (`call_xentry`, #1215);
 * `sep`: the young heap, the stack reservation and the `ProcessCtx` are distinct allocations
   (heap blocks, `alloc_stack`, the boxed `Process`); `heap_top ≤ heap_limit` (`ProcHeap`);
 * the three ways beamrt calls a compiled export with `beamrt_call_xentry`, with `args` and `noExit`
@@ -39,10 +39,9 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
     `Proc::exit` (`process.rs:1381`, `die_now`); none of them returns to `Boot::advance`.
   - **user I/O** (`stdio.rs:415-422`, `:625-627`): the I/O server, a Rust-native process
     (`Entry::UserIo`, `process.rs:975-977`), calls an exported function with the arguments of a
-    request message (on its heap) in `x[0..n]`. `noExit` is **not** established on this path: for a
-    started Rust-native process `prepare_slice` does not finalize a pending exit (`needs_unwind`,
-    `scheduler.rs:2314-2315`), and `user_entry` does not test `pending_exit` before
-    `CallCompiled`. Open (RC: test it before the call, or the path is excluded from `model.boot`);
+    request message (on its heap) in `x[0..n]`. `noExit`: since #1215 every path enters compiled
+    code only through `call_xentry` (`exports.rs:994-1015`), which fetches the signals and returns
+    through `exit_helper` on a pending exit before `beamrt_call_xentry` (`:996-999`).
 * `world`, `mailbox`: the process the scheduler runs is the one booted (its world and mailbox).
 * the young heap (`YoungInv` at the entry, E4c `Sim/HeapInv.lean`; the ghost `proc.youngLo` is the
   start of the process's current young block): a new process gets `heap_top = young.start()` and
@@ -77,11 +76,13 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   `scheduler.rs:3028`): simultaneously live allocations are disjoint, so no word of one overlaps
   another (`fresh` is the per-address form of the same fact, used by E4c). `offMem`,
   `literalsMem` and `offSep` give `MachEv.Init` its `OffInMem` and `OffSeparated`.
-* `limitHi` (`stack_limit ≤ sp`) is **not** guaranteed today: `stack_limit` starts at the stack top
-  less 2048 (`process.rs:848`, `scheduler.rs:2602`) and nothing bounds the frames pushed before the
-  x-entry. It is kept because `MachRel.EntryOk` (every activation, the boot one included) and the
-  grow path (`EntryProbe.lean`, `MachEv.lean:600-605`) use it; whether RC clamps `stack_limit` at
-  the entry or the invariant is weakened is the lead's decision (12-11).
+* `limitHi` (`stack_limit ≤ sp`): `call_xentry` (#1215, `exports.rs:994-1015`) lowers
+  `stack_limit` to `floor = (sp − XENTRY_FRAME) & !15`, below the frames `beamrt_call_xentry` pushes
+  before the x-entry, or ends the process with `stack_exhausted` when `floor` is under
+  `stack_lo + STACK_GUARD`, on every path (spawn, main, user I/O). It does so only when its own
+  `sp` lies in the process stack `[stack_lo, stack_hi)` (`:1003`) and skips the clamp otherwise;
+  all three paths call it on the process stack, so the skip is not taken, and that is part of
+  this clause's trusted basis (META-LOAD).
 
 The arguments are in `ctx.x_regs` (and `x_extra`), **not** in the argument registers: the
 x-entry stub (`encode/x86_64.rs:1474-1507`, `encode_xentry`) loads them and jumps to the function.
