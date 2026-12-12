@@ -6,6 +6,7 @@ The tables `check_func_cert` builds (`block_row`, `label_at`) and its verdict, r
 import BeamcProofs.Sim.F0.CertBridgeTop
 import BeamcProofs.Sim.F0.CertBridgeProbe
 import BeamcProofs.Sim.F0.CertBridgeClone
+import BeamcProofs.Sim.F0.CertBridgeProgram
 
 open Aeneas Aeneas.Std
 
@@ -784,5 +785,29 @@ theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
       rw [absFx_blockRow, absFx_f] at *
       rw [hbr, List.getElem?_map, List.getElem?_range (by rwa [hf] at hb), hf]
       rfl }
+
+/-- **The Bridge for a whole program**: `check_program_strict` accepting the Mach program `mach`
+of `low` gives, for every function `g` sitting in the Lean program `P` (`MfIn`), an `Fx` of
+function `g` that `Fits` `P` and passes the mirror's `checkFunc`. -/
+theorem program_fits_of_check {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {ctx : Slice U64}
+    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
+      sb.params.val.length < 4294967295)
+    (hinstrs : ∀ lf ∈ low.functions.val, ∀ blk ∈ lf.ssa.blocks.val,
+      blk.instrs.val.length < 2 ^ 32)
+    (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
+    {P : Prog} (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g]) :
+    ∀ g (hg : g < mach.functions.val.length), ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
+      low.functions.val[g]? = some lf ∧ x.f = lf.ssa ∧ x.mf = mach.functions.val[g] ∧
+      Fits (absFx x (archOfTarget target)) P g ∧
+      checkFunc (absFx x (archOfTarget target)) low.atom_table.val
+        (low.functions.val.map (·.ssa)) = true := by
+  intro g hg
+  obtain ⟨-, -, acc⟩ := check_program_strict_ok h
+  obtain ⟨i, hi⟩ := usize_of_lt hg
+  subst hi
+  obtain ⟨_, c, -, hc⟩ := acc i hg
+  obtain ⟨lf, x, hlf, hf, hmf, -, hfits, hcheck⟩ := fits_of_check hparams hinstrs hc (hin i.val hg)
+  exact ⟨lf, x, hlf, hf, hmf, hfits, hcheck⟩
 
 end BeamcProofs.Sim.F0.CertBridge
