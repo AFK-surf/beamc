@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 import BeamcProofs.Opt.Extracted.LiftEmission
+import BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis
 
 /-! **The synthetic entry row (Front C, G2b).** After the production `lift_all` prefix the schedule
 start holds, at row 0, the synthetic entry: one reduction check and the jump with the formal
@@ -165,5 +166,178 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   · show out.val[0]? = _
     rw [← entryZero, outShape, List.getElem?_set_self insideSet]
     simp only [Slice.set_val_eq, BeamcProofs.Ssa.cast_usize, List.getElem_set_self]
+
+/-- `FnLift.target` names the label's block, its row number and the edge arguments into it. -/
+theorem target_edge {t : FnLift} {input : LiftInput} {label : U32} {at' : Usize} {target : U32}
+    {args : alloc.vec.Vec ssa.ValId}
+    (run : FnLift.target t input label at' = ok (.Ok (target, args))) :
+    ∃ b : Usize, BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis.LabelBlock t label b ∧ t.ssa_of.val[b.val]? = some target ∧
+      target ≠ ssa.program.NONE ∧ FnLift.edge_args t input b none at' = ok (.Ok args) := by
+  unfold FnLift.target at run
+  obtain ⟨r, blockRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  rcases r with val | _
+  · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨i, iRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    split at run
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · rename_i present
+      obtain ⟨r1, edgeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      rcases r1 with val1 | _
+      · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+        obtain rfl := Result.ok_injective cf1Run
+        reduce_at run
+        have same := Result.ok_injective run
+        simp only [core.result.Result.Ok.injEq, Prod.mk.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        obtain ⟨iInside, iEq⟩ := vidx_ok _ _ _ iRun
+        refine ⟨val, (BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis.block_of_label_ok blockRun).1, ?_, present, edgeRun⟩
+        rw [iEq]
+        exact List.getElem?_eq_getElem iInside
+      · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+        obtain rfl := Result.ok_injective cf1Run
+        reduce_at run
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+
+/-- The synthetic entry row's successors include its jump target. -/
+theorem entry_row_successor {b : ssa.SsaBlock} {target : U32} {args : alloc.vec.Vec ssa.ValId}
+    (instrs : b.instrs.val = [.RedsCheck 1#u32]) (term : b.term = .Jump target args) :
+    ∃ edges, ssa.verify.block_succs b (alloc.vec.Vec.new U32) = ok edges ∧ target ∈ edges.val := by
+  have l1 : (alloc.vec.Vec.len b.instrs).val = 1 := by
+    have h := alloc.vec.Vec.len_val b.instrs
+    simp only [alloc.vec.Vec.length, instrs] at h
+    simpa using h
+  have get0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) b.instrs 0#usize =
+      ok (.RedsCheck 1#u32) := by
+    rw [alloc.vec.Vec.index_slice_index]
+    unfold alloc.vec.Vec.index_usize
+    simp [instrs]
+  have increment : (0#usize : Usize) + 1#usize = ok 1#usize := by
+    obtain ⟨sum, added, value⟩ :=
+      (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+        (UScalar.add_spec (x := 0#usize) (y := 1#usize) (by scalar_tac))
+    have equal : sum = 1#usize := UScalar.eq_of_val_eq value
+    simpa only [equal] using added
+  obtain ⟨ts, pushedTs, tsVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new (ssa.BlockId × Usize)) (target, alloc.vec.Vec.len args)
+      (by simp; scalar_tac))
+  obtain ⟨es, pushedEs, esVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new U32) target (by simp; scalar_tac))
+  have ts0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (ssa.BlockId × Usize)) ts 0#usize =
+      ok (target, alloc.vec.Vec.len args) := by
+    rw [alloc.vec.Vec.index_slice_index]
+    unfold alloc.vec.Vec.index_usize
+    simp [tsVal]
+  have tsLen : (alloc.vec.Vec.len ts).val = 1 := by
+    have h := alloc.vec.Vec.len_val ts
+    simp only [alloc.vec.Vec.length, tsVal] at h
+    simpa using h
+  unfold ssa.verify.block_succs ssa.verify.block_succs_loop0
+  rw [loop]
+  simp only [ssa.verify.block_succs_loop0.body]
+  rw [if_pos (by scalar_tac)]
+  simp only [get0, bind_ok, ssa.verify.instr_edge]
+  simp only [increment, bind_ok]
+  rw [loop]
+  dsimp only
+  rw [if_neg (by simp [instrs])]
+  simp only [bind_ok, term, ssa.verify.term_succs, ssa.verify.block_succs_loop1]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  simp only [pushedTs, bind_ok]
+  rw [loop]
+  simp only [ssa.verify.block_succs_loop1.body]
+  rw [if_pos (by scalar_tac)]
+  simp only [ts0, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  simp only [pushedEs, bind_ok, increment]
+  rw [loop]
+  simp only [ssa.verify.block_succs_loop1.body]
+  rw [if_neg (by scalar_tac)]
+  simp [esVal]
+
+/-- **The entry label's block enters with no handler.** `handler_analysis` propagates the empty
+stack to the block of the label after `func_info`; the analysis never overwrites a recorded stack. -/
+theorem analysis_entry {self fin : FnLift} {input : LiftInput}
+    (fresh : self.entry_state.val = []) (width : self.bstart.val.length ≤ U32.max)
+    (run : FnLift.handler_analysis self input = ok (.Ok (), fin))
+    {label : U32} (read : LiftLiteral.readEntryLabel input self.fi.info_idx = ok label) :
+    ∃ t, BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis.LabelBlock self label t ∧
+      ∃ st : BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis.Stack,
+        BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis.Recorded fin t.val st ∧ st.val = [] := by
+  open BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis in
+  unfold FnLift.handler_analysis at run
+  obtain ⟨v, resize, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨v', resized, vVal⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (alloc.vec.Vec.resize_spec (core.option.Option.Insts.CoreCloneClone
+      (core.clone.CloneallocvecVec (BuiltinClone (U32 × U32 × Bool)))) self.entry_state
+      (alloc.vec.Vec.len self.bstart) none (by
+        simp [core.option.Option.Insts.CoreCloneClone.clone]))
+  obtain rfl := Result.ok_injective (resize.symm.trans resized)
+  rw [fresh] at vVal
+  let start : FnLift := { self with entry_state := v }
+  have startWidth : start.entry_state.val.length ≤ U32.max := by
+    change v.val.length ≤ U32.max
+    rw [vVal]
+    simpa [List.resize] using width
+  have empty : ∀ b st, ¬Recorded start b st := by
+    intro b st held
+    change v.val[b]? = some (some st) at held
+    rw [vVal] at held
+    simp [List.resize, List.getElem?_replicate] at held
+  have listed0 : Listed start (alloc.vec.Vec.new U32) := fun b st held => (empty b st held).elim
+  have pending0 : Pending start (alloc.vec.Vec.new U32) := fun j w at' => by simp at at'
+  obtain ⟨⟨r, self1, work⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨keeps1, _⟩ := propagate_keeps (by simp [U32.max]) first
+  have frozen1 : self1 = { start with entry_state := self1.entry_state } := keeps1.grows.frozen
+  cases r with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok _ =>
+    simp only [Aeneas.Std.uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨i, iRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨bi, biRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨ba, baRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨i1, i1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [lift, bind_ok] at run
+    have fiEq : self1.fi = self.fi := by rw [frozen1]
+    have labelEq : label = UScalar.cast .U32 i1 := by
+      unfold LiftLiteral.readEntryLabel at read
+      rw [← fiEq, iRun, bind_ok, biRun, bind_ok, baRun, bind_ok, i1Run, bind_ok] at read
+      exact (Result.ok_injective read).symm
+    subst labelEq
+    obtain ⟨result, blockRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases result with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok target =>
+      simp only [bind_ok] at run
+      obtain ⟨⟨r2, self2, work2⟩, second, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨named, small⟩ := block_of_label_ok blockRun
+      obtain ⟨keeps2, recorded⟩ := propagate_keeps small second
+      cases r2 with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
+        have keeps := keeps1.trans keeps2
+        have width2 : self2.entry_state.val.length ≤ U32.max := by
+          rw [keeps.grows.width]; exact startWidth
+        obtain ⟨grows, _⟩ := worklist_facts width2 (keeps.listed listed0) (keeps.pending pending0)
+          (fun j w low _ => absurd low (by simp)) run
+        have namedSelf : LabelBlock self (UScalar.cast .U32 i1) target := by
+          obtain ⟨number, at', ne, eq⟩ := named
+          refine ⟨number, ?_, ne, eq⟩
+          have lb : self1.label_block = self.label_block := by rw [frozen1]
+          rw [lb] at at'
+          exact at'
+        exact ⟨target, namedSelf, _, grows.kept _ _ (recorded rfl), rfl⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

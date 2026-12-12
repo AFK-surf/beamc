@@ -664,6 +664,88 @@ theorem linked_callee_entry_at {core : ssa.SsaProgram} {f : ssa.SsaFunction} {ex
   exact linked_jump_prefix entryRows bodyRows bodyAt onlyReduction translated fetched
     (frame := ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩) rfl read distinct
 
+/-- `linked_jump_prefix` stopping after a chosen run of leading runtime checks of the landing row. -/
+private theorem linked_jump_prefix_to {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {program : LiftSsaExt.Program} {base index : Nat} {pad : ssa.BlockId}
+    {entry row landing : ssa.SsaBlock} {args : alloc.vec.Vec ssa.ValId} {dest : FullSsa.Edge}
+    (source : LinkedBody program core f base index entry row)
+    (target : LinkedBody program core f base pad.val entry landing)
+    (padAt : f.blocks.val[pad.val]? = some landing)
+    (empty : LiftSsaExt.afterReductionHeader row.instrs.val = [])
+    (lowered : CoreToFullSsa.edge f base entry.params.val pad args.val = some dest)
+    (fetched : program.fetch ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + row.instrs.val.length⟩ =
+      some (.reference (.control (.condBr (.constant (.bool true)) dest dest))))
+    {frame : Frame} {values : List FullVal}
+    (starts : frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index⟩)
+    (read : args.val.mapM (fun id => (CoreToFullSsa.operand entry.params.val id).read frame.regs) = some values)
+    (distinct : landing.params.val.Nodup)
+    {header rest : List ssa.SsaInstr} (split : landing.instrs.val = header ++ rest)
+    (checks : ∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true) :
+    ∃ reached, reached.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ ∧
+      LandingPrefix program frame reached ∧
+      ∀ id value, (id, value) ∈ landing.params.val.zip values →
+        reached.regs (CoreToFullSsa.slot entry.params.val id) = some value := by
+  obtain ⟨startHeader, startShape, startCheck⟩ := split_landing_header row.instrs.val
+  have size : row.instrs.val.length = startHeader.length := by rw [startShape, empty, List.append_nil]
+  have targetPc : dest.target = CoreToFullSsa.blockPc f base pad.val := by
+    by_cases arity : landing.params.val.length = args.val.length
+    · have physical := lowered
+      simp [CoreToFullSsa.edge, padAt, arity] at physical
+      rw [← physical]
+    · simp [CoreToFullSsa.edge, padAt, arity] at lowered
+  obtain ⟨writes, collected, bindings⟩ := linked_edge_bindings frame.regs padAt lowered read distinct
+  let mid : Frame := { frame with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base index + startHeader.length⟩ }
+  let jumped : Frame := { mid with
+    point := { mid.point with pc := dest.target }
+    regs := writes.foldl (fun regs (slot, value) => regs.write slot value) mid.regs }
+  have before : LandingPrefix program frame mid := linked_header_path source startShape startCheck frame starts
+  have atJump : program.fetch mid.point = some (.reference (.control
+      (.condBr (.constant (.bool true)) dest dest))) := by simpa only [mid, size] using fetched
+  have after : LandingPrefix program jumped
+      { jumped with point := ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ } := by
+    have path := linked_checks target header 0 jumped
+      (fun j i h => by
+        rw [Nat.zero_add, split, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+        exact h)
+      checks (by simp only [jumped, mid, targetPc]; rfl)
+    simpa only [Nat.add_zero] using path
+  exact ⟨_, rfl, before.append (.jump atJump collected after), bindings⟩
+
+/-- `linked_callee_entry_at` landing after a chosen run of leading runtime checks of the body row. -/
+theorem linked_callee_landing {core : ssa.SsaProgram} {f : ssa.SsaFunction} {external : Exports}
+    {program : LiftSsaExt.Program} {pad : ssa.BlockId} {entry body : ssa.SsaBlock}
+    {args : alloc.vec.Vec ssa.ValId}
+    (projected : LiftSsaExt.program core external = some program)
+    (member : f ∈ core.functions.val)
+    (entryAt : f.blocks.val[0]? = some entry) (bodyAt : f.blocks.val[pad.val]? = some body)
+    (onlyReduction : LiftSsaExt.afterReductionHeader entry.instrs.val = [])
+    (jump : entry.term = .Jump pad args) {base : Nat} (placed : CoreToFullSsa.ModuleFunctionAt core f base)
+    {header rest : List ssa.SsaInstr} (split : body.instrs.val = header ++ rest)
+    (checks : ∀ i ∈ header, LiftSsaExt.isRuntimeCheck i = true)
+    (passed values : List FullVal)
+    (read : args.val.mapM (fun id => (CoreToFullSsa.operand entry.params.val id).read (fun i => passed[i]?)) =
+      some values) (distinct : body.params.val.Nodup) :
+    ∃ reached, reached.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base pad.val + header.length⟩ ∧
+      LandingPrefix program ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩ reached ∧
+      ∀ id value, (id, value) ∈ body.params.val.zip values →
+        reached.regs (CoreToFullSsa.slot entry.params.val id) = some value := by
+  have entryHead : f.blocks.val.head? = some entry := List.head?_eq_getElem?.trans entryAt
+  have rows := LiftSsaExt.linked_rows_at projected member placed
+  obtain ⟨linkedEntry, linkedTail, linkedHead, lowered, fetched, entryRows⟩ := rows _ _ entryAt
+  obtain ⟨linkedBody, _, bodyHead, _, _, bodyRows⟩ := rows _ _ bodyAt
+  have eqEntry := Option.some.inj (linkedHead.symm.trans entryHead)
+  have eqBody := Option.some.inj (bodyHead.symm.trans entryHead)
+  subst linkedEntry linkedBody
+  rw [jump] at lowered
+  simp only [LiftSsaExt.termBlock] at lowered
+  obtain ⟨referenceTerm, refRun, refBlock⟩ := Option.map_eq_some_iff.mp lowered
+  change (CoreToFullSsa.edge f base entry.params.val pad args.val).bind (fun dest =>
+    some (FullSsa.Term.condBr (.constant (.bool true)) dest dest)) = some referenceTerm at refRun
+  obtain ⟨dest, translated, equal⟩ := Option.bind_eq_some_iff.mp refRun
+  rw [← refBlock, ← Option.some.inj equal] at fetched
+  exact linked_jump_prefix_to entryRows bodyRows bodyAt onlyReduction translated fetched
+    (frame := ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩) rfl read distinct split checks
+
 /-- The actual compacted zero-parameter try trampoline and its reader have
 one shared function base. Both optional reduction checks are fetched at
 their real PCs. Ordered edge arguments establish the reader's live-in SSA
