@@ -1,0 +1,136 @@
+import BeamcProofs.EncodeVerifyFacts
+import BeamcProofs.Sim.MachToIsa.LocalLayout
+import BeamcProofs.Sim.MachToIsa.StepEncodedOp
+import BeamcProofs.Sim.MachToIsa.ExternReloc
+
+/-!
+# The strengthened encoding facts `nativeMachEv` reads (narrow scope: `NarrowKinds`)
+
+`EncodeVerify.EncodedFacts` (#1278) gives, for a kind-0 step, `x86BlockAt` / `a64BlockAt`: the
+op's effect is reached by *some* run of its bytes (`BlockX86`). The native ⇒ `MachEv` direction
+needs the native run to be *forced* through the block: every step inside the block's bytes and
+the only one from its state (`BlockInX86` / `BlockInA64`, `RunWithin`), the pinned debit encoded
+exactly (`X86DebitEncoding`), local branches decoded to their label addresses, and fall-through
+addresses contiguous. That is the shape of `X86LocalLayout` / `A64LocalLayout` (B3), which
+`x86_local_machEv` / `a64_local_machEv` (`MachEvLocal.lean`) take.
+
+V5's ruling (12-12 05:06, (a)+(b)): Front B proves the In versions of the block lemmas and the
+`Jmp` / `Jcc` branch decoding (target = `lpc`); V1b adds E7' (debit encoding) and updates
+`EncodedFacts`. Until those land, `nativeMachEv`'s proof takes the statements below as named
+hypotheses (`ENC-IN-X86`, `ENC-IN-A64` in the tsv comment rows), to be replaced by V1b's theorem.
+
+**Narrow scope (`NarrowKinds`).** Every step covers one op (`count = 1`); with E1 (`StepsCover`
+from 0) step `j` of function `i` is op `j`, so `stepAddr addrs i` is the op address function the
+local layout is stated over. A64 narrow steps never defer a move (`pending = none`). The local
+layout constrains only the local ops (`LocalStraight`, labels, `Jmp` / `Jcc`); PRIM / RT /
+GROW_CALL steps (call and grow sequences leaving the block) get a site clause, added with the
+call / grow edges (milestone 2).
+-/
+
+namespace BeamcProofs.Top
+
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Mach BeamcCore.Verify
+open BeamcProofs.Sim BeamcProofs.EncodeVerify
+open BeamcProofs.Sim.StepEncodedF0 (fnSteps fnOps)
+
+/-- The step kinds of the narrow certified build (V5 / V1b, 12-12 05:27): `OP = 0`,
+`PRIM = 2`, `RT = 4`, `GROW_CALL = 9` (`encode::verify::STEP_GROW_CALL`, per-op stack growth;
+not the shared a64 stub `STEP_GROW = 5`), nothing outlined. Not a premise: V1b's
+`verify_certified_narrowKinds` (12-13 18:00) gives it from `verify_encoded_layout_certified … = ok`,
+together with `verify_encoded_layout … = ok`. -/
+def NarrowKinds (w : encode.EncodeWitness) : Prop :=
+  ∀ (i j : Nat) (st : EncStep), (fnSteps w.steps i)[j]? = some st →
+    st.kind.val = 0 ∨ st.kind.val = 2 ∨ st.kind.val = 4 ∨ st.kind.val = 9
+
+/-! ## Site clause: the non-local ops (V5 12-12 06:08)
+
+The local layout speaks only of the local ops. Every other op (`FrameEnter`, `FrameExit`, `Ret`,
+`Trap`, the calls and tail jumps, the runtime calls and grow sequences, the env ops) gets its
+bytes from the encoder's own `emit_op`, run with the function's saved-CSR mask (the state the
+verifier threads from the function's `FrameEnter`), up to the fields the linker or the function
+layout fills in: a direct call's `rel32` resolves to the callee's text offset, every relocation
+the emitter requests is in the image at its field, and no other relocation touches the op's
+bytes. Source: `verify_encoded_layout` replays `emit_op` op by op (Front B, E3-In). -/
+
+/-- The x86-64 op emitter's state at an op of a function whose prologue saved `mask`. -/
+def x86OpsStateMask (mask : Std.U8) : encode.x86_64.OpsState :=
+  { x86OpsState0 with saved_csr_mask := mask }
+
+/-- Byte `k` of the emitted buffer lies in a 4-byte field the image fills in later. -/
+def X86InField (fields : List Nat) (k : Nat) : Prop := ∃ p ∈ fields, p ≤ k ∧ k < p + 4
+
+/-- The linker symbol of a `SymLit` reference (Front B, E5b: `sym_ref_name prog sym`); this
+signature is the interface until that definition lands. -/
+opaque x86SymLitName : mach.PhysMachProgram → mach.SymRef → String
+
+/-- An x86-64 data relocation (`X86Pc32`, addend −4) to `S` at field `off`, as `claim_reloc`
+checks for a `SymLit`. -/
+def RelocAtX86Pc32 (relocs : List Reloc) (off : Nat) (S : String) : Prop :=
+  ∃ r ∈ relocs, r.offset.val = off ∧ r.symbol = S ∧ r.kind = .X86Pc32 ∧ r.addend.val = -4
+
+/-- The field offset of an x86-64 relocation request. -/
+def x86ReqPos : encode.x86_64.RelocReq → Nat
+  | .RtCall p _ => p.val
+  | .GrowStack p => p.val
+  | .SymLit p _ => p.val
+
+/-- **`SITE-X86`**: the bytes at `addr` are op `op`'s emitted bytes under mask `mask`, with the
+fields resolved (`field_func`, `claim_reloc`): a fixup to a native thunk is an `X86PcRel32`
+relocation to the thunk's symbol, any other fixup's `rel32` reaches `funcAddr g` (function `g`'s
+text offset); the emitter's relocation requests are `SymLit` data relocations (`expect_x86`
+rejects inline runtime relocations); no relocation touches the op's other bytes. -/
+def X86SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List Reloc)
+    (funcAddr : Nat → Nat) (addr : Nat) (op : mach.MachOp) (mask : Std.U8) : Prop :=
+  ∃ r, encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp op) 0#usize 0#u32
+      = .ok r ∧
+    let bs := r.2.1.buf.val
+    let fixPos := r.2.2.func_fixups.val.map (fun x => x.pos.val)
+    let relPos := r.2.2.relocs.val.map x86ReqPos
+    let symPos := r.2.2.sym_fixups.val.map (fun x => x.1.val)
+    addr + bs.length ≤ code.length ∧
+    (∀ k < bs.length, ¬ X86InField (fixPos ++ relPos ++ symPos) k → code[addr + k]? = bs[k]?) ∧
+    (∀ x ∈ r.2.2.func_fixups.val,
+      (∀ S, abi_names.native_thunk.thunk_symbol x.func = .ok (some S) →
+        RelocAtX86 relocs (addr + x.pos.val) S) ∧
+      (abi_names.native_thunk.thunk_symbol x.func = .ok none →
+        ∃ d : BitVec 32, X86BytesAt code (addr + x.pos.val) (le32 d) ∧
+          x86Target (addr + x.pos.val) 4 d = some (funcAddr x.func.val))) ∧
+    (∀ q ∈ r.2.2.relocs.val, ∃ p sym, q = .SymLit p sym ∧
+      RelocAtX86Pc32 relocs (addr + p.val) (x86SymLitName prog sym)) ∧
+    (∀ k < bs.length, ¬ X86InField (fixPos ++ relPos) k → ∀ rr ∈ relocs, rr.offset.val ≠ addr + k)
+
+/-- The ops the local layout does not cover: neither a local straight op nor `Label` / `Jmp` /
+`Jcc`. -/
+def NonLocalOp (op : mach.MachOp) : Prop :=
+  ¬ LocalStraight op ∧ (∀ l, op ≠ .Label l) ∧ (∀ l, op ≠ .Jmp l) ∧ (∀ c l, op ≠ .Jcc c l)
+
+/-- Function `g`'s text offset in the image. -/
+def x86FuncAddr (out : encode.CompiledProgram) (g : Nat) : Nat :=
+  ((out.funcs.val[g]?).map (fun cf => cf.text_offset.val)).getD 0
+
+/-- **`ENC-IN-X86`**: `verify_encoded_layout` accepting an x86-64 program with `NarrowKinds` steps gives
+each function's local layout at the validated step addresses. -/
+def EncodedInX86 : Prop :=
+  ∀ (prog : mach.PhysMachProgram) (out : encode.CompiledProgram) (w : encode.EncodeWitness)
+    (reds : alloc.vec.Vec (Std.U32 × Std.U32)) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+    (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))),
+    out.target = .LinuxX86_64 → NarrowKinds w →
+    encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
+    ∀ i < prog.functions.val.length,
+      X86LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => True) ∧
+      ∃ mask : Std.U8, ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+        X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op mask
+
+/-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
+def EncodedInA64 : Prop :=
+  ∀ (prog : mach.PhysMachProgram) (out : encode.CompiledProgram) (w : encode.EncodeWitness)
+    (reds : alloc.vec.Vec (Std.U32 × Std.U32)) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+    (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))),
+    out.target ≠ .LinuxX86_64 → NarrowKinds w →
+    encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
+    ∀ i < prog.functions.val.length,
+      A64LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => none) (fun _ => True)
+
+
+
+end BeamcProofs.Top

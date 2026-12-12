@@ -104,7 +104,7 @@ theorem a64_yield_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   intro ms1 row tbl
   have hgpr0 : IsGpr 0#u8 := by unfold IsGpr; decide
   have hgpr28 : IsGpr 28#u8 := by unfold IsGpr; decide
-  refine ⟨MachEvStep.localOp hrun hfn (MachStep.movRR hi hgpr0 hgpr28), ?_⟩
+  refine ⟨MachEvStep.localOp hrun hfn (MachStep.movRR hi hgpr0 hgpr28) (.of_mem rfl), ?_⟩
   have hts := a64R_yield_site hn hc hd ht hn2 hstub hw2 hrel
   refine ⟨_, hts, rfl, fun t' proc' tr c sem => ?_⟩
   have m1regs : ∀ r, ms1.m.regs r = Function.update ms.m.regs 0 (ms.m.regs 28) r := fun _ => rfl
