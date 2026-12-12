@@ -9,6 +9,7 @@ and `inert`.
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
 import BeamcProofs.Top.LiftHopF0
+import BeamcProofs.Top.LiftHopShared
 
 namespace BeamcProofs.Top.LiftLineSite
 
@@ -143,5 +144,53 @@ theorem line_local_step {World : Type} {runtime : Runtime World} {source : LiftG
     exact site.registerWidth
   · rw [afterEq]
     exact site.handlers
+
+/-- `moduleContext link m lits = some ctx` fixes the context's module and offsets. -/
+theorem moduleContext_offsets {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
+    {lits : List (Option FullVal)} {ctx : Frontend.Context}
+    (h : Frontend.moduleContext link m lits = some ctx) : ctx.offsets = Frontend.instructionOffsets m := by
+  unfold Frontend.moduleContext at h
+  cases ha : Frontend.atomId link m 0 with
+  | none => simp [ha] at h
+  | some a =>
+    simp [ha] at h
+    subst h
+    rfl
+
+/-- **`LinePlacedF0`** (the interface Front C's `JumpPlacedF0` calls for opcode 153). -/
+def LinePlacedF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
+    (ins : beamc_core.beam.BeamInstr) (stop : Usize),
+    Setting runtime core real lifted folded → F0Only real →
+    (site : LiftMixed.FramePlacement core s.frame t.frame) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 153 →
+    site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+    folded.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
+    LiftMixed.StatesAgree core lifted s t →
+    ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
+
+/-- **`LinePlacedF0`**, from the G4 named inputs `UniqueIds` and `PlacementFits`. -/
+theorem linePlacedF0 (unique : UniqueIds) (placementFits : PlacementFits) : LinePlacedF0 := by
+  intro World runtime core _ real lifted folded s t ins stop setting allowed site bytecode opcode stopAt
+    within sourceAt _
+  have opcode16 : ins.opcode = 153#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  -- The placement's module is one of `real.beam`'s, so its code is F0 and one PC per instruction.
+  obtain ⟨_, _, _, _, atModule, _⟩ := site.lifted.origin _ setting.prog
+  have code : ∀ i ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr i :=
+    allowed _ (List.mem_of_getElem? atModule)
+  obtain ⟨_, _, ctxOf⟩ := site.contextOrigin _ setting.prog
+  have offsets := moduleContext_offsets ctxOf
+  have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=
+    (List.getElem?_eq_some_iff.mp bytecode).1
+  have here := site.sourcePc
+  rw [offsets, f0_offsets code (by omega)] at here
+  have pcEq : s.frame.point.pc = site.bytecode.val := (Option.some.inj here).symm
+  have offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) := by
+    rw [offsets, f0_offsets code (by omega), pcEq]
+  obtain ⟨width, stepSite⟩ := line_local_step site setting.links (unique core real)
+    (placementFits runtime core real lifted folded s.frame t.frame setting site) bytecode opcode16 stopAt
+    within sourceAt offset
+  exact ⟨width, .placed site stepSite⟩
 
 end BeamcProofs.Top.LiftLineSite
