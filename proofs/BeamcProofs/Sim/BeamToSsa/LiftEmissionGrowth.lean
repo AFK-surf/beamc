@@ -606,7 +606,7 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
           | rfl
           | (simp only [alloc.vec.Vec.set_val_eq, List.length_set]; done)
           | (simp only [alloc.vec.Vec.set_val_eq, List.length_set] at *; omega)
-          | exact lift_stack_loop_width (by assumption)) ?_
+          | assumption) ?_
         repeat first
           | refine Names.set ?_ (by omega)
           | refine Names.clear ?_
@@ -1003,8 +1003,8 @@ theorem reg_val (self : FnLift) (input : LiftInput) (r : U32) (index : Usize) {f
         exact held.names _ _ found
 
 /-- TRIM shifts the Y bank. Every surviving entry was already in it. -/
-theorem lift_stack_loop (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y : U32) {floor : Nat} {_origin : FnLift}
-    {values : Nat} (names : Names floor values v.val) :
+private theorem lift_stack_loop_names (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y : U32)
+    {floor : Nat} {values : Nat} (names : Names floor values v.val) :
     Post (FnLift.lift_stack_loop i v n ny y) (fun out => Names floor values out.val) := by
   unfold FnLift.lift_stack_loop
   refine post_loop (invariant := fun cursor => Names floor values cursor.1.val) names ?_
@@ -1022,6 +1022,12 @@ theorem lift_stack_loop (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y
     refine post_pure fun _ => post_bind (index_mut_post _ _) ?_
     rintro ⟨_, put⟩ ⟨_, rfl⟩
     exact post_pure fun _ => post_ok fun j id bound => (updated_entry bound).elim (named id) (names j id)
+
+/-- TRIM shifts the Y bank in place. Every surviving entry was already in it. -/
+theorem lift_stack_loop (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y : U32) {floor : Nat} {_origin : FnLift}
+    {values : Nat} (names : Names floor values v.val) :
+    Post (FnLift.lift_stack_loop i v n ny y) (fun out => Names floor values out.val ∧ out.val.length = v.val.length) :=
+  fun out run => ⟨lift_stack_loop_names i v n ny y names out run, lift_stack_loop_width run⟩
 
 end Worker
 
