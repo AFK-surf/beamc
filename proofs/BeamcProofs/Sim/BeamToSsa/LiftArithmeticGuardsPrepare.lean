@@ -153,8 +153,7 @@ private theorem resolvedAdd (keys deferred : Slice (U64 × U32)) :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
-    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "+")
-      2#u32) _ = _
+    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "+") (2#u32)) _ = _
     rw [add_resolves, bind_ok]
     rfl
 
@@ -163,8 +162,7 @@ private theorem resolvedSub (keys deferred : Slice (U64 × U32)) :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
-    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "-")
-      2#u32) _ = _
+    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "-") (2#u32)) _ = _
     rw [sub_resolves, bind_ok]
     rfl
 
@@ -173,8 +171,7 @@ private theorem resolvedMul (keys deferred : Slice (U64 × U32)) :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
-    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "*")
-      2#u32) _ = _
+    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "*") (2#u32)) _ = _
     rw [mul_resolves, bind_ok]
     rfl
 
