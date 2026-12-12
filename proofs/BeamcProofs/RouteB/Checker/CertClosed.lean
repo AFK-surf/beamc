@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.CertPlacement
 import BeamcProofs.RouteB.Checker.CertRows
+import BeamcProofs.Refine.FunRefl
 
 /-!
 # `CERT-OPT`: an unchanged function's steps stay in it (LV, 12-12)
@@ -160,5 +161,121 @@ theorem entries_points {input : ssa.SsaProgram} {external : Exports} {source : F
       (member := BeamcProofs.Opt.Extracted.CoreToFullSsa.extMember) before
     rw [tables.2.1] at found
     exact funs_point found
+
+/-! ## `closed` -/
+
+open BeamcProofs.Refine.FrameLift (Owned ContOwned catchIn)
+open BeamcProofs.Refine.FrameTargets (Lands LocalAt ContIn FrameIn frameStep_lands)
+open BeamcProofs.Spec.FullSsa.Frame (frameStep FrameOut)
+
+/-- A callee entry of a certified optimization: the relocated entry frame of a function, with no
+handlers. -/
+def CertEntry (input optimized : ssa.SsaProgram) (fg ff : Frame) : Prop :=
+  fg = (certLayout input optimized).frame ff ∧ ff.handlers = [] ∧ ff.caught = none ∧
+    EntryPoint input ff.point
+
+theorem placed_pair {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    {m : Nat} {x : ssa.SsaFunction × Nat} (placed : x ∈ moduleLayout input m) :
+    ∃ y, PlacedPair input optimized m x y ∧ SameFunctionHeader x.1 y.1 := by
+  have pl := place_forall₂ (filter_forall₂ paired m) 0 0
+  exact forall₂_zip pl placed
+
+variable {World : Type}
+
+/-- **`RelocParts.closed` for a certified optimization**: a step from a frame the map assigns to
+function `i` (its point and every handler it holds) stays in `i`, or enters a callee with no
+handlers after saving callers that stay in `i`. -/
+theorem cert_closed {input optimized : ssa.SsaProgram} {external : Exports}
+    {source : FullSsa.Program} (runtime : Runtime World)
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
+    (before : programExt input external = some source)
+    (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = [])
+    (i : Nat) {frame : Frame} {process : Process World} {tr : Trace} {frame' : Frame}
+    {pushed : List Continuation} {process' : Process World}
+    (own : Owned (certLayout input optimized) (certOwner input optimized) i frame)
+    (step : frameStep runtime source frame process = .next tr frame' pushed process' ∨
+      frameStep runtime source frame process = .blocked tr frame' pushed process') :
+    ((pushed = [] ∧ Owned (certLayout input optimized) (certOwner input optimized) i frame') ∨
+        CertEntry input optimized ((certLayout input optimized).frame frame') frame') ∧
+      ∀ c ∈ pushed, ContOwned (certLayout input optimized) (certOwner input optimized) i c := by
+  cases hr : (source.blocks frame.point.modAtom)[frame.point.pc]? with
+  | none =>
+    exfalso
+    unfold frameStep at step
+    rw [hr] at step
+    rcases step with h | h <;> cases h
+  | some row =>
+    obtain ⟨g, base, placed, low, high, locals, calls⟩ := source_row_targets before hr
+    obtain ⟨y, pair, header⟩ := placed_pair paired placed
+    have atP := certOwner_inside paired nonempty' pair low high
+    have ownP : certOwner input optimized
+        ⟨frame.point.modAtom, certLayout input optimized frame.point.modAtom frame.point.pc⟩ = i :=
+      own.1
+    rw [atP] at ownP
+    have idEq : y.1.id.val = g.id.val := congrArg (fun v => v.val) header.id
+    have gId : g.id.val = i := by rw [← idEq]; exact ownP
+    let m := frame.point.modAtom
+    let P : Nat → Prop := fun t => base ≤ t ∧ t < fend (g, base)
+    have ownerI : ∀ t, P t → certOwner input optimized ⟨m, certLayout input optimized m t⟩ = i := by
+      intro t ht
+      rw [certOwner_inside paired nonempty' pair ht.1 ht.2, idEq, gId]
+    have inv : ∀ t, certOwner input optimized ⟨m, certLayout input optimized m t⟩ = i → P t := by
+      intro t ht
+      rw [← gId] at ht
+      exact certOwner_inv paired nonempty' ids placed ht
+    have fin : FrameIn P frame :=
+      ⟨fun h hh => inv _ (own.2.1 h hh), fun h e hc => inv _ (own.2.2 h e hc)⟩
+    have lands := frameStep_lands (P := P) (C := EntryPoint input) runtime
+      (entries_points before externalOut) (process := process) hr ⟨low, high⟩ fin locals
+      (fun t ht => calleeEntry_point (calls t ht))
+    have ownedOf : ∀ fr, LocalAt P m fr →
+        Owned (certLayout input optimized) (certOwner input optimized) i fr := by
+      rintro fr ⟨mod, pc, hfin⟩
+      refine ⟨?_, ?_, ?_⟩
+      · show certOwner input optimized
+          ⟨fr.point.modAtom, certLayout input optimized fr.point.modAtom fr.point.pc⟩ = i
+        rw [mod]; exact ownerI _ pc
+      · intro h hh
+        show certOwner input optimized
+          ⟨fr.point.modAtom, certLayout input optimized fr.point.modAtom h.target⟩ = i
+        rw [mod]; exact ownerI _ (hfin.1 h hh)
+      · intro h e hc
+        show certOwner input optimized
+          ⟨fr.point.modAtom, certLayout input optimized fr.point.modAtom h.target⟩ = i
+        rw [mod]; exact ownerI _ (hfin.2 h e hc)
+    have contOf : ∀ c, ContIn P m c →
+        ContOwned (certLayout input optimized) (certOwner input optimized) i c := by
+      rintro c ⟨loc, ch⟩
+      refine ⟨ownedOf _ loc, ?_⟩
+      intro exc fr hfr
+      unfold catchIn at hfr
+      split at hfr
+      · rename_i h hh
+        cases hfr
+        refine ownedOf _ ⟨loc.1, ch h hh, loc.2.2.1, ?_⟩
+        intro h' e he
+        simp only [Option.some.injEq, Prod.mk.injEq] at he
+        obtain ⟨rfl, -⟩ := he
+        exact ch h hh
+      · split at hfr
+        · rename_i h rest hh
+          cases hfr
+          refine ownedOf _ ⟨loc.1, loc.2.2.1 h (by rw [hh]; exact List.mem_cons_self), ?_, ?_⟩
+          · intro h' mem
+            exact loc.2.2.1 h' (by rw [hh]; exact List.mem_cons_of_mem _ mem)
+          · intro h' e he
+            simp only [Option.some.injEq, Prod.mk.injEq] at he
+            obtain ⟨rfl, -⟩ := he
+            exact loc.2.2.1 h (by rw [hh]; exact List.mem_cons_self)
+        · cases hfr
+    rcases step with h | h <;> rw [h] at lands
+    · rcases lands with ⟨rfl, loc⟩ | ⟨hs, hc, pt, conts⟩
+      · exact ⟨.inl ⟨rfl, ownedOf _ loc⟩, fun _ h => by cases h⟩
+      · exact ⟨.inr ⟨rfl, hs, hc, pt⟩, fun c hc' => contOf c (conts c hc')⟩
+    · rcases lands with ⟨rfl, loc⟩ | ⟨hs, hc, pt, conts⟩
+      · exact ⟨.inl ⟨rfl, ownedOf _ loc⟩, fun _ h => by cases h⟩
+      · exact ⟨.inr ⟨rfl, hs, hc, pt⟩, fun c hc' => contOf c (conts c hc')⟩
 
 end BeamcProofs.RouteB.Checker.Placement
