@@ -98,7 +98,9 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   /-- A certified build checked the lowered program again (`recheck_lowered`: `wf::check_function`
   and `verify_code` on every lowered function). -/
   rechecked : certified mode = true → BeamcCore.Orch.recheck_lowered st.low = ok (.Ok ())
-  selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
+  /-- Selection in the build mode: the certified build selects no jump tables
+  (`select_and_validate_mode`). -/
+  selected : mach.select_and_validate_mode st.low target witness.regalloc.deref extra (certified mode) =
     ok (.Ok st.mach)
   /-- A certified build accepted the selected program with the strict linear checker
   (`mach_verify::linear::check_program_strict` over the final Mach, with the match contexts the

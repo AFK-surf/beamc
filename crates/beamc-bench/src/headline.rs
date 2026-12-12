@@ -168,7 +168,7 @@ pub fn selected_program(
     // Selection with the production ends' extra externals.
     let t2 = std::time::Instant::now();
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
-    let mprog = mach::select_and_validate_with_external(&low, target, &witness.regalloc, &extra)?;
+    let mprog = mach::select_and_validate_mode(&low, target, &witness.regalloc, &extra, true)?;
     let mctx = mach::compute_match_ctx_params_with_external(&low, &extra);
     Ok(Selected {
         low,

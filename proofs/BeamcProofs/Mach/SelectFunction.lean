@@ -458,7 +458,7 @@ def selectFunctionInit (p : lower_rt.LowProgram) (i : Usize) (target : Target)
         webs, web_base := webBase, web_loc := webLoc, bs_bound := none, heap_context := none
         leaf_skip := core.num.U32.MAX, elide_leaf := false, rejoin := alloc.vec.Vec.new _
         compact_cold := compact, entry_match_ctx := 0#u64
-        elide_entry_reds := elideReds }
+        elide_entry_reds := elideReds, no_tables := false }
     ok (s, live, offsets.deref, safepoints)
   else fail .panic
 
@@ -479,7 +479,7 @@ theorem select_function_stages
       mach.select_function_blocks prologue live offsets safepointCount = ok (.Ok selected) ∧
       mach.merge_function_ops s.frame growStart selected.ops selected.cold = ok merged ∧
       safepoints.len = safepointCount ∧ FunctionPostprocess s selected merged safepoints out := by
-  unfold mach.select_function mach.select_function_with_match_ctx at run
+  unfold mach.select_function mach.select_function_with_match_ctx mach.select_function_mode at run
   obtain ⟨low, lowAt, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨live, liveAt, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨webs, websAt, run⟩ := (bind_eq_ok _ _ _).mp run
