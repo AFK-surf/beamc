@@ -250,4 +250,57 @@ theorem func_loop1_ok {ops : alloc.vec.Vec mach.MachOp} (hsmall : ops.val.length
     · rename_i hlt; have : ¬ i.val < ops.val.length := by simpa [alloc.vec.Vec.len] using hlt
       omega
 
+/-- At the end of the label loop the table is the ops' (`LabelsOf`). -/
+theorem labelsOf_of_inv {ops : List mach.MachOp} {la : List U32}
+    (inv : LabelInv ops ops.length la) : LabelsOf ops (la.map (·.val)) where
+  sound := by
+    intro l q hpos hq
+    unfold labelPos at hpos
+    rw [List.getElem?_map] at hpos
+    cases hl : la[l]? with
+    | none => rw [hl] at hpos; exact absurd hpos.symm (by simpa using hq)
+    | some w =>
+      rw [hl] at hpos
+      simp only [Option.map_some, Option.getD_some] at hpos
+      subst hpos
+      obtain ⟨_, l', hl', hop⟩ := (inv.snd l w hl hq)
+      exact ⟨l', hl', hop⟩
+  complete := by
+    intro l q hop
+    have hq : q < ops.length := by
+      by_contra hc; rw [List.getElem?_eq_none (by omega)] at hop; cases hop
+    obtain ⟨w, hw, hwv⟩ := inv.cmp l q hq hop
+    unfold labelPos
+    rw [List.getElem?_map, hw]
+    simp [hwv]
+
+/-- The Lean `Arch` of a target. -/
+def archOfTarget : Target → Arch
+  | .LinuxX86_64 => Arch.x86
+  | .LinuxAArch64 => Arch.a64
+  | .MacOSAArch64 => Arch.a64
+
+theorem slice_to_vec_id {α} {inst : core.clone.Clone α} (hc : ∀ a, inst.clone a = ok a)
+    (s : Slice α) : alloc.slice.Slice.to_vec inst s = ok { slice := s } := by
+  unfold alloc.slice.Slice.to_vec Slice.clone
+  simp only [bind_tc_eq]
+  rw [list_clone_id hc, bind_ok, bind_ok]
+  congr 2
+  apply Slice.ext
+  first | simp [Slice.val_from] | simp [Slice.from_val] | rfl
+
+/-- **`arch_of`** is the target's `Arch`. -/
+theorem arch_of_ok {t : Target} {a : RArch} (h : mach_verify.cert.arch_of t = .ok a) :
+    ArchRel a (archOfTarget t) := by
+  have hc : ∀ x : U8, (core.clone.CloneU8).clone x = ok x := fun _ => rfl
+  cases t <;>
+  · unfold mach_verify.cert.arch_of at h
+    simp only [lift, bind_ok, slice_to_vec_id hc] at h
+    cases Result.ok_injective h
+    constructor <;>
+      simp [archOfTarget, Arch.x86, Arch.a64, mach_verify.cert.X86_CARGS, mach_verify.cert.X86_CSRS,
+        mach_verify.cert.A64_CARGS, mach_verify.cert.A64_CSRS, mach_verify.cert.NO_REG,
+        Array.to_slice, Array.make, core.num.U8.MAX, U8.rMax, Slice.from_val]
+    all_goals (first | rfl | decide)
+
 end BeamcProofs.Sim.F0.CertBridge
