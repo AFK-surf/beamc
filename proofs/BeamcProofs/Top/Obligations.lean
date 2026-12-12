@@ -206,6 +206,7 @@ that lie wholly in the padding (`img.text.length ≤ offset`): the driver's entr
 on every executable. -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
+    obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ ∀ r ∈ extra, img.text.length ≤ r.offset.val
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
@@ -474,12 +475,16 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   driver : prod.driver raw target witness = some obj →
     ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
-  /-- [S] The open obligations of the compilation the driver run denotes. -/
+  /-- [S] The open obligations of the compilation the driver run denotes, on the runtime linkage
+  the top theorems assume (`linkTable`: the runtime's atom names are the compiler's atom table).
+  Without it the front-end fields (`literalsTotal`, `sourceProjects`) are false for an arbitrary
+  `model.link`, so no general lemma could provide them. -/
   compilation : ∀ st img, (∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
         (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.Finished eR st.mach target img e1) →
-    DriverAgrees obj img → OpenObligations isa reds model block certifiedMode st witness img obj
+    DriverAgrees obj img → model.link.names = st.core.atom_table.val →
+    OpenObligations isa reds model block certifiedMode st witness img obj
 
 end BeamcProofs.Top

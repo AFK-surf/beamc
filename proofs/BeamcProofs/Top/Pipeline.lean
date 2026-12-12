@@ -158,6 +158,11 @@ structure Image where
   linker's placeholder bytes, and any other relocated instruction is stuck (fail-closed). Read
   from the object, never chosen by a proof (`DriverAgrees` ties it to the compiled image). -/
   relocs : List BeamcProofs.Sim.Reloc
+  /-- The object's atom table (`beamc_atom_table` in rodata, `CompiledProgram.atom_table`), the
+  names the runtime registers when it loads the object (`IMAGE-DATA`). Read from the object, never
+  chosen by a proof: the loader clause `model.link.names = obj.atoms` (`Top/General.lean`, `Stmt.endToEnd`) and
+  `DriverAgrees` tie it to the compiler's atom table. -/
+  atoms : List String
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
