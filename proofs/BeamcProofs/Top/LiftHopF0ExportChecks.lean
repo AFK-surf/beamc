@@ -1,4 +1,5 @@
 import BeamcProofs.Frontend.DecodeShapes
+import BeamcProofs.Frontend.DecodeShapeArgs
 import BeamcProofs.Ssa.VerifyCommon
 
 /-! **The decoder's export checks (Front C, `EXPORT-ENTRY-F0`).** `validate_module` records the
@@ -117,5 +118,100 @@ theorem check_instrs_loop_table {m : BeamModule} {defined : Slice Bool} :
       obtain ⟨i1, hi1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
       have next := add_one_val hi1
       exact ih a1 c1 err i1 arity' count' (by omega) h (check_instr_entry_table hr held)
+
+/-- **The entry-arity table `check_code` returns is explained by the module's `func_info`s.** -/
+theorem check_code_table {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
+    (h : beam.validate.check_code m = ok (.Ok ea)) : EntryTable m ea.val := by
+  unfold beam.validate.check_code at h
+  obtain ⟨r, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  rcases branch_ok_cases hcf with ⟨v, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+  · try dsimp only at h
+    obtain ⟨i, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    obtain ⟨d0, hd0, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    obtain ⟨⟨s, back⟩, hsb, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    have hp : (s, back) = alloc.vec.Vec.deref_mut d0 := (Result.ok_injective hsb).symm
+    have hs : s = (alloc.vec.Vec.deref_mut d0).1 := by rw [← hp]
+    have hback : back = (alloc.vec.Vec.deref_mut d0).2 := by rw [← hp]
+    try dsimp only at h
+    obtain ⟨⟨r1, s2⟩, hr1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨cf1, hcf1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    rcases branch_ok_cases hcf1 with ⟨v1, rfl, rfl⟩ | ⟨e1, rfl, rfl⟩
+    · try dsimp only at h
+      obtain ⟨r2, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      obtain ⟨cf2, hcf2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      rcases branch_ok_cases hcf2 with ⟨v2, rfl, rfl⟩ | ⟨e2, rfl, rfl⟩
+      · try dsimp only at h
+        have e := core.result.Result.Ok.inj (Result.ok_injective h)
+        have hd0' : d0.val = (alloc.vec.Vec.new Std.U32).val.resize i.val 0#u32 :=
+          of_spec (alloc.vec.Vec.resize_spec _ _ _ _ rfl) hd0
+        -- the loop of `check_instrs`
+        unfold beam.validate.check_instrs at hr1
+        obtain ⟨⟨a1, fc, err⟩, hloop, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1
+        cases err with
+        | some ce => simp at hr1
+        | none =>
+          have e1 := Result.ok_injective hr1
+          simp only [Prod.mk.injEq] at e1
+          obtain ⟨-, rfl⟩ := e1
+          have zero : EntryTable m s.val := by
+            intro l w at' ne
+            rw [hs] at at'
+            have at'' : d0.val[l]? = some w := by
+              first | exact at' | simpa [alloc.vec.Vec.deref_mut, alloc.vec.Vec.slice] using at'
+            simp only [hd0', alloc.vec.Vec.new, List.resize] at at''
+            simp [List.getElem?_replicate] at at''
+            exact absurd at''.2.symm ne
+          have final := check_instrs_loop_table _ s 0#u32 none 0#usize a1 fc rfl hloop zero
+          rw [← e, hback]
+          first | exact final | simpa [alloc.vec.Vec.deref_mut, alloc.vec.Vec.slice] using final
+      · exact absurd h (from_residual_ne_ok _ _ _)
+    · exact absurd h (from_residual_ne_ok _ _ _)
+  · exact absurd h (from_residual_ne_ok _ _ _)
+
+/-- `first_bad_export` reports no bad entry only if every entry is a function entry of its arity. -/
+theorem first_bad_export_loop_ok {t : Slice ExportEntry} {ea : Slice Std.U32} :
+    ∀ (k : Nat) (bad i : Usize) (out : Usize), t.val.length - i.val = k →
+      beam.validate.first_bad_export_loop t ea bad i = ok out → out.val = t.val.length →
+      bad.val = t.val.length →
+      ∀ j e, i.val ≤ j → t.val[j]? = some e → beam.validate.is_entry ea e.label e.arity = ok true := by
+  intro k
+  induction k with
+  | zero =>
+    intro bad i out hk _ _ _ j e hj at'
+    have h1 : j < t.val.length := (List.getElem?_eq_some_iff.mp at').1
+    omega
+  | succ k ih =>
+    intro bad i out hk h hout hbad j e hj at'
+    have hlt : i < Slice.len t := by
+      show i.val < (Slice.len t).val
+      rw [Slice.len_val]; simp only [Slice.length]; omega
+    unfold beam.validate.first_bad_export_loop at h
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨ee, hee, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    obtain ⟨b, hb, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    have eeAt : t.val[i.val]? = some ee := by
+      obtain ⟨inside, eq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hee
+      rw [eq]; exact List.getElem?_eq_getElem inside
+    split at h
+    · rename_i good
+      obtain ⟨i1, hi1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      have next := add_one_val hi1
+      rcases Nat.eq_or_lt_of_le hj with same | later
+      · subst same
+        rw [eeAt] at at'
+        obtain rfl := Option.some.inj at'
+        rw [hb, good]
+      · exact ih bad i1 out (by omega) h hout hbad j e (by omega) at'
+    · -- a bad entry: the loop ends with `bad := i < len`
+      exfalso
+      unfold beam.validate.first_bad_export_loop at h
+      have hge : ¬ Slice.len t < Slice.len t := lt_irrefl _
+      simp only [hge, ↓reduceIte] at h
+      have e := Result.ok_injective h
+      rw [← e] at hout
+      have : i.val < t.val.length := by omega
+      omega
 
 end BeamcProofs.Frontend
