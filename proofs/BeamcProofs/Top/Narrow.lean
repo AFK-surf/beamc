@@ -249,12 +249,126 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
         simp at h
     · exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78⟩
 
+/-! ### No fallthrough into a label -/
+
+private theorem deref_val {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
+  show (Slice.from v.val v.property).val = v.val
+  rw [Slice.from_val]
+
+/-- `func_info` (2), `return` (19), `call_ext_only` (78): the opcodes that close a block. -/
+def Closes (op : U16) : Prop := op = 2#u16 ∨ op = 19#u16 ∨ op = 78#u16
+
+theorem closes_block_true {op : U16} (h : ssa.program.closes_block op = ok true) : Closes op := by
+  unfold ssa.program.closes_block at h
+  unfold Closes
+  by_cases a : op = 2#u16
+  · exact Or.inl a
+  · by_cases b : op = 19#u16
+    · exact Or.inr (Or.inl b)
+    · simp only [a, b, ↓reduceIte] at h
+      exact Or.inr (Or.inr (by simpa using Result.ok_injective h))
+
+/-- What `falls_through` refuses, absent: the instruction before a label or `int_code_end` closes
+its block. -/
+def FallsClosed (code : List beam.BeamInstr) : Prop :=
+  ∀ k (hk : k + 1 < code.length),
+    (code[k + 1].opcode = beam.opcodes.OP_LABEL ∨ code[k + 1].opcode = beam.opcodes.OP_INT_CODE_END) →
+    Closes code[k].opcode
+
+theorem falls_through_false {s : Slice beam.BeamInstr}
+    (h : ssa.program.falls_through s = ok false) : FallsClosed s.val := by
+  unfold ssa.program.falls_through ssa.program.falls_through_loop at h
+  have done := loop_success _
+    (fun st : Bool × Usize => (fun bad k => bad = false →
+      ∀ j (hj : j + 1 < s.val.length), j < UScalar.val k →
+        (s.val[j + 1].opcode = beam.opcodes.OP_LABEL ∨
+          s.val[j + 1].opcode = beam.opcodes.OP_INT_CODE_END) →
+        Closes s.val[j].opcode) st.1 st.2)
+    (fun r : Bool => r = false → FallsClosed s.val) ?_ ?_ (false, 0#usize) _
+    (by (try dsimp only); intro _ j _ lt; simp at lt) h
+  · exact done rfl
+  · rintro ⟨bad, k⟩ ⟨bad', k'⟩ inv step
+    try simp only at inv ⊢
+    try dsimp only at step
+    unfold ssa.program.falls_through_loop.body at step
+    cases bad
+    · simp only [Bool.false_eq_true, ↓reduceIte] at step
+      obtain ⟨i, hi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have iv := succ_val hi
+      by_cases lt : i < Slice.len s
+      · simp only [lt, ↓reduceIte] at step
+        have lt' := slt.mp lt
+        rw [sidx_eq lt', bind_ok] at step
+        obtain ⟨bad1, hbad1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have kl : k.val < s.val.length := by omega
+        have pair : bad1 = false →
+            (s.val[i.val].opcode = beam.opcodes.OP_LABEL ∨
+              s.val[i.val].opcode = beam.opcodes.OP_INT_CODE_END) →
+            Closes s.val[k.val].opcode := by
+          intro b0 at'
+          have closes : ∀ b : Bool, ssa.program.closes_block s.val[k.val].opcode = ok b →
+              (if b then ok false else ok true : Result Bool) = ok bad1 →
+              Closes s.val[k.val].opcode := by
+            intro b hb hr
+            cases b
+            · simp [b0] at hr
+            · exact closes_block_true hb
+          split at hbad1
+          · rw [sidx_eq kl, bind_ok] at hbad1
+            obtain ⟨b, hb, hbad1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbad1
+            exact closes b hb hbad1
+          · split at hbad1
+            · rw [sidx_eq kl, bind_ok] at hbad1
+              obtain ⟨b, hb, hbad1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbad1
+              exact closes b hb hbad1
+            · rename_i n1 n2
+              exact absurd at' (by simp only [n1, n2, or_self, not_false_eq_true])
+        have e := ControlFlow.cont.inj (Result.ok_injective step)
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨e1, e2⟩ := e
+        subst e1; subst e2
+        intro b0 j hj jlt at'
+        rcases Nat.lt_or_ge j k.val with l | g
+        · exact inv rfl j hj l at'
+        · have jk : j = k.val := by omega
+          subst jk
+          have ie : s.val[i.val] = s.val[k.val + 1] := by simp only [iv]
+          exact pair b0 (by rw [ie]; exact at')
+      · simp only [lt, ↓reduceIte] at step
+        exact absurd step done_cont
+    · simp only [↓reduceIte] at step
+      exact absurd step done_cont
+  · rintro ⟨bad, k⟩ y inv step
+    try simp only at inv
+    try dsimp only at step
+    unfold ssa.program.falls_through_loop.body at step
+    cases bad
+    · simp only [Bool.false_eq_true, ↓reduceIte] at step
+      obtain ⟨i, hi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have iv := succ_val hi
+      by_cases lt : i < Slice.len s
+      · simp only [lt, ↓reduceIte] at step
+        rw [sidx_eq (slt.mp lt), bind_ok] at step
+        obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        exact absurd step cont_done
+      · simp only [lt, ↓reduceIte] at step
+        have ge : s.val.length ≤ k.val + 1 := by have := slt.not.mp lt; omega
+        have e := ControlFlow.done.inj (Result.ok_injective step)
+        subst e
+        intro _ j hj at'
+        exact inv rfl j hj (by omega) at'
+    · simp only [↓reduceIte] at step
+      have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      intro h; cases h
+
 /-! ### Every module -/
 
-/-- What `first_wide_module` accepted of module `m`: an empty literal table and accepted
-instructions. -/
+/-- What `first_wide_module` accepted of module `m`: an empty literal table, accepted
+instructions, no fallthrough into a label or `int_code_end`, at most `u32::MAX` instructions. -/
 def NarrowModule (m : beam.BeamModule) : Prop :=
-  m.literals.val = [] ∧ ∀ ins ∈ m.code.val, ssa.program.narrow_instr ins = ok true
+  m.literals.val = [] ∧ (∀ ins ∈ m.code.val, ssa.program.narrow_instr ins = ok true) ∧
+    FallsClosed m.code.val ∧ m.code.val.length ≤ U32.max
 
 private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
     (hi : i.val < v.val.length) (code : alloc.vec.Vec beam.BeamInstr) :
@@ -334,6 +448,64 @@ private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
       refine ⟨hb, fun e => absurd ?_ same⟩
       apply UScalar.eq_of_val_eq; rw [vlen]; exact e
 
+private theorem u32_max_usize :
+    (UScalar.cast .Usize Aeneas.Std.core.num.U32.MAX).val = 2 ^ 32 - 1 := by
+  rw [UScalar.cast_val_eq]
+  have m : Aeneas.Std.core.num.U32.MAX.val = 2 ^ 32 - 1 := by
+    (simp [Aeneas.Std.core.num.U32.MAX]) <;> first | rfl | decide | simp [U32.rMax, U32.numBits]
+  rw [m]
+  cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits, *]
+
+/-- The code length check of one module (`ENTRY-LIFT-F0` width). -/
+private theorem fits_step {v : alloc.vec.Vec beam.BeamModule} {i bad1 bad2 bound : Usize}
+    (lt : i.val < v.val.length) (le1 : bad1.val ≤ v.val.length)
+    (hbound : lift (UScalar.cast .Usize Aeneas.Std.core.num.U32.MAX) = ok bound)
+    (h : (if alloc.vec.Vec.len v.val[i.val].code > bound then ok i else ok bad1) = ok bad2) :
+    bad2.val ≤ v.val.length ∧ (bad2.val = v.val.length →
+      bad1.val = v.val.length ∧ v.val[i.val].code.val.length ≤ U32.max) := by
+  have boundVal : bound.val = 2 ^ 32 - 1 := by
+    have e : UScalar.cast .Usize Aeneas.Std.core.num.U32.MAX = bound := Result.ok_injective hbound
+    subst e
+    exact u32_max_usize
+  split at h
+  · cases Result.ok_injective h
+    exact ⟨by omega, fun e => absurd e (by omega)⟩
+  · rename_i small
+    cases Result.ok_injective h
+    refine ⟨le1, fun e => ⟨e, ?_⟩⟩
+    have : ¬ bound.val < (alloc.vec.Vec.len v.val[i.val].code).val := small
+    rw [vlen] at this
+    have m : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+    rw [m]; omega
+
+/-- The fallthrough check of one module: on a module that passed the allowlist (`bad2` is the
+module count), `bad3` stays the module count only when `falls_through` found nothing. -/
+private theorem falls_step {v : alloc.vec.Vec beam.BeamModule} {i bad2 bad3 : Usize}
+    (lt : i.val < v.val.length) (le2 : bad2.val ≤ v.val.length)
+    (h : (if bad2 = alloc.vec.Vec.len v then
+        (do
+          let b ← ssa.program.falls_through (alloc.vec.Vec.deref v.val[i.val].code)
+          if b then ok i else ok bad2)
+      else ok bad2) = ok bad3) :
+    bad3.val ≤ v.val.length ∧ (bad3.val = v.val.length →
+      bad2.val = v.val.length ∧ FallsClosed v.val[i.val].code.val) := by
+  split at h
+  · rename_i same
+    obtain ⟨ft, hft, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have b2v : bad2.val = v.val.length := by rw [same, vlen]
+    cases ft
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have closed := falls_through_false hft
+      rw [deref_val] at closed
+      exact ⟨le2, fun _ => ⟨b2v, closed⟩⟩
+    · simp only [↓reduceIte] at h
+      cases Result.ok_injective h
+      exact ⟨by omega, fun e => absurd e (by omega)⟩
+  · rename_i ne
+    cases Result.ok_injective h
+    exact ⟨le2, fun e => absurd (UScalar.eq_of_val_eq (by rw [vlen]; exact e)) ne⟩
+
 theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
     (h : ssa.program.first_wide_module prog = ok r) (ge : prog.modules.val.length ≤ r.val) :
     ∀ m ∈ prog.modules.val, NarrowModule m := by
@@ -357,6 +529,8 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
       have lt' := vlt.mp lt
       rw [vidx_eq lt', bind_ok] at step
       obtain ⟨b1, hb1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨bound, hbound, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨bf, hbf, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨b2, hb2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       have b1le : b1.val ≤ prog.modules.val.length ∧
           (b1.val = prog.modules.val.length → b.val = prog.modules.val.length ∧
@@ -373,30 +547,39 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
             rw [nz]; rfl
           rw [vlen] at z
           exact List.eq_nil_of_length_eq_zero z
-      obtain ⟨b2le, b2eq⟩ := inner_loop prog.modules i lt' _ b1 0#usize b2 b1le.1 hb2
-      by_cases small : b2 < alloc.vec.Vec.len prog.modules
+      have bfle : bf.val ≤ prog.modules.val.length ∧ (bf.val = prog.modules.val.length →
+          b1.val = prog.modules.val.length ∧ prog.modules.val[i.val].code.val.length ≤ U32.max) :=
+        fits_step lt' b1le.1 hbound hbf
+      obtain ⟨b2le, b2eq⟩ := inner_loop prog.modules i lt' _ bf 0#usize b2 bfle.1 hb2
+      obtain ⟨b3, hb3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have b3le : b3.val ≤ prog.modules.val.length ∧ (b3.val = prog.modules.val.length →
+          b2.val = prog.modules.val.length ∧ FallsClosed prog.modules.val[i.val].code.val) :=
+        falls_step lt' b2le hb3
+      by_cases small : b3 < alloc.vec.Vec.len prog.modules
       · simp only [small, ↓reduceIte] at step
         have e := ControlFlow.cont.inj (Result.ok_injective step)
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        have : b2.val < prog.modules.val.length := vlt.mp small
+        have : b3.val < prog.modules.val.length := vlt.mp small
         exact ⟨by omega, fun e => absurd e (by omega)⟩
       · simp only [small, ↓reduceIte] at step
-        have b2v : b2.val = prog.modules.val.length := by
+        have b3v : b3.val = prog.modules.val.length := by
           have := vlt.not.mp small; omega
         obtain ⟨i1, hi1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         have e := ControlFlow.cont.inj (Result.ok_injective step)
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         have iv := succ_val hi1
-        obtain ⟨b1v, code⟩ := b2eq b2v
+        obtain ⟨b2v, closed⟩ := b3le.2 b3v
+        obtain ⟨bfv, code⟩ := b2eq b2v
+        obtain ⟨b1v, fits⟩ := bfle.2 bfv
         obtain ⟨bv, lits⟩ := b1le.2 b1v
         refine ⟨by omega, fun _ i2 hi2 lt2 => ?_⟩
         rcases Nat.lt_or_ge i2 i.val with lt3 | ge3
         · exact (inv bv) i2 hi2 lt3
         · have : i2 = i.val := by omega
           subst this
-          refine ⟨lits, fun ins mem => ?_⟩
+          refine ⟨lits, fun ins mem => ?_, closed, fits⟩
           obtain ⟨j', hj, rfl⟩ := List.getElem_of_mem mem
           exact code j' hj (by simp)
     · simp only [lt, ↓reduceIte] at step
@@ -408,6 +591,9 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
     by_cases lt : i < alloc.vec.Vec.len prog.modules
     · simp only [lt, ↓reduceIte] at step
       rw [vidx_eq (vlt.mp lt), bind_ok] at step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨b2, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       by_cases small : b2 < alloc.vec.Vec.len prog.modules
@@ -435,9 +621,10 @@ theorem kept_not_apply {core : ssa.SsaProgram} {ins : ssa.SsaInstr} (h : Kept co
   simp [Kept, ssa.program.refused_instr] at h
 
 /-- A block the narrow build does not refuse: no fallback-`apply` tail call, every instruction
-kept. -/
+kept, no direct tail call (so a tail call is a `TailCallBif`). -/
 def KeptBlock (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
-  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ ∀ ins ∈ b.instrs.val, Kept core ins
+  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core ins) ∧
+    ∀ c args, b.term ≠ .TailCallDirect c args
 
 /-- A refusal found stays a refusal. -/
 private theorem block_loop_true (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -529,7 +716,11 @@ theorem refused_block_false {core : ssa.SsaProgram} {b : ssa.SsaBlock}
       intro m f args e
       rw [e] at hbad
       simp at hbad
-    refine ⟨nt, fun ins mem => ?_⟩
+    have nd : ∀ c args, b.term ≠ .TailCallDirect c args := by
+      intro c args e
+      rw [e] at hbad
+      simp at hbad
+    refine ⟨nt, fun ins mem => ?_, nd⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact block_loop core b.instrs 0#usize false h rfl j hj (by simp)
   · cases block_loop_true core b.instrs 0#usize false h
@@ -670,12 +861,26 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
 
 /-! ### The certified run -/
 
-/-- **`check_narrow` in the certified build**: every module narrow, the lifted program kept. -/
+/-- **`check_narrow` in the certified build**: every module narrow, the lifted program kept, at
+most `u32::MAX` modules. -/
 theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
     (h : ssa.program.check_narrow prog core true = ok (.Ok ())) :
-    (∀ m ∈ prog.modules.val, NarrowModule m) ∧ KeptProgram core := by
+    (∀ m ∈ prog.modules.val, NarrowModule m) ∧ KeptProgram core ∧
+      prog.modules.val.length ≤ 2 ^ 32 - 1 := by
   unfold ssa.program.check_narrow at h
   simp only [↓reduceIte] at h
+  obtain ⟨bound, hbound, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have boundVal : bound.val = 2 ^ 32 - 1 := by
+    have e : UScalar.cast .Usize Aeneas.Std.core.num.U32.MAX = bound := Result.ok_injective hbound
+    subst e
+    exact u32_max_usize
+  split at h
+  · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  rename_i notBig
+  have few : prog.modules.val.length ≤ 2 ^ 32 - 1 := by
+    have : ¬ bound.val < (alloc.vec.Vec.len prog.modules).val := notBig
+    rw [vlen] at this; omega
   obtain ⟨m, hm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
   · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -692,7 +897,7 @@ theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
       have fge' : core.functions.val.length ≤ f.val := by
         have : ¬ f.val < (alloc.vec.Vec.len core.functions).val := fge
         rw [vlen] at this; omega
-      exact ⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge'⟩
+      exact ⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge', few⟩
 
 /-- **`F0Only` (E1)**: in the certified build every instruction of every compiled module is an
 `F0Instr` (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
@@ -703,7 +908,7 @@ theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   intro m mem ins insMem
-  exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.2 ins insMem)
+  exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.2.1 ins insMem)
 
 /-- **`DECODE-LIT-TOTAL` on the narrow scope**: in the certified build every literal table is
 empty, so every literal of every module converts. -/
@@ -730,6 +935,54 @@ theorem CompileSpec.noApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
     KeptProgram st.core := by
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
-  exact (check_narrow_ok h).2
+  exact (check_narrow_ok h).2.1
+
+/-- **`F0TailBifOnly` (E1, C3 ruling 12-12)**: in the certified build no block of the lifted
+program ends in a direct or a fallback-`apply` tail call. The lift ends a `call_ext_only` block
+with `finish_tail_call` on `call_target (import …)`, so every `call_ext_only` import resolved to
+`Callee::Bif` (a `TailCallBif`). -/
+theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val,
+      (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args :=
+  fun f fMem b bMem =>
+    have kb : KeptBlock st.core b := CompileSpec.noApply compiled f fMem b bMem
+    ⟨kb.2.2, kb.1⟩
+
+/-- **`NO-FALLTHROUGH` (E1, C3 ruling 12-12; statement by Front C)**: in the certified build the
+instruction right before a label is `func_info`, `return` or `call_ext_only` in every module —
+the body of `LiftHopF0.F0NoFallthrough real` for a `real` with `real.beam = st.beam`.
+`falls_through` also checks the instruction before `int_code_end`; that half is not needed here. -/
+theorem CompileSpec.noFallthrough {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ m ∈ st.beam.modules.val, ∀ k : Nat,
+      BeamcProofs.Sim.BeamToSsa.LiftF0Split.opAt m.code (k + 1) = some beam.opcodes.OP_LABEL →
+      ∃ ins, m.code.val[k]? = some ins ∧
+        (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16) := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  intro m mem k labelled
+  have closed := ((check_narrow_ok h).1 m mem).2.2.1
+  unfold BeamcProofs.Sim.BeamToSsa.LiftF0Split.opAt at labelled
+  rcases e : m.code.val[k + 1]? with _ | next
+  · rw [e] at labelled; cases labelled
+  · rw [e] at labelled
+    have lab : next.opcode = beam.opcodes.OP_LABEL := Option.some.inj labelled
+    obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.mp e
+    exact ⟨_, List.getElem?_eq_getElem (by omega), closed k hk (Or.inl lab)⟩
+
+/-- **`F0CodeFits` (E1, statement by Front C, for `ENTRY-LIFT-F0`'s width)**: in the certified
+build every module has at most `u32::MAX` instructions — the body of `LiftHopF0.F0CodeFits real`
+for a `real` with `real.beam = st.beam`. -/
+theorem CompileSpec.codeFits {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ m ∈ st.beam.modules.val, m.code.val.length ≤ U32.max := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  intro m mem
+  exact ((check_narrow_ok h).1 m mem).2.2.2
 
 end BeamcProofs.Top.Narrow

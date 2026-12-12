@@ -1005,8 +1005,31 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
-/// Index of the first module with a literal table or an instruction outside the narrow fragment
-/// (`len` if none).
+/// An opcode that ends a block without falling through: `func_info` (2), `return` (19) or
+/// `call_ext_only` (78).
+fn closes_block(op: u16) -> bool {
+    op == 2 || op == 19 || op == 78
+}
+
+/// `NO-FALLTHROUGH`: the instruction before every label and before `int_code_end` closes its
+/// block. A function ends at a label or at `int_code_end` (`check_function_end`), so the last
+/// instruction of every function and the one before every label inside it closes its block: the
+/// narrow fragment never falls into a label.
+fn falls_through(code: &[crate::beam::BeamInstr]) -> bool {
+    let mut bad = false;
+    let mut k = 0;
+    while !bad && k + 1 < code.len() {
+        let next = code[k + 1].opcode;
+        if (next == OP_LABEL || next == OP_INT_CODE_END) && !closes_block(code[k].opcode) {
+            bad = true;
+        }
+        k += 1;
+    }
+    bad
+}
+
+/// Index of the first module with a literal table, an instruction outside the narrow fragment or a
+/// fallthrough into a label (`len` if none).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn first_wide_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1015,6 +1038,11 @@ fn first_wide_module(prog: &BeamProgram) -> usize {
         // No literal table: an F0 `move` reads no literal, and an empty table makes every
         // literal of the module convert (`DECODE-LIT-TOTAL` on the narrow scope).
         if prog.modules[i].literals.len() != 0 {
+            bad = i;
+        }
+        // A label table entry stores a block index as `u32` (`ENTRY-LIFT-F0` width): at most
+        // `u32::MAX` instructions, so at most that many blocks.
+        if prog.modules[i].code.len() > u32::MAX as usize {
             bad = i;
         }
         let code = &prog.modules[i].code;
@@ -1026,6 +1054,9 @@ fn first_wide_module(prog: &BeamProgram) -> usize {
                 bad = i;
                 j = code.len();
             }
+        }
+        if bad == prog.modules.len() && falls_through(code) {
+            bad = i;
         }
         if bad < prog.modules.len() {
             i = prog.modules.len();
@@ -1047,7 +1078,8 @@ fn caught_send(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) 
 }
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
-/// not resolve to a local export or a builtin), or a caught `send`.
+/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
+/// direct or fallback-`apply` tail call.
 fn refused_instr(lifted: &SsaProgram, ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
@@ -1059,7 +1091,10 @@ fn refused_instr(lifted: &SsaProgram, ins: &SsaInstr) -> bool {
 }
 
 fn refused_block(lifted: &SsaProgram, b: &super::SsaBlock) -> bool {
-    let mut bad = matches!(b.term, SsaTerm::TailCallApply { .. });
+    let mut bad = matches!(
+        b.term,
+        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallDirect { .. }
+    );
     let mut k = 0;
     while !bad && k < b.instrs.len() {
         bad = refused_instr(lifted, &b.instrs[k]);
@@ -1093,9 +1128,10 @@ fn first_refused_function(lifted: &SsaProgram) -> usize {
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
-///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register);
-/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every
-///   `call_ext_only` resolved to a local export or a builtin;
+///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register), and no
+///   label or `int_code_end` is reached by falling through (`NO-FALLTHROUGH`, `falls_through`);
+/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
+///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge).
 pub fn check_narrow(
     prog: &BeamProgram,
@@ -1105,9 +1141,14 @@ pub fn check_narrow(
     if !certified {
         return Ok(());
     }
+    // A function row names its module by `mi as u32` (`register_function`): the narrow build
+    // keeps module indices inside `u32` so the row names its own module.
+    if prog.modules.len() > u32::MAX as usize {
+        return Err(lerr("more than u32::MAX modules in the certified build"));
+    }
     let m = first_wide_module(prog);
     if m < prog.modules.len() {
-        return Err(lerr("instruction outside the certified build's allowlist"));
+        return Err(lerr("instruction outside the certified build's allowlist, or a fallthrough into a label"));
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
