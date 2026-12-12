@@ -735,7 +735,7 @@ pub fn lift_function(
     l.lift_all(input)?;
     if !ids_fit_u32(lits.len(), &l) {
         return Err(lerr_at(
-            "function needs more than 2^32 values, blocks or literals",
+            "function needs more values, blocks or literals than u32 ids can number",
             &m.name,
             fi.start as u64,
         ));
@@ -758,11 +758,12 @@ pub fn lift_function(
 
 /// Every value, block and literal id the function handed out (`new_val`, `new_block`,
 /// `push_lit`, all `as u32`) fits `u32`. The vectors only grow, so if their final lengths
-/// fit, no id wrapped on the way.
+/// fit, no id wrapped on the way. Block ids stay below `u32::MAX`: that value is the CFG
+/// sentinel `NONE`, so a block numbered `u32::MAX` would read as "no block".
 fn ids_fit_u32(pool: usize, l: &FnLift) -> bool {
     let max = u32::MAX as usize;
     l.val_types.len() <= max
-        && l.blocks.len() <= max
+        && l.blocks.len() < max
         && pool <= max
         && l.new_lits.len() <= max - pool
 }

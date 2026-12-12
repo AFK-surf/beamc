@@ -27968,7 +27968,7 @@ def ssa.lift.ids_fit_u32
   if i <= max
   then
     let i1 := alloc.vec.Vec.len l.blocks
-    if i1 <= max
+    if i1 < max
     then
       if pool <= max
       then
@@ -28107,7 +28107,7 @@ def ssa.lift.lift_function
               let i7 ← lift (UScalar.cast .U64 fi.start)
               let ce ←
                 ssa.program.lerr_at (toStr
-                  "function needs more than 2^32 values, blocks or literals")
+                  "function needs more values, blocks or literals than u32 ids can number")
                   s1 i7
               ok (core.result.Result.Err ce)
           | core.ops.control_flow.ControlFlow.Break residual =>
