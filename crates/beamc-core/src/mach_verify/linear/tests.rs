@@ -1227,6 +1227,44 @@ fn local_check_mutants_are_rejected() {
     assert!(tried > 10, "{tried}");
 }
 
+/// The Mach function's parameter count is the entry block's, within the argument registers
+/// (reason 64): one more parameter is refused, and so is a function with more parameters than
+/// argument registers.
+#[test]
+fn parameter_count_mutants_are_rejected() {
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let mut more = mf.clone();
+                more.nparams += 1;
+                assert_eq!(check_func_cert(&prog, i, t, &more, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
+                // A program whose function has more entry parameters than argument registers.
+                let n = arch_of(t).c_args.len() + 1;
+                let mut wide = prog.clone();
+                let entry = &mut wide.functions[i].ssa.blocks[0].params;
+                while entry.len() < n {
+                    let v = crate::ssa::ValId(100_000 + entry.len() as u32);
+                    entry.push(v);
+                }
+                let mut wmf = mf.clone();
+                wmf.nparams = n as u32;
+                assert_eq!(check_func_cert(&wide, i, t, &wmf, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
 /// The certificate is untrusted: a tampered one is refused.
 #[test]
 fn tampered_certificates_are_rejected() {
