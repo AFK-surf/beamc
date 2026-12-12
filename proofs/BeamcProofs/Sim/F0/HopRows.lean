@@ -409,7 +409,8 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
   /-- Every boundary keeps the heap-limit word at its next write (`hopR_storeKept`): what a
   flight whose last step is a `Label` needs of the boundary it completes at. -/
   kept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
-    HopR arch abi prog cert bootSp runtime code m t' → MachEv.StoreKept abi prog m
+    HopR arch abi prog cert bootSp runtime code m t' →
+      MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk
