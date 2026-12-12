@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 57] = [
+const WHY: [&str; 58] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -133,6 +133,7 @@ const WHY: [&str; 57] = [
     "parity",
     "entry",
     "frame fits",
+    "ops fit",
 ];
 
 /// The text of reason code `why`.
@@ -1529,6 +1530,11 @@ pub fn check_func_cert(
     }
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
+    }
+    // Op positions are stored as `u32` (`op_at`, the label table, `mend + 3`): the ops fit below
+    // `NONE - 3`.
+    if mf.ops.len() > (NONE as usize) - 3 {
+        return Err(CertReject { why: 58, row: 0 });
     }
     // `ProgOk.labels`: each label bound once.
     let mut label_at = alloc::vec::Vec::new();
