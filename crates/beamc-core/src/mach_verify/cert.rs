@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 60] = [
+const WHY: [&str; 61] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -136,6 +136,7 @@ const WHY: [&str; 60] = [
     "ops fit",
     "module",
     "rows fit",
+    "op not covered",
 ];
 
 /// The text of reason code `why`.
@@ -1603,7 +1604,189 @@ pub fn check_func_cert(
         res = check_block(&fx, prog, b);
         b += 1;
     }
+    if res.is_ok() && !covered(&fx) {
+        return Err(CertReject { why: 61, row: 0 });
+    }
     res
+}
+
+// ---------------------------------------------------------------------------------------------
+// Coverage: every op lies in the span of the entry template or of a row's template instance
+// (its cold fragment included), or is a `Trap` barrier. The spans are the ops the checks above
+// read, recomputed with the same helpers once every row has passed.
+// ---------------------------------------------------------------------------------------------
+
+/// Marks the ops `from..to` (clipped to the function).
+fn mark(m: &mut [bool], from: usize, to: usize) {
+    let mut j = from;
+    while j < to && j < m.len() {
+        m[j] = true;
+        j += 1;
+    }
+}
+
+/// Marks `from..=k` for the end `k` of an exit (`exit_ops`), when there is one.
+fn mark_exit(fx: &Fx, m: &mut [bool], from: usize, p: usize) {
+    if let Some(k) = fx.exit_ops(p) {
+        mark(m, from, k + 1);
+    }
+}
+
+/// The entry template: the ops before row 0's boundary, and the stack check's `cold_grow`.
+fn cover_entry(fx: &Fx, m: &mut [bool]) {
+    let k0 = fx.op_at(0);
+    if k0 != NONE {
+        mark(m, 0, k0 as usize);
+    }
+    if probe_ok(fx) {
+        if let Some(MachOp::Jcc { cond: Cond::Ult, label }) = fx.op(3) {
+            let kc = fx.label_pos(label);
+            if kc != NONE {
+                mark(m, kc as usize, kc as usize + 3);
+            }
+        }
+    }
+}
+
+/// `reds_check`: the moves, the decrement, its `Jcc` and `Label` and the cold path to its `Jmp`
+/// back; or (elided) the moves up to the next boundary.
+fn cover_reds(fx: &Fx, m: &mut [bool], i: usize) {
+    let k = fx.op_at(i) as usize;
+    let next = fx.op_at(i + 1);
+    let mend = moves_end(&fx.mf.ops, k);
+    if let (Some(MachOp::AluRI { op: AluOp::Sub, .. }), Some(MachOp::Jcc { cond: Cond::Le, label })) =
+        (fx.op(mend), fx.op(mend + 1))
+    {
+        mark(m, k, mend + 3);
+        let kc = fx.label_pos(label);
+        if kc != NONE {
+            let c1e = moves_end(&fx.mf.ops, kc as usize + 1);
+            let c2e = moves_end(&fx.mf.ops, c1e + 1);
+            mark(m, kc as usize, c2e + 1);
+        }
+    } else if next != NONE {
+        mark(m, k, next as usize);
+    }
+}
+
+/// `jump`: the moves and the edge's `Label`, or its `Jmp` and the target's `Label`.
+fn cover_jump(fx: &Fx, m: &mut [bool], i: usize, target: usize) {
+    let tpc = fx.block_row[target] as usize;
+    let kt = fx.op_at(tpc);
+    if kt == NONE {
+        return;
+    }
+    let kt = kt as usize;
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let e0 = edge_ops(fx, mend, kt);
+    let in_run = kt >= k && kt <= mend;
+    let fall = match e0 {
+        None => in_run,
+        Some(_) => false,
+    };
+    if fall {
+        mark(m, k, kt);
+    } else {
+        mark(m, k, mend);
+        if kt != mend {
+            mark(m, mend, mend + 1);
+            if let Some(MachOp::Jmp { label }) = fx.op(mend) {
+                let q = fx.label_pos(label);
+                if q != NONE {
+                    mark(m, q as usize, q as usize + 1);
+                }
+            }
+        }
+    }
+}
+
+/// `raise`: the moves, the helper call, the moves after it, the shared tail when there is one,
+/// the frame exit and `Ret`.
+fn cover_raise(fx: &Fx, m: &mut [bool], i: usize) {
+    let k = fx.op_at(i) as usize;
+    let pe = moves_end(&fx.mf.ops, k);
+    let poste = moves_end(&fx.mf.ops, pe + 1);
+    let mut taile = poste;
+    if let Some(MachOp::Jmp { label }) = fx.op(poste) {
+        let q = fx.label_pos(label);
+        if q != NONE && matches!(fx.op(q as usize), Some(MachOp::Label(_))) {
+            mark(m, k, poste + 1);
+            taile = moves_end(&fx.mf.ops, q as usize + 1);
+            mark_exit(fx, m, q as usize, taile);
+            return;
+        }
+    }
+    mark_exit(fx, m, k, taile);
+}
+
+/// `tail_mfa`: the moves, the thunk call, its test, the frame exit and `TailJmpInd`; and the
+/// `cold_propagate` fragment to its `Ret`.
+fn cover_tail_mfa(fx: &Fx, m: &mut [bool], i: usize) {
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    mark_exit(fx, m, k, mend + 3);
+    if let Some(MachOp::Jcc { cond: Cond::Eq, label }) = fx.op(mend + 2) {
+        let cold = fx.label_pos(label);
+        if cold != NONE {
+            let ce = moves_end(&fx.mf.ops, cold as usize + 1);
+            mark_exit(fx, m, cold as usize, ce);
+        }
+    }
+}
+
+/// The template instance of row `i` (row `k` of block `b`).
+fn cover_row(fx: &Fx, m: &mut [bool], b: usize, k: usize, i: usize) {
+    let blk = &fx.f.blocks[b];
+    if k < blk.instrs.len() {
+        if let SsaInstr::RedsCheck { .. } = &blk.instrs[k] {
+            cover_reds(fx, m, i);
+        }
+    } else {
+        match &blk.term {
+            SsaTerm::Jump { target, .. } => {
+                let tb = target.0 as usize;
+                if tb < fx.f.blocks.len() {
+                    cover_jump(fx, m, i, tb);
+                }
+            }
+            SsaTerm::Return(_) | SsaTerm::TailCallDirect { .. } => {
+                let ka = fx.op_at(i) as usize;
+                let mend = moves_end(&fx.mf.ops, ka);
+                mark_exit(fx, m, ka, mend);
+            }
+            SsaTerm::Raise { .. } => cover_raise(fx, m, i),
+            SsaTerm::TailCallBif { .. } => cover_tail_mfa(fx, m, i),
+            _ => {}
+        }
+    }
+}
+
+/// Every op is in some template's span or is a `Trap` barrier.
+fn covered(fx: &Fx) -> bool {
+    let mut m: alloc::vec::Vec<bool> = alloc::vec::Vec::new();
+    m.resize(fx.mf.ops.len(), false);
+    cover_entry(fx, &mut m);
+    let mut b = 0;
+    while b < fx.f.blocks.len() {
+        let n = fx.f.blocks[b].instrs.len();
+        let mut k = 0;
+        while k <= n {
+            let i = fx.block_row[b] as usize + k;
+            cover_row(fx, &mut m, b, k, i);
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut j = 0;
+    let mut ok = true;
+    while j < m.len() {
+        if !m[j] && !matches!(fx.mf.ops[j], MachOp::Trap) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
 }
 
 /// The rows of block `b`, in order; the first rejected row.
