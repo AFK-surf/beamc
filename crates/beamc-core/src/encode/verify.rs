@@ -346,7 +346,6 @@ struct Walk {
     rel: RelocIndex,
     cov: Vec<u8>,
     pend: Pending,
-    xentries: Vec<u32>,
     xret: u32,
     prim_rows: u32,
     prim_base: usize,
@@ -1197,12 +1196,14 @@ fn field_sym(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
         _ => (0, SymRef::XRet),
     };
     let p = at + pos;
+    // Only an x-entry is referenced this way (`MakeFun`); lowering never materializes
+    // `beamc_xret`, and a literal is a relocation field.
     let t = match sym {
         SymRef::XEntry(g) => {
             let g = g as usize;
-            if g < w.xentries.len() && w.xentries[g] != 0 { w.xentries[g] } else { u32::MAX }
+            if g < out.funcs.len() && out.funcs[g].xentry != 0 { out.funcs[g].xentry } else { u32::MAX }
         }
-        SymRef::XRet => w.xret,
+        SymRef::XRet => u32::MAX,
         SymRef::Literal(_) => u32::MAX,
     };
     if t == u32::MAX || x86_target(&out.text, p) != Some(t) || find_reloc(out, &w.rel, p).is_some() {
@@ -1981,13 +1982,6 @@ pub fn walk_chunk(
         return Err(verr("one witness per function expected"));
     }
     let (label_bases, sp_bases) = walk_bases_of(prog);
-    let mut xentries = Vec::new();
-    xentries.resize(n, 0u32);
-    let mut fi = 0;
-    while fi < n {
-        xentries[fi] = out.funcs[fi].xentry;
-        fi += 1;
-    }
     let (xret, prim_base, prim_rows) = walk_bases(out)?;
     let mut cov = Vec::new();
     cov.resize(out.text.len(), 0u8);
@@ -2000,7 +1994,6 @@ pub fn walk_chunk(
         rel: sort_relocs(out),
         cov,
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        xentries,
         xret,
         prim_rows,
         prim_base,
@@ -2012,7 +2005,7 @@ pub fn walk_chunk(
     w.stub_at.resize(64, (0, 0));
     let mut run_ok = true;
     let mut run_err = verr("");
-    fi = lo;
+    let mut fi = lo;
     while fi < hi && run_ok {
         match walk_one(prog, out, prims, &mut w, &mut o, fi, steps, label_bases[fi], sp_bases[fi], &mut sp_pcs, is_a64, &pre[fi]) {
             Ok(_) => {}
@@ -2250,7 +2243,6 @@ fn empty_walk() -> Walk {
         rel: RelocIndex { order: Vec::new(), claimed: Vec::new(), starts: Vec::new() },
         cov: Vec::new(),
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        xentries: Vec::new(),
         xret: 0,
         prim_rows: 0,
         prim_base: 0,
