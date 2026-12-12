@@ -110,6 +110,23 @@ def absFx (x : RFx) (arch : Arch) : Fx where
   rows := x.cert.rows.val.map rowAbs
   safepoints := x.mf.safepoints.val.map (fun s => s.roots.val.filterMap rootAbs)
 
+section absFx_simp
+/- `labels`, `rows`, `safepoints` stay out of the simp set: `simp` would rewrite them under
+`getElem?` before index lemmas about `absFx` apply. -/
+variable {x : RFx} {arch : Arch}
+@[simp] theorem absFx_arch : (absFx x arch).arch = arch := rfl
+@[simp] theorem absFx_f : (absFx x arch).f = x.f := rfl
+@[simp] theorem absFx_ops : (absFx x arch).ops = x.mf.ops.val := rfl
+@[simp] theorem absFx_frame : (absFx x arch).frame = x.frame.val := rfl
+@[simp] theorem absFx_save : (absFx x arch).save = x.save.val := rfl
+theorem absFx_labels : (absFx x arch).labels = x.label_at.val.map (·.val) := rfl
+@[simp] theorem absFx_blockRow : (absFx x arch).blockRow = x.block_row.val.map (·.val) := rfl
+theorem absFx_rows : (absFx x arch).rows = x.cert.rows.val.map rowAbs := rfl
+theorem absFx_safepoints :
+    (absFx x arch).safepoints = x.mf.safepoints.val.map (fun s => s.roots.val.filterMap rootAbs) :=
+  rfl
+end absFx_simp
+
 /-! ## Clones and indexing -/
 
 theorem list_clone_id {α} {c : α → Result α} (hc : ∀ a, c a = ok a) (xs : List α) :
