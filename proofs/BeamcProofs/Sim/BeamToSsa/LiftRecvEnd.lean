@@ -151,6 +151,124 @@ theorem recv_end_goto {core : ssa.SsaProgram} {s t : Frame} (site : FramePlaceme
       rw [← position, site.targetPc]]
   exact fetched
 
+open private lowerReceiveJump jumpToLabel from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
+open private terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
+/-- **The target of `wait` (25).** The lifter appends `RecvWait none none` (the fused
+`recvWaitForever` row) and closes the block with `Jump L`. -/
+theorem wait_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 25#u16)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop) :
+    ∃ edge, program.fetch t.point = some .recvWaitForever ∧ program.fetch { t.point with pc := t.point.pc + 1 } =
+      some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
+  have dispatch0 := dispatch
+  obtain ⟨body, rfl⟩ := message_dispatch_parts (kind := .receiveJump true) bytecode opcode dispatch
+  replace body : lowerReceiveJump site.state site.lifted.input ins.args.deref site.bytecode true =
+    ok (.Ok (), after) := body
+  unfold lowerReceiveJump at body
+  simp only [ite_true, ssa.lift.receive_wait_instr, bind_ok] at body
+  obtain ⟨ready, primRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨arg0, idx0, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨lab, labRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  replace body : jumpToLabel ready site.lifted.input lab site.bytecode none = ok (.Ok (), after) := body
+  unfold jumpToLabel at body
+  obtain ⟨⟨tgt, targs⟩, ready2, targeted, body⟩ := LiftLiteral.lift_continue_success body
+  unfold LiftLiteral.checkedStep at targeted
+  obtain ⟨st, _, targeted⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp targeted
+  obtain ⟨-, hready2⟩ := Prod.mk.inj (Result.ok_injective targeted)
+  obtain ⟨closed, closeRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  simp only at body
+  obtain ⟨-, hclosed⟩ := Prod.mk.inj (Result.ok_injective body)
+  rw [hclosed, ← hready2] at closeRun
+  obtain ⟨emittedShape, emittedBlocks⟩ := LiftLiteral.emit_fields primRun
+  rw [site.active] at emittedBlocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := emittedBlocks
+  rw [site.prefixAt] at found
+  obtain rfl := Option.some.inj found
+  have readyActive : ready.cur = some site.current := by rw [emittedShape]; exact site.active
+  have inside : site.current.val < ready.blocks.val.length := by
+    rw [updated, List.length_set]; exact (List.getElem?_eq_some_iff.mp site.prefixAt).1
+  obtain ⟨closedShape, closedBlocks⟩ := terminate_fields readyActive inside closeRun
+  have nextAt : after.blocks.val[site.current.val]? =
+      some { { site.prefixRow with instrs } with term := .Jump tgt targs } := by
+    rw [closedBlocks, List.getElem?_set_self inside]
+    have elem : ready.blocks.val[site.current.val]'inside = { site.prefixRow with instrs } := by
+      have h : ready.blocks.val[site.current.val]? = some { site.prefixRow with instrs } := by
+        rw [updated]; simp [(List.getElem?_eq_some_iff.mp site.prefixAt).1]
+      rw [List.getElem?_eq_getElem inside] at h
+      exact Option.some.inj h
+    rw [elem]
+  have finished : after.cur = none := by rw [closedShape]
+  -- the closed row is final
+  have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    simp [U32.max, U32.rMax, U32.numBits] at this
+    omega
+  have afterInside : site.current.val < after.blocks.val.length :=
+    (List.getElem?_eq_some_iff.mp nextAt).1
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch0
+    (by rw [finished]; nofun) afterInside bounded
+  rw [nextAt, site.originalAt] at final
+  have originalEq := Option.some.inj final
+  -- the compacted row and its terminator
+  obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, row, header, _, rank, remapped, rowAt, _, _, rowTerm, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside0 := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  have rowEq : row = site.row := by
+    rw [denseEq, site.rowAt] at rowAt
+    exact (Option.some.inj rowAt).symm
+  subst rowEq
+  have movedTerm := remapped.2.2.2
+  rw [originalEq] at movedTerm
+  obtain ⟨newId, _, newTerm⟩ := LiftEdges.remap_jump movedTerm
+  obtain ⟨entry, tail, _, translated, fetched, _⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed
+      (LiftSsaExt.module_function_at_of_callee unique site.linked) site.dense.val _ site.rowAt
+  rw [rowTerm, newTerm] at translated
+  obtain ⟨edge, rfl⟩ := termBlock_jump translated
+  have waitAt : site.original.instrs.val[site.prefixRow.instrs.val.length + 0]? =
+      some (.RecvWait none none) := by
+    rw [originalEq]
+    simp [appended]
+  obtain ⟨waitRow, lowered, waitFetched⟩ := site.fetch_data_instruction projected
+    (LiftSsaExt.module_function_at_of_callee unique site.linked) fits waitAt rfl
+  refine ⟨edge, ?_, ?_⟩
+  · cases program with
+    | reference tables =>
+      simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr] at lowered
+    | extended tables blocks =>
+      simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, CoreToFullSsa.callEdge, CoreToFullSsa.instr] at lowered
+      rw [lowered]
+      simpa using waitFetched
+  · -- the terminator sits one past the wait row
+    have originalWidth : site.original.instrs.val.length = site.prefixRow.instrs.val.length + 1 := by
+      rw [originalEq]
+      simp [appended]
+    have position : t.point.pc + 1 = CoreToFullSsa.blockPc site.fn site.base site.dense.val +
+        site.row.instrs.val.length := by
+      have lower := site.widthLower
+      rw [site.targetPc, site.offsetEq]
+      simp only
+      omega
+    rw [show ({ t.point with pc := t.point.pc + 1 } : Point) =
+      ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base site.dense.val + site.row.instrs.val.length⟩ by
+        rw [← position, site.targetPc]]
+    exact fetched
+
 /-- **The second piece of `loop_rec_end` (24): `jump L` against the lifter's `goto`.** Both sides
 stand one piece into a placed `loop_rec_end` (`PendingPieces.recvEnd`). The `goto` comes from the
 production emission (`recv_end_goto`); its landing at the label is the named edge premise
@@ -435,5 +553,39 @@ theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgra
   obtain ⟨values, landing, count, arguments, path, destination⟩ := edges message flag yes no peekAt branchAt'
   exact peek_step_simulate sourceAt (LiftBranchTrace.Prefix.refl runtime program t) peekAt branchAt'
     arguments path destination agreement step
+
+/-- **`wait` (25) at a placed pair.** The fused `recvWaitForever` row and its `goto` come from the
+production emission (`wait_target`); the resume landing at the label is the named single-edge
+premise `landing`. -/
+theorem wait_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = 25#u16)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    {resume : Nat} (sourceAt : source.fetch s.frame.point = some (.reference (.wait resume)))
+    (landing : ∀ edge, program.fetch t.advance.frame.point =
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
+      ∃ writes landing count,
+        edge.arguments.mapM (fun (slot, v) => (v.read t.frame.regs).map (slot, ·)) = some writes ∧
+        LandingPrefixAt program ((t.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v)
+          t.frame.regs)).atPc edge.target).frame landing count ∧
+        (FrameSite core (s.atPc resume).frame landing ∨ PendingBlockLabel core (s.atPc resume).frame landing))
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+  obtain ⟨edge, waitAt, gotoAt⟩ := wait_target site projected unique fits bytecode opcode dispatch stopAt within
+  have goto : program.fetch t.advance.frame.point =
+      some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := gotoAt
+  obtain ⟨writes, finish, count, arguments, path, destination⟩ := landing edge goto
+  exact wait_step_simulate (timedOut := none) (.inl ⟨sourceAt, rfl⟩) (by simp [timeoutValue])
+    (LiftBranchTrace.Prefix.refl runtime program t) waitAt (.inr ⟨rfl, rfl, rfl⟩) goto arguments path
+    destination (fun _ none => by cases none) agreement step
 
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
