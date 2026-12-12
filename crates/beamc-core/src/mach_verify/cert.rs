@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 56] = [
+const WHY: [&str; 57] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -132,6 +132,7 @@ const WHY: [&str; 56] = [
     "labels",
     "parity",
     "entry",
+    "frame fits",
 ];
 
 /// The text of reason code `why`.
@@ -380,6 +381,11 @@ pub struct Fx {
 /// around into range.
 fn slot_in_frame(frame: u64, save: u64, o: u64) -> bool {
     frame < (1u64 << 31) && o <= u64::MAX - 8 - save && o + 8 + save <= frame
+}
+
+/// `Prog.FrameFits` at one function: no frame, or one that holds the save area and fits in 31 bits.
+fn frame_fits(frame: u64, save: u64) -> bool {
+    frame == 0 || (save <= frame && frame < (1u64 << 31))
 }
 
 impl Fx {
@@ -1557,6 +1563,10 @@ pub fn check_func_cert(
         block_row,
         cert: cert.clone(),
     };
+    // `FrameFits`: a frame holds its save area and fits in 31 bits.
+    if !frame_fits(fx.frame, fx.save) {
+        return Err(CertReject { why: 57, row: 0 });
+    }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });
     }
@@ -1597,7 +1607,17 @@ fn check_block(fx: &Fx, prog: &LowProgram, b: usize) -> Result<(), CertReject> {
 
 #[cfg(test)]
 mod slot_tests {
-    use super::slot_in_frame;
+    use super::{frame_fits, slot_in_frame};
+
+    /// A frame smaller than its save area, or of 2^31 bytes or more, is refused.
+    #[test]
+    fn frame_fits_save_area_and_31_bits() {
+        assert!(frame_fits(0, 16));
+        assert!(frame_fits(16, 16));
+        assert!(!frame_fits(8, 16));
+        assert!(!frame_fits(1u64 << 31, 0));
+        assert!(frame_fits((1u64 << 31) - 16, 8));
+    }
 
     /// A negative slot offset is out of the frame: `(-8i32) as u64 + 8 + save` wraps to `save`,
     /// which the unguarded sum accepted.
