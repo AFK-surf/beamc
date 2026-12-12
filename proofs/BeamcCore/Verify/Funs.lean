@@ -10057,6 +10057,73 @@ def encode.verify.lits.ro_words
     let ce ← encode.verify.verr (toStr "literal area truncated")
     ok (core.result.Result.Err ce)
 
+/-- [beamc_core::encode::verify::lits::reloc_is]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.reloc_is
+  (r : encode.Relocation) («at» : Std.Usize) (symbol : Str) :
+  Result Bool
+  := do
+  let i ← lift (UScalar.cast .Usize r.offset)
+  let b ←
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq r.symbol symbol
+  let b1 ←
+    encode.RelocKind.Insts.CoreCmpPartialEqRelocKind.eq r.kind
+      encode.RelocKind.Abs64
+  ok ((((i = «at») && b) && b1) && (r.addend = 0#i64))
+
+/-- [beamc_core::encode::verify::lits::STORAGE_BASE]
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[global_simps, irreducible]
+def encode.verify.lits.STORAGE_BASE : Std.Usize := 8#usize
+
+/-- [beamc_core::encode::verify::lits::relro_relocs_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.relro_relocs_ok
+  (out : encode.CompiledProgram) (hb : Std.Usize) (packed : Bool) :
+  Result Bool
+  := do
+  let want ← if packed
+               then ok 2#usize
+               else ok 1#usize
+  let i := alloc.vec.Vec.len out.relro_relocs
+  let ok1 ←
+    if i = want
+    then
+      do
+      let s := alloc.vec.Vec.deref out.relro
+      let o ← encode.verify.lits.rd64 s hb
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
+        o (some 0#u64)
+    else ok false
+  let ok2 ←
+    if ok1
+    then
+      do
+      let r ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          encode.Relocation) out.relro_relocs 0#usize
+      encode.verify.lits.reloc_is r hb (toStr "beamc_pure_literals")
+    else ok ok1
+  if ok2
+  then
+    if packed
+    then
+      let s := alloc.vec.Vec.deref out.relro
+      let i1 ← hb + encode.verify.lits.STORAGE_BASE
+      let o ← encode.verify.lits.rd64 s i1
+      let b ←
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 o (some 0#u64)
+      if b
+      then
+        let r ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            encode.Relocation) out.relro_relocs 1#usize
+        encode.verify.lits.reloc_is r i1 (toStr "beamc_literal_storage")
+      else ok false
+    else ok ok2
+  else ok ok2
+
 /-- [beamc_core::encode::verify::lits::decode]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 def encode.verify.lits.decode
@@ -10129,11 +10196,20 @@ def encode.verify.lits.decode
                     encode.verify.verr (toStr "literal area header differs")
                   ok (core.result.Result.Err ce)
                 else
-                  ok (core.result.Result.Ok
-                    {
-                      ro := val,
-                      storage := (alloc.vec.Vec.new encode.verify.lits.Word)
-                    })
+                  let b3 ←
+                    encode.verify.lits.relro_relocs_ok out hb (h.size = 32#u32)
+                  if b3
+                  then
+                    ok (core.result.Result.Ok
+                      {
+                        ro := val,
+                        storage := (alloc.vec.Vec.new encode.verify.lits.Word)
+                      })
+                  else
+                    let ce ←
+                      encode.verify.verr (toStr
+                        "literal area relocations differ")
+                    ok (core.result.Result.Err ce)
             else
               if h.size = 32#u32
               then
@@ -10214,8 +10290,18 @@ def encode.verify.lits.decode
                             match cf1 with
                             | core.ops.control_flow.ControlFlow.Continue val1
                               =>
-                              ok (core.result.Result.Ok
-                                { ro := val, storage := val1 })
+                              let b4 ←
+                                encode.verify.lits.relro_relocs_ok out hb
+                                  (h.size = 32#u32)
+                              if b4
+                              then
+                                ok (core.result.Result.Ok
+                                  { ro := val, storage := val1 })
+                              else
+                                let ce ←
+                                  encode.verify.verr (toStr
+                                    "literal area relocations differ")
+                                ok (core.result.Result.Err ce)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
