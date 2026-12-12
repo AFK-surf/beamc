@@ -21,7 +21,7 @@ def initial : mach.Sel :=
     prims := vec [], jump_tables := vec [], webs, web_base := 0#u32, web_loc := vec []
     bs_bound := none, heap_context := none, leaf_skip := core.num.U32.MAX,
     elide_leaf := false, rejoin := vec [], compact_cold := false, entry_match_ctx := 0#u64
-    elide_entry_reds := false }
+    elide_entry_reds := false, no_tables := false }
 
 def stackCheckRows : List mach.MachOp :=
   [.Lea 10#u8 4#u8 (-40)#i32, .Load 11#u8 15#u8 beamc_core.abi.CTX_OFF_STACK_LIMIT,

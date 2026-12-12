@@ -398,8 +398,8 @@ fn run_each(files: &[PathBuf], targets: &[Target], plain: bool) {
                 opt.functions.iter().map(|f| beamc_oracle::regalloc::allocate_function(f, target).0).collect()
             };
             let Ok(low) = beamc_core::lower_rt::lower_program(&opt, target) else { continue };
-            let Ok(mach) = beamc_core::mach::select_and_validate(&low, target, &regalloc) else { continue };
-            // `--plain`: the certified build's encoder and validator.
+            // `--plain`: the certified build's selection (no jump tables), encoder and validator.
+            let Ok(mach) = beamc_core::mach::select_and_validate_mode(&low, target, &regalloc, &[], plain) else { continue };
             let encoded = if plain {
                 beamc_core::encode::encode_program_witness_plain(&mach, target)
             } else {

@@ -9,8 +9,8 @@ Each stage is exactly the `CompileSpec` step it instantiates: `decode_module` of
 `take_reflection_chunks` (`stripReflection`), `lift_program`, the certified optimizer step
 (`wf::check_program`, then the identity), `lower_program_mode` in the certified mode, the
 re-check of the lowered program (`recheck_lowered`) and
-`select_and_validate_with_external` with `extra` (the non-extracted `extra_external`, from the
-Rust run).
+`select_and_validate_mode` in the certified mode (no jump tables) with `extra` (the non-extracted
+`extra_external`, from the Rust run).
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.DiffFuzz.LeanSource
@@ -61,8 +61,8 @@ def stages (target : BeamcCore.Opt.Target) (raw : List (Slice Std.U8)) (extra : 
     (BeamcCore.LowerRt.lower_rt.lower_program_mode optimized target BeamcProofs.Top.certifiedMode)
   let _ ← ok? "recheck_lowered" (BeamcCore.Orch.recheck_lowered low)
   let extraS : Slice BeamcCore.Opt.ssa.FuncId := slice (extra.map fun n => (⟨BitVec.ofNat _ n⟩ : Std.U32))
-  let mach ← ok? "select_and_validate_with_external"
-    (BeamcCore.Mach.mach.select_and_validate_with_external low target witness.regalloc.deref extraS)
+  let mach ← ok? "select_and_validate_mode"
+    (BeamcCore.Mach.mach.select_and_validate_mode low target witness.regalloc.deref extraS true)
   return { modules, beam, core, optimized, low, mach }
 
 /-- `lift_prepare` of the stages' BEAM program: the plan `lift_program` lifts from (the extracted

@@ -115,11 +115,12 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         recheck_lowered(&low_ssa)?;
     }
     let extra_external = ends.extra_external(&low_ssa);
-    let mach_prog = mach::select_and_validate_with_external(
+    let mach_prog = mach::select_and_validate_mode(
         &low_ssa,
         target,
         &program_witness.regalloc,
         &extra_external,
+        mode & build_mode::CERTIFIED != 0,
     )?;
     // The selected program's atom table is the lifted program's, name by name (fail closed):
     // the validator checks the encoding's atoms against `mach_prog`'s, this ties those to
@@ -383,7 +384,7 @@ mod certified_build_tests {
             let low = lower_rt::lower_program_mode(&core_ssa, target, build_mode::CERTIFIED_BUILD)
                 .expect("lowers");
             let expected =
-                mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
+                mach::select_and_validate_mode(&low, target, &w.regalloc, &[], true).expect("selects");
             let mut ends = MachEnds(None);
             let stopped = compile_program_with(
                 &SliceModules(&raws),

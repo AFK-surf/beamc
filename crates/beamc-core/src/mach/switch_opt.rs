@@ -201,7 +201,7 @@ pub(super) fn select(
                 let default_label = switch_edge(s, default, default_args)?;
                 // Charge four bytes per entry plus the bounds and dispatch sequence.
                 // Keep runs with few destinations on the comparison path.
-                if dense && 4 * span + 32 <= 8 * runs.len() as u64 + 24 {
+                if dense && 4 * span + 32 <= 8 * runs.len() as u64 + 24 && !s.no_tables {
                     return jump_table(s, cases, &runs, key, shift as u8, default_label, range);
                 }
                 let tag_test = tree_needs_tag_test(shift, range.is_none(), full, runs.len(), cases.len());
@@ -222,7 +222,7 @@ pub(super) fn select(
     // 2. Sparse constant-return / single-join constant-arg (`Value`, cases >= 5) or
     //    large general sparse (`BSearch`, cases >= 14) binary-search tables: extract and
     //    sort 32-bit keys once and share the deduplicated table across both paths.
-    if cases.len() >= 5 {
+    if cases.len() >= 5 && !s.no_tables {
         if let Some((signed, pairs)) = extract_keys_32(kind, raw, cases, 5)? {
             if try_value_table(s, key, raw, signed, &pairs, cases, default, default_args)? {
                 return Ok(true);

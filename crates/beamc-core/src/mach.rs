@@ -2257,6 +2257,9 @@ define_selector! {
     /// True when `f` is a provably acyclic zero-call leaf whose entry `RedsCheck` at
     /// `(block 0, instr 0)` cannot participate in any CFG or call-graph cycle and is elided.
     elide_entry_reds: bool,
+    /// The certified build (`select_and_validate_certified`): switches never use a jump table
+    /// (`switch_opt::select` keeps to compare trees and linear cases).
+    no_tables: bool,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -10379,6 +10382,21 @@ pub fn select_function_with_match_ctx(
     compact_cold: bool,
     entry_match_ctx: u64,
 ) -> Result<PhysMachFunction, CompileError> {
+    select_function_mode(prog, fi, target, regalloc, nothrow, compact_cold, entry_match_ctx, false)
+}
+
+/// `select_function_with_match_ctx`, with no jump tables when `no_tables` (the certified build).
+#[allow(clippy::too_many_arguments)]
+pub fn select_function_mode(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    regalloc: &[FuncRegAllocWitness],
+    nothrow: &[bool],
+    compact_cold: bool,
+    entry_match_ctx: u64,
+    no_tables: bool,
+) -> Result<PhysMachFunction, CompileError> {
     let low = &prog.functions[fi];
     let f = &low.ssa;
     let lv = compute_liveness(f);
@@ -10462,6 +10480,7 @@ pub fn select_function_with_match_ctx(
         compact_cold,
         entry_match_ctx,
         elide_entry_reds,
+        no_tables,
     };
     let grow_hot_start = emit_function_prologue(&mut s)?;
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
@@ -11574,6 +11593,19 @@ pub fn select_and_validate_with_external(
     regalloc: &[FuncRegAllocWitness],
     extra_external: &[FuncId],
 ) -> Result<PhysMachProgram, CompileError> {
+    select_and_validate_mode(prog, target, regalloc, extra_external, false)
+}
+
+/// `select_and_validate_with_external`, with no jump tables when `no_tables` (the certified
+/// build, `compile_program_with` in `build_mode::CERTIFIED_BUILD`: every switch is a compare
+/// tree or linear cases, so the encoding has no `STEP_TABLE` step).
+pub fn select_and_validate_mode(
+    prog: &LowProgram,
+    target: Target,
+    regalloc: &[FuncRegAllocWitness],
+    extra_external: &[FuncId],
+    no_tables: bool,
+) -> Result<PhysMachProgram, CompileError> {
     let mut functions = Vec::with_capacity(prog.functions.len());
     let nothrow = compute_nothrow(prog);
     let compact_cold = compute_compact_cold(prog);
@@ -11581,7 +11613,7 @@ pub fn select_and_validate_with_external(
     let mut failure = None;
     let mut i = 0;
     while i < prog.functions.len() {
-        match select_function_with_match_ctx(
+        match select_function_mode(
             prog,
             i,
             target,
@@ -11589,6 +11621,7 @@ pub fn select_and_validate_with_external(
             &nothrow,
             compact_cold[i],
             match_ctx_params[i],
+            no_tables,
         ) {
             Ok(function) => functions.push(function),
             Err(error) => {

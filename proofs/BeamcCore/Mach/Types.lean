@@ -212,7 +212,7 @@ structure mach.JumpTable where
   targets : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach::Sel]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2263:1 -/
 structure mach.Sel where
   prog : lower_rt.LowProgram
   f : ssa.SsaFunction
@@ -252,6 +252,7 @@ structure mach.Sel where
   compact_cold : Bool
   entry_match_ctx : Std.U64
   elide_entry_reds : Bool
+  no_tables : Bool
 
 /-- [beamc_core::mach::MoveRegs]
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -727,7 +728,7 @@ structure mach.SelectionInputs where
   nothrow : Slice Bool
 
 /-- [beamc_core::mach::SelectionState]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2263:1 -/
 structure mach.SelectionState where
   target : Target
   locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)
@@ -763,6 +764,7 @@ structure mach.SelectionState where
   compact_cold : Bool
   entry_match_ctx : Std.U64
   elide_entry_reds : Bool
+  no_tables : Bool
 
 /-- [beamc_core::mach::update_bs_bound::{closure}]
     Source: 'crates/beamc-core/src/mach.rs' -/
