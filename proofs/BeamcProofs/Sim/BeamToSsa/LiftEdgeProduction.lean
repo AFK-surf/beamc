@@ -64,7 +64,7 @@ def RowOf (layout : FnLift) (input : LiftInput) (j : Usize) (e : BeamcCore.Lift.
 recorded entry stack, its tables are the schedule start's, and each of its
 effect rows has the terminator flag and handler fields of `effect_of` on the
 state effects were computed from. -/
-theorem prepared_analysis {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem prepared_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     (width : lifted.start.bstart.val.length ≤ U32.max) :
     ∃ (fin layout : FnLift), (∀ b st0, Recorded fin b st0 → BlockDone fin b) ∧
       analysisTables fin = analysisTables lifted.start ∧
@@ -135,7 +135,7 @@ theorem prepared_analysis {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted 
       (fun r member _ => LiftEffectTable.computed_unmarked layoutEffs effectsRun r member) e (eff_mem prunedRead)
 
 /-- An emission cursor has the schedule start's analysis tables. -/
-theorem site_tables {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem site_tables {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     analysisTables state = analysisTables lifted.start := by
   obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, steps, _, _⟩ := emission
@@ -151,13 +151,15 @@ theorem site_tables {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : Lift
   change (state.bstart, state.bend, state.label_block) =
     (lifted.start.bstart, lifted.start.bend, lifted.start.label_block) at bounds
   change state.entry_state = lifted.start.entry_state at entries
+  have lays : state.lay = lifted.start.lay := (LiftEmissionEffects.emission_frame steps).lay.trans
+    ((LiftEmissionEffects.block_start_frame started).lay.trans (LiftEmissionEffects.function_emission_frame path).lay)
   obtain ⟨starts, ends, labels⟩ : state.bstart = lifted.start.bstart ∧ state.bend = lifted.start.bend ∧
       state.label_block = lifted.start.label_block := by
     simp only [Prod.mk.injEq] at bounds
     exact bounds
   unfold analysisTables
   rw [stepsEff.1.trans (startEff.1.trans pathEff.1), stepsEff.2.trans (startEff.2.trans pathEff.2),
-    starts, ends, labels, entries]
+    starts, ends, labels, entries, lays]
 
 theorem plain_tables {s t : FnLift} (same : analysisTables s = analysisTables t) {j : Usize} (plain : Plain s j) :
     Plain t j := by
@@ -175,7 +177,7 @@ open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed in
 analysed state and its rows, the source block's recorded entry and bounds, a
 label instruction with a plain effect at the block start, and no analysed
 terminator before the site. -/
-theorem site_analysis {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
+theorem site_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame} (site : FramePlacement core s t)
     (width : site.state.bstart.val.length ≤ U32.max)
     {st0 : Stack} {stop : Usize} (entered : Recorded site.state site.block.val st0)
     (sourceStop : site.state.bend.val[site.block.val]? = some stop)
@@ -194,7 +196,7 @@ theorem site_analysis {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame} (si
   obtain ⟨fin, layout, analysed, finTables, labels, rows⟩ :=
     prepared_analysis site.lifted (by rw [← siteStarts]; exact width)
   have same : analysisTables site.state = analysisTables fin := atSite.trans finTables.symm
-  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2) same
+  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
   have ends : site.state.bend = fin.bend := congrArg (fun x => x.2.2.2.1) same
   have recorded : Recorded fin site.block.val st0 := by unfold Recorded; rw [← entries]; exact entered
@@ -263,7 +265,7 @@ indices, the source block was reached by the analysis, its label instruction
 has an opcode that sets no handler and does not end the block, the site's
 opcode sets no handler and records no operand type, and every `effect_of` at
 the site names the destination's label. -/
-theorem edge_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem edge_label_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
@@ -305,7 +307,7 @@ theorem edge_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
     PendingBlockLabel core sLabel tLanding := by
   obtain ⟨fin, layout, sourceLabel, analysed, same, rows, recorded, finStart, finStop, labelPlain, continues⟩ :=
     site_analysis site width entered sourceStop inside.le
-  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2) same
+  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
   -- The site's analysed effect is `effect_of`'s, which names the destination.
   have siteEdge : ∀ e', FnLift.eff fin site.bytecode = ok e' →

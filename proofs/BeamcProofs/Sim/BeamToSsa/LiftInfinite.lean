@@ -25,7 +25,7 @@ private theorem StopSite.no_infinite {runtime : Runtime World} {target : LiftSsa
     rw [endpoint] at next
     cases next
 
-private theorem source_continues {runtime : Runtime World} {core : ssa.SsaProgram}
+private theorem source_continues {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry s t : State World}
     (covered : CoupledCoverage core runtime source target entry linkedEntry)
     (reached : Reachable (sourceStep runtime source) entry s)
@@ -40,7 +40,7 @@ private theorem source_continues {runtime : Runtime World} {core : ssa.SsaProgra
 In the forward simulation each source-only step decreases the source
 rank. Thus the reconstructed source and SSA runs agree on prefix cuts
 even when the visible stream stops growing. -/
-theorem from_linked_ssa_coupled {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem from_linked_ssa_coupled {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (covered : CoupledCoverage core runtime source target s t) :
     InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s := by
@@ -91,13 +91,13 @@ theorem from_linked_ssa_coupled {runtime : Runtime World} {core : ssa.SsaProgram
   rw [deterministic ssaRun targetRun] at traces
   exact ⟨sourceStates, sourceEvents, sourceInfinite, fun _ => (traces _).symm⟩
 
-theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem from_linked_ssa_reachable {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (covered : Coverage core runtime source target s (some t)) (initial : LiftMixed.StatesAgree core target s t) :
     InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s :=
   from_linked_ssa_coupled (covered.couple initial)
 
-theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem from_linked_ssa {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : SourceProgram} {target : LiftSsaExt.Program} {s t : State World}
     (covered : Coverage core runtime source target s) (initial : LiftMixed.StatesAgree core target s t) :
     InfiniteTraceRefinesAt (LiftSsaExt.step runtime target) (sourceStep runtime source) t s :=
@@ -240,6 +240,7 @@ theorem production_selected_native_infinite_refines_raw
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports}
+    [LiftMixed.ProgOf seq]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)} {raw : SourceProgram}
     {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {layout : SsaToMach.FullTrace.Placement} {entry t : State World}

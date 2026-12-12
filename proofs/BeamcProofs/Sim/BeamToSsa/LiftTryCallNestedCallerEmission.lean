@@ -15,6 +15,9 @@ set_option maxRecDepth 8192
 
 namespace CallerEmission
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallNestedCallerEmission (a) : LiftMixed.ProgOf (TryCall.core a) := ⟨none⟩
+
 def emitted : FnLift := { TryCall.linked.emitted with label_block := analyzed.label_block }
 
 private def scheduled : FnLift := { TryCall.scheduled with label_block := analyzed.label_block }

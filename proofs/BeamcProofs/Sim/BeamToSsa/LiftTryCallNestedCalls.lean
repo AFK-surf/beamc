@@ -16,6 +16,9 @@ private def targetCallIndex (stage : Stage) (outer : Bool) : Nat :=
   | _, true => 2
   | _, false => 4
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallNestedCalls (st) : LiftMixed.ProgOf (stageCore st) := ⟨none⟩
+
 abbrev CallChain (stage : Stage) (value : FullVal) :=
   ContinuationChain (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
     (GuardedContinuationStep (stageCore .lifted) (OriginalSaved value) (code .lifted) (code stage)

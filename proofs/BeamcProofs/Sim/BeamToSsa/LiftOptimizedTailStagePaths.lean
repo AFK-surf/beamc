@@ -10,6 +10,9 @@ open LiftOptimizedEcho.Fixture (vec)
 open LiftOptimizedEcho.Fixture.TailCall
 open LiftOptimized (reachable_index single_merge_history)
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedTailStagePaths (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 def external : Exports := fun _ _ _ => .undefined
 
 def mergedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=

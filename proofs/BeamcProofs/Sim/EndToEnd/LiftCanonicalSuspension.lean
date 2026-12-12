@@ -81,7 +81,7 @@ private theorem steps_segment {step : State World → TracedStep (State World)}
 /-- Transfer an actual lifted blocking step to the folded source.
 Continuing source-only steps decrease the source rank, just as in the
 finite-prefix proof. Target progress consumes the known distance to the wait. -/
-theorem lifted_suspension_to_folded {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem lifted_suspension_to_folded {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program}
     {entry linkedEntry : State World} (coverage : LiftReverse.CoupledCoverage core runtime source target entry linkedEntry)
     (fuel : Nat) (s t : State World) {trace : Trace} {suspended : State World}

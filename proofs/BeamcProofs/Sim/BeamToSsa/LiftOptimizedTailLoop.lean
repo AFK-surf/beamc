@@ -15,6 +15,9 @@ open LiftOptimizedTailLoopNative (value groupEvents)
 open LiftOptimizedEcho.Fixture (vec echoAtoms)
 open LiftOptimizedEcho.Fixture.TailLoop
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedTailLoop (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 private def runtime : Runtime Unit where
   atoms := ⟨25, 33⟩
   tryClauseAtom := 0
