@@ -86,8 +86,6 @@ theorem recv_end_goto {core : ssa.SsaProgram} {s t : Frame} (site : FramePlaceme
     rw [elem]
   have finished : after.cur = none := by rw [closedShape]
   -- the closed row is final
-  obtain ⟨next, following, suffix⟩ :=
-    site.lifted.emitsIn_terminator site.emission site.active stopAt within dispatch0 finished
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
     rw [BeamcProofs.Ssa.none_val] at this
@@ -95,8 +93,8 @@ theorem recv_end_goto {core : ssa.SsaProgram} {s t : Frame} (site : FramePlaceme
     omega
   have afterInside : site.current.val < after.blocks.val.length :=
     (List.getElem?_eq_some_iff.mp nextAt).1
-  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active dispatch0 finished
-    afterInside following suffix bounded
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch0
+    (by rw [finished]; nofun) afterInside bounded
   rw [nextAt, site.originalAt] at final
   have originalEq := Option.some.inj final
   -- the compacted row and its terminator
