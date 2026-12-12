@@ -40,11 +40,12 @@ theorem x86_rule_zero {f : mach.PhysMachFunction} {s : encode.verify.Step}
   obtain ⟨hp, hr, hg⟩ := hn
   unfold encode.verify.x86_rule
   rw [if_neg h0]
-  split
-  · unfold encode.verify.x86_rule_grow_call
+  by_cases hgc : s.kind = encode.verify.STEP_GROW_CALL
+  · rw [if_pos hgc]
+    unfold encode.verify.x86_rule_grow_call
     simp only [lift, bind_ok, hix]
     cases op <;> first | rfl | exact absurd rfl (hg _)
-  rw [if_neg h1]
+  rw [if_neg hgc, if_neg h1]
   split
   · unfold encode.verify.x86_rule_prim
     simp only [lift, bind_ok, hix]
@@ -186,8 +187,8 @@ theorem branchKind_of_layout {prog : mach.PhysMachProgram} {out : encode.Compile
   intro i f v j st c l hf hv hst hop
   rcases hop with hop | hop
   · exact layout_kind_op ht h hw hnk i f v j st _ hf hv hst hop (by intro l' he; cases he)
-      ⟨(by intro d l' he; cases he), (by intro s sp he; cases he)⟩
+      ⟨(by intro d l' he; cases he), (by intro s sp he; cases he), (by intro fr he; cases he)⟩
   · exact layout_kind_op ht h hw hnk i f v j st _ hf hv hst hop (by intro l' he; cases he)
-      ⟨(by intro d l' he; cases he), (by intro s sp he; cases he)⟩
+      ⟨(by intro d l' he; cases he), (by intro s sp he; cases he), (by intro fr he; cases he)⟩
 
 end BeamcProofs.Sim.VerifyLocalX86
