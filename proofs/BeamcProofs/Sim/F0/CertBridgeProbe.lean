@@ -311,25 +311,25 @@ theorem probe_ok_true (ar : ArchRel x.a arch) (h : mach_verify.cert.probe_ok x =
 
 /-- **`entry_cert` accepting**: the mirror's `entryCert` holds. -/
 theorem entry_cert_true (ar : ArchRel x.a arch)
-    (small : ∀ b0 : ssa.SsaBlock, x.f.blocks.val[0]? = some b0 → b0.params.val.length < 4294967295)
     (h : mach_verify.cert.entry_cert x = .ok true) : entryCert (absFx x arch) = true := by
   unfold mach_verify.cert.entry_cert at h
   unfold entryCert
   by_cases hg : x.frame ≤ mach_verify.cert.STACK_GUARD
   · rw [if_pos hg] at h
     obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e0 : b0 = entryBody (absFx x arch) 0 := entry_body_ok ar small hb0
     by_cases ht : b0 = true
-    · have hgv : x.frame.val ≤ 18560 := by
+    · subst ht
+      have e0 : true = entryBody (absFx x arch) 0 := entry_body_ok ar (entry_body_small hb0) hb0
+      have hgv : x.frame.val ≤ 18560 := by
         have := (UScalar.le_equiv _ _).mp hg
         simpa [mach_verify.cert.STACK_GUARD] using this
-      rw [← e0, ht]; simp [hgv]
+      rw [← e0]; simp [hgv]
     · rw [if_neg ht] at h
       obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
       by_cases hpt : p = true
       · rw [if_pos hpt] at h
         rw [hpt] at hp
-        have e5 : true = entryBody (absFx x arch) 5 := entry_body_ok ar small h
+        have e5 : true = entryBody (absFx x arch) 5 := entry_body_ok ar (entry_body_small h) h
         rw [probe_ok_true ar hp, ← e5]; simp
       · rw [if_neg hpt] at h; nofalse
   · rw [if_neg hg] at h
@@ -337,7 +337,7 @@ theorem entry_cert_true (ar : ArchRel x.a arch)
     by_cases hpt : p = true
     · rw [if_pos hpt] at h
       rw [hpt] at hp
-      have e5 : true = entryBody (absFx x arch) 5 := entry_body_ok ar small h
+      have e5 : true = entryBody (absFx x arch) 5 := entry_body_ok ar (entry_body_small h) h
       rw [probe_ok_true ar hp, ← e5]; simp
     · rw [if_neg hpt] at h; nofalse
 

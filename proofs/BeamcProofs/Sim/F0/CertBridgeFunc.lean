@@ -533,7 +533,6 @@ theorem usize_of_lt {α} {v : alloc.vec.Vec α} {b : Nat} (hb : b < v.val.length
 /-- **`check_func_cert`'s verdict on its `Fx`**, from the facts each of its steps gives: the
 mirror's `checkFunc` holds. -/
 theorem checkFunc_of (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.LowProgram}
-    (hparams : ∀ sb ∈ x.f.blocks.val, sb.params.val.length < 4294967295)
     (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
     (hne : x.f.blocks.val ≠ [])
     (hbr : x.block_row.val.map (·.val) = (List.range x.f.blocks.val.length).map (blockPc x.f 0))
@@ -566,14 +565,14 @@ theorem checkFunc_of (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.Low
     exact check_row_asc (arch := arch) ar hrow r (by rw [hiv, List.getElem?_eq_getElem hi, hri])
   unfold checkFunc
   have hfit' := frame_fits_ok hfit
-  have hent := entry_cert_true ar (fun b0 hb0 => hparams b0 (List.mem_of_getElem? hb0)) hentry
+  have hent := entry_cert_true ar hentry
   have hall : (List.range (absFx x arch).f.blocks.val.length).all
       (checkBlock (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa))) = true := by
     rw [List.all_eq_true]
     intro b hb
     rw [List.mem_range] at hb
     obtain ⟨bu, hbu⟩ := usize_of_lt (v := x.f.blocks) (by simpa using hb)
-    have := check_block_mirror (arch := arch) ar asc hparams hsmall (hblocks bu (by rw [hbu]; simpa using hb))
+    have := check_block_mirror (arch := arch) ar asc hsmall (hblocks bu (by rw [hbu]; simpa using hb))
     rw [hbu] at this
     exact this
   have e1 : decide ((absFx x arch).f.blocks.val ≠ []) = true := decide_eq_true hne
@@ -604,13 +603,11 @@ theorem urem16 {x z : U64} (h : x % 16#u64 = ok z) : z.val = x.val % 16 := by
 /-- **`check_func_cert` accepting function `fi`** (the Bridge's top theorem for one function): its
 `Fx` is function `fi`'s SSA, `mf`, `cert`, the target's `Arch`, the frame and save area of `mf`,
 the ops' label table and the blocks' first rows, and the mirror's `checkFunc` holds on it.
-`hparams` / `hinstrs`: block parameters below `NONE`, block lengths below `2 ^ 32` (the casts
-of the Rust checker; #1324 checks both). -/
+No premise: the bounds the Rust checker's casts need (block parameters below `NONE`, block
+lengths within `u32`) are checked by #1324's code (`entry_body`, `jump_row`, `row_step`). -/
 theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
-    (hparams : ∀ lf ∈ prog.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ())) :
     ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
       prog.functions.val[fi.val]? = some lf ∧ x.f = lf.ssa ∧ x.mf = mf ∧ x.cert = cert ∧
@@ -708,7 +705,6 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
   have l1 := func_loop1_ok hsmall _ la0 0#usize true _ rfl (by simp) (labelInv_zero hla0none) hst1 hlok
   have hlabels : LabelsOf mf.ops.val (label_at1.val.map (·.val)) := labelsOf_of_inv l1.2.1
   clear hst1
-  have hparams' : ∀ sb ∈ lf.ssa.blocks.val, sb.params.val.length < 4294967295 := hparams lf hlfmem
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
   · -- a frameless function
     rename_i hf0
@@ -769,7 +765,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall,
       by rw [l1.2.2, hla0len], hmod', by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7, ?_⟩
-    refine checkFunc_of ar hparams' hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
+    refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l2.2 b (by simp) hb))
     left
     rw [hf0]; rfl
@@ -838,7 +834,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall,
       by rw [l1.2.2, hla0len], hmod', by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7, ?_⟩
-    refine checkFunc_of ar hparams' hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
+    refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l3.2 b (by simp) hb))
     right
     have hi8v := (uadd_val hi8).1
@@ -878,8 +874,6 @@ of the Lean program (`MfIn`), gives an `Fx` that `Fits` the program and passes `
 theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
-    (hparams : ∀ lf ∈ prog.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ()))
     {P : Prog} {g : Nat} (hin : MfIn P g mf) :
     ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
@@ -888,7 +882,7 @@ theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
       checkFunc (absFx x (archOfTarget target)) prog.atom_table.val
         (prog.functions.val.map (·.ssa)) = true := by
   obtain ⟨lf, x, hlf, hf, hmf, hcert, ar, hframe, hsave, hlabels, hbr, hsmall, -, -, -, -, -, hcheck⟩ :=
-    check_func_cert_ok hparams h
+    check_func_cert_ok h
   subst hmf
   refine ⟨lf, x, hlf, hf, rfl, hcert, ?_, hcheck⟩
   have hcsrs : x.a.csrs.val.length ≤ 8 := by
@@ -916,8 +910,6 @@ of `low` gives, for every function `g` sitting in the Lean program `P` (`MfIn`),
 function `g` that `Fits` `P` and passes the mirror's `checkFunc`. -/
 theorem program_fits_of_check {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {ctx : Slice U64}
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     {P : Prog} (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g]) :
     ∀ g (hg : g < mach.functions.val.length), ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
@@ -930,7 +922,7 @@ theorem program_fits_of_check {low : BeamcCore.Mach.lower_rt.LowProgram} {target
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, hlf, hf, hmf, -, hfits, hcheck⟩ := fits_of_check hparams hc (hin i.val hg)
+  obtain ⟨lf, x, hlf, hf, hmf, -, hfits, hcheck⟩ := fits_of_check hc (hin i.val hg)
   exact ⟨lf, x, hlf, hf, hmf, hfits, hcheck⟩
 
 end BeamcProofs.Sim.F0.CertBridge
