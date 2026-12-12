@@ -476,16 +476,23 @@ theorem runningPlan_of {inv : State W → Prop}
       have top' : TopRet mabi dep prog { ms with m := ms.m.adv } :=
         top.keep rfl rfl (labelDep _ _ _ hl)
       have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } := by
-        refine ⟨fun c hc => ?_, fun ops' hops' => ?_⟩
+        refine ⟨fun c hc => ?_, fun ops' hops' => ?_, fun ops' hops' top' hret => ?_⟩
         · have none := labelCall _ _ _ hl
           simp only [MState.adv] at hc
           rw [none] at hc; cases hc
         · have hl' : ops'[ms.m.pc]? = some (.Label l) := by
             simpa only [Prog.opAt, hops', Option.bind_eq_bind, Option.bind_some] using hl
-          have k := guard.2 ops' hops'
+          have k := guard.2.1 ops' hops'
           show WriteKeptAt mabi ms ops' (nextNonLabel ops' (ms.m.pc + 1))
           rw [nextNonLabel_label hl']
           exact k
+        · have hl' : ops'[ms.m.pc]? = some (.Label l) := by
+            simpa only [Prog.opAt, hops', Option.bind_eq_bind, Option.bind_some] using hl
+          change ops'[nextNonLabel ops' (ms.m.pc + 1)]? = some .Ret ∨
+            ∃ r, ops'[nextNonLabel ops' (ms.m.pc + 1)]? = some (.TailJmpInd r) ∧
+              ms.m.regs r.val = prog.xret ∧ prog.funcAt prog.xret = none at hret
+          rw [nextNonLabel_label hl'] at hret
+          exact guard.2.2 ops' hops' top' hret
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
         (by simp only [MState.adv]; omega) running pending frames rel' top'
         (facts.keep rfl rfl (labelDep _ _ _ hl)) (labelStart _ _ _ hl starts)
