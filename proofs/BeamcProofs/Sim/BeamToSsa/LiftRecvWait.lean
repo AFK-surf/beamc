@@ -20,6 +20,7 @@ open LiftMixed
 variable {World : Type}
 
 open private advance_jump from BeamcProofs.Sim.BeamToSsa.LiftMixed
+open private evalIndependent from BeamcProofs.Spec.FullPrim
 
 /-- The resume edge of the `goto` after the wait row, from any state at the next PC whose frame
 is the ready frame advanced. -/
@@ -361,5 +362,116 @@ theorem wait_step_simulate {runtime : Runtime World} {source : LiftGuard.SourceP
       exact .inl (expiry target linked)
     · rw [sourceStack, targetStack, setup.stack]
       exact agreement.saved
+
+/-- The register file after the target `recvPeek message flag` row. -/
+def peekRegs (regs : RegFile) (message flag : Nat) (peeked : Option Message) : RegFile :=
+  RegFile.write (fun slot => if message = slot then peeked.map (·.value) else regs slot) flag
+    (.bool peeked.isSome)
+
+/-- **The `simulate` arm of `peekBranch`** (`loop_rec` 23), stated on its own until `LiftMixed`
+unfreezes. The source runs `loopRec`: with a message it writes `dst` and advances, with an empty
+mailbox it jumps to `fail`. The target runs a silent prefix, the `recvPeek` row, then the `condBr`
+on the flag; the taken edge follows a landing path. Both sides record the same peek. -/
+theorem peek_step_simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
+    {dst fail : Nat} {ready : State World} {events : Trace} {message flag : Nat}
+    {yes no : FullSsa.Edge} {values : List (Nat × FullVal)} {landing : Frame} {count : Nat}
+    (atSource : source.fetch s.frame.point = some (.reference (.exec .loopRec [] [dst] (some fail))))
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (peekAt : program.fetch ready.frame.point = some (.recvPeek message flag))
+    (branchAt : program.fetch ready.advance.frame.point =
+      some (.reference (.control (.condBr (.param (flag + 1)) yes no))))
+    (arguments : (if s.process.mailbox.peek.isSome then yes else no).arguments.mapM (fun (slot, v) =>
+      (v.read (peekRegs ready.frame.regs message flag s.process.mailbox.peek)).map (slot, ·)) = some values)
+    (path : LandingPrefixAt program ((ready.withRegs (values.foldl (fun rs (slot, v) => rs.write slot v)
+        (peekRegs ready.frame.regs message flag s.process.mailbox.peek))).atPc
+        (if s.process.mailbox.peek.isSome then yes else no).target).frame landing count)
+    (destination : match s.process.mailbox.peek with
+      | some msg => FrameSite core (s.advance.withRegs (s.frame.regs.write dst msg.value)).frame landing
+      | none => FrameSite core (s.atPc fail).frame landing ∨ PendingBlockLabel core (s.atPc fail).frame landing)
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+  obtain ⟨n, rProcess⟩ : ∃ n, ready.process = { s.process with reds := n } := ⟨ready.process.reds, by
+    have h : { s.process with reds := 0 } = { ready.process with reds := 0 } := by
+      rw [setup.process]
+      exact agreement.process
+    generalize s.process = p at h ⊢
+    generalize ready.process = q at h ⊢
+    cases p; cases q
+    simp only [Process.mk.injEq] at h
+    obtain ⟨rfl, -, rfl, rfl, rfl⟩ := h
+    rfl⟩
+  -- the target: peek, then the branch on the flag
+  let peeked := s.process.mailbox.peek
+  let afterPeek : State World := { ready.advance.withRegs (peekRegs ready.frame.regs message flag peeked) with
+    process := { ready.process with mailbox := { ready.process.mailbox with peeked } } }
+  have peekRun : LiftSsaExt.step runtime program ready = .next [] afterPeek := by
+    rw [LiftSsaExt.step_of_fetch runtime program ready peekAt]
+    simp only [LiftSsaExt.exec, afterPeek, peeked, peekRegs, rProcess]
+    try rfl
+  let edge := if peeked.isSome then yes else no
+  let written := afterPeek.withRegs (values.foldl (fun rs (slot, v) => rs.write slot v) afterPeek.frame.regs)
+  obtain ⟨jumpTrace, jumped, jumpRun, jumpSilent, jumpFrame, jumpStack, jumpProcess⟩ :=
+    advance_jump runtime written edge.target
+  have branchRun : LiftSsaExt.step runtime program afterPeek = .next jumpTrace jumped := by
+    rw [LiftSsaExt.step_of_fetch runtime program afterPeek branchAt]
+    simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm]
+    have flagRead : (FullSsa.Operand.param (flag + 1)).read afterPeek.frame.regs = some (.bool peeked.isSome) := by
+      simp [FullSsa.Operand.read, afterPeek, peekRegs, RegFile.write, State.withRegs, State.advance, State.atPc]
+    rw [flagRead]
+    simp only
+    unfold FullSsa.execEdge
+    rw [show afterPeek.frame.regs = peekRegs ready.frame.regs message flag peeked from rfl, arguments]
+    exact jumpRun
+  obtain ⟨tail, finish, ran, silent, frameAt, stack, process⟩ :=
+    path.run runtime jumped (by rw [jumpFrame]; rfl)
+  have targetSteps : Steps (LiftSsaExt.step runtime program) t (events ++ ([] ++ (jumpTrace ++ tail))) finish :=
+    setup.steps.append (.next peekRun (.next branchRun (steps_of_segment ran)))
+  have targetSpan : EmissionSpan (LiftSsaExt.step runtime program) t (events ++ ([] ++ (jumpTrace ++ tail))) finish :=
+    .before setup.steps setup.silent (.emit peekRun (.next branchRun (steps_of_segment ran))
+      (by rw [eraseRuntimeEvents_append, jumpSilent, silent]; rfl))
+  have targetQuiet : eraseRuntimeEvents (events ++ ([] ++ (jumpTrace ++ tail))) = [] := by
+    simp only [eraseRuntimeEvents_append, setup.silent, jumpSilent, silent, List.nil_append]
+    try rfl
+  have finishStack : finish.stack = t.stack := by
+    rw [stack, jumpStack]
+    exact setup.stack
+  have finishProcess : { finish.process with reds := 0 } =
+      { s.process with reds := 0, mailbox := { s.process.mailbox with peeked } } := by
+    rw [process, jumpProcess]
+    simp only [written, afterPeek, State.withRegs, State.advance, State.atPc, rProcess]
+  -- the source
+  have sourceSteps : Steps (LiftGuard.sourceStep runtime source) s tr s' := by
+    simpa only [List.append_nil] using Steps.next step (.refl _)
+  rw [LiftGuard.source_fetch_reference runtime source s atSource] at step
+  cases hp : s.process.mailbox.peek with
+  | some msg =>
+    simp only [FullBeam.exec, List.mapM_nil, Option.pure_def, Prim.eval, evalIndependent, hp,
+      RegFile.writeMany] at step
+    injection step with traceEq stateEq
+    subst traceEq stateEq
+    rw [hp] at destination
+    refine ⟨_, finish, .ordinary sourceSteps targetSteps
+      (by rw [targetQuiet]; rfl), .emitted targetSpan, ⟨?_, ?_, ?_⟩⟩
+    · rw [frameAt]
+      exact .inl destination
+    · rw [finishStack]
+      exact agreement.saved
+    · rw [finishProcess]
+      simp [peeked, hp]
+  | none =>
+    simp only [FullBeam.exec, List.mapM_nil, Option.pure_def, Prim.eval, evalIndependent, hp] at step
+    obtain ⟨sourceTrace, traceEq, sourceSilent, sourceFrame, sourceStack, sourceProcess⟩ := jump_inv step
+    rw [hp] at destination
+    refine ⟨_, finish, .ordinary sourceSteps targetSteps
+      (by rw [targetQuiet, traceEq, List.nil_append, sourceSilent]), .emitted targetSpan, ⟨?_, ?_, ?_⟩⟩
+    · rw [sourceFrame, frameAt]
+      exact destination.elim .inl (fun label => .inr (.inr (.inl label)))
+    · rw [sourceStack, finishStack]
+      exact agreement.saved
+    · rw [sourceProcess, finishProcess]
+      simp [peeked, hp]
 
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
