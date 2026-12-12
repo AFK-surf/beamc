@@ -28663,30 +28663,16 @@ def ssa.program.module_exports_loop.body
     let r ← ssa.program.export_function m label_func ex.label
     match r with
     | core.result.Result.Ok fid =>
-      let s ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-          m.atoms 0#usize
-      let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
       let i1 ← lift (UScalar.cast .Usize ex.fun_atom)
-      let s2 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-          m.atoms i1
-      let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-      let b ← ssa.bifs.is_otp_bif s1 s3 ex.arity
-      if b
-      then let e1 ← e + 1#usize
-           ok (cont (exports, e1))
-      else
-        let i2 ← lift (UScalar.cast .Usize ex.fun_atom)
-        let i3 ← Slice.index_usize atom_map i2
-        let r1 ← ssa.program.pack_mfa mod_atom i3 ex.arity
-        match r1 with
-        | core.result.Result.Ok key =>
-          let exports1 ← alloc.vec.Vec.push exports (key, fid)
-          let e1 ← e + 1#usize
-          ok (cont (exports1, e1))
-        | core.result.Result.Err ce =>
-          ok (done (core.result.Result.Err ce, exports))
+      let i2 ← Slice.index_usize atom_map i1
+      let r1 ← ssa.program.pack_mfa mod_atom i2 ex.arity
+      match r1 with
+      | core.result.Result.Ok key =>
+        let exports1 ← alloc.vec.Vec.push exports (key, fid)
+        let e1 ← e + 1#usize
+        ok (cont (exports1, e1))
+      | core.result.Result.Err ce =>
+        ok (done (core.result.Result.Err ce, exports))
     | core.result.Result.Err ce =>
       ok (done (core.result.Result.Err ce, exports))
 
@@ -30235,6 +30221,67 @@ def ssa.program.collect_on_load
   ssa.program.collect_on_load_loop prog mods fun_keys (alloc.vec.Vec.new
     ssa.FuncId) 0#usize
 
+/-- [beamc_core::ssa::program::visible_exports]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.visible_exports_loop.body
+  (names : Slice String)
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (out : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (e : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
+    ssa.FuncId)) × Std.Usize) (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
+    ssa.FuncId)))
+  := do
+  let i := Slice.len rows
+  if e < i
+  then
+    let t ← Slice.index_usize rows e
+    let (m, _, _, _) := t
+    let (_, f, _, _) := t
+    let (_, _, a, _) := t
+    let (_, _, _, id) := t
+    let i1 ← lift (UScalar.cast .Usize m)
+    let s ← Slice.index_usize names i1
+    let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+    let i2 ← lift (UScalar.cast .Usize f)
+    let s2 ← Slice.index_usize names i2
+    let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+    let b ← ssa.bifs.is_otp_bif s1 s3 a
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out (m, f, a, id)
+    let e1 ← e + 1#usize
+    ok (cont (out1, e1))
+  else ok (done out)
+
+/-- [beamc_core::ssa::program::visible_exports]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.visible_exports_loop
+  (names : Slice String)
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (out : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (e : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  := do
+  loop
+    (fun (out1, e1) => ssa.program.visible_exports_loop.body names rows out1
+      e1)
+    (out, e)
+
+/-- [beamc_core::ssa::program::visible_exports]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.visible_exports
+  (names : Slice String)
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  := do
+  let i := Slice.len rows
+  let out :=
+    alloc.vec.Vec.with_capacity (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId) i
+  ssa.program.visible_exports_loop names rows out 0#usize
+
 /-- [beamc_core::ssa::program::program_tables]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.program_tables
@@ -30246,19 +30293,22 @@ def ssa.program.program_tables
   (records : alloc.vec.Vec ssa.SsaRecordDef) :
   Result (core.result.Result ssa.SsaProgram CompileError)
   := do
-  let s := alloc.vec.Vec.deref ctx.funcs
-  let s1 := alloc.vec.Vec.deref ctx.mods
-  let exports ← ssa.program.export_rows s s1 exports_in_order
+  let s := alloc.vec.Vec.deref ctx.atoms.names
+  let s1 := alloc.vec.Vec.deref ctx.funcs
   let s2 := alloc.vec.Vec.deref ctx.mods
-  let r ← ssa.program.collect_on_load prog s2 fun_keys
+  let v ← ssa.program.export_rows s1 s2 exports_in_order
+  let s3 := alloc.vec.Vec.deref v
+  let exports ← ssa.program.visible_exports s s3
+  let s4 := alloc.vec.Vec.deref ctx.mods
+  let r ← ssa.program.collect_on_load prog s4 fun_keys
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
-    let v ←
+    let v1 ←
       alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
         ctx.atoms.names
     let sp ←
-      ssa.program.assemble_program v functions exports literals val records
+      ssa.program.assemble_program v1 functions exports literals val records
     ok (core.result.Result.Ok sp)
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
