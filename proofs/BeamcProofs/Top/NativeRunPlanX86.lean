@@ -384,4 +384,61 @@ theorem retNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     noSite det step (k := 1) (by omega) (RelSeg.cons edge (.nil _))
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩⟩
 
+/-- **`TailJmpFunc g` to a function** (not a thunk): one `jmp rel32` to op 0 of `g`, the frame down
+(`FrameDepth.tailFunc`); the callee runs in the same activation (same frames, same entry SP). -/
+theorem tailFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {g : Std.U32} {de : BitVec 32}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
+    (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
+    (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpFunc g)) (thunk : tbl.thunkOf g.val = none)
+    (inb : g.val < prog.funcs.length)
+    (flat : dep ms.func ms.m.pc = false) (flat0 : dep g.val 0 = false)
+    (hs : X86BytesAt code t.cpu.pc (jmp32Bytes de))
+    (target : x86Target t.cpu.pc 5 de = some (opAddrOf prog g.val 0))
+    (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1)) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨b0, lo, hi, ch, -, hsp⟩ := top
+  rw [flat] at hsp
+  simp only [Bool.false_eq_true, ↓reduceIte] at hsp
+  obtain ⟨x, world⟩ := t
+  simp only at rel hs target zone
+  have regs := rel.match_.2
+  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  let x₂ : X86St := { x with pc := opAddrOf prog g.val 0 }
+  have step₀ : (x86LTSR code relocs).step x none x₂ := by
+    refine x86LTSR_step_of notExtern noReloc (x86_step hs (decode_jmp32 de) ?_)
+    rw [jmp32Bytes_length]
+    simp only [le32, List.map_cons, List.map_nil]
+    apply ExecX86.jmp
+    convert target using 2
+    exact le32val_le32 de
+  have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
+    (Nat.lt_succ_self _) hs (decode_jmp32 de) (by
+      rintro ⟨d', r', heq, -⟩; simp only [Inst.mk.injEq] at heq; exact absurd heq.1 (by decide))
+  let m' := x86TailState ms.m (prog.consts g.val)
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms []
+      { ms with m := m', func := g.val, entered := false } :=
+    MachEvStep.tailFunc running hop thunk inb (x86TailState_post ms.m (prog.consts g.val))
+  have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := g.val, entered := false } x₂ :=
+    { match_ := ⟨rfl, x86TailState_rel (s := x) regs _ _⟩
+      ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop, sep := rel.sep }
+  have top' : TopRet mabi dep prog { ms with m := m', func := g.val, entered := false } :=
+    ⟨b0, lo, hi, ch, fun h => absurd h (by show ¬ dep g.val 0 = true; rw [flat0]; decide), by
+      show ms.m.regs 4 = if dep g.val 0 then actSp b0 ms.frames -
+        BitVec.ofNat 64 (prog.frameSize g.val) else actSp b0 ms.frames
+      rw [flat0]; exact hsp⟩
+  have facts' : TopFacts dep prog { ms with m := m', func := g.val, entered := false } := by
+    refine ⟨rfl, fun h => ?_, facts.2.2⟩
+    change dep g.val 0 = true at h
+    rw [flat0] at h; cases h
+  refine ⟨0, ⟨x, world⟩, ?_⟩
+  exact exit_of_quiet (runtime := runtime)
+    (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+    (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
+    (Block := X86Block code mabi prog ret dep start)
+    (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', allStart _ _⟩⟩
+
 end BeamcProofs.Top
