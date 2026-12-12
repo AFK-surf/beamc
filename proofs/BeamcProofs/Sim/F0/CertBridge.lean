@@ -187,6 +187,33 @@ theorem u64_max_val : (core.num.U64.MAX).val = 2 ^ 64 - 1 := by
 theorem none_val : (mach_verify.cert.NONE).val = NONE := by
   simp [mach_verify.cert.NONE, NONE, core.num.U32.MAX, U32.rMax]
 
+theorem urem_val {ty} {x y z : UScalar ty} (h : x % y = ok z) : z.val = x.val % y.val := by
+  have e : x % y = UScalar.rem x y := rfl
+  rw [e] at h
+  unfold UScalar.rem at h
+  by_cases hy : y.val = 0
+  · simp [hy] at h
+  · have hy' : (y.val != 0) = true := by simpa using hy
+    rw [if_pos hy'] at h
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    have um : ∀ {n} (a b : BitVec n), (a.umod b).toNat = a.toNat % b.toNat := fun a b => by
+      show (a % b).toNat = _
+      exact BitVec.toNat_umod ..
+    exact um _ _
+
+theorem aligned_ok {a b : U32} {r : Bool} (h : mach_verify.cert.aligned a b = ok r) :
+    r = (a.val % b.val == 0) := by
+  unfold mach_verify.cert.aligned at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hv := urem_val hi
+  have h' := (Result.ok_injective h).symm
+  subst h'
+  apply Bool.eq_iff_iff.mpr
+  simp only [decide_eq_true_eq, beq_iff_eq, UScalar.eq_equiv]
+  rw [hv]
+  rfl
+
 theorem urem8 {x z : U64} (h : x % 8#u64 = ok z) : z.val = x.val % 8 := by
   have e : x % 8#u64 = ok ⟨BitVec.umod x.bv (8#u64).bv⟩ := by
     show UScalar.rem x 8#u64 = _
@@ -582,11 +609,6 @@ theorem loc_ok_ok (ar : ArchRel x.a arch) {l : RVLoc} {b : Bool}
     (h : mach_verify.cert.loc_ok x l = .ok b) : b = locOkB (absFx x arch) (vlocAbs l) := by
   sorry
 
-theorem call_cert_ok (ar : ArchRel x.a arch) {k : Usize} {align : U32} {b : Bool}
-    (h : mach_verify.cert.call_cert x k align = .ok b) :
-    b = (absFx x arch).callCert k.val align.val := by
-  sorry
-
 theorem rt_align_ok (ar : ArchRel x.a arch) {n : U32} (h : mach_verify.cert.rt_align x.a = .ok n) :
     n.val = (absFx x arch).rtAlign := by
   unfold mach_verify.cert.rt_align at h
@@ -783,6 +805,68 @@ theorem roots_after_ok {k : Usize} {o : Option Usize}
     (h : mach_verify.cert.roots_after x k = .ok o) :
     o.bind (fun sp => (absFx x arch).safepoints[sp.val]?) = (absFx x arch).rootsAfter k.val :=
   (roots_after_spec h).1
+
+theorem call_cert_ok (ar : ArchRel x.a arch) {k : Usize} {align : U32} {b : Bool}
+    (h : mach_verify.cert.call_cert x k align = .ok b) :
+    b = (absFx x arch).callCert k.val align.val := by
+  unfold mach_verify.cert.call_cert at h
+  obtain ⟨⟨ac, fok⟩, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hac : ac = x.a ∧ fok = (x.frame.val != 0 || arch.raPush % align.val == 0) := by
+    rw [← ar.raPush]
+    split at hp
+    · rename_i hf
+      have e := Result.ok_injective hp
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨e1, e2⟩ := e
+      subst e1 e2
+      have hf' : x.frame.val ≠ 0 := by
+        intro q; simp only [bne_iff_ne, ne_eq] at hf
+        exact hf ((UScalar.eq_equiv _ _).mpr (by simpa using q))
+      simp [hf']
+    · rename_i hf
+      have hf' : x.frame.val = 0 := by
+        simp only [bne_iff_ne, ne_eq, Bool.not_eq_true, not_not] at hf
+        have := (UScalar.eq_equiv _ _).mp (by simpa using hf); simpa using this
+      obtain ⟨fo, hfo, hp⟩ := (bind_eq_ok _ _ _).mp hp
+      have e := Result.ok_injective hp
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨e1, e2⟩ := e
+      subst e1 e2
+      rw [aligned_ok hfo]
+      simp [hf']
+  obtain ⟨hac1, hac2⟩ := hac
+  subst hac1
+  unfold Fx.callCert
+  show b = ((x.frame.val != 0 || arch.raPush % align.val == 0) &&
+    ((absFx x arch).rootsAfter (k.val + 1)).isSome)
+  rw [← hac2]
+  replace h : (if fok = true then
+      Std.bind (k + 1#usize) (fun i => Std.bind (mach_verify.cert.roots_after x i)
+        (fun o => ok (core.option.Option.is_some o)))
+    else ok false) = ok b := h
+  split at h
+  · rename_i hfok
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hiv := add1_ok _ _ hi
+    obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+    have ho' : mach_verify.cert.roots_after x i = ok o := ho
+    obtain ⟨hr, hrange⟩ := roots_after_spec (arch := arch) ho'
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    rw [hfok, Bool.true_and, ← hiv, ← hr]
+    cases o with
+    | none => rfl
+    | some sp =>
+      have hlt := hrange sp rfl
+      have hlen : (absFx x arch).safepoints.length = x.mf.safepoints.val.length := by
+        simp [absFx]
+      simp [List.getElem?_eq_getElem (show sp.val < (absFx x arch).safepoints.length by omega),
+        core.option.Option.is_some]
+  · rename_i hfok
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    simp [Bool.eq_false_iff.mpr hfok]
+
 
 /-! ## Shared loops (P2) -/
 
