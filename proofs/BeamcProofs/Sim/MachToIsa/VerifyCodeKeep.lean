@@ -2071,6 +2071,7 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
   · rintro ⟨x, a, k⟩ ⟨x', a', k'⟩ ⟨hx, hI⟩ hb
     try dsimp only at *
     unfold encode.verify.check_reloc_cover_loop.body at hb
+    dsimp (config := { zeta := true }) only at hb
     split at hb
     swap
     · simp at hb
@@ -2120,6 +2121,7 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
   · rintro ⟨x, a, k⟩ y ⟨hx, hI⟩ hb
     try dsimp only at *
     unfold encode.verify.check_reloc_cover_loop.body at hb
+    dsimp (config := { zeta := true }) only at hb
     split at hb
     · simp only [lift, bind_ok] at hb
       have h := hb
