@@ -322,4 +322,57 @@ theorem MatchPiecePlacement.land {core : ssa.SsaProgram} {s t s' t' : Frame}
         (by rw [sourcePoint, piece.sourcePoint]; exact piece.site.sourceMod)
         targetPc registers registerWidth handlers⟩
 
+/-- **A data command's step at a piece.** The source runs one reference primitive into `d`; the
+target runs a silent prefix to `ready` and the command's reference row there, with the same
+arguments and results; the lifter kept the piece's row (`land`). The pair lands on the next piece
+or the next bytecode. -/
+theorem MatchPiecePlacement.prim_step {World : Type} {runtime : Runtime World}
+    {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} {program : LiftSsaExt.Program}
+    {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame) {stop : Usize}
+    (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop) {k' : Usize} {next : FnLift} {nextRow : ssa.SsaBlock}
+    (commandRun : FnLift.lift_bs_match_command piece.state piece.site.lifted.input piece.commands piece.cursor
+      piece.context piece.fail piece.site.bytecode = ok (.Ok k', next))
+    (active : next.cur = some piece.current)
+    (nextAt : next.blocks.val[piece.current.val]? = some nextRow)
+    (grows : piece.prefixRow.instrs.val <+: nextRow.instrs.val)
+    {ready : State World} {events : Trace} (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    {op : Prim} {src : List FullBeam.Src} {d : Nat} {operands : List FullSsa.Operand} {slot : Nat}
+    {args : List FullVal} {value : FullVal} {left right : Trace} {beamProcess ssaProcess : Process World}
+    (targetAt : program.fetch ready.frame.point = some (.reference (.prim ⟨op, operands, [slot], none⟩)))
+    (readyPc : ready.frame.point.pc + 1 =
+      t.frame.point.pc + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length))
+    (readyModule : ready.frame.point.modAtom = t.frame.point.modAtom)
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec op src [d] none)))
+    (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some args)
+    (sourceEval : op.eval runtime s.currentModule s.process args = .values [value] beamProcess left)
+    (targetRead : operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args)
+    (targetEval : op.eval runtime ready.currentModule ready.process args = .values [value] ssaProcess right)
+    (observe : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (registers : LiftFrame.RegistersAgree next piece.site.entry.params.val (s.frame.regs.write d value)
+      (ready.frame.regs.write slot value))
+    (registerWidth : LiftFrame.RegistersSized next)
+    (handlers : FrameHandlersAgree piece.site.context next (s.advance.withRegs (s.frame.regs.write d value)).frame
+      (ready.advance.withRegs (ready.frame.regs.write slot value)).frame)
+    (snapshot : (s.frame.regs.write d value) 2048 =
+      (ready.frame.regs.write slot value) (CoreToFullSsa.slot piece.site.entry.params.val piece.context))
+    (lastPc : piece.site.context.offsets[piece.site.bytecode.val + 1]? = some (s.frame.point.pc + 1) ∨
+      k'.val < piece.commands.val.length) :
+    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  intro tr s' step
+  have destination := piece.land stopAt within commandRun active nextAt grows
+    (s' := (s.advance.withRegs (s.frame.regs.write d value)).frame)
+    (t' := (ready.advance.withRegs (ready.frame.regs.write slot value)).frame)
+    (by simp [State.advance, State.atPc, State.withRegs])
+    (by simp [State.advance, State.atPc, State.withRegs, readyPc, readyModule])
+    registers registerWidth handlers snapshot lastPc
+  exact piece_values_step sourceAt sourceRead sourceEval (by simp [RegFile.writeMany]) setup targetAt
+    (.reference _ _ _ _) targetRead targetEval observe processes (by simp [FullSsa.bindResults]) destination
+    saved step
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
