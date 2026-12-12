@@ -3,7 +3,7 @@
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::{is_direct_fast_bif, is_otp_bif};
-use super::{lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef};
+use super::{lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm};
 use crate::abi_names::is_closed_world_override;
 use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
@@ -930,6 +930,192 @@ fn assemble_program(
         records,
     }
 }
+
+// ---- The narrow certified build (fail-closed allowlist) ----
+
+/// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
+/// `func_info` 2, `int_code_end` 3, `return` 19, `move` 64, `call_ext_only` 78, `line` 153
+/// (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
+/// lift hop is proved.
+pub const CERTIFIED_OPCODES: [u16; 7] = [1, 2, 3, 19, 64, 78, 153];
+
+fn opcode_allowed(op: u16) -> bool {
+    let mut found = false;
+    let mut k = 0;
+    while k < CERTIFIED_OPCODES.len() {
+        if CERTIFIED_OPCODES[k] == op {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// A `move` source of the narrow fragment (`LiftF0Emit.F0Src`): an x register, an atom, `[]`, or
+/// an integer that fits a small.
+fn narrow_src(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer or an
+/// x register. No y or float register and no list, so `compute_layout` counts only x registers.
+fn narrow_arg(a: &BeamArg) -> bool {
+    matches!(
+        a,
+        BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::XReg(_)
+    )
+}
+
+fn narrow_args(args: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < args.len() {
+        if !narrow_arg(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and a `move` from a
+/// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
+/// destination would make `compute_layout` count y registers, `F0NoY`).
+fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
+    if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+        false
+    } else if ins.opcode == 78 {
+        // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
+        // `validate` already bounds call arities by 255, restated here for the narrow scope).
+        ins.args.len() == 2
+            && match &ins.args[0] {
+                BeamArg::Unsigned(n) => *n <= 255,
+                _ => true,
+            }
+    } else if ins.opcode == 64 {
+        ins.args.len() == 2
+            && narrow_src(&ins.args[0])
+            && matches!(ins.args[1], BeamArg::XReg(_))
+    } else {
+        true
+    }
+}
+
+/// Index of the first module with a literal table or an instruction outside the narrow fragment
+/// (`len` if none).
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+fn first_wide_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while i < prog.modules.len() {
+        // No literal table: an F0 `move` reads no literal, and an empty table makes every
+        // literal of the module convert (`DECODE-LIT-TOTAL` on the narrow scope).
+        if prog.modules[i].literals.len() != 0 {
+            bad = i;
+        }
+        let code = &prog.modules[i].code;
+        let mut j = 0;
+        while bad == prog.modules.len() && j < code.len() {
+            if narrow_instr(&code[j]) {
+                j += 1;
+            } else {
+                bad = i;
+                j = code.len();
+            }
+        }
+        if bad < prog.modules.len() {
+            i = prog.modules.len();
+        } else {
+            i += 1;
+        }
+    }
+    bad
+}
+
+/// `erlang:'!'/2` called through the builtin path with an exception edge: a `send` inside an
+/// active try handler (`RECV-SEND-CAUGHT`; the lifter emits `SsaInstr::Send` outside handlers).
+fn caught_send(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) -> bool {
+    caught
+        && (mod_atom as usize) < lifted.atom_table.len()
+        && (fun_atom as usize) < lifted.atom_table.len()
+        && lifted.atom_table[mod_atom as usize] == "erlang"
+        && lifted.atom_table[fun_atom as usize] == "!"
+}
+
+/// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
+/// not resolve to a local export or a builtin), or a caught `send`.
+fn refused_instr(lifted: &SsaProgram, ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::CallApply { .. } => true,
+        SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
+            caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
+        }
+        _ => false,
+    }
+}
+
+fn refused_block(lifted: &SsaProgram, b: &super::SsaBlock) -> bool {
+    let mut bad = matches!(b.term, SsaTerm::TailCallApply { .. });
+    let mut k = 0;
+    while !bad && k < b.instrs.len() {
+        bad = refused_instr(lifted, &b.instrs[k]);
+        k += 1;
+    }
+    bad
+}
+
+/// Index of the first function with a refused call (`len` if none).
+fn first_refused_function(lifted: &SsaProgram) -> usize {
+    let mut bad = lifted.functions.len();
+    let mut f = 0;
+    while f < lifted.functions.len() {
+        let blocks = &lifted.functions[f].blocks;
+        let mut found = false;
+        let mut b = 0;
+        while !found && b < blocks.len() {
+            found = refused_block(lifted, &blocks[b]);
+            b += 1;
+        }
+        if found {
+            bad = f;
+            f = lifted.functions.len();
+        } else {
+            f += 1;
+        }
+    }
+    bad
+}
+
+/// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
+/// lifting; it checks only when `certified`):
+/// - every module has an empty literal table, and every instruction of it is in the narrow
+///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register);
+/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every
+///   `call_ext_only` resolved to a local export or a builtin;
+/// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge).
+pub fn check_narrow(
+    prog: &BeamProgram,
+    lifted: &SsaProgram,
+    certified: bool,
+) -> Result<(), CompileError> {
+    if !certified {
+        return Ok(());
+    }
+    let m = first_wide_module(prog);
+    if m < prog.modules.len() {
+        return Err(lerr("instruction outside the certified build's allowlist"));
+    }
+    let f = first_refused_function(lifted);
+    if f < lifted.functions.len() {
+        return Err(lerr("fallback apply or caught send in the certified build"));
+    }
+    Ok(())
+}
+
 
 /// The sequential reference lifter: every function lifted in order against the pool grown
 /// by the functions before it.

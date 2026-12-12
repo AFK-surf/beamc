@@ -421,20 +421,10 @@ mod tests {
     /// (`linear_check`), as the census says.
     #[test]
     fn census_matches_the_certified_build() {
-        let fixtures: [&[u8]; 3] = [
-            include_bytes!("../../beamc-core/tests/fixtures/features.beam"),
-            include_bytes!("../../beamc-core/tests/fixtures/xa.beam"),
-            include_bytes!("../../beamc-core/tests/fixtures/xb.beam"),
-        ];
-        // The F0 sample, which the gate accepts: the byte comparison runs on it.
-        let f0: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        // The narrow certified build accepts only the F0 fragment.
+        let fixtures: &[&[u8]] = &[include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let mut matched = 0usize;
-        for (fixtures, target) in [
-            (&fixtures[..], Target::LinuxX86_64),
-            (&fixtures[..], Target::LinuxAArch64),
-            (&f0[..], Target::LinuxX86_64),
-            (&f0[..], Target::LinuxAArch64),
-        ] {
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let w = ProgramWitness::default();
             let c = census(fixtures, target, |_, _| ProgramWitness::default()).expect("census");
             assert!(
