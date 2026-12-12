@@ -265,6 +265,7 @@ theorem kb_cover_stub_code {prog out prims w t n relocs res}
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.1.pend.branches = w.pend.branches)
     (fun r => r.pend.branches = w.pend.branches) ?_ ?_ _ _ rfl h
   · rintro ⟨x, k⟩ ⟨x', k'⟩ hx hb
+    try dsimp only at *
     change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.cover_stub_code_loop.body at hb
     split at hb
@@ -283,6 +284,7 @@ theorem kb_cover_stub_code {prog out prims w t n relocs res}
       cases Result.ok_injective hx1
       exact (kb_cover hc).trans hx
   · rintro ⟨x, k⟩ y hx hb
+    try dsimp only at *
     change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.cover_stub_code_loop.body at hb
     split at hb

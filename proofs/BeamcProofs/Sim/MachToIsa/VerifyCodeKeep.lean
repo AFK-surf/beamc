@@ -109,8 +109,9 @@ theorem cover_loop_spec (v : Std.U8) («end» : Std.Usize) :
     (fun r => r.val.length = c.val.length ∧
       (∀ j, (c.val.getD j 0#u8).val ≤ (r.val.getD j 0#u8).val) ∧
       (∀ j, i.val ≤ j → j < «end».val → «end».val ≤ c.val.length → v.val ≤ (r.val.getD j 0#u8).val))
-    ?_ ?_ _ _ ⟨rfl, fun _ => le_rfl, fun j h1 h2 _ => absurd h2 (by omega), le_rfl⟩ h
+    ?_ ?_ _ _ ⟨rfl, fun _ => le_rfl, fun j h1 h2 _ => absurd h2 (by dsimp only; omega), le_rfl⟩ h
   · rintro ⟨x, k⟩ ⟨y, k'⟩ ⟨hl, hm, hs, hik⟩ hb
+    try dsimp only at *
     unfold encode.verify.cover_loop.body at hb
     split at hb
     swap
@@ -152,6 +153,7 @@ theorem cover_loop_spec (v : Std.U8) («end» : Std.Usize) :
         omega
       · exact hs j h1 (by simp at vk1; omega) h3
   · rintro ⟨x, k⟩ y ⟨hl, hm, hs, hik⟩ hb
+    try dsimp only at *
     unfold encode.verify.cover_loop.body at hb
     split at hb
     · obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -322,6 +324,7 @@ theorem kc_cover_stub_code {prog out prims w t n relocs res}
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => CK x.1.cov w.cov) (fun r => CK r.cov w.cov)
     ?_ ?_ _ _ (CK.refl _) h
   · rintro ⟨x, k⟩ ⟨x', k'⟩ hx hb
+    try dsimp only at *
     change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.cover_stub_code_loop.body at hb
     split at hb
@@ -340,6 +343,7 @@ theorem kc_cover_stub_code {prog out prims w t n relocs res}
       cases Result.ok_injective hx1
       exact (kc_cover hc).trans hx
   · rintro ⟨x, k⟩ y hx hb
+    try dsimp only at *
     change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.cover_stub_code_loop.body at hb
     split at hb
@@ -497,8 +501,9 @@ theorem cb_cov_loop0 {prog t v text v1 v2 v3 v4 i v5 v6 v7 v8 v9 v10 v11 v12 pri
     (fun r => CK r.1.cov w.cov ∧ (r.2 = true → ∀ q, p.val ≤ q → q < n.val →
       (∀ f ∈ v14.val, ¬ ((VerifyEnvField.fieldPos f).val ≤ q ∧ q < (VerifyEnvField.fieldPos f).val + 4)) →
       Code r.1.cov (pc.val + q)))
-    ?_ ?_ _ _ ⟨CK.refl _, le_rfl, fun _ q h1 h2 => absurd h2 (by omega)⟩ h
+    ?_ ?_ _ _ ⟨CK.refl _, le_rfl, fun _ q h1 h2 => absurd h2 (by dsimp only; omega)⟩ h
   · rintro ⟨x, a, k⟩ ⟨x', a', k'⟩ ⟨hx, hpk, hI⟩ hb
+    try dsimp only at *
     change encode.verify.check_bytes_loop0.body _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.check_bytes_loop0.body at hb
     split at hb
@@ -552,6 +557,7 @@ theorem cb_cov_loop0 {prog t v text v1 v2 v3 v4 i v5 v6 v7 v8 v9 v10 v11 v12 pri
       · exact absurd ⟨by rw [hpf]; omega, by rw [hpf]; simp at vp1; omega⟩
           (hq f (by simpa [alloc.vec.Vec.deref] using hf))
   · rintro ⟨x, a, k⟩ y ⟨hx, hpk, hI⟩ hb
+    try dsimp only at *
     change encode.verify.check_bytes_loop0.body _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.check_bytes_loop0.body at hb
     split at hb
@@ -560,7 +566,7 @@ theorem cb_cov_loop0 {prog t v text v1 v2 v3 v4 i v5 v6 v7 v8 v9 v10 v11 v12 pri
       · simp only [lift, bind_ok] at hb
         have h := hb
         clear hb
-        repeat (first | vbk_bnd | vbk_spl)
+        repeat' (first | vbk_bnd | vbk_spl)
         all_goals cases Result.ok_injective h
       · simp only [ok.injEq, done.injEq] at hb
         subst hb
@@ -595,8 +601,9 @@ theorem cb_cov_loop2 {prog t v text v1 v2 v3 v4 i v5 v6 v7 v8 v9 v10 v11 v12 pri
     (fun r => CK r.1.cov w.cov ∧ (r.2 = true → ∀ q, p.val ≤ q → q < n.val →
       (∀ f ∈ v14.val, ¬ ((VerifyEnvField.fieldPos f).val ≤ q ∧ q < (VerifyEnvField.fieldPos f).val + 4)) →
       Code r.1.cov (pc.val + q)))
-    ?_ ?_ _ _ ⟨CK.refl _, le_rfl, fun _ q h1 h2 => absurd h2 (by omega)⟩ h
+    ?_ ?_ _ _ ⟨CK.refl _, le_rfl, fun _ q h1 h2 => absurd h2 (by dsimp only; omega)⟩ h
   · rintro ⟨x, a, k⟩ ⟨x', a', k'⟩ ⟨hx, hpk, hI⟩ hb
+    try dsimp only at *
     change encode.verify.check_bytes_loop2.body _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.check_bytes_loop2.body at hb
     split at hb
@@ -650,6 +657,7 @@ theorem cb_cov_loop2 {prog t v text v1 v2 v3 v4 i v5 v6 v7 v8 v9 v10 v11 v12 pri
       · exact absurd ⟨by rw [hpf]; omega, by rw [hpf]; simp at vp1; omega⟩
           (hq f (by simpa [alloc.vec.Vec.deref] using hf))
   · rintro ⟨x, a, k⟩ y ⟨hx, hpk, hI⟩ hb
+    try dsimp only at *
     change encode.verify.check_bytes_loop2.body _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.check_bytes_loop2.body at hb
     split at hb
@@ -658,7 +666,7 @@ theorem cb_cov_loop2 {prog t v text v1 v2 v3 v4 i v5 v6 v7 v8 v9 v10 v11 v12 pri
       · simp only [lift, bind_ok] at hb
         have h := hb
         clear hb
-        repeat (first | vbk_bnd | vbk_spl)
+        repeat' (first | vbk_bnd | vbk_spl)
         all_goals cases Result.ok_injective h
       · simp only [ok.injEq, done.injEq] at hb
         subst hb
@@ -762,7 +770,7 @@ theorem kc_x86_place {prog out prims w s c res}
     (h : encode.verify.x86_place prog out prims w s c = ok res) :
     CK res.2.1.cov w.cov := by
   unfold encode.verify.x86_place at h
-  have r0 : CK w.cov w.cov := rfl
+  have r0 : CK w.cov w.cov := CK.refl _
   vbk_spl
   · vbk_spl
     · vbk_bndx x hx
@@ -1224,6 +1232,7 @@ theorem kx_cover_stub_code {prog out prims w t n relocs res}
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.1.xret = w.xret) (fun r => r.xret = w.xret)
     ?_ ?_ _ _ (rfl) h
   · rintro ⟨x, k⟩ ⟨x', k'⟩ hx hb
+    try dsimp only at *
     change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.cover_stub_code_loop.body at hb
     split at hb
@@ -1242,6 +1251,7 @@ theorem kx_cover_stub_code {prog out prims w t n relocs res}
       cases Result.ok_injective hx1
       exact (kx_cover hc).trans hx
   · rintro ⟨x, k⟩ y hx hb
+    try dsimp only at *
     change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
     unfold encode.verify.cover_stub_code_loop.body at hb
     split at hb
@@ -1968,8 +1978,9 @@ theorem code_any_loop_spec (cov : Slice Std.U8) (start width : Std.Usize) :
         (cov.val.getD (start.val + j) 0#u8).val < 2)
     (fun r => r = false → ∀ j, b.val ≤ j → j < width.val → start.val + j < cov.val.length →
         (cov.val.getD (start.val + j) 0#u8).val < 2)
-    ?_ ?_ _ _ (fun _ j h1 h2 _ => absurd h2 (by omega)) h rfl
+    ?_ ?_ _ _ (fun _ j h1 h2 _ => absurd h2 (by dsimp only; omega)) h rfl
   · rintro ⟨a, k⟩ ⟨a', k'⟩ hI hb
+    try dsimp only at *
     unfold encode.verify.code_any_loop.body at hb
     split at hb
     swap
@@ -2007,6 +2018,7 @@ theorem code_any_loop_spec (cov : Slice Std.U8) (start width : Std.Usize) :
         subst this
         exact absurd (by simp; omega) hge
   · rintro ⟨a, k⟩ y hI hb
+    try dsimp only at *
     unfold encode.verify.code_any_loop.body at hb
     split at hb
     · have h := hb
@@ -2055,6 +2067,7 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
     ?_ ?_ _ _ ⟨rfl, fun _ k _ hk => absurd hk (by simp)⟩ hl
   · exact hq rfl
   · rintro ⟨x, a, k⟩ ⟨x', a', k'⟩ ⟨hx, hI⟩ hb
+    try dsimp only at *
     unfold encode.verify.check_reloc_cover_loop.body at hb
     split at hb
     swap
@@ -2103,12 +2116,13 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
       simp only [alloc.vec.Vec.deref, hx] at hca
       omega
   · rintro ⟨x, a, k⟩ y ⟨hx, hI⟩ hb
+    try dsimp only at *
     unfold encode.verify.check_reloc_cover_loop.body at hb
     split at hb
     · simp only [lift, bind_ok] at hb
       have h := hb
       clear hb
-      repeat (first | vbk_bnd | vbk_spl)
+      repeat' (first | vbk_bnd | vbk_spl)
       all_goals cases Result.ok_injective h
     · rename_i hk
       simp only [ok.injEq, done.injEq] at hb
