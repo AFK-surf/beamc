@@ -27,6 +27,8 @@ Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_
 both are measured or the whole headline is not measured, so `0/1.6M` is a count, never a gap),
 and `unlock` (greedy): which rejection class, fixed next, makes the most modules / applications
 fully accepted by the census (every class of every function, `functions.tsv`'s last column).
+No number here includes the lift stage: the census lists it but only runs lift_program, with no
+lift fragment check (NOT_CHECKED); the summary says so (`build side N (k fn, no lift)`).
 """
 import collections, json, sys
 
@@ -54,6 +56,13 @@ NOT_MEASURED_WHY = {
     "link": "decided by the driver (verify_object_tables): only in the driver result",
     "compose": "a property of the whole pipeline: no checker to run",
     "opt": "not on the certified path",
+}
+# Stages the census lists but does not check: its verdict is Accept for every function the front
+# end gets through (`headline.rs`, `program("lift", Verdict::Accept)`), not a stage checker's.
+# They count as not measured, and every number here is "without" them.
+NOT_CHECKED = {
+    "lift": "the census only runs lift_program: no lift fragment check (allowlist) is wired, so "
+            "every function that lifts counts as accepted; every number here excludes the lift stage",
 }
 
 rows = []
@@ -89,11 +98,11 @@ for s in proved.get("stages", {}):
 stages = []
 cumulative = lambda r: True
 for name in stage_names:
-    st = {"stage": name, "on_certified_path": ON_PATH.get(name), "measured": name in census,
+    st = {"stage": name, "on_certified_path": ON_PATH.get(name), "measured": name in census and name not in NOT_CHECKED,
           "proved": proved.get("stages", {}).get(name, False),
           "proof_rows": [{k: x[k] for k in ("lemma", "proved", "why")}
                          for x in proved.get("rows", []) if x["stage"] == name]}
-    if name in census:
+    if name in census and name not in NOT_CHECKED:
         acc = lambda r, name=name: r["v"][name] == "accept"
         prev = cumulative
         cumulative = lambda r, prev=prev, acc=acc: prev(r) and acc(r)
@@ -107,11 +116,16 @@ for name in stage_names:
             "top_rejections": [{"class": k, "functions": v} for k, v in rej.most_common(15)],
         })
     else:
-        st["not_measured_reason"] = NOT_MEASURED_WHY.get(name, "not in the census")
+        st["not_measured_reason"] = NOT_CHECKED.get(name) or NOT_MEASURED_WHY.get(name, "not in the census")
     stages.append(st)
 
-upper_fn = sum(1 for r in fns if all(r["v"][s] == "accept" for s in census))
-upper_mod = modules_accepting(lambda r: all(r["v"][s] == "accept" for s in census))
+# A stage left in NOT_CHECKED after the census starts checking it would hide its rejections.
+for s in NOT_CHECKED:
+    if s in census and any(r["v"][s] != "accept" for r in rows):
+        sys.exit(f"combine: the census now rejects functions at {s}; remove it from NOT_CHECKED")
+checked = [s for s in census if s not in NOT_CHECKED]
+upper_fn = sum(1 for r in fns if all(r["v"][s] == "accept" for s in checked))
+upper_mod = modules_accepting(lambda r: all(r["v"][s] == "accept" for s in checked))
 
 # Greedy unlock table. A module is unlocked once every rejection class of every one of its
 # functions (module_info/0,1 included) is fixed; an application once all its modules are.
@@ -192,7 +206,7 @@ out = {
         "functions": upper_fn,
         "modules": upper_mod,
         "definition": "functions (module_info/0,1 excluded) that every stage checker the census measures "
-                      "(" + ", ".join(census) + ") accepts, one function at a time; modules all of whose "
+                      "(" + ", ".join(checked) + "; lift not checked) accepts, one function at a time; modules all of whose "
                       "functions (module_info/0,1 included) do. NOT the certified build's result: the "
                       "certified build is all or nothing for the whole program",
         "stages_not_measured": [s["stage"] for s in stages if not s["measured"] and s["on_certified_path"]],
@@ -222,7 +236,7 @@ out = {
         "definition": "greedy: each row fixes the one rejection class (census, every class of every "
                       "function) that makes the most further modules fully accepted (ties: applications, "
                       "functions, modules the class appears in). Counted on the census "
-                      "(" + ", ".join(census) + "; fragment and link not measured); a function's "
+                      "(" + ", ".join(checked) + "; fragment, lift and link not measured); a function's "
                       "selection classes are those of its production lowering when the certified "
                       "lower_rt rejects it, so fixing a class can reveal others",
         "modules_fully_accepted_now": sum(1 for m in modules_all if not blockers[m]),
@@ -251,7 +265,7 @@ def si(n):
 
 t = truth["apps"]
 pm = truth["modules"]
-summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn) · apps {}/{} · OTP {} · mut esc {}/{}, {}/{}".format(
+summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn, no lift) · apps {}/{} · OTP {} · mut esc {}/{}, {}/{}".format(
     headline["functions"], "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
     pm["compiled"], pm["total"], pm["functions_compiled"], len(build_side), sum(fn_count[m] for m in build_side),
     t["compiled"], t["total"],
