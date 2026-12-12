@@ -19,6 +19,9 @@ structure Grows (before after : FnLift) : Prop where
   numbers : after.ssa_of = before.ssa_of
   /-- Rows other than the open one are never written again. -/
   frozen : Frozen before after.blocks.val after.cur
+  /-- Value types and literal nodes only grow at their ends. -/
+  types : before.val_types.val <+: after.val_types.val
+  lits : before.new_lits.val <+: after.new_lits.val
 
 theorem frozen_refl (state : FnLift) : Frozen state state.blocks.val state.cur :=
   .inr fun _ _ away => ⟨away, rfl⟩
@@ -39,24 +42,26 @@ theorem Frozen.trans {first second : FnLift} {blocks : List ssa.SsaBlock} {cur :
   exact ⟨moved', same'.trans same⟩
 
 theorem Grows.refl (state : FnLift) : Grows state state :=
-  ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl, frozen_refl state⟩
+  ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl, frozen_refl state, List.prefix_rfl, List.prefix_rfl⟩
 
 theorem Grows.trans {first second third : FnLift} (left : Grows first second) (right : Grows second third) :
     Grows first third :=
   ⟨right.lay.trans left.lay, left.values.trans right.values, left.rows.trans right.rows,
     fun floor held => right.names floor (left.names floor held), right.params.trans left.params,
-    right.numbers.trans left.numbers, Frozen.trans left.rows right.rows left.frozen right.frozen⟩
+    right.numbers.trans left.numbers, Frozen.trans left.rows right.rows left.frozen right.frozen,
+    left.types.trans right.types, left.lits.trans right.lits⟩
 
 private theorem grows_of_keeps {before after : FnLift}
     (kept : ∀ floor, Keeps floor before before → Keeps floor before after) : Grows before after := by
   have start (floor : Nat) (names : Names floor (count before) before.regs.val) : Keeps floor before before :=
-    ⟨rfl, le_refl _, .refl _, names, rfl, rfl, frozen_refl before⟩
+    ⟨rfl, le_refl _, .refl _, names, rfl, rfl, frozen_refl before, List.prefix_rfl, List.prefix_rfl⟩
   have wide : Names (2 ^ 32) (count before) before.regs.val := by
     intro _ id _
     have : id.val < 2 ^ 32 := by scalar_tac
     omega
-  obtain ⟨lay, values, rows, _, params, numbers, frozen⟩ := kept _ (start _ wide)
-  exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names, params, numbers, frozen⟩
+  obtain ⟨lay, values, rows, _, params, numbers, frozen, types, lits⟩ := kept _ (start _ wide)
+  exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names, params, numbers, frozen,
+    types, lits⟩
 
 /-- The complete production dispatcher only extends the emitter state. This
 covers all opcodes, including their error results. -/
@@ -167,7 +172,7 @@ theorem block_start_fields {state : FnLift} {block : Usize} {start : FnLift × U
 /-- Block setup keeps the block parameter registers and block numbers. -/
 theorem block_start_frame {state : FnLift} {block : Usize} {start : FnLift × Usize}
     (started : LiftLiteral.BlockStarts state block start) :
-    start.1.param_regs = state.param_regs ∧ start.1.ssa_of = state.ssa_of := by
+    start.1.param_regs = state.param_regs ∧ start.1.ssa_of = state.ssa_of ∧ start.1.new_lits = state.new_lits := by
   obtain ⟨cleared, _, setup⟩ := started
   change Std.bind (alloc.vec.Vec.index _ state.ssa_of block) _ = _ at setup
   obtain ⟨number, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
@@ -181,7 +186,7 @@ theorem block_start_frame {state : FnLift} {block : Usize} {start : FnLift × Us
   obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
   obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
   obtain rfl := Result.ok_injective setup
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- The whole schedule keeps the block parameter registers and block numbers. -/
 theorem function_steps_frame {input : LiftInput} {start finish : FnLift × Usize}
@@ -192,7 +197,7 @@ theorem function_steps_frame {input : LiftInput} {start finish : FnLift × Usize
   | skip _ _ _ ih => exact ih
   | emit _ _ run _ ih =>
     obtain ⟨first, last, setup, walked, stop⟩ := LiftLiteral.block_start_emission run
-    obtain ⟨params, numbers⟩ := block_start_frame setup
+    obtain ⟨params, numbers, _⟩ := block_start_frame setup
     have grown := (emission_steps_grow walked).trans (block_finish_grows stop)
     exact ⟨grown.params.trans (params.trans ih.1), grown.numbers.trans (numbers.trans ih.2)⟩
 
@@ -213,5 +218,22 @@ theorem function_steps_grow {input : LiftInput} {start finish : FnLift × Usize}
     refine ⟨grown.lay.trans (lay.trans priorLay), priorValues.trans ?_, priorRows.trans ?_⟩
     · simpa only [count, values] using grown.values
     · simpa only [blocks] using grown.rows
+
+/-- The remaining schedule only appends value types and literal nodes. -/
+theorem function_steps_kept {input : LiftInput} {start finish : FnLift × Usize}
+    (steps : LiftCfgSim.FunctionEmissionSteps input start finish) :
+    start.1.val_types.val <+: finish.1.val_types.val ∧ start.1.new_lits.val <+: finish.1.new_lits.val := by
+  induction steps with
+  | refl => exact ⟨List.prefix_rfl, List.prefix_rfl⟩
+  | skip _ _ _ ih => exact ih
+  | emit _ _ run _ ih =>
+    obtain ⟨first, last, setup, walked, stop⟩ := LiftLiteral.block_start_emission run
+    obtain ⟨_, values, _, _⟩ := block_start_fields setup
+    obtain ⟨_, _, lits⟩ := block_start_frame setup
+    have grown := (emission_steps_grow walked).trans (block_finish_grows stop)
+    obtain ⟨priorTypes, priorLits⟩ := ih
+    refine ⟨priorTypes.trans ?_, priorLits.trans ?_⟩
+    · simpa only [values] using grown.types
+    · simpa only [lits] using grown.lits
 
 end BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth

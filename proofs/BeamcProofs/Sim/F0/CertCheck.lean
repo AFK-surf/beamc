@@ -1687,9 +1687,9 @@ def probeOk (fx : Fx) : Bool :=
       !decide (s1.val ∈ fx.arch.cArgs) && decide (s0 ≠ s1)
   | _, _, _, _, _ => false
 
-/-- `entry_cert`. -/
+/-- `entry_cert` (`18544` is `cert::STACK_GUARD`, R-RT-STACK-LIMIT). -/
 def entryCert (fx : Fx) : Bool :=
-  (decide (fx.frame ≤ 18560) && entryBody fx 0) || (probeOk fx && entryBody fx 5)
+  (decide (fx.frame ≤ 18544) && entryBody fx 0) || (probeOk fx && entryBody fx 5)
 
 theorem nodup_idx {vs : List ssa.ValId} (hn : vs.Nodup) {i j : Nat} {a : ssa.ValId}
     (hi : vs[i]? = some a) (hj : vs[j]? = some a) : i = j := by

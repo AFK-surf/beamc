@@ -914,6 +914,15 @@ const _: () = assert!(
             + 1024
 );
 
+/// `R-RT-STACK-LIMIT`: the runtime keeps `stack_limit >= stack_lo + STACK_GUARD`. Below the
+/// limit a certified leaf may use its frame (`mach_verify::cert::STACK_GUARD`, no stack probe),
+/// the entry return address and one runtime-call return address; below those sits `ctx.x_extra`
+/// (`CTX_X_EXTRA_COUNT` words at `stack_lo`). The four add up to the runtime guard exactly.
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = assert!(
+    beamc_core::mach_verify::cert::STACK_GUARD as usize + 8 + 8 + abi::CTX_X_EXTRA_COUNT * 8 == STACK_GUARD
+);
+
 #[cfg(not(target_arch = "wasm32"))]
 extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
@@ -1796,9 +1805,8 @@ crate::os_thunk!(
     beamrt_make_fun => make_fun_impl; (ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64)
 );
 
-// `ctx.x_extra` lives in the bottom of the stack reservation, which the stack never reaches.
-#[cfg(not(target_arch = "wasm32"))]
-const _: () = assert!(STACK_GUARD >= abi::CTX_X_EXTRA_COUNT * 8);
+// `ctx.x_extra` lives in the bottom of the stack reservation, which the stack never reaches
+// (`R-RT-STACK-LIMIT` at `STACK_GUARD`: the guard covers it exactly).
 
 extern "C" fn ensure_x_extra_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
@@ -3062,6 +3070,31 @@ mod resolve_call_tests {
         assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
     }
 
+    /// `R-RT-STACK-LIMIT`: after a stack growth and after a collection the stack limit stays at
+    /// least `STACK_GUARD` (20480 bytes) above `stack_lo`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stack_limit_keeps_the_guard_after_grow_and_gc() {
+        let mut p = test_proc();
+        let reserve = 64 * 1024;
+        p.set_stack_lo(0x1000_0000);
+        p.set_stack_hi(p.stack_lo() + reserve);
+        p.ctx.set_stack_limit((p.stack_hi() - 8 * 1024) as *mut u64);
+        assert_ne!(grow_stack_impl(&mut p.ctx, 4096), 0);
+        assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+        // Grow until the window is exhausted: every successful growth keeps the guard.
+        while grow_stack_impl(&mut p.ctx, 4096) != 0 {
+            assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+        }
+        assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+        p.ctx.exc_class = abi::EXC_NONE;
+        let before = p.ctx.stack_limit();
+        crate::gc::collect(&mut p, 0, true);
+        crate::gc::collect(&mut p, 0, false);
+        assert_eq!(p.ctx.stack_limit(), before);
+        assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn grow_stack_clamps_to_available_reservation_past_halfway() {
@@ -3381,5 +3414,126 @@ mod record_exception_tests {
     #[should_panic(expected = "internal exception class 0x7c reached compiled code")]
     fn fallback_is_fail_stop() {
         fail_with(bif::EXC_FALLBACK);
+    }
+}
+
+/// `R-RT-RESTART-SP`: where a restart (`hibernate/3`) resumes compiled code. The process
+/// resumes on a fresh synthetic frame of the same stack and reaches the x-entry through the
+/// boot path (`asm_ctx::init_stack` → `beamrt_process_trampoline` → Rust entry →
+/// `call_xentry` → `beamrt_call_xentry`). The SP at the entry's op 0 is not a constant (the
+/// Rust frames in between are rustc's), but it satisfies `MachEv.Init`'s inequalities.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod restart_sp_tests {
+    use super::*;
+    use crate::process::{Entry, ST_WAITING};
+    use std::time::{Duration, Instant};
+
+    /// SP, stack_limit and return address seen by the probe, the stack bounds before the
+    /// restart, and the stack bounds after it.
+    static SEEN: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+
+    const X1: i32 = abi::CTX_OFF_X_REGS + 8;
+    const X2: i32 = abi::CTX_OFF_X_REGS + 16;
+    const X3: i32 = abi::CTX_OFF_X_REGS + 24;
+
+    /// An x-entry that records its SP, `ctx.stack_limit` and return address in `x_regs[1..4]`
+    /// and returns `x_regs[0]`.
+    #[cfg(target_arch = "x86_64")]
+    #[unsafe(naked)]
+    extern "C" fn probe() {
+        core::arch::naked_asm!(
+            "mov [r15 + {x1}], rsp",
+            "mov rax, [r15 + {lim}]",
+            "mov [r15 + {x2}], rax",
+            "mov rax, [rsp]",
+            "mov [r15 + {x3}], rax",
+            "mov rax, [r15 + {x0}]",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            x1 = const X1,
+            x2 = const X2,
+            x3 = const X3,
+            lim = const abi::CTX_OFF_STACK_LIMIT,
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn probe() {
+        core::arch::naked_asm!(
+            "mov x9, sp",
+            "str x9, [x28, #{x1}]",
+            "ldr x9, [x28, #{lim}]",
+            "str x9, [x28, #{x2}]",
+            "str x30, [x28, #{x3}]",
+            "ldr x0, [x28, #{x0}]",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            x1 = const X1,
+            x2 = const X2,
+            x3 = const X3,
+            lim = const abi::CTX_OFF_STACK_LIMIT,
+        )
+    }
+
+    extern "C" fn enter(ctx: *mut ProcessCtx) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        SEEN[3].store(p.stack_lo(), Ordering::Release);
+        SEEN[4].store(p.stack_hi(), Ordering::Release);
+        let name = crate::atom!("restart_sp");
+        let _ = hibernate(p, &[name, name, Eterm::NIL]);
+        // `apply_entry` with the resolution replaced by the probe.
+        p.entry = Entry::Compiled(resume as *const () as usize);
+        p.yield_reason = Y_HIBERNATE;
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
+        unreachable!("hibernate discarded the old stack");
+    }
+
+    extern "C" fn resume(ctx: *mut ProcessCtx) -> u64 {
+        unsafe { call_xentry(ctx, probe as *const () as usize) };
+        let p = unsafe { from_ctx(ctx) };
+        for (seen, x) in SEEN.iter().zip(&mut p.ctx.x_regs[1..4]) {
+            seen.store(*x as usize, Ordering::Release);
+            *x = Eterm::NIL.0;
+        }
+        SEEN[5].store(p.stack_lo(), Ordering::Release);
+        SEEN[6].store(p.stack_hi(), Ordering::Release);
+        Eterm::NORMAL.0
+    }
+
+    #[test]
+    fn restart_enters_like_boot() {
+        let pid = scheduler::spawn_compiled(
+            enter as *const () as usize,
+            &[],
+            SpawnOpts::default(),
+            None,
+        )
+        .pid;
+        let process = scheduler::lookup(pid.pid_id()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while process.sh.state.load(Ordering::Acquire) != ST_WAITING {
+            assert!(Instant::now() < deadline, "the process did not hibernate");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        scheduler::send_external(pid, |_| Eterm::TRUE);
+        while SEEN[6].load(Ordering::Acquire) == 0 {
+            assert!(Instant::now() < deadline, "the process did not restart");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let [sp, limit, ra, lo, hi, lo2, hi2] = SEEN.each_ref().map(|s| s.load(Ordering::Acquire));
+        let ra_push = if cfg!(target_arch = "x86_64") { 8 } else { 0 };
+        // The same stack (`MachEv.RowSat`: `stackTop`, `stackLo` unchanged).
+        assert_eq!((lo, hi), (lo2, hi2));
+        // `MachEv.Init`: SP inside the stack, entry-aligned, below the boot frames.
+        assert!(lo + abi::CTX_X_EXTRA_COUNT * 8 <= sp, "sp {sp:#x} lo {lo:#x}");
+        assert!(sp + ra_push <= hi, "sp {sp:#x} hi {hi:#x}");
+        assert_eq!((sp + ra_push) % 16, 0, "sp {sp:#x}");
+        // `stack_lo + STACK_GUARD ≤ stack_limit ≤ SP` (R-STACK, R-RT-STACK-LIMIT).
+        assert!(lo + STACK_GUARD <= limit, "limit {limit:#x} lo {lo:#x}");
+        assert!(limit <= sp, "limit {limit:#x} sp {sp:#x}");
+        // The return address is `beamrt_call_xentry`'s call: the boot return (`entryRet`).
+        let base = crate::asm_ctx::beamrt_call_xentry as *const () as usize;
+        assert!(ra > base && ra < base + 64, "ra {ra:#x} base {base:#x}");
     }
 }
