@@ -1510,7 +1510,6 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
     }
 }
 
-/// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
 /// One block's rows added to the row count `n`: the new count and whether it stays a `u32` of at
 /// most `NONE` (`n` unchanged when it would not).
 fn row_step(n: u32, add: usize) -> (u32, bool) {
@@ -1521,6 +1520,7 @@ fn row_step(n: u32, add: usize) -> (u32, bool) {
     }
 }
 
+/// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
 pub fn check_func_cert(
     prog: &LowProgram,
     fi: usize,
