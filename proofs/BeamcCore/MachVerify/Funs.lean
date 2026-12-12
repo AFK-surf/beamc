@@ -249,7 +249,7 @@ def abi_names.direct_bif.is_inline_bif
     b26) || b27)
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::ALL]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.ALL
   : Slice BeamcCore.Mach.abi_names.native_thunk.NativeThunk :=
@@ -283,7 +283,7 @@ def abi_names.native_thunk.NativeThunk.ALL
       ])
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::FIRST_FUNC_ID]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   do
@@ -293,7 +293,7 @@ def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   core.num.U32.MAX - i2
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_id]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.func_id
   (self : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) : Result Std.U32 := do
   let self1 := read_discriminant self
@@ -302,7 +302,7 @@ def abi_names.native_thunk.NativeThunk.func_id
   i1 + i
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::is_reserved]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.is_reserved
   (func : Std.U32) : Result Bool := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
@@ -2945,6 +2945,8 @@ def mach_verify.cert.why_text (why : Std.U16) : Result Str := do
   | 56#uscalar => ok (toStr "entry")
   | 57#uscalar => ok (toStr "frame fits")
   | 58#uscalar => ok (toStr "ops fit")
+  | 59#uscalar => ok (toStr "module")
+  | 60#uscalar => ok (toStr "rows fit")
   | _ => ok (toStr "unknown")
 
 /-- [beamc_core::mach_verify::cert::NO_REG]
@@ -9802,65 +9804,91 @@ def mach_verify.cert.jump_row
     if i2 != i3
     then ok (core.result.Result.Err 11#u16)
     else
-      let s := alloc.vec.Vec.deref sb.params
-      let b ← mach_verify.cert.nodup s
-      if b
-      then
-        let typed ←
-          mach_verify.cert.jump_row_loop0 fx.a fx.f.id fx.f.mod_atom
-            fx.f.fun_atom fx.f.arity fx.f.conv fx.f.param_types fx.f.ret_types
-            fx.f.blocks fx.f.val_types fx.mf fx.frame fx.save fx.label_at
-            fx.block_row fx.cert target args 0#usize true
-        if typed
+      let i4 := alloc.vec.Vec.len sb.params
+      let i5 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+      if i4 >= i5
+      then ok (core.result.Result.Err 11#u16)
+      else
+        let s := alloc.vec.Vec.deref sb.params
+        let b ← mach_verify.cert.nodup s
+        if b
         then
-          let i4 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              fx.block_row target
-          let tpc ← lift (UScalar.cast .Usize i4)
-          let kt ← mach_verify.cert.Fx.op_at fx tpc
-          if kt = mach_verify.cert.NONE
-          then ok (core.result.Result.Err 13#u16)
-          else
-            let kt1 ← lift (UScalar.cast .Usize kt)
-            let i5 ← mach_verify.cert.Fx.op_at fx i
-            let k ← lift (UScalar.cast .Usize i5)
-            let s1 := alloc.vec.Vec.deref fx.mf.ops
-            let mend ← mach_verify.cert.moves_end s1 k
-            let e0 ← mach_verify.cert.edge_ops fx mend kt1
-            let in_run ← if kt1 >= k
-                           then ok (kt1 <= mend)
-                           else ok false
-            let fall ← match e0 with
-                         | none => ok in_run
-                         | some _ => ok false
-            let m ← if fall
-                      then ok kt1
-                      else ok mend
-            let edge ← if fall
-                         then ok (some false)
-                         else ok e0
-            match edge with
-            | none => ok (core.result.Result.Err 14#u16)
-            | some _ =>
-              let b1 ← mach_verify.cert.Fx.moves_ok fx k m
-              if b1
-              then
-                let empty ← if m = k
-                              then ok (kt1 = k)
-                              else ok false
-                if empty
+          let typed ←
+            mach_verify.cert.jump_row_loop0 fx.a fx.f.id fx.f.mod_atom
+              fx.f.fun_atom fx.f.arity fx.f.conv fx.f.param_types
+              fx.f.ret_types fx.f.blocks fx.f.val_types fx.mf fx.frame
+              fx.save fx.label_at fx.block_row fx.cert target args 0#usize true
+          if typed
+          then
+            let i6 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) fx.block_row target
+            let tpc ← lift (UScalar.cast .Usize i6)
+            let kt ← mach_verify.cert.Fx.op_at fx tpc
+            if kt = mach_verify.cert.NONE
+            then ok (core.result.Result.Err 13#u16)
+            else
+              let kt1 ← lift (UScalar.cast .Usize kt)
+              let i7 ← mach_verify.cert.Fx.op_at fx i
+              let k ← lift (UScalar.cast .Usize i7)
+              let s1 := alloc.vec.Vec.deref fx.mf.ops
+              let mend ← mach_verify.cert.moves_end s1 k
+              let e0 ← mach_verify.cert.edge_ops fx mend kt1
+              let in_run ← if kt1 >= k
+                             then ok (kt1 <= mend)
+                             else ok false
+              let fall ←
+                match e0 with
+                | none => ok in_run
+                | some _ => ok false
+              let m ← if fall
+                        then ok kt1
+                        else ok mend
+              let edge ← if fall
+                           then ok (some false)
+                           else ok e0
+              match edge with
+              | none => ok (core.result.Result.Err 14#u16)
+              | some _ =>
+                let b1 ← mach_verify.cert.Fx.moves_ok fx k m
+                if b1
                 then
-                  let i6 ← mach_verify.cert.Fx.rank fx tpc
-                  let i7 ← mach_verify.cert.Fx.rank fx i
-                  if i6 >= i7
-                  then ok (core.result.Result.Err 16#u16)
+                  let empty ← if m = k
+                                then ok (kt1 = k)
+                                else ok false
+                  if empty
+                  then
+                    let i8 ← mach_verify.cert.Fx.rank fx tpc
+                    let i9 ← mach_verify.cert.Fx.rank fx i
+                    if i8 >= i9
+                    then ok (core.result.Result.Err 16#u16)
+                    else
+                      let o ← mach_verify.cert.Fx.row fx tpc
+                      match o with
+                      | none => ok (core.result.Result.Err 17#u16)
+                      | some r =>
+                        let ok1 ←
+                          mach_verify.cert.jump_row_loop1 fx.a fx.f.id
+                            fx.f.mod_atom fx.f.fun_atom fx.f.arity fx.f.conv
+                            fx.f.param_types fx.f.ret_types fx.f.blocks
+                            fx.f.val_types fx.mf.id fx.mf.mod_atom
+                            fx.mf.fun_atom fx.mf.arity fx.mf.nparams
+                            fx.mf.nrets fx.mf.frame_size fx.mf.saved_csr_mask
+                            fx.mf.num_labels fx.mf.ops fx.mf.jump_tables
+                            fx.mf.safepoints fx.mf.regalloc
+                            fx.mf.regalloc_source fx.mf.prims fx.frame
+                            fx.save fx.label_at fx.block_row fx.cert i target
+                            args k m r 0#usize true
+                        if ok1
+                        then ok (core.result.Result.Ok ())
+                        else ok (core.result.Result.Err 18#u16)
                   else
                     let o ← mach_verify.cert.Fx.row fx tpc
                     match o with
                     | none => ok (core.result.Result.Err 17#u16)
                     | some r =>
                       let ok1 ←
-                        mach_verify.cert.jump_row_loop1 fx.a fx.f.id
+                        mach_verify.cert.jump_row_loop2 fx.a fx.f.id
                           fx.f.mod_atom fx.f.fun_atom fx.f.arity fx.f.conv
                           fx.f.param_types fx.f.ret_types fx.f.blocks
                           fx.f.val_types fx.mf.id fx.mf.mod_atom fx.mf.fun_atom
@@ -9873,28 +9901,9 @@ def mach_verify.cert.jump_row
                       if ok1
                       then ok (core.result.Result.Ok ())
                       else ok (core.result.Result.Err 18#u16)
-                else
-                  let o ← mach_verify.cert.Fx.row fx tpc
-                  match o with
-                  | none => ok (core.result.Result.Err 17#u16)
-                  | some r =>
-                    let ok1 ←
-                      mach_verify.cert.jump_row_loop2 fx.a fx.f.id
-                        fx.f.mod_atom fx.f.fun_atom fx.f.arity fx.f.conv
-                        fx.f.param_types fx.f.ret_types fx.f.blocks
-                        fx.f.val_types fx.mf.id fx.mf.mod_atom fx.mf.fun_atom
-                        fx.mf.arity fx.mf.nparams fx.mf.nrets fx.mf.frame_size
-                        fx.mf.saved_csr_mask fx.mf.num_labels fx.mf.ops
-                        fx.mf.jump_tables fx.mf.safepoints fx.mf.regalloc
-                        fx.mf.regalloc_source fx.mf.prims fx.frame fx.save
-                        fx.label_at fx.block_row fx.cert i target args k m r
-                        0#usize true
-                    if ok1
-                    then ok (core.result.Result.Ok ())
-                    else ok (core.result.Result.Err 18#u16)
-              else ok (core.result.Result.Err 15#u16)
-        else ok (core.result.Result.Err 12#u16)
-      else ok (core.result.Result.Err 11#u16)
+                else ok (core.result.Result.Err 15#u16)
+          else ok (core.result.Result.Err 12#u16)
+        else ok (core.result.Result.Err 11#u16)
 
 /-- [beamc_core::mach_verify::cert::return_row]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
@@ -12209,19 +12218,24 @@ def mach_verify.cert.entry_body
           let sb ←
             alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
               BeamcCore.Opt.ssa.SsaBlock) fx.f.blocks 0#usize
-          let s := alloc.vec.Vec.deref sb.params
-          let b1 ← mach_verify.cert.nodup s
-          if b1
-          then
-            let o ← mach_verify.cert.Fx.row fx 0#usize
-            match o with
-            | none => ok false
-            | some r =>
-              mach_verify.cert.entry_body_loop0 fx.a fx.f.id fx.f.mod_atom
-                fx.f.fun_atom fx.f.arity fx.f.conv fx.f.param_types
-                fx.f.ret_types fx.f.blocks fx.f.val_types fx.mf fx.frame
-                fx.save fx.label_at fx.block_row fx.cert k01 q r 0#usize true
-          else ok false
+          let i := alloc.vec.Vec.len sb.params
+          let i1 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+          if i >= i1
+          then ok false
+          else
+            let s := alloc.vec.Vec.deref sb.params
+            let b1 ← mach_verify.cert.nodup s
+            if b1
+            then
+              let o ← mach_verify.cert.Fx.row fx 0#usize
+              match o with
+              | none => ok false
+              | some r =>
+                mach_verify.cert.entry_body_loop0 fx.a fx.f.id fx.f.mod_atom
+                  fx.f.fun_atom fx.f.arity fx.f.conv fx.f.param_types
+                  fx.f.ret_types fx.f.blocks fx.f.val_types fx.mf fx.frame
+                  fx.save fx.label_at fx.block_row fx.cert k01 q r 0#usize true
+            else ok false
         else ok false
     else
       let o ← mach_verify.cert.Fx.op fx q
@@ -12263,20 +12277,25 @@ def mach_verify.cert.entry_body
                 let sb ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     BeamcCore.Opt.ssa.SsaBlock) fx.f.blocks 0#usize
-                let s := alloc.vec.Vec.deref sb.params
-                let b1 ← mach_verify.cert.nodup s
-                if b1
-                then
-                  let o1 ← mach_verify.cert.Fx.row fx 0#usize
-                  match o1 with
-                  | none => ok false
-                  | some r =>
-                    mach_verify.cert.entry_body_loop1 fx.a fx.f.id
-                      fx.f.mod_atom fx.f.fun_atom fx.f.arity fx.f.conv
-                      fx.f.param_types fx.f.ret_types fx.f.blocks
-                      fx.f.val_types fx.mf fx.frame fx.save fx.label_at
-                      fx.block_row fx.cert k01 «from» r 0#usize true
-                else ok false
+                let i1 := alloc.vec.Vec.len sb.params
+                let i2 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+                if i1 >= i2
+                then ok false
+                else
+                  let s := alloc.vec.Vec.deref sb.params
+                  let b1 ← mach_verify.cert.nodup s
+                  if b1
+                  then
+                    let o1 ← mach_verify.cert.Fx.row fx 0#usize
+                    match o1 with
+                    | none => ok false
+                    | some r =>
+                      mach_verify.cert.entry_body_loop1 fx.a fx.f.id
+                        fx.f.mod_atom fx.f.fun_atom fx.f.arity fx.f.conv
+                        fx.f.param_types fx.f.ret_types fx.f.blocks
+                        fx.f.val_types fx.mf fx.frame fx.save fx.label_at
+                        fx.block_row fx.cert k01 «from» r 0#usize true
+                  else ok false
               else ok false
           else ok false
         | beamc_core.mach.MachOp.FrameExit _ => ok false
@@ -12825,6 +12844,20 @@ def mach_verify.cert.check_row
             else ok (core.result.Result.Err 44#u16)
           else ok (core.result.Result.Err 43#u16)
 
+/-- [beamc_core::mach_verify::cert::row_step]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.row_step
+  (n : Std.U32) (add : Std.Usize) : Result (Std.U32 × Bool) := do
+  let i ← mach_verify.cert.NONE - n
+  let i1 ← lift (UScalar.cast .Usize i)
+  if add < i1
+  then
+    let i2 ← lift (UScalar.cast .U32 add)
+    let i3 ← n + i2
+    let i4 ← i3 + 1#u32
+    ok (i4, true)
+  else ok (n, false)
+
 /-- [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::SwitchKey}::clone]:
     Source: 'crates/beamc-core/src/ssa/mod.rs'
     Visibility: public -/
@@ -13295,23 +13328,24 @@ def mach_verify.cert.check_block
 @[rust_loop]
 def mach_verify.cert.check_func_cert_loop0
   (v : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock) (block_row : alloc.vec.Vec Std.U32)
-  (n : Std.U32) (b : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × Std.U32)
+  (n : Std.U32) (b : Std.Usize) (rows_ok : Bool) :
+  Result ((alloc.vec.Vec Std.U32) × Std.U32 × Bool)
   := do
   let i := alloc.vec.Vec.len v
   if b < i
   then
-    let block_row1 ← alloc.vec.Vec.push block_row n
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaBlock)
-        v b
-    let i1 := alloc.vec.Vec.len sb.instrs
-    let i2 ← lift (UScalar.cast .U32 i1)
-    let i3 ← i2 + 1#u32
-    let n1 ← n + i3
-    let b1 ← b + 1#usize
-    mach_verify.cert.check_func_cert_loop0 v block_row1 n1 b1
-  else ok (block_row, n)
+    if rows_ok
+    then
+      let block_row1 ← alloc.vec.Vec.push block_row n
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          BeamcCore.Opt.ssa.SsaBlock) v b
+      let i1 := alloc.vec.Vec.len sb.instrs
+      let (n2, fits) ← mach_verify.cert.row_step n i1
+      let b1 ← b + 1#usize
+      mach_verify.cert.check_func_cert_loop0 v block_row1 n2 b1 fits
+    else ok (block_row, n, rows_ok)
+  else ok (block_row, n, rows_ok)
 partial_fixpoint
 
 /-- [beamc_core::mach_verify::cert::check_func_cert]: loop 1:
@@ -13529,106 +13563,123 @@ def mach_verify.cert.check_func_cert
       if b1
       then ok (core.result.Result.Err { why := 52#u16, row := 0#u32 })
       else
-        let a ← mach_verify.cert.arch_of target
-        let (block_row, n) ←
-          mach_verify.cert.check_func_cert_loop0 lf.ssa.blocks
-            (alloc.vec.Vec.new Std.U32) 0#u32 0#usize
-        let i1 := alloc.vec.Vec.len cert.rows
-        let i2 ← lift (UScalar.cast .Usize n)
-        if i1 != i2
-        then ok (core.result.Result.Err { why := 53#u16, row := 0#u32 })
+        if mf.mod_atom != lf.ssa.mod_atom
+        then ok (core.result.Result.Err { why := 59#u16, row := 0#u32 })
         else
-          let i3 := alloc.vec.Vec.len mf.ops
-          let i4 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
-          let i5 ← i4 - 3#usize
-          if i3 > i5
-          then ok (core.result.Result.Err { why := 58#u16, row := 0#u32 })
-          else
-            let i6 ← lift (UScalar.cast .Usize mf.num_labels)
-            let label_at ←
-              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
-                Std.U32) i6 mach_verify.cert.NONE
-            let (label_at1, labels_ok) ←
-              mach_verify.cert.check_func_cert_loop1 mf.ops label_at 0#usize
-                true
-            if labels_ok
-            then
-              let frame ← lift (UScalar.cast .U64 mf.frame_size)
-              if frame = 0#u64
-              then
-                let i7 ← mach_verify.cert.save_bytes a mf
-                let sf ← ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
-                let pmf ← mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
-                let fc ←
-                  mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone cert
-                let b2 ← mach_verify.cert.frame_fits frame i7
-                if b2
-                then
-                  let b3 ←
-                    mach_verify.cert.entry_cert
-                      {
-                        a,
-                        f := sf,
-                        mf := pmf,
-                        frame,
-                        save := i7,
-                        label_at := label_at1,
-                        block_row,
-                        cert := fc
-                      }
-                  if b3
-                  then
-                    mach_verify.cert.check_func_cert_loop2 prog.atom_table
-                      prog.functions prog.exports prog.literals prog.on_load
-                      prog.records lf.ssa.blocks a sf pmf frame i7 label_at1
-                      block_row fc 0#usize (core.result.Result.Ok ())
-                  else
-                    ok (core.result.Result.Err { why := 56#u16, row := 0#u32 })
-                else
-                  ok (core.result.Result.Err { why := 57#u16, row := 0#u32 })
+          let a ← mach_verify.cert.arch_of target
+          let (block_row, n, rows_ok) ←
+            mach_verify.cert.check_func_cert_loop0 lf.ssa.blocks
+              (alloc.vec.Vec.new Std.U32) 0#u32 0#usize true
+          if rows_ok
+          then
+            let i1 := alloc.vec.Vec.len cert.rows
+            let i2 ← lift (UScalar.cast .Usize n)
+            if i1 != i2
+            then ok (core.result.Result.Err { why := 53#u16, row := 0#u32 })
+            else
+              let i3 := alloc.vec.Vec.len mf.ops
+              let i4 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+              let i5 ← i4 - 3#usize
+              if i3 > i5
+              then ok (core.result.Result.Err { why := 58#u16, row := 0#u32 })
               else
-                let i7 ← lift (UScalar.cast .U64 a.ra_push)
-                let i8 ← frame + i7
-                let i9 ← i8 % 16#u64
-                if i9 = 0#u64
+                let i6 ← lift (UScalar.cast .Usize mf.num_labels)
+                let label_at ←
+                  alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                    Std.U32) i6 mach_verify.cert.NONE
+                let (label_at1, labels_ok) ←
+                  mach_verify.cert.check_func_cert_loop1 mf.ops label_at
+                    0#usize true
+                if labels_ok
                 then
-                  let i10 ← mach_verify.cert.save_bytes a mf
-                  let sf ← ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
-                  let pmf ←
-                    mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
-                  let fc ←
-                    mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone cert
-                  let b2 ← mach_verify.cert.frame_fits frame i10
-                  if b2
+                  let frame ← lift (UScalar.cast .U64 mf.frame_size)
+                  if frame = 0#u64
                   then
-                    let b3 ←
-                      mach_verify.cert.entry_cert
-                        {
-                          a,
-                          f := sf,
-                          mf := pmf,
-                          frame,
-                          save := i10,
-                          label_at := label_at1,
-                          block_row,
-                          cert := fc
-                        }
-                    if b3
+                    let i7 ← mach_verify.cert.save_bytes a mf
+                    let sf ←
+                      ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
+                    let pmf ←
+                      mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
+                    let fc ←
+                      mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone cert
+                    let b2 ← mach_verify.cert.frame_fits frame i7
+                    if b2
                     then
-                      mach_verify.cert.check_func_cert_loop3 prog.atom_table
-                        prog.functions prog.exports prog.literals prog.on_load
-                        prog.records lf.ssa.blocks a.sp a.ret a.ctx a.heap
-                        a.ra a.ra_push a.lr a.c_args a.csrs sf pmf frame i10
-                        label_at1 block_row fc 0#usize (core.result.Result.Ok
-                        ())
+                      let b3 ←
+                        mach_verify.cert.entry_cert
+                          {
+                            a,
+                            f := sf,
+                            mf := pmf,
+                            frame,
+                            save := i7,
+                            label_at := label_at1,
+                            block_row,
+                            cert := fc
+                          }
+                      if b3
+                      then
+                        mach_verify.cert.check_func_cert_loop2 prog.atom_table
+                          prog.functions prog.exports prog.literals
+                          prog.on_load prog.records lf.ssa.blocks a sf pmf
+                          frame i7 label_at1 block_row fc 0#usize
+                          (core.result.Result.Ok ())
+                      else
+                        ok (core.result.Result.Err
+                          { why := 56#u16, row := 0#u32 })
                     else
                       ok (core.result.Result.Err
-                        { why := 56#u16, row := 0#u32 })
+                        { why := 57#u16, row := 0#u32 })
                   else
-                    ok (core.result.Result.Err { why := 57#u16, row := 0#u32 })
+                    let i7 ← lift (UScalar.cast .U64 a.ra_push)
+                    let i8 ← frame + i7
+                    let i9 ← i8 % 16#u64
+                    if i9 = 0#u64
+                    then
+                      let i10 ← mach_verify.cert.save_bytes a mf
+                      let sf ←
+                        ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
+                      let pmf ←
+                        mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
+                      let fc ←
+                        mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone
+                          cert
+                      let b2 ← mach_verify.cert.frame_fits frame i10
+                      if b2
+                      then
+                        let b3 ←
+                          mach_verify.cert.entry_cert
+                            {
+                              a,
+                              f := sf,
+                              mf := pmf,
+                              frame,
+                              save := i10,
+                              label_at := label_at1,
+                              block_row,
+                              cert := fc
+                            }
+                        if b3
+                        then
+                          mach_verify.cert.check_func_cert_loop3
+                            prog.atom_table prog.functions prog.exports
+                            prog.literals prog.on_load prog.records
+                            lf.ssa.blocks a.sp a.ret a.ctx a.heap a.ra
+                            a.ra_push a.lr a.c_args a.csrs sf pmf frame i10
+                            label_at1 block_row fc 0#usize
+                            (core.result.Result.Ok ())
+                        else
+                          ok (core.result.Result.Err
+                            { why := 56#u16, row := 0#u32 })
+                      else
+                        ok (core.result.Result.Err
+                          { why := 57#u16, row := 0#u32 })
+                    else
+                      ok (core.result.Result.Err
+                        { why := 55#u16, row := 0#u32 })
                 else
-                  ok (core.result.Result.Err { why := 55#u16, row := 0#u32 })
-            else ok (core.result.Result.Err { why := 54#u16, row := 0#u32 })
+                  ok (core.result.Result.Err { why := 54#u16, row := 0#u32 })
+          else ok (core.result.Result.Err { why := 60#u16, row := 0#u32 })
 
 /-- [beamc_core::mach_verify::linear::matcher::NONE]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -27997,19 +28048,20 @@ def mach_verify.linear.check_program_strict
   (match_ctx : Slice Std.U64) :
   Result (core.result.Result Unit BeamcCore.Opt.CompileError)
   := do
-  let i := alloc.vec.Vec.len mach.functions
-  let i1 := alloc.vec.Vec.len low.functions
-  if i != i1
+  let i := alloc.vec.Vec.len low.functions
+  let i1 ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if i > i2
   then
     let s ←
       alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
-        "program shape differs from the lowered program")
+        "program has more functions than function ids")
     let ce ← CompileError.new (toStr "linear_check") s
     ok (core.result.Result.Err ce)
   else
-    let i2 := Slice.len match_ctx
-    let i3 := alloc.vec.Vec.len low.functions
-    if i2 != i3
+    let i3 := alloc.vec.Vec.len mach.functions
+    let i4 := alloc.vec.Vec.len low.functions
+    if i3 != i4
     then
       let s ←
         alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
@@ -28017,21 +28069,31 @@ def mach_verify.linear.check_program_strict
       let ce ← CompileError.new (toStr "linear_check") s
       ok (core.result.Result.Err ce)
     else
-      let n := alloc.vec.Vec.len mach.functions
-      let bad ←
-        mach_verify.linear.check_program_strict_loop low.atom_table
-          low.functions low.exports low.literals low.on_load low.records target
-          mach.functions match_ctx n n 0#usize
-      if bad = n
-      then ok (core.result.Result.Ok ())
+      let i5 := Slice.len match_ctx
+      let i6 := alloc.vec.Vec.len low.functions
+      if i5 != i6
+      then
+        let s ←
+          alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+            "program shape differs from the lowered program")
+        let ce ← CompileError.new (toStr "linear_check") s
+        ok (core.result.Result.Err ce)
       else
-        let pmf ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            BeamcCore.Mach.mach.PhysMachFunction) mach.functions bad
-        let lv ←
-          mach_verify.linear.linear_check_certified low bad target pmf
-            match_ctx
-        mach_verify.linear.strict_result bad lv
+        let n := alloc.vec.Vec.len mach.functions
+        let bad ←
+          mach_verify.linear.check_program_strict_loop low.atom_table
+            low.functions low.exports low.literals low.on_load low.records
+            target mach.functions match_ctx n n 0#usize
+        if bad = n
+        then ok (core.result.Result.Ok ())
+        else
+          let pmf ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              BeamcCore.Mach.mach.PhysMachFunction) mach.functions bad
+          let lv ←
+            mach_verify.linear.linear_check_certified low bad target pmf
+              match_ctx
+          mach_verify.linear.strict_result bad lv
 
 /-- [beamc_core::mach_verify::linear::linear_check]:
     Source: 'crates/beamc-core/src/mach_verify/linear/mod.rs'
