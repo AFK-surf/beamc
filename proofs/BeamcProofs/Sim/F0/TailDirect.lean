@@ -74,7 +74,7 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
-      storeKept_of_op hop (by simp) (by simp)⟩
+      storeKept_of_op hop (by simp) (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -97,7 +97,7 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
-      storeKept_of_op hop (by simp) (by simp)⟩
+      storeKept_of_op hop (by simp) (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -135,6 +135,8 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 after `step`: the instance that the source step `t → t0` began completes there. When the template
 is empty, `u0` itself is that boundary. -/
 theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
+    (rKept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
+      HopR arch abi prog cert bootSp runtime code m t' → MachEv.StoreKept abi prog m)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
@@ -179,7 +181,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
         ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.world
         boot.mailbox enter
       rw [hsp] at rel
-      exact MFlight.postRun (fun h => (h rfl).elim) 1 run rfl (done sb rel)
+      exact MFlight.postRun (fun h => (h rfl).elim) rKept 1 run rfl (done sb rel)
     rcases bokU.frame with ⟨h0, -, -⟩ | ⟨hf, ⟨fr, hfr, hfe⟩, -, -⟩
     · rcases fromBoundary (m' := u.m) (ent := u.entered) (.inl ⟨h0, rfl, rfl⟩) with c | ⟨b, h⟩
       · exact .inl c
@@ -203,7 +205,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
       ⟨m5, run, pc5, pre⟩ | ⟨mg, run, callee, site, post⟩
     · rcases body _ pre (by show EntryBodyOk _ _ _ _ _ _ _ m5.pc; rw [pc5]; exact bok) with
         c | ⟨b, h⟩
-      · rcases MFlight.postRun (stop := stop) (fun h => (h rfl).elim) 3 run rfl c with c' | fl
+      · rcases MFlight.postRun (stop := stop) (fun h => (h rfl).elim) rKept 3 run rfl c with c' | fl
         · exact .inl c'
         · exact .inr fl
       · obtain ⟨b', h'⟩ := MFlight.ofRun (fun h => (h rfl).elim) run rfl
@@ -218,7 +220,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
         (.inr (hHalt _ ⟨running, _, callee, site, rfl⟩)) (a := 2) (fun tr sr sat => by
           obtain ⟨rfl, u, run2, pcU, pre⟩ := post tr sr sat
           rcases body u pre (by rw [pcU]; exact bok) with c | ⟨b, h⟩
-          · exact MFlight.postRun (fun h => (h rfl).elim) 2 run2 rfl c
+          · exact MFlight.postRun (fun h => (h rfl).elim) rKept 2 run2 rfl c
           · exact .inr (MFlight.ofRun (fun h => (h rfl).elim) run2 rfl h))
       obtain ⟨b', h'⟩ := MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt
       exact .inr ⟨b', h'⟩
@@ -467,7 +469,7 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p code thunkOf unpa
         rw [viewU, ru, w1]
         exact lane
       · rw [viewU]; exact rel.mailbox
-    exact entry_done ok hHalt hEnter init hfcU boot spU step htr safe0
+    exact entry_done ok at_.kept hHalt hEnter init hfcU boot spU step htr safe0
   have live : (∃ m', TailPost arch m2 (prog.consts f.val) m') ∨ stop sx :=
     .inl ⟨{ m2 with
         pc := 0, env := prog.consts f.val, flags := none, mulOverflow := none, xflags := none },

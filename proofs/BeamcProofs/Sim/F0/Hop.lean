@@ -25,6 +25,7 @@ for both targets: `frameEnterTotal_x86`, `frameEnterTotal_a64`).
 -/
 import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.TailDirect
+import BeamcProofs.Sim.F0.StoreKeptRows
 import BeamcProofs.Sim.F0.FrameEnter
 
 open Aeneas Aeneas.Std
@@ -67,7 +68,8 @@ theorem boundary_flight {tails : Prop}
   | _ n ihn =>
     intro t hn hr
     obtain ⟨rel, stk, safe⟩ := hr
-    have at_ : At arch abi prog cert bootSp runtime code s t fc := ⟨rel, stk, safe, hfc⟩
+    have at_ : At arch abi prog cert bootSp runtime code s t fc :=
+      ⟨rel, stk, safe, hfc, fun hr => hopR_storeKept ok hr⟩
     have ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank :=
       fun t' hr' lt => ihn _ (by omega) t' rfl hr'
     have wf := (ok.certWf s.func fc hfc).2
