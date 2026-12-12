@@ -767,15 +767,35 @@ pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
     })
 }
 
+/// The names `module` (by name) owns among those calls resolve BIF first
+/// (`beamc_core::ssa::bifs::resolves_to_bif`): the rows of its two tables, `BIFS` and
+/// `DIRECT_FAST_BIFS`, whose module is `module`.
+pub(crate) fn bif_names_of(module: &str) -> Vec<(&'static str, u8)> {
+    let mut out = Vec::new();
+    for &(m, f, a) in beamc_core::ssa::bifs::BIFS {
+        if m == module {
+            out.push((f, a));
+        }
+    }
+    for entry in beamc_core::ssa::bifs::DIRECT_FAST_BIFS.iter() {
+        if entry.module == module {
+            out.push((entry.function, entry.arity));
+        }
+    }
+    out
+}
+
 /// The exports of `module` as `module_info(exports)` lists them, in export-table order
-/// (`(fun_atom, arity)` ascending): its export-table rows and the OTP BIFs it exports.
+/// (`(fun_atom, arity)` ascending): its export-table rows and the names it owns that calls resolve
+/// BIF first (`bif_names_of`).
 ///
-/// The compiler does not put a name OTP registers as a BIF in the export table (calls resolve it
-/// BIF first; the module's stub is never a call target), but OTP still lists it among the
-/// module's exports. Every `is_otp_bif` entry is exported by its module in OTP 29.1.2, so OTP's
-/// own modules list exactly the rows they had before. This assumes a program module named after
-/// an OTP module (`erlang`, `lists`, ...) is OTP's: a replacement that does not export one of the
-/// module's BIF names would still list it here.
+/// The compiler does not put such a name in the export table (`ssa::program::visible_exports`:
+/// calls resolve it BIF first, the module's stub is never a call target), but OTP still lists it
+/// among the module's exports. Every one of these names is exported by its module in OTP 29.1.2,
+/// so OTP's own modules list exactly the rows they had before. This assumes a program module named
+/// after an OTP module (`erlang`, `maps`, `binary`, ...) is OTP's: a replacement that does not
+/// export one of these names would still list it here. A name whose function atom does not exist
+/// (`atom::lookup` finds none) is not listed: the module never defined a function of that name.
 pub(crate) fn module_exports(module: u32) -> Vec<(u32, u32)> {
     let (mut rows, in_program) = {
         let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
@@ -797,11 +817,9 @@ pub(crate) fn module_exports(module: u32) -> Vec<(u32, u32)> {
         return rows;
     }
     if let Some(name) = crate::atom::name(module) {
-        for &(m, f, a) in beamc_core::ssa::bifs::BIFS {
-            if m == name {
-                if let Some(fun) = crate::atom::lookup(f) {
-                    rows.push((fun, u32::from(a)));
-                }
+        for (f, a) in bif_names_of(name) {
+            if let Some(fun) = crate::atom::lookup(f) {
+                rows.push((fun, u32::from(a)));
             }
         }
         rows.sort_unstable();
@@ -981,4 +999,36 @@ pub unsafe fn decode_stackmap_roots_for_test(
     let frame_size = frame.frame_size;
     let roots = crate::gc::decode_static_frame_roots(frame);
     Some((is_v2, frame_size, roots))
+}
+
+#[cfg(test)]
+mod bif_names_tests {
+    use super::bif_names_of;
+    use beamc_core::ssa::bifs::resolves_to_bif;
+
+    #[test]
+    fn bif_names_of_lists_the_wrapper_overrides() {
+        let maps = bif_names_of("maps");
+        for name in [("get", 3), ("new", 0), ("size", 1), ("to_list", 1)] {
+            assert!(maps.contains(&name), "maps:{}/{} missing", name.0, name.1);
+        }
+        let binary = bif_names_of("binary");
+        for arity in 1..=3 {
+            assert!(binary.contains(&("bin_to_list", arity)), "binary:bin_to_list/{arity} missing");
+        }
+        let erlang = bif_names_of("erlang");
+        assert!(erlang.contains(&("get_module_info", 1)));
+        assert!(erlang.contains(&("get_module_info", 2)));
+        assert!(erlang.contains(&("atom_to_binary", 1)));
+    }
+
+    #[test]
+    fn bif_names_of_is_resolves_to_bif() {
+        for module in ["erlang", "maps", "binary", "lists", "math", "ets"] {
+            for (f, a) in bif_names_of(module) {
+                assert!(resolves_to_bif(module, f, u32::from(a)), "{module}:{f}/{a}");
+            }
+        }
+        assert!(!resolves_to_bif("maps", "fold", 3));
+    }
 }

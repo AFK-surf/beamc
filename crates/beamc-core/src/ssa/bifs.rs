@@ -8,10 +8,10 @@
 use super::atoms::cmp_bytes;
 
 #[derive(Clone, Copy)]
-struct BifEntry {
-    module: &'static str,
-    function: &'static str,
-    arity: u8,
+pub struct BifEntry {
+    pub module: &'static str,
+    pub function: &'static str,
+    pub arity: u8,
 }
 
 const BIF_COUNT: usize = 559;
@@ -616,7 +616,7 @@ pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
 /// on non-lists/improper lists whereas `b_reverse1` delegates to `b_reverse2` (`badarg`).
 const DIRECT_FAST_BIF_COUNT: usize = 14;
 
-const DIRECT_FAST_BIFS: [BifEntry; DIRECT_FAST_BIF_COUNT] = [
+pub const DIRECT_FAST_BIFS: [BifEntry; DIRECT_FAST_BIF_COUNT] = [
     BifEntry { module: "binary", function: "bin_to_list", arity: 1 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 2 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 3 },
@@ -652,6 +652,20 @@ pub fn is_direct_fast_bif(m: &str, f: &str, a: u32) -> bool {
         } else {
             break true;
         }
+    }
+}
+
+/// Whether a call to `m:f/a` resolves to the BIF rather than to a module's export: an OTP BIF
+/// (`is_otp_bif`, `BIFS`) or a direct-BIF override of an OTP library wrapper
+/// (`is_direct_fast_bif`, `DIRECT_FAST_BIFS`). The one predicate for the BIF-first resolution:
+/// `program::resolve_import`, `program::visible_exports` and beamrt's `module_info(exports)`
+/// (which lists the rows of these two tables) read it; beamrt registers every name it accepts
+/// (`beamrt/tests/bif_registry.rs`).
+pub fn resolves_to_bif(m: &str, f: &str, a: u32) -> bool {
+    if is_otp_bif(m, f, a) {
+        true
+    } else {
+        is_direct_fast_bif(m, f, a)
     }
 }
 

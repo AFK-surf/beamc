@@ -2,7 +2,7 @@
 //! call resolution and export table.
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::{is_direct_fast_bif, is_otp_bif};
+use super::bifs::resolves_to_bif;
 use super::{lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef};
 use crate::abi_names::is_closed_world_override;
 use crate::abi_names::AtomName;
@@ -883,17 +883,18 @@ fn export_rows(
     exports
 }
 
-/// The program's exports: `rows` without the names OTP registers as BIFs. OTP's loader replaces
-/// a module's stub for such a name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
-/// resolve it BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is never a
-/// call target. beamrt still lists these names in `module_info(exports)`
+/// The program's exports: `rows` without the names calls resolve BIF first (`resolves_to_bif`:
+/// OTP's BIFs and the direct-BIF overrides of OTP library wrappers). OTP's loader replaces a
+/// module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
+/// resolve these names BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is
+/// never a call target. beamrt still lists these names in `module_info(exports)`
 /// (`beamrt::program::module_exports`).
 fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u32, u32, u32, FuncId)> {
     let mut out = Vec::with_capacity(rows.len());
     let mut e = 0;
     while e < rows.len() {
         let (m, f, a, id) = rows[e];
-        if !is_otp_bif(&names[m as usize], &names[f as usize], a) {
+        if !resolves_to_bif(&names[m as usize], &names[f as usize], a) {
             out.push((m, f, a, id));
         }
         e += 1;
@@ -1173,7 +1174,7 @@ fn resolve_import(
     let fg = mc.atom_map[im.fun_atom as usize];
     let module = &m.atoms[im.mod_atom as usize];
     let function = &m.atoms[im.fun_atom as usize];
-    if is_otp_bif(module, function, im.arity) || is_direct_fast_bif(module, function, im.arity) {
+    if resolves_to_bif(module, function, im.arity) {
         return Ok(Callee::Bif {
             mod_atom: mg,
             fun_atom: fg,

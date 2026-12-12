@@ -1,0 +1,31 @@
+//! `OtpBifTable` (`proofs/BeamcProofs/Sim/BeamToSsa/LiftVisibleExports.lean`, README
+//! `R-RT-BIFTABLE`): every name `beamc_core::ssa::bifs::resolves_to_bif` accepts, the rows of
+//! `BIFS` and `DIRECT_FAST_BIFS`, is registered by the runtime's BIF registry. The compiler keeps
+//! such a name out of the program's exports, so a dynamic call (`apply`, `spawn`, `fun M:F/A`) of
+//! it must find the BIF. The one exception is `erlang:apply/2,3`: the resolver unwraps them
+//! itself (`exports.rs` `resolve_call`, `is_apply`) before it reads the registry or the exports.
+
+#[test]
+fn every_bif_first_name_is_registered() {
+    beamrt::bif::link_all_bif_families();
+    let mut missing = Vec::new();
+    let rows = beamc_core::ssa::bifs::BIFS.iter().copied().chain(
+        beamc_core::ssa::bifs::DIRECT_FAST_BIFS
+            .iter()
+            .map(|entry| (entry.module, entry.function, entry.arity)),
+    );
+    for (module, function, arity) in rows {
+        assert!(beamc_core::ssa::bifs::resolves_to_bif(module, function, u32::from(arity)));
+        let registered = beamrt::bif::lookup(
+            beamrt::atom::atom(module),
+            beamrt::atom::atom(function),
+            usize::from(arity),
+        )
+        .is_some();
+        let unwrapped_by_resolver = module == "erlang" && function == "apply" && (arity == 2 || arity == 3);
+        if !registered && !unwrapped_by_resolver {
+            missing.push(format!("{module}:{function}/{arity}"));
+        }
+    }
+    assert!(missing.is_empty(), "BIF-first names the runtime does not register: {missing:?}");
+}
