@@ -545,10 +545,82 @@ theorem fields_loop (t : Slice beam.NativeRecordDef) :
 
 /-! ### The check -/
 
-/-- **`check_fragment m` accepts ⇒ handler heads and distinct record field names.** -/
+/-! ### Operand shapes of the second fragment batch -/
+
+/-- Every instruction has an operand shape `fragment_shape_ok` accepts. -/
+def ShapedAll (m : beam.BeamModule) : Prop :=
+  ∀ (j : Nat) (ins : beam.BeamInstr), m.code.val[j]? = some ins →
+    beam.validate.fragment_shape_ok m ins = ok true
+
+private theorem unshaped_loop_exit (m : beam.BeamModule) (bad j : Std.Usize)
+    (hj : m.code.val.length ≤ j.val) :
+    beam.validate.first_unshaped_loop m.name m.atoms m.exports m.imports
+      m.funs m.literals m.records m.lines m.type_chunk m.code m.max_opcode
+      m.label_count m.function_count m.locals m.strings m.line_files m.meta_chunk
+      m.attr_chunk m.cinf_chunk m.on_load m.nifs m.code_format bad j = ok bad := by
+  unfold beam.validate.first_unshaped_loop
+  have : ¬ j < alloc.vec.Vec.len m.code := fun g => by
+    have : j.val < (alloc.vec.Vec.len m.code).val := g
+    rw [vlen] at this; omega
+  simp only [this, ↓reduceIte]
+
+theorem unshaped_loop (m : beam.BeamModule) :
+    ∀ (f : Nat) (j : Std.Usize) (out : Std.Usize),
+      m.code.val.length - j.val = f → j.val ≤ m.code.val.length →
+      beam.validate.first_unshaped_loop m.name m.atoms m.exports m.imports
+        m.funs m.literals m.records m.lines m.type_chunk m.code m.max_opcode
+        m.label_count m.function_count m.locals m.strings m.line_files m.meta_chunk
+        m.attr_chunk m.cinf_chunk m.on_load m.nifs m.code_format
+        (alloc.vec.Vec.len m.code) j = ok out →
+      m.code.val.length ≤ out.val →
+      ∀ j', j.val ≤ j' → ∀ ins, m.code.val[j']? = some ins →
+        beam.validate.fragment_shape_ok m ins = ok true := by
+  intro f
+  induction f with
+  | zero =>
+    intro j out hf hj _ _ j' h1 ins hins
+    have := (List.getElem?_eq_some_iff.mp hins).1
+    omega
+  | succ f ih =>
+    intro j out hf hj h hout j' h1 ins hins
+    have hlt : j < alloc.vec.Vec.len m.code := by
+      show j.val < (alloc.vec.Vec.len m.code).val
+      rw [vlen]; omega
+    unfold beam.validate.first_unshaped_loop at h
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨bi, hbi, h⟩ := (bind_ok_iff _ _ _).mp h
+    obtain ⟨b, hb, h⟩ := (bind_ok_iff _ _ _).mp h
+    cases b with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      rw [unshaped_loop_exit m j _ (by rw [vlen])] at h
+      cases Result.ok_injective h
+      omega
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨j1, hj1, h⟩ := (bind_ok_iff _ _ _).mp h
+      have hj1v := add_one_val hj1
+      rcases Nat.eq_or_lt_of_le h1 with same | later
+      · subst same
+        have e := vec_some hbi
+        rw [hins] at e
+        cases Option.some.inj e
+        exact hb
+      · exact ih j1 out (by omega) (by omega) h hout j' (by omega) ins hins
+
+theorem first_unshaped_ok {m : beam.BeamModule} {u : Std.Usize}
+    (hu : beam.validate.first_unshaped m = ok u) (hge : m.code.val.length ≤ u.val) :
+    ShapedAll m := by
+  unfold beam.validate.first_unshaped at hu
+  intro j ins hins
+  exact unshaped_loop m _ 0#usize u rfl (by simp) hu hge j (by simp) ins hins
+
+/-- **`check_fragment m` accepts ⇒ handler heads, distinct record field names and the second
+batch's operand shapes.** -/
 theorem check_fragment_ok {m : beam.BeamModule}
     (h : beam.validate.check_fragment m = ok (.Ok ())) :
-    HandlerHeadsOf m ∧ ∀ r ∈ m.records.val, (r.field_atoms.val.map (·.val)).Nodup := by
+    HandlerHeadsOf m ∧ (∀ r ∈ m.records.val, (r.field_atoms.val.map (·.val)).Nodup) ∧
+      ShapedAll m := by
   unfold beam.validate.check_fragment at h
   obtain ⟨o, ho, h⟩ := (bind_ok_iff _ _ _).mp h
   cases o with
@@ -575,7 +647,16 @@ theorem check_fragment_ok {m : beam.BeamModule}
         have rge' : m.records.val.length ≤ rr.val := by
           have : ¬ rr.val < (alloc.vec.Vec.len m.records).val := rge
           rw [vlen] at this; omega
-        constructor
+        obtain ⟨u, hu, h⟩ := (bind_ok_iff _ _ _).mp h
+        have uge' : m.code.val.length ≤ u.val := by
+          split at h
+          · simp only [lift, bind_ok] at h
+            obtain ⟨ce, -, h⟩ := (bind_ok_iff _ _ _).mp h
+            cases Result.ok_injective h
+          · rename_i uge
+            have : ¬ u.val < (alloc.vec.Vec.len m.code).val := uge
+            rw [vlen] at this; omega
+        refine ⟨?_, ?_, first_unshaped_ok hu uge'⟩
         · have kinv := handler_kinds_some ho
           have heads := first_bad_handler_ok hhb hge'
           intro i j ins lab l n hins hop hlab hj hlop hn hnl
