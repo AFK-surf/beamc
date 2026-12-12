@@ -163,6 +163,11 @@ def A64SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List 
 def NonLocalOp (op : mach.MachOp) : Prop :=
   ¬ LocalStraight op ∧ (∀ l, op ≠ .Label l) ∧ (∀ l, op ≠ .Jmp l) ∧ (∀ c l, op ≠ .Jcc c l)
 
+/-- Function `i`'s saved-CSR mask (`PhysMachFunction.saved_csr_mask`), which the emitter replays
+its frame ops under. -/
+def fnMask (prog : mach.PhysMachProgram) (i : Nat) : Std.U8 :=
+  ((prog.functions.val[i]?).map (·.saved_csr_mask)).getD 0#u8
+
 /-- Function `g`'s text offset in the image. -/
 def x86FuncAddr (out : encode.CompiledProgram) (g : Nat) : Nat :=
   ((out.funcs.val[g]?).map (fun cf => cf.text_offset.val)).getD 0
@@ -177,8 +182,9 @@ def EncodedInX86 : Prop :=
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
       X86LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => True) ∧
-      ∃ mask : Std.U8, ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
-        X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op mask
+      ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+        X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op
+          (fnMask prog i)
 
 /-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
 def EncodedInA64 : Prop :=
@@ -189,8 +195,9 @@ def EncodedInA64 : Prop :=
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
       A64LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => none) (fun _ => True) ∧
-      ∃ mask : Std.U8, ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
-        A64SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op mask
+      ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+        A64SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op
+          (fnMask prog i)
 
 
 
