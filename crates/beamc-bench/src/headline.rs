@@ -404,7 +404,7 @@ mod tests {
             let mut uncovered = 0;
             for i in 0..s.low.functions.len() {
                 let all = table_uncovered_all(&s.low, i, target, &s.match_ctx);
-                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx, &ri);
+                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx, ri.args.len());
                 assert_eq!(all.first().copied(), first, "fn {i} on {target:?}: {all:?}");
                 uncovered += first.is_some() as usize;
             }

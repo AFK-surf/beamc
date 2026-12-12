@@ -41,16 +41,11 @@ pub const F0_BUILTINS: &[(&str, &str, usize)] = &[
 
 /// `module:function/arity` is an F0 builtin.
 pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
-    let mut i = 0;
-    let mut found = false;
-    while i < F0_BUILTINS.len() {
-        let (m, f, a) = F0_BUILTINS[i];
-        if m == module && f == function && a == arity {
-            found = true;
-        }
-        i += 1;
-    }
-    found
+    // Written out entry by entry (`F0_BUILTINS` is a slice of `&str` tuples, which Aeneas does
+    // not translate); `f0_builtin_matches_the_list` checks that it agrees with `F0_BUILTINS`.
+    crate::beam::keys::cmp_bytes(module.as_bytes(), "erlang".as_bytes()) == 0
+        && crate::beam::keys::cmp_bytes(function.as_bytes(), "get_module_info".as_bytes()) == 0
+        && (arity == 1 || arity == 2)
 }
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
