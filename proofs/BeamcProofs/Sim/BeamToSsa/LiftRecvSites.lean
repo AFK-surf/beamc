@@ -360,14 +360,12 @@ theorem send_returned_site {runtime : Runtime World} {source : LiftGuard.SourceP
   rfl
 
 /-- The program-level inputs of F-A's `read_prefix` at one placed dispatch (`READ-WIDTH`,
-`READ-LEAF-LINK`, `READ-LEAF-ENC`, `READ-IMM-LINK`; #1267 `DispatchReads`, restricted to what a read
+`READ-IMM-LINK`; #1267 `DispatchReads`, restricted to what a read
 needs). `final` is the compiler state after the dispatch. -/
 structure ReadInputs {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
     (final : FnLift) : Prop where
   below : BeamcProofs.Top.LiftReadPrefix.RegistersBelow site.state
   linked : BeamcProofs.Top.LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted
-  leaves : BeamcProofs.Top.LiftReadPrefix.PushedLeavesLinked core site.state.lit_base site.lifted.emitted
-  encodings : BeamcProofs.Top.LiftReadPrefix.LeafEncodings
   litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32
   inRange : ∀ ins arg, site.lifted.input.m.code.val[site.bytecode.val]? = some ins → arg ∈ ins.args.val →
     BeamcProofs.Top.LiftReadPrefix.ArgInRange site.state arg
@@ -448,8 +446,8 @@ theorem marker_alter_site {runtime : Runtime World} {source : LiftGuard.SourcePr
   have inRange := reads.inRange ins arg0 bytecode (List.mem_of_getElem? argAt)
   obtain ⟨ready, events, prefixRun, done, operandRead⟩ :=
     BeamcProofs.Top.LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits readRun decoded value
-      inRange reads.below reads.linked (by rw [← afterLits]; exact reads.lits) readAt later
-      (by rw [← afterTypes]; exact reads.types) reads.leaves reads.encodings reads.litsFit
+      inRange reads.linked (by rw [← afterLits]; exact reads.lits) readAt later
+      (by rw [← afterTypes]; exact reads.types) reads.litsFit
       (by rw [← afterTypes]; exact reads.valuesFit)
   let entry := site.entry.params.val
   -- the primitive row
@@ -612,12 +610,12 @@ theorem marker_bind_site {runtime : Runtime World} {source : LiftGuard.SourcePro
     cases arg1 <;> simp only [BeamcProofs.Top.LiftReadPrefix.ArgInRange, r1Lay] at this ⊢ <;> exact this
   obtain ⟨ready1, events1, prefix1, done1, operand1, grows1⟩ :=
     BeamcProofs.Top.LiftReadPrefix.read_step (runtime := runtime) site projected unique fits
-      (BeamcProofs.Top.LiftReadPrefix.ReadDone.start site reads.below) read1 decodedM valueM inRangeM reads.linked
-      lits1 row1At later1 types1 reads.leaves reads.encodings reads.litsFit fit0
+      (BeamcProofs.Top.LiftReadPrefix.ReadDone.start site) read1 decodedM valueM inRangeM reads.linked
+      lits1 row1At later1 types1 reads.litsFit fit0
   obtain ⟨ready, events2, prefix2, done, operand2, grows2⟩ :=
     BeamcProofs.Top.LiftReadPrefix.read_step (runtime := runtime) site projected unique fits
       done1 read2 decodedR valueR inRangeR reads.linked
-      lits2 row2At later2 types2 reads.leaves reads.encodings reads.litsFit fit1
+      lits2 row2At later2 types2 reads.litsFit fit1
   have prefixRun := prefix1.append prefix2
   let entry := site.entry.params.val
   have operand1' : (CoreToFullSsa.operand entry vm).read ready.frame.regs = some xm := by
