@@ -337,6 +337,33 @@ def boolWord (r : Bool) : BitVec 64 := if r then 1 else 0
 def LabelAt (ops : List mach.MachOp) (l : Std.U32) (k : Nat) : Prop :=
   ops[k]? = some (.Label l)
 
+/-- The first op at or after `pc` that is not a `Label` (`ops.length` past the end). A block of
+the first hop is `Label* op`: its non-label op is `nextNonLabel ops pc`. -/
+def nextNonLabel (ops : List mach.MachOp) (pc : Nat) : Nat :=
+  if h : pc < ops.length then
+    match ops[pc] with
+    | .Label _ => nextNonLabel ops (pc + 1)
+    | _ => pc
+  else pc
+termination_by ops.length - pc
+
+/-- A `Label` step keeps `nextNonLabel`. -/
+theorem nextNonLabel_label {ops : List mach.MachOp} {pc : Nat} {l : Std.U32}
+    (h : ops[pc]? = some (.Label l)) : nextNonLabel ops (pc + 1) = nextNonLabel ops pc := by
+  have lt : pc < ops.length := (List.getElem?_eq_some_iff.mp h).1
+  have get : ops[pc] = .Label l := (List.getElem?_eq_some_iff.mp h).2
+  conv => rhs; rw [nextNonLabel]
+  simp only [lt, ↓reduceDIte, get]
+
+/-- At an op that is not a `Label`, `nextNonLabel` is the op itself. -/
+theorem nextNonLabel_of_not_label {ops : List mach.MachOp} {pc : Nat} {op : mach.MachOp}
+    (h : ops[pc]? = some op) (nl : ∀ l, op ≠ .Label l) : nextNonLabel ops pc = pc := by
+  have lt : pc < ops.length := (List.getElem?_eq_some_iff.mp h).1
+  have get : ops[pc] = op := (List.getElem?_eq_some_iff.mp h).2
+  rw [nextNonLabel]
+  simp only [lt, ↓reduceDIte, get]
+  try (cases op <;> first | rfl | exact absurd rfl (nl _))
+
 /-- General-purpose registers (`< FPR_BASE = 32`). -/
 def IsGpr (r : Std.U8) : Prop := r.val < 32
 
