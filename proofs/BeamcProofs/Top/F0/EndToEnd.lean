@@ -129,6 +129,8 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (opAddr : Nat → Nat → Nat)
     (encodedOps : ∀ i f k op, stF0.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
       EffectOp op → x86Block img.text (opAddr i k) op)
+    (encodedEnvOps : ∀ i f k op, stF0.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
+      EnvEffectOp op → x86EnvBlock stF0.mach img.text img.relocs (opAddr i k) op)
     (redsSites : ∀ call process native, model.boot obj call process native →
       ∀ trace reached, EventPath (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) native trace reached →
         ∀ c, obj.redsSites ((x86RedsBackend obj.text).pc reached.cpu) = some c → ∃ taken t, (x86RedsBackend obj.text).check reached.cpu c taken t)
@@ -165,9 +167,9 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     :
     ∃ source, SourceProgramOf model.link stF0.beam source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source :=
-  RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace coherent
+  RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock trace coherent
     inFragment interned linkTable
-    (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block stF0 img obj
+    (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock stF0 img obj
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
         lowLinks := LinkAny.f0_lowLinks_at model.link
@@ -186,6 +188,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
         collectorReads := collectorReads
         opAddr := opAddr
         encodedOps := encodedOps
+        encodedEnvOps := encodedEnvOps
         redsSites := redsSites }
     { literalsTotal := LiteralsWitness.f0_literalsTotal model.link
       sourceProjects := SourceWitness.f0_sourceProjects linkTable trace.prepared
