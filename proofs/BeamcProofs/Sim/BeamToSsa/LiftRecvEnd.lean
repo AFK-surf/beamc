@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftRecvSites
 import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
 import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
+import BeamcProofs.Sim.BeamToSsa.LiftRecvWait
 
 /-! G4 `receive`: the second piece of `loop_rec_end` (24). After its `recvNext` row the lifter
 closes the block with `Jump L`, so the linked program has the `goto` right after that row. -/
@@ -392,5 +393,47 @@ theorem loop_rec_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlace
         ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base site.dense.val + site.row.instrs.val.length⟩ by
           rw [← position, site.targetPc]]
       exact fetchedTerm
+
+/-- **`loop_rec` (23) at a placed pair.** The target rows come from the production emission
+(`loop_rec_target`); the landing of the taken edge (the continuation block with `dst := msg`, or
+the fail label) is the named single-edge premise `edges`. -/
+theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = messageOpcode .peek)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (typesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
+    (types : ∀ (id : ssa.ValId) (ty : ssa.ValType), after.val_types.val[id.val]? = some ty →
+      site.fn.val_types.val[id.val]? = some ty)
+    {dst fail : Nat}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .loopRec [] [dst] (some fail))))
+    (edges : ∀ message flag (yes no : FullSsa.Edge), program.fetch t.frame.point = some (.recvPeek message flag) →
+      program.fetch t.advance.frame.point = some (.reference (.control (.condBr (.param (flag + 1)) yes no))) →
+      ∃ (values : List (Nat × FullVal)) (landing : Frame) (count : Nat),
+        (if s.process.mailbox.peek.isSome then yes else no).arguments.mapM (fun (slot, v) =>
+          (v.read (peekRegs t.frame.regs message flag s.process.mailbox.peek)).map (slot, ·)) = some values ∧
+        LandingPrefixAt program ((t.withRegs (values.foldl (fun rs (slot, v) => rs.write slot v)
+          (peekRegs t.frame.regs message flag s.process.mailbox.peek))).atPc
+          (if s.process.mailbox.peek.isSome then yes else no).target).frame landing count ∧
+        (match s.process.mailbox.peek with
+          | some msg => FrameSite core (s.advance.withRegs (s.frame.regs.write dst msg.value)).frame landing
+          | none => FrameSite core (s.atPc fail).frame landing ∨ PendingBlockLabel core (s.atPc fail).frame landing))
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+  obtain ⟨message, flag, yes, no, peekAt, branchAt⟩ :=
+    loop_rec_target site projected unique fits bytecode opcode dispatch stopAt within typesFit types
+  have branchAt' : program.fetch t.advance.frame.point =
+      some (.reference (.control (.condBr (.param (flag + 1)) yes no))) := branchAt
+  obtain ⟨values, landing, count, arguments, path, destination⟩ := edges message flag yes no peekAt branchAt'
+  exact peek_step_simulate sourceAt (LiftBranchTrace.Prefix.refl runtime program t) peekAt branchAt'
+    arguments path destination agreement step
 
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
