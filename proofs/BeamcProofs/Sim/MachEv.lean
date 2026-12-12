@@ -681,10 +681,22 @@ def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Call
     (prog.stackRoots s.func (s.m.pc + 1)).isSome ∧
     ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
 
-/-- **The call-site guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
-(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row. -/
+/-- At a `Store`, the store leaves the `ctx` heap-limit word as it was (`HeapLimitKept`, the
+premise of `localOp`): the source side's fact that the local step exists. Only `Store` writes
+memory among the local ops (`MachStep.mem_of_not_store`). -/
+def StoreKept (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
+    (s.m.store64 r.val b.val off).mem.read64
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
+      s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit))
+
+/-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
+(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at a `Store`, the
+heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31). Both are facts the source side
+(the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
 def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
-  ∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s
+  (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
+    StoreKept abi prog s
 
 /-- **Table well-formedness** (design §2), decidable row by row: written slots lie in the
 caller's frame below its CSR / LR save area (so never over a save slot or a return address), SP is
