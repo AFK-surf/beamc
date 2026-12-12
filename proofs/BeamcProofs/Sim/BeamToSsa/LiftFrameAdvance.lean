@@ -8,7 +8,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 /-- The production dispatcher only appends to the active row. -/
-theorem FramePlacement.row_grows {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem FramePlacement.row_grows {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {skip : Usize} {after : FnLift} {nextRow : ssa.SsaBlock}
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
     (nextAt : after.blocks.val[site.current.val]? = some nextRow) :
@@ -22,7 +22,7 @@ row. The successor bytecode is then placed in the same retained block, after
 the instructions this dispatch appended. The caller supplies the successor's
 source position and the register and handler relations for the new compiler
 state. -/
-noncomputable def FramePlacement.advance {core : ssa.SsaProgram} {s t s' t' : Frame}
+noncomputable def FramePlacement.advance {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' t' : Frame}
     (site : FramePlacement core s t) {skip stop next : Usize} {after : FnLift}
     {nextRow : ssa.SsaBlock}
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
@@ -82,7 +82,7 @@ private theorem arithmetic_bif {dst lhs rhs : ssa.ValId} {args : alloc.vec.Vec s
 /-- An edge-free instruction that the production dispatcher appends to the
 active row is fetched at the live target position, as the production linker
 lowers it. -/
-theorem FramePlacement.appended_fetch {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem FramePlacement.appended_fetch {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -112,7 +112,7 @@ theorem FramePlacement.appended_fetch {core : ssa.SsaProgram} {s t : Frame} (sit
 step. The target instruction and the successor placement come from the actual
 emission; the caller supplies the operand reads and the new register relation. R10: the `small` premise (`intFits` of the result) is not instantiated: this theorem has no callers. -/
 theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -155,7 +155,7 @@ theorem FramePlacement.arithmetic_step {runtime : Runtime World} {source : LiftG
 literal move. The target instruction and the successor placement come from
 the actual emission; the caller supplies the new register relation. -/
 theorem FramePlacement.small_literal_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)

@@ -26,6 +26,9 @@ open BeamcProofs.Opt.Extracted
 
 namespace TailCursor
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTailCursorFixture (f : CallFixture) (n) : LiftMixed.ProgOf (f.core n) := ⟨none⟩
+
 /-- Both the cross-function call and the self call use the actual emitted
 terminator, including the production label lookup and compacted row. -/
 theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx)
@@ -46,7 +49,7 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
       fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
-      by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide, fun _ h => nomatch h⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

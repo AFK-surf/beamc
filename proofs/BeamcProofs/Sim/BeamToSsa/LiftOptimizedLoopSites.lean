@@ -63,6 +63,9 @@ theorem scheduledSlots (l : LiftInput) : ∀ row ∈ (scheduled l).param_regs.va
   change ∀ row ∈ (vec [vec [], vec [], vec [], vec []] : alloc.vec.Vec (alloc.vec.Vec U32)).val, row.val.Nodup
   with_unfolding_all decide
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedLoopSites (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals : plan.literals.val = []) :
     ∃ linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function,
       linked.input =
@@ -88,7 +91,7 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
     ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
       scheduled l, rfl, 4#usize, .emit fallSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ back rfl,
       scheduledNamed l, scheduledSlots l, rfl,
-      by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide, fun _ h => nomatch h⟩
   have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   refine ⟨linked, ?_, rfl, ?_⟩
   · rw [literals]

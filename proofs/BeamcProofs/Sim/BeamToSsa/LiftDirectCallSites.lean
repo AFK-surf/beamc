@@ -10,7 +10,7 @@ open BeamcCore.Lift.ssa.lift (FnLift)
 
 /-- An active cursor inside its block is followed by a successful run of the
 production dispatcher. The schedule cannot have ended there. -/
-theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} {current : U32} {stop : Usize}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop) :
@@ -33,7 +33,7 @@ open LiftEmissionGrowth (count RowsGrow)
 open LiftLiteral (ParamsBelow)
 
 /-- Everything emitted before a cursor survives to the end of the function. -/
-theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     RowsGrow state.blocks.val lifted.emitted.blocks.val := by
   obtain ⟨_, _, _, _, _, _, _, _, suffix, _, _, remaining, last⟩ := emission
@@ -42,7 +42,7 @@ theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction
 
 /-- Block parameters are numbered before emission starts. Every other live
 name was allocated since the block began, so all of them are below the count. -/
-theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     ∀ (i : Nat) id, state.regs.val[i]? = some (some id) → id.val < count state := by
   obtain ⟨_, blockIn, _, start, _, prefixSteps, _, _, _, initialized, before, _, _⟩ := emission
@@ -645,7 +645,7 @@ private theorem linked_call {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
 
 /-- Compaction keeps a call's operands and renumbers its exception edge. The
 result is fetched at the cursor's linked PC. -/
-private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -695,7 +695,7 @@ private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : Fra
 active handler. The caller checks the installed program and this bytecode. No
 fetched target row, operand, saved frame, or later emission is supplied. -/
 structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame) where
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
   projected : LiftSsaExt.program core external = some program
   boxed : BoxedFunctions core
@@ -724,7 +724,7 @@ structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsa
 
 /-- Paired direct-call rows with equal arguments, and the suspended callers
 related for every value the callee may return. -/
-structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourceProgram)
+structure PlacedDirectCall (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program) (s t : State World) (call : DirectContinuationCall) : Prop where
   clear : t.frame.handlers = []
   result : ∃ dst, call.destinations = [dst]
@@ -739,7 +739,7 @@ structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourcePro
 callee PC comes from the module's label table through the program linker. The
 saved frames come from the emission successor of the call. -/
 theorem DirectCallCursor.placed {runtime : Runtime World}
-    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {s t s' : State World} {trace : Trace} {site : FramePlacement core s.frame t.frame}
     (cursor : DirectCallCursor source program site)
     (ran : LiftGuard.sourceStep runtime source s = .next trace s') :
@@ -881,7 +881,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
 
 /-- A caller without a handler makes an ordinary linked call. -/
 theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
-    {core : ssa.SsaProgram} {s t : State World} {call : DirectContinuationCall}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {call : DirectContinuationCall}
     (placed : PlacedDirectCall core source program s t call) (noHandler : s.frame.handlers = []) :
     call.handler = none := by
   obtain ⟨_, _, _, _, _, protection⟩ := placed.saved
@@ -897,7 +897,7 @@ theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : 
 entry is paired with the source entry. An exact target width is available for
 ordinary calls. -/
 theorem PlacedDirectCall.continuing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World} {call : DirectContinuationCall}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {call : DirectContinuationCall}
     {width : Option Nat} (placed : PlacedDirectCall core source program s t call)
     (site : FramePlacement core s.frame t.frame)
     (entry : CalleeEntry core program (call.sourceState runtime s).frame (call.targetState runtime t).frame width)
@@ -913,7 +913,7 @@ theorem PlacedDirectCall.continuing {runtime : Runtime World} {source : LiftGuar
 /-- The same call is a guarded transfer at the lifted stage. Its saved frames
 carry the full emission relation, which later stages relocate. -/
 theorem PlacedDirectCall.guarded {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t s' t' : State World} {call : DirectContinuationCall}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' t' : State World} {call : DirectContinuationCall}
     (placed : PlacedDirectCall core source program s t call)
     (sourceRun : LiftGuard.sourceStep runtime source s = .next [] s')
     (targetRun : LiftSsaExt.step runtime program t = .next [] t') :

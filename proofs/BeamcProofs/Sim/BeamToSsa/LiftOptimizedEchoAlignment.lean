@@ -16,6 +16,9 @@ open BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std BeamcCore.Opt Result beamc_core
 open BeamcCore.Lift.ssa.program
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedEchoAlignment (n) : LiftMixed.ProgOf (echoCore n) := ⟨none⟩
+
 def external : Exports := fun _ _ _ => .undefined
 
 private theorem projectEcho_exists (atoms : alloc.vec.Vec String) :
@@ -306,7 +309,8 @@ theorem echoBodySite (plan : LiftPlan) (mc : ssa.program.ModCtx)
     targetPc := by with_unfolding_all rfl
     registers := echoRegisterAgreement plan mc
     registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := ⟨.nil, rfl, rfl⟩ }⟩
+    handlers := ⟨.nil, rfl, rfl⟩
+    contextOrigin := fun _ h => nomatch h }⟩
 
 def echoCall : ExportedCall := ⟨31, 32, [.int 27]⟩
 

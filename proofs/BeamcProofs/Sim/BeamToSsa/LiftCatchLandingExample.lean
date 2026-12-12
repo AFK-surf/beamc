@@ -46,6 +46,9 @@ private def readerSlot : Nat := CoreToFullSsa.slot fn.blocks.val[0].params.val 5
 private def destination : FullSsa.Edge := ⟨CoreToFullSsa.blockPc fn 0 2, [(3, .param 7)]⟩
 private def writes : List (Nat × FullVal) := [(3, caughtValue)]
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftCatchLandingExample : LiftMixed.ProgOf (core) := ⟨none⟩
+
 private def placement : FramePlacement core
     { sourceCaught.frame with regs := sourceCaught.frame.regs.write 0 caughtValue }
     { resumedFrame fn 0 2#u32 fn.blocks.val[2] targetCaught.frame readerSlot caughtValue writes with
@@ -97,6 +100,7 @@ private def placement : FramePlacement core
       cases bound
   registerWidth := ⟨rfl, by change 4 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
+  contextOrigin := fun _ h => nomatch h
 
 /-- All premises of the production catch landing hold together for this
 lifted example, including the pending exception on both placement frames. -/

@@ -18,6 +18,9 @@ open BeamcCore.Lift.ssa.program
 open LiftOptimizedEcho.Fixture
 open LiftOptimizedEcho.Fixture.Loop
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedLoopCoverage (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 variable {World : Type}
 
 private theorem jumpRun (runtime : Runtime World) (state : State World) (pc : Nat) :
@@ -78,7 +81,7 @@ def pairTarget : Nat → Nat
   | _ => 5
 
 /-- The four paired cursors of the loop. -/
-def Paired (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (args : List FullVal)
+def Paired (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program) (args : List FullVal)
     (s t : State World) : Prop :=
   ∃ i, i < 4 ∧ s.frame = frameAt args (pairSource i) ∧ t.frame = frameAt args (pairTarget i) ∧
     s.stack = [] ∧ t.stack = [] ∧ StatesAgree core program s t

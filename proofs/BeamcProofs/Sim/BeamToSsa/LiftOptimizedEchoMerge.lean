@@ -10,6 +10,9 @@ open BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std BeamcCore.Opt Result beamc_core
 open BeamcCore.Lift.ssa.program
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedEchoMerge (n) : LiftMixed.ProgOf (echoCore n) := ⟨none⟩
+
 def echoMergedCore (atoms : alloc.vec.Vec String) : ssa.SsaProgram :=
   { echoCore atoms with functions := vec [echoMergedFn] }
 

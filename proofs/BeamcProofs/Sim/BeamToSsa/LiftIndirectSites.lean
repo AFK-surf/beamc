@@ -11,7 +11,7 @@ variable {World : Type}
 
 /-- The actual retained MAKE_FUN3 instruction produces a linked closure
 with the captured environment read before writing either destination. -/
-theorem linked_make_fun_write {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem linked_make_fun_write {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {external : Exports}
     {s t ready : State World} {site : FramePlacement core s.frame t.frame}
     {i sourceDst calleeBase calleePc : Nat} {setup : Trace} {dst : ssa.ValId} {callee : ssa.SsaFunction}
