@@ -593,7 +593,10 @@ pub(super) fn table_range(out: &CompiledProgram, name: &str) -> Option<(usize, u
 }
 
 /// `beamc_prim_table`: exactly the distinct `(opcode, payload)` descriptors of the program in
-/// order of first use (function order, then local order), each payload inside the blob.
+/// order of first use (function order, then local order), and the blob is exactly the distinct
+/// payloads ordered by `(length, bytes)`, each row pointing at its payload's place there. So every
+/// byte of the table is determined by the program (an offset to another copy of the same bytes,
+/// or of an empty payload, is rejected too).
 pub(super) fn check_prims(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(), CompileError> {
     // Every descriptor of the program, serialized.
     let mut ops: Vec<u32> = Vec::new();
@@ -615,12 +618,15 @@ pub(super) fn check_prims(prog: &PhysMachProgram, out: &CompiledProgram) -> Resu
     let blob = 8 + 16 * rows;
     let mut ok = rd32(t, 4) == Some(0) && blob <= t.len();
     // Expected rows: first occurrences of each distinct descriptor (sorted grouping).
-    let order = sort_desc(&ops, &payloads);
+    let order = sort_desc(&ops, &payloads, false);
     let first = group_firsts(&ops, &payloads, &order);
     let want = indices_of(&first);
-    ok = ok && want.len() == rows;
+    // Expected blob: distinct payloads by (length, bytes), each at the running offset.
+    let porder = sort_desc(&ops, &payloads, true);
+    let (offs, total) = payload_offsets(&payloads, &porder);
+    ok = ok && want.len() == rows && blob + total == t.len();
     if ok {
-        ok = prim_rows_ok(t, blob, &want, &ops, &payloads);
+        ok = prim_rows_ok(t, blob, &want, &ops, &payloads, &offs);
     }
     if ok {
         Ok(())
@@ -630,22 +636,22 @@ pub(super) fn check_prims(prog: &PhysMachProgram, out: &CompiledProgram) -> Resu
 }
 
 /// Row `r` of the primitive table `t` holds descriptor `want[r]`.
-fn prim_rows_ok(t: &[u8], blob: usize, want: &[usize], ops: &[u32], payloads: &[Vec<u8>]) -> bool {
+fn prim_rows_ok(t: &[u8], blob: usize, want: &[usize], ops: &[u32], payloads: &[Vec<u8>], offs: &[usize]) -> bool {
     let mut ok = true;
     let mut r = 0;
     while r < want.len() && ok {
-        ok = prim_row_ok(t, blob, 8 + 16 * r, ops[want[r]], &payloads[want[r]]);
+        ok = prim_row_ok(t, blob, 8 + 16 * r, ops[want[r]], &payloads[want[r]], offs[want[r]]);
         r += 1;
     }
     ok
 }
 
-fn prim_row_ok(t: &[u8], blob: usize, e: usize, op: u32, payload: &[u8]) -> bool {
+fn prim_row_ok(t: &[u8], blob: usize, e: usize, op: u32, payload: &[u8], off: usize) -> bool {
     let head = (rd32(t, e) == Some(op)) & (rd32(t, e + 12) == Some(0));
     match (rd32(t, e + 4), rd32(t, e + 8)) {
         (Some(o), Some(l)) => {
             let p = blob + o as usize;
-            let fits = (l as usize == payload.len()) & (p + payload.len() <= t.len());
+            let fits = (o as usize == off) & (l as usize == payload.len()) & (p + payload.len() <= t.len());
             if head & fits {
                 same(&t[p..p + payload.len()], payload)
             } else {
@@ -695,8 +701,46 @@ fn push_prims(f: &crate::mach::PhysMachFunction, ops: &mut Vec<u32>, payloads: &
     }
 }
 
-/// Order of descriptors `(opcode, payload)`, then original index (stable merge sort).
-fn sort_desc(ops: &[u32], payloads: &[Vec<u8>]) -> Vec<usize> {
+/// `offs[i]`: the offset of payload `i` in the blob of the distinct payloads taken in `porder`
+/// (descriptors sorted by payload), and the blob's length.
+fn payload_offsets(payloads: &[Vec<u8>], porder: &[usize]) -> (Vec<usize>, usize) {
+    let opens = payload_firsts(payloads, porder);
+    let mut offs = Vec::new();
+    offs.resize(payloads.len(), 0);
+    let mut total = 0;
+    let mut g = 0;
+    while g < porder.len() {
+        let here = porder[g];
+        // `opens[0]` holds, so a payload that repeats has a predecessor in `porder`.
+        if opens[g] {
+            offs[here] = total;
+            total += payloads[here].len();
+        } else {
+            offs[here] = offs[porder[g - 1]];
+        }
+        g += 1;
+    }
+    (offs, total)
+}
+
+/// `opens[g]`: the payload at position `g` of `porder` differs from the one before it.
+fn payload_firsts(payloads: &[Vec<u8>], porder: &[usize]) -> Vec<bool> {
+    let mut opens = Vec::new();
+    opens.resize(porder.len(), false);
+    let mut g = 0;
+    while g < porder.len() {
+        let new_payload = if g == 0 { true } else { bytes_cmp(&payloads[porder[g - 1]], &payloads[porder[g]]) != 0 };
+        if new_payload {
+            opens[g] = true;
+        }
+        g += 1;
+    }
+    opens
+}
+
+/// Order of descriptors `(opcode, payload)` (or, `by_payload`, of their payloads by `(length,
+/// bytes)`), then original index (stable merge sort).
+fn sort_desc(ops: &[u32], payloads: &[Vec<u8>], by_payload: bool) -> Vec<usize> {
     let n = ops.len();
     let mut a: Vec<usize> = Vec::with_capacity(n);
     let mut i = 0;
@@ -710,7 +754,7 @@ fn sort_desc(ops: &[u32], payloads: &[Vec<u8>]) -> Vec<usize> {
     while width < n {
         let mut lo = 0;
         while lo < n {
-            desc_merge(ops, payloads, &a, &mut b, lo, width, n);
+            desc_merge(ops, payloads, &a, &mut b, lo, width, n, by_payload);
             lo += 2 * width;
         }
         let t = a;
@@ -721,7 +765,17 @@ fn sort_desc(ops: &[u32], payloads: &[Vec<u8>]) -> Vec<usize> {
     a
 }
 
-fn desc_merge(ops: &[u32], payloads: &[Vec<u8>], a: &[usize], b: &mut [usize], lo: usize, width: usize, n: usize) {
+#[allow(clippy::too_many_arguments)]
+fn desc_merge(
+    ops: &[u32],
+    payloads: &[Vec<u8>],
+    a: &[usize],
+    b: &mut [usize],
+    lo: usize,
+    width: usize,
+    n: usize,
+    by_payload: bool,
+) {
     let mid = if lo + width < n { lo + width } else { n };
     let hi = if lo + 2 * width < n { lo + 2 * width } else { n };
     let mut x = lo;
@@ -730,7 +784,12 @@ fn desc_merge(ops: &[u32], payloads: &[Vec<u8>], a: &[usize], b: &mut [usize], l
     while o < hi {
         // Literal `true` / `false` arms: Aeneas would otherwise bind a `Prop` here.
         let take_x = if x < mid && y < hi {
-            if desc_cmp(ops, payloads, a[x], a[y]) <= 0 { true } else { false }
+            let c = if by_payload {
+                bytes_cmp(&payloads[a[x]], &payloads[a[y]])
+            } else {
+                desc_cmp(ops, payloads, a[x], a[y])
+            };
+            if c <= 0 { true } else { false }
         } else if x < mid {
             true
         } else {
@@ -764,6 +823,22 @@ fn desc_cmp(ops: &[u32], payloads: &[Vec<u8>], i: usize, j: usize) -> i32 {
     }
     if r == 0 && p.len() != q.len() {
         r = if p.len() < q.len() { -1 } else { 1 };
+    }
+    r
+}
+
+/// `-1`, `0` or `1` comparing byte strings by length, then bytes (the encoder's blob order).
+fn bytes_cmp(p: &[u8], q: &[u8]) -> i32 {
+    if p.len() != q.len() {
+        return if p.len() < q.len() { -1 } else { 1 };
+    }
+    let mut r = 0i32;
+    let mut k = 0;
+    while k < p.len() && r == 0 {
+        if p[k] != q[k] {
+            r = if p[k] < q[k] { -1 } else { 1 };
+        }
+        k += 1;
     }
     r
 }

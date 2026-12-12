@@ -21,13 +21,13 @@ local macro "liftLowering " field:ident : term =>
 private theorem fetch_member {p : ssa.SsaProgram}
     {functions : List ssa.SsaFunction} {base : Nat} {members : List (Array Block)}
     (compiled : List.Forall₂ (fun location body =>
-      LiftSsaExt.function p.atom_table.val location.1 location.2
+      LiftSsaExt.function (.ofProgram p) location.1 location.2
         (CoreToFullSsa.programLink p) = some body)
       ((coreLowering placeFunctions) functions base) members)
     (initial : Array Block) (width : initial.size = base) {pc : Nat} {row : Block}
     (pastPrefix : base ≤ pc) (fetched : (members.foldl (· ++ ·) initial)[pc]? = some row) :
     ∃ f start body offset, (f, start) ∈ (coreLowering placeFunctions) functions base ∧
-      LiftSsaExt.function p.atom_table.val f start (CoreToFullSsa.programLink p) = some body ∧
+      LiftSsaExt.function (.ofProgram p) f start (CoreToFullSsa.programLink p) = some body ∧
       pc = start + offset ∧ body[offset]? = some row := by
   induction functions generalizing base members initial with
   | nil =>
@@ -81,7 +81,7 @@ theorem extended_fetch_function {p : ssa.SsaProgram} {external : Exports}
     (linked : LiftSsaExt.program p external = some (.extended tables blocks))
     (fetched : (LiftSsaExt.Program.extended tables blocks).fetch point = some row) :
     ∃ f base code offset, f.mod_atom.val = point.modAtom ∧ CoreToFullSsa.ModuleFunctionAt p f base ∧
-      LiftSsaExt.function p.atom_table.val f base (CoreToFullSsa.programLink p) = some code ∧
+      LiftSsaExt.function (.ofProgram p) f base (CoreToFullSsa.programLink p) = some code ∧
       point.pc = base + offset ∧ code[offset]? = some row := by
   unfold LiftSsaExt.program at linked
   split at linked
@@ -112,7 +112,7 @@ theorem extended_fetch_function {p : ssa.SsaProgram} {external : Exports}
 extended linker. The function and its rows come from the production lowering. -/
 def LinkedFunctionRows (p : ssa.SsaProgram) : Prop :=
   ∀ f base code, CoreToFullSsa.ModuleFunctionAt p f base →
-    LiftSsaExt.function p.atom_table.val f base (CoreToFullSsa.programLink p) = some code →
+    LiftSsaExt.function (.ofProgram p) f base (CoreToFullSsa.programLink p) = some code →
     ∀ offset row, code[offset]? = some row → (lowerBlock row (base + offset)).isSome
 
 theorem representable_of_linked_function_rows {p : ssa.SsaProgram} {external : Exports}

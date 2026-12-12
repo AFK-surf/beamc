@@ -94,6 +94,55 @@ pub fn linear_check(
     mf: &PhysMachFunction,
     match_ctx: &[u64],
 ) -> LinearVerdict {
+    let mut cert = None;
+    linear_check_cert(prog, fi, target, mf, match_ctx, &mut cert)
+}
+
+/// The certified build's gate: `linear_check` produces the certificate, and the function is
+/// accepted on `cert::check_func_cert`'s verdict alone. A certificate the small checker refuses
+/// is a mismatch (the generator and the checker disagree; nothing is proved).
+pub fn linear_check_certified(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    match_ctx: &[u64],
+) -> LinearVerdict {
+    let mut cert = None;
+    let v = linear_check_cert(prog, fi, target, mf, match_ctx, &mut cert);
+    match v {
+        LinearVerdict::Accepted(stats) => match &cert {
+            Some(c) => match crate::mach_verify::cert::check_func_cert(prog, fi, target, mf, c) {
+                Ok(()) => LinearVerdict::Accepted(stats),
+                Err(e) => LinearVerdict::Mismatch {
+                    why: crate::mach_verify::cert::why_text(e.why),
+                    pc: 0,
+                    block: 0,
+                    instr: e.row,
+                },
+            },
+            None => LinearVerdict::Mismatch {
+                why: "no certificate",
+                pc: 0,
+                block: 0,
+                instr: 0,
+            },
+        },
+        other => other,
+    }
+}
+
+/// `linear_check`, also producing on `Accepted` the certificate of the walk (`cert`). The
+/// certificate is untrusted: the certified build accepts the function on
+/// `cert::check_func_cert`'s verdict alone.
+pub fn linear_check_cert(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    match_ctx: &[u64],
+    cert: &mut Option<crate::mach_verify::cert::FuncCert>,
+) -> LinearVerdict {
     let low = &prog.functions[fi];
     let f = &low.ssa;
     let ri = reg_info(target);
@@ -199,12 +248,17 @@ pub fn linear_check(
     };
     let mut mx = Mx::new(low, &prog.functions, match_ctx, mf, &prog.atom_table, target, locs, lv);
     match run(&mut mx) {
-        Ok(()) => LinearVerdict::Accepted(LinearStats {
+        Ok(()) => {
+            *cert = Some(crate::mach_verify::cert::FuncCert {
+                rows: mx.cert_rows.clone(),
+            });
+            LinearVerdict::Accepted(LinearStats {
             steps: mx.steps,
             templates: mx.templates,
             uses: mx.uses,
             absent: mx.absent,
-        }),
+            })
+        }
         Err(e) => mismatch(e),
     }
 }
@@ -286,6 +340,7 @@ fn entry_contract(mx: &mut Mx, st: &matcher::AState, params: &[crate::ssa::ValId
 }
 
 fn walk_labelled(mx: &mut Mx, b: usize) -> Result<(), Fail> {
+    mx.ovr_st = None;
     if mx.walked[b] {
         let w = mx.new_walk(mx.label_at[b] as usize, mx.block_state(b), b as u32);
         return Err(fail("block reached both by label and by fall-through", &w));

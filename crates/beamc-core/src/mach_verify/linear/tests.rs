@@ -148,8 +148,9 @@ fn f0_functions() -> Vec<SsaFunction> {
                 0,
                 vec![ValId(0)],
                 vec![reds.clone(), SsaInstr::ConstAtom { dst: ValId(1), atom_id: 5 }],
+                // The class is the `exceptionClass` tag (1 throw, 2 error, 3 exit).
                 SsaTerm::Raise {
-                    class: crate::abi::encode_atom(7),
+                    class: 2,
                     reason: ValId(1),
                 },
             )],
@@ -1063,4 +1064,81 @@ fn tail_calls_beyond_the_argument_registers_are_uncovered() {
         ),
         Some("TailCallDirect")
     ));
+}
+
+/// Every function `linear_check` accepts gets a certificate that `check_func_cert` accepts,
+/// and the certified gate agrees with `linear_check`.
+#[test]
+fn certificates_of_accepted_functions_check() {
+    use crate::mach_verify::cert::check_func_cert;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let w = super::linear_check_certified(&prog, i, t, &mf, &no_mctx(&prog));
+                assert_eq!(v.accepted(), w.accepted(), "fn {i} on {t:?}: {v:?} / {w:?}");
+                if v.accepted() {
+                    let c = cert.expect("accepted without a certificate");
+                    assert_eq!(check_func_cert(&prog, i, t, &mf, &c), Ok(()), "fn {i} on {t:?}");
+                } else {
+                    assert!(cert.is_none(), "fn {i} on {t:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The certificate is untrusted: a tampered one is refused.
+#[test]
+fn tampered_certificates_are_rejected() {
+    use crate::mach_verify::cert::{check_func_cert, VLoc, NONE};
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let bad = |d: &crate::mach_verify::cert::FuncCert, what: &str| {
+                    assert!(check_func_cert(&prog, i, t, &mf, d).is_err(), "{what}: fn {i} on {t:?}");
+                };
+                // A missing row.
+                let mut d = c.clone();
+                d.rows.resize(d.rows.len() - 1, d.rows[0].clone());
+                bad(&d, "missing row");
+                // No boundary at the entry row.
+                let mut d = c.clone();
+                d.rows[0].op_at = NONE;
+                bad(&d, "no entry boundary");
+                // The entry row starting past the function's ops. (One op late can be right:
+                // where the entry moves end and the first row's moves begin is not fixed.)
+                let mut d = c.clone();
+                d.rows[0].op_at = mf.ops.len() as u32 + 1;
+                bad(&d, "entry past the ops");
+                // A return point where the table has none.
+                let mut d = c.clone();
+                d.rows[0].ret_op_at = 0;
+                bad(&d, "return point");
+                // Every location of a value replaced by an immediate no op puts there.
+                for r in 0..c.rows.len() {
+                    if c.rows[r].loc.is_empty() {
+                        continue;
+                    }
+                    let mut d = c.clone();
+                    for e in d.rows[r].loc.iter_mut() {
+                        e.loc = VLoc::Imm(0xdead_beef_0000_0003);
+                    }
+                    bad(&d, "forged locations");
+                }
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
 }

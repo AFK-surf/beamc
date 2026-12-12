@@ -214,7 +214,7 @@ theorem make_fun_instruction {program : LiftSsaExt.Program} {core : ssa.SsaProgr
     (resolved : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
     (signatureAt : (CoreToFullSsa.programLink core).funs callee.mod_atom.val id.val =
       some ⟨calleePc, signature⟩) (width : signature.captures = free.val.length) :
-    program.lowerInstr core.atom_table.val f base entry (.MakeFun dst id free) (CoreToFullSsa.programLink core) =
+    program.lowerInstr (.ofProgram core) f base entry (.MakeFun dst id free) (CoreToFullSsa.programLink core) =
       some (.reference (.prim ⟨.makeFun (.local callee.mod_atom.val id.val signature.arity),
         free.val.map (CoreToFullSsa.operand entry), [CoreToFullSsa.slot entry dst], none⟩)) := by
   apply LiftSsaExt.Program.lower_reference

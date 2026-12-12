@@ -21,7 +21,7 @@ private theorem linked_receive_pair {core : ssa.SsaProgram} {external : Exports}
     (member : f ∈ core.functions.val) (placed : CoreToFullSsa.ModuleFunctionAt core f base)
     (entryAt : f.blocks.val.head? = some entry) (sourceAt : f.blocks.val[row]? = some source)
     (present : source.instrs.val[index]? = some instruction) (last : source.instrs.val.length = index + 1)
-    (lowered : instr core.atom_table.val f base entry.params.val instruction (CoreToFullSsa.programLink core) =
+    (lowered : instr (.ofProgram core) f base entry.params.val instruction (CoreToFullSsa.programLink core) =
       some body)
     (loweredTail : termBlock f base entry.params.val source.term (CoreToFullSsa.programLink core) = some tail) :
     let p := Program.extended tables rows

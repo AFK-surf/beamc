@@ -39,7 +39,7 @@ theorem bifFailure_callBif {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.
   simp [CoreToFullSsa.bifFailure, LiftSsaExt.continuation_some found empty]
 
 /-- `instrExt` on a `CallBif` whose edge is not a handler block. -/
-theorem instrExt_callBif_failure {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_callBif_failure {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
     {dst : ssa.ValId} {m n : U32} {args : alloc.vec.Vec ssa.ValId} {edge : ssa.BlockId}
     {target : ssa.SsaBlock}
@@ -52,7 +52,7 @@ theorem instrExt_callBif_failure {names : List String} {f : ssa.SsaFunction} {ba
   exact bifFailure_callBif found empty
 
 /-- `LiftSsaExt.instr` on the same row: the same block, as a reference row. -/
-theorem instr_callBif_failure {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instr_callBif_failure {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
     {dst : ssa.ValId} {m n : U32} {args : alloc.vec.Vec ssa.ValId} {edge : ssa.BlockId}
     {target : ssa.SsaBlock}

@@ -145,6 +145,15 @@ pub struct Mx<'a> {
     scratch: Vec<bool>,
     seen: Vec<bool>,
     root_slot: Vec<bool>,
+    /// The certificate this walk produces (untrusted: `cert::check_func_cert` decides), by
+    /// FullSsa row; the first row of each block; the walk order (for the rank).
+    pub cert_rows: Vec<crate::mach_verify::cert::RowCert>,
+    pub row_base: Vec<u32>,
+    pub seq: u32,
+    /// Where the moves consumed since the last other op began, and the state there (`None`:
+    /// no such moves): the next rows start there.
+    pub ovr_pc: usize,
+    pub ovr_st: Option<AState>,
 }
 
 /// Work allowed per op of the function (plus a constant): linear cost, fail closed beyond.
@@ -338,6 +347,11 @@ impl<'a> Mx<'a> {
             scratch: Vec::new(),
             seen: Vec::new(),
             root_slot: Vec::new(),
+            cert_rows: Vec::new(),
+            row_base: Vec::new(),
+            seq: 0,
+            ovr_pc: 0,
+            ovr_st: None,
         };
         if mx.slot_limit > 0 {
             mx.nslots = (mx.slot_limit / 8) as usize;
@@ -350,7 +364,141 @@ impl<'a> Mx<'a> {
         mx.alias.resize(mx.f.val_types.len(), NONE);
         mx.scratch.resize(mx.f.val_types.len(), false);
         mx.seen.resize(mx.f.val_types.len(), false);
+        let mut n = 0u32;
+        let mut b = 0;
+        while b < mx.f.blocks.len() {
+            mx.row_base.push(n);
+            n += mx.f.blocks[b].instrs.len() as u32 + 1;
+            b += 1;
+        }
+        let blank = crate::mach_verify::cert::RowCert {
+            op_at: NONE,
+            ret_op_at: NONE,
+            loc: Vec::new(),
+            loc_across: Vec::new(),
+            rank: 0,
+        };
+        mx.cert_rows.resize(n as usize, blank);
         mx
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The certificate (untrusted).
+    // -----------------------------------------------------------------------------------
+
+    /// Values live at row `k` of block `b` (ascending): the terminator's uses, a jump target's
+    /// live-in values and parameters, less the destinations of the instructions from `k` on.
+    fn live_at(&self, b: usize, k: usize) -> Vec<ValId> {
+        let blk = &self.f.blocks[b];
+        let mut live: Vec<ValId> = Vec::new();
+        match &blk.term {
+            SsaTerm::Jump { target, args } => {
+                live = crate::lower_rt::union_sorted(&live, args_sorted(args).as_slice());
+                let t = target.0 as usize;
+                if t < self.f.blocks.len() {
+                    live = crate::lower_rt::union_sorted(&live, self.lv.live_in(t));
+                }
+            }
+            SsaTerm::Return(vs) => live = args_sorted(vs),
+            SsaTerm::Raise { reason, .. } => live.push(*reason),
+            SsaTerm::TailCallBif { args, .. } | SsaTerm::TailCallDirect { args, .. } => {
+                live = args_sorted(args)
+            }
+            _ => {}
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < live.len() {
+            let mut defined_later = false;
+            let mut j = k;
+            while j < blk.instrs.len() {
+                if let Some((d, _)) = const_word(self.f, &blk.instrs[j]) {
+                    if d == live[i] {
+                        defined_later = true;
+                    }
+                }
+                j += 1;
+            }
+            if !defined_later {
+                out.push(live[i]);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Where the state keeps `v`: an immediate for a constant, else its home, a GPR, a slot.
+    fn cert_loc(&self, st: &AState, v: ValId) -> Option<crate::mach_verify::cert::VLoc> {
+        use crate::mach_verify::cert::VLoc;
+        let c = self.canon(v.0) as usize;
+        if self.konst_ok[c] {
+            return Some(VLoc::Imm(self.konst[c]));
+        }
+        if self.konst_ok[v.0 as usize] {
+            return Some(VLoc::Imm(self.konst[v.0 as usize]));
+        }
+        let mut found: Option<VLoc> = None;
+        let homes = [self.locs[v.0 as usize], self.locs[c]];
+        let mut h = 0;
+        while h < 2 && found.is_none() {
+            match homes[h] {
+                Some(PhysLoc::Reg(r)) => {
+                    if self.holds(st.regs[r as usize & 63], v) {
+                        found = Some(VLoc::Reg(r));
+                    }
+                }
+                Some(PhysLoc::SpillSlot(o)) => {
+                    if st.framed && o >= 0 && self.holds(slot_get(&st.slots, o), v) {
+                        found = Some(VLoc::Slot(o as u32));
+                    }
+                }
+                None => {}
+            }
+            h += 1;
+        }
+        let mut r = 0;
+        while r < 32 && found.is_none() {
+            if self.holds(st.regs[r], v) {
+                found = Some(VLoc::Reg(r as u8));
+            }
+            r += 1;
+        }
+        let mut s = 0;
+        while st.framed && s < st.slots.len() && found.is_none() {
+            if self.holds(st.slots[s], v) {
+                found = Some(VLoc::Slot(8 * s as u32));
+            }
+            s += 1;
+        }
+        found
+    }
+
+    /// Record row `k` of block `b` at the walk's cursor (`op_at`, `loc`, `rank`). The first row
+    /// of a block entered by fall-through starts where its jump row started.
+    fn record(&mut self, w: &Walk, b: usize, k: usize) {
+        let i = self.row_base[b] as usize + k;
+        if i >= self.cert_rows.len() || self.cert_rows[i].op_at != NONE {
+            return;
+        }
+        // A row starts where the moves consumed since the last other op began: a template's
+        // trailing moves belong to the next row with code (the row that reads them).
+        let (pc, st) = match &self.ovr_st {
+            Some(s0) => (self.ovr_pc, s0.clone()),
+            None => (w.pc, w.st.clone()),
+        };
+        let live = self.live_at(b, k);
+        let mut loc = Vec::new();
+        let mut j = 0;
+        while j < live.len() {
+            if let Some(l) = self.cert_loc(&st, live[j]) {
+                loc.push(crate::mach_verify::cert::LocEntry { id: live[j].0, loc: l });
+            }
+            j += 1;
+        }
+        self.cert_rows[i].op_at = pc as u32;
+        self.cert_rows[i].loc = loc;
+        self.cert_rows[i].rank = NONE - 1 - self.seq;
+        self.seq += 1;
     }
 
     /// Labels (each bound at most once), constants, safepoint table offsets, elision fact.
@@ -985,6 +1133,7 @@ impl<'a> Mx<'a> {
 
     /// Consume the op at the cursor.
     fn take(&mut self, w: &mut Walk) -> MachOp {
+        self.ovr_st = None;
         self.covered[w.pc] = true;
         self.steps += 1;
         let op = self.mf.ops[w.pc].clone();
@@ -1136,9 +1285,16 @@ impl<'a> Mx<'a> {
                 }
                 Ok(()) => {
                     let op = self.mf.ops[w.pc].clone();
+                    let before = w.st.clone();
                     match self.try_move(&mut w.st, &op) {
                         Ok(true) => {
-                            self.take(w);
+                            if self.ovr_st.is_none() {
+                                self.ovr_pc = w.pc;
+                                self.ovr_st = Some(before);
+                            }
+                            self.covered[w.pc] = true;
+                            self.steps += 1;
+                            w.pc += 1;
                             any = true;
                         }
                         Ok(false) => going = false,
@@ -1663,6 +1819,7 @@ impl<'a> Mx<'a> {
         let mut res = Ok(());
         while k < n && res.is_ok() {
             w.k = k as u32;
+            self.record(w, b, k);
             match classify_instr(self.f, &self.f.blocks[b].instrs[k]) {
                 Some(form) => {
                     res = self.run_template(
@@ -1681,6 +1838,7 @@ impl<'a> Mx<'a> {
         }
         res?;
         w.k = n as u32;
+        self.record(w, b, n);
         let form = match classify_term(
             self.f,
             self.atoms,
@@ -1738,6 +1896,20 @@ impl<'a> Mx<'a> {
         }
         Ok(())
     }
+}
+
+/// `vs` ascending, without repeats.
+#[allow(clippy::vec_init_then_push)]
+fn args_sorted(vs: &[ValId]) -> Vec<ValId> {
+    let mut out: Vec<ValId> = Vec::new();
+    let mut i = 0;
+    while i < vs.len() {
+        let mut one = Vec::new();
+        one.push(vs[i]);
+        out = crate::lower_rt::union_sorted(&out, &one);
+        i += 1;
+    }
+    out
 }
 
 fn csr_is_root(roots: &[crate::abi::StackMapRoot], idx: i16) -> bool {

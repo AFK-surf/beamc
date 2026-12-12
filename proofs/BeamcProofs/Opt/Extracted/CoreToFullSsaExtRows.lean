@@ -115,7 +115,7 @@ private theorem primitiveBlock_ext_targets {f : ssa.SsaFunction} {base pc : Nat}
         exact Or.inr (failureIn _ hl)
 
 /-- Every target of an extended row produced by `instrExt` lies in the function. -/
-theorem instrExt_ext_targets {names : List String} {f : ssa.SsaFunction} {base pc : Nat}
+theorem instrExt_ext_targets {names : ExtCtx} {f : ssa.SsaFunction} {base pc : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i : ssa.SsaInstr}
     {body : ExtBlock}
     (resumeIn : ∀ r, resume = some r → ∃ b blk, f.blocks.val[b]? = some blk ∧ r.target = blockPc f base b)
@@ -259,7 +259,7 @@ theorem instr_call_protectable {f : ssa.SsaFunction} {base : Nat} {entry : List 
   | _ => simp [callEdge] at edge
 
 /-- A call with an exception edge becomes a caught call on its success path. -/
-theorem instrExt_caughtCall {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_caughtCall {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i ordinary : ssa.SsaInstr}
     {e : ssa.BlockId} {call : Term} {handler : ExceptionTarget}
     (edge : callEdge i = some (ordinary, e))
@@ -279,7 +279,7 @@ theorem exec_caughtCall (runtime : Runtime World) (p : Program) (s : State World
 
 /-! ## Landings -/
 
-theorem instrExt_landing {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_landing {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} (kind : HandlerKind)
     (dsts args : alloc.vec.Vec ssa.ValId) (empty : args.val = []) :
     instrExt names f base entry (.Prim dsts (match kind with
@@ -303,12 +303,12 @@ theorem exec_landing (runtime : Runtime World) (p : Program) (s : State World)
 
 /-! ## Raise -/
 
-theorem primExt_raise {names : List String} {tag : U64} {cls : ExcClass}
+theorem primExt_raise {names : ExtCtx} {tag : U64} {cls : ExcClass}
     (decoded : exceptionClass tag = some cls) : primExt names (.Raise tag) = some (.raise cls) := by
   simp [primExt, prim, decoded]
 
 /-- A fixed-class raise with a handler edge becomes a caught primitive. -/
-theorem instrExt_raise_caught {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_raise_caught {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {tag : U64} {cls : ExcClass}
     {e : ssa.BlockId} {row : ssa.SsaBlock} {handler : ExceptionTarget}
     {dsts args : alloc.vec.Vec ssa.ValId}
@@ -322,7 +322,7 @@ theorem instrExt_raise_caught {names : List String} {f : ssa.SsaFunction} {base 
     found, empty, primitiveBlock, target]
 
 /-- A fixed-class raise without a failure edge throws. -/
-theorem instrExt_raise_uncaught {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_raise_uncaught {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {tag : U64} {cls : ExcClass}
     {reason : ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
     (decoded : exceptionClass tag = some cls) (one : args.val = [reason]) :

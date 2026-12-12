@@ -808,7 +808,7 @@ theorem linked_reduction_header {core : ssa.SsaProgram} {external : Exports}
   obtain ⟨base, _, body, _, translated, _, fetch, _⟩ :=
     LiftSsaExt.linked_block projection installed placed check
   have same := (LiftSsaExt.Program.lower_reference
-    (target := target) (names := core.atom_table.val) (f := f) (base := base)
+    (target := target) (names := .ofProgram core) (f := f) (base := base)
     (entry := _ ) (link := CoreToFullSsa.programLink core)
     (instruction := .RedsCheck cost) rfl rfl).symm.trans translated
   rw [← Option.some.inj same] at fetch

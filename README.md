@@ -203,6 +203,12 @@ this.
 - It has no dead-function or literal pruning, and no function masks, so objects are larger.
 
 **Rejected with an error**
+- **Every `--certified` build, for now.** The selection validator (`mach_verify::linear`) is
+  not wired into the certified build yet, so the Mach the selector and its peephole produce is
+  neither proved nor checked there. Until it is, `--certified` is refused. For internal
+  measurements only (tests, rejection statistics, corpus gates),
+  `BEAMC_CERTIFIED_WITHOUT_SELECTION_CHECK=1` runs the certified path anyway. Such a build is
+  not certified, and a line on stderr says so.
 - **Wide operations (stage 101).** `split_wide_ops` has no merged proof, so `lower_rt` rejects
   a function with wide operations ("certified build: wide operations are not lowered (stage
   101)") and the whole program fails. In OTP 29.1.2 that is 31 functions in 26 modules,

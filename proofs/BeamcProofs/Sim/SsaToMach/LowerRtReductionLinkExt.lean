@@ -79,7 +79,7 @@ private theorem handlers_of_placement {g g' : ssa.SsaFunction} {base base' : Nat
   cases paired <;> first | exact fun _ => rfl | exact stripHandlers
 
 /-- A kept wait stays the last instruction of its row. -/
-private theorem resume_kept {names : List String} {g g' : ssa.SsaFunction} {base base' : Nat}
+private theorem resume_kept {names : CoreToFullSsa.ExtCtx} {g g' : ssa.SsaFunction} {base base' : Nat}
     {entry : List ssa.ValId} {link link' : CoreToFullSsa.Link} {b row : ssa.SsaBlock}
     {bits : Nat → Bool} {index : Nat} {i : ssa.SsaInstr} {block : FullSsa.Block}
     (moved : ReferenceRelocation place g g' base base' link link')
@@ -179,7 +179,7 @@ theorem function_relocated_ext (stripHandlers : ∀ e, handlerAt (strip policy f
     (before : programExt p external = some source) {m : Nat} {g g' : ssa.SsaFunction}
     {base base' : Nat} (location : (g, base) ∈ moduleLayout p m)
     (paired : FunctionPlacement (edit).replacement (g, base) (g', base')) :
-    ∃ rows, CoreToFullSsa.functionExt (replaceFunction p slot (strip policy f)).atom_table.val g' base'
+    ∃ rows, CoreToFullSsa.functionExt (.ofProgram (replaceFunction p slot (strip policy f))) g' base'
       (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) = some rows := by
   obtain ⟨inProgram, moduleEq⟩ := member_of_placement location
   subst moduleEq
@@ -197,7 +197,7 @@ theorem function_relocated_ext (stripHandlers : ∀ e, handlerAt (strip policy f
     | some entry =>
       rw [h, Option.map_some] at firstParams
       exact ⟨entry, rfl, Option.some.inj firstParams⟩
-  have names : (replaceFunction p slot (strip policy f)).atom_table.val = old.names := by
+  have names : CoreToFullSsa.ExtCtx.ofProgram (replaceFunction p slot (strip policy f)) = old.names := by
     rw [oldNames]; rfl
   rw [names]
   have source_row : ∀ {row : Nat} {b' : ssa.SsaBlock}, g'.blocks.val[row]? = some b' →

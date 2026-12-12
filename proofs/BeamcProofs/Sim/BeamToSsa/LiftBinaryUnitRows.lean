@@ -153,10 +153,10 @@ private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa
   let branchRow : LiftSsaExt.Block := .reference (.control (.condBr (operand flag) ⟨3, []⟩ ⟨4, []⟩))
   let yesRow : LiftSsaExt.Block := .reference (.control (.retMany [operand yesValue]))
   let noRow : LiftSsaExt.Block := .reference (.control (.retMany [operand noValue]))
-  have loweredStart : LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (start input context) link =
+  have loweredStart : LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val (start input context) link =
       some initRow := rfl
   have loweredTest :
-      LiftSsaExt.instr core.atom_table.val fn 0 entry.params.val (test.instruction context flag) link =
+      LiftSsaExt.instr (.ofProgram core) fn 0 entry.params.val (test.instruction context flag) link =
         some testRow := by
     cases test with
     | unit => rfl
@@ -172,15 +172,15 @@ private theorem guarded_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa
     simp [CoreToFullSsa.function, blocks, CoreToFullSsa.block, instrs, rejectedTest]
   have loweredBranch : LiftSsaExt.termBlock fn 0 entry.params.val entry.term link =
       some branchRow := rfl
-  have entryCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link entry =
+  have entryCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link entry =
       some [initRow, testRow, branchRow] := by
     unfold_lift block
     simp [instrs, loweredStart, loweredTest, loweredBranch]
-  have yesCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link yes =
+  have yesCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link yes =
       some [yesRow] := rfl
-  have noCode : (liftLowering block) core.atom_table.val fn 0 entry.params.val link no =
+  have noCode : (liftLowering block) (.ofProgram core) fn 0 entry.params.val link no =
       some [noRow] := rfl
-  have lowered : LiftSsaExt.function core.atom_table.val fn 0 link = some code := by
+  have lowered : LiftSsaExt.function (.ofProgram core) fn 0 link = some code := by
     simp [LiftSsaExt.function, blocks, entryCode, yesCode, noCode, code, initRow, testRow, branchRow, yesRow, noRow]
   have coverage (offset : Nat) (row : LiftSsaExt.Block) (fetched : code[offset]? = some row) :
       (lowerBlock row offset).isSome := by

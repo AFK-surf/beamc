@@ -570,7 +570,7 @@ theorem BoxedFunctions.of_program {prog : BeamcCore.Lift.beam.BeamProgram} {core
 
 /-- Projection keeps the ordinary call and annotates it with the installed
 exception target. A protected call needs the extended target program. -/
-private theorem lowered_call {program : LiftSsaExt.Program} {names : List String} {f : ssa.SsaFunction}
+private theorem lowered_call {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
     {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {id : ssa.FuncId}
     {args dsts : alloc.vec.Vec ssa.ValId} {handler : Option ssa.BlockId} {body : LiftSsaExt.Block}
     (lowered : program.lowerInstr names f base entry (.CallDirect dsts id args handler) link = some body) :
@@ -653,7 +653,7 @@ private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : Fra
     (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length]? = some (.CallDirect dsts id args handler)) :
     ∃ installed body, (installed = none ↔ handler = none) ∧
       site.row.instrs.val[site.offset]? = some (.CallDirect dsts id args installed) ∧
-      program.lowerInstr core.atom_table.val site.fn site.base site.entry.params.val
+      program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
         (.CallDirect dsts id args installed) (CoreToFullSsa.programLink core) = some body ∧
       program.fetch t.point = some body := by
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=

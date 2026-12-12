@@ -20,7 +20,7 @@ open Spec FullMachine FullSsa
 set_option maxHeartbeats 1000000 in
 /-- An uncaught production primitive outside the domain of `instr` becomes
 the lowered row of its `FullSsa` primitive. -/
-theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_prim_uncaught {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {op : ssa.PrimOp}
     {dsts args : alloc.vec.Vec ssa.ValId} {translated : ExtPrim} {operands : List Operand}
     (notOld : prim op = none) (notBif : ∀ k m n, op ≠ .Bif k m n)
@@ -40,6 +40,7 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
   case IsTaggedTuple => simp [testPrim] at notTest
   case IsFunctionArity => simp [testPrim] at notTest
   case IsNativeRecord => simp [testPrim] at notTest
+  case IsRecordAccessible scope => cases scope <;> simp [testPrim] at notTest
   case TypeTest t =>
     cases t <;> first
       | (simp [testPrim] at notTest; done)
@@ -49,7 +50,7 @@ theorem instrExt_prim_uncaught {names : List String} {f : ssa.SsaFunction} {base
 /-- A production primitive outside the domain of `instr`, with an ordinary
 failure edge (none, or a parameterless block that is not a handler), becomes
 the lowered row of its `FullSsa` primitive with that failure continuation. -/
-theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_prim_lowered {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {op : ssa.PrimOp}
     {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId} {failure : Option Nat}
     {translated : ExtPrim} {operands : List Operand}
@@ -86,6 +87,7 @@ theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base 
   case IsTaggedTuple => simp [testPrim] at notTest
   case IsFunctionArity => simp [testPrim] at notTest
   case IsNativeRecord => simp [testPrim] at notTest
+  case IsRecordAccessible scope => cases scope <;> simp [testPrim] at notTest
   case TypeTest t =>
     cases t <;> first
       | (simp [testPrim] at notTest; done)
@@ -93,7 +95,7 @@ theorem instrExt_prim_lowered {names : List String} {f : ssa.SsaFunction} {base 
   all_goals simp [lowered, exit, plain]
 
 /-- An arity test with an ordinary failure edge. -/
-theorem instrExt_testArity_fail {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_testArity_fail {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {n : U32}
     {dsts args : alloc.vec.Vec ssa.ValId} {e : ssa.BlockId} {target : ssa.SsaBlock}
     (found : f.blocks.val[e.val]? = some target) (empty : target.params.val = [])
@@ -107,7 +109,7 @@ theorem instrExt_testArity_fail {names : List String} {f : ssa.SsaFunction} {bas
       lowerPrimitive, boxed]
 
 /-- A timeout check with an ordinary failure edge. -/
-theorem instrExt_checkTimeout_fail {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_checkTimeout_fail {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
     {dsts args : alloc.vec.Vec ssa.ValId} {e : ssa.BlockId} {target : ssa.SsaBlock}
     (found : f.blocks.val[e.val]? = some target) (empty : target.params.val = [])
@@ -119,7 +121,7 @@ theorem instrExt_checkTimeout_fail {names : List String} {f : ssa.SsaFunction} {
     CoreToFullSsa.Internal.continuation, found, empty, primitiveBlock, exceptionTarget, ordinary,
     lowerPrimitive]
 
-theorem instrExt_makeCons {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_makeCons {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {dst head tail : ssa.ValId} :
     instrExt names f base entry (.MakeCons dst head tail) link resume =
       some (.ext (.primitive .makeCons [operand entry head, operand entry tail] [slot entry dst] none)) := by
@@ -152,59 +154,96 @@ theorem exec_extPrimitive_failed (runtime : Runtime World) (p : Program) (s : St
 
 /-! ## The primitives -/
 
-theorem primExt_cmp {names : List String} {kind : ssa.CmpOp} :
-    primExt names (.Cmp kind) = some (.comparison names (extCmp kind)) := rfl
+theorem primExt_cmp {names : ExtCtx} {kind : ssa.CmpOp} :
+    primExt names (.Cmp kind) = some (.comparison names.names (extCmp kind)) := rfl
 
-theorem primExt_isAtom {names : List String} : primExt names (.TypeTest .Atom) = some .isAtom := rfl
-theorem primExt_isTuple {names : List String} : primExt names (.TypeTest .Tuple) = some .isTuple := rfl
-theorem primExt_isMap {names : List String} : primExt names (.TypeTest .Map) = some .isMap := rfl
-theorem primExt_isCons {names : List String} :
+theorem primExt_isAtom {names : ExtCtx} : primExt names (.TypeTest .Atom) = some .isAtom := rfl
+theorem primExt_isTuple {names : ExtCtx} : primExt names (.TypeTest .Tuple) = some .isTuple := rfl
+theorem primExt_isMap {names : ExtCtx} : primExt names (.TypeTest .Map) = some .isMap := rfl
+theorem primExt_isCons {names : ExtCtx} :
     primExt names (.TypeTest .NonEmptyList) = some .isCons := rfl
-theorem primExt_isNil {names : List String} : primExt names (.TypeTest .Nil) = some .isNil := rfl
+theorem primExt_isNil {names : ExtCtx} : primExt names (.TypeTest .Nil) = some .isNil := rfl
 
-theorem primExt_bsTestTail {names : List String} {width : U64} :
+theorem primExt_bsTestTail {names : ExtCtx} {width : U64} :
     primExt names (.BsTestTail width) = some (.bsTestTail width.val) := rfl
 
-theorem primExt_bsEnsureExactly {names : List String} {width : U64} :
+theorem primExt_bsEnsureExactly {names : ExtCtx} {width : U64} :
     primExt names (.BsEnsureExactly width) = some (.bsTestTail width.val) := rfl
 
-theorem primExt_bsTestUnit {names : List String} {unit : U32} :
+theorem primExt_bsTestUnit {names : ExtCtx} {unit : U32} :
     primExt names (.BsTestUnit unit) = some (.reference (.bsEnsureAtLeast 0 unit.val false)) := rfl
 
 /-- An integer skip ignores the flag word. -/
-theorem primExt_bsSkipInteger {names : List String} {unit flags : U32} :
+theorem primExt_bsSkipInteger {names : ExtCtx} {unit flags : U32} :
     primExt names (.BsSkip .Integer unit flags) = some (.bsSkipInteger unit.val) := rfl
 
 /-- A binary read ignores the flag word. -/
-theorem primExt_bsGetBinary {names : List String} {unit flags : U32} :
+theorem primExt_bsGetBinary {names : ExtCtx} {unit flags : U32} :
     primExt names (.BsGet .Binary unit flags) = some (.reference (.bsGetBinary unit.val)) := rfl
 
 /-- An integer read takes its byte order and signedness from the flag word.
 Native order is little-endian. -/
-theorem primExt_bsGetInteger {names : List String} {unit flags : U32} :
+theorem primExt_bsGetInteger {names : ExtCtx} {unit flags : U32} :
     primExt names (.BsGet .Integer unit flags) =
       some (.reference (.bsGetInteger unit.val (flagEndian flags) (flags.val.testBit 2))) := rfl
 
 /-- A new writable binary is the empty construction. Its size operand is dropped. -/
-theorem primitiveWithOperands_bsInitWritable {names : List String} {args : List Operand} :
+theorem primitiveWithOperands_bsInitWritable {names : ExtCtx} {args : List Operand} :
     primitiveWithOperands names .BsInitWritable args = some (.reference (.bsCreateBin []), []) := rfl
 
 /-- The legacy NIF marker is a no-op row. -/
-theorem instrExt_nifStart_legacy {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_nifStart_legacy {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
     {dsts args : alloc.vec.Vec ssa.ValId} (noDsts : dsts.val = []) (noArgs : args.val = []) :
     instrExt names f base entry (.Prim dsts .NifStart args none) link resume =
       some (.prim ⟨.discard, [.constant .nil], [], none⟩) := by
   simp [instrExt, callEdge, instr, prim, noDsts, noArgs]
 
-theorem primExt_bsCreateBin {names : List String} {unit : U32}
+theorem primExt_bsCreateBin {names : ExtCtx} {unit : U32}
     {descriptors : alloc.vec.Vec ssa.BsSegment} {segments : List BinSegment}
     (encoded : descriptors.val.mapM createBinSegment = some segments) :
     primExt names (.BsCreateBin unit descriptors) = some (.reference (.bsCreateBin segments)) := by
   simp [primExt, prim, encoded]
 
+/-- `get_record_field` reads the named field of the record the reference names. -/
+theorem primExt_getRecordField {names : ExtCtx} {record : ssa.RecordRef} {field : U32} :
+    primExt names (.GetRecordField record field) =
+      some (.reference (.getRecordField (recordRef record) field.val)) := by
+  simp [primExt, prim]
+
+/-- A record update ignores the id (OTP `erl_update_native_record`). -/
+theorem primExt_putRecord_update {names : ExtCtx} {record : ssa.RecordRef}
+    {keys : alloc.vec.Vec U32} :
+    primExt names (.PutRecord record false keys) =
+      some (.reference (.updateNativeRecord (keys.val.map (·.val)))) := by
+  simp [primExt, prim, putRecordExt]
+
+/-- A local creation takes the declaration of `(M, N)` whether exported or not. -/
+theorem primExt_putRecord_local {names : ExtCtx} {r : ssa.RecordName}
+    {keys : alloc.vec.Vec U32} {layout : RecordLayout}
+    (declared : names.layout r.mod_atom.val r.name_atom.val = some (some layout)) :
+    primExt names (.PutRecord (.Local r) true keys) =
+      some (.reference (.putRecord layout true (keys.val.map (·.val)))) := by
+  simp [primExt, prim, putRecordExt, declared]
+
+/-- An external creation takes the exported declaration of `(M, N)`, if any. -/
+theorem primExt_putRecord_external {names : ExtCtx} {r : ssa.RecordName}
+    {keys : alloc.vec.Vec U32} {layout : Option RecordLayout}
+    (declared : names.layout r.mod_atom.val r.name_atom.val = some layout) :
+    primExt names (.PutRecord (.External r) true keys) =
+      some (.reference (.createRecord (layout.filter (·.visibility == .exportedFields))
+        r.mod_atom.val r.name_atom.val (keys.val.map (·.val)))) := by
+  simp [primExt, prim, putRecordExt, declared]
+
+theorem testPrim_isRecordAccessible_external :
+    testPrim (.IsRecordAccessible .External) = some (.typeTest (.recordAccessible none)) := rfl
+
+theorem testPrim_isRecordAccessible_module {m : U32} :
+    testPrim (.IsRecordAccessible (.Module m)) = some (.typeTest (.recordAccessible (some m.val))) :=
+  rfl
+
 /-- A construction with a UTF segment drops that segment's size operand. -/
-theorem primitiveWithOperands_utf {names : List String} {unit : U32}
+theorem primitiveWithOperands_utf {names : ExtCtx} {unit : U32}
     {descriptors : alloc.vec.Vec ssa.BsSegment} {args : List Operand}
     {segments : List BinSegment} {operands : List Operand}
     (plain : descriptors.val.mapM createBinSegment = none)
@@ -251,7 +290,7 @@ theorem eval_isMap (runtime : Runtime World) (caller : Nat) (process : Process W
 
 /-- A production Boolean test becomes a `test` row of its reference primitive,
 in the representation of its destination, with an ordinary failure edge. -/
-theorem instrExt_test {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem instrExt_test {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {op : ssa.PrimOp}
     {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId} {failure : Option Nat}
     {test : Prim} {boxed : Bool}
@@ -270,6 +309,9 @@ theorem instrExt_test {names : List String} {f : ssa.SsaFunction} {base : Nat}
   case TypeTest t =>
     cases t <;> simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested <;> subst tested <;>
       cases fail <;> simp_all [instrExt, callEdge, instr, prim, testPrim]
+  case IsRecordAccessible scope =>
+    cases scope <;> simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested <;>
+      subst tested <;> cases fail <;> simp_all [instrExt, callEdge, instr, prim, testPrim]
   all_goals simp only [testPrim, reduceCtorEq, Option.some.injEq] at tested
   all_goals
     subst tested
@@ -283,5 +325,43 @@ theorem boolRep_term {f : ssa.SsaFunction} {dst : ssa.ValId}
 theorem boolRep_bool {f : ssa.SsaFunction} {dst : ssa.ValId}
     (typed : f.val_types.val[dst.val]? = some .Bool) : boolRep f [dst] = some false := by
   simp [boolRep, typed]
+
+/-! ## Native records -/
+
+theorem primExt_putRecord {ctx : ExtCtx} {record : ssa.RecordRef} {create : Bool}
+    {keys : alloc.vec.Vec U32} :
+    primExt ctx (.PutRecord record create keys) =
+      (putRecordExt ctx record create (keys.val.map (·.val))).map .reference := rfl
+
+/-- An update ignores the id, as OTP's `erl_update_native_record` and the source's
+`updateNativeRecord` do. -/
+theorem putRecordExt_update {ctx : ExtCtx} {record : ssa.RecordRef} {keys : List Nat} :
+    putRecordExt ctx record false keys = some (.updateNativeRecord keys) := rfl
+
+/-- A local creation uses its module's own declaration, exported or not. -/
+theorem putRecordExt_local {ctx : ExtCtx} {r : ssa.RecordName} {keys : List Nat}
+    {layout : RecordLayout} (declared : ctx.layout r.mod_atom.val r.name_atom.val = some (some layout)) :
+    putRecordExt ctx (.Local r) true keys = some (.putRecord layout true keys) := by
+  simp [putRecordExt, declared]
+
+/-- An external `{M, N}` creation uses the exported declaration of `(M, N)`; an undeclared or
+unexported one raises `{badrecord, {M, N}}` (`createRecord none`). -/
+theorem putRecordExt_external {ctx : ExtCtx} {r : ssa.RecordName} {keys : List Nat}
+    {layout : Option RecordLayout} (declared : ctx.layout r.mod_atom.val r.name_atom.val = some layout) :
+    putRecordExt ctx (.External r) true keys =
+      some (.createRecord (layout.filter (·.visibility == .exportedFields)) r.mod_atom.val
+        r.name_atom.val keys) := by
+  simp [putRecordExt, declared]
+
+/-- The anonymous id `'_'` only updates (`lift.rs` never creates by it). -/
+theorem putRecordExt_any_create {ctx : ExtCtx} {keys : List Nat} :
+    putRecordExt ctx .Any true keys = none := rfl
+
+/-- An undeclared record has no layout; a declaration with untranslatable defaults has none
+either, so its creation row is not translated. -/
+theorem ExtCtx.layout_undeclared {ctx : ExtCtx} {m n : Nat}
+    (none_found : ctx.records.find? (fun r => r.mod_atom.val == m && r.name_atom.val == n) = none) :
+    ctx.layout m n = some none := by
+  simp [ExtCtx.layout, none_found]
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

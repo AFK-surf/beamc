@@ -46,6 +46,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      skip: ${{ steps.check-paths.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -138,6 +140,32 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ steps.check-cargo-cache.outputs.cache-primary-key }}
+
+  # Its own job and timeout: `check` already runs close to its time limit.
+  verify-check:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Restore Cargo registry and build artifacts
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+          restore-keys: |
+            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-v2-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-check-v2-${{ runner.os }}-
+      - name: verify_encoded mutation check (fixtures, x86-64 / AArch64 / macOS AArch64; any escape fails)
+        run: cargo run -q -p beamc-bench --bin beamc-verify-check -- tests/fixtures
 
   # The same test suite natively on Linux AArch64, a first-class target with its own backend:
   # the AArch64 runs of the tests (`common::Aarch64Runner`) are native here, where on x86-64

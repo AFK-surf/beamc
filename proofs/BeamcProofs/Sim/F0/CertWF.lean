@@ -113,7 +113,7 @@ structure FuncCert.WellFormed (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (
   /-- The `FullSsa` rows are the full-form lowering (`programExt`). -/
   loweredInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ blk resume,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt p.atom_table.val fc.fn fc.base fc.entry ins (programLink p) resume = some blk
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk
   loweredTerm : ∀ pc term, fc.TermAt pc term → ∃ blk,
     (code.blocks fc.modAtom)[pc]? = some blk ∧
       termBlockExt fc.fn fc.base fc.entry term (programLink p) pc = some blk
@@ -160,7 +160,7 @@ variable {arch : Arch} {prog : Prog} {p : ssa.SsaProgram} {code : Program} {g : 
 theorem instr_row (wf : fc.WellFormed arch prog p code g) {pc : Nat} {ins : ssa.SsaInstr}
     (at_ : fc.InstrAt pc ins) :
     ∃ blk resume, (code.blocks fc.modAtom)[pc]? = some blk ∧
-      instrExt p.atom_table.val fc.fn fc.base fc.entry ins (programLink p) resume = some blk :=
+      instrExt (.ofProgram p) fc.fn fc.base fc.entry ins (programLink p) resume = some blk :=
   wf.loweredInstr pc ins at_
 
 /-- The `FullSsa` row of a certified terminator is its lowering. -/

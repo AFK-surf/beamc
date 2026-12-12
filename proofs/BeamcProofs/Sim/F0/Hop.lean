@@ -77,7 +77,7 @@ theorem boundary_flight {tails : Prop}
       ⟨cost, ops, moves, k, iat, rok, coldOk, rk⟩ |
       ⟨target, args, b, empty, tat, hb, jok, nodup, typedEdge, rk⟩ |
       ⟨vs, v, tat, hv, rok⟩ |
-      ⟨tag, reason, tat, rok⟩ |
+      ⟨tag, reason, cls0, tat, hc0, rok⟩ |
       ⟨m, f, args, tat, rok, f0, builtin⟩) |
       ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩
     · obtain ⟨blk, resume, row, lowered⟩ := wf.instr_row iat
@@ -95,7 +95,8 @@ theorem boundary_flight {tails : Prop}
       exact flight_return ok.toHopCore at_ row rok
     · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
       obtain ⟨cls, hc, rfl⟩ := lowered_raise lowered
-      exact flight_raise ok.toHopCore erased hHalt hTrace at_ row (rok cls hc)
+      obtain rfl : cls0 = cls := Option.some.inj (hc0.symm.trans hc)
+      exact flight_raise ok.toHopCore erased hHalt hTrace at_ row rok
     · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
       rw [lowered_tail lowered] at row
       exact flight_tail ok.toHopCore erased hHalt at_ row rok f0 builtin

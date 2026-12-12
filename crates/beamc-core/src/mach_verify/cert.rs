@@ -1,0 +1,1589 @@
+//! `check_func_cert`: the small checker of the certified build (VERIFY-LINEAR-ROWS).
+//!
+//! The certificate is the Lean `MachRel.FuncCert` of one Mach function (`op_at`, `ret_op_at`,
+//! `loc`, `loc_across`, one entry per FullSsa row of the function) plus the `rank` of `F0Rows`.
+//! `fn`, `modAtom`, `base` and `entry` are not in it: they are the program's.
+//!
+//! `check_func_cert` reads only the certificate and the real program (`LowProgram`, the final
+//! `PhysMachFunction`). Each check is a one-to-one mirror of a Lean definition, named after it:
+//! `*RowOk` (`proofs/BeamcProofs/Sim/F0/*.lean`), `RowCert` / `EntryCert`
+//! (`Sim/F0/HopRows.lean`), `TailRowCert` (`Sim/F0/TailDirectRow.lean`) and the decidable
+//! fields of `Cert.WellFormed` (`Sim/F0/CertWF.lean`). Every existential of a `*RowOk` is
+//! resolved here, never certified: by the next boundary (`op_at`) or as the maximal run of
+//! moves up to the next non-move op. The unproved abstract interpreter `linear_check` only
+//! produces certificates; the certified build accepts a function on this verdict alone.
+
+// Aeneas-subset style: plain `%`, explicit comparisons, `if` inside `match` arms.
+#![allow(clippy::manual_is_multiple_of, clippy::manual_range_contains, clippy::collapsible_match)]
+
+use crate::abi::{
+    encode_atom, encode_small, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_NIL,
+    TERM_THE_NON_VALUE,
+};
+use crate::abi_names::native_thunk::NativeThunk;
+use crate::lower_rt::LowProgram;
+use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym};
+use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::Target;
+
+/// No boundary / no return point.
+pub const NONE: u32 = u32::MAX;
+
+/// `MachRel.VLoc`: `.at (.reg r)`, `.at (.slot off)`, `.imm w`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VLoc {
+    Reg(u8),
+    Slot(u32),
+    Imm(u64),
+}
+
+/// One `(id, location)` pair of `FuncCert.loc` / `FuncCert.locAcross` at a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocEntry {
+    pub id: u32,
+    pub loc: VLoc,
+}
+
+/// The certificate of FullSsa row `base + i` of the function (`i` its index in `rows`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowCert {
+    /// `FuncCert.opAt`: the Mach op where the row's instance starts (`NONE`: none).
+    pub op_at: u32,
+    /// `FuncCert.retOpAt` (`NONE`). No form of the table has a return point yet: must be `NONE`.
+    pub ret_op_at: u32,
+    /// `FuncCert.loc`: ascending ids, one location each.
+    pub loc: alloc::vec::Vec<LocEntry>,
+    /// `FuncCert.locAcross`. Must be empty (no return point).
+    pub loc_across: alloc::vec::Vec<LocEntry>,
+    /// `F0Rows`' rank.
+    pub rank: u32,
+}
+
+/// `MachRel.FuncCert` of one Mach function, by FullSsa row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FuncCert {
+    pub rows: alloc::vec::Vec<RowCert>,
+}
+
+/// Why a certificate is rejected (fail closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CertReject {
+    /// A reason code: `why_text(why)`.
+    pub why: u16,
+    pub row: u32,
+}
+
+/// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
+/// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
+const WHY: [&str; 56] = [
+    "not a silent row",
+    "constant row not typed",
+    "silent row with code",
+    "silent row: rank does not decrease",
+    "silent row without a next row",
+    "silent row locations",
+    "reds_check: rank does not decrease",
+    "reds_check with its decrement",
+    "elided reds_check",
+    "jump to no block",
+    "jump parameters",
+    "jump argument type",
+    "jump target without a boundary",
+    "jump edge ops",
+    "jump moves",
+    "empty jump: rank does not decrease",
+    "jump target row",
+    "jump locations",
+    "return of other than one term",
+    "returned value without a location",
+    "return frame exit",
+    "return template",
+    "raise class",
+    "raise reason / frame",
+    "raise helper call",
+    "raise frame exit",
+    "raise reason without a location",
+    "raise template",
+    "tail_mfa: not an F0 builtin",
+    "tail_mfa: not packable",
+    "tail_mfa call",
+    "tail_mfa frame exit",
+    "tail_mfa template",
+    "tail_direct: no such function",
+    "tail_direct: callee",
+    "tail_direct: self tail call",
+    "tail_direct: arguments",
+    "tail_direct: argument type",
+    "tail_direct frame exit",
+    "tail_direct template",
+    "no certificate row",
+    "row without a boundary",
+    "return point in a table without calls",
+    "location",
+    "instruction row without a next row",
+    "flowInstr",
+    "usesTerm",
+    "jump target",
+    "flowEdge",
+    "terminator outside the table",
+    "no such function",
+    "function header",
+    "certificate rows",
+    "labels",
+    "parity",
+    "entry",
+];
+
+/// The text of reason code `why`.
+pub fn why_text(why: u16) -> &'static str {
+    if why >= 1 && (why as usize) <= WHY.len() {
+        WHY[why as usize - 1]
+    } else {
+        "unknown"
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// `Arch` (`Sim/MachEv.lean`, `Arch.x86` / `Arch.a64`).
+// ---------------------------------------------------------------------------------------------
+
+/// The fields of the Lean `Arch` the rows read.
+#[derive(Debug, Clone)]
+pub struct ArchC {
+    pub sp: u8,
+    pub ret: u8,
+    pub ctx: u8,
+    pub heap: u8,
+    /// `raReg` (`NO_REG`: none).
+    pub ra: u8,
+    pub ra_push: u32,
+    /// `lr.isSome`.
+    pub lr: bool,
+    pub c_args: alloc::vec::Vec<u8>,
+    pub csrs: alloc::vec::Vec<u8>,
+}
+
+const NO_REG: u8 = u8::MAX;
+const X86_CARGS: [u8; 6] = [7, 6, 2, 1, 8, 9];
+const X86_CSRS: [u8; 3] = [3, 5, 12];
+const A64_CARGS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+const A64_CSRS: [u8; 7] = [19, 20, 21, 22, 23, 24, 25];
+
+pub fn arch_of(t: Target) -> ArchC {
+    match t {
+        Target::LinuxX86_64 => ArchC {
+            sp: 4,
+            ret: 0,
+            ctx: 15,
+            heap: 13,
+            ra: NO_REG,
+            ra_push: 8,
+            lr: false,
+            c_args: X86_CARGS.to_vec(),
+            csrs: X86_CSRS.to_vec(),
+        },
+        Target::LinuxAArch64 | Target::MacOSAArch64 => ArchC {
+            sp: 31,
+            ret: 0,
+            ctx: 28,
+            heap: 26,
+            ra: 30,
+            ra_push: 0,
+            lr: true,
+            c_args: A64_CARGS.to_vec(),
+            csrs: A64_CSRS.to_vec(),
+        },
+    }
+}
+
+/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`).
+pub const STACK_GUARD: u64 = 18560;
+
+/// `pinned arch` (`Moves.lean`): SP, `ctx`, the heap top, the return-address register.
+fn pinned(a: &ArchC, r: u8) -> bool {
+    r == a.sp || r == a.ctx || r == a.heap || (a.ra != NO_REG && r == a.ra)
+}
+
+fn is_gpr(r: u8) -> bool {
+    r < 32
+}
+
+fn contains_u8(rs: &[u8], r: u8) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < rs.len() {
+        if rs[i] == r {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// `(prog.saved arch g).length`: the CSRs the mask selects.
+fn nsaved(a: &ArchC, mask: u8) -> u64 {
+    let mut i = 0;
+    let mut n = 0u64;
+    while i < a.csrs.len() && i < 8 {
+        if (mask >> i) & 1 == 1 {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// `saveBytes arch prog g`.
+fn save_bytes(a: &ArchC, mf: &PhysMachFunction) -> u64 {
+    let lr = if a.lr { 1 } else { 0 };
+    8 * (nsaved(a, mf.saved_csr_mask) + lr)
+}
+
+// ---------------------------------------------------------------------------------------------
+// `Src`, `back`, `movesSrc` (`Moves.lean`).
+// ---------------------------------------------------------------------------------------------
+
+/// `Src`: where a word came from at the start of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Src {
+    Reg(u8),
+    Slot(u64),
+    Ctxw(u64),
+    Imm(u64),
+    None,
+}
+
+/// `Src.ofVLoc`.
+pub fn src_of_vloc(l: VLoc) -> Src {
+    match l {
+        VLoc::Reg(r) => Src::Reg(r),
+        VLoc::Slot(o) => Src::Slot(o as u64),
+        VLoc::Imm(w) => Src::Imm(w),
+    }
+}
+
+/// `off.bv.signExtend 64`.
+fn sext(off: i32) -> u64 {
+    off as i64 as u64
+}
+
+/// `apart o o'`: the words at `o` and `o'` do not overlap (as naturals).
+fn apart(o: u64, o2: u64) -> bool {
+    (o <= u64::MAX - 8 && o + 8 <= o2) || (o2 <= u64::MAX - 8 && o2 + 8 <= o)
+}
+
+/// `back arch op l`: the source, before `op`, of location `l` after it.
+pub fn back(a: &ArchC, op: &MachOp, l: Src) -> Src {
+    match (op, l) {
+        (MachOp::MovRR { dst, src }, Src::Reg(r)) => {
+            if *dst == r {
+                Src::Reg(*src)
+            } else {
+                Src::Reg(r)
+            }
+        }
+        (MachOp::MovRI { dst, imm }, Src::Reg(r)) => {
+            if *dst == r {
+                Src::Imm(*imm)
+            } else {
+                Src::Reg(r)
+            }
+        }
+        (MachOp::Load { dst, base, off }, Src::Reg(r)) => {
+            if *dst == r {
+                if *base == a.sp {
+                    Src::Slot(sext(*off))
+                } else {
+                    Src::Ctxw(sext(*off))
+                }
+            } else {
+                Src::Reg(r)
+            }
+        }
+        (MachOp::Store { src, base, off }, Src::Slot(o)) => {
+            if *base == a.sp {
+                if o == sext(*off) {
+                    Src::Reg(*src)
+                } else if apart(o, sext(*off)) {
+                    Src::Slot(o)
+                } else {
+                    Src::None
+                }
+            } else {
+                Src::Slot(o)
+            }
+        }
+        (MachOp::Store { src, base, off }, Src::Ctxw(o)) => {
+            if *base == a.sp {
+                Src::Ctxw(o)
+            } else if o == sext(*off) {
+                Src::Reg(*src)
+            } else if apart(o, sext(*off)) {
+                Src::Ctxw(o)
+            } else {
+                Src::None
+            }
+        }
+        _ => l,
+    }
+}
+
+/// `movesSrc arch ops[from..to] l` (`foldr back`: the last move first).
+pub fn moves_src(a: &ArchC, ops: &[MachOp], from: usize, to: usize, l: Src) -> Src {
+    let mut s = l;
+    let mut i = to;
+    while i > from {
+        i -= 1;
+        s = back(a, &ops[i], s);
+    }
+    s
+}
+
+/// A move op (`MovRR` / `MovRI` / `Load` / `Store`), whatever its operands.
+fn is_move(op: &MachOp) -> bool {
+    matches!(
+        op,
+        MachOp::MovRR { .. } | MachOp::MovRI { .. } | MachOp::Load { .. } | MachOp::Store { .. }
+    )
+}
+
+/// The end of the maximal run of moves from op `k`.
+fn moves_end(ops: &[MachOp], k: usize) -> usize {
+    let mut i = k;
+    let mut run = true;
+    while i < ops.len() && run {
+        if is_move(&ops[i]) {
+            i += 1;
+        } else {
+            run = false;
+        }
+    }
+    i
+}
+
+/// The function-level facts a check reads.
+pub struct Fx {
+    pub a: ArchC,
+    pub f: SsaFunction,
+    pub mf: PhysMachFunction,
+    pub frame: u64,
+    pub save: u64,
+    /// The op index of each label (`NONE`: unbound).
+    pub label_at: alloc::vec::Vec<u32>,
+    /// The first row of each block (relative to `base`): `blockPc f base b - base`.
+    pub block_row: alloc::vec::Vec<u32>,
+    pub cert: FuncCert,
+}
+
+impl Fx {
+    /// `SlotIn arch prog g o`.
+    fn slot_in(&self, o: u64) -> bool {
+        self.frame < (1u64 << 31) && o <= u64::MAX - 8 - self.save && o + 8 + self.save <= self.frame
+    }
+
+    /// `XOff abi o`: `o` is the `ctx` offset of an x register.
+    fn x_off(&self, o: u64) -> bool {
+        let base = CTX_OFF_X_REGS as u64;
+        o >= base && (o - base) % 8 == 0 && (o - base) / 8 < CTX_X_REG_COUNT as u64
+    }
+
+    /// `SrcOk arch abi prog g`.
+    fn src_ok(&self, s: Src) -> bool {
+        match s {
+            Src::Slot(o) => self.slot_in(o),
+            Src::Ctxw(o) => self.x_off(o),
+            _ => true,
+        }
+    }
+
+    /// `AddrOk arch abi prog g b off`.
+    fn addr_ok(&self, b: u8, off: i32) -> bool {
+        (b == self.a.sp && self.slot_in(sext(off))) || (b == self.a.ctx && self.x_off(sext(off)))
+    }
+
+    /// `MoveOk arch abi prog g op`.
+    fn move_ok(&self, op: &MachOp) -> bool {
+        match op {
+            MachOp::MovRR { dst, src } => is_gpr(*dst) && is_gpr(*src) && !pinned(&self.a, *dst),
+            MachOp::MovRI { dst, .. } => is_gpr(*dst) && !pinned(&self.a, *dst),
+            MachOp::Load { dst, base, off } => {
+                is_gpr(*dst) && is_gpr(*base) && !pinned(&self.a, *dst) && self.addr_ok(*base, *off)
+            }
+            MachOp::Store { src, base, off } => is_gpr(*src) && is_gpr(*base) && self.addr_ok(*base, *off),
+            _ => false,
+        }
+    }
+
+    /// `∀ op ∈ ops[from..to], MoveOk`.
+    fn moves_ok(&self, from: usize, to: usize) -> bool {
+        let mut i = from;
+        let mut ok = to <= self.mf.ops.len();
+        while ok && i < to {
+            if !self.move_ok(&self.mf.ops[i]) {
+                ok = false;
+            }
+            i += 1;
+        }
+        ok
+    }
+
+    fn msrc(&self, from: usize, to: usize, l: Src) -> Src {
+        moves_src(&self.a, &self.mf.ops, from, to, l)
+    }
+
+    /// `LabelAt ops l k`.
+    fn label_at_is(&self, l: u32, k: usize) -> bool {
+        (l as usize) < self.label_at.len() && self.label_at[l as usize] as usize == k
+            && self.label_at[l as usize] != NONE
+    }
+
+    /// The op of a label (`NONE`: unbound).
+    fn label_pos(&self, l: u32) -> u32 {
+        if (l as usize) < self.label_at.len() {
+            self.label_at[l as usize]
+        } else {
+            NONE
+        }
+    }
+
+    fn op(&self, k: usize) -> Option<MachOp> {
+        if k < self.mf.ops.len() {
+            Some(self.mf.ops[k].clone())
+        } else {
+            None
+        }
+    }
+
+    /// `ExitOps prog g ops p k`: the `k`, if any.
+    fn exit_ops(&self, p: usize) -> Option<usize> {
+        if self.frame == 0 {
+            Some(p)
+        } else {
+            match self.op(p) {
+                Some(MachOp::FrameExit { frame }) => {
+                    if frame as u64 == self.frame {
+                        Some(p + 1)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+    }
+
+    fn row(&self, i: usize) -> Option<RowCert> {
+        if i < self.cert.rows.len() {
+            Some(self.cert.rows[i].clone())
+        } else {
+            None
+        }
+    }
+
+    /// `fc.opAt pc` (`NONE`: none).
+    fn op_at(&self, i: usize) -> u32 {
+        match self.row(i) {
+            Some(r) => r.op_at,
+            None => NONE,
+        }
+    }
+
+    fn rank(&self, i: usize) -> u32 {
+        match self.row(i) {
+            Some(r) => r.rank,
+            None => 0,
+        }
+    }
+
+    /// `fc.loc pc id`.
+    fn loc(&self, i: usize, id: u32) -> Option<VLoc> {
+        match self.row(i) {
+            Some(r) => find_loc(&r.loc, id),
+            None => None,
+        }
+    }
+
+    /// `SsaSym.TyIs fc.fn id ty`.
+    fn ty_is(&self, id: ValId, ty: ValType) -> bool {
+        (id.0 as usize) < self.f.val_types.len() && self.f.val_types[id.0 as usize] == ty
+    }
+}
+
+/// The location of `id` in an ascending list (`None`: absent).
+pub fn find_loc(ls: &[LocEntry], id: u32) -> Option<VLoc> {
+    let mut lo = 0usize;
+    let mut hi = ls.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if ls[mid].id < id {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo < ls.len() && ls[lo].id == id {
+        Some(ls[lo].loc)
+    } else {
+        None
+    }
+}
+
+fn ty_of(f: &SsaFunction, id: ValId) -> Option<ValType> {
+    if (id.0 as usize) < f.val_types.len() {
+        Some(f.val_types[id.0 as usize])
+    } else {
+        None
+    }
+}
+
+fn contains_val(vs: &[ValId], v: u32) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < vs.len() {
+        if vs[i].0 == v {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The position of `v` in `vs` (`NONE`: absent).
+fn index_of(vs: &[ValId], v: u32) -> u32 {
+    let mut i = 0;
+    let mut at = NONE;
+    while i < vs.len() {
+        if vs[i].0 == v && at == NONE {
+            at = i as u32;
+        }
+        i += 1;
+    }
+    at
+}
+
+fn nodup(vs: &[ValId]) -> bool {
+    let mut i = 0;
+    let mut ok = true;
+    while i < vs.len() {
+        let mut j = i + 1;
+        while j < vs.len() {
+            if vs[i].0 == vs[j].0 {
+                ok = false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// `LocOk arch prog g l` (`CertWF.lean`).
+fn loc_ok(fx: &Fx, l: VLoc) -> bool {
+    match l {
+        VLoc::Slot(off) => {
+            let o = off as u64;
+            o % 8 == 0 && o + 8 + fx.save <= fx.frame && fx.frame < (1u64 << 31)
+        }
+        VLoc::Reg(r) => {
+            r != fx.a.sp && r != fx.a.ctx && r != fx.a.heap && (fx.a.ra == NO_REG || fx.a.ra != r)
+        }
+        VLoc::Imm(_) => true,
+    }
+}
+
+/// `MovesLocs arch abi prog g fc pc pc' moves avoid` with `avoid r = (r = avoid)`
+/// (`NO_REG`: avoid nothing).
+fn moves_locs(fx: &Fx, i: usize, i2: usize, from: usize, to: usize, avoid: u8) -> bool {
+    let r2 = match fx.row(i2) {
+        Some(r) => r,
+        None => return false,
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        let e = r2.loc[j];
+        let s = src_of_vloc(e.loc);
+        let avoid_ok = match s {
+            Src::Reg(r) => avoid == NO_REG || r != avoid,
+            _ => true,
+        };
+        let src = fx.msrc(from, to, s);
+        let here = match fx.loc(i, e.id) {
+            Some(l) => src == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.src_ok(s) && avoid_ok && here) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rows.
+// ---------------------------------------------------------------------------------------------
+
+/// `ImmFor fc.fn ins w` (`Silent.lean`).
+fn imm_for(f: &SsaFunction, ins: &SsaInstr, w: u64) -> bool {
+    match ins {
+        SsaInstr::ConstSmall { dst, val } => {
+            let as_term = match encode_small(*val) {
+                Some(e) => ty_of(f, *dst) == Some(ValType::Term) && w == e,
+                None => false,
+            };
+            as_term || (ty_of(f, *dst) == Some(ValType::I64) && w == *val as u64)
+        }
+        SsaInstr::ConstAtom { atom_id, .. } => w == encode_atom(*atom_id),
+        SsaInstr::ConstNil { .. } => w == TERM_NIL,
+        _ => false,
+    }
+}
+
+/// `SsaSym.RowTyped sigs fc.fn ins` for the constant rows.
+fn const_typed(f: &SsaFunction, ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::ConstSmall { dst, .. } => {
+            let t = ty_of(f, *dst);
+            t == Some(ValType::Term) || t == Some(ValType::I64)
+        }
+        SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst } => {
+            ty_of(f, *dst) == Some(ValType::Term)
+        }
+        _ => false,
+    }
+}
+
+fn const_dst(ins: &SsaInstr) -> Option<ValId> {
+    match ins {
+        SsaInstr::ConstSmall { dst, .. }
+        | SsaInstr::ConstAtom { dst, .. }
+        | SsaInstr::ConstNil { dst } => Some(*dst),
+        _ => None,
+    }
+}
+
+/// `SilentRowOk fc pc ins` and the rank (rows `line` / `const` of `RowCert`).
+fn silent_row(fx: &Fx, i: usize, ins: &SsaInstr) -> Result<(), u16> {
+    let dst = const_dst(ins);
+    let is_line = matches!(ins, SsaInstr::Line { .. });
+    if !is_line && dst.is_none() {
+        return Err(1);
+    }
+    if !is_line && !const_typed(&fx.f, ins) {
+        return Err(2);
+    }
+    if fx.op_at(i + 1) != fx.op_at(i) {
+        return Err(3);
+    }
+    if fx.rank(i + 1) >= fx.rank(i) {
+        return Err(4);
+    }
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return Err(5),
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        let e = r2.loc[j];
+        let is_dst = match dst {
+            Some(d) => d.0 == e.id,
+            None => false,
+        };
+        if is_dst {
+            // `imm`: the constant is `ENC c`, materialised at its uses.
+            match e.loc {
+                VLoc::Imm(w) => {
+                    if !imm_for(&fx.f, ins, w) {
+                        ok = false;
+                    }
+                }
+                _ => ok = false,
+            }
+        } else if fx.loc(i, e.id) != Some(e.loc) {
+            // `keep`.
+            ok = false;
+        }
+        j += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(6)
+    }
+}
+
+/// `CallCert arch prog tbl g pc c` for a callee that collects (every callee of the table).
+/// `align` is `arch.callAlign c`: 8 for the x86-64 runtime symbols a frameless function may call
+/// (`Yield`, `Raise`), else 16 (a thunk call; every AArch64 call).
+fn call_cert(fx: &Fx, k: usize, align: u32) -> bool {
+    let frameless_ok = fx.frame != 0 || fx.a.ra_push % align == 0;
+    frameless_ok && roots_after(fx, k + 1).is_some()
+}
+
+/// `arch.callAlign (.rt _)` for `Yield` and `Raise`: 8 on x86-64 (`ra_push` 8), 16 on AArch64.
+fn rt_align(a: &ArchC) -> u32 {
+    if a.ra_push == 8 {
+        8
+    } else {
+        16
+    }
+}
+
+/// `prog.stackRoots g k` (`rootsAt`): the roots of the safepoint of the call at op `k - 1`.
+/// Returns the safepoint's index.
+fn roots_after(fx: &Fx, k: usize) -> Option<usize> {
+    if k == 0 {
+        return None;
+    }
+    let sp = match fx.op(k - 1) {
+        Some(MachOp::CallFunc { safepoint, .. }) => safepoint,
+        Some(MachOp::CallRt { safepoint, .. }) => safepoint,
+        _ => return None,
+    };
+    if (sp as usize) < fx.mf.safepoints.len() {
+        Some(sp as usize)
+    } else {
+        None
+    }
+}
+
+/// `RootsInFrame arch prog g`: every frame-slot root of every call's StackMap row lies in the
+/// slot area.
+fn roots_in_frame(fx: &Fx) -> bool {
+    let mut s = 0;
+    let mut ok = true;
+    while s < fx.mf.safepoints.len() {
+        let rs = &fx.mf.safepoints[s].roots;
+        let mut j = 0;
+        while j < rs.len() {
+            if rs[j].loc_kind == crate::abi::GcLocKind::StackSlot {
+                let o = rs[j].reg_or_slot as i64;
+                if o < 0 || (o as u64) + 8 + fx.save > fx.frame {
+                    ok = false;
+                }
+            }
+            j += 1;
+        }
+        s += 1;
+    }
+    ok
+}
+
+/// `FLoc ∈ row` for a StackMap row.
+fn root_has(rs: &[crate::abi::StackMapRoot], slot: bool, n: u64) -> bool {
+    let mut j = 0;
+    let mut found = false;
+    while j < rs.len() {
+        let kind_ok = if slot {
+            rs[j].loc_kind == crate::abi::GcLocKind::StackSlot
+        } else {
+            rs[j].loc_kind == crate::abi::GcLocKind::PhysReg
+        };
+        if kind_ok && rs[j].reg_or_slot >= 0 && rs[j].reg_or_slot as u64 == n {
+            found = true;
+        }
+        j += 1;
+    }
+    found
+}
+
+/// An immediate word (`ImmStable`): a small integer, an atom, `[]` or `THE_NON_VALUE`.
+fn imm_stable(w: u64) -> bool {
+    w & 0x3 == 0x3
+}
+
+/// `CallSafe arch fc.fn row id c`.
+fn call_safe(fx: &Fx, rs: &[crate::abi::StackMapRoot], id: u32, c: Src) -> bool {
+    let term = fx.ty_is(ValId(id), ValType::Term);
+    match c {
+        Src::Imm(w) => !term || imm_stable(w),
+        Src::Reg(r) => {
+            let root = root_has(rs, false, r as u64);
+            contains_u8(&fx.a.csrs, r) && (if term { root } else { !root })
+        }
+        Src::Slot(o) => {
+            let root = root_has(rs, true, o);
+            o % 8 == 0 && (if term { root } else { !root })
+        }
+        _ => false,
+    }
+}
+
+/// `raFrame`: a call clobbers the AArch64 link register, so the function has a frame.
+fn ra_frame(fx: &Fx) -> bool {
+    fx.a.ra == NO_REG || fx.frame != 0
+}
+
+/// `RedsColdOk arch abi prog tbl g fc pc moves reds kc p` (`RedsCold.lean`).
+fn reds_cold(fx: &Fx, i: usize, k: usize, mend: usize, reds: u8, kc: usize, p: usize) -> bool {
+    let is_label = matches!(fx.op(kc), Some(MachOp::Label(_)));
+    let c1 = kc + 1;
+    let c1e = moves_end(&fx.mf.ops, c1);
+    let call_ok = matches!(fx.op(c1e), Some(MachOp::CallRt { sym: RtSym::Yield, .. }));
+    let c2 = c1e + 1;
+    let c2e = moves_end(&fx.mf.ops, c2);
+    let back_ok = match fx.op(c2e) {
+        Some(MachOp::Jmp { label }) => fx.label_at_is(label, p),
+        _ => false,
+    };
+    let rejoin_ok = matches!(fx.op(p), Some(MachOp::Label(_))) && fx.op_at(i + 1) == (p + 1) as u32;
+    if !(is_label
+        && fx.moves_ok(c1, c1e)
+        && call_ok
+        && fx.moves_ok(c2, c2e)
+        && back_ok
+        && rejoin_ok
+        && call_cert(fx, c1e, rt_align(&fx.a))
+        && roots_in_frame(fx)
+        && ra_frame(fx))
+    {
+        return false;
+    }
+    let rs = match roots_after(fx, c1e + 1) {
+        Some(sp) => &fx.mf.safepoints[sp].roots,
+        None => return false,
+    };
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return false,
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        let e = r2.loc[j];
+        let l2 = src_of_vloc(e.loc);
+        let c = fx.msrc(c2, c2e, l2);
+        let d = fx.msrc(c1, c1e, c);
+        let not_reds = match d {
+            Src::Reg(r) => r != reds,
+            _ => true,
+        };
+        let here = match fx.loc(i, e.id) {
+            Some(l) => fx.msrc(k, mend, d) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.src_ok(l2) && call_safe(fx, rs, e.id, c) && fx.src_ok(c) && fx.src_ok(d) && not_reds && here) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// `RedsRowOk` (both shapes), `RedsColdOk` for the full one, and the rank.
+fn reds_row(fx: &Fx, i: usize) -> Result<(), u16> {
+    let k = fx.op_at(i) as usize;
+    let next = fx.op_at(i + 1);
+    if next == fx.op_at(i) && fx.rank(i + 1) >= fx.rank(i) {
+        return Err(7);
+    }
+    let mend = moves_end(&fx.mf.ops, k);
+    // The decrement and its cold path.
+    if let (Some(MachOp::AluRI { op: AluOp::Sub, dst, imm: _ }), Some(MachOp::Jcc { cond: Cond::Le, label })) =
+        (fx.op(mend), fx.op(mend + 1))
+    {
+        let reds = dst;
+        let kc = fx.label_pos(label);
+        let back_ok = matches!(fx.op(mend + 2), Some(MachOp::Label(_)));
+        if is_gpr(reds)
+            && !pinned(&fx.a, reds)
+            && kc != NONE
+            && back_ok
+            && next == (mend + 3) as u32
+            && fx.moves_ok(k, mend)
+            && moves_locs(fx, i, i + 1, k, mend, reds)
+            && reds_cold(fx, i, k, mend, reds, kc as usize, mend + 2)
+        {
+            return Ok(());
+        }
+        return Err(8);
+    }
+    // Elided: the moves up to the next boundary.
+    if next != NONE && next as usize >= k && fx.moves_ok(k, next as usize) && moves_locs(fx, i, i + 1, k, next as usize, NO_REG) {
+        Ok(())
+    } else {
+        Err(9)
+    }
+}
+
+/// `EdgeOps ops p kt`, and whether the edge is a `Jmp` (`JmpEdge`).
+fn edge_ops(fx: &Fx, p: usize, kt: usize) -> Option<bool> {
+    if kt == p {
+        return Some(false);
+    }
+    match fx.op(p) {
+        Some(MachOp::Label(_)) => {
+            if kt == p + 1 {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        Some(MachOp::Jmp { label }) => {
+            let q = fx.label_pos(label);
+            if q != NONE && matches!(fx.op(q as usize), Some(MachOp::Label(_))) && kt == q as usize + 1 {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Argument `a` of a jump has the type of parameter `j` of block `target` (in bounds).
+fn arg_typed(fx: &Fx, target: usize, j: usize, a: ValId) -> bool {
+    if j >= fx.f.blocks[target].params.len() {
+        return false;
+    }
+    let p = fx.f.blocks[target].params[j];
+    match ty_of(&fx.f, a) {
+        Some(t) => ty_of(&fx.f, p) == Some(t),
+        None => false,
+    }
+}
+
+/// A location at the target's first row: the moves take it from the value's location here, or
+/// (a target parameter) from its argument's.
+fn jump_loc_ok(fx: &Fx, i: usize, target: usize, k: usize, m: usize, args: &[ValId], e: LocEntry) -> bool {
+    let s = src_of_vloc(e.loc);
+    if !fx.src_ok(s) {
+        return false;
+    }
+    let src = fx.msrc(k, m, s);
+    let at = index_of(&fx.f.blocks[target].params, e.id);
+    let id = if at == NONE {
+        e.id
+    } else if (at as usize) < args.len() {
+        args[at as usize].0
+    } else {
+        return false;
+    };
+    match fx.loc(i, id) {
+        Some(l) => src == src_of_vloc(l),
+        None => false,
+    }
+}
+
+/// `JumpRowOk` (with `empty` chosen) and the rest of the `jump` row of `RowCert`.
+fn jump_row(fx: &Fx, i: usize, target: usize, args: &[ValId]) -> Result<(), u16> {
+    if target >= fx.f.blocks.len() {
+        return Err(10);
+    }
+    if fx.f.blocks[target].params.len() != args.len() || !nodup(&fx.f.blocks[target].params) {
+        return Err(11);
+    }
+    // `Forall₂` typed edge: each argument has its parameter's type.
+    let mut j = 0;
+    let mut typed = true;
+    while j < args.len() {
+        if !arg_typed(fx, target, j, args[j]) {
+            typed = false;
+        }
+        j += 1;
+    }
+    if !typed {
+        return Err(12);
+    }
+    let tpc = fx.block_row[target] as usize;
+    let kt = fx.op_at(tpc);
+    if kt == NONE {
+        return Err(13);
+    }
+    let kt = kt as usize;
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    // The moves: the maximal run, or (fall-through into the target) up to its boundary.
+    let e0 = edge_ops(fx, mend, kt);
+    let in_run = kt >= k && kt <= mend;
+    let fall = match e0 {
+        None => in_run,
+        Some(_) => false,
+    };
+    let m = if fall { kt } else { mend };
+    let edge = if fall { Some(false) } else { e0 };
+    let jmp = match edge {
+        Some(e) => e,
+        None => return Err(14),
+    };
+    if !fx.moves_ok(k, m) {
+        return Err(15);
+    }
+    let empty = m == k && kt == k;
+    let _ = jmp;
+    if empty && fx.rank(tpc) >= fx.rank(i) {
+        return Err(16);
+    }
+    let r2 = match fx.row(tpc) {
+        Some(r) => r,
+        None => return Err(17),
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        if !jump_loc_ok(fx, i, target, k, m, args, r2.loc[j]) {
+            ok = false;
+        }
+        j += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(18)
+    }
+}
+
+/// `ReturnRowOk` (`Return.lean`).
+fn return_row(fx: &Fx, i: usize, vs: &[ValId]) -> Result<(), u16> {
+    if vs.len() != 1 || !fx.ty_is(vs[0], ValType::Term) {
+        return Err(19);
+    }
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let l = match fx.loc(i, vs[0].0) {
+        Some(l) => l,
+        None => return Err(20),
+    };
+    let kret = match fx.exit_ops(mend) {
+        Some(x) => x,
+        None => return Err(21),
+    };
+    if fx.moves_ok(k, mend)
+        && fx.msrc(k, mend, Src::Reg(fx.a.ret)) == src_of_vloc(l)
+        && matches!(fx.op(kret), Some(MachOp::Ret))
+    {
+        Ok(())
+    } else {
+        Err(22)
+    }
+}
+
+/// `RaiseRowOk` (`Raise.lean`) for `exceptionClass tag = some cls`.
+fn raise_row(fx: &Fx, i: usize, class: u64, reason: ValId) -> Result<(), u16> {
+    if class < 1 || class > 3 {
+        return Err(23);
+    }
+    if !fx.ty_is(reason, ValType::Term) || !ra_frame(fx) {
+        return Err(24);
+    }
+    let k = fx.op_at(i) as usize;
+    let pe = moves_end(&fx.mf.ops, k);
+    let call = match fx.op(pe) {
+        Some(MachOp::CallRt { sym: RtSym::Raise, .. }) => pe,
+        _ => return Err(25),
+    };
+    let post = call + 1;
+    let poste = moves_end(&fx.mf.ops, post);
+    // `post`, then optionally a shared tail: `Jmp l` to `Label l` at `q` and more moves (`tail`).
+    let (tail, taile) = match fx.op(poste) {
+        Some(MachOp::Jmp { label }) => {
+            let q = fx.label_pos(label);
+            if q != NONE && matches!(fx.op(q as usize), Some(MachOp::Label(_))) {
+                let t = q as usize + 1;
+                (t, moves_end(&fx.mf.ops, t))
+            } else {
+                (poste, poste)
+            }
+        }
+        _ => (poste, poste),
+    };
+    let kret = match fx.exit_ops(taile) {
+        Some(x) => x,
+        None => return Err(26),
+    };
+    let l = match fx.loc(i, reason.0) {
+        Some(l) => l,
+        None => return Err(27),
+    };
+    let a1 = fx.a.c_args[1];
+    let a2 = fx.a.c_args[2];
+    let cls_ok = fx.msrc(k, pe, Src::Reg(a1)) == Src::Imm(class);
+    // `R(0)` after both runs: the tail puts `THE_NON_VALUE` in it, or keeps it and so does `post`
+    // (or `post` puts `THE_NON_VALUE` in it). Without a tail this is the contiguous template's.
+    let nv = Src::Imm(TERM_THE_NON_VALUE);
+    let ret = Src::Reg(fx.a.ret);
+    let by_tail = fx.msrc(tail, taile, ret);
+    let by_post = fx.msrc(post, poste, ret);
+    let ret_ok = by_tail == nv || (by_tail == ret && (by_post == ret || by_post == nv));
+    if fx.moves_ok(k, pe)
+        && fx.moves_ok(post, poste)
+        && fx.moves_ok(tail, taile)
+        && matches!(fx.op(kret), Some(MachOp::Ret))
+        && cls_ok
+        && fx.msrc(k, pe, Src::Reg(a2)) == src_of_vloc(l)
+        && ret_ok
+        && call_cert(fx, call, rt_align(&fx.a))
+    {
+        Ok(())
+    } else {
+        Err(28)
+    }
+}
+
+/// `TailMfaRowOk` (`TailMfa.lean`): `tail_mfa` and its `cold_propagate`.
+fn tail_mfa_row(fx: &Fx, prog: &LowProgram, i: usize, m: u32, fu: u32, args: &[ValId]) -> Result<(), u16> {
+    // `F0Builtin (prog.atomName m) (prog.atomName f) args.length`.
+    let atoms = &prog.atom_table;
+    if (m as usize) >= atoms.len()
+        || (fu as usize) >= atoms.len()
+        || !crate::mach_verify::linear::table::f0_builtin(&atoms[m as usize], &atoms[fu as usize], args.len())
+    {
+        return Err(29);
+    }
+    let packed = match crate::mach_verify::linear::matcher::packed_mfa(m, fu, args.len()) {
+        Some(p) => p,
+        None => return Err(30),
+    };
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let thunk_ok = match fx.op(mend) {
+        Some(MachOp::CallFunc { func, .. }) => func == NativeThunk::ApplyMfaPacked.func_id(),
+        _ => false,
+    };
+    let cmp_ok = matches!(fx.op(mend + 1), Some(MachOp::CmpRI { a, imm: 0 }) if a == fx.a.ret);
+    let cold = match fx.op(mend + 2) {
+        Some(MachOp::Jcc { cond: Cond::Eq, label }) => fx.label_pos(label),
+        _ => NONE,
+    };
+    if !(thunk_ok && cmp_ok && cold != NONE) {
+        return Err(31);
+    }
+    let ktail = match fx.exit_ops(mend + 3) {
+        Some(x) => x,
+        None => return Err(32),
+    };
+    let tail_ok = matches!(fx.op(ktail), Some(MachOp::TailJmpInd { reg }) if reg == fx.a.ret);
+    let a1 = fx.a.c_args[1];
+    let packed_ok = fx.msrc(k, mend, Src::Reg(a1)) == Src::Imm(packed);
+    let mut j = 0;
+    let mut args_ok = args.len() <= CTX_X_REG_COUNT;
+    while args_ok && j < args.len() {
+        let off = (CTX_OFF_X_REGS as u64) + 8 * (j as u64);
+        let here = match fx.loc(i, args[j].0) {
+            Some(l) => fx.msrc(k, mend, Src::Ctxw(off)) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.ty_is(args[j], ValType::Term) && here) {
+            args_ok = false;
+        }
+        j += 1;
+    }
+    let c0 = cold as usize + 1;
+    let ce = moves_end(&fx.mf.ops, c0);
+    let kret = fx.exit_ops(ce);
+    let cold_ok = fx.moves_ok(c0, ce)
+        && fx.msrc(c0, ce, Src::Reg(fx.a.ret)) == Src::Imm(TERM_THE_NON_VALUE)
+        && match kret {
+            Some(x) => matches!(fx.op(x), Some(MachOp::Ret)),
+            None => false,
+        };
+    if fx.moves_ok(k, mend)
+        && tail_ok
+        && packed_ok
+        && args_ok
+        && cold_ok
+        && call_cert(fx, mend, 16)
+        && roots_in_frame(fx)
+        && ra_frame(fx)
+    {
+        Ok(())
+    } else {
+        Err(33)
+    }
+}
+
+/// `TailRowCert` / `TailDirectRowOk` (`TailDirectRow.lean`), with the selector's exclusion of
+/// the self tail call (`callee == f.id && entry_charged`: compiled as `Jmp 0`).
+fn tail_direct_row(fx: &Fx, prog: &LowProgram, i: usize, callee: u32, args: &[ValId]) -> Result<(), u16> {
+    let ci = callee as usize;
+    if ci >= prog.functions.len() {
+        return Err(34);
+    }
+    let cf = &prog.functions[ci].ssa;
+    if cf.id.0 != callee || cf.conv != CallConv::Boxed || cf.blocks.is_empty() {
+        return Err(35);
+    }
+    if callee == fx.f.id.0 && crate::mach_verify::linear::matcher::entry_charged(&fx.f) {
+        return Err(36);
+    }
+    let entry = &cf.blocks[0].params;
+    if args.len() != entry.len() || args.len() > fx.a.c_args.len() {
+        return Err(37);
+    }
+    let mut j = 0;
+    let mut typed = true;
+    while j < args.len() {
+        let ta = ty_of(&fx.f, args[j]);
+        if ta.is_none() || ta != ty_of(cf, entry[j]) {
+            typed = false;
+        }
+        j += 1;
+    }
+    if !typed {
+        return Err(38);
+    }
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let ktail = match fx.exit_ops(mend) {
+        Some(x) => x,
+        None => return Err(39),
+    };
+    let jump_ok = matches!(fx.op(ktail), Some(MachOp::TailJmpFunc { func }) if func == callee);
+    let mut j = 0;
+    let mut args_ok = true;
+    while j < args.len() {
+        let here = match fx.loc(i, args[j].0) {
+            Some(l) => fx.msrc(k, mend, Src::Reg(fx.a.c_args[j])) == src_of_vloc(l),
+            None => false,
+        };
+        if !here {
+            args_ok = false;
+        }
+        j += 1;
+    }
+    if fx.moves_ok(k, mend) && jump_ok && args_ok {
+        Ok(())
+    } else {
+        Err(40)
+    }
+}
+
+/// `ProbeOk` (`EntryProbe.lean`): the stack check at ops 0–4 and its `cold_grow`.
+fn probe_ok(fx: &Fx) -> bool {
+    let (s0, n) = match fx.op(0) {
+        Some(MachOp::Lea { dst, base, off }) => {
+            if base == fx.a.sp {
+                (dst, off)
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
+    };
+    let s1 = match fx.op(1) {
+        Some(MachOp::Load { dst, base, off }) => {
+            if base == fx.a.ctx && off == CTX_OFF_STACK_LIMIT {
+                dst
+            } else {
+                return false;
+            }
+        }
+        _ => return false,
+    };
+    let cmp_ok = matches!(fx.op(2), Some(MachOp::CmpRR { a, b }) if a == s0 && b == s1);
+    let kc = match fx.op(3) {
+        Some(MachOp::Jcc { cond: Cond::Ult, label }) => fx.label_pos(label),
+        _ => NONE,
+    };
+    let back_ok = matches!(fx.op(4), Some(MachOp::Label(_)));
+    if !(cmp_ok && kc != NONE && back_ok) {
+        return false;
+    }
+    let kc = kc as usize;
+    let grow_ok = matches!(fx.op(kc + 1), Some(MachOp::GrowStack { frame }) if fx.frame <= frame as u64);
+    let rejoin_ok = match fx.op(kc + 2) {
+        Some(MachOp::Jmp { label }) => fx.label_at_is(label, 4),
+        _ => false,
+    };
+    // `n = -nn` with `frame ≤ nn < 2^31`.
+    let nn = -(n as i64);
+    grow_ok
+        && rejoin_ok
+        && nn >= 0
+        && (nn as u64) >= fx.frame
+        && (nn as u64) < (1u64 << 31)
+        && is_gpr(s0)
+        && is_gpr(s1)
+        && !pinned(&fx.a, s0)
+        && !pinned(&fx.a, s1)
+        && !contains_u8(&fx.a.c_args, s0)
+        && !contains_u8(&fx.a.c_args, s1)
+        && s0 != s1
+}
+
+/// `EntryBodyOk arch abi prog g fc ops moves q`.
+fn entry_body(fx: &Fx, q: usize) -> bool {
+    let k0 = fx.op_at(0);
+    if k0 == NONE {
+        return false;
+    }
+    let k0 = k0 as usize;
+    let from = if fx.frame == 0 {
+        q
+    } else {
+        match fx.op(q) {
+            Some(MachOp::FrameEnter { frame }) => {
+                if frame as u64 == fx.frame {
+                    q + 1
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    };
+    if k0 < from || !fx.moves_ok(from, k0) {
+        return false;
+    }
+    let entry = &fx.f.blocks[0].params;
+    if !nodup(entry) {
+        return false;
+    }
+    let r0 = match fx.row(0) {
+        Some(r) => r,
+        None => return false,
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r0.loc.len() {
+        if !entry_loc_ok(fx, from, k0, r0.loc[j]) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// An entry parameter located at row 0 is in its argument register after the entry moves.
+fn entry_loc_ok(fx: &Fx, from: usize, k0: usize, e: LocEntry) -> bool {
+    let at = index_of(&fx.f.blocks[0].params, e.id);
+    if at == NONE {
+        return true;
+    }
+    let s = src_of_vloc(e.loc);
+    if (at as usize) >= fx.a.c_args.len() {
+        return false;
+    }
+    let r = fx.a.c_args[at as usize];
+    fx.src_ok(s) && fx.msrc(from, k0, s) == Src::Reg(r)
+}
+
+/// `EntryCert`: a leaf whose frame is within the guard, or the stack check at ops 0–4.
+fn entry_cert(fx: &Fx) -> bool {
+    (fx.frame <= STACK_GUARD && entry_body(fx, 0)) || (probe_ok(fx) && entry_body(fx, 5))
+}
+
+// ---------------------------------------------------------------------------------------------
+// `Cert.WellFormed` (the decidable fields) and the driver.
+// ---------------------------------------------------------------------------------------------
+
+/// `termUses term` has a location at the row, for the forms of the table.
+fn uses_term_ok(fx: &Fx, i: usize, t: &SsaTerm) -> bool {
+    match t {
+        SsaTerm::Jump { args, .. } => all_located(fx, i, args),
+        SsaTerm::Return(vs) => all_located(fx, i, vs),
+        SsaTerm::Raise { reason, .. } => fx.loc(i, reason.0).is_some(),
+        SsaTerm::TailCallBif { args, .. } => all_located(fx, i, args),
+        SsaTerm::TailCallDirect { args, .. } => all_located(fx, i, args),
+        _ => true,
+    }
+}
+
+fn all_located(fx: &Fx, i: usize, vs: &[ValId]) -> bool {
+    let mut j = 0;
+    let mut ok = true;
+    while j < vs.len() {
+        if fx.loc(i, vs[j].0).is_none() {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// The row's form (`RowCert`, `TailRowCert`) and the `Cert.WellFormed` fields at the row.
+fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result<(), u16> {
+    let blk = &fx.f.blocks[b];
+    let r = match fx.row(i) {
+        Some(r) => r,
+        None => return Err(41),
+    };
+    if r.op_at == NONE || r.op_at as usize >= fx.mf.ops.len() {
+        return Err(42);
+    }
+    if r.ret_op_at != NONE || !r.loc_across.is_empty() {
+        return Err(43);
+    }
+    // `locs`, and the list is ascending (a function).
+    let mut j = 0;
+    let mut locs_ok = true;
+    while j < r.loc.len() {
+        if !loc_ok(fx, r.loc[j].loc) || (j > 0 && r.loc[j - 1].id >= r.loc[j].id) {
+            locs_ok = false;
+        }
+        j += 1;
+    }
+    if !locs_ok {
+        return Err(44);
+    }
+    if k < blk.instrs.len() {
+        let ins = &blk.instrs[k];
+        // `flowInstr`: values other than the row's destination live at the next row are live here.
+        let dst = const_dst(ins);
+        let r2 = match fx.row(i + 1) {
+            Some(r2) => r2,
+            None => return Err(45),
+        };
+        let mut j = 0;
+        let mut flow_ok = true;
+        while j < r2.loc.len() {
+            let is_dst = match dst {
+                Some(d) => d.0 == r2.loc[j].id,
+                None => false,
+            };
+            if !is_dst && fx.loc(i, r2.loc[j].id).is_none() {
+                flow_ok = false;
+            }
+            j += 1;
+        }
+        if !flow_ok {
+            return Err(46);
+        }
+        match ins {
+            SsaInstr::RedsCheck { .. } => reds_row(fx, i),
+            _ => silent_row(fx, i, ins),
+        }
+    } else {
+        let t = &blk.term;
+        // `usesTerm`.
+        if !uses_term_ok(fx, i, t) {
+            return Err(47);
+        }
+        match t {
+            SsaTerm::Jump { target, args } => {
+                // `flowEdge`: values live at the target that are not its parameters.
+                let tb = target.0 as usize;
+                if tb >= fx.f.blocks.len() {
+                    return Err(48);
+                }
+                let tr = match fx.row(fx.block_row[tb] as usize) {
+                    Some(tr) => tr,
+                    None => return Err(17),
+                };
+                let mut j = 0;
+                let mut flow_ok = true;
+                while j < tr.loc.len() {
+                    let id = tr.loc[j].id;
+                    if !contains_val(&fx.f.blocks[tb].params, id) && fx.loc(i, id).is_none() {
+                        flow_ok = false;
+                    }
+                    j += 1;
+                }
+                if !flow_ok {
+                    return Err(49);
+                }
+                jump_row(fx, i, tb, args)
+            }
+            SsaTerm::Return(vs) => return_row(fx, i, vs),
+            SsaTerm::Raise { class, reason } => raise_row(fx, i, *class, *reason),
+            SsaTerm::TailCallBif {
+                mod_atom,
+                fun_atom,
+                args,
+            } => tail_mfa_row(fx, prog, i, *mod_atom, *fun_atom, args),
+            SsaTerm::TailCallDirect { callee, args } => tail_direct_row(fx, prog, i, callee.0, args),
+            _ => Err(50),
+        }
+    }
+}
+
+/// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
+pub fn check_func_cert(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    cert: &FuncCert,
+) -> Result<(), CertReject> {
+    if fi >= prog.functions.len() {
+        return Err(CertReject { why: 51, row: 0 });
+    }
+    let f = &prog.functions[fi].ssa;
+    if mf.id != f.id || f.blocks.is_empty() {
+        return Err(CertReject { why: 52, row: 0 });
+    }
+    let a = arch_of(target);
+    // Rows: one per instruction and one per terminator, block by block (`blockPc`).
+    let mut block_row = alloc::vec::Vec::new();
+    let mut n = 0u32;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        block_row.push(n);
+        n += f.blocks[b].instrs.len() as u32 + 1;
+        b += 1;
+    }
+    if cert.rows.len() != n as usize {
+        return Err(CertReject { why: 53, row: 0 });
+    }
+    // `ProgOk.labels`: each label bound once.
+    let mut label_at = alloc::vec::Vec::new();
+    label_at.resize(mf.num_labels as usize, NONE);
+    let mut i = 0;
+    let mut labels_ok = true;
+    while i < mf.ops.len() {
+        if let MachOp::Label(l) = mf.ops[i] {
+            if (l as usize) >= label_at.len() || label_at[l as usize] != NONE {
+                labels_ok = false;
+            } else {
+                label_at[l as usize] = i as u32;
+            }
+        }
+        i += 1;
+    }
+    if !labels_ok {
+        return Err(CertReject { why: 54, row: 0 });
+    }
+    let frame = mf.frame_size as u64;
+    // `parity`.
+    if !(frame == 0 || (frame + a.ra_push as u64) % 16 == 0) {
+        return Err(CertReject { why: 55, row: 0 });
+    }
+    let fx = Fx {
+        save: save_bytes(&a, mf),
+        a,
+        f: f.clone(),
+        mf: mf.clone(),
+        frame,
+        label_at,
+        block_row,
+        cert: cert.clone(),
+    };
+    if !entry_cert(&fx) {
+        return Err(CertReject { why: 56, row: 0 });
+    }
+    let mut b = 0;
+    let mut res = Ok(());
+    while b < f.blocks.len() && res.is_ok() {
+        res = check_block(&fx, prog, b);
+        b += 1;
+    }
+    res
+}
+
+/// The rows of block `b`, in order; the first rejected row.
+fn check_block(fx: &Fx, prog: &LowProgram, b: usize) -> Result<(), CertReject> {
+    let n = fx.f.blocks[b].instrs.len();
+    let mut k = 0;
+    let mut bad = false;
+    let mut why_out = 0u16;
+    let mut row_out = 0u32;
+    while k <= n && !bad {
+        let i = fx.block_row[b] as usize + k;
+        match check_row(fx, prog, b, k, i) {
+            Ok(()) => {}
+            Err(why) => {
+                bad = true;
+                why_out = why;
+                row_out = i as u32;
+            }
+        }
+        k += 1;
+    }
+    if bad {
+        Err(CertReject { why: why_out, row: row_out })
+    } else {
+        Ok(())
+    }
+}

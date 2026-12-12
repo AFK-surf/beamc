@@ -31,7 +31,7 @@ def resumeAt (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (b : ss
 
 /-! ## Blocks -/
 
-theorem bodyExt_rows {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem bodyExt_rows {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} :
     ∀ {instrs : List ssa.SsaInstr} {rows : List Block},
       bodyExt names f base entry link resume instrs = some rows →
@@ -71,7 +71,7 @@ theorem bodyExt_rows {names : List String} {f : ssa.SsaFunction} {base : Nat}
           simp only [List.getElem?_cons_succ, shift]
           exact ih index
 
-theorem blockExt_rows {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem blockExt_rows {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {b : ssa.SsaBlock} {index : Nat} {rows : List Block}
     (run : blockExt names f base entry link b index = some rows) :
     rows.length = b.instrs.val.length + 1 ∧
@@ -112,7 +112,7 @@ theorem blockExt_rows {names : List String} {f : ssa.SsaFunction} {base : Nat}
 private def rowOffset (blocks : List ssa.SsaBlock) (n : Nat) : Nat :=
   instructionCount (blocks.take n) + n
 
-private theorem flatten_rows {names : List String} {f : ssa.SsaFunction} {base : Nat}
+private theorem flatten_rows {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} :
     ∀ {blocks : List ssa.SsaBlock} {start : Nat} {output : List (List Block)},
       List.Forall₂ (fun (pair : ssa.SsaBlock × Nat) rows =>
@@ -165,7 +165,7 @@ private theorem flatten_rows {names : List String} {f : ssa.SsaFunction} {base :
           simp only [rowOffset, List.take_succ_cons, instructionCount_cons, width] at at' ⊢
           omega
 
-theorem functionExt_run {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem functionExt_run {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : Link} {compiled : Array Block} {entry : ssa.SsaBlock}
     (head : f.blocks.val.head? = some entry)
     (run : functionExt names f base link = some compiled) :
@@ -187,7 +187,7 @@ private theorem rowOffset_blockPc (f : ssa.SsaFunction) (base n : Nat) (inside :
   omega
 
 /-- A function of `n` instructions in `k` blocks takes `n + k` rows. -/
-theorem functionExt_size {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem functionExt_size {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : Link} {compiled : Array Block} {entry : ssa.SsaBlock}
     (head : f.blocks.val.head? = some entry)
     (run : functionExt names f base link = some compiled) :
@@ -197,7 +197,7 @@ theorem functionExt_size {names : List String} {f : ssa.SsaFunction} {base : Nat
 
 /-- Each row of a translated function is an instruction or the terminator of
 one source block, at the block's `blockPc` plus its index. -/
-theorem functionExt_position {names : List String} {f : ssa.SsaFunction} {base : Nat}
+theorem functionExt_position {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {link : Link} {compiled : Array Block} {entry : ssa.SsaBlock} {offset : Nat} {actual : Block}
     (head : f.blocks.val.head? = some entry)
     (run : functionExt names f base link = some compiled)
@@ -235,7 +235,7 @@ private theorem mapM_some_of_members {α β : Type} {items : List α} {translate
     obtain ⟨codes, tail⟩ := ih (fun member inside => success member (List.mem_cons_of_mem _ inside))
     exact ⟨code :: codes, by simp [List.mapM_cons, translated, tail]⟩
 
-private theorem bodyExt_some {names : List String} {f : ssa.SsaFunction} {base : Nat}
+private theorem bodyExt_some {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {resume : Option Edge} :
     ∀ {instrs : List ssa.SsaInstr},
       (∀ k i, instrs[k]? = some i → ∃ row,
@@ -256,7 +256,7 @@ private theorem bodyExt_some {names : List String} {f : ssa.SsaFunction} {base :
     rfl
 
 /-- A function translates when each of its instructions and terminators does. -/
-theorem functionExt_of_rows {names : List String} {f : ssa.SsaFunction} {base : Nat} {link : Link}
+theorem functionExt_of_rows {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {link : Link}
     {entry : ssa.SsaBlock} (head : f.blocks.val.head? = some entry)
     (instrs : ∀ (row : Nat) (b : ssa.SsaBlock) (k : Nat) (i : ssa.SsaInstr),
       f.blocks.val[row]? = some b → b.instrs.val[k]? = some i →
@@ -286,7 +286,7 @@ theorem functionExt_of_rows {names : List String} {f : ssa.SsaFunction} {base : 
 structure ExtFunctionCode (program : Program) (f : ssa.SsaFunction) (base : Nat) where
   compiled : Array Block
   entry : ssa.SsaBlock
-  names : List String
+  names : ExtCtx
   link : Link
   entryRead : f.blocks.val.head? = some entry
   lowered : functionExt names f base link = some compiled

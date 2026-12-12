@@ -185,13 +185,66 @@ decodes them (`Frontend/DecodeInstructions.lean`). -/
 def matchStringBits (bits : U64) (bytes : alloc.vec.Vec U8) : BitSlice :=
   ⟨(BitSlice.ofBytes (bytes.val.map fun byte => UInt8.ofNat byte.val)).bits.take bits.val⟩
 
+/-- What a row translation reads from the whole program: the atom names (term order) and
+the native record declarations with the literal table their defaults point into. -/
+structure ExtCtx where
+  names : List String
+  records : List ssa.SsaRecordDef
+  literals : Array (Option FullVal)
+
+/-- The context of a production program. -/
+def ExtCtx.ofProgram (p : ssa.SsaProgram) : ExtCtx :=
+  ⟨p.atom_table.val, p.records.val, literalTable p⟩
+
+/-- The declaration of record `(modAtom, nameAtom)` as a runtime layout, from the program's
+`Recs` chunks (`SsaProgram.records`), as `literalNode` reads a native record literal:
+`some none` when no module declares it, `none` when a default value is not a translatable
+literal. -/
+def ExtCtx.layout (ctx : ExtCtx) (modAtom nameAtom : Nat) : Option (Option RecordLayout) :=
+  match ctx.records.find? fun r => r.mod_atom.val == modAtom && r.name_atom.val == nameAtom with
+  | none => some none
+  | some r => do
+    if r.field_atoms.val.length ≠ r.field_defaults.val.length then none else
+    let defaults ← (r.field_atoms.val.zip r.field_defaults.val).mapM fun (field, value) =>
+      match value with
+      | none => some (field.val, none)
+      | some id => do return (field.val, some (← ctx.literals[id.val]?.join))
+    let visibility := if r.exported then RecordVisibility.exportedFields else .privateFields
+    return some ⟨modAtom, nameAtom, visibility, defaults⟩
+
+/-- The record an access names (`RECORD_REF_ANY` / `_LOCAL` / `_EXTERNAL`). -/
+def recordRef : ssa.RecordRef → RecordRef
+  | .Any => .any
+  | .Local r => .local r.name_atom.val
+  | .External r => .external r.mod_atom.val r.name_atom.val
+
+/-- `put_record`. An update ignores the id (OTP `erl_update_native_record`, the source
+`updateNativeRecord`). A local creation takes the declaration of the instruction's own module
+whether exported or not: the lifter names the instruction's module in a `Local` id
+(`ssa/lift.rs`, `record_ref`), so `Prim.putRecord`'s accessibility check holds, as for the
+source's local creation (`DecodeInstructions`, `put_record` with an atom id). An external
+`{M, N}` creation takes the exported declaration of `(M, N)`, or raises `{badrecord, {M, N}}`
+(`Frontend.exportedLayout`, closed world as `LiftSourceNames.programRecords`). -/
+def putRecordExt (ctx : ExtCtx) (record : ssa.RecordRef) (create : Bool) (keys : List Nat) :
+    Option Prim :=
+  match create, record with
+  | false, _ => some (.updateNativeRecord keys)
+  | true, .Local r => do
+    let layout ← (← ctx.layout r.mod_atom.val r.name_atom.val)
+    return .putRecord layout true keys
+  | true, .External r => do
+    let layout ← ctx.layout r.mod_atom.val r.name_atom.val
+    return .createRecord (layout.filter (·.visibility == .exportedFields)) r.mod_atom.val
+      r.name_atom.val keys
+  | true, .Any => none
+
 /-- The production primitives with a `FullSsa` meaning (`LiftSsaExt.prim`). -/
-def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
+def primExt (ctx : ExtCtx) (op : ssa.PrimOp) : Option ExtPrim :=
   match prim op with
   | some old => some (.reference old)
   | none =>
     match op with
-    | .Cmp kind => some (.comparison names (extCmp kind))
+    | .Cmp kind => some (.comparison ctx.names (extCmp kind))
     | .TypeTest .Atom => some .isAtom
     | .TypeTest .Tuple => some .isTuple
     | .TypeTest .Map => some .isMap
@@ -222,6 +275,9 @@ def primExt (names : List String) (op : ssa.PrimOp) : Option ExtPrim :=
       (segments.val.mapM createBinSegment).map fun bin => .reference (.bsCreateBin bin)
     | .CheckTimeout => some .checkTimeout
     | .Raise tag => (exceptionClass tag).map .raise
+    | .GetRecordField record field => some (.reference (.getRecordField (recordRef record) field.val))
+    | .PutRecord record create keys =>
+      (putRecordExt ctx record create (keys.val.map (·.val))).map .reference
     | _ => none
 
 /-- The reference primitive of a production Boolean test: it fails exactly
@@ -245,6 +301,8 @@ def testPrim : ssa.PrimOp → Option Prim
   | .IsTaggedTuple arity tag => some (.typeTest (.taggedTuple arity.val tag.val))
   | .IsFunctionArity => some (.typeTest .functionArity)
   | .IsNativeRecord ref => some (.typeTest (.nativeRecord ref.mod_atom.val ref.name_atom.val))
+  | .IsRecordAccessible .External => some (.typeTest (.recordAccessible none))
+  | .IsRecordAccessible (.Module m) => some (.typeTest (.recordAccessible (some m.val)))
   | _ => none
 
 /-- The result representation of a Boolean primitive, from the type of its one
@@ -288,9 +346,9 @@ through `resultRep`, an extended one boxed (`ExtPrim.boxBool`) for a `Term` dest
 
 /-- A primitive with the operands `FullSsa` expects. A UTF construction drops
 the sizes of its UTF segments (`LiftSsaExt.primitiveWithOperands`). -/
-def primitiveWithOperands (names : List String) (op : ssa.PrimOp) (args : List Operand) :
+def primitiveWithOperands (ctx : ExtCtx) (op : ssa.PrimOp) (args : List Operand) :
     Option (ExtPrim × List Operand) :=
-  match primExt names op with
+  match primExt ctx op with
   | some translated => some (translated, args)
   | none =>
     match op with
@@ -354,7 +412,7 @@ def bifFailure (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) (ordi
 /-- One production instruction (`LiftSsaExt.instr`). `resume` is the edge of
 the `Jump` that ends the block, passed only for the block's last instruction.
 A wait row needs it. -/
-def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+def instrExt (ctx : ExtCtx) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : Link) (resume : Option Edge) : Option Block :=
   match callEdge i with
   | some (ordinary, edge) =>
@@ -387,14 +445,15 @@ def instrExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : L
         | .TypeTest .Reference, _, _ | .TypeTest .Port, _, _ | .TypeTest .Binary, _, _
         | .TypeTest .Bitstring, _, _ | .TypeTest .List, _, _ | .TypeTest .Function, _, _
         | .TypeTest .Boolean, _, _ | .TypeTest .AnyNativeRecord, _, _
-        | .IsTaggedTuple _ _, _, _ | .IsFunctionArity, _, _ | .IsNativeRecord _, _, _ => do
+        | .IsTaggedTuple _ _, _, _ | .IsFunctionArity, _, _ | .IsNativeRecord _, _, _
+        | .IsRecordAccessible _, _, _ => do
           let test ← testPrim op
           let boxed ← boolRep f dsts.val
           let failure ← continuation f base fail
           return primitiveBlock f base (.test test boxed) (args.val.map (operand entry)) writes fail
             failure
         | _, _, _ => do
-          let (translated, operands) ← primitiveWithOperands names op (args.val.map (operand entry))
+          let (translated, operands) ← primitiveWithOperands ctx op (args.val.map (operand entry))
           let failure ← continuation f base fail
           return primitiveBlock f base (boxResult f dsts.val translated) operands writes fail failure
       | .MakeCons dst head tail =>
@@ -465,32 +524,32 @@ def resumeEdge (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
   | _ => none
 
 /-- The rows of a block body. Only the last instruction sees the resume edge. -/
-def bodyExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+def bodyExt (ctx : ExtCtx) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (link : Link) (resume : Option Edge) : List ssa.SsaInstr → Option (List Block)
   | [] => some []
   | i :: rest => do
-    let row ← instrExt names f base entry i link (if rest.isEmpty then resume else none)
-    let rows ← bodyExt names f base entry link resume rest
+    let row ← instrExt ctx f base entry i link (if rest.isEmpty then resume else none)
+    let rows ← bodyExt ctx f base entry link resume rest
     return row :: rows
 
 /-- The rows of block number `index` of `f`. -/
-def blockExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+def blockExt (ctx : ExtCtx) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (link : Link) (b : ssa.SsaBlock) (index : Nat) : Option (List Block) := do
-  let body ← bodyExt names f base entry link (resumeEdge f base entry b.term) b.instrs.val
+  let body ← bodyExt ctx f base entry link (resumeEdge f base entry b.term) b.instrs.val
   let tail ← termBlockExt f base entry b.term link (blockPc f base index + b.instrs.val.length)
   return body ++ [tail]
 
-def functionExt (names : List String) (f : ssa.SsaFunction) (base : Nat) (link : Link) :
+def functionExt (ctx : ExtCtx) (f : ssa.SsaFunction) (base : Nat) (link : Link) :
     Option (Array Block) := do
   let entry ← f.blocks.val.head?
   let blocks ← f.blocks.val.zipIdx.mapM fun (b, index) =>
-    blockExt names f base entry.params.val link b index
+    blockExt ctx f base entry.params.val link b index
   return blocks.flatten.toArray
 
 def moduleCodeExt (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
     Option (Nat × Array Block) := do
   let layout := moduleLayout p modAtom
-  let members ← layout.mapM fun (f, base) => functionExt p.atom_table.val f base link
+  let members ← layout.mapM fun (f, base) => functionExt (.ofProgram p) f base link
   return (modAtom, members.foldl (· ++ ·) #[])
 
 /-- The full-form translation of a production program. Its tables are those

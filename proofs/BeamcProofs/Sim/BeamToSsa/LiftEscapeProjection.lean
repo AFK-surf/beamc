@@ -27,7 +27,7 @@ local macro "coreLowering " field:ident : term =>
 
 private theorem block_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     {old new : ssa.SsaBlock} (rows : FunctionRows SameOperands f g) (links : SameLink a b)
-    (code : BlockRows SameOperands old new) (names : List String) (base : Nat)
+    (code : BlockRows SameOperands old new) (names : CoreToFullSsa.ExtCtx) (base : Nat)
     (entry : List ssa.ValId) :
     (liftLowering block) names f base entry a old = (liftLowering block) names g base entry b new := by
   have control := congrArg ssa.SsaBlock.term code.1
@@ -37,7 +37,7 @@ private theorem block_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullS
     control, terminator_flag_projection rows links]
 
 private theorem function_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
-    (rows : FunctionRows SameOperands f g) (links : SameLink a b) (names : List String)
+    (rows : FunctionRows SameOperands f g) (links : SameLink a b) (names : CoreToFullSsa.ExtCtx)
     (base : Nat) : function names f base a = function names g base b := by
   have entry := rows.entry_params
   unfold function
@@ -58,14 +58,13 @@ private theorem function_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFu
 private theorem module_flag_projection {p q : ssa.SsaProgram}
     (rows : ProgramRows SameOperands p q) (m : Nat) :
     (liftLowering moduleCode) p m = (liftLowering moduleCode) q m := by
-  have atoms := congrArg ssa.SsaProgram.atom_table rows.1
-  change q.atom_table = p.atom_table at atoms
+  have ctx : CoreToFullSsa.ExtCtx.ofProgram q = .ofProgram p := by rw [rows.1]; rfl
   have funcs :
       ((coreLowering moduleLayout) p m).mapM
-          (fun (f, base) => function p.atom_table.val f base (CoreToFullSsa.programLink p)) =
+          (fun (f, base) => function (.ofProgram p) f base (CoreToFullSsa.programLink p)) =
         ((coreLowering moduleLayout) q m).mapM
-          (fun (f, base) => function q.atom_table.val f base (CoreToFullSsa.programLink q)) := by
-    rw [atoms]
+          (fun (f, base) => function (.ofProgram q) f base (CoreToFullSsa.programLink q)) := by
+    rw [ctx]
     apply map_option_eq (layouts rows m)
     rintro ⟨f, base⟩ ⟨g, base'⟩ ⟨related, rfl⟩
     exact function_flag_projection related (agree_links rows) _ base

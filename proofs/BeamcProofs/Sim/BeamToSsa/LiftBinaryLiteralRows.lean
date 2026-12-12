@@ -48,7 +48,7 @@ theorem literal_integer_binary_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (
       (LiftSsaExt.Program.extended tables rows).fetch ⟨f.mod_atom.val, 2⟩ =
         some (.reference (.control (.retMany [CoreToFullSsa.operand b.params.val onMiss]))) := by
   intro suffix segments args core
-  have translated : LiftSsaExt.prim p.atom_table.val (.BsCreateBin unit suffix) =
+  have translated : LiftSsaExt.prim (.ofProgram p) (.BsCreateBin unit suffix) =
       some (.reference (.bsCreateBin
         [.integer (.fromOperand intUnit.val) (if little then .little else .big),
          .bits (.fromOperand binUnit.val)])) := by

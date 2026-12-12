@@ -25,6 +25,7 @@ import BeamcProofs.Sim.F0.Boundary
 import BeamcProofs.Sim.F0.Guard
 import BeamcProofs.Sim.F0.Rows
 import BeamcProofs.Sim.F0.Return
+import BeamcProofs.Sim.F0.Jump
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 
 open Aeneas Aeneas.Std
@@ -52,27 +53,36 @@ theorem step_raise (runtime : Runtime W) (code : Program) (t : FullMachine.State
   simp [handlers, stack]
 
 /-- **The certificate of a top-level `Raise tag reason` row** at `pc` of function `g`: the moves
-put the class word in `A(1)` and the reason in `A(2)`, the call, moves that leave `R(0)` (or put
-`THE_NON_VALUE` in it), the frame exit and `Ret`.
+put the class word in `A(1)` and the reason in `A(2)`, the call, moves (`post`), the edge ops to a
+shared tail (`EdgeOps`: none, or `Jmp l` to the `Label l` of a tail other raise rows share) and its
+moves (`tail`), the frame exit and `Ret`. The two runs of moves leave `R(0)` (or put
+`THE_NON_VALUE` in it): the tail puts `THE_NON_VALUE` in it, or keeps it and so does `post` (or
+`post` puts `THE_NON_VALUE` in it). Without a shared tail (`kt` the end of `post`, `tail = []`)
+this is the contiguous template.
 
 A hand-written Lean mirror of the linear checker's entry `Form::Raise` (`table.rs:327`)
 (`crates/beamc-core/src/mach_verify/linear/`). That the extracted `linear_check` accepting implies
 it is the open scoreboard row `VERIFY-LINEAR-ROWS`. -/
 structure RaiseRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (g : Nat)
     (fc : FuncCert) (pc : Nat) (cls : ExcClass) (reason : ssa.ValId) : Prop where
-  ops : ∃ ops k pre post a1 a2 l sym kRet, prog.funcs[g]? = some ops ∧
+  ops : ∃ ops k pre post tail a1 a2 l sym kt kRet, prog.funcs[g]? = some ops ∧
     fc.opAt pc = some k ∧
     (∀ i (h : i < pre.length), ops[k + i]? = some pre[i]) ∧
     (∀ op ∈ pre, MoveOk arch abi prog g op) ∧
     ops[k + pre.length]? = some (.CallRt .Raise sym) ∧
     (∀ i (h : i < post.length), ops[k + pre.length + 1 + i]? = some post[i]) ∧
     (∀ op ∈ post, MoveOk arch abi prog g op) ∧
-    ExitOps prog g ops (k + pre.length + 1 + post.length) kRet ∧ ops[kRet]? = some .Ret ∧
+    EdgeOps ops (k + pre.length + 1 + post.length) kt ∧
+    (∀ i (h : i < tail.length), ops[kt + i]? = some tail[i]) ∧
+    (∀ op ∈ tail, MoveOk arch abi prog g op) ∧
+    ExitOps prog g ops (kt + tail.length) kRet ∧ ops[kRet]? = some .Ret ∧
     arch.cArgs[1]? = some a1 ∧ arch.cArgs[2]? = some a2 ∧
     (∃ w, movesSrc arch pre (.reg a1) = .imm w ∧ abi.excClassOf w = some cls ∧ w ≠ 0) ∧
     fc.loc pc reason = some l ∧ movesSrc arch pre (.reg a2) = Src.ofVLoc l ∧
-    (movesSrc arch post (.reg arch.retReg) = .reg arch.retReg ∨
-      movesSrc arch post (.reg arch.retReg) = .imm theNonValue) ∧
+    (movesSrc arch tail (.reg arch.retReg) = .imm theNonValue ∨
+      (movesSrc arch tail (.reg arch.retReg) = .reg arch.retReg ∧
+        (movesSrc arch post (.reg arch.retReg) = .reg arch.retReg ∨
+          movesSrc arch post (.reg arch.retReg) = .imm theNonValue))) ∧
     CallCert arch prog tbl g (k + pre.length) (.rt .Raise)
   term : SsaSym.TyIs fc.fn reason .Term
   /-- A call clobbers the AArch64 link register: the function has a frame. -/
@@ -120,8 +130,9 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     | nil => rfl
     | cons c cs => rw [hst] at frames; simp [FramesRel] at frames
   refine ⟨step_raise runtime code t row defined rel.plain.1 stack, ?_⟩
-  obtain ⟨ops, k, pre, post, a1, a2, l, sym, kRet, hops, hk, laidPre, preOk, hcall, laidPost,
-    postOk, exitOps, hret, ha1, ha2, ⟨w, hw, hcls, hw0⟩, hl, hsrc2, hret0, hcc⟩ := ok.ops
+  obtain ⟨ops, k, pre, post, tail, a1, a2, l, sym, kt, kRet, hops, hk, laidPre, preOk, hcall,
+    laidPost, postOk, edge, laidTail, tailOk, exitOps, hret, ha1, ha2, ⟨w, hw, hcls, hw0⟩, hl, hsrc2,
+    hretT, hcc⟩ := ok.ops
   obtain ⟨fc', hfc', -, hop, -, vals, -⟩ := rel.here
   have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
   subst fc'
@@ -190,8 +201,38 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   obtain ⟨m2, run2, pc2, -, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok post sr quiet.running hopsR laidR
       (by rw [funcR]; exact postOk) envR
+  -- The edge ops to the shared tail, and its moves.
+  have edge' : EdgeOps ops m2.pc kt := by
+    rw [pc2, quiet.pc, show sc.m.pc = m1.pc from rfl, pc1]; exact edge
+  obtain ⟨m2e, runE, pcE, regsE, memE, -⟩ :=
+    edge_run (arch := arch) (abi := abi) (prog := prog) (tbl := tbl) (runtime := runtime) (s := sr)
+      pok quiet.running hopsR edge'
+  have keepE : ∀ r ∈ pinned arch, m2e.regs r = sr.m.regs r := fun r h => by
+    rw [regsE]; exact keep2 r h
+  have envY : MoveEnv arch abi prog { sr with m := m2e } (ctxWord abi sr .heapLimit).toNat := {
+    ctx := by show m2e.regs _ = _; rw [keepE _ ctxP]; exact envR.ctx,
+    lo := by show _ ≤ (m2e.regs _).toNat; rw [keepE _ spP]; exact envR.lo,
+    room := by show (m2e.regs _).toNat + _ ≤ _; rw [keepE _ spP]; exact envR.room,
+    heap := by show (m2e.regs _).toNat ≤ _; rw [keepE _ heapP]; exact envR.heap,
+    stackYoung := envR.stackYoung,
+    ctxw := envR.ctxw }
+  have laidT : ∀ i (h : i < tail.length), ops[m2e.pc + i]? = some tail[i] := by
+    intro i h; rw [pcE]; exact laidTail i h
+  obtain ⟨mT, runT, pcT, -, keepT, viewT, untouchedT, wordsT⟩ :=
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok tail { sr with m := m2e }
+      quiet.running hopsR laidT (by rw [funcR]; exact tailOk) envY
+  have spT : mT.regs arch.spReg = s.m.regs arch.spReg := by
+    rw [keepT _ spP]; show m2e.regs _ = _; rw [keepE _ spP]; exact spR
+  have untouchedY : ∀ a, Untouched arch abi prog sr a →
+      Untouched arch abi prog { sr with m := m2e } a := by
+    intro a ⟨fits', frame, xs⟩
+    refine ⟨fits', ?_, ?_⟩
+    · show _ ∨ _
+      have e : m2e.regs arch.spReg = sr.m.regs arch.spReg := keepE _ spP
+      simp only [e]; exact frame
+    · intro i hi; exact xs i hi
   -- The frame exit and the return.
-  have eta : ({ sr with m := m2 } : MachEv.State W) = { s with m := m2, proc := sr.proc } :=
+  have eta : ({ sr with m := mT } : MachEv.State W) = { s with m := mT, proc := sr.proc } :=
     state_eta funcR quiet.frames (by rw [quiet.running]; exact rel.running.symm) quiet.stackTop
       quiet.stackLo quiet.entered
   have untouchedR : ∀ a, Untouched arch abi prog s a → Untouched arch abi prog sr a := by
@@ -199,14 +240,15 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     refine ⟨fits', ?_, ?_⟩
     · rw [spR, funcR]; exact frame
     · intro i hi; simp only [ctxA, quiet.ctxAddr]; exact xs i hi
-  have exitOps' : ExitOps prog s.func ops m2.pc kRet := by
-    rw [pc2, quiet.pc, show sc.m.pc = m1.pc from rfl, pc1]; exact exitOps
+  have exitOps' : ExitOps prog s.func ops mT.pc kRet := by
+    rw [pcT]; show ExitOps prog s.func ops (m2e.pc + tail.length) kRet; rw [pcE]; exact exitOps
   obtain ⟨m3, run3, pc3, ra3, mem3, -, -, regs3⟩ :=
-    exit_frame (tbl := tbl) (runtime := runtime) archOk fits rel top sr.proc
-      (by rw [keep2 _ spP]; exact spR)
+    exit_frame (tbl := tbl) (runtime := runtime) (m1 := mT) archOk fits rel top sr.proc spT
       (fun r hr hf => absurd hf (ok.raFrame r hr)) parity
       (fun a ha lo hi al => by
-        rw [untouched2 a (untouchedR a ha)]
+        rw [untouchedT a (untouchedY a (untouchedR a ha))]
+        show m2e.mem.read64 a = _
+        rw [memE, untouched2 a (untouchedR a ha)]
         have spC : sc.m.regs arch.spReg = s.m.regs arch.spReg := keep1 _ spP
         have inStack : InStack arch sc a.toNat := by
           refine ⟨?_, hi⟩
@@ -232,21 +274,38 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     · rw [hra] at hx; cases hx; exact Ne.symm ne
   have ret3 : m3.regs arch.retReg = theNonValue := by
     rw [regs3 _ archOk.ret_sp archOk.ret_csr (notLr_of archOk retNotRa)]
-    have := words2 (.reg arch.retReg) trivial (by rcases hret0 with h | h <;> rw [h] <;> simp)
-    show srcWord arch m2 (.reg arch.retReg) = _
-    rw [this]
-    rcases hret0 with h | h <;> rw [h]
-    · exact hret'
-    · rfl
-  have heap3 : m3.regs arch.heapReg = m2.regs arch.heapReg :=
+    have wT := wordsT (.reg arch.retReg) trivial
+      (by rcases hretT with h | ⟨h, -⟩ <;> rw [h] <;> simp)
+    show srcWord arch mT (.reg arch.retReg) = _
+    rw [wT]
+    rcases hretT with h | ⟨h, hpost⟩
+    · rw [h]; rfl
+    · rw [h]
+      have e : srcWord arch m2e (.reg arch.retReg) = srcWord arch m2 (.reg arch.retReg) := by
+        simp [srcWord, regsE]
+      show srcWord arch m2e (.reg arch.retReg) = _
+      rw [e]
+      have := words2 (.reg arch.retReg) trivial (by rcases hpost with h | h <;> rw [h] <;> simp)
+      rw [this]
+      rcases hpost with h | h <;> rw [h]
+      · exact hret'
+      · rfl
+  have heap3 : m3.regs arch.heapReg = mT.regs arch.heapReg :=
     regs3 _ archOk.heap_sp archOk.heap_csr (notLr_of archOk heapNotRa)
   let se : MachEv.State W := { u3 with outcome := .returned (u3.m.regs arch.retReg) }
+  have viewE2 : heapView arch prog { sr with m := m2e } = heapView arch prog sr :=
+    (heapView_eq (arch := arch) (prog := prog) (s := { sr with m := m2 }) (s' := { sr with m := m2e })
+      rfl (by show m2e.regs _ = _; rw [regsE]) memE).trans view2
   have viewE : heapView arch prog se = heapView arch prog sr :=
-    (heapView_eq (arch := arch) (prog := prog) (s := { sr with m := m2 }) (s' := se) rfl heap3 mem3).trans view2
+    ((heapView_eq (arch := arch) (prog := prog) (s := { sr with m := mT }) (s' := se) rfl heap3
+      mem3).trans viewT).trans viewE2
   have ctxE : ∀ f, (∀ i, f ≠ .xReg i) → ctxWord abi se f = ctxWord abi sr f := by
     intro f notX
     show m3.mem.read64 _ = _
     rw [mem3]
+    refine (untouchedT _ (untouched_ctx abiOk envY notX)).trans ?_
+    show m2e.mem.read64 _ = _
+    rw [memE]
     exact untouched2 _ (untouched_ctx abiOk envR notX)
   have notXc : ∀ i, CtxField.excClass ≠ .xReg i := fun _ h => by cases h
   have notXr : ∀ i, CtxField.excReason ≠ .xReg i := fun _ h => by cases h
@@ -256,8 +315,8 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     show sr.proc.pendingExit = none; rw [quiet.pending]; exact rel.noExit
   have outE : se.outcome = .returned theNonValue := by
     show MachEv.Outcome.returned (m3.regs arch.retReg) = _; rw [ret3]
-  have run := (run2.trans (by rw [eta]; exact run3 : Run arch abi prog tbl runtime
-    { sr with m := m2 } [] u3)).trans (Run.single eRet (step_retTop rel.running (opAt_of hops (by show ops[m3.pc]? = _; rw [pc3]; exact hret)) top))
+  have run := (run2.trans (runE.trans (runT.trans (by rw [eta]; exact run3 : Run arch abi prog tbl
+    runtime { sr with m := mT } [] u3)))).trans (Run.single eRet (step_retTop rel.running (opAt_of hops (by show ops[m3.pc]? = _; rw [pc3]; exact hret)) top))
   refine ⟨se, by simpa only [List.nil_append] using run, outE, pendE, by rw [classE]; exact hw0,
     by rw [classE]; exact hcls, by rw [reasonE, viewE]; exact reprR, ?_⟩
   intro st trace

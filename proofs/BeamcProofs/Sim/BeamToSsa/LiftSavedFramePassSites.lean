@@ -20,7 +20,7 @@ theorem linked_instruction_at {core : ssa.SsaProgram} {external : Exports} {prog
     (member : fn ∈ core.functions.val) (placement : CoreToFullSsa.ModuleFunctionAt core fn base)
     (entryAt : fn.blocks.val.head? = some entry) (rowAt : fn.blocks.val[row]? = some block)
     (instructionAt : block.instrs.val[offset]? = some instruction)
-    (lowered : program.lowerInstr core.atom_table.val fn base entry.params.val instruction
+    (lowered : program.lowerInstr (.ofProgram core) fn base entry.params.val instruction
       (CoreToFullSsa.programLink core) = some actual) :
     program.fetch ⟨fn.mod_atom.val, CoreToFullSsa.blockPc fn base row + offset⟩ = some actual := by
   obtain ⟨placedEntry, _, foundEntry, _, _, fetch⟩ := LiftSsaExt.linked_rows_at linked member placement row block rowAt

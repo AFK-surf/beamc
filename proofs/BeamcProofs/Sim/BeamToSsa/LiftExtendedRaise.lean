@@ -31,7 +31,7 @@ theorem singleton_extended_link {p : ssa.SsaProgram} {f : ssa.SsaFunction}
     (functions : p.functions.val = [f])
     (rejectedFunction : CoreToFullSsa.function f 0 (fun _ => none)
       (CoreToFullSsa.programLink p) = none)
-    (lowered : LiftSsaExt.function p.atom_table.val f 0 (CoreToFullSsa.programLink p) = some code)
+    (lowered : LiftSsaExt.function (.ofProgram p) f 0 (CoreToFullSsa.programLink p) = some code)
     (coverage : ∀ offset row, code[offset]? = some row → (lowerBlock row offset).isSome) :
     ∃ tables rows,
       LiftSsaExt.program p external = some (.extended tables rows) ∧
@@ -73,7 +73,7 @@ theorem singleton_raise_link {p : ssa.SsaProgram} {f : ssa.SsaFunction}
     {reason : ssa.ValId} {earlier : List FullSsa.Block}
     (functions : p.functions.val = [f]) (blocks : f.blocks.val = [b])
     (terminal : b.term = .Raise tag reason) (accepted : LiftSsaExt.exceptionClass tag = some kind)
-    (body : b.instrs.val.mapM (fun i => LiftSsaExt.instr p.atom_table.val f 0 b.params.val
+    (body : b.instrs.val.mapM (fun i => LiftSsaExt.instr (.ofProgram p) f 0 b.params.val
       i (CoreToFullSsa.programLink p)) = some (earlier.map LiftSsaExt.Block.reference)) :
     ∃ tables rows,
       LiftSsaExt.program p external = some (.extended tables rows) ∧
@@ -90,11 +90,11 @@ theorem singleton_raise_link {p : ssa.SsaProgram} {f : ssa.SsaFunction}
       (CoreToFullSsa.programLink p) = none := by
     simp [CoreToFullSsa.function, blocks, rejectedBlock]
   let code := ((earlier ++ [raise]).map LiftSsaExt.Block.reference).toArray
-  have loweredBlock : (extendedLowering% block) p.atom_table.val f 0 b.params.val
+  have loweredBlock : (extendedLowering% block) (.ofProgram p) f 0 b.params.val
       (CoreToFullSsa.programLink p) b = some (earlier.map LiftSsaExt.Block.reference ++ [.reference raise]) := by
     unfold_linker (extendedLowering% block)
     simp [body, terminal, LiftSsaExt.termBlock, LiftSsaExt.term, accepted, raise]
-  have lowered : LiftSsaExt.function p.atom_table.val f 0 (CoreToFullSsa.programLink p) =
+  have lowered : LiftSsaExt.function (.ofProgram p) f 0 (CoreToFullSsa.programLink p) =
       some code := by
     simp [LiftSsaExt.function, blocks, loweredBlock, code]
   have coverage (offset : Nat) (row : LiftSsaExt.Block) (read : code[offset]? = some row) :
@@ -127,7 +127,7 @@ theorem reduction_raise_link (p : ssa.SsaProgram) (f : ssa.SsaFunction) (b : ssa
         some (.reference (.control (.throwException kind
           (CoreToFullSsa.operand b.params.val reason) (.constant .nil)))) := by
   intro block code core
-  have check : LiftSsaExt.instr core.atom_table.val code 0 block.params.val (.RedsCheck cost)
+  have check : LiftSsaExt.instr (.ofProgram core) code 0 block.params.val (.RedsCheck cost)
       (CoreToFullSsa.programLink core) = some (.reference (.control (.checkReductions cost.val))) :=
     LiftSsaExt.instr_reference rfl rfl
   exact singleton_raise_link (p := core) (f := code) (b := block)

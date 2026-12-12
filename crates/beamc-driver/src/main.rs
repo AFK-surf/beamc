@@ -470,6 +470,9 @@ fn main() {
         if beamc_driver::opt_verify_enabled() {
             fail("--certified does not run the opt_verify wrappers (core's optimizer runs them off); drop --opt-verify / BEAMC_OPT_VERIFY");
         }
+        if let Err(e) = beamc_driver::pipeline::certified_selection_gate() {
+            fail(e.message);
+        }
         // Function-level tree-shake masks are not used: core compiles whole modules.
         prune_functions = false;
     }
