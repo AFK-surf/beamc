@@ -51,6 +51,24 @@ def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
 def build_mode.CERTIFIED_BUILD : Std.U64 :=
   build_mode.CERTIFIED ||| build_mode.OPT_VERIFY
 
+/-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
+    Source: 'crates/beamc-core/src/lib.rs'
+    Visibility: public -/
+def Target.Insts.CoreCmpPartialEqTarget.eq
+  (self : BeamcCore.Opt.Target) (other : BeamcCore.Opt.Target) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}]
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[reducible]
+impl_def Target.Insts.CoreCmpPartialEqTarget : core.cmp.PartialEq BeamcCore.Opt.Target BeamcCore.Opt.Target
+  := {
+  eq := Target.Insts.CoreCmpPartialEqTarget.eq
+  ne := core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+}
+
 /-- [beamc_core::{beamc_core::BeamcCore.Opt.CompileError}::new]:
     Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
@@ -200,16 +218,166 @@ def recheck_lowered
       records := v4
     }
 
+/-- [beamc_core::extends_strings]: loop body 0:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[rust_loop_body]
+def extends_strings_loop.body
+  (v : Slice String) («prefix» : Slice String) (same : Bool) (i : Std.Usize)
+  :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len «prefix»
+  if i < i1
+  then
+    let s ← Slice.index_usize v i
+    let s1 ← Slice.index_usize «prefix» i
+    let b ← alloc.string.String.Insts.CoreCmpPartialEqString.eq s s1
+    let i2 ← i + 1#usize
+    ok (cont (same && b, i2))
+  else ok (done same)
+
+/-- [beamc_core::extends_strings]: loop 0:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[rust_loop]
+def extends_strings_loop
+  (v : Slice String) («prefix» : Slice String) (same : Bool) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => extends_strings_loop.body v «prefix» same1 i1)
+    (same, i)
+
+/-- [beamc_core::extends_strings]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def extends_strings
+  (v : Slice String) («prefix» : Slice String) : Result Bool := do
+  let i := Slice.len v
+  let i1 := Slice.len «prefix»
+  if i < i1
+  then ok false
+  else extends_strings_loop v «prefix» true 0#usize
+
+/-- [beamc_core::finish_checked]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def finish_checked
+  {E : Type _} (PipelineEndsInst : PipelineEnds E) (ends : E)
+  (mach_prog : BeamcCore.Mach.mach.PhysMachProgram) (target : BeamcCore.Opt.Target) :
+  Result ((core.result.Result BeamcCore.Verify.encode.CompiledProgram BeamcCore.Opt.CompileError) × E)
+  := do
+  let (r, ends1) ← PipelineEndsInst.encode ends mach_prog target
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (out, w) := val
+    let b ←
+      core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+        out.target target
+    if b
+    then
+      let s ←
+        alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+          "encoding is for another target")
+      let ce ← CompileError.new (toStr "encode") s
+      ok (core.result.Result.Err ce, ends1)
+    else
+      let r1 ← encode.verify.verify_encoded_layout mach_prog out w
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let (sites, steps, rets) := val1
+        let (r2, ends2) ←
+          PipelineEndsInst.reflection ends1
+            {
+              out
+                with
+                reds_sites := sites,
+                step_addrs := steps,
+                safepoint_rets := rets
+            }
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let (atoms, tail, local_funs) := val2
+          let s := alloc.vec.Vec.deref atoms
+          let s1 := alloc.vec.Vec.deref out.reflection_atoms
+          let b1 ← extends_strings s s1
+          if b1
+          then
+            let o ←
+              encode.verify.export_table_offset
+                {
+                  out
+                    with
+                    reds_sites := sites,
+                    step_addrs := steps,
+                    safepoint_rets := rets
+                }
+            match o with
+            | none =>
+              let s2 ←
+                alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+                  "missing export table")
+              let ce ← CompileError.new (toStr "module reflection") s2
+              ok (core.result.Result.Err ce, ends2)
+            | some export_offset =>
+              let s2 := alloc.vec.Vec.deref tail
+              let (r3, v) ←
+                module_reflection.link_reflection out.rodata export_offset s2
+                  local_funs
+              match r3 with
+              | core.result.Result.Ok _ =>
+                ok (core.result.Result.Ok
+                  {
+                    out
+                      with
+                      rodata := v,
+                      reflection_atoms := atoms,
+                      reds_sites := sites,
+                      step_addrs := steps,
+                      safepoint_rets := rets
+                  }, ends2)
+              | core.result.Result.Err _ =>
+                let s3 ←
+                  alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                    (toStr
+                    "reflection table cannot be linked behind the export table")
+                let ce ← CompileError.new (toStr "module reflection") s3
+                ok (core.result.Result.Err ce, ends2)
+          else
+            let s2 ←
+              alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+                "reflection atoms do not extend the program\'s")
+            let ce ← CompileError.new (toStr "module reflection") s2
+            ok (core.result.Result.Err ce, ends2)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+              residual
+          ok (r3, ends2)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+            residual
+        ok (r2, ends1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+    ok (r1, ends1)
+
 /-- [beamc_core::compile_program_with]: loop body 0:
     Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop_body]
 def compile_program_with_loop.body
-  {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
-  (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
+  {I : Type _} {E : Type _} (RawModulesInst : RawModules I) (PipelineEndsInst :
+  PipelineEnds E) (inputs : I) (target : BeamcCore.Opt.Target)
   (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (n : Std.Usize)
   (ends : E) (modules : alloc.vec.Vec beamc_core.beam.BeamModule) (i : Std.Usize) :
   Result (ControlFlow (E × (alloc.vec.Vec beamc_core.beam.BeamModule) × Std.Usize)
-    ((core.result.Result O BeamcCore.Opt.CompileError) × E))
+    ((core.result.Result BeamcCore.Verify.encode.CompiledProgram BeamcCore.Opt.CompileError) × E))
   := do
   if i < n
   then
@@ -226,7 +394,7 @@ def compile_program_with_loop.body
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError) residual
       ok (done (r1, ends))
   else
     let r ← ssa.program.lift_program { modules }
@@ -260,17 +428,20 @@ def compile_program_with_loop.body
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  let (r5, ends1) ← PipelineEndsInst.finish ends val2 target
+                  let (r5, ends1) ←
+                    finish_checked PipelineEndsInst ends val2 target
                   ok (done (r5, ends1))
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r5 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                      BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                      BeamcCore.Opt.CompileError) residual
                   ok (done (r5, ends))
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                    residual
                 ok (done (r4, ends))
             else
               let extra_external ← PipelineEndsInst.extra_external ends val1
@@ -281,22 +452,26 @@ def compile_program_with_loop.body
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf3 with
               | core.ops.control_flow.ControlFlow.Continue val2 =>
-                let (r4, ends1) ← PipelineEndsInst.finish ends val2 target
+                let (r4, ends1) ←
+                  finish_checked PipelineEndsInst ends val2 target
                 ok (done (r4, ends1))
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                    residual
                 ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                residual
             ok (done (r3, ends))
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+              residual
           ok (done (r2, ends))
       else
         let r1 ← opt.optimize_program val program_witness
@@ -323,17 +498,20 @@ def compile_program_with_loop.body
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val3 =>
-                  let (r5, ends1) ← PipelineEndsInst.finish ends val3 target
+                  let (r5, ends1) ←
+                    finish_checked PipelineEndsInst ends val3 target
                   ok (done (r5, ends1))
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r5 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                      BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame
+                      BeamcCore.Opt.CompileError) residual
                   ok (done (r5, ends))
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                    residual
                 ok (done (r4, ends))
             else
               let extra_external ← PipelineEndsInst.extra_external ends val2
@@ -344,38 +522,42 @@ def compile_program_with_loop.body
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf3 with
               | core.ops.control_flow.ControlFlow.Continue val3 =>
-                let (r4, ends1) ← PipelineEndsInst.finish ends val3 target
+                let (r4, ends1) ←
+                  finish_checked PipelineEndsInst ends val3 target
                 ok (done (r4, ends1))
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                    residual
                 ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+                residual
             ok (done (r3, ends))
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError)
+              residual
           ok (done (r2, ends))
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError) residual
       ok (done (r1, ends))
 
 /-- [beamc_core::compile_program_with]: loop 0:
     Source: 'crates/beamc-core/src/lib.rs' -/
 @[rust_loop]
 def compile_program_with_loop
-  {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
-  (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
+  {I : Type _} {E : Type _} (RawModulesInst : RawModules I) (PipelineEndsInst :
+  PipelineEnds E) (inputs : I) (target : BeamcCore.Opt.Target)
   (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (ends : E)
   (n : Std.Usize) (modules : alloc.vec.Vec beamc_core.beam.BeamModule) (i : Std.Usize) :
-  Result ((core.result.Result O BeamcCore.Opt.CompileError) × E)
+  Result ((core.result.Result BeamcCore.Verify.encode.CompiledProgram BeamcCore.Opt.CompileError) × E)
   := do
   loop
     (fun (ends1, modules1, i1) => compile_program_with_loop.body RawModulesInst
@@ -385,10 +567,10 @@ def compile_program_with_loop
 /-- [beamc_core::compile_program_with]:
     Source: 'crates/beamc-core/src/lib.rs' -/
 def compile_program_with
-  {I : Type _} {E : Type _} {O : Type _} (RawModulesInst : RawModules I)
-  (PipelineEndsInst : PipelineEnds E O) (inputs : I) (target : BeamcCore.Opt.Target)
+  {I : Type _} {E : Type _} (RawModulesInst : RawModules I) (PipelineEndsInst :
+  PipelineEnds E) (inputs : I) (target : BeamcCore.Opt.Target)
   (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (ends : E) :
-  Result ((core.result.Result O BeamcCore.Opt.CompileError) × E)
+  Result ((core.result.Result BeamcCore.Verify.encode.CompiledProgram BeamcCore.Opt.CompileError) × E)
   := do
   let n ← RawModulesInst.count inputs
   let modules := alloc.vec.Vec.with_capacity beamc_core.beam.BeamModule n
