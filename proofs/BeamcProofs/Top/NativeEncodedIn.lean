@@ -20,7 +20,7 @@ V5's ruling (12-12 05:06, (a)+(b)): Front B proves the In versions of the block 
 hypotheses (`ENC-IN-X86`, `ENC-IN-A64` in the tsv comment rows), to be replaced by V1b's theorem.
 
 **Narrow scope (`NarrowKinds`).** Every step covers one op (`count = 1`); with E1 (`StepsCover`
-from 0) step `j` of function `i` is op `j`, so `stepAddr addrs i` is the op address function the
+from 0) step `j` of function `i` is op `j`, so `stepAddr addrs i` (`encAddr`, with the text end past the last op) is the op address function the
 local layout is stated over. A64 narrow steps never defer a move (`pending = none`). The local
 layout constrains only the local ops (`LocalStraight`, labels, `Jmp` / `Jcc`); PRIM / RT /
 GROW_CALL steps (call and grow sequences leaving the block) get a site clause, added with the
@@ -172,6 +172,13 @@ def fnMask (prog : mach.PhysMachProgram) (i : Nat) : Std.U8 :=
 def x86FuncAddr (out : encode.CompiledProgram) (g : Nat) : Nat :=
   ((out.funcs.val[g]?).map (fun cf => cf.text_offset.val)).getD 0
 
+/-- Op `k` of function `i`'s address: its validated step address, the function's text end past
+its last op (`verify_encoded_layout_cursor`: the cursor ends at `text_offset + text_len`). -/
+def encAddr (out : encode.CompiledProgram) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+    (i k : Nat) : Nat :=
+  if k < (((addrs.val.map (·.val))[i]?).getD []).length then stepAddr addrs i k
+  else ((out.funcs.val[i]?).map (fun cf => cf.text_offset.val + cf.text_len.val)).getD 0
+
 /-- **`ENC-IN-X86`**: `verify_encoded_layout` accepting an x86-64 program with `NarrowKinds` steps gives
 each function's local layout at the validated step addresses. -/
 def EncodedInX86 : Prop :=
@@ -181,9 +188,9 @@ def EncodedInX86 : Prop :=
     out.target = .LinuxX86_64 → NarrowKinds w →
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
-      X86LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => True) ∧
+      X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (fun _ => True) ∧
       ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
-        X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op
+        X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (encAddr out addrs i k) op
           (fnMask prog i)
 
 /-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
@@ -194,9 +201,9 @@ def EncodedInA64 : Prop :=
     out.target ≠ .LinuxX86_64 → NarrowKinds w →
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
-      A64LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => none) (fun _ => True) ∧
+      A64LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (fun _ => none) (fun _ => True) ∧
       ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
-        A64SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op
+        A64SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (encAddr out addrs i k) op
           (fnMask prog i)
 
 
