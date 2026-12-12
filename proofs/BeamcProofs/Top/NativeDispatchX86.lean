@@ -1,5 +1,6 @@
 import BeamcProofs.Top.NativeRunPlanX86
 import BeamcProofs.Top.ThunkReturn
+import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
 
 /-!
 # The running-block dispatch on x86-64 (`nativeMachEv`, milestone 1)
@@ -141,6 +142,39 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
     decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩ ∧
     X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1)
 
+/-- **`FrameEnter` keeps the `ctx` heap-limit word**: its writes lie in `[sp', sp)`, inside the
+stack (the edge's room), and the `ctx` word is apart from the stack (`Separated`). -/
+theorem frameEnter_heapLimit {ms : State W} {frame : Nat} {saved : List Nat} {m' : MState}
+    (sep : Separated Arch.x86 mabi ms) (room : ms.stackLo.toNat + frame ≤ (ms.m.regs 4).toNat)
+    (top : (ms.m.regs 4).toNat ≤ ms.stackTop.toNat)
+    (post : FrameEnterPost Arch.x86 saved frame ms.m m') :
+    m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
+      ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) := by
+  obtain ⟨wrap, -, stk⟩ := sep.2.2 .heapLimit trivial
+  have out : ∀ a, ¬ (a - (ms.m.regs 4 - BitVec.ofNat 64 frame)).toNat < frame →
+      m'.mem a = ms.m.mem a := post.2.2.2.2.1
+  have tl := ms.stackTop.isLt
+  have hfr : frame < 2 ^ 64 := by omega
+  have hv : (BitVec.ofNat 64 frame).toNat = frame := Nat.mod_eq_of_lt hfr
+  have hsp : (ms.m.regs 4 - BitVec.ofNat 64 frame).toNat = (ms.m.regs 4).toNat - frame := by
+    rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; omega), hv]
+  apply read64_congr
+  intro i hi
+  apply out
+  intro hlt
+  rw [BitVec.toNat_sub, hsp, byte_toNat _ i hi wrap] at hlt
+  generalize (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)).toNat = A at hlt wrap stk
+  generalize (ms.m.regs 4).toNat = S at hlt room top
+  generalize ms.stackLo.toNat = L at room stk
+  generalize ms.stackTop.toNat = T at top stk tl
+  have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
+  rw [h64] at hlt wrap tl hfr
+  rcases stk with h | h
+  · rw [Nat.mod_eq_of_lt (by omega)] at hlt; omega
+  · rw [show 18446744073709551616 - (S - frame) + (A + i) = (A + i - (S - frame)) + 18446744073709551616
+      by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)] at hlt
+    omega
+
 /-- **The dispatch** (`other` of `runningPlan_of`). -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -154,11 +188,6 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
       IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
         RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
-    (enterHL : ∀ (ms : State W) (x : X86St) fr m', IsaMachEvRelX86 mabi prog ms x →
-      TopRet mabi dep prog ms → prog.opAt ms.func ms.m.pc = some (.FrameEnter fr) →
-      FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) fr.val ms.m m' →
-      m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
-        ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
@@ -265,7 +294,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rw [← rel.match_.1] at hb zone next
     exact frameEnterGen_plan quiet pcOf running pending hw rel top facts hop hf0 hf
       (F.saved _) hN hsize room flat up (allStart _ _) h8 hb (frameEnterBytes_pos hf0) zone next
-      (fun m' p => enterHL ms t.cpu _ m' rel top hop p)
+      (fun m' p => frameEnter_heapLimit rel.sep room rel.stackTop p)
   | frameExit _ hop hf0 post =>
     obtain ⟨-, hf, hN, hsize, h8⟩ := F.frame _ _ _ (.inr hop)
     obtain ⟨hb, zone, next⟩ := F.exit _ _ _ hop
