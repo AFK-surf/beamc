@@ -198,8 +198,11 @@ pub fn arch_of(t: Target) -> ArchC {
     }
 }
 
-/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`).
-pub const STACK_GUARD: u64 = 18560;
+/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`): the frame a leaf may use without a stack
+/// probe. beamrt keeps `stack_limit >= stack_lo + 20480` and puts `ctx.x_extra` (1920 bytes) at
+/// `stack_lo`; the entry return address and one runtime-call return address (8 bytes each) also
+/// sit below the limit: 20480 - 1920 - 8 - 8 (asserted in `beamrt::exports`).
+pub const STACK_GUARD: u64 = 18544;
 
 /// `pinned arch` (`Moves.lean`): SP, `ctx`, the heap top, the return-address register.
 fn pinned(a: &ArchC, r: u8) -> bool {

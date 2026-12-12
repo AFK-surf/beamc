@@ -229,7 +229,8 @@ structure Abi where
   /-- The exception a process exits with when its stack reservation is exhausted at a
   `GrowStack` (`system_limit`, `exports.rs:893-900`). -/
   growExit : Exception
-  /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8` (18560 bytes): `stack_limit` stays at least this far
+  /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8 - 16` (18544 bytes, `R-RT-STACK-LIMIT`: the entry and one
+  runtime-call return address also sit below the limit): `stack_limit` stays at least this far
   above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard =
   stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`); at least the leaf elision bound 512
   plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/

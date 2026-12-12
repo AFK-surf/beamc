@@ -653,7 +653,7 @@ theorem init0 :
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
-  · show 0x100000000 + 18560 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
+  · show 0x100000000 + 18544 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
     rw [read_lim]; decide
   · show (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat ≤ sp0.toNat
     rw [read_lim]; decide
