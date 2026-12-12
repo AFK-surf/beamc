@@ -604,7 +604,7 @@ E2E_WITNESS_FILE = {
 }
 E2E_PINNED = [
     {"path": "BeamcProofs/Sim/F0/AbiWitness.lean",
-     "sha256": "7fb9ff8a893dcdf5f1180cac31fe1d8491fcd848fcce66d08bd13917d7c8d557",
+     "sha256": "b9ca1eff4f5a654397f08cdacc1ba17af581bdcfad1bdff2d4e5185fc8939650",
      "imports": {"BeamcProofs.Sim.F0.Moves"}},
     # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
     # become constant 0 without touching the witness file).
