@@ -88,7 +88,8 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
     ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
       scheduled l, rfl, 4#usize, .emit fallSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ back rfl,
       scheduledNamed l, scheduledSlots l, rfl,
-      by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide,
+      by first | rfl | with_unfolding_all decide⟩
   have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   refine ⟨linked, ?_, rfl, ?_⟩
   · rw [literals]

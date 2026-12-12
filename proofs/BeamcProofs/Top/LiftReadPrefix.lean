@@ -2,6 +2,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
 import BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
 import BeamcProofs.Opt.Extracted.CoreToFullSsaLiterals
 import BeamcProofs.Sim.BeamToSsa.LiftLeafEncodings
+import BeamcProofs.Sim.BeamToSsa.LiftEmissionKept
 
 /-!
 **Operand reads at a live placement (workstream D, G4, shared by the families).**
@@ -21,7 +22,7 @@ Open premises (named gaps, owner and date):
   miscompile; E1's fix checks once per function after lifting that `val_types`, `blocks` and
   `lit_base + new_lits` fit `u32`, failing closed). Then these follow from `lift = ok` and the
   monotonicity of the reads (`Mono`).
-* `inRange` / `RegistersBelow`: from G3b (`FramePlacement.validated` / `registersBelow`, Front C).
+* `inRange` (`READ-REG-RANGE`): from G3b (`FramePlacement.validated`, Front C).
 * `ImmediatesLinked` (`READ-IMM-LINK`, owner C3, Ready 12-13 06:00 UTC): the lifter's `mc.atom_map` /
   `mc.lit_map` agree with `Frontend.atomId` / `programLink.literal`, and the function's pushed nodes
   sit at `lit_base + k` in the program arena. Once per program.
@@ -32,12 +33,18 @@ Discharged here: the pushed leaves' linked values (`PushedLeavesLinked`, formerl
 literal base, which the emission schedule never changes (`emitsIn_lit_base`). The integer leaf
 encoders denote the reference integers (`leafEncodings`, formerly gap `READ-LEAF-ENC`, from
 `Sim/BeamToSsa/LiftLeafEncodings.lean`).
+The placement's register bindings are allocated (`RegistersBelow`, formerly gap `READ-BIND-ALLOC`)
+at its live cursor (`LinkedLift.emitsIn_bindings`). The read state's types and literals stay
+prefixes of the final function's (formerly gap `READ-KEPT`): the emitter only appends them
+(`LiftEmissionGrowth.Keeps.types` / `.lits`) and the installed function's types are the final
+state's (`LinkedLift.types`), so a family gets `typesKept` / `litsKept` from
+`LinkedLift.kept_of_grows`.
 
 Per-site premises, supplied by the calling family from the dispatch it simulates (not open):
 `rowAt` / `later` (the read's row is a prefix of the placement's original row: the dispatch only
 appends, `FramePlacement.row_grows` / `LinkedLift.emitsIn_retained`), `typesKept` / `litsKept` (the
-read state's types and literals are prefixes of the final function's: `Mono` from the read to the
-end of the dispatch, then the emission schedule to `lifted.emitted`).
+read state's types and literals are prefixes of the final function's: `LinkedLift.kept_of_grows`
+with the dispatch's `Grows` from the read state to its next live cursor).
 -/
 
 namespace BeamcProofs.Top.LiftReadPrefix
@@ -429,11 +436,13 @@ theorem read_mono {st st' : FnLift} {input : LiftInput} {arg : beam.BeamArg} {in
 /-! ### Target side -/
 
 /-- Where a read sits: the compiler state `st` with active row `row` (which extends the
-placement's prefix) and the target state `u`, `row.length - prefix.length` instructions past `t`. -/
+placement's prefix) and the target state `u`, `row.length - prefix.length` instructions past `t`.
+The placement's bindings are allocated at its live cursor (`LinkedLift.emitsIn_bindings`). -/
 theorem ReadDone.start {core : ssa.SsaProgram} {s t : State World}
-    (site : FramePlacement core s.frame t.frame) (below : RegistersBelow site.state) :
+    (site : FramePlacement core s.frame t.frame) :
     ReadDone site site.state site.prefixRow t :=
-  ⟨site.prefixAt, List.prefix_refl _, by simp, site.registers, below, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+  ⟨site.prefixAt, List.prefix_refl _, by simp, site.registers, site.lifted.emitsIn_bindings site.emission,
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
 /-- How one read moves the read point: types and literals only grow, the returned value is
 named, and every earlier value keeps its slot. -/
@@ -956,7 +965,7 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
     {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
     (read : FnLift.read site.state site.lifted.input arg site.bytecode = ok (.Ok v, readState))
     (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
-    (inRange : ArgInRange site.state arg) (below : RegistersBelow site.state)
+    (inRange : ArgInRange site.state arg)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
@@ -969,7 +978,7 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x := by
   have grown := (read_mono read site.active).types.length_le
   obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step site projected unique fits
-    (ReadDone.start site below) read decoded value inRange linked litsKept rowAt later typesKept
+    (ReadDone.start site) read decoded value inRange linked litsKept rowAt later typesKept
     litsFit (by omega)
   exact ⟨ready, events, run, done, operandRead⟩
 
@@ -1214,7 +1223,7 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     {srcs : List FullBeam.Src} {xs : List FullVal}
     (read : FnLift.read_list site.state site.lifted.input args site.bytecode = ok (.Ok vs, readState))
     (decoded : args.val.mapM site.context.src = some srcs) (values : srcs.mapM (FullBeam.Src.read s.frame.regs) = some xs)
-    (inRange : ∀ a ∈ args.val, ArgInRange site.state a) (below : RegistersBelow site.state)
+    (inRange : ∀ a ∈ args.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
     (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
@@ -1236,6 +1245,6 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
   exact read_list_loop_prefix site projected unique fits args sources (by omega) inRange linked
     litsFit rowAt later typesKept litsKept valuesFit _ site.state site.prefixRow t
     (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len args)) 0#usize rfl (by simp)
-    (ReadDone.start site below) (by simp [alloc.vec.Vec.with_capacity]) (by simp [alloc.vec.Vec.with_capacity]) read
+    (ReadDone.start site) (by simp [alloc.vec.Vec.with_capacity]) (by simp [alloc.vec.Vec.with_capacity]) read
 
 end BeamcProofs.Top.LiftReadPrefix
