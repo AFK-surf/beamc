@@ -75,8 +75,8 @@ theorem ex_str (s : A64St) (rt rn : Reg) (off : BitVec 12) (hrt : rt ≠ 31) (hr
 theorem ex_ldr (s : A64St) (rt rn : Reg) (off : BitVec 12) (hrt : rt ≠ 31) (hrn : rn ≠ 31) :
     ∃ s', execA64Step s (.ldStImm true false rt rn off) = some s' ∧ s'.pc = s.pc + 4 ∧
       s'.x = Function.update s.x rt.toNat (s.mem.read64 (s.x rn.toNat + off.setWidth 64 * 8)) ∧
-      s'.sp = s.sp ∧ s'.mem = s.mem := by
-  refine ⟨_, rfl, ?_, ?_, ?_, ?_⟩ <;>
+      s'.sp = s.sp ∧ s'.mem = s.mem ∧ s'.nzcv = s.nzcv := by
+  refine ⟨_, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;>
     simp only [A64St.transfer64, A64St.adv, ite_true, Bool.false_eq_true, ite_false, A64St.wz_ne _ hrt, A64St.rsp_ne _ hrn] <;>
     (try simp)
 
@@ -89,8 +89,8 @@ theorem ex_movFromSp (s : A64St) (rd : Reg) (hrd : rd ≠ 31) :
 
 theorem ex_movToSp (s : A64St) (rn : Reg) (hrn : rn ≠ 31) :
     ∃ s', execA64Step s (.addSubImm false false false 31 rn 0) = some s' ∧ s'.pc = s.pc + 4 ∧
-      s'.x = s.x ∧ s'.sp = s.x rn.toNat ∧ s'.mem = s.mem := by
-  refine ⟨_, rfl, ?_, ?_, ?_, ?_⟩ <;>
+      s'.x = s.x ∧ s'.sp = s.x rn.toNat ∧ s'.mem = s.mem ∧ s'.nzcv = s.nzcv := by
+  refine ⟨_, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;>
     simp only [A64St.transfer64, A64St.adv, ite_true, Bool.false_eq_true, ite_false, A64St.wsp_31, A64St.rsp_ne _ hrn] <;>
     (try simp)
 
@@ -124,8 +124,8 @@ theorem a64_callRt_enter (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc 
   obtain ⟨s4, e4, p4, x4, sp4, m4⟩ := ex_str s3 16 28 iSS n16 n28
   obtain ⟨s5, e5, p5, x5, sp5, m5⟩ := ex_adr s4 16 lo hi n16
   obtain ⟨s6, e6, p6, x6, sp6, m6⟩ := ex_str s5 16 28 iPC n16 n28
-  obtain ⟨s7, e7, p7, x7, sp7, m7⟩ := ex_ldr s6 16 28 iOS n16 n28
-  obtain ⟨s8, e8, p8, x8, sp8, m8⟩ := ex_movToSp s7 16 n16
+  obtain ⟨s7, e7, p7, x7, sp7, m7, -⟩ := ex_ldr s6 16 28 iOS n16 n28
+  obtain ⟨s8, e8, p8, x8, sp8, m8, -⟩ := ex_movToSp s7 16 n16
   have nnL : ∀ (l : Bool) (rt rn : Reg) (o : BitVec 12) t, ¬ A64NanSelf t (.ldStImm l false rt rn o) :=
     by rintro l rt rn o t ⟨_, _, h, _⟩; cases h
   have nnA : ∀ (rd rn : Reg) t, ¬ A64NanSelf t (.addSubImm false false false rd rn 0) := by
@@ -211,5 +211,109 @@ theorem a64_callRt_enter (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc 
   · show Function.update s8.x 30 _ r = _
     rw [Function.update_of_ne (by omega), keep r (by omega)]
     exact regs.tracked r (.inr ⟨h1, h2⟩)
+
+/-- One forced instruction step in front of a run within `[lo, hi)` (AArch64). -/
+theorem a64_within_cons {code : List Std.U8} {lo hi : Nat} {s s1 s' : A64St} {w : BitVec 32}
+    {i : Inst} (hlo : lo ≤ s.pc) (hhi : s.pc < hi) (hf : fetch32 code s.pc = some w)
+    (hd : decodeA64 w = some i) (nn : ∀ t, ¬ A64NanSelf t i) (he : execA64Step s i = some s1)
+    (rest : RunWithin (a64LTS code) A64St.pc lo hi s1 s') :
+    RunWithin (a64LTS code) A64St.pc lo hi s s' := by
+  have hex := execA64Step_sound he
+  refine .step hlo hhi (a64_step hf hd hex) ?_ rest
+  rintro e u ⟨-, w', i', hf', hd', hex'⟩
+  rw [hf] at hf'; cases hf'
+  rw [hd] at hd'; cases hd'
+  exact a64_exec_det hex' hex (nn _)
+
+/-- **The reloads after a runtime call's `bl`** at `q` (AArch64): `ldr x16, [x28, #saved_sp]`,
+`add sp, x16, #0`, `ldr x26, [x28, #heap_top]`, `ldr x27, [x28, #reds_left]`, in a plain zone. -/
+def A64RtReloadAt (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
+    (mabi : Abi) (q : Nat) : Prop :=
+  ∃ (w9 w10 w11 w12 : BitVec 32) (iSS iHT iRL : BitVec 12),
+    CodeAt code q [w9, w10, w11, w12] ∧
+    decodeA64 w9 = some (.ldStImm true false 16 28 iSS) ∧
+    decodeA64 w10 = some (.addSubImm false false false 31 16 0) ∧
+    decodeA64 w11 = some (.ldStImm true false 26 28 iHT) ∧
+    decodeA64 w12 = some (.ldStImm true false 27 28 iRL) ∧
+    iSS.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .savedSp) ∧
+    iHT.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .heapTop) ∧
+    iRL.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .redsLeft) ∧
+    A64PlainZone code relocs costs q (q + 16)
+
+/-- **The reloads run within their words** to a state related to `m`: from the runtime's return
+(`RegsRel` but `x26` / `x27` / `SP`, which `ctx` holds), SP, `x26` and `x27` reloaded. -/
+theorem a64_rtReload {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {mabi : Abi} {v : A64St} {m : MState} {ctx : BitVec 64}
+    (site : A64RtReloadAt code relocs costs mabi v.pc) (hv : RegsRel (a64RtOpen m v) v)
+    (h28 : m.regs 28 = ctx)
+    (ss : v.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff .savedSp)) = m.regs 31)
+    (ht : v.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff .heapTop)) = m.regs 26)
+    (rl : v.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff .redsLeft)) = m.regs 27) :
+    ∃ y, RunWithin (a64LTS code) A64St.pc v.pc (v.pc + 16) v y ∧ y.pc = v.pc + 16 ∧
+      A64PlainZone code relocs costs v.pc (v.pc + 16) ∧ RegsRel m y := by
+  obtain ⟨w9, w10, w11, w12, iSS, iHT, iRL, hc, d9, d10, d11, d12, oSS, oHT, oRL, zone⟩ := site
+  have f : ∀ k (w : BitVec 32), [w9, w10, w11, w12][k]? = some w →
+      fetch32 code (v.pc + 4 * k) = some w := fun k w h => codeAt_get hc h
+  have n26 : (26 : Reg) ≠ 31 := by decide
+  have n27 : (27 : Reg) ≠ 31 := by decide
+  have n28 : (28 : Reg) ≠ 31 := by decide
+  have n16 : (16 : Reg) ≠ 31 := by decide
+  have e16 : (16 : Reg).toNat = 16 := rfl
+  have e26 : (26 : Reg).toNat = 26 := rfl
+  have e27 : (27 : Reg).toNat = 27 := rfl
+  have e28 : (28 : Reg).toNat = 28 := rfl
+  obtain ⟨s1, e1, p1, x1, sp1, m1, z1⟩ := ex_ldr v 16 28 iSS n16 n28
+  obtain ⟨s2, e2, p2, x2, sp2, m2, z2⟩ := ex_movToSp s1 16 n16
+  obtain ⟨s3, e3, p3, x3, sp3, m3, z3⟩ := ex_ldr s2 26 28 iHT n26 n28
+  obtain ⟨s4, e4, p4, x4, sp4, m4, z4⟩ := ex_ldr s3 27 28 iRL n27 n28
+  have nnL : ∀ (rt rn : Reg) (o : BitVec 12) t, ¬ A64NanSelf t (.ldStImm true false rt rn o) :=
+    by rintro rt rn o t ⟨_, _, h, _⟩; cases h
+  have nnA : ∀ t, ¬ A64NanSelf t (.addSubImm false false false 31 16 0) := by
+    rintro t ⟨_, _, h, _⟩; cases h
+  have run : RunWithin (a64LTS code) A64St.pc v.pc (v.pc + 16) v s4 :=
+    a64_within_cons (by omega) (by omega) (by simpa using f 0 w9 rfl) d9 (nnL _ _ _) e1 <|
+    a64_within_cons (by omega) (by omega) (by rw [p1]; simpa using f 1 w10 rfl) d10 nnA e2 <|
+    a64_within_cons (by omega) (by omega) (by rw [p2, p1]; simpa using f 2 w11 rfl) d11
+      (nnL _ _ _) e3 <|
+    a64_within_cons (by omega) (by omega) (by rw [p3, p2, p1]; simpa using f 3 w12 rfl) d12
+      (nnL _ _ _) e4 (RunWithin.refl (L := a64LTS code) (pcOf := A64St.pc) s4)
+  have o28 : v.x 28 = ctx := by
+    rw [hv.tracked 28 (.inl ⟨by decide, by decide, by decide⟩), ← h28]
+    simp [a64RtOpen, MState.set, Function.update]
+  rw [e16, e28] at x1
+  rw [e16] at sp2
+  rw [e26, e28] at x3
+  rw [e27, e28] at x4
+  have c1 : s1.x 28 = ctx := by rw [x1, Function.update_of_ne (by decide), o28]
+  have c3 : s3.x 28 = ctx := by rw [x3, Function.update_of_ne (by decide), x2, c1]
+  have mem3 : s3.mem = v.mem := by rw [m3, m2, m1]
+  have hmv : v.mem = m.mem := hv.mem
+  refine ⟨s4, run, by omega, zone, ?_⟩
+  have nz : s4.nzcv = v.nzcv := by rw [z4, z3, z2, z1]
+  refine ⟨fun r hr => ?_, fun a b h => nz ▸ hv.cmp a b h, ?_, ?_, fun ov h => nz ▸ hv.overflow ov h,
+    fun src h => nz ▸ hv.xflags src h, ?_, hv.flagless⟩
+  · show s4.x r = m.regs r
+    rw [x4, x3]
+    by_cases r27 : r = 27
+    · subst r27
+      rw [Function.update_self, m3, m2, m1, Function.update_of_ne (by decide : (28 : Nat) ≠ 26), x2, c1,
+        oRL, rl]
+    · rw [Function.update_of_ne r27]
+      by_cases r26 : r = 26
+      · subst r26; rw [Function.update_self, m2, m1, x2, c1, oHT, ht]
+      · rw [Function.update_of_ne r26, x2, x1]
+        have r16 : r ≠ 16 := by rintro rfl; rcases hr with h | h; exact h.2.1 rfl; exact absurd h.1 (by decide)
+        rw [Function.update_of_ne r16, hv.tracked r hr]
+        have r31 : r ≠ 31 := by rcases hr with h | h; exact (by have := h.1; omega); exact (by have := h.1; omega)
+        simp [a64RtOpen, MState.set, Function.update_of_ne r27, Function.update_of_ne r26,
+          Function.update_of_ne r31]
+  · show s4.sp = m.regs 31
+    rw [sp4, sp3, sp2, x1, Function.update_self, o28, oSS, ss]
+  · show s4.mem = m.mem
+    rw [m4, mem3, hmv]
+  · show s4.x 17 = m.regs 17
+    rw [x4, Function.update_of_ne (by decide), x3, Function.update_of_ne (by decide), x2, x1,
+      Function.update_of_ne (by decide), hv.x17]
+    simp [a64RtOpen, MState.set, Function.update]
 
 end BeamcProofs.Top
