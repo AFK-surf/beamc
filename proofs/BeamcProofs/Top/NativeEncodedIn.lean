@@ -99,6 +99,65 @@ def X86SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List 
       RelocAtX86Pc32 relocs (addr + p.val) (x86SymLitName prog sym)) ∧
     (∀ k < bs.length, ¬ X86InField (fixPos ++ relPos) k → ∀ rr ∈ relocs, rr.offset.val ≠ addr + k)
 
+/-! ## Site clause, AArch64 (`SITE-A64`, for B3)
+
+As `X86SiteAt`, on 32-bit words: the emitter's words at `addr`, except the words of its function
+fixups (`bl` / `b` with a 26-bit offset, `field_func`). A relocated word (`SymPage` / `SymLo12`,
+`field_reloc`) is the emitted word itself (the linker's addend is the relocation's); the relocation
+is in the image at it. A function fixup is either a thunk call (`AArch64Call26` relocation to the
+thunk's symbol, the emitted word) or a `bl` / `b` whose opcode bits are the emitted ones and whose
+target reaches `funcAddr g`, directly or through one branch-island veneer (`follow`). -/
+
+/-- The AArch64 op emitter's state at an op of a function whose prologue saved `mask`. -/
+def a64OpsStateMask (mask : Std.U8) : encode.aarch64.OpsState :=
+  { a64OpsState0 with saved_csr_mask := mask }
+
+/-- The 32-bit word `w` at byte `p` (little-endian). -/
+def A64WordAt (code : List Std.U8) (p : Nat) (w : BitVec 32) : Prop := X86BytesAt code p (le32 w)
+
+/-- The field offset of an AArch64 relocation request. -/
+def a64ReqPos : encode.aarch64.RelocReq → Nat
+  | .RtCall p _ => p.val
+  | .GrowStack p => p.val
+  | .SymPage p _ => p.val
+  | .SymLo12 p _ => p.val
+
+/-- The words of a branch-island veneer (`adr x16, 0; ldrsw x17, [x16, #16]; add x16, x16, x17;
+br x16`, `verify/a64.rs` `follow`). -/
+def a64VeneerWords : List (BitVec 32) := [0x10000010#32, 0xB9801211#32, 0x8B110210#32, 0xD61F0200#32]
+
+/-- A 26-bit branch at `p` (word `w`) reaches `t`: its target, or the target of the veneer there. -/
+def A64Reaches26 (code : List Std.U8) (p : Nat) (w : BitVec 32) (t : Nat) : Prop :=
+  let tgt : Int := p + 4 * (w.setWidth 26).toInt
+  tgt = t ∨ ∃ (v : Nat) (d : BitVec 32), tgt = v ∧ X86BytesAt code v ((a64VeneerWords ++ [d]).flatMap le32) ∧
+    (v : Int) + d.toInt = t
+
+/-- **`SITE-A64`**: the bytes at `addr` are op `op`'s emitted words under mask `mask`, the function
+fixups resolved (`field_func`), the relocations in the image (`claim_reloc`), no other relocation on
+the op's words. -/
+def A64SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List Reloc)
+    (funcAddr : Nat → Nat) (addr : Nat) (op : mach.MachOp) (mask : Std.U8) : Prop :=
+  ∃ r, encode.aarch64.emit_op ⟨alloc.vec.Vec.new _⟩ (a64OpsStateMask mask) (oneOp op) 0#usize 0#u32
+      = .ok r ∧
+    let bs := r.2.1.buf.val
+    let fixPos := r.2.2.func_fixups.val.map (fun x => x.pos.val)
+    addr + bs.length ≤ code.length ∧
+    (∀ k < bs.length, (∀ p ∈ fixPos, ¬ (p ≤ k ∧ k < p + 4)) → code[addr + k]? = bs[k]?) ∧
+    (∀ x ∈ r.2.2.func_fixups.val, ∃ we w : BitVec 32,
+      X86BytesAt bs x.pos.val (le32 we) ∧ A64WordAt code (addr + x.pos.val) w ∧
+      ((∀ S, abi_names.native_thunk.thunk_symbol x.func = .ok (some S) →
+        w = we ∧ RelocAtA64 relocs (addr + x.pos.val) S) ∧
+      (abi_names.native_thunk.thunk_symbol x.func = .ok none →
+        w &&& 0xFC000000#32 = we &&& 0xFC000000#32 ∧
+        A64Reaches26 code (addr + x.pos.val) w (funcAddr x.func.val)))) ∧
+    (∀ q ∈ r.2.2.relocs.val,
+      (∃ p sym, q = .SymPage p sym ∧ ∃ rr ∈ relocs, rr.offset.val = addr + p.val ∧
+        rr.symbol = x86SymLitName prog sym ∧ rr.kind = .AArch64AdrpPage21 ∧ rr.addend.val = 0) ∨
+      (∃ p sym, q = .SymLo12 p sym ∧ ∃ rr ∈ relocs, rr.offset.val = addr + p.val ∧
+        rr.symbol = x86SymLitName prog sym ∧ rr.kind = .AArch64AddLo12 ∧ rr.addend.val = 0)) ∧
+    (∀ k < bs.length, (∀ p ∈ fixPos ++ r.2.2.relocs.val.map a64ReqPos, ¬ (p ≤ k ∧ k < p + 4)) →
+      ∀ rr ∈ relocs, rr.offset.val ≠ addr + k)
+
 /-- The ops the local layout does not cover: neither a local straight op nor `Label` / `Jmp` /
 `Jcc`. -/
 def NonLocalOp (op : mach.MachOp) : Prop :=
@@ -129,7 +188,9 @@ def EncodedInA64 : Prop :=
     out.target ≠ .LinuxX86_64 → NarrowKinds w →
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
-      A64LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => none) (fun _ => True)
+      A64LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => none) (fun _ => True) ∧
+      ∃ mask : Std.U8, ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+        A64SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op mask
 
 
 
