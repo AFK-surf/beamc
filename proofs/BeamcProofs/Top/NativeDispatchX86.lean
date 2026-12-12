@@ -116,6 +116,11 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
     decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 2, some (.reg (r.bv.setWidth 4)), []⟩ ∧
     X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) ∧
     opAddrOf prog f (k + 1) = opAddrOf prog f k + bs.length
+  /-- `beamc_xret` (`encode_xret`): `mov rax, [r15 + X_REGS]; ret`, plain. -/
+  xretStub : X86BytesAt code prog.xret.toNat xretLoadBytes ∧
+    X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
+    X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
+    mabi.ctxOff (.xReg 0) = 104
   /-- `TailJmpInd r`: `jmp r64`. -/
   tailIndAt : ∀ f k r, prog.opAt f k = some (.TailJmpInd r) → r.val < 16 ∧ ∃ bs,
     X86BytesAt code (opAddrOf prog f k) bs ∧
@@ -189,9 +194,17 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rw [← rel.match_.1] at hb zone
     exact tailIndGen_plan quiet pcOf running pending rel top hop hr16 hfun inb xentry xentryT ezone
       (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts hb hd zone
-  | xretTop _ hop =>
-    exact sites running pending rel top facts hinv guard
-      (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
+  | xretTop _ hop hx frames ra =>
+    obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
+    obtain ⟨xload, xret, xzone, xoff⟩ := F.xretStub
+    have flat := D.tailInd _ _ _ hop
+    rw [← rel.match_.1] at hb zone
+    refine xretTop_plan quiet pcOf running pending frames rel top (fun b h => ?_) hop hr16 hx flat
+      F.landing hb hd zone xload xret xzone xoff
+    rw [flat] at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [← h]
+    simpa [raOf, Arch.x86] using ra
   | ret _ hop hfr hsp hra _ =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
