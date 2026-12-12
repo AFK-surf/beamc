@@ -452,7 +452,60 @@ theorem label_pos_ok {l : U32} {p : U32} (h : mach_verify.cert.Fx.label_pos x l 
 theorem label_at_is_ok {l : U32} {k : Usize} {b : Bool}
     (h : mach_verify.cert.Fx.label_at_is x l k = .ok b) :
     b = labelAtIs (absFx x arch).labels l.val k.val := by
-  sorry
+  unfold mach_verify.cert.Fx.label_at_is at h
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcv : c.val = l.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq l
+  dsimp only at h
+  show b = labelAtIs (x.label_at.val.map (·.val)) l.val k.val
+  unfold labelAtIs labelPos
+  split at h
+  · rename_i hk
+    have hk' : c.val < x.label_at.val.length := by simpa [alloc.vec.Vec.len] using hk
+    obtain ⟨c2, hc2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e2 : c2 = c := by rw [lift_ok hc2, lift_ok hc]
+    subst c2
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, hv3⟩ := vidx_ok _ _ _ hi3
+    have hget : (x.label_at.val.map (·.val))[l.val]? = some i3.val := by
+      rw [List.getElem?_map, ← hcv, List.getElem?_eq_getElem hk', hv3]; rfl
+    rw [hget, Option.getD_some]
+    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi4v : i4.val = i3.val := by rw [lift_ok hi4]; exact U32.cast_Usize_val_eq i3
+    split at h
+    · rename_i heq
+      have hkv : i3.val = k.val := by rw [← hi4v, heq]
+      obtain ⟨c5, hc5, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e5 : c5 = c := by rw [lift_ok hc5, lift_ok hc]
+      subst c5
+      obtain ⟨i6, hi6, hlast⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, hv6⟩ := vidx_ok _ _ _ hi6
+      have e36 : i6 = i3 := by rw [hv6, hv3]
+      have hb := (Result.ok_injective hlast).symm
+      rw [e36] at hb
+      subst hb
+      apply Bool.eq_iff_iff.mpr
+      simp only [bne_iff_ne, ne_eq, decide_eq_true_eq]
+      constructor
+      · intro hn
+        refine ⟨hkv, ?_⟩
+        intro q; apply hn; apply UScalar.eq_of_val_eq; rw [none_val]; omega
+      · rintro ⟨_, hk2⟩ q
+        apply hk2; rw [← hkv, q, none_val]
+    · rename_i hne
+      have hkv : i3.val ≠ k.val := fun q => hne (UScalar.eq_of_val_eq (by rw [hi4v]; exact q))
+      have h' := (Result.ok_injective h).symm; subst h'
+      symm
+      simp only [decide_eq_false_iff_not, not_and]
+      intro q; exact absurd q hkv
+  · rename_i hk
+    have hk' : ¬ c.val < x.label_at.val.length := by simpa [alloc.vec.Vec.len] using hk
+    have h' := (Result.ok_injective h).symm; subst h'
+    have hget : (x.label_at.val.map (·.val))[l.val]? = none := by
+      rw [List.getElem?_map, ← hcv, List.getElem?_eq_none (by omega)]; rfl
+    rw [hget, Option.getD_none]
+    symm
+    simp only [decide_eq_false_iff_not, not_and, not_not]
+    intro q; exact q.symm
 
 theorem op_ok {k : Usize} {o : Option mach.MachOp} (h : mach_verify.cert.Fx.op x k = .ok o) :
     o = x.mf.ops.val[k.val]? := by
