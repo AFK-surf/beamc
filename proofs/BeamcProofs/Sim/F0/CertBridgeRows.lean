@@ -3505,10 +3505,6 @@ theorem reds_elided_ok (ar : ArchRel x.a arch) (asc : RowsAscending x) {i i2 k :
     rw [← hk, ← hnx, ← hcv]; scalar_tac
   simp [hne, hle, ← hb', hml]
 
-theorem is_gpr_ok {r : U8} {b : Bool} (h : mach_verify.cert.is_gpr r = .ok b) :
-    b = decide (r.val < 32) := by
-  unfold mach_verify.cert.is_gpr at h; simp at h; rw [← h]; try simp [UScalar.lt_equiv]
-
 set_option maxHeartbeats 3000000 in
 theorem reds_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     (hsmall : x.mf.ops.val.length + 3 ≤ NONE) {i : Usize}
