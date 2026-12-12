@@ -40,7 +40,8 @@ theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
       echoEmitAll plan mc, echoCompact, echoScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
-      by dsimp only [LiftMixed.NumbersFit, echoScheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, echoScheduled]; with_unfolding_all decide,
+      by first | rfl | with_unfolding_all decide⟩
   have literals : plan.literals = vec [] :=
     (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   have inputEq : linked.input =

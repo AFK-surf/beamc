@@ -80,16 +80,18 @@ def Names (floor values : Nat) (regs : List (Option ssa.ValId)) : Prop :=
 
 private def KeepsFields (floor : Nat) (origin : FnLift) (lay : ssa.lift.Layout) (values : Nat)
     (blocks : List ssa.SsaBlock) (regs : List (Option ssa.ValId)) (params : alloc.vec.Vec (alloc.vec.Vec U32))
-    (numbers : alloc.vec.Vec U32) (cur : Option U32) : Prop :=
+    (numbers : alloc.vec.Vec U32) (cur : Option U32) (types : List ssa.ValType) (lits : List ssa.LitNode) : Prop :=
   lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧ Names floor values regs ∧
-    params = origin.param_regs ∧ numbers = origin.ssa_of ∧ Frozen origin blocks cur
+    params = origin.param_regs ∧ numbers = origin.ssa_of ∧ Frozen origin blocks cur ∧
+    origin.val_types.val <+: types ∧ origin.new_lits.val <+: lits
 
-/-- The emitter's monotone part. Changing the handler stack or the literal
-list preserves it directly. The block parameter registers and block numbers
-stay fixed, and the cursor moves only to the open row or to fresh rows. -/
+/-- The emitter's monotone part. Changing the handler stack preserves it
+directly. The block parameter registers and block numbers stay fixed, the
+cursor moves only to the open row or to fresh rows, and the value types and
+the function's literal nodes only grow at their ends (`new_val`, `push_lit`). -/
 def Keeps (floor : Nat) (origin state : FnLift) : Prop :=
   KeepsFields floor origin state.lay (count state) state.blocks.val state.regs.val state.param_regs state.ssa_of
-    state.cur
+    state.cur state.val_types.val state.new_lits.val
 
 theorem Keeps.names {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
     Names floor (count state) state.regs.val := held.2.2.2.1
@@ -98,7 +100,13 @@ theorem Keeps.frame {floor : Nat} {origin state : FnLift} (held : Keeps floor or
     state.param_regs = origin.param_regs ∧ state.ssa_of = origin.ssa_of := ⟨held.2.2.2.2.1, held.2.2.2.2.2.1⟩
 
 theorem Keeps.frozen {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
-    Frozen origin state.blocks.val state.cur := held.2.2.2.2.2.2
+    Frozen origin state.blocks.val state.cur := held.2.2.2.2.2.2.1
+
+theorem Keeps.types {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
+    origin.val_types.val <+: state.val_types.val := held.2.2.2.2.2.2.2.1
+
+theorem Keeps.lits {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
+    origin.new_lits.val <+: state.new_lits.val := held.2.2.2.2.2.2.2.2
 
 theorem RowsGrow.length_le {before after : List ssa.SsaBlock} (grown : RowsGrow before after) :
     before.length ≤ after.length := by
@@ -250,7 +258,7 @@ theorem keeps_close {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32}
       state.cur ≠ some c → current ≠ some c ∧ blocks.val[c.val]? = state.blocks.val[c.val]?) :
     Keeps floor origin { state with blocks, cur := current } :=
   ⟨held.1, held.2.1, held.2.2.1.trans rows, held.2.2.2.1, held.2.2.2.2.1, held.2.2.2.2.2.1,
-    frozen_of held rows.length_le step⟩
+    frozen_of held rows.length_le step, held.types, held.lits⟩
 
 /-- A terminator closes the open row and leaves the others. -/
 theorem keeps_finish {blocks : alloc.vec.Vec ssa.SsaBlock} {current : Option U32}
@@ -552,8 +560,9 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
     let unchanged (projection : Name) (index : Name) : MetaM Bool := do
       unless state.isAppOf ``FnLift.mk do return true
       return (← field index) == mkApp (mkConst projection) base
-    unless (← unchanged ``FnLift.param_regs `param_regs) && (← unchanged ``FnLift.ssa_of `ssa_of) do
-      throwError "emitter changed a block frame field: {state}"
+    unless (← unchanged ``FnLift.param_regs `param_regs) && (← unchanged ``FnLift.ssa_of `ssa_of) &&
+        (← unchanged ``FnLift.new_lits `new_lits) do
+      throwError "emitter changed a block frame field or the literal list outside push_lit: {state}"
     if (← unchanged ``FnLift.regs `regs) && (← unchanged ``FnLift.blocks `blocks) &&
         (← unchanged ``FnLift.cur `cur) then
       goal.assign held.toExpr
@@ -838,13 +847,31 @@ theorem new_val (self : FnLift) (ty : ssa.ValType) {floor : Nat} {origin : FnLif
     exact Nat.mod_le _ _
   change (UScalar.cast .U32 last).val < max floor types.val.length ∧ _ ∧ count self ≤ types.val.length ∧
     rows self ≤ rows self
-  obtain ⟨lay, values, rows, names, frame⟩ := held
-  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, frame⟩, by omega, le_refl _⟩
+  have pushedTypes := BeamcProofs.Ssa.push_ok _ _ _ pushed
+  obtain ⟨lay, values, rows, names, params, numbers, frozen, types', lits⟩ := held
+  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, params, numbers, frozen,
+    types'.trans (by rw [pushedTypes]; exact List.prefix_append _ _), lits⟩, by omega, le_refl _⟩
   · change count origin ≤ types.val.length
     omega
   · have below := names i id bound
     change id.val < max floor types.val.length
     omega
+
+/-- Pushing a literal node only appends to the function's literal list. -/
+theorem push_lit (self : FnLift) (n : ssa.LitNode) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
+    Post (FnLift.push_lit self n)
+      (fun out => Keeps floor origin out.2 ∧ count self ≤ count out.2 ∧ rows self ≤ rows out.2) := by
+  rintro ⟨id, after⟩ run
+  unfold FnLift.push_lit at run
+  obtain ⟨lits, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  have appended := BeamcProofs.Ssa.push_ok _ _ _ pushed
+  obtain ⟨lay, values, rows, names, params, numbers, frozen, types, lits'⟩ := held
+  exact ⟨⟨lay, values, rows, names, params, numbers, frozen, types,
+    lits'.trans (by rw [appended]; exact List.prefix_append _ _)⟩, le_refl _, le_refl _⟩
 
 /-- A fresh row number is at least the origin's row count unless the rows
 already fill the block number width. -/

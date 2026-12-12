@@ -332,7 +332,8 @@ theorem entry_schedule {before scheduled : FnLift} {nb : Usize} {total : U32} {b
 /-- The register names of any state are 32-bit, so every state keeps its own
 growth relation with the widest floor. -/
 private theorem keeps_start (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state⟩
+  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state,
+    List.prefix_rfl, List.prefix_rfl⟩
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this
 
@@ -806,12 +807,12 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     {lits : Slice ssa.LitNode} {id : ssa.FuncId} {locals : alloc.vec.Vec ssa.LitNode}
     (run : lift_function prog ctx lits id = ok (.Ok (f, locals)))
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
-  obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
+  obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, types, _⟩ :=
     LiftFunction.lift_function_emission run
   obtain ⟨start, named, slots, effects, tables, schedule, numbers⟩ :=
     lift_all_start_named all (prepared_named prepared) (prepared_slots prepared) (prepared_numbers prepared)
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers⟩⟩
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams
