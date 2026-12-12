@@ -303,4 +303,72 @@ theorem arch_of_ok {t : Target} {a : RArch} (h : mach_verify.cert.arch_of t = .o
         Array.to_slice, Array.make, core.num.U8.MAX, U8.rMax, Slice.from_val]
     all_goals (first | rfl | decide)
 
+/-- A row whose `rowLocOk` holds at every position has ascending ids. -/
+theorem ascending_of_rowLocOk {fx : Fx} {ls : List RLoc}
+    (hall : ∀ t, t < ls.length → rowLocOk fx (ls.map locAbs) t = true) : Ascending ls := by
+  intro j hj
+  have q := hall (j + 1) hj
+  simp only [rowLocOk, List.getElem?_map, List.getElem?_eq_getElem hj,
+    List.getElem?_eq_getElem (show j < ls.length by omega), Option.map_some, locAbs,
+    Bool.and_eq_true, decide_eq_true_eq] at q
+  exact q.2
+
+variable {x : RFx} {arch : Arch}
+
+/-- **`check_row` accepting row `i` checks its ids ascending** (the location loop), with no
+premise on the other rows. -/
+theorem check_row_asc (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.LowProgram}
+    {b k i : Usize} (h : mach_verify.cert.check_row x prog b k i = .ok (.Ok ())) :
+    ∀ r, x.cert.rows.val[i.val]? = some r → Ascending r.loc.val := by
+  intro r0 hr0
+  unfold mach_verify.cert.check_row at h
+  obtain ⟨blk, hblk, h⟩ := bind_ok_iff.mp h
+  obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+  have hraw := row_raw ho
+  rw [hr0] at hraw
+  subst hraw
+  simp only at h
+  simp only [lift, bind_ok] at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  obtain ⟨b1, hb1, h⟩ := bind_ok_iff.mp h
+  split at h
+  swap
+  · simp at h
+  obtain ⟨lok, hlok, h⟩ := bind_ok_iff.mp h
+  have hlok' := locs_loop_ok (arch := arch) ar _ 0#usize true lok rfl hlok
+  split at h
+  swap
+  · simp at h
+  rename_i hlokt
+  rw [hlokt] at hlok'
+  apply ascending_of_rowLocOk (fx := absFx x arch)
+  intro t ht
+  have hall := hlok'.symm
+  simp only [Bool.true_and, List.all_eq_true, List.mem_range] at hall
+  have := hall t (by simpa using ht)
+  simpa using this
+
+/-- Every row index below the row count is row `k` of some block `b`. -/
+theorem rows_covered (f : ssa.SsaFunction) :
+    ∀ B, B ≤ f.blocks.val.length → ∀ i, i < blockPc f 0 B →
+      ∃ b blk, b < B ∧ f.blocks.val[b]? = some blk ∧ ∃ k, k ≤ blk.instrs.val.length ∧
+        i = blockPc f 0 b + k := by
+  intro B
+  induction B with
+  | zero => intro _ i hi; simp [blockPc] at hi
+  | succ B ih =>
+    intro hB i hi
+    have hBl : B < f.blocks.val.length := by omega
+    have hblk : f.blocks.val[B]? = some f.blocks.val[B] := List.getElem?_eq_getElem hBl
+    rw [blockPc_succ f hblk] at hi
+    by_cases hlt : i < blockPc f 0 B
+    · obtain ⟨b, blk, hb, hbk, k, hk, he⟩ := ih (by omega) i hlt
+      exact ⟨b, blk, by omega, hbk, k, hk, he⟩
+    · exact ⟨B, _, by omega, hblk, i - blockPc f 0 B, by omega, by omega⟩
+
 end BeamcProofs.Sim.F0.CertBridge
