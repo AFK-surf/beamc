@@ -19,15 +19,15 @@ open BeamcProofs.Sim.VerifyX86 (uadd_val from_residual_err label_inside_one expe
 open BeamcProofs.Sim.VerifyEnvField (fieldPos check_bytes_fields)
 
 set_option maxHeartbeats 800000 in
-/-- `expect_x86` on a one-op step whose `emit_op` records one function fixup, one byte in (a
-`call` / `jmp` `rel32`): the expected bytes are the op's, with one `Func` field at byte 1. -/
-theorem expect_x86_rule1 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction}
+/-- `expect_x86` on a one-op step whose rule records one function fixup, `o ≤ 16` bytes into
+what it appends: the expected bytes are the rule's, with one `Func` field at byte `o`. -/
+theorem expect_x86_ruleAt {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction}
     {s : encode.verify.Step} {sites sites' : encode.native.cold_copies.Sites}
     {relocs relocs' : alloc.vec.Vec encode.Relocation} {ex : encode.verify.Expect}
     {op : mach.MachOp}
     (hc : s.count = 1#u32)
     (hop : f.ops.val[s.first.val]? = some op) (hnl : ∀ l, op ≠ .Label l)
-    {Q : List Std.U8 → Prop} {P : Std.U32 → Prop}
+    {Q : List Std.U8 → Nat → Prop} {P : Std.U32 → Prop}
     (hrule : ∀ {em em' : encode.verify.X86Em} {sites0 sites1 : encode.native.cold_copies.Sites}
       {rel rel' : alloc.vec.Vec encode.Relocation}
       {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError},
@@ -35,14 +35,14 @@ theorem expect_x86_rule1 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
       em.e.buf.val.length + 21 ≤ U32.max →
       encode.verify.x86_rule f s em sites0 rel false = ok (r, em', sites1, rel') →
       ∃ g, P g ∧ r = .Ok 1#usize ∧ em'.prim_fixups = em.prim_fixups ∧
-        em'.table_fields = em.table_fields ∧ rel' = rel ∧ ∃ p : Std.U32,
-        p.val = em.e.buf.val.length + 1 ∧
+        em'.table_fields = em.table_fields ∧ rel' = rel ∧ ∃ (p : Std.U32) (o : Nat),
+        o ≤ 16 ∧ p.val = em.e.buf.val.length + o ∧
         em'.st.func_fixups.val = em.st.func_fixups.val ++ [⟨p, g⟩] ∧ em'.st.relocs = em.st.relocs ∧
         em'.st.sym_fixups = em.st.sym_fixups ∧ em'.st.fix_pos = em.st.fix_pos ∧
-        em'.st.bad = em.st.bad ∧ ∃ bs, em'.e.buf.val = em.e.buf.val ++ bs ∧ Q bs)
+        em'.st.bad = em.st.bad ∧ ∃ bs, em'.e.buf.val = em.e.buf.val ++ bs ∧ Q bs o)
     (h : encode.verify.expect_x86 prog f s sites relocs false = ok (.Ok ex, sites', relocs')) :
     ∃ (g : Std.U32) (bs : List Std.U8) (r : Std.U32), P g ∧ ex.bytes.val = bs ∧
-      ex.fields.val = [.Func r g] ∧ r.val = 1 ∧ Q bs := by
+      ex.fields.val = [.Func r g] ∧ Q bs r.val := by
   have hmax := usize_max_ge
   have hcnt : UScalar.cast .Usize s.count = 1#usize := UScalar.eq_of_val_eq (by rw [hc]; simp)
   have hop' : (alloc.vec.Vec.deref f.ops).val[(UScalar.cast .Usize s.first).val]? = some op := by
@@ -84,7 +84,7 @@ theorem expect_x86_rule1 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
   cases Result.ok_injective (hscr1 : ok (alloc.vec.Vec.new encode.Relocation) = ok scr1)
   -- the rule is `emit_op`
   obtain ⟨⟨r, em, sites1, scr2⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨g, hPg, hr1, hpf, htf, hrel, p, hp, hff, hrl, hsf, hfp, hbad, bs, hbuf, hblk⟩ :=
+  obtain ⟨g, hPg, hr1, hpf, htf, hrel, p, o, ho, hp, hff, hrl, hsf, hfp, hbad, bs, hbuf, hblk⟩ :=
     hrule rfl rfl (show e1.buf.val.length + 21 ≤ U32.max by
       clear h hr
       have := hph; simp only [U32.max_eq]; omega) hr
@@ -148,13 +148,43 @@ theorem expect_x86_rule1 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
   have e3 := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e3
   obtain ⟨rfl, _, _⟩ := e3
-  refine ⟨g, bs, rr, hPg, ?_, by simpa [alloc.vec.Vec.new] using vfl1, by rw [vrr, hp, hbv]; omega, hblk⟩
+  have hro : rr.val = o := by rw [vrr, hp, hbv]; omega
+  refine ⟨g, bs, rr, hPg, ?_, by simpa [alloc.vec.Vec.new] using vfl1, by rw [hro]; exact hblk⟩
   show bytes1.val = bs
   rw [vby, hbuf]
   have hkv : (UScalar.cast .Usize (UScalar.cast .U32 (alloc.vec.Vec.len e1.buf))).val =
       e1.buf.val.length := by
     clear h; simp; scalar_tac
   simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, hkv]
+
+/-- `expect_x86_ruleAt` with the fixup one byte in (a `call` / `jmp` `rel32`). -/
+theorem expect_x86_rule1 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction}
+    {s : encode.verify.Step} {sites sites' : encode.native.cold_copies.Sites}
+    {relocs relocs' : alloc.vec.Vec encode.Relocation} {ex : encode.verify.Expect}
+    {op : mach.MachOp}
+    (hc : s.count = 1#u32)
+    (hop : f.ops.val[s.first.val]? = some op) (hnl : ∀ l, op ≠ .Label l)
+    {Q : List Std.U8 → Prop} {P : Std.U32 → Prop}
+    (hrule : ∀ {em em' : encode.verify.X86Em} {sites0 sites1 : encode.native.cold_copies.Sites}
+      {rel rel' : alloc.vec.Vec encode.Relocation}
+      {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError},
+      em.st.saved_csr_mask = f.saved_csr_mask → em.st.func_fixups.val = [] →
+      em.e.buf.val.length + 21 ≤ U32.max →
+      encode.verify.x86_rule f s em sites0 rel false = ok (r, em', sites1, rel') →
+      ∃ g, P g ∧ r = .Ok 1#usize ∧ em'.prim_fixups = em.prim_fixups ∧
+        em'.table_fields = em.table_fields ∧ rel' = rel ∧ ∃ p : Std.U32,
+        p.val = em.e.buf.val.length + 1 ∧
+        em'.st.func_fixups.val = em.st.func_fixups.val ++ [⟨p, g⟩] ∧ em'.st.relocs = em.st.relocs ∧
+        em'.st.sym_fixups = em.st.sym_fixups ∧ em'.st.fix_pos = em.st.fix_pos ∧
+        em'.st.bad = em.st.bad ∧ ∃ bs, em'.e.buf.val = em.e.buf.val ++ bs ∧ Q bs)
+    (h : encode.verify.expect_x86 prog f s sites relocs false = ok (.Ok ex, sites', relocs')) :
+    ∃ (g : Std.U32) (bs : List Std.U8) (r : Std.U32), P g ∧ ex.bytes.val = bs ∧
+      ex.fields.val = [.Func r g] ∧ r.val = 1 ∧ Q bs := by
+  obtain ⟨g, bs, r, hP, hb, hf, hq, hr⟩ := expect_x86_ruleAt (Q := fun bs o => Q bs ∧ o = 1) hc hop hnl
+    (fun hm hf0 hl hr => by
+      obtain ⟨g, hP, h1, h2, h3, h4, p, hp, h5, h6, h7, h8, h9, bs, h10, hq⟩ := hrule hm hf0 hl hr
+      exact ⟨g, hP, h1, h2, h3, h4, p, 1, by omega, hp, h5, h6, h7, h8, h9, bs, h10, hq, rfl⟩) h
+  exact ⟨g, bs, r, hP, hb, hf, hr, hq⟩
 
 /-- `x86_rule` on an `RT` step over `CallRt sym sp`: the lowering `CallFunc g sp` (`g` the thunk of
 `sym`) emitted alone, `call32Bytes 0` with one function fixup one byte in. -/
