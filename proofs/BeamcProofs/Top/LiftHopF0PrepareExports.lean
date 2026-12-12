@@ -118,15 +118,26 @@ theorem packed_low {m f a : U32} {key : U64}
   rw [hi2, WP.spec_ok] at s2
   have s4 := U64.ShiftLeft_IScalar_spec (UScalar.cast .U64 f) 8#i32 (by decide) (by decide)
   rw [hi4, WP.spec_ok] at s4
-  have aLe : a.bv ≤ 255#32 := by
+  have aLe : a.bv.toNat ≤ 255 := by
     have : ¬ a.val > 255 := small
-    have : a.val ≤ 255 := by omega
-    rw [BitVec.le_def]; simpa using this
+    have : a.val = a.bv.toNat := rfl
+    omega
   have bv2 : i2.bv = (UScalar.cast .U64 m).bv <<< 36 := s2.2
   have bv4 : i4.bv = (UScalar.cast .U64 f).bv <<< 8 := s4.2
-  have bits : ∀ (M F : BitVec 64) (A : BitVec 32), A ≤ 255#32 →
+  have bits : ∀ (M F : BitVec 64) (A : BitVec 32), A.toNat ≤ 255 →
       ((M <<< 36 ||| F <<< 8) ||| A.setWidth 64) &&& 255#64 = A.setWidth 64 := by
-    intro M F A h; bv_decide
+    intro M F A h
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_and, BitVec.toNat_or, BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_shiftLeft,
+      BitVec.toNat_setWidth, Nat.shiftLeft_eq, Nat.shiftLeft_eq]
+    show _ &&& 255 = _
+    rw [show (255 : Nat) = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, Nat.or_mod_two_pow,
+      Nat.or_mod_two_pow]
+    have h1 : M.toNat * 2 ^ 36 % 2 ^ 64 % 2 ^ 8 = 0 := by omega
+    have h2 : F.toNat * 2 ^ 8 % 2 ^ 64 % 2 ^ 8 = 0 := by
+      rw [Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by omega : 8 ≤ 64))]; exact Nat.mul_mod_left _ _
+    have h3 : A.toNat % 2 ^ 64 % 2 ^ 8 = A.toNat % 2 ^ 64 := by omega
+    rw [h1, h2, h3, Nat.zero_or, Nat.zero_or]
   have key : ((i2 ||| i4) ||| UScalar.cast .U64 a) &&& 255#u64 = UScalar.cast .U64 a := by
     apply UScalar.eq_of_val_eq
     show (((i2 ||| i4) ||| UScalar.cast .U64 a) &&& 255#u64).bv.toNat = (UScalar.cast .U64 a).bv.toNat
