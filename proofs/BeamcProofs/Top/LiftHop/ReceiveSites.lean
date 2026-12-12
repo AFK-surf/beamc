@@ -100,6 +100,25 @@ def PlacementRecvReads : Prop :=
         ok (.Ok skip, after) →
       LiftRecv.ReadInputs site after
 
+/-- `RECV-SEND-CAUGHT` (open row, owner C2; C3 ruling 12-12): a placed `send` (20) has no active
+handler and no pending exception. E1's fragment check refuses `send` with an exception edge
+fail-closed; (a′) (`erlang:send/2` reported as `evSend`, V5) closes the row. -/
+def SendUncaught : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (ins : beamc_core.beam.BeamInstr),
+    Setting runtime core real lifted folded →
+    (site : LiftMixed.FramePlacement core s t) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 20 →
+    s.handlers = [] ∧ s.caught = none
+
+/-- `G4-TRY-PLACED-UNCAUGHT` (#1267): a placed pair has no pending exception. -/
+def RecvPlacedUncaught : Prop :=
+  ∀ {World : Type} (core : BeamcCore.Opt.ssa.SsaProgram) (lifted : LiftSsaExt.Program)
+    (s t : State World),
+    LiftMixed.StatesAgree core lifted s t → LiftMixed.FrameSite core s.frame t.frame →
+    s.frame.caught = none
+
 /-- The named inputs of the receive family (G3b / F-A / E1 statements; `Top/LiftHopShared.lean`). -/
 structure RecvOpen : Prop where
   inside : PlacementInsideAll
@@ -108,6 +127,9 @@ structure RecvOpen : Prop where
   placementFits : PlacementFits
   reads : PlacementRecvReads
   caughtKind : PlacementCaughtKind
+  layoutWide : LayoutWide
+  placedUncaught : RecvPlacedUncaught
+  sendUncaught : SendUncaught
 
 private theorem opcode_of {ins : beamc_core.beam.BeamInstr} {n : Nat} {k : U16} (h : ins.opcode.val = n)
     (hk : k.val = n) : ins.opcode = k :=
@@ -246,6 +268,56 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
         exfalso
         cases xv <;> simp only [Prim.eval, evalIndependent] at evaluated <;>
           (try split at evaluated) <;> cases evaluated
+    | send =>
+      have single : rest = [] := shape.resolve_right (by omega)
+      subst single
+      have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site bytecode lowered
+      have reads := inputs.reads runtime core real lifted folded _ _ setting site dispatch
+      obtain ⟨clear, uncaught⟩ := inputs.sendUncaught runtime core real lifted folded _ _ ins setting site bytecode hop
+      have wide := inputs.layoutWide runtime core real lifted folded _ _ setting site
+      have typesFit : site.state.val_types.val.length < 2 ^ 32 := by
+        have := (BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth.lift_instr_grows dispatch).values
+        have := reads.valuesFit
+        simp only [BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth.count] at *
+        omega
+      have step := moves
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at step
+      cases vpid : s.frame.regs 0 with
+      | none => simp [FullBeam.exec, FullBeam.Src.read, vpid] at step
+      | some pidV =>
+      cases vmsg : s.frame.regs 1 with
+      | none => simp [FullBeam.exec, FullBeam.Src.read, vpid, vmsg] at step
+      | some msgV =>
+      cases evaluated : Prim.eval runtime s.currentModule s.process .send [pidV, msgV] with
+      | values results process left =>
+        have same : results = [msgV] := by
+          simp only [Prim.eval, evalIndependent] at evaluated
+          split at evaluated <;> cases evaluated
+          rfl
+        subst same
+        exact ⟨none, .placed site (LiftRecv.send_returned_site site projected unique fits bytecode
+          (opcode_of hop rfl) dispatch stopAt within reads.below typesFit (by omega) offset agree.process
+          clear uncaught fetched vpid vmsg evaluated)⟩
+      | failed e process left =>
+        exact ⟨none, LiftRecv.send_raised_site site projected unique fits bytecode (opcode_of hop rfl) dispatch
+          stopAt within typesFit (by omega) agree.process clear uncaught fetched vpid vmsg evaluated⟩
+      | malformed => simp [FullBeam.exec, FullBeam.Src.read, vpid, vmsg, evaluated] at step
+    | @waitTimeout r d resume src resumeOf srcOf =>
+      have single : rest = [] := shape.resolve_right (by omega)
+      subst single
+      have reads := inputs.reads runtime core real lifted folded _ _ setting site dispatch
+      have uncaught := inputs.placedUncaught core lifted s t agree ⟨site⟩
+      have caughtKind := inputs.caughtKind runtime core real lifted folded _ _ setting site dispatch
+      have step := moves
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at step
+      cases value : src.read s.frame.regs with
+      | none => simp [FullBeam.exec, value] at step
+      | some x =>
+      cases valid : timeoutValue runtime x with
+      | none =>
+        exact ⟨none, LiftRecv.wait_timeout_invalid_site site projected unique fits bytecode (opcode_of hop rfl)
+          dispatch stopAt within reads (by simp [hargs]) srcOf value valid uncaught caughtKind fetched⟩
+      | some duration => sorry
     | _ => sorry
   | _ => simp [instrFamily] at family
 
