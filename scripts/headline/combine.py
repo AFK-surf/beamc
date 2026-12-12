@@ -20,7 +20,9 @@ Two numbers, named for what they are:
   every function (module_info/0,1 included) the selection checker accepts in the census. What
   the build side already gets through: an upper bound on the headline while the theorem is not
   closed, never counted in it.
-Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept,
+Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept
+(summary `mut esc S/s, L/l`: selection escapes S of s mutants, lower_rt escapes L of l mutants;
+both are measured or the whole headline is not measured, so `0/1.6M` is a count, never a gap),
 and `unlock` (greedy): which rejection class, fixed next, makes the most modules / applications
 fully accepted by the census (every class of every function, `functions.tsv`'s last column).
 """
@@ -232,13 +234,20 @@ out = {
 json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
 print()
 
+def si(n):
+    """A mutant count in the summary: 1613958 -> 1.6M, 2640 -> 2.6k."""
+    return f"{n / 1e6:.1f}M" if n >= 10**6 else f"{n / 1e3:.1f}k" if n >= 10**3 else str(n)
+
+
 t = truth["apps"]
 pm = truth["modules"]
-summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn) · apps {}/{} · OTP {} · mut esc {}/{}".format(
+summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn) · apps {}/{} · OTP {} · mut esc {}/{}, {}/{}".format(
     headline["functions"], "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
     pm["compiled"], pm["total"], pm["functions_compiled"], len(build_side), sum(fn_count[m] for m in build_side),
     t["compiled"], t["total"],
-    "ok" if whole["compiled"] else "rejected", mut["selection"]["escapes"], mut["lower_rt"]["escapes"])
+    "ok" if whole["compiled"] else "rejected",
+    mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
+    mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
 if len(summary) > 140:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:
