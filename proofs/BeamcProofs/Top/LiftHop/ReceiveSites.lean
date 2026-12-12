@@ -119,6 +119,17 @@ def RecvPlacedUncaught : Prop :=
     LiftMixed.StatesAgree core lifted s t → LiftMixed.FrameSite core s.frame t.frame →
     s.frame.caught = none
 
+/-- The X bank of a placed layout is below the source Y area (`RegistersAgree` maps X i to source
+slot i and Y i to `1024 + i`). Proposed to Front C as a strengthening of `LayoutBelow`
+(validated X operands < `MAX_REG`, `implicit_x` bounded by the validated arity). -/
+def XBankSmall : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded →
+    (site : LiftMixed.FramePlacement core s t) →
+    site.state.lay.nx.val ≤ 1024
+
 /-- The named inputs of the receive family (G3b / F-A / E1 statements; `Top/LiftHopShared.lean`). -/
 structure RecvOpen : Prop where
   inside : PlacementInsideAll
@@ -130,6 +141,7 @@ structure RecvOpen : Prop where
   layoutWide : LayoutWide
   placedUncaught : RecvPlacedUncaught
   sendUncaught : SendUncaught
+  xBankSmall : XBankSmall
 
 private theorem opcode_of {ins : beamc_core.beam.BeamInstr} {n : Nat} {k : U16} (h : ins.opcode.val = n)
     (hk : k.val = n) : ins.opcode = k :=
@@ -318,6 +330,33 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
         exact ⟨none, LiftRecv.wait_timeout_invalid_site site projected unique fits bytecode (opcode_of hop rfl)
           dispatch stopAt within reads (by simp [hargs]) srcOf value valid uncaught caughtKind fetched⟩
       | some duration => sorry
+    | @markerReserve d dst dstOf =>
+      have single : rest = [] := shape.resolve_right (by omega)
+      subst single
+      have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site bytecode lowered
+      have reads := inputs.reads runtime core real lifted folded _ _ setting site dispatch
+      have typesFit : site.state.val_types.val.length < 2 ^ 32 := by
+        have := (BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth.lift_instr_grows dispatch).values
+        have := reads.valuesFit
+        simp only [BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth.count] at *
+        omega
+      have step := moves
+      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at step
+      cases evaluated : Prim.eval runtime s.currentModule s.process .recvMarkerReserve [] with
+      | values results process left =>
+        obtain ⟨result, rfl⟩ : ∃ result, results = [result] := by
+          simp only [Prim.eval, evalIndependent] at evaluated
+          cases evaluated
+          exact ⟨_, rfl⟩
+        exact ⟨none, .placed site (LiftRecv.marker_reserve_site site projected unique fits bytecode
+          (opcode_of hop rfl) dispatch stopAt within reads.below typesFit
+          (inputs.xBankSmall runtime core real lifted folded _ _ setting site) offset agree.process
+          (by simp [hargs]) dstOf (reads.inRange ins d bytecode (by simp [hargs])) fetched evaluated)⟩
+      | malformed => simp [FullBeam.exec, evaluated] at step
+      | failed e p l =>
+        exfalso
+        simp only [Prim.eval, evalIndependent] at evaluated
+        cases evaluated
     | _ => sorry
   | _ => simp [instrFamily] at family
 
