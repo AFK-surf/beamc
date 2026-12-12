@@ -69,7 +69,7 @@ theorem boundary_flight {tails : Prop}
     intro t hn hr
     obtain ⟨rel, stk, safe⟩ := hr
     have at_ : At arch abi prog cert bootSp runtime code s t fc :=
-      ⟨rel, stk, safe, hfc, fun hr => hopR_storeKept ok hr⟩
+      ⟨rel, stk, safe, hfc, fun hr => hopR_kept ok hr⟩
     have ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank :=
       fun t' hr' lt => ihn _ (by omega) t' rfl hr'
     have wf := (ok.certWf s.func fc hfc).2
