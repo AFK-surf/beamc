@@ -194,21 +194,28 @@ theorem safeRows_of_check {cert : Cert} {code : FullSsa.Program} {thunkOf : Nat 
     (pf : ProgFits atoms prog thunkOf unpack) (ff : FuncsFit fns thunkOf)
     (hexp : ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → code.exports m f n = .builtin)
     (checked : ∀ g fc, cert.funcs g = some fc → ∃ (fx : Fx) (modAtom base : Nat) (entry : List ssa.ValId),
-      fx.arch = arch ∧ Fits fx prog g ∧ (fx.f.blocks.val[0]?).map (fun b => b.params.val) = some entry ∧
+      fx.arch = arch ∧ fns[g]? = some fx.f ∧ Fits fx prog g ∧ (fx.f.blocks.val[0]?).map (fun b => b.params.val) = some entry ∧
         checkFunc fx atoms fns = true ∧ fc = toFuncCert fx.f modAtom base entry fx.rows)
-    (tails : ∀ g fc pc (id : ssa.FuncId) (args : alloc.vec.Vec ssa.ValId), cert.funcs g = some fc →
-      fc.TermAt pc (.TailCallDirect id args) → ∃ f b, fns[id.val]? = some f ∧ f.blocks.val[0]? = some b) :
-    SafeRows arch abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert := by
+    (tails : ∀ (g : Nat) (f : ssa.SsaFunction), fns[g]? = some f → ∀ (row : Nat) (blk : ssa.SsaBlock)
+      (id : ssa.FuncId) (args : alloc.vec.Vec ssa.ValId),
+      f.blocks.val[row]? = some blk → blk.term = .TailCallDirect id args →
+        ∃ h, fns[id.val]? = some h ∧ h.blocks.val ≠ []) :
+    SafeRows arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert := by
   intro g fc hfc
-  obtain ⟨fx, modAtom, base, entry, harch, fits, hentry, hc, rfl⟩ := checked g fc hfc
+  obtain ⟨fx, modAtom, base, entry, harch, hfns, fits, hentry, hc, rfl⟩ := checked g fc hfc
   subst harch
   have sound := (checkFunc_sound_local (W := W) (thunkOf := thunkOf) (exportOf := exportOf)
     (modAtom := modAtom) (base := base) (code := code) fits pf ff hexp hentry hc).1
   refine ⟨rankFn fx base, fun pc k hk => ?_⟩
   rcases sound pc k hk with r | ⟨id, args, tat, all⟩
   · exact .inl r
-  · obtain ⟨f, b, hf, hb⟩ := tails g _ pc id args hfc tat
+  · obtain ⟨row, blk, hrow, hterm, hpc⟩ := tat
+    obtain ⟨f, hf, hne⟩ := tails g fx.f hfns row blk id args hrow hterm
+    obtain ⟨b, hb⟩ : ∃ b, f.blocks.val[0]? = some b := by
+      cases hbl : f.blocks.val with
+      | nil => exact absurd hbl hne
+      | cons b _ => exact ⟨b, rfl⟩
     obtain ⟨rok, -⟩ := all (toFuncCert f 0 0 b.params.val []) hf (by simp [toFuncCert, hb])
-    exact .inr ⟨id.val, _, id, args, tat, rok⟩
+    exact .inr ⟨id.val, _, id, args, ⟨row, blk, hrow, hterm, hpc⟩, rok⟩
 
 end BeamcProofs.Sim.F0
