@@ -194,7 +194,7 @@ theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize}
     exact ⟨argument, bound k slot argument slotAt argumentAt, writes k parameter argument parameterAt argumentAt⟩
   unfold LiftFrame.RegistersAgree
   rw [layout, sameLayout]
-  constructor
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro i inside parameter found
     obtain ⟨argument, before, moved⟩ := through i parameter found
     rw [moved]
@@ -202,7 +202,13 @@ theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize}
   · intro i inside parameter found
     obtain ⟨argument, before, moved⟩ := through _ parameter found
     rw [moved]
-    exact current.2 i inside argument before
+    exact current.2.1 i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, _⟩ := through i parameter found
+    exact current.2.2.1 i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, _⟩ := through _ parameter found
+    exact current.2.2.2 i inside argument before
 
 /-- Within a production lift, the block parameter registers are those of the
 schedule start, which lists each block's registers without repetition. So the

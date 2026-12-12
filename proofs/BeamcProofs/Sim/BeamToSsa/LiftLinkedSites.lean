@@ -131,7 +131,7 @@ theorem call_entry_register_agreement {state : FnLift} {entry : U32} {params : S
       (alloc.vec.Vec.deref state.regs) state.cur entry params = ok (blocks, regs, cur))
     (width : params.val.length ≤ state.lay.nx.val) (distinct : params.val.Nodup)
     (empty : ∀ (i : Nat) (id : ssa.ValId), state.regs.val[i]? ≠ some (some id))
-    (values : List FullVal) :
+    (values : List FullVal) (enough : params.val.length ≤ values.length) :
     LiftFrame.RegistersAgree
       { state with
         blocks := alloc.slice.Slice.into_vec blocks
@@ -147,7 +147,7 @@ theorem call_entry_register_agreement {state : FnLift} {entry : U32} {params : S
       exact ⟨within, Option.some.inj (Option.some.inj found)⟩
     · rw [bindings i, ite_eq_right within] at found
       exact False.elim (empty i valueId (by simpa only [BeamcProofs.Ssa.deref_val] using found))
-  constructor
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro i _ valueId found
     obtain ⟨inside, atParam⟩ := binding i valueId found
     have location : params.val.idxOf? valueId = some i :=
@@ -156,6 +156,12 @@ theorem call_entry_register_agreement {state : FnLift} {entry : U32} {params : S
         omega⟩
     change values[i]? = values[CoreToFullSsa.slot params.val valueId]?
     simp only [CoreToFullSsa.slot, location]
+  · intro i _ valueId found
+    obtain ⟨inside, _⟩ := binding (state.lay.nx.val + i) valueId found
+    omega
+  · intro i _ valueId found
+    obtain ⟨inside, _⟩ := binding i valueId found
+    simp [List.getElem?_eq_getElem (show i < values.length by omega)]
   · intro i _ valueId found
     obtain ⟨inside, _⟩ := binding (state.lay.nx.val + i) valueId found
     omega

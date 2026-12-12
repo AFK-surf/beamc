@@ -17,7 +17,11 @@ def RegistersAgree (state : FnLift) (entry : List ssa.ValId)
   (∀ i < state.lay.nx.val, ∀ id, state.regs.val[i]? = some (some id) →
     source i = target (CoreToFullSsa.slot entry id)) ∧
   (∀ i < state.lay.ny.val, ∀ id, state.regs.val[state.lay.nx.val + i]? = some (some id) →
-    source (1024 + i) = target (CoreToFullSsa.slot entry id))
+    source (1024 + i) = target (CoreToFullSsa.slot entry id)) ∧
+  -- A mapped register holds a value (so every edge argument read from it is defined).
+  (∀ i < state.lay.nx.val, ∀ id, state.regs.val[i]? = some (some id) → (source i).isSome) ∧
+  (∀ i < state.lay.ny.val, ∀ id, state.regs.val[state.lay.nx.val + i]? = some (some id) →
+    (source (1024 + i)).isSome)
 
 theorem read_y_register (state : FnLift) (input : LiftInput) (index : Usize)
     {y slot : U32} {id : ssa.ValId}
@@ -667,10 +671,17 @@ theorem registers_agree_after_reset {state after : FnLift} {entry : List ssa.Val
     (agree : RegistersAgree state entry source target) : RegistersAgree after entry source target := by
   obtain ⟨same, _, untouched, cleared⟩ := kill_y_fields reset
   have sameLayout : after.lay = state.lay := congrArg (·.lay) same
-  constructor
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro i bounded id binding
     rw [sameLayout] at bounded
     exact agree.1 i bounded id ((untouched i (.inl bounded)).symm ▸ binding)
+  · intro i bounded id binding
+    rw [sameLayout] at bounded binding
+    rw [cleared i bounded] at binding
+    cases binding
+  · intro i bounded id binding
+    rw [sameLayout] at bounded
+    exact agree.2.2.1 i bounded id ((untouched i (.inl bounded)).symm ▸ binding)
   · intro i bounded id binding
     rw [sameLayout] at bounded binding
     rw [cleared i bounded] at binding
@@ -797,16 +808,22 @@ theorem RegistersSized.kill_y {state : FnLift} (sized : RegistersSized state) :
 private theorem registers_agree_iff {state : FnLift} {entry : List ssa.ValId}
     {source target : RegFile} :
     RegistersAgree state entry source target ↔
-      ∀ r : Register, r.inRange state → ∀ id,
+      (∀ r : Register, r.inRange state → ∀ id,
         state.regs.val[r.liftSlot state]? = some (some id) →
-        source r.beamSlot = target (CoreToFullSsa.slot entry id) := by
+        source r.beamSlot = target (CoreToFullSsa.slot entry id)) ∧
+      (∀ r : Register, r.inRange state → ∀ id,
+        state.regs.val[r.liftSlot state]? = some (some id) → (source r.beamSlot).isSome) := by
   constructor
-  · rintro ⟨xs, ys⟩ r h id read
-    cases r with
-    | x index => exact xs index.val h id read
-    | y index => exact ys index.val h id read
-  · intro agree
-    constructor
+  · rintro ⟨xs, ys, dxs, dys⟩
+    refine ⟨fun r h id read => ?_, fun r h id read => ?_⟩
+    · cases r with
+      | x index => exact xs index.val h id read
+      | y index => exact ys index.val h id read
+    · cases r with
+      | x index => exact dxs index.val h id read
+      | y index => exact dys index.val h id read
+  · rintro ⟨agree, defined⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · intro i inside id read
       let index := UScalar.ofNatCore (ty := .U32) i (by
         have bound := state.lay.nx.bv.isLt
@@ -817,6 +834,16 @@ private theorem registers_agree_iff {state : FnLift} {entry : List ssa.ValId}
         have bound := state.lay.ny.bv.isLt
         exact Nat.lt_trans inside bound)
       exact agree (.y index) inside id read
+    · intro i inside id read
+      let index := UScalar.ofNatCore (ty := .U32) i (by
+        have bound := state.lay.nx.bv.isLt
+        exact Nat.lt_trans inside bound)
+      exact defined (.x index) inside id read
+    · intro i inside id read
+      let index := UScalar.ofNatCore (ty := .U32) i (by
+        have bound := state.lay.ny.bv.isLt
+        exact Nat.lt_trans inside bound)
+      exact defined (.y index) inside id read
 
 private theorem Register.slot_injective {state : FnLift} {a b : Register}
     (aRange : a.inRange state) (bRange : b.inRange state)
@@ -885,10 +912,27 @@ theorem frame_move_registers (source target : RegFile)
     input index block atIndex opcode arguments read write, rfl, by simp [contents], registers_agree_iff.mpr ?_⟩
   have srcIndex := rid_slot srcMapped
   have dstIndex := rid_slot dstMapped
-  have related := registers_agree_iff.mp agree
+  have related := (registers_agree_iff.mp agree).1
+  have definedBefore := (registers_agree_iff.mp agree).2
   have dataEq : target (CoreToFullSsa.slot entry id) = some value := by
     rw [srcIndex] at binding
     exact (related src srcRange id binding).symm.trans sourceRead
+  refine ⟨?_, ?_⟩
+  rotate_left
+  · intro register bounded valueId nextBinding
+    have bad : register.inRange state := by cases register <;> exact bounded
+    have sameSlot : register.liftSlot { state with regs } = register.liftSlot state := by
+      cases register <;> rfl
+    change regs.val[register.liftSlot { state with regs }]? = some (some valueId) at nextBinding
+    rw [sameSlot, contents, dstIndex] at nextBinding
+    by_cases equal : register = dst
+    · subst register
+      simp [RegFile.write]
+    · have injects := Register.slot_injective bad dstRange aliasFree
+      rw [List.getElem?_set_ne (fun h => equal (injects.1 h.symm))] at nextBinding
+      have other : dst.beamSlot ≠ register.beamSlot := fun h => equal (injects.2 h.symm)
+      simp only [RegFile.write, ite_eq_right other]
+      exact definedBefore register bad valueId nextBinding
   intro register bounded valueId nextBinding
   have bad : register.inRange state := by cases register <;> exact bounded
   have sameSlot : register.liftSlot { state with regs } = register.liftSlot state := by
