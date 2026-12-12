@@ -1186,3 +1186,34 @@ fn tampered_certificates_are_rejected() {
     }
     assert!(tried > 10, "{tried}");
 }
+
+/// The certified build's strict check decides on the small checker's verdict: the walk's own
+/// certificate passes `certify` and `strict_result`, a tampered one is a `linear_check` error.
+#[test]
+fn strict_check_refuses_a_tampered_certificate() {
+    use crate::mach_verify::cert::NONE;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                if !v.accepted() {
+                    continue;
+                }
+                tried += 1;
+                let ok = super::certify(&prog, i, t, &mf, v.clone(), &cert);
+                assert!(super::strict_result(i, ok).is_ok(), "fn {i} on {t:?}");
+                let mut bad = cert.clone().expect("accepted without a certificate");
+                bad.rows[0].op_at = NONE;
+                let w = super::certify(&prog, i, t, &mf, v.clone(), &Some(bad));
+                assert!(!w.accepted(), "fn {i} on {t:?}: tampered certificate accepted");
+                let e = super::strict_result(i, w).expect_err("tampered certificate passed the strict check");
+                assert_eq!(e.stage, "linear_check", "fn {i} on {t:?}");
+                assert!(super::strict_result(i, super::certify(&prog, i, t, &mf, v, &None)).is_err());
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}

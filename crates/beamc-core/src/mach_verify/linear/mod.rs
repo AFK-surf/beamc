@@ -83,6 +83,89 @@ fn mismatch(e: Fail) -> LinearVerdict {
     }
 }
 
+/// Decimal digits of `n` (no `format!` in the extracted core).
+fn push_decimal(out: &mut alloc::string::String, n: u64) {
+    let mut digits = [0u8; 20];
+    let mut len = 0usize;
+    let mut v = n;
+    if v == 0 {
+        out.push('0');
+        return;
+    }
+    while v != 0 {
+        digits[len] = b'0' + (v % 10) as u8;
+        v /= 10;
+        len += 1;
+    }
+    while len != 0 {
+        len -= 1;
+        out.push(digits[len] as char);
+    }
+}
+
+/// **The strict linear check of a whole program** (the certified build): every function of
+/// `mach` must be `Accepted` by the certified gate [`linear_check_certified`] against function
+/// `i` of `low` (the walk's certificate accepted by `cert::check_func_cert`), with the
+/// match-context parameter masks the selector used (`match_ctx`). The first function that is
+/// not is an error, as the driver's `BEAMC_LINEAR_CHECK=strict` (`linear_check_labelled`,
+/// `crates/beamc-driver/src/pipeline.rs`): `Uncovered` names the function and the reason,
+/// `Mismatch` the function, block, instruction and op.
+pub fn check_program_strict(
+    low: &LowProgram,
+    target: Target,
+    mach: &crate::mach::PhysMachProgram,
+    match_ctx: &[u64],
+) -> Result<(), crate::CompileError> {
+    if mach.functions.len() != low.functions.len() || match_ctx.len() != low.functions.len() {
+        return Err(crate::CompileError::new(
+            "linear_check",
+            alloc::string::String::from("program shape differs from the lowered program"),
+        ));
+    }
+    let mut i = 0usize;
+    let mut res: Result<(), crate::CompileError> = Ok(());
+    while i < mach.functions.len() && res.is_ok() {
+        let verdict = linear_check_certified(low, i, target, &mach.functions[i], match_ctx);
+        res = strict_result(i, verdict);
+        i += 1;
+    }
+    res
+}
+
+/// The certified build's error for function `i`'s gate verdict (`Ok` only for `Accepted`).
+pub fn strict_result(i: usize, verdict: LinearVerdict) -> Result<(), crate::CompileError> {
+    match verdict {
+        LinearVerdict::Accepted(_) => Ok(()),
+        LinearVerdict::Uncovered(why) => {
+            let mut m = alloc::string::String::from("function ");
+            push_decimal(&mut m, i as u64);
+            m.push_str(" outside the linear-check fragment (");
+            m.push_str(why);
+            m.push(')');
+            Err(crate::CompileError::new("linear_check", m))
+        }
+        LinearVerdict::Mismatch {
+            why,
+            pc,
+            block,
+            instr,
+        } => {
+            let mut m = alloc::string::String::from("linear_check: ");
+            m.push_str(why);
+            m.push_str(" (function ");
+            push_decimal(&mut m, i as u64);
+            m.push_str(" block ");
+            push_decimal(&mut m, block as u64);
+            m.push_str(" instr ");
+            push_decimal(&mut m, instr as u64);
+            m.push_str(" op ");
+            push_decimal(&mut m, pc as u64);
+            m.push(')');
+            Err(crate::CompileError::new("linear_check", m))
+        }
+    }
+}
+
 /// Check function `fi` of `prog`, selected for `target` as `mf` (the final Mach).
 /// `match_ctx` is the interprocedural match-context parameter mask of every function, as the
 /// selector used it (functions with match-context parameters are outside F0, and so are tail
@@ -110,6 +193,19 @@ pub fn linear_check_certified(
 ) -> LinearVerdict {
     let mut cert = None;
     let v = linear_check_cert(prog, fi, target, mf, match_ctx, &mut cert);
+    certify(prog, fi, target, mf, v, &cert)
+}
+
+/// The certified gate's verdict from `linear_check`'s verdict `v` and certificate `cert`:
+/// `Accepted` only when `cert::check_func_cert` accepts `cert` (`v` and `cert` are untrusted).
+pub fn certify(
+    prog: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    v: LinearVerdict,
+    cert: &Option<crate::mach_verify::cert::FuncCert>,
+) -> LinearVerdict {
     match v {
         LinearVerdict::Accepted(stats) => match &cert {
             Some(c) => match crate::mach_verify::cert::check_func_cert(prog, fi, target, mf, c) {

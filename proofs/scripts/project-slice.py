@@ -21,7 +21,7 @@ NAMESPACE = sys.argv[4]
 SLICE_DIR = generated.name
 
 declaration = re.compile(
-    r"^(?:@\[[^\n]+\]\s*\n?)?(?:def|structure|inductive|abbrev)(?:[ \t]+|\n[ \t]+)([^\s:{(]+)",
+    r"^(?:@\[[^\n]+\]\s*\n?)?(?:def|structure|inductive|abbrev|opaque)(?:[ \t]+|\n[ \t]+)([^\s:{(]+)",
     re.M,
 )
 

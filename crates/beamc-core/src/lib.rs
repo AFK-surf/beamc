@@ -106,6 +106,13 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
         &program_witness.regalloc,
         &extra_external,
     )?;
+    // Certified build: every function must be accepted by the strict linear checker
+    // (`mach_verify::linear`), whose acceptance the F0 template lemmas assume (`Cert.WellFormed`,
+    // the `*RowOk` mirrors; scoreboard SCOPE-VERIFY-LINEAR / VERIFY-LINEAR-ROWS).
+    if mode & build_mode::CERTIFIED != 0 {
+        let mc = mach::compute_match_ctx_params_with_external(&low_ssa, &extra_external);
+        mach_verify::linear::check_program_strict(&low_ssa, target, &mach_prog, &mc)?;
+    }
     ends.finish(&mach_prog, target)
 }
 
@@ -239,10 +246,12 @@ mod certified_build_tests {
     }
 
     /// The certified build is decode → take reflection chunks → lift → `wf` check → `lower_rt`
-    /// in the certified mode (re-checked) → select: the optimizer is not on the path.
+    /// in the certified mode (re-checked) → select → strict linear check: the optimizer is not on
+    /// the path. The F0 sample is in the linear checker's fragment, so the result is the
+    /// selection itself.
     #[test]
     fn certified_build_skips_the_optimizer() {
-        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let w = witness::ProgramWitness::default();
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let mut modules = Vec::new();
@@ -266,6 +275,27 @@ mod certified_build_tests {
             )
             .expect("certified build compiles");
             assert_eq!(certified, expected);
+        }
+    }
+
+    /// The certified build rejects a program with a function outside the linear checker's
+    /// fragment (strict mode), where the default build compiles it.
+    #[test]
+    fn certified_build_rejects_what_the_linear_check_does_not_accept() {
+        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        let w = witness::ProgramWitness::default();
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let default = compile_program_with(&SliceModules(&raws), target, &w, 0, &mut MachEnds);
+            assert!(default.is_ok(), "default build compiles features.beam");
+            let certified = compile_program_with(
+                &SliceModules(&raws),
+                target,
+                &w,
+                build_mode::CERTIFIED_BUILD,
+                &mut MachEnds,
+            );
+            let e = certified.expect_err("certified build rejects features.beam");
+            assert_eq!(e.stage, "linear_check");
         }
     }
 }

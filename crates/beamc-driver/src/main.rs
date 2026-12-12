@@ -108,8 +108,9 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                symbol pruning. Core compiles sequentially; no build cache (an
                                error with --cache-dir); no function masks or dead-function /
                                literal pruning (larger objects). Native targets only (Linux,
-                               OpenBSD, macOS). Errors on: Wasm, the init:boot/1 entry,
-                               BEAMC_LINEAR_CHECK (not run on this path yet). Not yet covered:
+                               OpenBSD, macOS). The linear checker always runs in strict
+                               mode (every function must be accepted; BEAMC_LINEAR_CHECK is
+                               redundant). Errors on: Wasm, the init:boot/1 entry. Not yet covered:
                                the serialized object's stack-map and line tables are checked
                                against the compiled program's tables (verify_object_tables; for
                                an executable the descriptor comes from the driver's entry
@@ -458,20 +459,16 @@ fn main() {
         if defer_on_load {
             fail("--certified does not support the init:boot/1 entry yet (deferred on_load lift)");
         }
-        // The linear checker and the gate report run in the driver's parallel pipeline, which a
-        // certified build does not use: refuse them rather than skip them silently (until they
-        // hook into it).
-        if beamc_driver::pipeline::linear_check_mode() != beamc_driver::pipeline::LinearCheckMode::Off {
-            fail("--certified does not run the linear checker yet; unset BEAMC_LINEAR_CHECK");
-        }
+        // The certified build always runs the linear checker in strict mode (core
+        // `compile_program_with`, `mach_verify::linear::check_program_strict`), so
+        // `BEAMC_LINEAR_CHECK` is redundant there and any value is accepted. The gate report
+        // runs in the driver's parallel pipeline, which a certified build does not use: refuse
+        // it rather than skip it silently (until it hooks into core).
         if beamc_driver::pipeline::gate_report_requested() {
             fail("--certified does not write the per-function gate report yet; unset BEAMC_GATE_REPORT");
         }
         if beamc_driver::opt_verify_enabled() {
             fail("--certified does not run the opt_verify wrappers (core's optimizer runs them off); drop --opt-verify / BEAMC_OPT_VERIFY");
-        }
-        if let Err(e) = beamc_driver::pipeline::certified_selection_gate() {
-            fail(e.message);
         }
         // Function-level tree-shake masks are not used: core compiles whole modules.
         prune_functions = false;

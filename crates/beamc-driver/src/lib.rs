@@ -633,11 +633,6 @@ fn compile_certified(
     predecoded: Option<Vec<BeamModule>>,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
-    pipeline::certified_selection_gate()?;
-    eprintln!(
-        "beamc: {}=1: not a certified build (the selection validator does not run)",
-        pipeline::CERTIFIED_WITHOUT_SELECTION_CHECK
-    );
     if defer_on_load {
         return Err(CompileError::new(
             "certified",

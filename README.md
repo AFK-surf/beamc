@@ -203,19 +203,17 @@ this.
 - It has no dead-function or literal pruning, and no function masks, so objects are larger.
 
 **Rejected with an error**
-- **Every `--certified` build, for now.** The selection validator (`mach_verify::linear`) is
-  not wired into the certified build yet, so the Mach the selector and its peephole produce is
-  neither proved nor checked there. Until it is, `--certified` is refused. For internal
-  measurements only (tests, rejection statistics, corpus gates),
-  `BEAMC_CERTIFIED_WITHOUT_SELECTION_CHECK=1` runs the certified path anyway. Such a build is
-  not certified, and a line on stderr says so.
+- **Every function the selection gate does not accept.** Core checks the final Mach of every
+  function (`mach_verify::linear::check_program_strict`): `linear_check` produces a certificate
+  and the function is accepted on `cert::check_func_cert`'s verdict alone. Any other verdict
+  (uncovered, mismatch, a refused certificate) is a `linear_check` error, and the whole
+  program fails.
 - **Wide operations (stage 101).** `split_wide_ops` has no merged proof, so `lower_rt` rejects
   a function with wide operations ("certified build: wide operations are not lowered (stage
   101)") and the whole program fails. In OTP 29.1.2 that is 31 functions in 26 modules,
   among them `gen_server`, `gen_statem` and the logger handlers (`proofs/F0.md`, coverage).
-- **`BEAMC_LINEAR_CHECK`.** The linear checker belongs to the driver's parallel pipeline,
-  which a certified build does not run. Until it is hooked into the certified path, it is
-  refused rather than silently skipped. `verify_encoded` always runs inside core.
+- `BEAMC_LINEAR_CHECK` is accepted and redundant: core always runs the checker strictly in a
+  certified build. `verify_encoded` always runs inside core.
 - **`--cache-dir`.** A certified build uses no build cache. All caches live in the one CAS
   that `--cache-dir` opens; there is no implicit cache directory.
 - **Wasm targets.** Core has no Wasm target. OpenBSD targets are accepted: they use core's
