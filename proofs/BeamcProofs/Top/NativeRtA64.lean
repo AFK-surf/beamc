@@ -1,0 +1,215 @@
+import BeamcProofs.Top.ThunkReturnA64
+
+/-!
+# A runtime call's site on AArch64: to the thunk entry
+
+`CallRt` (`aarch64.rs:913`): `str x26, [x28, #heap_top]`, `str x27, [x28, #reds_left]`,
+`add x16, sp, #0`, `str x16, [x28, #saved_sp]`, `adr x16, after`, `str x16, [x28, #saved_pc]`,
+`ldr x16, [x28, #sched_os_sp]`, `add sp, x16, #0`, `bl thunk` (a relocation). From a related state
+the nine words are quiet steps to the thunk entry in the state `A64RtEnter` describes
+(`a64_callRt_enter`).
+-/
+
+namespace BeamcProofs.Top
+
+open Aeneas Aeneas.Std
+open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec BeamcProofs.Spec.Mach
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcProofs.DiffFuzz (execA64Step execA64Step_sound)
+
+variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI A64St W}
+  {reds : RedsBackend A64St} {costs : Nat → Option Nat}
+
+/-- A quiet instruction step in a plain zone (any decoded word that is not the NaN case, its
+execution computed by `execA64Step`). -/
+theorem a64_qstep (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {lo hi : Nat} (zone : A64PlainZone code relocs costs lo hi) {s s' : A64St} {w : BitVec 32}
+    {i : Inst} (hlo : lo ≤ s.pc) (hhi : s.pc < hi) (hf : fetch32 code s.pc = some w)
+    (hd : decodeA64 w = some i) (nn : ∀ t, ¬ A64NanSelf t i) (he : execA64Step s i = some s') :
+    QuietPoint (a64LTSR code relocs) abi reds costs s ∧ (a64LTSR code relocs).step s none s' := by
+  obtain ⟨-, notExtern, noReloc⟩ := zone.2 _ hlo hhi
+  exact ⟨quietPointA64 quiet pcOf zone hlo hhi hf hd nn,
+    a64LTSR_step_of notExtern noReloc (a64_step hf hd (execA64Step_sound he))⟩
+
+/-- **A `CallRt` site at `p`** (AArch64): its nine words, the `ctx` offsets of their fields (`osOff`
+the scheduler's OS stack pointer), the `adr` to the address after the `bl`, the `bl` an external
+branch with a relocation to `S`, the first eight words plain. -/
+def A64CallRtSite (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
+    (mabi : Abi) (p osOff : Nat) (S : String) : Prop :=
+  ∃ (w0 w1 w2 w3 w4 w5 w6 w7 w8 : BitVec 32) (iHT iRL iSS iPC iOS : BitVec 12) (lo : BitVec 2)
+    (hi : BitVec 19),
+    CodeAt code p [w0, w1, w2, w3, w4, w5, w6, w7, w8] ∧
+    decodeA64 w0 = some (.ldStImm false false 26 28 iHT) ∧
+    decodeA64 w1 = some (.ldStImm false false 27 28 iRL) ∧
+    decodeA64 w2 = some (.addSubImm false false false 16 31 0) ∧
+    decodeA64 w3 = some (.ldStImm false false 16 28 iSS) ∧
+    decodeA64 w4 = some (.adr false 16 lo hi) ∧
+    decodeA64 w5 = some (.ldStImm false false 16 28 iPC) ∧
+    decodeA64 w6 = some (.ldStImm true false 16 28 iOS) ∧
+    decodeA64 w7 = some (.addSubImm false false false 31 16 0) ∧
+    iHT.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .heapTop) ∧
+    iRL.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .redsLeft) ∧
+    iSS.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .savedSp) ∧
+    iPC.setWidth 64 * 8 = BitVec.ofNat 64 (mabi.ctxOff .savedPc) ∧
+    iOS.setWidth 64 * 8 = BitVec.ofNat 64 osOff ∧
+    BitVec.ofNat 64 (p + 16) + (hi ++ lo).signExtend 64 = BitVec.ofNat 64 (p + 36) ∧
+    A64ExternAt code relocs (p + 32) ∧ w8.getLsbD 31 = true ∧ RelocAtA64 relocs (p + 32) S ∧
+    A64PlainZone code relocs costs p (p + 32) ∧ costs (p + 32) = none
+
+theorem A64St.rsp_ne (s : A64St) {r : Reg} (h : r ≠ 31) : s.rsp r = s.x r.toNat := if_neg h
+theorem A64St.rz_ne (s : A64St) {r : Reg} (h : r ≠ 31) : s.rz r = s.x r.toNat := if_neg h
+theorem A64St.wz_ne (s : A64St) {r : Reg} (h : r ≠ 31) (v : BitVec 64) :
+    s.wz r v = { s with x := Function.update s.x r.toNat v } := if_neg h
+theorem A64St.wsp_ne (s : A64St) {r : Reg} (h : r ≠ 31) (v : BitVec 64) :
+    s.wsp r v = { s with x := Function.update s.x r.toNat v } := if_neg h
+theorem A64St.wsp_31 (s : A64St) (v : BitVec 64) : s.wsp 31 v = { s with sp := v } := if_pos rfl
+theorem A64St.rsp_31 (s : A64St) : s.rsp 31 = s.sp := if_pos rfl
+
+theorem ex_str (s : A64St) (rt rn : Reg) (off : BitVec 12) (hrt : rt ≠ 31) (hrn : rn ≠ 31) :
+    ∃ s', execA64Step s (.ldStImm false false rt rn off) = some s' ∧ s'.pc = s.pc + 4 ∧
+      s'.x = s.x ∧ s'.sp = s.sp ∧
+      s'.mem = s.mem.write64 (s.x rn.toNat + off.setWidth 64 * 8) (s.x rt.toNat) :=
+  ⟨_, rfl, rfl, rfl, rfl, by simp only [A64St.transfer64, A64St.adv, Bool.false_eq_true, ite_false,
+    A64St.rz_ne _ hrt, A64St.rsp_ne _ hrn]⟩
+
+theorem ex_ldr (s : A64St) (rt rn : Reg) (off : BitVec 12) (hrt : rt ≠ 31) (hrn : rn ≠ 31) :
+    ∃ s', execA64Step s (.ldStImm true false rt rn off) = some s' ∧ s'.pc = s.pc + 4 ∧
+      s'.x = Function.update s.x rt.toNat (s.mem.read64 (s.x rn.toNat + off.setWidth 64 * 8)) ∧
+      s'.sp = s.sp ∧ s'.mem = s.mem := by
+  refine ⟨_, rfl, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [A64St.transfer64, A64St.adv, ite_true, Bool.false_eq_true, ite_false, A64St.wz_ne _ hrt, A64St.rsp_ne _ hrn] <;>
+    (try simp)
+
+theorem ex_movFromSp (s : A64St) (rd : Reg) (hrd : rd ≠ 31) :
+    ∃ s', execA64Step s (.addSubImm false false false rd 31 0) = some s' ∧ s'.pc = s.pc + 4 ∧
+      s'.x = Function.update s.x rd.toNat s.sp ∧ s'.sp = s.sp ∧ s'.mem = s.mem := by
+  refine ⟨_, rfl, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [A64St.transfer64, A64St.adv, ite_true, Bool.false_eq_true, ite_false, A64St.wsp_ne _ hrd, A64St.rsp_31] <;>
+    (try simp)
+
+theorem ex_movToSp (s : A64St) (rn : Reg) (hrn : rn ≠ 31) :
+    ∃ s', execA64Step s (.addSubImm false false false 31 rn 0) = some s' ∧ s'.pc = s.pc + 4 ∧
+      s'.x = s.x ∧ s'.sp = s.x rn.toNat ∧ s'.mem = s.mem := by
+  refine ⟨_, rfl, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [A64St.transfer64, A64St.adv, ite_true, Bool.false_eq_true, ite_false, A64St.wsp_31, A64St.rsp_ne _ hrn] <;>
+    (try simp)
+
+theorem ex_adr (s : A64St) (rd : Reg) (lo : BitVec 2) (hi : BitVec 19) (hrd : rd ≠ 31) :
+    ∃ s', execA64Step s (.adr false rd lo hi) = some s' ∧ s'.pc = s.pc + 4 ∧
+      s'.x = Function.update s.x rd.toNat (BitVec.ofNat 64 s.pc + (hi ++ lo).signExtend 64) ∧
+      s'.sp = s.sp ∧ s'.mem = s.mem := by
+  refine ⟨_, rfl, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [A64St.transfer64, A64St.adv, ite_true, Bool.false_eq_true, ite_false, A64St.wz_ne _ hrd] <;>
+    (try simp)
+
+/-- **To the thunk entry** (AArch64): from a state related to the call op, the site's nine words are
+quiet steps to the thunk entry (`externPc` of the `bl`), in the state `A64RtEnter` describes. -/
+theorem a64_callRt_enter (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {mabi : Abi} {ms : State W} {x : A64St} {p osOff : Nat} {S : String}
+    (site : A64CallRtSite code relocs costs mabi p osOff S) (hp : x.pc = p)
+    (regs : RegsRel ms.m x) (r28 : ms.m.regs 28 = ms.proc.ctxAddr) :
+    ∃ u, QuietN (a64LTSR code relocs) abi reds costs 9 x u ∧ u.pc = externPc (p + 32) ∧
+      A64RtEnter mabi osOff ms (p + 36) u := by
+  obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7, w8, iHT, iRL, iSS, iPC, iOS, lo, hi, hc, d0, d1, d2, d3,
+    d4, d5, d6, d7, oHT, oRL, oSS, oPC, oOS, adrOk, ext, bl31, -, zone, noSite8⟩ := site
+  have f : ∀ k (w : BitVec 32), [w0, w1, w2, w3, w4, w5, w6, w7, w8][k]? = some w →
+      fetch32 code (p + 4 * k) = some w := fun k w h => codeAt_get hc h
+  have n26 : (26 : Reg) ≠ 31 := by decide
+  have n27 : (27 : Reg) ≠ 31 := by decide
+  have n28 : (28 : Reg) ≠ 31 := by decide
+  have n16 : (16 : Reg) ≠ 31 := by decide
+  obtain ⟨s1, e1, p1, x1, sp1, m1⟩ := ex_str x 26 28 iHT n26 n28
+  obtain ⟨s2, e2, p2, x2, sp2, m2⟩ := ex_str s1 27 28 iRL n27 n28
+  obtain ⟨s3, e3, p3, x3, sp3, m3⟩ := ex_movFromSp s2 16 n16
+  obtain ⟨s4, e4, p4, x4, sp4, m4⟩ := ex_str s3 16 28 iSS n16 n28
+  obtain ⟨s5, e5, p5, x5, sp5, m5⟩ := ex_adr s4 16 lo hi n16
+  obtain ⟨s6, e6, p6, x6, sp6, m6⟩ := ex_str s5 16 28 iPC n16 n28
+  obtain ⟨s7, e7, p7, x7, sp7, m7⟩ := ex_ldr s6 16 28 iOS n16 n28
+  obtain ⟨s8, e8, p8, x8, sp8, m8⟩ := ex_movToSp s7 16 n16
+  have nnL : ∀ (l : Bool) (rt rn : Reg) (o : BitVec 12) t, ¬ A64NanSelf t (.ldStImm l false rt rn o) :=
+    by rintro l rt rn o t ⟨_, _, h, _⟩; cases h
+  have nnA : ∀ (rd rn : Reg) t, ¬ A64NanSelf t (.addSubImm false false false rd rn 0) := by
+    rintro rd rn t ⟨_, _, h, _⟩; cases h
+  have nnR : ∀ t, ¬ A64NanSelf t (.adr false 16 lo hi) := by rintro t ⟨_, _, h, _⟩; cases h
+  have q0t0 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := x) (by omega)
+    (by omega) (by rw [hp]; simpa using f 0 w0 rfl) d0 (nnL _ _ _ _) e1
+  have q1t1 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s1) (by omega)
+    (by omega) (by rw [p1, hp]; simpa using f 1 w1 rfl) d1 (nnL _ _ _ _) e2
+  have q2t2 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s2) (by omega)
+    (by omega) (by rw [p2, p1, hp]; simpa using f 2 w2 rfl) d2 (nnA _ _) e3
+  have q3t3 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s3) (by omega)
+    (by omega) (by rw [p3, p2, p1, hp]; simpa using f 3 w3 rfl) d3 (nnL _ _ _ _) e4
+  have q4t4 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s4) (by omega)
+    (by omega) (by rw [p4, p3, p2, p1, hp]; simpa using f 4 w4 rfl) d4 nnR e5
+  have q5t5 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s5) (by omega)
+    (by omega) (by rw [p5, p4, p3, p2, p1, hp]; simpa using f 5 w5 rfl) d5 (nnL _ _ _ _) e6
+  have q6t6 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s6) (by omega)
+    (by omega) (by rw [p6, p5, p4, p3, p2, p1, hp]; simpa using f 6 w6 rfl) d6 (nnL _ _ _ _) e7
+  have q7t7 := a64_qstep (reds := reds) (abi := abi) quiet pcOf zone (s := s7) (by omega)
+    (by omega) (by rw [p7, p6, p5, p4, p3, p2, p1, hp]; simpa using f 7 w7 rfl) d7 (nnA _ _) e8
+  have pc8 : s8.pc = p + 32 := by omega
+  have hf8 : fetch32 code s8.pc = some w8 := by rw [pc8]; simpa using f 8 w8 rfl
+  let u : A64St := { s8 with pc := externPc s8.pc, x := Function.update s8.x 30 (BitVec.ofNat 64 (s8.pc + 4)) }
+  have ext8 : A64ExternAt code relocs s8.pc := by rw [pc8]; exact ext
+  have t8 : (a64LTSR code relocs).step s8 none u := ⟨rfl, Or.inl ⟨ext8, A64ExternStep.bl hf8 bl31⟩⟩
+  have q8 : QuietPoint (a64LTSR code relocs) abi reds costs s8 := by
+    have c8 : CodeAt code (p + 4 * 8) [w8] :=
+      (codeAt_append (ws1 := [w0, w1, w2, w3, w4, w5, w6, w7]) (ws2 := [w8]) hc).2
+    obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s8
+      (by rw [pc8]; exact c8.lt_length)
+    refine ⟨by rw [pcOf, pc8]; exact noSite8, noBif, noGc, noOther, noExit, noReturn, ?_⟩
+    rintro e₁ e₂ u₁ u₂ ⟨-, ⟨-, h₁⟩ | ⟨ne, -⟩⟩ ⟨-, ⟨-, h₂⟩ | ⟨ne', -⟩⟩
+    · cases h₁ with
+      | b hf h => rw [hf8] at hf; cases hf; rw [bl31] at h; cases h
+      | bl hf h =>
+        cases h₂ with
+        | b hf' h' => rw [hf8] at hf'; cases hf'; rw [bl31] at h'; cases h'
+        | bl => rfl
+    · exact absurd ext8 ne'
+    · exact absurd ext8 ne
+    · exact absurd ext8 ne
+  refine ⟨u, .succ q0t0.1 q0t0.2 (.succ q1t1.1 q1t1.2 (.succ q2t2.1 q2t2.2 (.succ q3t3.1 q3t3.2
+    (.succ q4t4.1 q4t4.2 (.succ q5t5.1 q5t5.2 (.succ q6t6.1 q6t6.2 (.succ q7t7.1 q7t7.2
+      (.succ q8 t8 (QuietN.zero (I := a64LTSR code relocs) (abi := abi)
+      (reds := reds) (costs := costs) u))))))))), by simp [u, pc8], ?_⟩
+  have e16 : (16 : Reg).toNat = 16 := rfl
+  have e26 : (26 : Reg).toNat = 26 := rfl
+  have e27 : (27 : Reg).toNat = 27 := rfl
+  have e28 : (28 : Reg).toNat = 28 := rfl
+  rw [e16] at x3 x5 x7 sp8
+  have hx28 : x.x 28 = ms.proc.ctxAddr := by
+    rw [regs.tracked 28 (.inl ⟨by decide, by decide, by decide⟩), r28]
+  have keep : ∀ r, r ≠ 16 → s8.x r = x.x r := by
+    intro r h
+    rw [x8, x7, Function.update_of_ne h, x6, x5, Function.update_of_ne h, x4, x3,
+      Function.update_of_ne h, x2, x1]
+  have c5 : s5.x 28 = ms.proc.ctxAddr := by
+    rw [x5, Function.update_of_ne (by decide), x4, x3, Function.update_of_ne (by decide), x2, x1, hx28]
+  have c3 : s3.x 28 = ms.proc.ctxAddr := by
+    rw [x3, Function.update_of_ne (by decide), x2, x1, hx28]
+  have c1 : s1.x 28 = ms.proc.ctxAddr := by rw [x1, hx28]
+  have c6 : s6.x 28 = ms.proc.ctxAddr := by rw [x6, c5]
+  have v5 : s5.x 16 = BitVec.ofNat 64 (p + 36) := by
+    rw [x5, Function.update_self, p4, p3, p2, p1, hp, ← adrOk]
+  have v3 : s3.x 16 = ms.m.regs 31 := by rw [x3, Function.update_self, sp2, sp1]; exact regs.sp
+  have v1 : s1.x 27 = ms.m.regs 27 := by
+    rw [x1]; exact regs.tracked 27 (.inl ⟨by decide, by decide, by decide⟩)
+  have v0 : x.x 26 = ms.m.regs 26 := regs.tracked 26 (.inl ⟨by decide, by decide, by decide⟩)
+  have hmem : s8.mem = a64RtSaved mabi ms (p + 36) := by
+    rw [m8, m7, m6, m5, m4, m3, m2, m1]
+    simp only [e16, e26, e27, e28, c5, c3, c1, hx28, v5, v3, v1, v0, oHT, oRL, oSS, oPC, regs.mem,
+      a64RtSaved]
+  refine ⟨?_, hmem, ?_, fun r hr h16 h30 => ?_, fun r h1 h2 => ?_⟩
+  · simp [u, pc8]
+  · show s8.sp = s8.mem.read64 _
+    rw [sp8, x7, Function.update_self, m8, m7, e28, c6, oOS]
+  · show Function.update s8.x 30 _ r = _
+    rw [Function.update_of_ne h30, keep r h16]
+    by_cases h17 : r = 17
+    · subst h17; exact regs.x17
+    · exact regs.tracked r (.inl ⟨hr, h16, h17⟩)
+  · show Function.update s8.x 30 _ r = _
+    rw [Function.update_of_ne (by omega), keep r (by omega)]
+    exact regs.tracked r (.inr ⟨h1, h2⟩)
+
+end BeamcProofs.Top

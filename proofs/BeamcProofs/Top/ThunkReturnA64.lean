@@ -10,9 +10,10 @@ The AArch64 counterpart of `ThunkReturnX86` (lead ruling 12-12 13:09). A `CallRt
 stack and `bl`s the thunk; after the `bl` the compiled code reloads `SP`, `x26` and `x27` from
 `ctx`. The trusted clause states only what the runtime does:
 
-* **enter** (`A64RtEnter`): `x30` is the address after the `bl` (`ra`), `SP` the OS stack's,
-  `ctx`'s `saved_sp` / `heap_top` / `reds_left` / `saved_pc` hold the call op's `SP` / `x26` /
-  `x27` and `ra`, every other register (but the scratch `x16`) is the call op's;
+* **enter** (`A64RtEnter`): `x30` is the address after the `bl` (`ra`), memory the call op's with
+  `ctx`'s `heap_top` / `reds_left` / `saved_sp` / `saved_pc` written with the call op's `x26` /
+  `x27` / `SP` and `ra` (`a64RtSaved`), `SP` the OS stack's, every other register (but the scratch
+  `x16`) the call op's;
 * **returns** (`A64RtReturn`): every native edge from the entry returns to `ra` in the state of
   some `RowSat` successor `s'` of the call op under the callee's row: the registers related but
   `x26` / `x27` / `SP`, whose values `s'` has are in `ctx`'s `heap_top` / `reds_left` /
@@ -36,19 +37,22 @@ variable {W : Type}
 def ctxWordIn (mabi : Abi) (ctx : BitVec 64) (mem : Memory) (f : CtxField) : BitVec 64 :=
   mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff f))
 
-/-- The native entry of the runtime call at `ms1` (AArch64): the `bl` linked `ra`, `SP` the OS
-stack (`osSp`, `ctx.sched_os_sp`), the saved words in `ctx`, the registers the call op's but `x16`,
-memory the call op's but the four `ctx` words. -/
-def A64RtEnter (mabi : Abi) (ms1 : State W) (ra : Nat) (osSp : BitVec 64) (t : A64St) : Prop :=
-  t.x 30 = BitVec.ofNat 64 ra ∧ t.sp = osSp ∧
-    ctxWordIn mabi ms1.proc.ctxAddr t.mem .savedSp = ms1.m.regs 31 ∧
-    ctxWordIn mabi ms1.proc.ctxAddr t.mem .heapTop = ms1.m.regs 26 ∧
-    ctxWordIn mabi ms1.proc.ctxAddr t.mem .redsLeft = ms1.m.regs 27 ∧
-    ctxWordIn mabi ms1.proc.ctxAddr t.mem .savedPc = BitVec.ofNat 64 ra ∧
-    (∀ r, r < 32 → r ≠ 16 → r ≠ 30 → t.x r = ms1.m.regs r) ∧
-    (∀ r, 32 ≤ r → r < 64 → t.x r = ms1.m.regs r) ∧
-    ∀ a, (∀ f, f = .savedSp ∨ f = .heapTop ∨ f = .redsLeft ∨ f = .savedPc →
-      ¬ InWord (ms1.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff f)) a) → t.mem a = ms1.m.mem a
+/-- The memory at the thunk entry of the runtime call at `ms1` (AArch64): the call op's, with
+`ctx`'s `heap_top`, `reds_left`, `saved_sp` and `saved_pc` written (in the site's order) with `x26`,
+`x27`, `SP` and `ra`. -/
+def a64RtSaved (mabi : Abi) (ms1 : State W) (ra : Nat) : Memory :=
+  let at_ := fun f => ms1.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff f)
+  (((ms1.m.mem.write64 (at_ .heapTop) (ms1.m.regs 26)).write64 (at_ .redsLeft) (ms1.m.regs 27)).write64
+    (at_ .savedSp) (ms1.m.regs 31)).write64 (at_ .savedPc) (BitVec.ofNat 64 ra)
+
+/-- The native entry of the runtime call at `ms1` (AArch64): the `bl` linked `ra`, memory
+`a64RtSaved`, `SP` the OS stack (the word at `ctx + osOff`, `ctx.sched_os_sp`), the registers the
+call op's but the scratch `x16` and the link `x30`. -/
+def A64RtEnter (mabi : Abi) (osOff : Nat) (ms1 : State W) (ra : Nat) (t : A64St) : Prop :=
+  t.x 30 = BitVec.ofNat 64 ra ∧ t.mem = a64RtSaved mabi ms1 ra ∧
+    t.sp = t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 osOff) ∧
+    (∀ r, r < 31 → r ≠ 16 → r ≠ 30 → t.x r = ms1.m.regs r) ∧
+    (∀ r, 32 ≤ r → r < 64 → t.x r = ms1.m.regs r)
 
 /-- The Mach state `m` with `x26`, `x27` and `SP` as the native state has them. -/
 def a64RtOpen (m : MState) (x : A64St) : MState :=
@@ -67,14 +71,14 @@ def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable
     ctxWordIn mabi s'.proc.ctxAddr v.cpu.mem .redsLeft = s'.m.regs 27
 
 /-- **`THUNK-RETURN-A64`**: the runtime at the entry of every `CallRt` thunk (`sym c`, the symbol
-of the `bl`'s relocation; `ra` the address after it; `osSp` the OS stack). -/
+of the `bl`'s relocation; `ra` the address after it; `osOff` the `ctx` offset of the OS stack pointer). -/
 def ThunkReturnA64 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A64St W)
     (runtime : Runtime W) (reds : RedsBackend A64St) (costs : Nat → Option Nat) (mabi : Abi)
-    (prog : Prog) (tbl : AbiTable W) (sym : Callee → String) : Prop :=
+    (prog : Prog) (tbl : AbiTable W) (sym : Callee → String) (osOff : Nat) : Prop :=
   ∀ (c : Callee) off, RelocAtA64 relocs off (sym c) →
-    ∀ (t : A64St) (ms1 : State W) osSp, t.pc = externPc off →
+    ∀ (t : A64St) (ms1 : State W), t.pc = externPc off →
       ms1.outcome = .running → tbl.calleeAt prog ms1.func ms1.m.pc = some c →
-      CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms1 → A64RtEnter mabi ms1 (off + 4) osSp t →
+      CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms1 → A64RtEnter mabi osOff ms1 (off + 4) t →
       (∀ out v, EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         A64RtReturn mabi prog runtime tbl c ms1 (off + 4) out v) ∧
       (∀ value, ¬ abi.returnAt t value) ∧
