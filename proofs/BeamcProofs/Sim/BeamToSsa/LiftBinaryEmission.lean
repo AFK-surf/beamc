@@ -202,4 +202,86 @@ theorem fixed_field_parts {state after : FnLift} {input : LiftInput} {operands :
   obtain ⟨size, readState, readSize, run⟩ := lift_continue_success run
   exact ⟨ctxArg, ctx, ctxState, sizeArg, size, readState, ctxAt, readCtx, sizeAt, readSize, run⟩
 
+/-- `bs_match_string` (132): read the context, decode the bit count and the string offset, take
+the bytes from the module's string table, then the guard test. -/
+theorem match_string_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = bitstringOpcode .matchString)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ ctxArg ctx readState bitsArg bits offsetArg off nbytes,
+      Slice.index_usize ins.args.deref 1#usize = ok ctxArg ∧
+      FnLift.read state input ctxArg index = ok (.Ok ctx, readState) ∧
+      Slice.index_usize ins.args.deref 2#usize = ok bitsArg ∧
+      BeamcCore.Lift.ssa.lift.uval bitsArg = ok bits ∧
+      Slice.index_usize ins.args.deref 3#usize = ok offsetArg ∧
+      BeamcCore.Lift.ssa.lift.uval offsetArg = ok off ∧
+      core.num.U64.div_ceil bits 8#u64 = ok nbytes ∧
+      testStringBytes readState input ins.args.deref ctx bits (UScalar.cast .Usize off)
+        (UScalar.cast .Usize nbytes) index = ok (.Ok (), after) := by
+  obtain ⟨body, width⟩ := bitstring_dispatch_parts found opcode run
+  refine ⟨width, ?_⟩
+  simp only [bitstringBody, testBitString] at body
+  obtain ⟨ctx, readState, read, body⟩ := lift_continue_success body
+  unfold readBitOperand at read
+  obtain ⟨ctxArg, ctxAt, read⟩ := (bind_eq_ok _ _ _).mp read
+  obtain ⟨bitsArg, bitsAt, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨bits, bitsRun, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨offsetArg, offsetAt, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨off, offRun, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨nbytes, nbytesRun, body⟩ := (bind_eq_ok _ _ _).mp body
+  exact ⟨ctxArg, ctx, readState, bitsArg, bits, offsetArg, off, nbytes, ctxAt, read, bitsAt, bitsRun,
+    offsetAt, offRun, nbytesRun, body⟩
+
+/-- `bs_start_match3` (166) / `bs_start_match4` (170): read the source, then `prim1 BsStartMatch`
+(with the failure edge when the fail operand is a label), written to operand 3. -/
+theorem start_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {withLive : Bool} {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = bitstringOpcode (.start withLive))
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ failure source dest value readState,
+      startBitOperands ins.args.deref withLive = ok (failure, source, dest) ∧
+      FnLift.read state input source index = ok (.Ok value, readState) ∧
+      startWithValue readState input failure dest value index = ok (.Ok (), after) := by
+  obtain ⟨body, width⟩ := bitstring_dispatch_parts found opcode run
+  refine ⟨width, ?_⟩
+  simp only [bitstringBody, startBitMatch] at body
+  obtain ⟨⟨failure, source, dest⟩, operands, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨value, readState, read, body⟩ := lift_continue_success body
+  exact ⟨failure, source, dest, value, readState, operands, read, body⟩
+
+/-- `startWithValue`: the failure edge (only for a label), then `prim1 BsStartMatch` and the
+write of its id. -/
+theorem start_with_value_parts {state after : FnLift} {input : LiftInput}
+    {failure dest : beam.BeamArg} {value : ssa.ValId} {index : Usize}
+    (run : startWithValue state input failure dest value index = ok (.Ok (), after)) :
+    ∃ edge ready dst emitted,
+      (match failure with
+        | .Label _ => FnLift.fail_edge state input failure index = ok (.Ok edge, ready)
+        | _ => edge = none ∧ ready = state) ∧
+      FnLift.prim1 ready .BsStartMatch (oneValue value) .Term edge = ok (dst, emitted) ∧
+      FnLift.write emitted input dest dst index = ok (.Ok (), after) := by
+  have finish : ∀ {edge : Option ssa.BlockId} {ready : FnLift},
+      (do
+        let (dst, next) ← FnLift.prim1 ready .BsStartMatch (oneValue value) .Term edge
+        writeOperand next input dest dst index) = ok (.Ok (), after) →
+      ∃ dst emitted, FnLift.prim1 ready .BsStartMatch (oneValue value) .Term edge = ok (dst, emitted) ∧
+        FnLift.write emitted input dest dst index = ok (.Ok (), after) := by
+    intro edge ready run
+    obtain ⟨⟨dst, emitted⟩, prim, run⟩ := (bind_eq_ok _ _ _).mp run
+    unfold writeOperand at run
+    obtain ⟨⟨⟩, written, write, done⟩ := lift_continue_success run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+    exact ⟨dst, emitted, prim, write⟩
+  unfold startWithValue at run
+  cases failure
+  case Label label =>
+    obtain ⟨edge, ready, failed, run⟩ := lift_continue_success run
+    obtain ⟨dst, emitted, prim, write⟩ := finish run
+    exact ⟨edge, ready, dst, emitted, failed, prim, write⟩
+  all_goals
+    obtain ⟨dst, emitted, prim, write⟩ := finish run
+    exact ⟨none, state, dst, emitted, ⟨rfl, rfl⟩, prim, write⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftBinaryEmission
