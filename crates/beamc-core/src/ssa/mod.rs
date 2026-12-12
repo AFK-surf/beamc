@@ -34,7 +34,7 @@ mod atoms;
 pub mod bifs;
 mod lift;
 pub(crate) mod program;
-pub use program::{lift_finish, lift_planned, lift_prepare, rebase_literals, LiftPlan};
+pub use program::{check_narrow, lift_finish, lift_planned, lift_prepare, rebase_literals, LiftPlan};
 pub mod verify;
 
 use crate::beam::BeamProgram;

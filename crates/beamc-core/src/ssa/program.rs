@@ -962,14 +962,15 @@ fn narrow_src(a: &BeamArg) -> bool {
 }
 
 /// One instruction of the narrow fragment: an allowed opcode, and a `move` from a narrow source
-/// into a plain x or y register (`MOVE-DST-PLAIN`).
+/// into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
+/// destination would make `compute_layout` count y registers, `F0NoY`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     if !opcode_allowed(ins.opcode) {
         false
     } else if ins.opcode == 64 {
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
-            && matches!(ins.args[1], BeamArg::XReg(_) | BeamArg::YReg(_))
+            && matches!(ins.args[1], BeamArg::XReg(_))
     } else {
         true
     }
@@ -1063,7 +1064,7 @@ fn first_refused_function(core: &SsaProgram) -> usize {
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
-///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into a plain register);
+///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register);
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every
 ///   `call_ext_only` resolved to a local export or a builtin;
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge).

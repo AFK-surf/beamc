@@ -37,12 +37,12 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An instruction of the F0 fragment: an F0 opcode, and for `move` an F0 source and a plain x or
-y register destination (`MOVE-DST-PLAIN`; the narrow certified build checks all three,
-`ssa::program::check_narrow`). -/
+/-- An instruction of the F0 fragment: an F0 opcode, and for `move` an F0 source and an x register
+destination (`MOVE-DST-PLAIN`, narrowed to x for `F0NoY`; the narrow certified build checks all
+three, `ssa::program::check_narrow`). -/
 def F0Instr (ins : beam.BeamInstr) : Prop :=
   ins.opcode.val ∈ F0Opcodes ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
-    (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r ∨ b = .YReg r)
+    (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r)
 
 /-! ## The emitter state -/
 
