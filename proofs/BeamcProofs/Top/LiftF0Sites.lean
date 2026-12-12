@@ -279,8 +279,10 @@ the callee's entry placed. Stated against the export table after V2/P2's (B). -/
 def ImportResolvesF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
-    (site : FramePlacement core s t) (n i : U64) (m f : Nat),
-    Setting runtime core real lifted folded → F0Only real →
+    (site : FramePlacement core s t) (ins : beam.BeamInstr) (n i : U64) (m f : Nat),
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 78 →
+    ins.args.val = [.Unsigned n, .Unsigned i] →
     site.context.import i.val = some (m, f, n.val) →
     (∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Bif ma fa) ∧
       ma.val = m ∧ fa.val = f ∧
@@ -551,7 +553,7 @@ private theorem image_family {core : ssa.SsaProgram} {real : RealLift core} {poi
 its sites are the register move (`move_register_f0`) and the constant move (`move_literal_f0`). -/
 theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0PlacedOrLabel) :
     FamilySitesF0 .arith := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noHandlers
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noApply noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree moves
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
     empty entryAgree s t reached agree with placed | label
@@ -909,7 +911,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
     {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (site : FramePlacement core s.frame t.frame)
+    (noApply : F0NoApply real) (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {n i : U64} {m f : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 78)
     (operands : ins.args.val = [.Unsigned n, .Unsigned i])
@@ -942,8 +944,8 @@ theorem call_ext_f0 (inputs : F0Inputs)
   have projected := setting.links
   have unique := inputs.uniqueIds core real
   have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site n i m f setting allowed
-      imports with ⟨ma, fa, imported, rfl, rfl, exports⟩ |
+  rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f setting allowed
+      noApply found opcode operands imports with ⟨ma, fa, imported, rfl, rfl, exports⟩ |
       ⟨fid, callee, pc, sourcePc, targetPc, imported, linked, boxed, params, calleeMod, calleeFun, sourceExport,
         placement, entry⟩
   · obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
@@ -1020,7 +1022,7 @@ theorem image_not_call {core : ssa.SsaProgram} {real : RealLift core} {point : P
 /-- **`FamilySitesF0 .call`** (C3): on an F0 program the `call` family is `return` (19) and the tail
 `call_ext_only` (78); every reachable state is handler-free (`f0Unhandled`). -/
 theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySitesF0 .call := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noHandlers
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noApply noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree step
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -1043,7 +1045,7 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
       exact absurd family (image_not_call image (.inr (.inr ⟨_, _, rfl⟩)))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_callExt image] at fetched
-      exact call_ext_f0 inputs setting allowed site found op args imports byte fetched clear stackClear step
+      exact call_ext_f0 inputs setting allowed noApply site found op args imports byte fetched clear stackClear step
   · have jumpFamily := pendingBlockLabel_family pending setting label fetched
     rw [family] at jumpFamily
     cases jumpFamily
