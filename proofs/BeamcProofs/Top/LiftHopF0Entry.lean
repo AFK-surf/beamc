@@ -123,6 +123,12 @@ theorem schedule_keeps_row {input : LiftInput} {s0 fin : FnLift × Usize}
       rw [same, startBlocks]
       exact keep
 
+theorem zero_ne_lift_none : (0#u32 : U32) ≠ BeamcCore.Lift.ssa.program.NONE := by
+  unfold BeamcCore.Lift.ssa.program.NONE
+  intro h
+  have := congrArg UScalar.val h
+  simp [core.num.U32.MAX, U32.rMax] at this
+
 /-- **The linked function's row 0 is the synthetic entry**: one reduction check and the jump, with
 the compactor's renumbered target, to the block the entry label opens. -/
 theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
@@ -154,11 +160,8 @@ theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ss
     (fun b id found => by
       intro same
       subst same
-      by_cases present : (0#u32 : U32) = BeamcCore.Lift.ssa.program.NONE
-      · exact absurd (congrArg UScalar.val present) (by
-          simp [BeamcCore.Lift.ssa.program.NONE, core.num.U32.MAX, U32.rMax])
-      · have := fresh startSmall b 0#u32 found present
-        simp at this)
+      have := fresh startSmall b 0#u32 found zero_ne_lift_none
+      simp at this)
     small
   obtain ⟨visited, ids, count, _, _, _, _, _, retained⟩ :=
     BeamcProofs.Opt.Extracted.LiftLayout.compacted_retained_block fits lifted.compaction
@@ -167,7 +170,7 @@ theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ss
   have idZero : id0.val = 0 := by rw [rank0]; simp [BeamcProofs.Opt.Extracted.LiftNumbering.reachableRank]
   obtain ⟨_, _, instrRun, termRun⟩ := remapped
   rw [rowTerm] at termRun
-  obtain ⟨pad, _, rfl⟩ := BeamcProofs.Opt.Extracted.LiftEdges.remap_jump termRun
+  obtain ⟨pad, _, termEq⟩ := BeamcProofs.Opt.Extracted.LiftEdges.remap_jump termRun
   obtain ⟨width, rows⟩ := BeamcProofs.Opt.Extracted.LiftEdges.remap_instructions instrRun
   have movedInstrs : moved.instrs.val = [.RedsCheck 1#u32] := by
     rw [rowInstrs] at width rows
@@ -177,7 +180,7 @@ theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ss
       match hm : moved.instrs.val, width, atZero with
       | [x], _, h => simp at h; rw [h]
     · simp [ssa.verify.instr_edge] at edge
-  refine ⟨target, pad, args', final, by rw [← idZero]; exact finalAt, ?_, finalTerm⟩
+  refine ⟨target, pad, args', final, by rw [← idZero]; exact finalAt, ?_, finalTerm.trans termEq⟩
   rw [finalInstrs, movedInstrs]
   cases header <;> rfl
 
