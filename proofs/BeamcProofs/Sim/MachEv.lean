@@ -336,6 +336,12 @@ def TailPost (arch : Arch) (m : MState) (env : MachConsts) (m' : MState) : Prop 
   m'.mem = m.mem ∧ m'.pc = 0 ∧ m'.env = env ∧
   m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
 
+/-- A tail post-state exists (keep every register and the memory). -/
+theorem tailPost_exists (arch : Arch) (m : MState) (env : MachConsts) :
+    ∃ m', TailPost arch m env m' :=
+  ⟨{ m with pc := 0, env := env, flags := none, mulOverflow := none, xflags := none },
+    fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- `FrameEnter frame` (nonzero): SP drops by `frame`, each saved CSR is stored in its slot (and
 the link register in its slot on AArch64), memory outside `[sp', sp)` is unchanged, other registers
 are unchanged. Other frame bytes (spill area) are unconstrained. -/
@@ -716,14 +722,6 @@ def RetKept (arch : Arch) (prog : Prog) (s : State W) : Prop :=
         prog.funcAt prog.xret = none) →
     raOf arch s.m = prog.entryRet
 
-/-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
-(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
-writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31); at a top-level
-return, the return address is the boot one (`RetKept`, 08:53). All three are facts the source side
-(the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
-def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
-  (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
-    StoreKept abi prog s ∧ RetKept arch prog s
 
 /-- **Table well-formedness** (design §2), decidable row by row: written slots lie in the
 caller's frame below its CSR / LR save area (so never over a save slot or a return address), SP is
@@ -905,6 +903,7 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.adv, entered := true }
   | frameEnter {s frame m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.FrameEnter frame) → frame.val ≠ 0 →
+      s.stackLo.toNat + frame.val ≤ (s.m.regs arch.spReg).toNat →
       FrameEnterPost arch (prog.saved arch s.func) frame.val s.m m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', entered := true }
   | frameExit {s frame m'} : s.outcome = .running →
@@ -913,6 +912,67 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   | trap {s} : s.outcome = .running → prog.opAt s.func s.m.pc = some .Trap →
       MachEvStep arch abi prog tbl runtime s [] { s with outcome := .fault }
+
+namespace MachEv
+
+variable {W : Type}
+
+/-- **A running state off the runtime calls takes a `MachEv` step** (lead ruling 12-12 09:29):
+at a running state whose op is no runtime call (`tbl.calleeAt prog s.func s.m.pc = none`; the
+runtime calls, `CallRt`, `GrowStack` and a `CallFunc` to a native thunk, step by their rows or
+end by `Ends.exited`), some edge leaves it. The source side's progress (the SSA → `MachEv` hop);
+the first hop builds the native block of that edge. No edge off the runtime calls reads the
+runtime, so the fact is stated for every runtime (`MachEvStep.retarget`). -/
+def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
+  s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = none →
+    ∀ runtime : Runtime W, ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s'
+
+/-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
+(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
+writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31); at a top-level
+return, the return address is the boot one (`RetKept`, 08:53); off the runtime calls, a running
+state steps (`CanStep`, 09:29). All four are facts the source side
+(the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
+def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
+  (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
+    StoreKept abi prog s ∧ RetKept arch prog s ∧ CanStep arch abi prog tbl s
+
+end MachEv
+
+/-- **An edge off the runtime calls does not read the runtime.** -/
+theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {tbl : MachEv.AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
+    (e : MachEvStep arch abi prog tbl runtime s tr s')
+    (hc : tbl.calleeAt prog s.func s.m.pc = none) (runtime' : Runtime W) :
+    MachEvStep arch abi prog tbl runtime' s tr s' := by
+  cases e with
+  | localOp a b c d => exact .localOp a b c d
+  | rtCall _ hc' => rw [hc] at hc'; cases hc'
+  | callFunc a b c d e => exact .callFunc a b c d e
+  | callInd a b c d e => exact .callInd a b c d e
+  | ret a b c d e f => exact .ret a b c d e f
+  | retTop a b c d => exact .retTop a b c d
+  | tailFunc a b c d e => exact .tailFunc a b c d e
+  | tailInd a b c d e => exact .tailInd a b c d e
+  | xret a b c d e f g => exact .xret a b c d e f g
+  | xretTop a b c d e => exact .xretTop a b c d e
+  | frameNop a b c => exact .frameNop a b c
+  | frameEnter a b c d e => exact .frameEnter a b c d e
+  | frameExit a b c d => exact .frameExit a b c d
+  | trap a b => exact .trap a b
+
+/-- A state with an edge off the runtime calls can step. -/
+theorem MachEv.canStep_of_step {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {tbl : MachEv.AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') : MachEv.CanStep arch abi prog tbl s :=
+  fun _ hc runtime' => ⟨tr, s', e.retarget hc runtime'⟩
+
+/-- A state that is not running satisfies `CanStep` vacuously. -/
+theorem MachEv.canStep_of_stopped {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {s : MachEv.State W}
+    (stopped : s.outcome ≠ .running) : MachEv.CanStep arch abi prog tbl s :=
+  fun h => (stopped h).elim
+
 
 /-- How a `MachEv` run ends.
 
