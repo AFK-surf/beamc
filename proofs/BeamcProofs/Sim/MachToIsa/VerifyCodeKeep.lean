@@ -2032,11 +2032,11 @@ theorem code_any_loop_spec (cov : Slice Std.U8) (start width : Std.Usize) :
       intro ha j h1 h2 h3
       exact hI ha j h1 (by have : ¬ k.val < width.val := hk; omega) h3
 
-open VerifyLocalX86 (relocWidth NoRelocAt)
+open VerifyLocalX86 (NoRelocAt)
 
 theorem reloc_width_val {out : encode.CompiledProgram} {k : Std.Usize} {wd : Std.Usize}
     {rr : encode.Relocation} (hk : out.relocs.val[k.val]? = some rr)
-    (h : encode.verify.reloc_width out k = ok wd) : wd.val = relocWidth rr := by
+    (h : encode.verify.reloc_width out k = ok wd) : wd.val = VerifyLocalX86.relocWidth rr := by
   unfold encode.verify.reloc_width at h
   obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, rfl⟩ := vidx_ok _ _ _ hr
@@ -2049,7 +2049,7 @@ theorem reloc_width_val {out : encode.CompiledProgram} {k : Std.Usize} {wd : Std
 theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {prims : encode.prim_table.PrimTable} {w : encode.verify.Walk}
     (h : encode.verify.check_reloc_cover prog out prims w = ok (.Ok ())) :
-    ∀ k rr, out.relocs.val[k]? = some rr → ∀ j, j < relocWidth rr → ¬ Code w.cov (rr.offset.val + j) := by
+    ∀ k rr, out.relocs.val[k]? = some rr → ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j) := by
   unfold encode.verify.check_reloc_cover at h
   obtain ⟨ok1, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   have hok : ok1 = true := by
@@ -2062,9 +2062,9 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
   unfold encode.verify.check_reloc_cover_loop at hl
   have hq := BeamcProofs.Opt.Escape.loop_success (β := Bool) _
     (fun x => x.1.cov = w.cov ∧ (x.2.1 = true → ∀ k rr, k < x.2.2.val → out.relocs.val[k]? = some rr →
-        ∀ j, j < relocWidth rr → ¬ Code w.cov (rr.offset.val + j)))
+        ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j)))
     (fun r => r = true → ∀ k rr, out.relocs.val[k]? = some rr →
-        ∀ j, j < relocWidth rr → ¬ Code w.cov (rr.offset.val + j))
+        ∀ j, j < VerifyLocalX86.relocWidth rr → ¬ Code w.cov (rr.offset.val + j))
     ?_ ?_ _ _ ⟨rfl, fun _ k _ hk => absurd hk (by simp)⟩ hl
   · exact hq rfl
   · rintro ⟨x, a, k⟩ ⟨x', a', k'⟩ ⟨hx, hI⟩ hb
