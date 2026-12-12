@@ -27,9 +27,10 @@ outside the process (other processes, message arrival, links, ETS) is the truste
   keyed through it (IRC register-allocation witnesses, `incremental.rs`; whole-program and
   pre-tree-shake objects; the link cache, `link_cache_key`, whose hit supplies the final artifact),
   `v3_cache`, `backend_cache`, and the Wasm module store (`wasm.rs`);
-* the optimizer does not run: the lifter output goes to `lower_rt` unchanged (`OptimizeStep`,
-  `compile_program_with`); a pass comes back into the certified build only with a hop stated on
-  `programExt`.
+* the optimizer runs only through `opt::optimize_certified` (`OptimizeStep`,
+  `compile_program_with`): the stages proven for the certified build, every change validated,
+  its hop the obligation `CERT-OPT`; a pass comes back into the certified build only with a hop
+  stated on `programExt`.
 
 The default production build is outside the conclusion until it coincides with the certified
 build; each switch the default build does not set is a scope row (`SCOPE-VERIFY-*`,
@@ -44,10 +45,10 @@ validators on. The orchestration is a definition (`Production.compileProgram` is
 `compile_program_with`, ORCH) and takes the build mode (`build_mode`, `mode : u64`); the top
 theorems are stated at `certifiedMode` (`build_mode::CERTIFIED_BUILD`, as extracted), so the
 certified build is one value of that parameter, not a claim about the build outside Lean. The
-optimizer bypass reads the mode (`OptimizeStep`: in the certified build only the read-only
-`wf::check_program` runs and the optimizer step is the identity, so the optimizer fields of
-`OpenObligations` are owed only by the default build); the per-stage switches (Front K's
-`stage_proven`, C2) read it when they land.
+optimizer step reads the mode (`OptimizeStep`: in the certified build `wf::check_program` and
+then `opt::optimize_certified` run, and the optimizer hop is `CERT-OPT`; the optimizer fields of
+`OpenObligations` are owed only by the default build); the other per-stage switches (C2) read it
+when they land.
 
 Progress is measured on two axes next to `OPEN TOTAL`: coverage (the share of functions and
 modules of the OTP corpus the certified build accepts) and cost (the certified build's compile

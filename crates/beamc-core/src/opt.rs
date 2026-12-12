@@ -708,7 +708,7 @@ pub fn optimize_program_with_verify(
 /// Per-stage counters of `optimize_certified_with_stats`, indexed by optimizer stage id
 /// (`build_mode::OPT_*`, length `OPT_STAGE_END`). Counted per function: a function counts once
 /// for a stage however often the stage ran on it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertStats {
     /// Functions on which the stage produced a changed output at least once.
     pub changed: alloc::vec::Vec<u32>,
@@ -819,7 +819,13 @@ pub fn optimize_certified_with_stats(prog: &SsaProgram) -> (SsaProgram, OptStats
     let mut st = OptStats::default();
     st.opt_verify_on = true;
     let n = build_mode::OPT_STAGE_END as usize;
-    let mut cs = CertStats::default();
+    // Built field by field: `Vec::default` has no Aeneas model (`Vec::new` does).
+    let mut cs = CertStats {
+        changed: alloc::vec::Vec::new(),
+        accepted: alloc::vec::Vec::new(),
+        rejected: alloc::vec::Vec::new(),
+        fell_back: false,
+    };
     cs.changed.resize(n, 0);
     cs.accepted.resize(n, 0);
     cs.rejected.resize(n, 0);

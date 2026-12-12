@@ -257,6 +257,8 @@ slice_starts() {
       echo "crate::opt::opt_finish_flags"
       echo "crate::opt::soft_rt_ok_one"
       echo "crate::opt::opt_result"
+      echo "crate::opt::optimize_certified"
+      echo "crate::opt::optimize_certified_with_stats"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
@@ -513,6 +515,7 @@ extract_orch() {
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::LitNode}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
+    --opaque crate::opt::optimize_certified \
     --opaque crate::mach::select_and_validate_with_external \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"

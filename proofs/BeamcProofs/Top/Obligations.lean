@@ -365,12 +365,16 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   entries : ∀ call process native, model.boot obj call process native →
     ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
       linkedStart call process = State.initial s process call.args
-  /-- [S] The optimizer stages of the actual invocation, owed only in a build mode that runs the
-  optimizer: the certified build (`certified mode`) hands the lifter output to `lower_rt`
-  unchanged (`OptimizeStep`), and the optimizer hop is the identity there
-  (`StageResumable.refl inputLinks`, in `OpenObligations.chain`). -/
+  /-- [S] The optimizer stages of the actual invocation, owed only outside the certified build
+  (`certified mode = false`, where `opt::optimize_program` runs, `OptimizeStep`). -/
   optimizer : certified mode = false → OptimizerParts model.runtime st.core st.optimized plan
     (linkExternal model.link)
+  /-- [O] `CERT-OPT` (LV, workflow C W1): in the certified build the optimizer hop is
+  `opt::optimize_certified` (`OptimizeStep`: the proven intraprocedural stages, every change
+  validated), and its output refines its input resumably (`CertOpt.resumable`). -/
+  certOpt : certified mode = true →
+    BeamcCore.Orch.opt.optimize_certified st.core plan = ok (.Ok st.optimized) →
+    StageResumable model.runtime (linkExternal model.link) st.core st.optimized
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
   backend : BackendParts isa reds model block st img obj (linkExternal model.link)
@@ -423,7 +427,7 @@ theorem liftProject_of_program {core : ssa.SsaProgram} {external : Exports}
 
 /-- **The chain below the lift** (proved): from each booted entry, the program `lower_rt` hands to
 instruction selection refines the lifted program resumably, from its entry of the same call to the
-linked entry. In the certified build the optimizer hop is the identity; otherwise it is the chain
+linked entry. In the certified build the optimizer hop is `CERT-OPT`; otherwise it is the chain
 of the optimizer stages (`OptimizerParts.refines`). -/
 theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
@@ -443,8 +447,7 @@ theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     unfold OptimizeStep at ran
     by_cases bypass : certified mode = true
     · rw [if_pos bypass] at ran
-      rw [ran.2]
-      exact StageResumable.refl obligations.inputLinks
+      exact obligations.certOpt bypass ran.2
     · rw [if_neg bypass] at ran
       exact (obligations.optimizer (by simpa using bypass)).refines ran
   obtain ⟨A, C, ha, hc, atoms, signatures, exported, hop⟩ :=

@@ -73,6 +73,16 @@ theorem f0_inputLinks_at (L : Frontend.Linkage) :
 
 theorem f0InputAt_f0Link : f0InputAt f0Link = f0Input := rfl
 
+/-- **`CERT-OPT` on the F0 run, for any linkage**: the run's optimized program is its lifted one
+(`stF0_optimized`: `opt::optimize_certified` leaves f0.beam unchanged, the regenerated run data is
+byte-identical), so the certified optimizer hop is `StageResumable.refl` over row 9. -/
+theorem f0_certOpt_at {World : Type} (L : Frontend.Linkage) (runtime : Runtime World)
+    {mode : Aeneas.Std.U64} {plan : witness.ProgramWitness} (_certified : certified mode = true)
+    (_ran : BeamcCore.Orch.opt.optimize_certified stF0.core plan =
+      Aeneas.Std.Result.ok (.Ok stF0.optimized)) :
+    StageResumable runtime (linkExternal L) stF0.core stF0.optimized :=
+  StageResumable.refl (f0_inputLinks_at L)
+
 /-! ## Row 13, `P-LOWSEM-LINK` (`lowLinks`) -/
 
 theorem f0_lowLinks_isSome_at (L : Frontend.Linkage) :

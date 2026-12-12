@@ -51,8 +51,9 @@ theorem instead, and a line `-- CLOSED: <field> <theorem>` in the block records 
 `[O]` / `[G]` fields of `OpenObligations` and `BackendParts`, that each closing theorem appears in
 the proof, and that the binder list holds nothing else.
 
-The optimizer field is not a parameter: the certified build does not run the optimizer
-(`certified_certifiedMode`).
+The optimizer field is not a parameter: it is owed only outside the certified build
+(`certified_certifiedMode`). Its certified counterpart `certOpt` is closed on F0
+(`LinkAny.f0_certOpt_at`: the run's optimized program is its lifted one).
 -/
 
 namespace BeamcProofs.Top.F0
@@ -84,6 +85,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
     -- OPEN-FIELDS-BEGIN
     -- CLOSED: inputLinks LinkAny.f0_inputLinks_at
+    -- CLOSED: certOpt LinkAny.f0_certOpt_at
     -- CLOSED: lowLinks LinkAny.f0_lowLinks_at
     -- CLOSED: liftLinks LinkAny.f0_liftLinks_at
     -- CLOSED: liftProject LinkAny.f0_liftProject_at
@@ -200,6 +202,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       liftProject := LinkAny.f0_liftProject_at model.link
       entries := entries
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
+      certOpt := LinkAny.f0_certOpt_at model.link model.runtime
       backend := parts
       compose := fun _ _ _ =>
         { simulates := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
