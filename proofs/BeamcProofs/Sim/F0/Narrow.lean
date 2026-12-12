@@ -157,4 +157,49 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
   f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) erased
     traces (frameEnterTotal_of real chk.fits) init hfc boot safe
 
+/-- **No x-entry ahead** (`machSim_no_xentry`, V5): along every `MachEv` path from a state the hop
+relates, no reachable running state is at a `CallInd`, and a `TailJmpInd` there holds
+`beamc_xret`, which is no function's entry. So no `callInd` edge and no `tailInd` edge to a
+function is ever taken. From the hop's guard (`MachEv.Guard`'s `NoIndirect`, K2 #1361) at every
+state the path reaches (`RankedSimulationRel.replay`) and `funcAt xret = none`. -/
+theorem machSim_no_xentry {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {S : Type} {srcEdge : S → Trace → S → Prop}
+    {srcEnds : S → Trace → Final → Prop}
+    (hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
+      srcEdge srcEnds)
+    (hopGuard : ∀ {m s owed}, hop.related m s owed → MachEv.Guard arch abi prog tbl m)
+    (xretNotEntry : prog.funcAt prog.xret = none)
+    {m : MachEv.State W} {s : S} {owed : Trace} (related : hop.related m s owed)
+    {k : Nat} {trace : Trace} {m' : MachEv.State W}
+    (path : RelSeg (MachEvStep arch abi prog tbl runtime) m k trace m')
+    (running : m'.outcome = .running) :
+    (∀ r n, prog.opAt m'.func m'.m.pc ≠ some (.CallInd r n)) ∧
+      ∀ r, prog.opAt m'.func m'.m.pc = some (.TailJmpInd r) →
+        prog.funcAt (m'.m.regs r.val) = none := by
+  obtain ⟨_, _, _, _, _, related', _, _⟩ := hop.replay path related
+  obtain ⟨-, -, -, -, noInd⟩ := hopGuard related'
+  obtain ⟨noCall, tail⟩ := noInd running
+  exact ⟨noCall, fun r h => by rw [tail r h]; exact xretNotEntry⟩
+
+/-- The edge form: from a reachable state no `MachEv` step is a `callInd` or a `tailInd` to a
+function (both need the op and, for `tailInd`, `funcAt` of the register to be some function). -/
+theorem machSim_no_xentry_edge {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {S : Type} {srcEdge : S → Trace → S → Prop}
+    {srcEnds : S → Trace → Final → Prop}
+    (hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
+      srcEdge srcEnds)
+    (hopGuard : ∀ {m s owed}, hop.related m s owed → MachEv.Guard arch abi prog tbl m)
+    (xretNotEntry : prog.funcAt prog.xret = none)
+    {m : MachEv.State W} {s : S} {owed : Trace} (related : hop.related m s owed)
+    {k : Nat} {trace : Trace} {m' : MachEv.State W}
+    (path : RelSeg (MachEvStep arch abi prog tbl runtime) m k trace m') :
+    (¬ ∃ r sp, m'.outcome = .running ∧ prog.opAt m'.func m'.m.pc = some (.CallInd r sp)) ∧
+      ¬ ∃ r f, m'.outcome = .running ∧ prog.opAt m'.func m'.m.pc = some (.TailJmpInd r) ∧
+        prog.funcAt (m'.m.regs r.val) = some f := by
+  refine ⟨fun ⟨r, sp, run, h⟩ => ?_, fun ⟨r, f, run, h, hf⟩ => ?_⟩
+  · exact (machSim_no_xentry hop hopGuard xretNotEntry related path run).1 r sp h
+  · have := (machSim_no_xentry hop hopGuard xretNotEntry related path run).2 r h
+    rw [this] at hf
+    cases hf
+
 end BeamcProofs.Sim.F0.Narrow
