@@ -374,6 +374,75 @@ theorem entry_body_ok (ar : ArchRel x.a arch)
         try simp
     all_goals (cases Result.ok_injective h; simp)
 
+/-- **`entry_body` accepting checks the entry block's parameter count** (`NONE` bound, #1324): no
+premise on the block is needed. -/
+theorem entry_body_small {q : Usize} (h : mach_verify.cert.entry_body x q = .ok true) :
+    ∀ b0 : ssa.SsaBlock, x.f.blocks.val[0]? = some b0 → b0.params.val.length < 4294967295 := by
+  intro b0 hb0
+  unfold mach_verify.cert.entry_body at h
+  obtain ⟨k0, hk0, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨k01, hk01, h⟩ := (bind_eq_ok _ _ _).mp h
+  have tail : ∀ (p : Usize) (L : RRow → Result Bool),
+      (do
+        if k01 < p then ok false
+        else
+          let b ← mach_verify.cert.Fx.moves_ok x p k01
+          if b then
+            let sb ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+              x.f.blocks 0#usize
+            let i1 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+            if alloc.vec.Vec.len sb.params ≥ i1 then ok false
+            else
+              let s := alloc.vec.Vec.deref sb.params
+              let b1 ← mach_verify.cert.nodup s
+              if b1 then
+                let o ← mach_verify.cert.Fx.row x 0#usize
+                match o with
+                | none => ok false
+                | some r => L r
+              else ok false
+          else ok false : Result Bool) = .ok true →
+      b0.params.val.length < 4294967295 := by
+    intro p L h
+    split at h
+    · cases Result.ok_injective h
+    obtain ⟨mv, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨hi, hsb'⟩ := vidx_ok _ _ _ hsb
+      have hsb0 : sb = b0 := by
+        have e : x.f.blocks.val[0]? = some sb := by
+          rw [hsb']; exact List.getElem?_eq_getElem hi
+        rw [e] at hb0; exact Option.some.inj hb0
+      subst hsb0
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi1v := lift_ok hi1
+      subst hi1v
+      by_cases hbig : alloc.vec.Vec.len sb.params ≥ UScalar.cast .Usize mach_verify.cert.NONE
+      · rw [if_pos hbig] at h; cases Result.ok_injective h
+      · have hle : ¬ (UScalar.cast .Usize mach_verify.cert.NONE).val ≤ (alloc.vec.Vec.len sb.params).val :=
+          fun q => hbig ((UScalar.le_equiv _ _).mpr q)
+        rw [U32.cast_Usize_val_eq, none_val] at hle
+        simp [alloc.vec.Vec.len, NONE] at hle
+        omega
+    · cases Result.ok_injective h
+  split at h
+  · exact tail q _ h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => cases Result.ok_injective h
+  | some mo =>
+    cases mo
+    case FrameEnter fr =>
+      obtain ⟨c, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨p, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact tail p _ h
+      · cases Result.ok_injective h
+    all_goals cases Result.ok_injective h
+
 /-! ## `entry_cert` -/
 
 /-- **`entry_cert`**, given the reading of `probe_ok` (`hprobe`, the stack-probe prologue). -/

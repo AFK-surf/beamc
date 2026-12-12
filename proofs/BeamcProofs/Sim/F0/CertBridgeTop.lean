@@ -40,10 +40,9 @@ theorem uses_term_ok_ok (asc : RowsAscending x) {i : Usize} {t : ssa.SsaTerm} {b
     cases o <;> rfl
 
 /-- **`check_row` accepts row `i`** (position `k` of block `b`) only when the mirror's `checkRow`
-does. `hparams` and `hsmall` are the bounds the Rust checks guarantee (#1324's `jump_row` /
+does. `hsmall` is the bound the Rust check guarantees (#1324's `jump_row` /
 `entry_body` parameter bound, `Fits.small`). -/
 theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
-    (hparams : ∀ sb ∈ x.f.blocks.val, sb.params.val.length < 4294967295)
     (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
     {prog : BeamcCore.Mach.lower_rt.LowProgram} {b k i : Usize}
     (h : mach_verify.cert.check_row x prog b k i = .ok (.Ok ())) :
@@ -227,7 +226,6 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
 
 /-- **`check_block` accepts block `b`** only when the mirror's `checkBlock` does. -/
 theorem check_block_mirror (ar : ArchRel x.a arch) (asc : RowsAscending x)
-    (hparams : ∀ sb ∈ x.f.blocks.val, sb.params.val.length < 4294967295)
     (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
     {prog : BeamcCore.Mach.lower_rt.LowProgram} {b : Usize}
     (h : mach_verify.cert.check_block x prog b = .ok (.Ok ())) :
@@ -241,7 +239,7 @@ theorem check_block_mirror (ar : ArchRel x.a arch) (asc : RowsAscending x)
   have hbr : (absFx x arch).blockRow[b.val]? = some base.val := by
     rw [absFx_blockRow, List.getElem?_map, hbase]; rfl
   rw [hbr, Option.getD_some, show base.val + k' = ii.val from hii.symm, ← hkk]
-  exact check_row_ok ar asc hparams hsmall hrow
+  exact check_row_ok ar asc hsmall hrow
 
 end
 
