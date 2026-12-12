@@ -291,4 +291,97 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       (Block := X86Block code mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
+/-- The Mach state after a `ret` to op `pc` of a caller with constants `env` (x86-64: no register
+is clobbered, SP rises by the return address). -/
+def retMState (m : MState) (pc : Nat) (env : MachConsts) : MState :=
+  { m with regs := Function.update m.regs 4 (m.regs 4 + 8), pc := pc, env := env, flags := none, mulOverflow := none, xflags := none }
+
+/-- **`Ret` to a caller** (`frames = fr :: rest`): one `ret` pops the return address the `ret` edge
+names (`raOf = retAddr fr.func fr.retOp`, from `Guard`'s `CanStep`) and lands at the caller's next
+op, a running block of the caller with its frame up (`FrameChain`). -/
+theorem retNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {fr : MachFrame} {rest : List MachFrame}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
+    (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
+    (hop : prog.opAt ms.func ms.m.pc = some .Ret) (hfr : ms.frames = fr :: rest)
+    (hsp : ms.m.regs Arch.x86.spReg = fr.sp)
+    (hra : raOf Arch.x86 ms.m = prog.retAddr fr.func fr.retOp)
+    (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
+    (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨x, world⟩ := t
+  simp only at rel hb notExtern noReloc noSite
+  obtain ⟨b0, lo, hi, ch, -, -⟩ := top
+  rw [hfr] at ch
+  obtain ⟨chEq, chDep, chTop, chAl, chRest⟩ := ch
+  have sp4 : ms.m.regs 4 = fr.sp := hsp
+  have ra' : ms.m.mem.read64 (ms.m.regs 4) = prog.retAddr fr.func fr.retOp := by
+    simpa [raOf, Arch.x86] using hra
+  have decoded : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by
+    decide
+  have step : (x86LTSR code relocs).step x none x.ret :=
+    x86LTSR_step_of notExtern noReloc (x86_step hb decoded ExecX86.ret)
+  have det := x86LTSR_det_at (relocs := relocs) hb decoded (by
+    rintro ⟨d, r, heq, -⟩
+    simp only [Inst.mk.injEq] at heq
+    exact absurd heq.1 (by decide))
+  have regs := rel.match_.2
+  have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
+  let m' : MState := retMState ms.m fr.retOp (prog.consts fr.func)
+  have post : RetPost Arch.x86 ms.m (prog.consts fr.func) fr.retOp m' := by
+    refine ⟨by simp [m', retMState, Arch.x86], fun r _ hr => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp [m', retMState, Function.update_of_ne (show r ≠ 4 from hr)]
+  let ms2 : State W := { ms with m := m', func := fr.func, frames := rest, entered := true }
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms2 :=
+    MachEvStep.ret running hop hfr hsp hra post
+  have spNat : (fr.sp + 8).toNat = fr.sp.toNat + 8 := by
+    rw [BitVec.toNat_add]
+    have := ms.stackTop.isLt
+    have h8 : (8 : BitVec 64).toNat = 8 := rfl
+    rw [h8, Nat.mod_eq_of_lt (by omega)]
+  have regs2 : RegsRelX86 m' x.ret := by
+    refine ⟨fun q hq => ?_, fun a b h => by simp [m', retMState] at h, ?_, fun ov h => by simp [m', retMState] at h,
+      fun src h => by simp [m', retMState] at h⟩
+    · simp only [X86St.ret, X86St.write, m', retMState]
+      by_cases h : q = 4
+      · subst h; simp [x4]
+      · simp [Function.update_of_ne h, regs.tracked q hq]
+    · simp only [X86St.ret, X86St.write, m', retMState]; exact regs.mem
+  have sp2 : m'.regs 4 = fr.sp + 8 := by simp [m', retMState, sp4]
+  have rel2 : IsaMachEvRelX86 mabi prog ms2 x.ret := by
+    refine ⟨⟨?_, regs2⟩, ?_, ?_, ?_, ?_⟩
+    · show (x.mem.read64 (x.r 4)).toNat = opAddrOf prog fr.func fr.retOp
+      rw [regs.mem, x4, ra']; rfl
+    · show m'.regs 15 = ms.proc.ctxAddr
+      simp only [m', retMState]; rw [Function.update_of_ne (by decide)]; exact rel.ctx
+    · show ms.stackLo.toNat ≤ (m'.regs 4).toNat
+      rw [sp2, spNat]; have := rel.stackLo; simp only [Arch.x86] at this; rw [sp4] at this; omega
+    · show (m'.regs 4).toNat ≤ ms.stackTop.toNat
+      rw [sp2, spNat]; omega
+    · have h := rel.sep
+      unfold Separated ctxWord at h ⊢
+      simpa [ms2, m', retMState, Arch.x86] using h
+  have hfs : prog.frameSize fr.func ≤ (actSp b0 rest).toNat := by omega
+  have hv : (BitVec.ofNat 64 (prog.frameSize fr.func)).toNat = prog.frameSize fr.func :=
+    Nat.mod_eq_of_lt (by have := (actSp b0 rest).isLt; omega)
+  have top2 : TopRet mabi dep prog ms2 := by
+    refine ⟨b0, lo, hi, chRest, fun _ => ?_, ?_⟩
+    · show ms.stackLo.toNat + prog.frameSize fr.func ≤ (actSp b0 rest).toNat
+      have := rel.stackLo; simp only [Arch.x86] at this; rw [sp4] at this; omega
+    · show m'.regs 4 = if dep fr.func fr.retOp then actSp b0 rest -
+        BitVec.ofNat 64 (prog.frameSize fr.func) else actSp b0 rest
+      rw [chDep, if_pos rfl, sp2]
+      apply BitVec.eq_of_toNat_eq
+      rw [spNat, BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfs), hv]
+      omega
+  have facts2 : TopFacts dep prog ms2 := by
+    refine ⟨rfl, fun _ => rfl, ?_⟩
+    show (m'.regs 4).toNat % 8 = 0
+    rw [sp2, spNat]; omega
+  exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf (by unfold retBytes at hb; exact hb.lt_length)
+    noSite det step (k := 1) (by omega) (RelSeg.cons edge (.nil _))
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩⟩
+
 end BeamcProofs.Top

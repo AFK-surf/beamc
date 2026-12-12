@@ -112,8 +112,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
         (∃ g n, prog.opAt ms.func ms.m.pc = some (.CallFunc g n)) ∨
         (∃ r n, prog.opAt ms.func ms.m.pc = some (.CallInd r n)) ∨
         (∃ g, prog.opAt ms.func ms.m.pc = some (.TailJmpFunc g)) ∨
-        (∃ r, prog.opAt ms.func ms.m.pc = some (.TailJmpInd r)) ∨
-        (prog.opAt ms.func ms.m.pc = some .Ret ∧ ms.frames ≠ [])) →
+        (∃ r, prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
@@ -148,14 +147,17 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       (.inr (.inr (.inr (.inl ⟨_, hop⟩))))
   | tailInd _ hop =>
     exact sites running pending rel top facts hinv guard
-      (.inr (.inr (.inr (.inr (.inl ⟨_, hop⟩)))))
+      (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
   | xretTop _ hop =>
     exact sites running pending rel top facts hinv guard
-      (.inr (.inr (.inr (.inr (.inl ⟨_, hop⟩)))))
-  | ret _ hop hfr _ _ _ =>
-    exact sites running pending rel top facts hinv guard (.inr (.inr (.inr (.inr (.inr ⟨hop, by rw [hfr]; simp⟩)))))
+      (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
+  | ret _ hop hfr hsp hra _ =>
+    obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
+    rw [← rel.match_.1] at hb notExtern noReloc noSite
+    exact retNested_plan quiet pcOf running pending rel top facts allStart hop hfr hsp hra hb
+      notExtern noReloc noSite
   | xret _ hop =>
-    exact sites running pending rel top facts hinv guard (.inr (.inr (.inr (.inr (.inl ⟨_, hop⟩)))))
+    exact sites running pending rel top facts hinv guard (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite

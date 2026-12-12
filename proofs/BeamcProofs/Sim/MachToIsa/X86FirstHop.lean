@@ -173,7 +173,7 @@ the stack. A return restores the caller's `TopRet` from it. -/
 def FrameChain (dep : Nat → Nat → Bool) (prog : Prog) (top bootSp : BitVec 64) :
     List MachFrame → Prop
   | [] => True
-  | fr :: rest => fr.sp + 8 = actSp bootSp rest - BitVec.ofNat 64 (prog.frameSize fr.func) ∧
+  | fr :: rest => fr.sp.toNat + 8 + prog.frameSize fr.func = (actSp bootSp rest).toNat ∧
       dep fr.func fr.retOp = true ∧ fr.sp.toNat + 8 ≤ top.toNat ∧ fr.sp.toNat % 8 = 0 ∧
       FrameChain dep prog top bootSp rest
 
