@@ -62,7 +62,10 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
     {folded : LiftGuard.SourceProgram}
     (setting : BeamcProofs.Top.LiftHopGeneric.Setting runtime core real lifted folded)
     {id : ssa.FuncId} {f : ssa.SsaFunction} (row : core.functions.val[id.val]? = some f) :
-    Nonempty (LinkedLift core f) := by
+    ∃ lifted : LinkedLift core f, ∃ (entry : U32) (initialized : BeamcCore.Lift.ssa.lift.FnLift)
+      (args : alloc.vec.Vec ssa.ValId) (scheduled : BeamcCore.Lift.ssa.lift.FnLift),
+      LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
+      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
   obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
   obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
   have idxRow : core.functions.val[(UScalar.cast .Usize id).val]? = some f := by
@@ -73,6 +76,6 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
     rw [UScalar.cast_val_eq, BeamcProofs.Ssa.cast_usize]
     exact Nat.mod_eq_of_lt id.hBounds
   rw [castBack] at run
-  exact linked_lift setting.prog prepared rfl run (List.mem_of_getElem? row)
+  exact linked_lift_entry setting.prog prepared rfl run (List.mem_of_getElem? row)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
