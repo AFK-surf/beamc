@@ -67,6 +67,16 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   message fragments are heap `Block`s the process's terms point into (`heap.rs:3-5`), and the
   literals are the loaded image's rodata and the literal storage registered at load
   (`program.rs:414-415`), so every word either view holds is the word memory holds there.
+* `offSep` (`MachEv.OffSeparated` at the entry, README `R-RT-SEPARATED`): each word `[a, a + 8)`
+  of `proc.off` (else the constant area) lies apart from the young words `[youngLo, heap_limit)`,
+  the stack `[stackLo, stackTop)` and every `ctx` word, and does not wrap. The old generation,
+  `ProcHeap.overflow` and the message fragments are `Block`s of their own (`heap.rs:484`,
+  `process.rs:303`, `mailbox.rs:680`), the constant area is the image's rodata and the literal
+  storage registered at load (`program.rs:414-415`), and the young block, the stack slab and the
+  `Arc<ProcCell>` are further live allocations (`heap.rs:78-98`, `memory.rs:97-110`,
+  `scheduler.rs:3028`): simultaneously live allocations are disjoint, so no word of one overlaps
+  another (`fresh` is the per-address form of the same fact, used by E4c). `offMem`,
+  `literalsMem` and `offSep` give `MachEv.Init` its `OffInMem` and `OffSeparated`.
 * `limitHi` (`stack_limit ≤ sp`) is **not** guaranteed today: `stack_limit` starts at the stack top
   less 2048 (`process.rs:848`, `scheduler.rs:2602`) and nothing bounds the frames pushed before the
   x-entry. It is kept because `MachRel.EntryOk` (every activation, the boot one included) and the
@@ -148,6 +158,14 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
     2 ^ 64
   offMem : ∀ a x, proc.off a = some x → Memory.words mem a = some x
   literalsMem : ∀ a x, literals a = some x → Memory.words mem a = some x
+  offSep : ∀ a, ((proc.off a).orElse fun _ => literals a).isSome →
+    a + 8 ≤ 2 ^ 64 ∧
+    (a + 8 ≤ proc.youngLo.toNat ∨
+      (ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit).toNat ≤ a) ∧
+    (a + 8 ≤ stackLo.toNat ∨ stackTop.toNat ≤ a) ∧
+    ∀ f, CtxReal abi f →
+      a + 8 ≤ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+        (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
 
 /-- **G1 on x86-64** (META-LOAD): the state `beamrt_call_xentry` enters the x-entry with, for
 some ghost process `proc` and stack bounds. -/
