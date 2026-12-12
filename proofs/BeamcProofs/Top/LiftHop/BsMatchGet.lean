@@ -357,4 +357,89 @@ theorem MatchPiecePlacement.integer_step {World : Type} {runtime : Runtime World
     (by rw [sameModule]; exact eval) observe processes saved registers sized handlers
     (snapshotAfter dst ready contextKept) (by rw [width] at *; exact lastPc)
 
+/-- `prim0` appends its effect row to the active row and changes nothing else. -/
+theorem prim0_shape {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+    {current : U32} {row : ssa.SsaBlock}
+    (run : FnLift.prim0 state op args none = ok after)
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
+    ∃ nextRow : ssa.SsaBlock, after.cur = some current ∧ after.blocks.val[current.val]? = some nextRow ∧
+      nextRow.instrs.val = row.instrs.val ++ [.Prim (alloc.vec.Vec.new ssa.ValId) op args none] := by
+  unfold FnLift.prim0 at run
+  simp only [ssa.lift.effect_primitive, bind_ok] at run
+  obtain ⟨afterEq, blocks⟩ := LiftLiteral.emit_fields run
+  rw [active] at blocks
+  obtain ⟨original, instrs, found, updated, appended⟩ := blocks
+  rw [rowAt] at found
+  obtain rfl := Option.some.inj found
+  have inside := (List.getElem?_eq_some_iff.mp rowAt).1
+  refine ⟨{ row with instrs }, by rw [afterEq]; exact active, by rw [updated]; simp [inside], appended⟩
+
+open BeamcProofs.Top.LiftReadPrefix in
+/-- **A read, then an effect primitive on the context and the read value** (`skip`). As
+`read_prim_row`, with no result and the extended `bsSkipInteger` row. -/
+theorem MatchPiecePlacement.read_skip_row {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {arg : beam.BeamArg} {v : ssa.ValId} {readState next : FnLift} {sizeFlag : U32}
+    (readRun : FnLift.read piece.state piece.site.lifted.input arg piece.site.bytecode = ok (.Ok v, readState))
+    (primRun : FnLift.prim0 readState (.BsSkip .Integer 1#u32 sizeFlag) (LiftLiteral.twoValues piece.context v)
+      none = ok next)
+    (later : ∀ row, next.blocks.val[piece.current.val]? = some row → row.instrs.val <+: piece.original.instrs.val)
+    {src : FullBeam.Src} {x : FullVal}
+    (decoded : piece.site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (inRange : ArgInRange piece.state arg) (below : RegistersBelow piece.state)
+    (linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted)
+    (litsKept : readState.new_lits.val <+: piece.site.lifted.emitted.new_lits.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty →
+      piece.site.fn.val_types.val[id.val]? = some ty)
+    (leaves : PushedLeavesLinked core piece.state.lit_base piece.site.lifted.emitted) (encodings : LeafEncodings)
+    (litsFit : piece.site.lifted.emitted.new_lits.val.length < 2 ^ 32)
+    (valuesFit : readState.val_types.val.length < 2 ^ 32) :
+    ∃ (ready : State World) (events : Trace) (readRow nextRow : ssa.SsaBlock),
+      LiftBranchTrace.Prefix runtime program t ready events ∧ ReadDone piece.toRowSite readState readRow ready ∧
+      (CoreToFullSsa.operand piece.site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows piece.site.entry.params.val piece.state readState v t ready ∧
+      next.cur = some piece.current ∧ next.blocks.val[piece.current.val]? = some nextRow ∧
+      nextRow.instrs.val.length = readRow.instrs.val.length + 1 ∧
+      piece.prefixRow.instrs.val <+: nextRow.instrs.val ∧
+      program.fetch ready.frame.point = some (.primitive (.bsSkipInteger 1)
+        [CoreToFullSsa.operand piece.site.entry.params.val piece.context,
+          CoreToFullSsa.operand piece.site.entry.params.val v] [] none) := by
+  have mono := read_mono readRun piece.active
+  obtain ⟨readRow, rowAt, readGrows⟩ := mono.row _ piece.prefixAt
+  have activeRead : readState.cur = some piece.current := mono.fields.2.2.1.trans piece.active
+  obtain ⟨nextRow, active, nextAt, body⟩ := prim0_shape primRun activeRead rowAt
+  have readLater : readRow.instrs.val <+: piece.original.instrs.val := by
+    have whole := later nextRow nextAt
+    rw [body] at whole
+    exact (List.prefix_append _ _).trans whole
+  obtain ⟨ready, events, prefixRun, done, operandRead, kept⟩ := read_prefix (World := World) (runtime := runtime)
+    piece.toRowSite projected unique fits readRun decoded value inRange below linked litsKept rowAt readLater
+    typesKept leaves encodings litsFit valuesFit
+  have inOriginal : piece.original.instrs.val[piece.prefixRow.instrs.val.length +
+      (readRow.instrs.val.length - piece.prefixRow.instrs.val.length)]? =
+      some (.Prim (alloc.vec.Vec.new ssa.ValId) (.BsSkip .Integer 1#u32 sizeFlag)
+        (LiftLiteral.twoValues piece.context v) none) := by
+    have longer := readGrows.length_le
+    obtain ⟨suffix, whole⟩ := later nextRow nextAt
+    rw [show piece.prefixRow.instrs.val.length + (readRow.instrs.val.length - piece.prefixRow.instrs.val.length) =
+      readRow.instrs.val.length by omega, ← whole, body, List.append_assoc,
+      List.getElem?_append_right (by omega)]
+    simp
+  obtain ⟨actual, lowered, fetched⟩ := piece.fetch_data_instruction projected
+    (LiftSsaExt.module_function_at_of_callee unique piece.site.linked) fits inOriginal rfl
+  obtain rfl := skip_integer_lowered lowered
+  refine ⟨ready, events, readRow, nextRow, prefixRun, done, operandRead, kept, active,
+    nextAt, by rw [body]; simp, readGrows.trans (by rw [body]; exact List.prefix_append _ _), ?_⟩
+  have twoVal : (LiftLiteral.twoValues piece.context v).val = [piece.context, v] := by
+    simp [LiftLiteral.twoValues, alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
+    rfl
+  have point : ready.frame.point = { t.frame.point with pc := t.frame.point.pc +
+      (readRow.instrs.val.length - piece.prefixRow.instrs.val.length) } := done.point
+  rw [point]
+  simpa [twoVal] using fetched
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
