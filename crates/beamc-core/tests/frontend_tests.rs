@@ -1215,3 +1215,60 @@ fn local_record_creation_needs_a_declaration() {
     assert_eq!(e.stage, "ssa_lift");
     assert!(e.message.contains("undeclared local record"), "{}", e.message);
 }
+
+/// A `put_record` whose record id is neither an atom nor a literal `{atom, atom}` pair: `erlc`
+/// never emits one and OTP 29.1.2's validator rejects it (`beam_validator.erl:1458-1466`
+/// `put_record_type`), so the lifter refuses it with a compile error, for creations and updates
+/// alike (`docs/OTP29_CONFORMANCE.md`).
+#[test]
+fn record_id_neither_atom_nor_pair_is_rejected() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../beamc-driver/tests/e2e_fixtures/e2e_nrec_a.beam");
+    let base = load(&path);
+    let sites: Vec<usize> = (0..base.code.len())
+        .filter(|&i| base.code[i].opcode == opcodes::OP_PUT_RECORD)
+        .collect();
+    // A creation (`Src` nil) and an update (`Src` a register) among them.
+    assert!(sites.iter().any(|&i| base.code[i].args[2] == BeamArg::Nil));
+    assert!(sites.iter().any(|&i| base.code[i].args[2] != BeamArg::Nil));
+    // ETF of `{a, b, c}`, `{1, 2}`, `{a, 1}`, `7`, `[a]`.
+    let literals: [&[u8]; 5] = [
+        &[131, 104, 3, 119, 1, b'a', 119, 1, b'b', 119, 1, b'c'],
+        &[131, 104, 2, 97, 1, 97, 2],
+        &[131, 104, 2, 119, 1, b'a', 97, 1],
+        &[131, 97, 7],
+        &[131, 108, 0, 0, 0, 1, 119, 1, b'a', 106],
+    ];
+    for &site in &sites {
+        let mut ids = vec![
+            (BeamArg::LiteralInt(7), false),
+            (BeamArg::XReg(0), false),
+            (BeamArg::Nil, false),
+        ];
+        for k in 0..literals.len() {
+            ids.push((BeamArg::LiteralRef((base.literals.len() + k) as u32), true));
+        }
+        for (id, literal) in ids {
+            let mut m = base.clone();
+            for l in literals {
+                m.literals.push(l.to_vec());
+            }
+            m.code[site].args[1] = id.clone();
+            let Err(e) = lift_program(&BeamProgram { modules: vec![m] }) else {
+                panic!("put_record at {site} with id {id:?} is rejected");
+            };
+            assert_eq!(e.stage, "ssa_lift");
+            assert!(
+                e.message.contains("invalid native record id"),
+                "{id:?}: {}",
+                e.message
+            );
+            assert_eq!(
+                e.message.contains("id literal"),
+                literal,
+                "{id:?}: {}",
+                e.message
+            );
+        }
+    }
+}

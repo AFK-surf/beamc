@@ -375,18 +375,35 @@ An integer operand with no bytes is rejected (`empty integer operand`). The comp
 format cannot encode one, so no `.beam` file that OTP loads is affected; the check makes every
 decoded integer operand a value of the reference semantics.
 
-The lifter refuses two `put_record` (189) shapes that the OTP 29 loader and validator accept.
-`erlc` emits only an atom or a literal `{M, N}` as the record id, so these too only occur in
-hand-built `.beam` files (`ssa/lift.rs` `record_ref`, called by `lift_put_record` for creations
-and updates alike):
+The lifter refuses a `put_record` (189) whose record `Id` is neither an atom nor a literal
+`{atom, atom}` pair (`ssa/lift.rs` `record_ref`, called by `lift_put_record` for creations and
+updates alike: `invalid native record id literal` for another literal, `invalid native record id`
+for another operand). OTP 29.1.2 never produces such a module, and its validator refuses one:
 
-| Input | OTP 29.1.2 | beamc |
-|---|---|---|
-| A creation (`Src` nil) whose `Id` is neither an atom nor a literal `{atom, atom}` | loads (`emu/ops.tab:1643-1644`, `i_create_native_record` takes any `Id`; `beam_validator.erl:1446`); creation fails at run time in `erl_create_native_record` | `invalid native record id literal` (another literal) or `invalid native record id` (another operand) |
-| An update (`Src` a register) whose `Id` is neither an atom nor a literal `{atom, atom}` | loads and ignores the `Id` (`emu/ops.tab:1646-1647`, `_Id`) | the same errors |
+- `erlc` cannot emit it. The record id comes from the parser as an atom (`erl_parse.yrl:656-658`
+  `record_name`) or an atom pair (`#M:N{...}`, `:465`, `:471`, `:477`); `v3_core` carries it as a
+  literal (`v3_core.erl:1239-1251`, `:2847`) and `beam_core_to_ssa:ssa_native_record/5`
+  (`:719-724`) accepts only a literal, turning `[]` into `'_'`. A probe (12-12) compiled every
+  creation and update form (local, `#M:N{}`, `-import_record`, a variable-spelled name, quoted and
+  reserved-word names, inside `try` and a fun) under the default options and `+no_ssa_opt`,
+  `+no_copt`, `+no_type_opt`, `+no_module_opt`, `+no_bsm_opt +no_fun_opt`: every `put_record` had
+  an `{atom, _}` or `{literal, {atom, atom}}` id.
+- The validator rejects it: `put_record_type/4` (`beam_validator.erl:1458-1466`) has no clause for
+  any other id, so assembling such a module fails with an internal error (`no case clause
+  matching {integer,7}`; likewise `{literal,{a,b,c}}`, `{literal,{1,2}}`, `{literal,[a]}`,
+  `{x,0}`, `nil`, `{float,1.0}`), for creations and updates alike. A creation with id `'_'` is
+  refused too (`:1441-1442`, `invalid_underscore_name`).
+- The loader alone does not check it: `emu/ops.tab:1643-1644` (`x86_ops.tab:1331-1332` for the
+  JIT) passes any id to `i_create_native_record`, whose id operand is a constant (`c`,
+  `x86_ops.tab:1346`). A `.beam` whose
+  literal table was patched after assembly loads; creating the record raises
+  `{badrecord, Id}` for a boxed id (`{a,b,c}`, `{1,2}`, `[a]`, `{a,1}`, `"str"`, `1.5`, `<<1>>`,
+  `{}`), and for an immediate id stored as a literal (`7`, `-3`, `foo`, `[]`) the emulator
+  (x86-64 JIT) crashes with a segmentation fault.
 
-The reference semantics refuses the first shape as well (census row `putRecordForeignId`,
-`Top/LoaderShape.lean` `putRecordShape`) and ignores the `Id` of an update, as OTP does.
+So this is one more shape of the next section: beamc takes the validator's word. The reference
+semantics refuses the creation shape as well (`Top/LoaderShape.lean` `putRecordShape`) and ignores
+the `Id` of an update, as the loader does.
 
 ## Modules the OTP validator rejects
 

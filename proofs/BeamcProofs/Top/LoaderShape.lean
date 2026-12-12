@@ -9,10 +9,11 @@ A group's row closes when two facts are proved and its `GroupLowers` field leave
 2. `LoaderShape` implies the group's `GroupLowers` (`shape_lowers` below, F-A; `S6` has its own
    `PutRecordLoaderShape` and `putRecord_shape_lowers`, F-B).
 
-`S6` is stricter than OTP in one place: a `put_record` creation whose `Id` is not an atom or a
-literal `{M, N}` pair loads in OTP and fails at run time, while `putRecordShape` (like the reference
-front end and production's lifter) refuses it. That is the open census row `putRecordForeignId`
-(`scoreboard/SPEC_OTP_PENDING.jsonl`).
+`S6` refuses a `put_record` creation whose `Id` is not an atom or a literal `{M, N}` pair, as the
+reference front end and production's lifter do. OTP's validator rejects it as well
+(`beam_validator.erl:1458-1466`) and `erlc` never emits it; only the loader alone would take it
+(`docs/OTP29_CONFORMANCE.md`). Out of scope by the lead's ruling, not modelled (`SCOPE-FRAGMENT`
+row `putRecord`).
 
 Each clause cites the OTP source that refuses the other shapes: the loader (`beam_load.c`,
 `beam_file.c`, `emu/ops.tab`) or the compiler's validator (`beam_validator.erl`). OTP's loader does
