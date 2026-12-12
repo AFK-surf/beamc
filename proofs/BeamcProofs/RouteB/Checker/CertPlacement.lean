@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Shared.FunctionEdit
 import BeamcProofs.Opt.Extracted.CoreToFullSsaLink
 import BeamcProofs.Opt.FullPassSound.Gvn.LoweringSubstitution
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtRelocate
 
 /-!
 # `CERT-OPT`: where the functions land after a certified optimization (LV, 12-12)
@@ -338,5 +339,91 @@ theorem CertParts.relocation (parts : CertParts input optimized) {g : ssa.SsaFun
     certLayout_callee parts.paired parts.nonempty, parts.exportIds,
     by rw [parts.closures]; exact BeamcProofs.Opt.FullPassSound.PcLayout.closure_signatures _ _,
     parts.literals⟩
+
+/-! ## The rows of an unchanged function -/
+
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Opt.FullPassSound (rewriteBlock)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programExt_pc_origin programExt_function_code
+  resumeAt resumeEdge_relocated instrExt_relocated termBlockExt_relocated blockPc_next_iff
+  terminator_before_end functionExt_position)
+
+theorem placed_member {p : ssa.SsaProgram} {m : Nat} {x : ssa.SsaFunction × Nat}
+    (h : x ∈ moduleLayout p m) : x.1 ∈ p.functions.val ∧ x.1.mod_atom.val = m := by
+  have inFilter := List.mem_filter.mp (place_origin (functions := p.functions.val.filter
+    fun f => f.mod_atom.val == m) (start := 0) h)
+  exact ⟨inFilter.1, beq_iff_eq.mp inFilter.2⟩
+
+theorem resumeAt_relocated {L : PcLayout} {g : ssa.SsaFunction} {base base' : Nat}
+    {link link' : BeamcProofs.Opt.Extracted.CoreToFullSsa.Link}
+    (moved : ReferenceRelocation L g g base base' link link') (entry : List ssa.ValId)
+    (b : ssa.SsaBlock) (index : Nat) :
+    resumeAt g base' entry b index =
+      (resumeAt g base entry b index).map (FullSsa.Edge.relocate (L g.mod_atom.val) id) := by
+  unfold resumeAt
+  split
+  · exact resumeEdge_relocated moved entry b.term
+  · rfl
+
+/-- **Every row of an unchanged function reads, moved, at its new address** (`RelocParts.rows`). -/
+theorem CertParts.read (parts : CertParts input optimized) {external external' : Exports}
+    {source target : FullSsa.Program}
+    (before : programExt input external = some source)
+    (after : programExt optimized external' = some target)
+    {m pc : Nat} {block : FullSsa.Block} (read : (source.blocks m)[pc]? = some block)
+    (unchanged : ∀ g base, (g, base) ∈ moduleLayout input m → base ≤ pc → pc < fend (g, base) →
+      ∃ base', PlacedPair input optimized m (g, base) (g, base')) :
+    (target.blocks m)[certLayout input optimized m pc]? =
+      some (rewriteBlock (certLayout input optimized m) id block) := by
+  obtain ⟨g, base, old, -, moduleEq, location, oldLink, oldNames, low, cell⟩ :=
+    programExt_pc_origin before read
+  subst moduleEq
+  obtain ⟨n, b, index, rowAt, atPc, origin⟩ :=
+    functionExt_position old.entryRead old.lowered (offset := pc - base) cell
+  have pcAt : pc = blockPc g base n + index := by omega
+  have ends := terminator_before_end (base := base) rowAt
+  have high : pc < fend (g, base) := by
+    unfold fend
+    dsimp only
+    rcases origin with ⟨i, instrAt, -⟩ | ⟨last, -⟩
+    · have := (List.getElem?_eq_some_iff.mp instrAt).1
+      omega
+    · omega
+  obtain ⟨base', pair⟩ := unchanged g base location low high
+  have move := parts.relocation pair
+  have targetLocation : (g, base') ∈ moduleLayout optimized g.mod_atom.val := (List.of_mem_zip pair).2
+  obtain ⟨new, newLink, newNames⟩ :=
+    programExt_function_code after (placed_member targetLocation).1 targetLocation
+  have params : new.entry = old.entry := Option.some.inj (new.entryRead.symm.trans old.entryRead)
+  have names : new.names = old.names := by
+    rw [newNames, oldNames, parts.shape]
+  have layoutPc : certLayout input optimized g.mod_atom.val pc = blockPc g base' n + index := by
+    rw [certLayout_inside parts.paired parts.nonempty pair low high]
+    have e1 := blockPc_add_base g base n
+    have e2 := blockPc_add_base g base' n
+    dsimp only
+    omega
+  rcases origin with ⟨i, instrAt, translated⟩ | ⟨last, translated⟩
+  · obtain ⟨actual, arrived, lowered⟩ := new.instruction_at rowAt instrAt
+    rw [names, newLink, params] at lowered
+    rw [oldLink] at translated
+    rw [resumeAt_relocated move, instrExt_relocated move (fun _ => rfl), translated,
+      Option.map_some] at lowered
+    rw [layoutPc, Option.some.inj lowered]
+    exact arrived
+  · obtain ⟨actual, arrived, lowered⟩ := new.terminator_at rowAt
+    rw [newLink, params] at lowered
+    rw [oldLink] at translated
+    have hp : base + (pc - base) = blockPc g base n + b.instrs.val.length := by omega
+    have next : ∀ r < g.blocks.val.length,
+        blockPc g base' r = blockPc g base' n + b.instrs.val.length + 1 ↔
+          blockPc g base r = base + (pc - base) + 1 := by
+      intro r inside
+      rw [hp, blockPc_next_iff rowAt inside.le, blockPc_next_iff rowAt inside.le]
+    have relocated := termBlockExt_relocated move old.entry.params.val b.term (base + (pc - base))
+      (blockPc g base' n + b.instrs.val.length) next
+    rw [relocated, translated, Option.map_some] at lowered
+    rw [layoutPc, last, Option.some.inj lowered]
+    exact arrived
 
 end BeamcProofs.RouteB.Checker.Placement
