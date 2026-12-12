@@ -87,6 +87,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     beam::check_fragment(&modules, mode & build_mode::CERTIFIED != 0)?;
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
+    ssa::program::check_narrow(&beam_prog, &core_ssa, mode & build_mode::CERTIFIED != 0)?;
     // Certified build v0: the optimizer does not run (no pass hands over a hop yet). The
     // read-only IR contract check the optimizer starts with still runs, so the certified build
     // accepts no program the default build rejects there.
@@ -243,7 +244,8 @@ mod certified_build_tests {
     /// in the certified mode (re-checked) → select: the optimizer is not on the path.
     #[test]
     fn certified_build_skips_the_optimizer() {
-        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        // The narrow certified build accepts only the F0 fragment (`ssa::program::check_narrow`).
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let w = witness::ProgramWitness::default();
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let mut modules = Vec::new();
@@ -267,6 +269,25 @@ mod certified_build_tests {
             )
             .expect("certified build compiles");
             assert_eq!(certified, expected);
+        }
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module with an instruction outside its
+    /// allowlist.
+    #[test]
+    fn certified_build_refuses_outside_the_allowlist() {
+        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        let w = witness::ProgramWitness::default();
+        let refused = compile_program_with(
+            &SliceModules(&raws),
+            Target::LinuxX86_64,
+            &w,
+            build_mode::CERTIFIED_BUILD,
+            &mut MachEnds,
+        );
+        match refused {
+            Err(e) => assert!(e.message.contains("allowlist"), "{e:?}"),
+            Ok(_) => panic!("the certified build must refuse features.beam"),
         }
     }
 }

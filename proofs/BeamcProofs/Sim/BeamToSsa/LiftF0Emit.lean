@@ -37,9 +37,12 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An instruction of the F0 fragment: an F0 opcode, and for `move` an F0 source. -/
+/-- An instruction of the F0 fragment: an F0 opcode, and for `move` an F0 source and a plain x or
+y register destination (`MOVE-DST-PLAIN`; the narrow certified build checks all three,
+`ssa::program::check_narrow`). -/
 def F0Instr (ins : beam.BeamInstr) : Prop :=
-  ins.opcode.val ∈ F0Opcodes ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a)
+  ins.opcode.val ∈ F0Opcodes ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
+    (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r ∨ b = .YReg r)
 
 /-! ## The emitter state -/
 
@@ -387,7 +390,7 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
   obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
   have atIdx : input.m.code.val[idx.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
-  obtain ⟨member, moveSrc⟩ := code ins (insEq ▸ List.getElem_mem inside)
+  obtain ⟨member, moveSrc, -⟩ := code ins (insEq ▸ List.getElem_mem inside)
   rcases opcode_cases member with h | h | h | h | h | h | h
   · -- label
     rw [h] at run

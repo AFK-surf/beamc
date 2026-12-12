@@ -250,11 +250,8 @@ mod tests {
     /// reflection, so its object is byte for byte `compile_program_certified`'s.
     #[test]
     fn census_matches_the_certified_build() {
-        let fixtures: [&[u8]; 3] = [
-            include_bytes!("../../beamc-core/tests/fixtures/features.beam"),
-            include_bytes!("../../beamc-core/tests/fixtures/xa.beam"),
-            include_bytes!("../../beamc-core/tests/fixtures/xb.beam"),
-        ];
+        // The narrow certified build accepts only the F0 fragment.
+        let fixtures: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let w = ProgramWitness::default();
             let c = census(&fixtures, target, |_, _| ProgramWitness::default()).expect("census");

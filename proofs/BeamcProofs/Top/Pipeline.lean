@@ -104,6 +104,10 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   nothing. -/
   fragment : beamc_core.beam.check_fragment (alloc.vec.Vec.deref st.beam.modules) (certified mode) =
     ok (.Ok ())
+  /-- The narrow certified build's checks (`ssa::program::check_narrow`, after lifting): in the
+  certified build every instruction is in the allowlist and the lifted program has no fallback
+  `apply` and no caught `send`; otherwise it checks nothing. -/
+  narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core (certified mode) = ok (.Ok ())
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
