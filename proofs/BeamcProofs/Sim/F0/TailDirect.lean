@@ -74,7 +74,7 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
-      storeKept_of_op hop (by simp) (by simp) (by simp)⟩
+      storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -97,7 +97,7 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
-      storeKept_of_op hop (by simp) (by simp) (by simp)⟩
+      storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -136,7 +136,8 @@ after `step`: the instance that the source step `t → t0` began completes there
 is empty, `u0` itself is that boundary. -/
 theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (rKept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
-      HopR arch abi prog cert bootSp runtime code m t' → MachEv.StoreKept abi prog m)
+      HopR arch abi prog cert bootSp runtime code m t' →
+        MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →

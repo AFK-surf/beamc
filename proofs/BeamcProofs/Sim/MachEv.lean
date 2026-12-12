@@ -703,13 +703,27 @@ registers nor the memory, so the write is the one run from `s`'s machine state (
 def StoreKept (abi : Abi) (prog : Prog) (s : State W) : Prop :=
   ∀ ops, prog.funcs[s.func]? = some ops → WriteKeptAt abi s ops (nextNonLabel ops s.m.pc)
 
+/-- **The entry return address at the next top-level return**: when the first op at or after the
+pc that is not a `Label` returns from the entry activation (a `Ret`, or a tail jump to `beamc_xret`
+when `beamc_xret` is no function entry) with no caller frame, the return address is the boot one
+(`raOf = entryRet`, the premise of the `retTop` / `xretTop` edges). `Label` steps keep the
+registers and the memory. The source side's fact that the return steps (lead ruling 12-12 08:53):
+local stores do not overwrite the entry return address slot. -/
+def RetKept (arch : Arch) (prog : Prog) (s : State W) : Prop :=
+  ∀ ops, prog.funcs[s.func]? = some ops → s.frames = [] →
+    (ops[nextNonLabel ops s.m.pc]? = some .Ret ∨
+      ∃ r, ops[nextNonLabel ops s.m.pc]? = some (.TailJmpInd r) ∧ s.m.regs r.val = prog.xret ∧
+        prog.funcAt prog.xret = none) →
+    raOf arch s.m = prog.entryRet
+
 /-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
 (`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
-writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31). Both are facts the source side
+writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31); at a top-level
+return, the return address is the boot one (`RetKept`, 08:53). All three are facts the source side
 (the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
 def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
   (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
-    StoreKept abi prog s
+    StoreKept abi prog s ∧ RetKept arch prog s
 
 /-- **Table well-formedness** (design §2), decidable row by row: written slots lie in the
 caller's frame below its CSR / LR save area (so never over a save slot or a return address), SP is
