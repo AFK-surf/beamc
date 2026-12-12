@@ -268,6 +268,139 @@ fn shape_features(f: &SsaFunction, g: &SsaFunction) -> String {
     out.into_iter().collect::<Vec<_>>().join(" + ")
 }
 
+/// For a rejected peephole / sroa_phis call whose rewrite involves an f `MakeTuple` (a removed
+/// `TupleGet` of it, or a tuple id f defines that g no longer defines): whether g still allocates
+/// every such tuple (`keeps`), drops all of them (`drops`), or a mix. `None` when no tuple is involved.
+fn tuple_alloc_kept(f: &SsaFunction, g: &SsaFunction) -> Option<&'static str> {
+    use std::collections::{HashMap, HashSet};
+    let mut fdef: HashMap<u32, &SsaInstr> = HashMap::new();
+    for b in &f.blocks {
+        for r in &b.instrs {
+            let mut ds = Vec::new();
+            ir::instr_defs(r, &mut ds);
+            for d in ds {
+                fdef.insert(d.0, r);
+            }
+        }
+    }
+    let mut gdef: HashMap<u32, &SsaInstr> = HashMap::new();
+    for b in &g.blocks {
+        for r in &b.instrs {
+            let mut ds = Vec::new();
+            ir::instr_defs(r, &mut ds);
+            for d in ds {
+                gdef.insert(d.0, r);
+            }
+        }
+    }
+    let mut tuples: HashSet<u32> = HashSet::new();
+    for (v, fr) in &fdef {
+        match fr {
+            SsaInstr::TupleGet { tuple, .. } if !gdef.contains_key(v) => {
+                if matches!(fdef.get(&tuple.0), Some(SsaInstr::MakeTuple { .. })) {
+                    tuples.insert(tuple.0);
+                }
+            }
+            SsaInstr::MakeTuple { .. } if !matches!(gdef.get(v), Some(SsaInstr::MakeTuple { .. })) => {
+                tuples.insert(*v);
+            }
+            _ => {}
+        }
+    }
+    if tuples.is_empty() {
+        return None;
+    }
+    let kept = tuples.iter().filter(|t| matches!(gdef.get(t), Some(SsaInstr::MakeTuple { .. }))).count();
+    Some(if kept == tuples.len() {
+        "tgt keeps every MakeTuple"
+    } else if kept == 0 {
+        "tgt drops every MakeTuple"
+    } else {
+        "tgt keeps some MakeTuple"
+    })
+}
+
+/// For an unbox code-19 cut-level reject (cut eq `UnboxI64(v)` with no checkable fixnum fact
+/// for `v`): what `v` is in f. A non-entry block param is followed through every incoming edge
+/// arg (transitively through further non-entry params); the key is the set of leaf definition
+/// kinds reached (`BoxI64`, constants and Term arithmetic make the phi an inductive invariant;
+/// anything else would be an unjustified unbox).
+fn unbox19_class(f: &SsaFunction, c: &cut::CutCert, cut_ix: u32, row: u32) -> String {
+    use std::collections::{BTreeSet, HashMap};
+    let Some(inv) = c.inv.get(cut_ix as usize) else { return "no-inv".into() };
+    let Some(e) = inv.eqs.iter().find(|x| x.0 == row) else { return "no-eq".into() };
+    let cut::ValExpr::UnboxI64(v) = e.1 else { return format!("eq {:?}", e.1).chars().take(20).collect() };
+    let mut def: HashMap<u32, String> = HashMap::new();
+    let mut param_of: HashMap<u32, usize> = HashMap::new();
+    for (bi, b) in f.blocks.iter().enumerate() {
+        for (k, p) in b.params.iter().enumerate() {
+            param_of.insert(p.0, bi);
+            let _ = k;
+        }
+        for r in &b.instrs {
+            let mut ds = Vec::new();
+            ir::instr_defs(r, &mut ds);
+            for d in ds {
+                def.insert(d.0, row_kind(r));
+            }
+        }
+    }
+    // incoming args per (block, param index)
+    let mut inc: HashMap<(usize, usize), Vec<u32>> = HashMap::new();
+    for b in &f.blocks {
+        let mut push = |t: BlockId, args: &Vec<ValId>| {
+            for (k, a) in args.iter().enumerate() {
+                inc.entry((t.0 as usize, k)).or_default().push(a.0);
+            }
+        };
+        match &b.term {
+            SsaTerm::Jump { target, args } => push(*target, args),
+            SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+                push(*then_bb, then_args);
+                push(*else_bb, else_args);
+            }
+            SsaTerm::Switch { cases, default, default_args, .. } => {
+                for cs in cases {
+                    push(cs.target, &cs.args);
+                }
+                push(*default, default_args);
+            }
+            _ => {}
+        }
+    }
+    let mut leaves: BTreeSet<String> = BTreeSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut work = vec![v];
+    let mut top = String::new();
+    while let Some(x) = work.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        if let Some(&bi) = param_of.get(&x) {
+            if bi == 0 {
+                leaves.insert("entry-param".into());
+                continue;
+            }
+            if top.is_empty() {
+                top = "phi".into();
+            }
+            let k = f.blocks[bi].params.iter().position(|p| p.0 == x).unwrap();
+            for a in inc.get(&(bi, k)).cloned().unwrap_or_default() {
+                work.push(a);
+            }
+        } else if let Some(kd) = def.get(&x) {
+            if top.is_empty() {
+                top = format!("row {kd}");
+            }
+            leaves.insert(kd.clone());
+        } else {
+            leaves.insert("undef".into());
+        }
+    }
+    let l: Vec<String> = leaves.into_iter().collect();
+    format!("{top} <- {{{}}}", l.join(","))
+}
+
 /// Where the engine rejected, as a class key (harness `why` histogram).
 fn why_key(f: &SsaFunction, g: &SsaFunction, c: &cut::CutCert, code: u8) -> String {
     let d = beamc_core::opt_verify::sim::check_paths_diag(f, g, c);
@@ -962,6 +1095,11 @@ impl Ctx {
             cov.check_ns += t1.elapsed().as_nanos() as u64;
             if v == 0 {
                 cov.ep.run(&self.module, f, g, c);
+                if self.quick {
+                    if let Some(t) = tuple_alloc_kept(f, g).filter(|t| !t.contains("keeps")) {
+                        *cov.why.entry(format!("by design (v0 1:1 Alloc): engine-accepted, {t}")).or_default() += 1;
+                    }
+                }
             }
             if v != 0 {
                 if self.quick {
@@ -970,6 +1108,22 @@ impl Ctx {
                     *cov.why.entry(k).or_default() += 1;
                     if name.starts_with("fold") || name == "peephole" {
                         *cov.why.entry(format!("shape: {}", shape_features(f, g))).or_default() += 1;
+                    }
+                    if name == "unbox" && v == 19 {
+                        let d = beamc_core::opt_verify::sim::check_paths_diag(f, g, c);
+                        if d.path == u32::MAX {
+                            let k = format!("unbox19: {}", unbox19_class(f, c, d.block, d.row));
+                            let ex = format!("unbox19 ex: {k} @ {} f{}", self.module, f.fun_atom);
+                            if !cov.why.contains_key(&k) {
+                                cov.why.insert(ex, 1);
+                            }
+                            *cov.why.entry(k).or_default() += 1;
+                        }
+                    }
+                    if name == "peephole" || name == "sroa_phis" {
+                        if let Some(t) = tuple_alloc_kept(f, g) {
+                            *cov.why.entry(format!("tuple: {t}")).or_default() += 1;
+                        }
                     }
                 } else {
                     dump_reject(name, v, &self.module, f, g, c);
@@ -1056,6 +1210,11 @@ impl Ctx {
                 cov.check_ns += t2.elapsed().as_nanos() as u64;
                 if v == 0 {
                     cov.ep.run(&self.module, f, g, c);
+                    if self.quick {
+                        if let Some(t) = tuple_alloc_kept(f, g).filter(|t| !t.contains("keeps")) {
+                            *cov.why.entry(format!("by design (v0 1:1 Alloc): engine-accepted, {t}")).or_default() += 1;
+                        }
+                    }
                 }
                 if v != 0 {
                     if self.quick {
