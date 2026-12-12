@@ -140,4 +140,74 @@ theorem retTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
   rw [h30, ← landing]
   exact congrArg BitVec.toNat ra
 
+/-- **`Ret` under a caller** (AArch64): `ret` to `x30`, the return address the `ret` edge names,
+landing at the caller's next op with SP unchanged (the call did not push): the caller's block with
+its frame up (`FrameChainA64`). `flagless`: the caller's constants use AArch64's flag behaviour. -/
+theorem retNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState A64St W} {ms : State W} {fr : MachFrame} {rest : List MachFrame}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
+    (rel : A64Rel mabi prog ms t.cpu) (top : TopRetA64 mabi dep prog ms)
+    (allStart : ∀ f k, start f k = true)
+    (flagless : (prog.consts fr.func).logicFlags = false ∧ (prog.consts fr.func).shiftFlags = false)
+    (hop : prog.opAt ms.func ms.m.pc = some .Ret) (hfr : ms.frames = fr :: rest)
+    (hsp : ms.m.regs Arch.a64.spReg = fr.sp)
+    (hra : raOf Arch.a64 ms.m = prog.retAddr fr.func fr.retOp)
+    (hc : CodeAt code t.cpu.pc [encode.aarch64.RET.bv])
+    (notExtern : ¬ A64ExternAt code relocs t.cpu.pc) (noReloc : NoRelocIn relocs t.cpu.pc 4)
+    (noSite : costs t.cpu.pc = none) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨x, world⟩ := t
+  simp only at rel hc notExtern noReloc noSite
+  obtain ⟨b0, lo, hi, ch, -, -⟩ := top
+  rw [hfr] at ch
+  obtain ⟨chEq, chDep, chTop, chAl, chRest⟩ := ch
+  have sp31 : ms.m.regs 31 = fr.sp := hsp
+  have regs := rel.match_.2
+  have h30 : x.x 30 = ms.m.regs 30 := regs.tracked 30 lr_tracked
+  have ra30 : ms.m.regs 30 = prog.retAddr fr.func fr.retOp := by simpa [raOf, Arch.a64] using hra
+  let x' : A64St := { x with pc := (x.x 30).toNat }
+  have step : (a64LTSR code relocs).step x none x' :=
+    a64LTSR_step_of notExtern noReloc (a64_step (codeAt_head hc) ret_spec ExecA64.ret)
+  have det := a64LTSR_det_of (relocs := relocs) notExtern (by
+    rintro ⟨w, i, hf, hd, d, a, rfl, -⟩
+    rw [codeAt_head hc] at hf; cases hf
+    rw [ret_spec] at hd; cases hd)
+  let m' : MState := a64RetM ms.m (prog.consts fr.func) fr.retOp
+  let ms2 : State W := { ms with m := m', func := fr.func, frames := rest, entered := true }
+  have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms [] ms2 :=
+    MachEvStep.ret running hop hfr hsp hra (a64RetM_post ms.m _ fr.retOp)
+  have regs2 : RegsRel m' x' := a64RetM_rel fr.retOp _ regs flagless
+  have sp2 : m'.regs 31 = fr.sp := sp31
+  have rel2 : A64Rel mabi prog ms2 x' := by
+    refine ⟨⟨?_, regs2⟩, rel.ctx, ?_, ?_, ?_⟩
+    · show (x.x 30).toNat = opAddrOf prog fr.func fr.retOp
+      rw [h30, ra30]; rfl
+    · show ms.stackLo.toNat ≤ (m'.regs 31).toNat
+      rw [sp2, ← sp31]; exact rel.stackLo
+    · show (m'.regs 31).toNat ≤ ms.stackTop.toNat
+      rw [sp2]; exact chTop
+    · exact rel.sep
+  have hfs : prog.frameSize fr.func ≤ (actSpA64 b0 rest).toNat := by omega
+  have hv : (BitVec.ofNat 64 (prog.frameSize fr.func)).toNat = prog.frameSize fr.func :=
+    Nat.mod_eq_of_lt (by have := (actSpA64 b0 rest).isLt; omega)
+  have top2 : TopRetA64 mabi dep prog ms2 := by
+    refine ⟨b0, lo, hi, chRest, fun _ => ?_, ?_⟩
+    · show ms.stackLo.toNat + prog.frameSize fr.func ≤ (actSpA64 b0 rest).toNat
+      have := rel.stackLo; simp only [Arch.a64] at this; rw [sp31] at this; omega
+    · show m'.regs 31 = if dep fr.func fr.retOp then actSpA64 b0 rest -
+        BitVec.ofNat 64 (prog.frameSize fr.func) else actSpA64 b0 rest
+      rw [chDep, if_pos rfl, sp2]
+      apply BitVec.eq_of_toNat_eq
+      rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfs), hv]
+      omega
+  have facts2 : TopFactsA64 dep prog ms2 := by
+    refine ⟨rfl, fun _ => rfl, ?_⟩
+    show (m'.regs 31).toNat % 16 = 0
+    rw [sp2]; exact chAl
+  exact ⟨0, ⟨x, world⟩, .zero _, single_exitA64 quiet pcOf hc.lt_length noSite det step
+    (k := 1) (by omega) (RelSeg.cons edge (.nil _))
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩⟩
+
 end BeamcProofs.Top
