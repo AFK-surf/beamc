@@ -996,13 +996,14 @@ def main(obligations_file):
          "ENCODE-ENV-REGCLASS (owner L1, cert check 66, 12-13 06:00 UTC, at the latest 12-14 10:00), "
          "the register classes X86EnvRegs / A64EnvRegs (PrimDesc dst a GPR, FloatNeg operands FPRs) and "
          "encodedInX86_of_layout's hreg / hpreg / hfreg (hfreg holds vacuously by check 62, which "
-         "rejects FloatNeg); (3) ENCODE-ENV-XSYM, x86-64 only: LeaSym of XEntry / XRet (target is the walk "
-         "state, x86EnvBlock asks nothing there; AArch64 LeaSym is proved for every symbol); (4) "
+         "rejects FloatNeg); (ENCODE-ENV-XSYM is closed: field_sym checks an x-entry against "
+         "CompiledFunc.xentry and rejects XRet, local_env_leaX gives EncodedInX86's leaSymX; "
+         "x86EnvBlock keeps True there, the ENC-IN interface carries it); (3) "
          "ISA-DATA-RELOC (owner V5, 12-14 18:00 UTC): x86LTSR / a64LTSR execute an instruction "
          "carrying an X86Pc32 / AArch64AdrpPage21 / AArch64AddLo12 relocation with the symbol's "
          "resolved address (today every non-branch relocation is stuck, NoRelocIn), TCB-LINK / "
          "U-LINK-RESOLVE worded for data relocations" % " ".join(env_ops),
-         4, "non-mechanical (rows of Top/EnvBlock.lean)"),
+         3, "non-mechanical (rows of Top/EnvBlock.lean)"),
         ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
          len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
         ("MachEv (G1) byte facts: call / runtime / frame ops x ISA without ISA lemmas (%s)" % ", ".join(

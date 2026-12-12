@@ -12,9 +12,10 @@
 * `LeaSym`: the `lea` (x86-64, a literal) / `adrp`+`add` (AArch64, every symbol) with its displacement fields relocated to the
   literal's symbol (`sym_ref_name`). That the linker writes the symbol's address (`env.syms`) is
   the `TCB-LINK` premise row (owner A), not part of this field.
-* x86-64 `LeaSym` of `XEntry` / `XRet` is not covered (`x86EnvBlock` is `True` there): its target is the validator's
-  walk state (`xentries` / `xret`), row `ENCODE-ENV-XSYM` (x86-64 only; AArch64's `LeaSym` goes
-  through relocations for every symbol and is proved, `verify_encoded_layout_leaSym_a64`).
+* x86-64 `LeaSym` of `XEntry` / `XRet` is not part of `x86EnvBlock` (`True` there): the ENC-IN
+  interface carries it (`X86EnvLayout.leaSymX`, proved by `local_env_leaX`: the target is the
+  function's `xentry`; `field_sym` rejects `XRet`). AArch64's `LeaSym` goes through relocations
+  for every symbol and is proved, `verify_encoded_layout_leaSym_a64`.
 
 The theorems that give `envBlock` (`Sim/MachToIsa/VerifyEnvBlock.lean`) also assume the step shape
 the certified build checks (#1323; row `ENCODE-ENV-BIND`) and the register classes
@@ -82,8 +83,7 @@ noncomputable def x86EnvBlock (prog : BeamcCore.Mach.mach.PhysMachProgram) (code
         (fun m => EffPre (.PrimDesc d l) m ∧ m.env.prims l = id.setWidth 64)
   | .LeaSym d (.Literal n) => ∃ disp, X86BytesAt code pc (leaRipBytes d disp) ∧
       RelocAtX86Pc32 relocs (pc + 3) (symRefName prog (.Literal n))
-  -- `LeaSym` of `XEntry` / `XRet`: row `ENCODE-ENV-XSYM` (the target is the validator's walk
-  -- state `xentries` / `xret`, a `Sym` field and no relocation).
+  -- `LeaSym` of `XEntry` / `XRet`: carried by `X86EnvLayout.leaSymX` (`local_env_leaX`).
   | .LeaSym _ (.XEntry _) => True
   | .LeaSym _ .XRet => True
   | _ => True
