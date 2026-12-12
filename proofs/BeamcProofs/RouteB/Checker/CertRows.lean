@@ -16,7 +16,8 @@ namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
-open BeamcProofs.Refine.FrameTargets (localTargets callTargets termTargets termCalls modeNext)
+open BeamcProofs.Refine.FrameTargets (localTargets callTargets termTargets termCalls modeNext
+  selectDestination_mem)
 
 /-- A PC the link gives as the entry of a function of module `modAtom`. -/
 def CalleeEntry (link : Link) (modAtom pc : Nat) : Prop :=
@@ -186,5 +187,75 @@ theorem mapM_some_mem {α β : Type} {g : α → Option β} :
     · exact ⟨a, List.mem_cons_self, hb⟩
     · obtain ⟨x, mem, hx⟩ := mapM_some_mem hbs y later
       exact ⟨x, List.mem_cons_of_mem _ mem, hx⟩
+
+/-- **The targets of a lowered terminator row**: block starts (a guard's next row is the edge it
+falls into), and link entries for direct tail calls. -/
+theorem termBlockExt_row {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : Link} {control : ssa.SsaTerm} {pc : Nat} {row : Block}
+    (h : termBlockExt f base entry control link pc = some row) :
+    (∀ x ∈ localTargets pc row, BlockStart f base x) ∧
+      ∀ x ∈ callTargets row, CalleeEntry link f.mod_atom.val x := by
+  unfold termBlockExt at h
+  split at h
+  · rename_i value kind cases target args
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨lowered, hl, fallback, hf, rfl⟩ := h
+    have edges : ∀ e, (e = fallback ∨ e ∈ lowered.map Prod.snd) → BlockStart f base e.target := by
+      rintro e (rfl | he)
+      · obtain ⟨blk, hb, hpc⟩ := edge_in_func hf
+        exact ⟨_, blk, hb, hpc⟩
+      · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp he
+        obtain ⟨c, -, hc⟩ := mapM_some_mem hl p hp
+        obtain ⟨e', he', rfl⟩ := Option.map_eq_some_iff.mp hc
+        obtain ⟨blk, hb, hpc⟩ := edge_in_func he'
+        exact ⟨_, blk, hb, hpc⟩
+    unfold lowerSelect
+    split
+    · refine ⟨fun x hx => ?_, fun _ h => by simp [callTargets, termCalls] at h⟩
+      simp only [localTargets, termTargets, List.mem_cons, List.not_mem_nil, or_false,
+        or_self] at hx
+      rw [hx]
+      exact edges _ selectDestination_mem
+    · rename_i key yes _ _
+      have hyes : BlockStart f base yes.target := edges yes (.inr (by simp))
+      have hfb : BlockStart f base fallback.target := edges fallback (.inl rfl)
+      split
+      · split
+        · rename_i _ next
+          refine ⟨fun x hx => ?_, fun _ h => by simp [callTargets] at h⟩
+          simp only [localTargets, Option.toList_some, List.mem_cons, List.not_mem_nil,
+            or_false] at hx
+          rcases hx with rfl | rfl
+          · rw [← next]; exact hyes
+          · exact hfb
+        · split
+          · rename_i _ _ next
+            refine ⟨fun x hx => ?_, fun _ h => by simp [callTargets] at h⟩
+            simp only [localTargets, Option.toList_some, List.mem_cons, List.not_mem_nil,
+              or_false] at hx
+            rcases hx with rfl | rfl
+            · rw [← next]; exact hfb
+            · exact hyes
+          · refine ⟨fun x hx => ?_, fun _ h => by simp [callTargets] at h⟩
+            simp only [localTargets, ExtBlock.targets, List.map_cons, List.map_nil,
+              List.mem_cons, List.not_mem_nil, or_false] at hx
+            rcases hx with rfl | rfl
+            · exact hfb
+            · exact hyes
+      · refine ⟨fun x hx => ?_, fun _ h => by simp [callTargets] at h⟩
+        simp only [localTargets, ExtBlock.targets, List.map_cons, List.map_nil,
+          List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with rfl | rfl
+        · exact hfb
+        · exact hyes
+    · refine ⟨fun x hx => ?_, fun _ h => by simp [callTargets] at h⟩
+      simp only [localTargets, ExtBlock.targets, List.mem_cons, List.mem_map] at hx
+      rcases hx with rfl | ⟨⟨k, e⟩, he, rfl⟩
+      · exact edges fallback (.inl rfl)
+      · exact edges e (.inr (List.mem_map.mpr ⟨(k, e), he, rfl⟩))
+  · obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨targets, calls⟩ := termExt_row ht pc
+    exact ⟨targets, calls⟩
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa
