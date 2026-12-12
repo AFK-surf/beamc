@@ -73,14 +73,29 @@ pub fn class(msg: &str) -> String {
     o.trim().to_string()
 }
 
-/// The census of one program. `Err` when the program as a whole does not get through the
-/// front end (a module that does not decode, lift or the IR check failing): then nothing is
-/// measured.
-pub fn census(
+/// The program as the certified build selects it: certified `lower_rt` (with the production
+/// fallback for the functions it rejects, see the module comment), then selection with the
+/// production ends' extra externals. Shared by the census and `selection-mutants`.
+pub struct Selected {
+    pub low: lower_rt::LowProgram,
+    pub mach: mach::PhysMachProgram,
+    /// Interprocedural match-context parameter mask per function (`linear_check`'s last input).
+    pub match_ctx: Vec<u64>,
+    /// The certified `lower_rt` (and its re-check) verdict per function.
+    pub lower: Vec<Verdict>,
+    pub reflection: Vec<ModuleReflection>,
+    pub front_s: f64,
+    pub lower_s: f64,
+    pub select_s: f64,
+}
+
+/// `Err` when the program as a whole does not get through the front end (a module that does
+/// not decode, lift or the IR check failing) or selection.
+pub fn selected_program(
     raws: &[&[u8]],
     target: Target,
     witness: impl FnOnce(&BeamProgram, &ssa::SsaProgram) -> ProgramWitness,
-) -> Result<Census, CompileError> {
+) -> Result<Selected, CompileError> {
     let t0 = std::time::Instant::now();
     let mut modules = Vec::with_capacity(raws.len());
     let mut reflection = Vec::with_capacity(raws.len());
@@ -144,11 +159,43 @@ pub fn census(
     }
     let lower_s = t1.elapsed().as_secs_f64();
 
-    // Selection with the production ends' extra externals, then the selection checker.
+    // Selection with the production ends' extra externals.
     let t2 = std::time::Instant::now();
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
     let mprog = mach::select_and_validate_with_external(&low, target, &witness.regalloc, &extra)?;
     let mctx = mach::compute_match_ctx_params_with_external(&low, &extra);
+    Ok(Selected {
+        low,
+        mach: mprog,
+        match_ctx: mctx,
+        lower: v_lower,
+        reflection,
+        front_s: front,
+        lower_s,
+        select_s: t2.elapsed().as_secs_f64(),
+    })
+}
+
+/// The census of one program. `Err` when the program as a whole does not get through the
+/// front end (a module that does not decode, lift or the IR check failing): then nothing is
+/// measured.
+pub fn census(
+    raws: &[&[u8]],
+    target: Target,
+    witness: impl FnOnce(&BeamProgram, &ssa::SsaProgram) -> ProgramWitness,
+) -> Result<Census, CompileError> {
+    let Selected {
+        low,
+        mach: mprog,
+        match_ctx: mctx,
+        lower: v_lower,
+        reflection,
+        front_s: front,
+        lower_s,
+        select_s,
+    } = selected_program(raws, target, witness)?;
+    // The selection checker.
+    let t2 = std::time::Instant::now();
     let mut v_sel = Vec::with_capacity(low.functions.len());
     for (i, mf) in mprog.functions.iter().enumerate().take(low.functions.len()) {
         v_sel.push(
@@ -163,7 +210,7 @@ pub fn census(
             },
         );
     }
-    let selection_s = t2.elapsed().as_secs_f64();
+    let selection_s = select_s + t2.elapsed().as_secs_f64();
 
     // Encoding and `verify_encoded`: one verdict for the whole program.
     let t3 = std::time::Instant::now();
