@@ -83,6 +83,20 @@ def putRecordOps : List Nat := [189]
 `get_map_elements` 158, `update_record` 181, `get_record_elements` 188. -/
 def fieldListOps : List Nat := [154, 155, 158, 181, 188]
 
+/-- `G4-try` handler heads: the label a `try` (104) names is immediately followed by
+`try_case` (106), the label a `catch` (62) names by `catch_end` (63); a `line` in between does
+not count (the reference semantics lands a handler on the label and the next instruction). The
+certified build checks it (`beam::validate::check_fragment`); OTP's `beam_validator` demands it
+of the compiler's output, the loader does not check it. -/
+def HandlerHeads (m : beamc_core.beam.BeamModule) : Prop :=
+  ∀ (i j : Nat) (ins lab : beamc_core.beam.BeamInstr) (l : U32) (n : U64),
+    m.code.val[i]? = some ins → (ins.opcode.val = 104 ∨ ins.opcode.val = 62) →
+    ins.args.val[1]? = some (.Label l) →
+    m.code.val[j]? = some lab → lab.opcode.val = 1 → lab.args.val[0]? = some (.Unsigned n) →
+    n.val = l.val →
+    ∃ next, m.code.val[j + 1]? = some next ∧
+      next.opcode.val = if ins.opcode.val = 104 then 106 else 63
+
 /-- A decoded module inside the modelled fragment. One field per `SCOPE-FRAGMENT` row. -/
 structure InFragment (link : Frontend.Linkage) (m : beamc_core.beam.BeamModule)
     (literals : List (Option FullVal)) : Prop where
@@ -111,5 +125,7 @@ structure InFragment (link : Frontend.Linkage) (m : beamc_core.beam.BeamModule)
   /-- `U5` Recs names, and the field names of each record, are distinct. -/
   recordsUnique : (m.records.val.map fun r => r.name_atom.val).Nodup ∧
     ∀ r ∈ m.records.val, (r.field_atoms.val.map (·.val)).Nodup
+  /-- `G4-try` handler heads (`HandlerHeads`). -/
+  handlerHeads : HandlerHeads m
 
 end BeamcProofs.Top.Fragment
