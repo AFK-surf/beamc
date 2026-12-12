@@ -286,12 +286,39 @@ def fragment_fields(root):
     body = re.search(r"^structure InFragment .*?where\n(.*?)\n(?:end|\S)", src, re.S | re.M)
     if not body:
         fail("structure InFragment not found in Top/Fragment.lean")
-    fields = re.findall(r"^  (\w+) :", body.group(1), re.M)
+    fields = re.findall(r"^\s+(\w+)\s*:(?!=)", body.group(1), re.M)
     missing = sorted(set(fields) - set(SCOPE_FRAGMENT_OWNERS))
     stale = sorted(set(SCOPE_FRAGMENT_OWNERS) - set(fields))
     if missing or stale:
         fail("SCOPE_FRAGMENT_OWNERS out of sync with InFragment: missing %s, stale %s" % (missing, stale))
-    return fields
+    # The premise counts only the fields the certified build does not decide (InFragmentRest,
+    # Top/FragmentDecide.lean), and only while the top premise InFragmentAll is stated with it.
+    decide = open(root + "/BeamcProofs/Top/FragmentDecide.lean").read()
+    rest_body = re.search(r"^structure InFragmentRest .*?where\n(.*?)\n(?:end|\S)", decide, re.S | re.M)
+    if not rest_body:
+        fail("structure InFragmentRest not found in Top/FragmentDecide.lean")
+    rest = re.findall(r"^\s+(\w+)\s*:(?!=)", rest_body.group(1), re.M)
+    if sorted(set(rest) - set(fields)):
+        fail("InFragmentRest fields not in InFragment: %s" % sorted(set(rest) - set(fields)))
+    top = open(root + "/BeamcProofs/Top.lean").read()
+    premise = re.search(r"^def InFragmentAll .*?(?=\n\n)", top, re.S | re.M)
+    if not premise:
+        fail("def InFragmentAll not found in Top.lean")
+    if "InFragmentRest link m" not in premise.group(0):
+        return fields, []
+    decided = [f for f in fields if f not in rest]
+    # Cross-check against the proof (fail closed): inFragment_of_rest rebuilds InFragment field by
+    # field; exactly the fields taken from `rest` (`r.<field>`) are counted, the others are the
+    # ones inFragment_decided gives. A field the regexes above missed would show up here.
+    proof = re.search(r"^theorem CompileSpec\.inFragment_of_rest .*?exact \{(.*?)\}", decide, re.S | re.M)
+    if not proof:
+        fail("CompileSpec.inFragment_of_rest's structure literal not found in Top/FragmentDecide.lean")
+    built = dict(re.findall(r"(\w+)\s*:=\s*([\w.]+)", proof.group(1)))
+    from_rest = sorted(k for k, v in built.items() if v == "r." + k)
+    if sorted(built) != sorted(fields) or from_rest != sorted(rest):
+        fail("InFragment fields out of sync with inFragment_of_rest: built %s, from rest %s, "
+             "InFragment %s, InFragmentRest %s" % (sorted(built), from_rest, sorted(fields), sorted(rest)))
+    return rest, decided
 
 
 def theorem_binders(root):
@@ -920,7 +947,7 @@ def main(obligations_file):
     ctors, covered = mach_ops(root)
     premises = input_premises(root)
     effect = effect_ops(root)
-    fragment = fragment_fields(root)
+    fragment, fragment_decided = fragment_fields(root)
     env_ops = effect_ops(root, "EnvEffectOp")
     parts = [set(effect), set(env_ops), set(MACH_CONTROL), set(MACH_EVENT_OPS), set(MACH_DATA_NO_EFFECT)]
     if sum(len(x) for x in parts) != len(ctors) or set().union(*parts) != set(ctors):
@@ -973,7 +1000,7 @@ def main(obligations_file):
         (LIFT_REAL_NONEMPTY.split(":")[0] + ": a real lifter output inhabits the generic liftHop's antecedent (gates every *All row)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
-        ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
+        ("SCOPE-FRAGMENT: InFragment fields the certified build does not decide (reference semantics fragment)", len(fragment), "mechanical (fields of InFragmentRest, Top/FragmentDecide.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
         ("F0-HOP: named premises of the F0 hops (native -> MachEv, MachEv -> FullSsa)", len(F0_HOP_PREMISES), "non-mechanical"),
@@ -1119,8 +1146,11 @@ def main(obligations_file):
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
-    print("  SCOPE-FRAGMENT rows (InFragment fields):")
+    print("  SCOPE-FRAGMENT rows (InFragmentRest fields):")
     for f in fragment:
+        print("    %-16s %s" % (f, SCOPE_FRAGMENT_OWNERS[f]))
+    print("  InFragment fields decided by the certified build (CompileSpec.inFragment_decided, not counted):")
+    for f in fragment_decided:
         print("    %-16s %s" % (f, SCOPE_FRAGMENT_OWNERS[f]))
     print("  SCOPE-VERIFY items:")
     for p in SCOPE_VERIFY:
