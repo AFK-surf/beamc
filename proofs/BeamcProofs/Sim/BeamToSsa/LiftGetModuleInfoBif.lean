@@ -84,7 +84,7 @@ private theorem loop1 :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals conv_lhs => cbv
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 private theorem loop2 :
     ssa.bifs.is_otp_bif_loop (toStr "erlang") (toStr "get_module_info") 2#u32 0#usize
       ssa.bifs.BIF_COUNT = ok true := by
