@@ -45,13 +45,17 @@ def projectModule (link : Linkage) (m : BeamModule) (literals : List (Option Ful
         code := fun atom => if atom = ctx.modAtom then code else #[]
         atomTable := link.names
         funs := fun modAtom index => if modAtom = ctx.modAtom then funs.lookup index else none
+        -- A builtin before the module's own export of the name: OTP's loader replaces the
+        -- stub a module exports for a BIF (`erlang:get_module_info/1,2`, ...) with the BIF, as
+        -- beamc's `resolve_import` (`ssa/program.rs`) and beamrt's `lookup_target_miss` do.
         exports := fun modAtom funAtom arity =>
-          if modAtom = ctx.modAtom then
+          if link.builtin modAtom funAtom arity then .builtin
+          else if modAtom = ctx.modAtom then
             match entries.findSome? (fun (key, pc) =>
               if key = (funAtom, arity) then some pc else none) with
             | some pc => .function pc
-            | none => if link.builtin modAtom funAtom arity then .builtin else .undefined
-          else if link.builtin modAtom funAtom arity then .builtin else .undefined
+            | none => .undefined
+          else .undefined
       }
 
 /-- Bridge representability is decided over the extracted module: checked
