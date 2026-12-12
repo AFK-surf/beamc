@@ -187,4 +187,354 @@ theorem fetch_edge_instruction {core : ssa.SsaProgram} {s t : Frame}
   simpa only [Nat.add_assoc] using fetched
 
 
+/-- Any instruction at a placement (with or without an edge): compaction remaps only its edge, and the
+installed row is fetched at the emission prefix plus the reduction header. -/
+theorem fetch_placed_instruction {core : ssa.SsaProgram} {s t : Frame}
+    (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {instruction : ssa.SsaInstr} {i : Nat}
+    (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length + i]? = some instruction) :
+    ∃ (ids : alloc.vec.Vec U32) (updated : ssa.SsaInstr) (body : LiftSsaExt.Block),
+      ssa.verify.set_instr_edge instruction (alloc.vec.Vec.deref ids) = ok updated ∧
+      program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
+        updated (CoreToFullSsa.programLink core) = some body ∧
+      program.fetch { t.point with pc := t.point.pc + i } = some body := by
+  obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, final, header, _, rank, remapped, row, _, _, _, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    exact reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+      fun i => (reachable i).trans (site.visitedRows i).symm
+  have finalEq : final = site.row := by
+    rw [denseEq, site.rowAt] at row
+    exact (Option.some.inj row).symm
+  obtain ⟨movedWidth, rewritten⟩ := LiftLiteral.edge_remap_rows remapped.2.2.1
+  obtain ⟨updated, movedAt, operation⟩ := rewritten _ _ emitted
+  obtain ⟨shift, _, kept, finalWidth⟩ := LiftCfgSim.retained_header_instruction header movedAt
+  rw [← instructions, finalEq] at kept finalWidth
+  have position : site.prefixRow.instrs.val.length + i + shift = site.offset + i := by
+    rw [site.offsetEq, finalWidth, movedWidth]
+    omega
+  rw [position] at kept
+  obtain ⟨entry, _, entryAt, _, _, bodyAt⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed located site.dense.val site.row site.rowAt
+  rw [site.entryAt] at entryAt
+  obtain rfl := Option.some.inj entryAt
+  obtain ⟨body, translated, fetched⟩ := bodyAt _ _ kept
+  refine ⟨ids, updated, body, operation, translated, ?_⟩
+  rw [site.targetPc]
+  simpa only [Nat.add_assoc] using fetched
+
+
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- A `CheckTimeout` primitive (any failure edge) lowers to an extended primitive row or a caught one. -/
+theorem check_lowered {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {args : alloc.vec.Vec ssa.ValId}
+    {tv : ssa.ValId} {fail : Option ssa.BlockId} {body : LiftSsaExt.Block}
+    (single : args.val = [tv])
+    (lowered : program.lowerInstr names f base entry (.Prim (alloc.vec.Vec.new ssa.ValId) .CheckTimeout args fail) link =
+      some body) :
+    (∃ failure, body = .primitive .checkTimeout [CoreToFullSsa.operand entry tv] [] failure) ∨
+      ∃ handler, body = .caughtPrimitive .checkTimeout [CoreToFullSsa.operand entry tv] [] handler := by
+  cases program with
+  | reference =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+  | extended =>
+    simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr,
+      CoreToFullSsa.prim, LiftSsaExt.prim, primitiveBlock, single] at lowered
+    split at lowered
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
+      exact .inr ⟨_, (Option.some.inj h).symm⟩
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
+      exact .inl ⟨_, (Option.some.inj h).symm⟩
+
+/-- A timed `RecvWait` lowers to the fused `recvWait` row on its operand. -/
+theorem timed_wait_lowered {program : LiftSsaExt.Program} {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {tv : ssa.ValId} {c : U32}
+    {body : LiftSsaExt.Block}
+    (lowered : program.lowerInstr names f base entry (.RecvWait (some tv) (some c)) link = some body) :
+    ∃ timedOut, body = .recvWait (CoreToFullSsa.operand entry tv) timedOut := by
+  cases program with
+  | reference =>
+    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr] at lowered
+  | extended =>
+    simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, LiftSsaExt.callEdge, CoreToFullSsa.instr] at lowered
+    cases h : CoreToFullSsa.edge f base entry c [] with
+    | none => simp [h] at lowered
+    | some e =>
+      simp [h] at lowered
+      exact ⟨_, lowered.symm⟩
+
+open BeamcProofs.Sim.BeamToSsa.LiftLiteral (MessageOpcode messageOpcode)
+open private prefix_get from BeamcProofs.Sim.BeamToSsa.LiftRecvSites in
+open private message_dispatch_parts lowerTimedWait jumpToLabel from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
+open private terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
+open private new_block_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites in
+/-- **The target of `wait_timeout` (26).** After the operand read (a silent prefix), the linked
+program has the `CheckTimeout` row, the fused `recvWait` row on the same operand, and the `goto`;
+the row is closed mid-block (`closed_row_final`, the cursor on the timeout block). -/
+theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = messageOpcode .timedWait)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (reads : ReadInputs site after)
+    {timeoutArg : beam.BeamArg} (argAt : ins.args.val[1]? = some timeoutArg)
+    {src : FullBeam.Src} (decoded : site.context.src timeoutArg = some src)
+    {x : FullVal} (value : src.read s.frame.regs = some x) :
+    ∃ (ready : State World) (events : Trace) (op : FullSsa.Operand) (check : LiftSsaExt.Block)
+      (timedOut : Nat) (edge : FullSsa.Edge),
+      LiftBranchTrace.Prefix runtime program t ready events ∧
+      op.read ready.frame.regs = some x ∧
+      program.fetch ready.frame.point = some check ∧
+      ((∃ failure, check = .primitive .checkTimeout [op] [] failure) ∨
+        ∃ handler, check = .caughtPrimitive .checkTimeout [op] [] handler) ∧
+      program.fetch ready.advance.frame.point = some (.recvWait op timedOut) ∧
+      program.fetch ready.advance.advance.frame.point =
+        some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := by
+  have dispatch0 := dispatch
+  obtain ⟨body, rfl⟩ := message_dispatch_parts (kind := .timedWait) bytecode opcode dispatch
+  replace body : lowerTimedWait site.state site.lifted.input ins.args.deref site.bytecode = ok (.Ok (), after) := body
+  unfold lowerTimedWait at body
+  obtain ⟨arg1, idx1, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  have argEq : arg1 = timeoutArg := by
+    obtain ⟨hi, hx⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ idx1
+    have h2 : ins.args.deref.val[1]? = some timeoutArg := by
+      simpa [BeamcProofs.Ssa.deref_val] using argAt
+    have h3 := List.getElem?_eq_getElem hi
+    simp only [show (1#usize : Usize).val = 1 from rfl] at h3 hx
+    rw [h3] at h2
+    rw [hx]
+    exact Option.some.inj h2
+  subst argEq
+  obtain ⟨tv, readState, readRun, body⟩ := LiftLiteral.lift_continue_success body
+  obtain ⟨edgeOpt, edgeState, edgeRun, body⟩ := LiftLiteral.lift_continue_success body
+  obtain ⟨argsSlice, sliced, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨validated, checkRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨⟨cont, allocated⟩, allocRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  simp only [ssa.lift.receive_wait_instr, bind_ok] at body
+  obtain ⟨emitted, emitRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨_, _, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  obtain ⟨label, _, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  unfold jumpToLabel at body
+  obtain ⟨⟨tgt, targs⟩, ready2, targeted, body⟩ := LiftLiteral.lift_continue_success body
+  unfold LiftLiteral.checkedStep at targeted
+  obtain ⟨_, _, targeted⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp targeted
+  obtain ⟨-, hready2⟩ := Prod.mk.inj (Result.ok_injective targeted)
+  obtain ⟨closed, closeRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
+  simp only at body
+  obtain ⟨-, hafter⟩ := Prod.mk.inj (Result.ok_injective body)
+  rw [← hready2] at closeRun
+  have argsVal : (alloc.slice.Slice.into_vec argsSlice).val = [tv] := by
+    simp only [lift, Std.Array.to_slice, ok.injEq] at sliced
+    subst sliced
+    rfl
+  -- the rows: read, exception edge, check, fresh timeout block, wait, goto
+  have readMono := BeamcProofs.Top.LiftReadPrefix.read_mono readRun site.active
+  obtain ⟨readRegs, readLay, readCur, readBend, readHstack, readLitBase⟩ := readMono.fields
+  obtain ⟨readRow, readAt, prefixToRead⟩ := readMono.row site.prefixRow site.prefixAt
+  have readActive : readState.cur = some site.current := readCur.trans site.active
+  obtain ⟨edgeShape, edgeTypes, _, edgeRows, edgeLen, _⟩ := exc_edge_grows edgeRun
+  have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    simp [U32.max, U32.numBits] at this
+    omega
+  simp only [FnLift.prim0, ssa.lift.effect_primitive, bind_ok] at checkRun
+  obtain ⟨checkShape, checkBlocks⟩ := LiftLiteral.emit_fields checkRun
+  have edgeActive : edgeState.cur = some site.current := by rw [edgeShape]; exact readActive
+  rw [edgeActive] at checkBlocks
+  obtain ⟨edgeRow, instrs1, edgeAt, updated1, appended1⟩ := checkBlocks
+  have validatedActive : validated.cur = some site.current := by rw [checkShape]; exact edgeActive
+  -- every intermediate state is below the final emitted rows
+  have afterLen : after.blocks.val.length ≤ site.lifted.emitted.blocks.val.length := by
+    obtain ⟨_, _, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch0
+    exact (site.lifted.emitsIn_retained emission).length_le
+  obtain ⟨allocShape, freshRow, allocBlocks⟩ : allocated = { validated with blocks := allocated.blocks } ∧
+      ∃ row, allocated.blocks.val = validated.blocks.val ++ [row] := by
+    unfold FnLift.new_block at allocRun
+    simp only [lift, bind_ok] at allocRun
+    obtain ⟨blocks, pushed, allocRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp allocRun
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective allocRun)
+    exact ⟨rfl, _, BeamcProofs.Ssa.push_ok _ _ _ pushed⟩
+  obtain ⟨emittedShape, emittedBlocks⟩ := LiftLiteral.emit_fields emitRun
+  have allocActive : allocated.cur = some site.current := by rw [allocShape]; exact validatedActive
+  rw [allocActive] at emittedBlocks
+  obtain ⟨allocRow, instrs2, allocAt, updated2, appended2⟩ := emittedBlocks
+  have emittedActive : emitted.cur = some site.current := by rw [emittedShape]; exact allocActive
+  have validatedInside : site.current.val < validated.blocks.val.length := by
+    rw [updated1, List.length_set]; exact (List.getElem?_eq_some_iff.mp edgeAt).1
+  have emittedInside : site.current.val < emitted.blocks.val.length := by
+    rw [updated2, List.length_set, allocBlocks, List.length_append]; omega
+  obtain ⟨closedShape, closedBlocks⟩ := terminate_fields emittedActive emittedInside closeRun
+  have afterBlocks : after.blocks = closed.blocks := by rw [← hafter]
+  have afterCur : after.cur = some cont := by rw [← hafter]
+  have lengths : validated.blocks.val.length + 1 = after.blocks.val.length := by
+    rw [afterBlocks, closedBlocks, List.length_set, updated2, List.length_set, allocBlocks, List.length_append,
+      List.length_singleton]
+  have validatedFits : validated.blocks.val.length < 2 ^ 32 := by omega
+  have contVal : cont.val = validated.blocks.val.length := by
+    unfold FnLift.new_block at allocRun
+    simp only [lift, bind_ok] at allocRun
+    obtain ⟨blocks, pushed, allocRun⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp allocRun
+    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective allocRun)
+    rw [UScalar.cast_val_eq]
+    exact Nat.mod_eq_of_lt validatedFits
+  -- the rows at the current position
+  have readFits : readState.blocks.val.length < 2 ^ 32 := by
+    have := edgeLen
+    rw [show validated.blocks.val.length = edgeState.blocks.val.length by rw [updated1, List.length_set]] at lengths
+    omega
+  have edgeRead := edgeRows readFits _ _ readAt
+  rw [edgeAt] at edgeRead
+  obtain rfl := Option.some.inj edgeRead
+  have validatedRow : validated.blocks.val[site.current.val]? = some { edgeRow with instrs := instrs1 } := by
+    rw [updated1]; simp [(List.getElem?_eq_some_iff.mp edgeAt).1]
+  have allocRow' : allocated.blocks.val[site.current.val]? = some { edgeRow with instrs := instrs1 } := by
+    rw [allocBlocks, List.getElem?_append_left validatedInside]; exact validatedRow
+  rw [allocRow'] at allocAt
+  obtain rfl := Option.some.inj allocAt
+  have emittedElem : emitted.blocks.val[site.current.val]'emittedInside =
+      { { edgeRow with instrs := instrs1 } with instrs := instrs2 } := by
+    have h : emitted.blocks.val[site.current.val]? = some { { edgeRow with instrs := instrs1 } with instrs := instrs2 } := by
+      rw [updated2]; simp [(List.getElem?_eq_some_iff.mp allocRow').1]
+    rw [List.getElem?_eq_getElem emittedInside] at h
+    exact Option.some.inj h
+  have afterRow : after.blocks.val[site.current.val]? =
+      some { { { edgeRow with instrs := instrs1 } with instrs := instrs2 } with term := .Jump tgt targs } := by
+    rw [afterBlocks, closedBlocks, List.getElem?_set_self emittedInside, emittedElem]
+  have movedOff : after.cur ≠ some site.current := by
+    rw [afterCur]
+    intro same
+    have := congrArg (fun x : Option U32 => x.map (·.val)) same
+    simp only [Option.map_some] at this
+    have eq := Option.some.inj this
+    omega
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch0
+    movedOff (List.getElem?_eq_some_iff.mp afterRow).1 bounded
+  rw [afterRow, site.originalAt] at final
+  have originalEq := Option.some.inj final
+  have originalInstrs : site.original.instrs.val = edgeRow.instrs.val ++
+      [.Prim (alloc.vec.Vec.new ssa.ValId) .CheckTimeout (alloc.slice.Slice.into_vec argsSlice) edgeOpt,
+       .RecvWait (some tv) (some cont)] := by
+    rw [originalEq]
+    simp [appended2, appended1]
+  -- the operand read on the target
+  have afterTypes : after.val_types = edgeState.val_types := by
+    rw [← hafter]
+    show closed.val_types = _
+    rw [closedShape]
+    show emitted.val_types = _
+    rw [emittedShape]
+    show allocated.val_types = _
+    rw [allocShape]
+    show validated.val_types = _
+    rw [checkShape]
+  have afterLits : after.new_lits = readState.new_lits := by
+    rw [← hafter]
+    show closed.new_lits = _
+    rw [closedShape]
+    show emitted.new_lits = _
+    rw [emittedShape]
+    show allocated.new_lits = _
+    rw [allocShape]
+    show validated.new_lits = _
+    rw [checkShape, edgeShape]
+  have readTypes : readState.val_types.val <+: after.val_types.val := by rw [afterTypes]; exact edgeTypes
+  have later : edgeRow.instrs.val <+: site.original.instrs.val := by
+    rw [originalInstrs]; exact ⟨_, rfl⟩
+  obtain ⟨ready, events, prefixRun, done, operandRead⟩ :=
+    BeamcProofs.Top.LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits readRun decoded value
+      (reads.inRange ins _ bytecode (List.mem_of_getElem? argAt)) reads.below reads.linked
+      (by rw [← afterLits]; exact reads.lits) readAt later
+      (fun id ty typed => reads.types id ty (prefix_get readTypes typed)) reads.leaves reads.encodings reads.litsFit
+      (by have := readTypes.length_le; have := reads.valuesFit; omega)
+  have longer := done.grows.length_le
+  have located := LiftSsaExt.module_function_at_of_callee unique site.linked
+  -- the check row
+  have checkAt : site.original.instrs.val[site.prefixRow.instrs.val.length +
+      (edgeRow.instrs.val.length - site.prefixRow.instrs.val.length)]? =
+      some (.Prim (alloc.vec.Vec.new ssa.ValId) .CheckTimeout (alloc.slice.Slice.into_vec argsSlice) edgeOpt) := by
+    rw [Nat.add_sub_cancel' longer, originalInstrs]
+    simp
+  obtain ⟨_, checkInstr, checkBody, checkEdge, checkLowered, checkFetched⟩ :=
+    fetch_placed_instruction site projected located fits checkAt
+  obtain ⟨fail', rfl⟩ : ∃ fail', checkInstr =
+      .Prim (alloc.vec.Vec.new ssa.ValId) .CheckTimeout (alloc.slice.Slice.into_vec argsSlice) fail' := by
+    cases edgeOpt with
+    | none => exact ⟨none, (Result.ok_injective checkEdge).symm⟩
+    | some e =>
+      simp only [ssa.verify.set_instr_edge, lift, bind_ok] at checkEdge
+      obtain ⟨n, _, finished⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp checkEdge
+      exact ⟨some n, (Result.ok_injective finished).symm⟩
+  have checkShapeBody := check_lowered argsVal checkLowered
+  -- the wait row
+  have waitAt : site.original.instrs.val[site.prefixRow.instrs.val.length +
+      ((edgeRow.instrs.val.length - site.prefixRow.instrs.val.length) + 1)]? =
+      some (.RecvWait (some tv) (some cont)) := by
+    rw [← Nat.add_assoc, Nat.add_sub_cancel' longer, originalInstrs]
+    simp
+  obtain ⟨_, waitInstr, waitBody, waitEdge, waitLowered, waitFetched⟩ :=
+    fetch_placed_instruction site projected located fits waitAt
+  obtain ⟨c', rfl⟩ : ∃ c', waitInstr = .RecvWait (some tv) (some c') := by
+    simp only [ssa.verify.set_instr_edge, lift, bind_ok] at waitEdge
+    obtain ⟨n, _, finished⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp waitEdge
+    exact ⟨n, (Result.ok_injective finished).symm⟩
+  obtain ⟨timedOut, rfl⟩ := timed_wait_lowered waitLowered
+  -- the goto
+  obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, moved, row, header, _, rank, remapped, rowAt, _, _, rowTerm, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside0 := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  have rowEq : row = site.row := by
+    rw [denseEq, site.rowAt] at rowAt
+    exact (Option.some.inj rowAt).symm
+  subst rowEq
+  have movedTerm := remapped.2.2.2
+  rw [originalEq] at movedTerm
+  obtain ⟨newId, _, newTerm⟩ := LiftEdges.remap_jump movedTerm
+  obtain ⟨entry, tail, _, translated, gotoFetched, _⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed located site.dense.val _ site.rowAt
+  rw [rowTerm, newTerm] at translated
+  obtain ⟨edge, rfl⟩ := termBlock_jump translated
+  have originalWidth : site.original.instrs.val.length = edgeRow.instrs.val.length + 2 := by
+    rw [originalInstrs]; simp
+  have lower := site.widthLower
+  have readyPc : ready.frame.point = { t.frame.point with pc := t.frame.point.pc +
+      (edgeRow.instrs.val.length - site.prefixRow.instrs.val.length) } := done.point
+  refine ⟨ready, events, CoreToFullSsa.operand site.entry.params.val tv, checkBody, timedOut, edge, prefixRun,
+    operandRead, ?_, checkShapeBody, ?_, ?_⟩
+  · rw [readyPc]; exact checkFetched
+  · rw [show ready.advance.frame.point = { t.frame.point with pc := t.frame.point.pc +
+      ((edgeRow.instrs.val.length - site.prefixRow.instrs.val.length) + 1) } by
+        simp [State.advance, State.atPc, readyPc, Nat.add_assoc]]
+    exact waitFetched
+  · have position : t.frame.point.pc + ((edgeRow.instrs.val.length - site.prefixRow.instrs.val.length) + 2) =
+        CoreToFullSsa.blockPc site.fn site.base site.dense.val + site.row.instrs.val.length := by
+      rw [site.targetPc, site.offsetEq]
+      simp only
+      omega
+    rw [show ready.advance.advance.frame.point = ⟨site.fn.mod_atom.val,
+        CoreToFullSsa.blockPc site.fn site.base site.dense.val + site.row.instrs.val.length⟩ by
+      rw [← position]
+      simp [State.advance, State.atPc, readyPc, Nat.add_assoc, site.targetPc]]
+    exact gotoFetched
+
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
