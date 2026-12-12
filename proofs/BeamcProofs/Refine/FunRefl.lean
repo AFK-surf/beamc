@@ -91,7 +91,7 @@ def refl (layout : PcLayout) (i : Nat)
     FunSim runtime target source owner proc Entry i where
   rel fg πg ff πf := fg = layout.frame ff ∧ πg = πf ∧ Owned layout owner i ff
   cont cg cf := cg = layout.continuation cf ∧ ContOwned layout owner i cf
-  rank _ _ := 0
+  rank _ _ _ _ := 0
   owned := by
     rintro fg ff πg πf ⟨rfl, -, own⟩
     exact own

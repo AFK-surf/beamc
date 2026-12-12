@@ -48,7 +48,7 @@ structure FunSim (runtime : Runtime World) (target source : FullSsa.Program) (ow
     (proc : Process World → Process World → Prop) (Entry : Frame → Frame → Prop) (i : Nat) where
   rel : Frame → Process World → Frame → Process World → Prop
   cont : Continuation → Continuation → Prop
-  rank : Frame → Frame → Nat
+  rank : Frame → Process World → Frame → Process World → Nat
   owned : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg πg ff πf → owner fg.point = i
   contOwned : ∀ {cg cf : Continuation}, cont cg cf → owner cg.frame.point = i
   /-- As `FrameSim.step`; a call's new frames are callee entries (`Entry`). -/
@@ -56,7 +56,7 @@ structure FunSim (runtime : Runtime World) (target source : FullSsa.Program) (ow
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       ((∃ tr fg' πg', frameStep runtime target fg πg = .next tr fg' [] πg' ∧
           rel fg' πg' ff' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
-          (n = 0 → rank fg' ff' < rank fg ff)) ∨
+          (n = 0 → rank fg' πg' ff' πf' < rank fg πg ff πf)) ∨
         (OutRel (fun a πa b πb => rel a πa b πb ∨ (Entry a b ∧ proc πa πb)) proc cont (frameStep runtime target fg πg)
             (frameStep runtime source ff' πf') ∧
           eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
@@ -82,7 +82,7 @@ def ofFunctions (sims : ∀ i, FunSim runtime target source owner proc Entry i)
   rel fg πg ff πf := (sims (owner fg.point)).rel fg πg ff πf
   proc := proc
   cont cg cf := (sims (owner cg.frame.point)).cont cg cf
-  rank fg ff := (sims (owner fg.point)).rank fg ff
+  rank fg πg ff πf := (sims (owner fg.point)).rank fg πg ff πf
   step := by
     intro fg ff πg πf frames
     have lift : ∀ {i : Nat} {a b : Frame} {πa πb : Process World}, (sims i).rel a πa b πb →

@@ -134,7 +134,7 @@ structure FrameSim (runtime : Runtime World) (target source : FullSsa.Program) w
   proc : Process World → Process World → Prop
   /-- Related saved callers. -/
   cont : Continuation → Continuation → Prop
-  rank : Frame → Frame → Nat
+  rank : Frame → Process World → Frame → Process World → Nat
   /-- One target frame step is matched by source frame steps that stay in the frame, then either
   nothing more (the target step stays in the frame too, and the rank drops when the source took no
   step) or one source frame step of the same outcome. -/
@@ -142,7 +142,7 @@ structure FrameSim (runtime : Runtime World) (target source : FullSsa.Program) w
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       ((∃ tr fg' πg', frameStep runtime target fg πg = .next tr fg' [] πg' ∧
           rel fg' πg' ff' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
-          (n = 0 → rank fg' ff' < rank fg ff)) ∨
+          (n = 0 → rank fg' πg' ff' πf' < rank fg πg ff πf)) ∨
         (OutRel rel proc cont (frameStep runtime target fg πg) (frameStep runtime source ff' πf') ∧
           eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
             eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
@@ -263,7 +263,7 @@ theorem resume_rel (sim : FrameSim runtime target source) {og of : FrameOut Worl
 def stuttering (sim : FrameSim runtime target source) :
     StutteringSimulation (FullSsa.step runtime target) (FullSsa.step runtime source) where
   related := sim.related
-  rank t s := sim.rank t.frame s.frame
+  rank t s := sim.rank t.frame t.process s.frame s.process
   continuing := by
     rintro ⟨fg, sg, πg⟩ ⟨ff, sf, πf⟩ ⟨frames, callers⟩ output t' executed
     obtain ⟨n, trF, ff', πf', seg, stays | ⟨outs, traces⟩⟩ := sim.step frames
