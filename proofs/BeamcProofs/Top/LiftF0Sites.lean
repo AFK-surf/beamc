@@ -113,4 +113,65 @@ theorem move_register_site {runtime : Runtime World} {source : LiftGuard.SourceP
   exact .registers (.move (src := .x r) found opcode operands sourceAt sourceRead srcRange dstRange aliasFree
     binding stopAt within offset)
 
+/-- Writing a BEAM register in range binds its compiler slot and changes nothing else. -/
+theorem write_register {state after : FnLift} {input : LiftInput} {index : Usize} {dst : Register}
+    {id : ssa.ValId} (dstRange : dst.inRange state) (sized : RegistersSized state)
+    (run : FnLift.write state input dst.operand id index = ok (.Ok (), after)) :
+    after = { state with regs := after.regs } ∧
+      after.regs.val = state.regs.val.set (dst.liftSlot state) (some id) := by
+  have inside := sized.slot_inside dstRange
+  cases dst with
+  | x r =>
+    obtain ⟨regs, write, shape⟩ := LiftRegisters.write_x_register state input index r id inside
+    rw [show Register.operand (.x r) = .XReg r from rfl, write] at run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨rfl, shape⟩
+  | y r =>
+    have fits : state.lay.nx.val + r.val ≤ U32.max := by
+      have := sized.2
+      simp only [Register.liftSlot] at inside
+      scalar_tac
+    obtain ⟨slot, added, address⟩ := BeamcProofs.uadd_ok state.lay.nx r
+      (by simpa only [UScalar.max_UScalarTy_U32_eq] using fits)
+    obtain ⟨regs, write, shape⟩ := LiftFrame.write_y_register state input index id added
+      (by simp only [Register.liftSlot] at inside; omega)
+    rw [show Register.operand (.y r) = .YReg r from rfl, write] at run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    refine ⟨rfl, ?_⟩
+    rw [shape, address]
+    rfl
+
+/-- A constant move at a live placement: the dispatch appended one constant row whose linked form
+is `move [constant value]` into the fresh id's slot. Generalizes `small_literal_step` to any
+constant row. -/
+theorem constant_move_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {dst : ssa.ValId}
+    {instruction : ssa.SsaInstr} {value : FullVal}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (step : next.val = site.bytecode.val + 1 + skip.val) (active : after.cur = some site.current)
+    (nextAt : after.blocks.val[site.current.val]? = some nextRow)
+    (appended : nextRow.instrs.val = site.prefixRow.instrs.val ++ [instruction])
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink core) =
+        some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot site.entry.params.val dst], none⟩))
+    {sourceDst : Nat}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [sourceDst])))
+    (sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1))
+    (registers : RegistersAgree after site.entry.params.val (s.frame.regs.write sourceDst value)
+      (t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) value))
+    (registerWidth : RegistersSized after)
+    (handlers : FrameHandlersAgree site.context after (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
+      (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) value)).frame) :
+    LocalStepSite runtime source program s t site (some 1) :=
+  .literalMove sourceAt
+    (site.appended_fetch projected unique fits stopAt within dispatch nextAt appended noEdge lowered)
+    ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
+      (by simp [State.advance, State.atPc, State.withRegs, appended]) registers registerWidth handlers⟩
+
 end BeamcProofs.Top.LiftF0Sites
