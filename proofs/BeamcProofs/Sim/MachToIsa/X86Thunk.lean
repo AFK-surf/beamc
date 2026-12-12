@@ -331,28 +331,10 @@ theorem yield_tail
         sep := sem.sep sep₁
         ret := fun fr member => by simp [ms₂, ms₁, frames] at member }
     have top₂ : TopRet mabi dep prog ms₂ := by
-      obtain ⟨b, hb', lo, hi, hsp⟩ := top
-      refine ⟨b, ?_, lo, hi, ?_⟩
-      · show v.cpu.mem.read64 b = _
-        have hp : b.toNat + 8 ≤ 2 ^ 64 := by have := ms.stackTop.isLt; omega
-        have h8 : 8 ≤ (ms.m.regs 4).toNat := by omega
-        have hsl : (ms.m.regs 4 - 8).toNat = (ms.m.regs 4).toNat - 8 := by
-          rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simpa using h8)]; rfl
-        rw [read64_keep (m := s.mem) hp ?_, regs.mem]
-        · exact hb'
-        intro a lo' hi'
-        obtain ⟨notPush, notW⟩ := bootSafe b hsp a ⟨lo', hi'⟩
-        have keep₃ : x₃.mem a = s.mem a := by
-          rw [tmem]
-          refine write64_byte_outside _ _ _ _ (fun k hk8 hka => notPush ?_)
-          have e := slot_toNat (s.r 4) k hk8 (by rw [hreg 4 (by decide)]; exact h8)
-          unfold InWord
-          rw [hka, e, hreg 4 (by decide), hsl]
-          omega
-        by_contra hne
-        exact notW (rt.mem a (by rw [keep₃]; exact hne))
-      · show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
-        rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
+      obtain ⟨b, lo, hi, hsp⟩ := top
+      refine ⟨b, lo, hi, ?_⟩
+      show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
+      rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
     have facts₂ : TopFacts dep prog ms₂ := by
       obtain ⟨henv', hent, hal⟩ := facts
       refine ⟨henv', fun h => hent ?_, ?_⟩

@@ -307,7 +307,7 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     simp [x₁, X86St.call, X86St.write, Function.update_of_ne h4, hreg r h16]
   have mem₁ : x₁.mem = ms.m.mem.write64 (ms.m.regs 4 - 8) (BitVec.ofNat 64 (x.pc + 5)) := by
     simp [x₁, X86St.call, X86St.write, hreg 4 (by decide), regs.mem]
-  obtain ⟨b, hb', lo, hiB, hsp⟩ := top
+  obtain ⟨b, lo, hiB, hsp⟩ := top
   have slotIn : ∀ c ∈ cs, ms.stackLo.toNat ≤ (ms.m.regs 4 + c.2.bv.signExtend 64).toNat ∧
       (ms.m.regs 4 + c.2.bv.signExtend 64).toNat + 8 ≤ b.toNat ∧
       Far b (ms.m.regs 4 + c.2.bv.signExtend 64) := by
@@ -372,12 +372,10 @@ theorem coldYield_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     regs.of_mem regsN flN ovN xfN
   -- the slots are apart from the boot return slot and from every real `ctx` word
   have topN : TopRet mabi dep prog { ms with m := storesM ms.m cs } := by
-    refine ⟨b, ?_, lo, hiB, ?_⟩
-    · show (storesM ms.m cs).mem.read64 b = _
-      rw [storesM_read_far _ _ _ (fun c hc => (slotIn c hc).2.2)]; exact hb'
-    · show (storesM ms.m cs).regs 4 = if dep ms.func (storesM ms.m cs).pc then _ else _
-      rw [regsN, show (storesM ms.m cs).pc = ({ ms with m := storesM ms.m cs } : State W).m.pc
-        from rfl, depthIn]; exact hsp
+    refine ⟨b, lo, hiB, ?_⟩
+    show (storesM ms.m cs).regs 4 = if dep ms.func (storesM ms.m cs).pc then _ else _
+    rw [regsN, show (storesM ms.m cs).pc = ({ ms with m := storesM ms.m cs } : State W).m.pc
+      from rfl, depthIn]; exact hsp
   have sepN : Separated Arch.x86 mabi { ms with m := storesM ms.m cs } := by
     have limit : (storesM ms.m cs).mem.read64
         (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =

@@ -163,12 +163,14 @@ theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X
   exact rel.moveSp frames matched (fun r h => keep r (Or.inr h)) (by rw [sp]; exact rel.stackLo)
     (by rw [sp]; exact rel.stackTop) heapLimit
 
-/-- **The boot return address of the entry activation** (`frames = []`): the word at `bootSp`,
-inside the stack and at least the stack guard above its bottom, is `entryRet`; SP is `bootSp`, or `bootSp` minus the function's frame where the
+/-- **The boot SP of the entry activation** (`frames = []`): `bootSp`, inside the stack and at least
+the stack guard above its bottom; SP is `bootSp`, or `bootSp` minus the function's frame where the
 static depth table `dep` says the frame is up (between `FrameEnter` and `FrameExit`). `MachEv.Init`
-gives it at op 0 (`raOf = entryRet`, with `dep f 0 = false`). -/
+gives it at op 0 (with `dep f 0 = false`). The word at `bootSp` (the boot return address) is not
+kept here: a local store may reach it for all the first hop knows; the top-level returns read it from
+`Guard`'s `RetKept` (lead ruling 12-12 08:53). -/
 def TopRet (mabi : Abi) (dep : Nat → Nat → Bool) (prog : Prog) (ms : State W) : Prop :=
-  ∃ bootSp : BitVec 64, ms.m.mem.read64 bootSp = prog.entryRet ∧
+  ∃ bootSp : BitVec 64,
     ms.stackLo.toNat + mabi.stackGuard ≤ bootSp.toNat ∧ bootSp.toNat + 8 ≤ ms.stackTop.toNat ∧
     ms.m.regs 4 =
       (if dep ms.func ms.m.pc then bootSp - BitVec.ofNat 64 (prog.frameSize ms.func) else bootSp)
@@ -178,8 +180,8 @@ theorem TopRet.keep {mabi : Abi} {dep : Nat → Nat → Bool} {prog : Prog} {ms 
     (top : TopRet mabi dep prog ms) (sp : m'.regs 4 = ms.m.regs 4) (mem : m'.mem = ms.m.mem)
     (depth : dep ms.func m'.pc = dep ms.func ms.m.pc) :
     TopRet mabi dep prog { ms with m := m' } := by
-  obtain ⟨b, hb, lo, hi, hsp⟩ := top
-  exact ⟨b, by show m'.mem.read64 b = _; rw [mem]; exact hb, lo, hi,
+  obtain ⟨b, lo, hi, hsp⟩ := top
+  exact ⟨b, lo, hi,
     by show m'.regs 4 = if dep ms.func m'.pc then _ else _; rw [sp, depth]; exact hsp⟩
 
 /-- `TopRet` after a step that keeps SP and the depth and leaves the boot return slot alone
@@ -192,8 +194,8 @@ theorem TopRet.slot {mabi : Abi} {dep : Nat → Nat → Bool} {prog : Prog} {ms 
       (if dep ms.func ms.m.pc then b - BitVec.ofNat 64 (prog.frameSize ms.func) else b) →
       m'.mem.read64 b = ms.m.mem.read64 b) :
     TopRet mabi dep prog { ms with m := m' } := by
-  obtain ⟨b, hb, lo, hi, hsp⟩ := top
-  exact ⟨b, by show m'.mem.read64 b = _; rw [slot b hsp]; exact hb, lo, hi,
+  obtain ⟨b, lo, hi, hsp⟩ := top
+  exact ⟨b, lo, hi,
     by show m'.regs 4 = if dep ms.func m'.pc then _ else _; rw [sp, depth]; exact hsp⟩
 
 /-- **The block-start facts of the entry activation** the runtime-call sites read: the function's
