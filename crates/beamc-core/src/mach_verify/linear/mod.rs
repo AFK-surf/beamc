@@ -83,24 +83,16 @@ fn mismatch(e: Fail) -> LinearVerdict {
     }
 }
 
-/// Decimal digits of `n` (no `format!` in the extracted core).
-fn push_decimal(out: &mut alloc::string::String, n: u64) {
-    let mut digits = [0u8; 20];
-    let mut len = 0usize;
-    let mut v = n;
-    if v == 0 {
-        out.push('0');
-        return;
-    }
-    while v != 0 {
-        digits[len] = b'0' + (v % 10) as u8;
-        v /= 10;
-        len += 1;
-    }
-    while len != 0 {
-        len -= 1;
-        out.push(digits[len] as char);
-    }
+/// Whether the certified gate accepts function `fi` (a `bool`, so the loop of
+/// [`check_program_strict`] holds no verdict and its `&'static str`).
+fn certified_accepts(
+    low: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    match_ctx: &[u64],
+) -> bool {
+    linear_check_certified(low, fi, target, mf, match_ctx).accepted()
 }
 
 /// **The strict linear check of a whole program** (the certified build): every function of
@@ -122,14 +114,23 @@ pub fn check_program_strict(
             alloc::string::String::from("program shape differs from the lowered program"),
         ));
     }
+    // The loop carries only the index of the first refused function (a verdict or an error
+    // holds a `&'static str`, a borrow Aeneas does not carry through a loop); that one
+    // function's gate runs again for the error, which is deterministic.
+    let n = mach.functions.len();
+    let mut bad = n;
     let mut i = 0usize;
-    let mut res: Result<(), crate::CompileError> = Ok(());
-    while i < mach.functions.len() && res.is_ok() {
-        let verdict = linear_check_certified(low, i, target, &mach.functions[i], match_ctx);
-        res = strict_result(i, verdict);
+    while i < n && bad == n {
+        if !certified_accepts(low, i, target, &mach.functions[i], match_ctx) {
+            bad = i;
+        }
         i += 1;
     }
-    res
+    if bad == n {
+        Ok(())
+    } else {
+        strict_result(bad, linear_check_certified(low, bad, target, &mach.functions[bad], match_ctx))
+    }
 }
 
 /// The certified build's error for function `i`'s gate verdict (`Ok` only for `Accepted`).
@@ -138,7 +139,7 @@ pub fn strict_result(i: usize, verdict: LinearVerdict) -> Result<(), crate::Comp
         LinearVerdict::Accepted(_) => Ok(()),
         LinearVerdict::Uncovered(why) => {
             let mut m = alloc::string::String::from("function ");
-            push_decimal(&mut m, i as u64);
+            crate::beam::reader::push_u64(&mut m, i as u64);
             m.push_str(" outside the linear-check fragment (");
             m.push_str(why);
             m.push(')');
@@ -153,13 +154,13 @@ pub fn strict_result(i: usize, verdict: LinearVerdict) -> Result<(), crate::Comp
             let mut m = alloc::string::String::from("linear_check: ");
             m.push_str(why);
             m.push_str(" (function ");
-            push_decimal(&mut m, i as u64);
+            crate::beam::reader::push_u64(&mut m, i as u64);
             m.push_str(" block ");
-            push_decimal(&mut m, block as u64);
+            crate::beam::reader::push_u64(&mut m, block as u64);
             m.push_str(" instr ");
-            push_decimal(&mut m, instr as u64);
+            crate::beam::reader::push_u64(&mut m, instr as u64);
             m.push_str(" op ");
-            push_decimal(&mut m, pc as u64);
+            crate::beam::reader::push_u64(&mut m, pc as u64);
             m.push(')');
             Err(crate::CompileError::new("linear_check", m))
         }
