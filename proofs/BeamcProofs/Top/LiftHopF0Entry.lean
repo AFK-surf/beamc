@@ -49,14 +49,16 @@ theorem schedule_split {input : LiftInput} {s0 : FnLift × Usize} {fin : FnLift 
 theorem LinkedLift.emits_block {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {b : Usize} (hi : b.val < lifted.stop.val)
     (numbered : ∃ id, lifted.start.ssa_of.val[b.val]? = some id ∧ id ≠ BeamcCore.Lift.ssa.program.NONE) :
-    ∃ (blockIn : FnLift) (start : FnLift × Usize),
+    ∃ (blockIn : FnLift) (start : FnLift × Usize) (blockOut : FnLift) (next : Usize),
       LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, b) ∧
-      LiftLiteral.BlockStarts blockIn b start ∧ lifted.emitsIn b start.2 start.1 := by
+      LiftLiteral.BlockStarts blockIn b start ∧ lifted.emitsIn b start.2 start.1 ∧
+      FnLift.lift_block blockIn lifted.input b = ok (.Ok (), blockOut) ∧ next.val = b.val + 1 ∧
+      LiftCfgSim.FunctionEmissionSteps lifted.input (blockOut, next) (lifted.emitted, lifted.stop) := by
   obtain ⟨blockIn, blockOut, next, pre, run, nextEq, post⟩ :=
     schedule_split lifted.schedule (b := b) (by simp) hi numbered
   obtain ⟨start, finish, started, steps, last⟩ := LiftLiteral.block_start_emission run
-  exact ⟨blockIn, start, pre, started,
-    ⟨next, blockIn, blockOut, start, finish, pre, run, nextEq, post, started, .refl, steps, last⟩⟩
+  exact ⟨blockIn, start, blockOut, next, pre, started,
+    ⟨next, blockIn, blockOut, start, finish, pre, run, nextEq, post, started, .refl, steps, last⟩, run, nextEq, post⟩
 
 /-- **A function of a real lifter output has a linked lift.** -/
 theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime World} {core : ssa.SsaProgram}
@@ -268,6 +270,71 @@ theorem programExt_export_function {core : ssa.SsaProgram} {external : BeamcProo
         exact placed
       · cases resolved
   · exact (outside _ _ _ _ found).elim
+
+/-- **A function export of a real linked program names a lifted function at its export base**: the
+export id is the function's own index, the function lies in the requested module, and the link's callee
+of that id is the function at the exported base. -/
+theorem real_export_callee {core : ssa.SsaProgram} [ProgOf core]
+    {real : BeamcProofs.Top.LiftHopGeneric.RealLift core} {input : BeamcProofs.Spec.FullSsa.Program}
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt core
+      (BeamcProofs.Top.linkExternal real.link) = some input)
+    {m n a pc : Nat} (found : input.exports m n a = .function pc) :
+    ∃ (id : ssa.FuncId) (g : ssa.SsaFunction) (info : BeamcCore.Opt.ssa.program.FuncInfo),
+      core.functions.val[id.val]? = some g ∧ g.id = id ∧
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id ∧
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).callee id = some (g, pc) ∧
+      g.mod_atom.val = m ∧ real.plan.ctx.funcs.val[id.val]? = some info := by
+  unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt at built
+  obtain ⟨code, _, built⟩ := Option.bind_eq_some_iff.mp built
+  cases Option.some.inj built
+  simp only at found
+  split at found
+  · rename_i id hid
+    have entryAt : BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.findEntry
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core m) id = some pc := by
+      cases hf : BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.findEntry
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core m) id with
+      | none => rw [hf] at found; cases found
+      | some base => rw [hf] at found; cases found; rfl
+    obtain ⟨plan, prepared, _, functionsRun, _, _, exportsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+    have planEq : plan = real.plan := by
+      have h := prepared
+      rw [real.prepares] at h
+      have e := Result.ok_injective h
+      injection e with e
+      exact e.symm
+    subst planEq
+    obtain ⟨_, key, info, mc, _, infoAt, mcAt, mcAtom, _, _⟩ :=
+      BeamcProofs.Opt.Extracted.ProgramTables.programLink_export_source exportsRun hid
+    obtain ⟨lenEq, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
+    have idInside : id.val < core.functions.val.length := by
+      rw [lenEq]
+      have := (List.getElem?_eq_some_iff.mp infoAt).1
+      simpa using this
+    obtain ⟨g, gAt⟩ : ∃ g, core.functions.val[id.val]? = some g := ⟨_, List.getElem?_eq_getElem idInside⟩
+    obtain ⟨pool, newLits, run, _⟩ := rows (UScalar.cast .Usize id) g (by
+      rw [BeamcProofs.Ssa.cast_usize]; exact gAt)
+    obtain ⟨info', m', mc', infoAt', _, mcAt', gid, gmod, _⟩ := LiftFunction.lift_function_emission run
+    have castBack : UScalar.cast .U32 (UScalar.cast .Usize id) = id := by
+      apply UScalar.eq_of_val_eq
+      rw [UScalar.cast_val_eq, BeamcProofs.Ssa.cast_usize]
+      exact Nat.mod_eq_of_lt id.hBounds
+    rw [castBack] at gid infoAt'
+    have infoSame : info' = info := by
+      simp only [BeamcProofs.Ssa.deref_val] at infoAt
+      exact Option.some.inj (infoAt'.symm.trans infoAt)
+    subst infoSame
+    have mcSame : mc' = mc := by
+      simp only [BeamcProofs.Ssa.deref_val] at mcAt
+      exact Option.some.inj (mcAt'.symm.trans mcAt)
+    subst mcSame
+    have gModule : g.mod_atom.val = m := by rw [gmod]; exact mcAtom
+    refine ⟨id, g, info', gAt, gid, hid, ?_, gModule, by simpa using infoAt⟩
+    change BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.callee core id = some (g, pc)
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.callee
+    simp only [gAt]
+    simp [gid, gModule, entryAt]
+  · exact absurd found (by unfold BeamcProofs.Top.linkExternal; split <;> simp)
 
 /-- `real_linked_lift` for a member of the function table. -/
 theorem real_linked_lift_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime World} {core : ssa.SsaProgram}

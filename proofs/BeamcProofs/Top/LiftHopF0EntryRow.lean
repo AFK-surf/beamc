@@ -14,6 +14,70 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post post_loop flow)
 
+/-- The entry schedule keeps row 0 (while the rows fit a block number): it only appends rows and
+sets the parameters of the new ones. -/
+theorem schedule_entry_row {before scheduled : FnLift} {nb : Usize} {total : U32}
+    (entryRow : 1 ≤ before.blocks.val.length)
+    (run : LiftLiteral.entrySchedule before nb total 0#usize = ok (LiftLiteral.entryScheduleFields scheduled))
+    (small : scheduled.blocks.val.length < 2 ^ 32) :
+    scheduled.blocks.val[0]? = before.blocks.val[0]? := by
+  change loop (LiftLiteral.entryScheduleBody nb total) (LiftLiteral.entryScheduleCursor before 0#usize) = _ at run
+  have result := post_loop (body := LiftLiteral.entryScheduleBody nb total)
+    (invariant := fun c => 1 ≤ c.2.2.2.2.2.2.2.2.2.2.1.val.length ∧
+      (c.2.2.2.2.2.2.2.2.2.2.1.val.length < 2 ^ 32 →
+        c.2.2.2.2.2.2.2.2.2.2.1.val[0]? = before.blocks.val[0]?))
+    (property := fun c => 1 ≤ c.2.2.2.2.2.2.2.2.2.2.1.val.length ∧
+      (c.2.2.2.2.2.2.2.2.2.2.1.val.length < 2 ^ 32 →
+        c.2.2.2.2.2.2.2.2.2.2.1.val[0]? = before.blocks.val[0]?))
+    (start := LiftLiteral.entryScheduleCursor before 0#usize)
+    ⟨entryRow, fun _ => rfl⟩ ?_ _ run
+  · exact result.2 small
+  rintro ⟨v, i, fi, l, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o, v12, index⟩ held step stepped
+  change 1 ≤ v7.val.length ∧ (v7.val.length < 2 ^ 32 → v7.val[0]? = before.blocks.val[0]?) at held
+  obtain ⟨nonempty, row0⟩ := held
+  dsimp only [LiftLiteral.entryScheduleBody] at stepped
+  unfold FnLift.lift_all_loop1.body at stepped
+  split at stepped
+  · obtain ⟨slot, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    by_cases reachable : core.option.Option.is_some slot = true
+    · simp only [ite_eq_left reachable, lift, bind_ok] at stepped
+      obtain ⟨⟨id, made⟩, newBlock, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨_, numbered⟩, opening, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨live, regs, params⟩, allocated, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨row, put⟩, opened, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨next, nextRun, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have liveShape := live_shape allocated
+      obtain ⟨openInside, rowEq, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opened
+      obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opening
+      unfold FnLift.new_block at newBlock
+      simp only [lift, bind_ok] at newBlock
+      obtain ⟨blocks, pushed, newBlock⟩ := (bind_eq_ok _ _ _).mp newBlock
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective newBlock)
+      have appended := push_ok _ _ _ pushed
+      clear stepped
+      have liveBlocks : live.blocks = blocks := by rw [liveShape]
+      have size : blocks.val.length = v7.val.length + 1 := by
+        rw [appended, List.length_append, List.length_singleton]
+      change 1 ≤ (live.blocks.set _ _).val.length ∧
+        ((live.blocks.set _ _).val.length < 2 ^ 32 → (live.blocks.set _ _).val[0]? = before.blocks.val[0]?)
+      simp only [alloc.vec.Vec.set_val_eq, List.length_set, liveBlocks, size]
+      refine ⟨by omega, fun fits => ?_⟩
+      rw [List.getElem?_set_ne ?_, appended, List.getElem?_append_left (by omega)]
+      · exact row0 (by omega)
+      · rw [BeamcProofs.Ssa.cast_usize, UScalar.cast_val_eq]
+        have length : (alloc.vec.Vec.len v7).val = v7.val.length := by simp
+        rw [length, Nat.mod_eq_of_lt (by simp; omega)]
+        omega
+    · simp only [ite_eq_right reachable] at stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨next, nextRun, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      exact ⟨nonempty, row0⟩
+  · obtain rfl := Result.ok_injective stepped
+    exact ⟨nonempty, row0⟩
+
 theorem entry_row_start {ready initialized params before scheduled start : FnLift} {input : LiftInput}
     {entry : U32} {args : alloc.vec.Vec ssa.ValId} {total : U32}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
@@ -36,8 +100,9 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
         FnLift.target (LiftLiteral.entryWithRegisters scheduled blocks' regs' cur') input label
           scheduled.fi.info_idx = ok (.Ok (target, args')) ∧
         scheduled.fi.info_idx = ready.fi.info_idx ∧ start.ssa_of = scheduled.ssa_of ∧
-        start.label_block = scheduled.label_block ∧
-        ∀ (r : Nat) (blk : ssa.SsaBlock), r ≠ 0 → start.blocks.val[r]? = some blk → blk.instrs.val = [] := by
+        start.label_block = scheduled.label_block ∧ start.lay = scheduled.lay ∧
+        (∀ (r : Nat) (blk : ssa.SsaBlock), r ≠ 0 → start.blocks.val[r]? = some blk → blk.instrs.val = []) ∧
+        (start.blocks.val.length < 2 ^ 32 → row.params = args) := by
   -- the synthetic entry row
   unfold LiftLiteral.allocateEntryBlock at allocated
   obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
@@ -83,7 +148,10 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   obtain ⟨paramsBlocks, paramsInfo, paramsNumbers⟩ := paramsShape
   -- installing the parameters keeps the entry row blank and leaves no block numbered
   unfold LiftLiteral.installEntryParams at installed
-  obtain ⟨copied, _, installed⟩ := (bind_eq_ok _ _ _).mp installed
+  obtain ⟨copied, cloned, installed⟩ := (bind_eq_ok _ _ _).mp installed
+  have copiedEq : copied = args := by
+    rw [LiftEmissionGrowth.clone_names] at cloned
+    exact (Result.ok_injective cloned).symm
   obtain ⟨⟨row, put⟩, opened, installed⟩ := (bind_eq_ok _ _ _).mp installed
   obtain ⟨openInside, rowEq, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opened
   obtain ⟨numbers, resized, installed⟩ := (bind_eq_ok _ _ _).mp installed
@@ -133,11 +201,12 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   obtain ⟨pickInside, pickEq⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
   have entryIndex : (UScalar.cast .Usize (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))).val = 0 := by
     rw [BeamcProofs.Ssa.cast_usize]; exact entryZero
-  have startShape : start.ssa_of = scheduled.ssa_of ∧ start.label_block = scheduled.label_block := by
+  have startShape : start.ssa_of = scheduled.ssa_of ∧ start.label_block = scheduled.label_block ∧
+      start.lay = scheduled.lay := by
     simp only [FnLift.terminate, lift, bind_ok] at finished
     obtain ⟨_, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
     obtain rfl := Result.ok_injective finished
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl⟩
   -- the label after `func_info` names a block other than block 0
   obtain ⟨x, xAt, targetAt, targetPresent⟩ := target_shape targetRun
   change scheduled.label_block.val[_]? = some x at xAt
@@ -165,8 +234,27 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ended')
   refine ⟨entryZero, rfl, ?_, target, args', { picked with instrs := einstrs, term := .Jump target args' }, ?_,
     einstrsEq, rfl, _, _, _, label, startedRun, labelRun, targetRun', by rw [schedFi]; exact paramsInfo,
-    startShape.1, startShape.2, ?_⟩
+    startShape.1, startShape.2.1, startShape.2.2, ?_, ?_⟩
   rotate_left 2
+  pick_goal 2
+  · intro small
+    show picked.params = args
+    have outLength : out.val.length = scheduled.blocks.val.length := by
+      rw [outShape, List.length_set, Slice.set_val_eq, List.length_set, BeamcProofs.Ssa.deref_val]
+    have kept := schedule_entry_row (by rw [beforeWidth]) planned (by
+      change out.val.length < _ at small; omega)
+    have pickAt : scheduled.blocks.val[0]? = some picked := by
+      rw [pickEq]
+      have idx : (UScalar.cast .Usize (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))).val = 0 := by
+        rw [BeamcProofs.Ssa.cast_usize]; exact entryZero
+      simp only [idx, BeamcProofs.Ssa.deref_val]
+      exact List.getElem?_eq_getElem _
+    rw [pickAt, alloc.vec.Vec.set_val_eq] at kept
+    have idx' : (UScalar.cast .Usize (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))).val = 0 := by
+      rw [BeamcProofs.Ssa.cast_usize]; exact entryZero
+    rw [idx', List.getElem?_set_self (by rw [paramsBlocks, entryRows]; simp)] at kept
+    rw [← copiedEq]
+    exact (congrArg ssa.SsaBlock.params (Option.some.inj kept))
   · intro r blk ne at'
     change out.val[r]? = some blk at at'
     have idx0 : (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks)).val = 0 := entryZero
