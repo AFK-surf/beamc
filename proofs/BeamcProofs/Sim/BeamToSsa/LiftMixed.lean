@@ -3247,6 +3247,12 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       (FrameSite core (s.advance.withRegs (s.frame.regs.write dst value)).frame ready.frame ∨
         PendingPieces core (s.advance.withRegs (s.frame.regs.write dst value)).frame ready.frame) →
       LocalStepSite runtime source program s t site
+  | handlerPush {isCatch : Bool} {slot target : Nat} :
+      source.fetch s.frame.point =
+        some (.reference (if isCatch then .catchEnter slot target else .tryEnter slot target)) →
+      FrameSite core { s.advance.frame with handlers :=
+        ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } t.frame →
+      LocalStepSite runtime source program s t site
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
 writes them and advances. -/
@@ -3490,6 +3496,17 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     · exact ⟨[], _, .ordinary sourceRan setup.steps setup.silent.symm, .erased ⟨⟨_, sourceAt⟩, rfl⟩,
         agrees, trivial⟩
     · exact ⟨events, ready, .ordinary sourceRan setup.steps setup.silent.symm, .emitted span, agrees, trivial⟩
+  | @handlerPush isCatch slot target sourceAt next =>
+    have ran : LiftGuard.sourceStep runtime source s = .next [] { s.advance with frame :=
+        { s.advance.frame with handlers :=
+          ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } } := by
+      rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      cases isCatch <;> rfl
+    rw [ran] at step
+    cases step
+    exact ⟨[], t, .ordinary (.next ran (.refl _)) (.refl _) rfl, .erased ⟨⟨_, sourceAt⟩, rfl⟩,
+      ⟨.inl next, agreement.saved, agreement.process⟩, trivial⟩
+
 
 /-- A raise can first materialize its reason, then use a current
 compiled exception edge or the shared saved-frame unwinder. -/

@@ -280,6 +280,11 @@ inductive RaiseSource (runtime : Runtime World) (source : LiftGuard.SourceProgra
       args.mapM (FullBeam.Src.read s.frame.regs) = some values →
       kind.primitive.eval runtime s.currentModule s.process values = .failed exc s.process [] →
       RaiseSource runtime source s exc
+  /-- A reference `raise` whose reason and stacktrace operands read (`func_info`'s lowering). -/
+  | reference {cls : ExcClass} {reason stacktrace : FullBeam.Src} {r st : FullVal} :
+      source.fetch s.frame.point = some (.reference (.raise cls reason stacktrace)) →
+      reason.read s.frame.regs = some r → stacktrace.read s.frame.regs = some st →
+      RaiseSource runtime source s ⟨cls, r, st⟩
 
 theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s : State World} {exception : Exception} (site : RaiseSource runtime source s exception) :
@@ -296,6 +301,9 @@ theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [LiftGuard.source_fetch_reference runtime source s fetched]
     simp only [FullBeam.exec, read, failed]
     cases s.raise exception <;> rfl
+  | reference fetched reasonRead stackRead =>
+    rw [LiftGuard.source_fetch_reference runtime source s fetched]
+    simp only [FullBeam.exec, reasonRead, stackRead]
 
 /-- A linked raise instruction faults with its real operands. An exception
 edge is present precisely on the protected forms supported here. -/
