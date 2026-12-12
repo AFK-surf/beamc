@@ -178,15 +178,13 @@ theorem SmallReturnBytecode.lifted_row {core : ssa.SsaProgram} {source target : 
   obtain ⟨returnSkip, closed, returned⟩ := site.lifted.emitsIn_dispatch cursor active nextAt nextInside
   obtain ⟨values, singleton, finished, closedAt⟩ :=
     closed_return_row (by rw [nextIndex]; exact code.atReturn) code.returnOp returned active atMoved binding
-  obtain ⟨next, following, suffix⟩ :=
-    site.lifted.emitsIn_terminator cursor active nextAt nextInside returned finished
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := code.fits
     rw [BeamcProofs.Ssa.none_val] at this
     simp [U32.max, U32.rMax, U32.numBits] at this
     omega
-  have final := LiftClosedRows.closed_row_final site.lifted cursor active returned finished
-    (List.getElem?_eq_some_iff.mp closedAt).1 following suffix bounded
+  have final := LiftClosedRows.closed_row_final site.lifted cursor active nextAt nextInside returned
+    (by rw [finished]; nofun) (List.getElem?_eq_some_iff.mp closedAt).1 bounded
   rw [← final, site.originalAt] at closedAt
   have rawEq := Option.some.inj closedAt
   have rawBody : site.original.instrs.val = [.ConstSmall dst result] := by rw [rawEq]; exact body
