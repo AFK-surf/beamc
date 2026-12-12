@@ -13,7 +13,16 @@ Two numbers, named for what they are:
 - upper_bound_counterfactual: functions every stage checker the census measures accepts, one
   function at a time (`beamc_bench::headline`). The certified build is all or nothing, so this is
   NOT what it compiles: it is how far the stage checkers would let it get.
-Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept.
+- per_module_certified: modules of OTP the certified build compiles each alone as one program
+  (`truth.py` unit `mod:<m>`; calls to other modules are external, `linkExternal`), and their
+  functions. While the driver refuses `--certified` for want of the selection validator this is 0;
+  `build_side` then counts the modules the same path compiles with that refusal lifted AND whose
+  every function (module_info/0,1 included) the selection checker accepts in the census. What
+  the build side already gets through: an upper bound on the headline while the theorem is not
+  closed, never counted in it.
+Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept,
+and `unlock` (greedy): which rejection class, fixed next, makes the most modules / applications
+fully accepted by the census (every class of every function, `functions.tsv`'s last column).
 """
 import collections, json, sys
 
@@ -46,7 +55,13 @@ NOT_MEASURED_WHY = {
 rows = []
 for line in open(fns_p):
     c = line.rstrip("\n").split("\t")
-    rows.append({"module": c[2], "module_info": c[3] == "1", "v": dict(zip(census, c[4:]))})
+    if len(c) != 5 + len(census):
+        sys.exit(f"combine: functions.tsv row with {len(c)} columns, expected {5 + len(census)}: {c[0]}")
+    classes = [] if c[-1] == "-" else c[-1].split(";")
+    rows.append({"module": c[2], "module_info": c[3] == "1", "v": dict(zip(census, c[4:-1])),
+                 "classes": classes})
+    if bool(classes) == all(v == "accept" for v in c[4:-1]):
+        sys.exit(f"combine: functions.tsv classes disagree with the verdicts: {c[0]}")
 if len(rows) != raw["functions"]:
     sys.exit(f"combine: functions.tsv has {len(rows)} rows, the census {raw['functions']}")
 fns = [r for r in rows if not r["module_info"]]
@@ -94,6 +109,53 @@ for name in stage_names:
 upper_fn = sum(1 for r in fns if all(r["v"][s] == "accept" for s in census))
 upper_mod = modules_accepting(lambda r: all(r["v"][s] == "accept" for s in census))
 
+# Greedy unlock table. A module is unlocked once every rejection class of every one of its
+# functions (module_info/0,1 included) is fixed; an application once all its modules are.
+app_of = {u["unit"][len("mod:"):]: u["app"] for u in truth["modules"]["units"]}
+blockers = collections.defaultdict(set)
+fn_count = collections.Counter()
+for r in rows:
+    blockers[r["module"]].update(r["classes"])
+    if not r["module_info"]:
+        fn_count[r["module"]] += 1
+apps_mods = collections.defaultdict(list)
+for m in modules_all:
+    apps_mods[app_of[m]].append(m)
+class_modules = collections.Counter(c for m in modules_all for c in blockers[m])
+fixed = set()
+unlocked = {m for m in modules_all if not blockers[m]}
+apps_done = {a for a, ms in apps_mods.items() if all(m in unlocked for m in ms)}
+unlock_rows = []
+for _ in range(10):
+    best = None
+    for c in sorted(class_modules):
+        if c in fixed:
+            continue
+        f2 = fixed | {c}
+        new_m = [m for m in modules_all if m not in unlocked and blockers[m] <= f2]
+        u2 = unlocked | set(new_m)
+        new_a = [a for a, ms in apps_mods.items() if a not in apps_done and all(m in u2 for m in ms)]
+        key = (len(new_m), len(new_a), sum(fn_count[m] for m in new_m), class_modules[c])
+        if best is None or key > best[0]:
+            best = (key, c, new_m, new_a)
+    if best is None:
+        break
+    key, c, new_m, new_a = best
+    fixed.add(c)
+    unlocked |= set(new_m)
+    apps_done |= set(new_a)
+    unlock_rows.append({
+        "class": c, "modules_unlocked": len(new_m), "apps_unlocked": sorted(new_a),
+        "functions_unlocked": key[2], "modules_blocked_by_class": class_modules[c],
+        "modules_cumulative": len(unlocked), "apps_cumulative": len(apps_done),
+        "example_modules": sorted(new_m)[:5]})
+
+sel_ok = collections.defaultdict(lambda: True)
+for r in rows:
+    sel_ok[r["module"]] &= r["v"].get("selection") == "accept"
+build_side = sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"]
+                    if u["compiled_without_selection_check"] and sel_ok[u["unit"][len("mod:"):]])
+
 whole = truth["otp"]
 reasons = []
 if not whole["compiled"]:
@@ -125,6 +187,36 @@ out = {
     },
     "proofs": {k: proved[k] for k in ("table", "checked", "reason", "headline_proved")},
     "stages": stages,
+    "per_module_certified": {
+        "modules": truth["modules"]["compiled"],
+        "of": truth["modules"]["total"],
+        "functions": truth["modules"]["functions_compiled"],
+        "build_side": {
+            "modules": len(build_side),
+            "functions": sum(fn_count[m] for m in build_side),
+            "definition": "modules the certified path compiles alone with the selection validator's "
+                          "refusal lifted (compiled_without_selection_check) and whose every function "
+                          "(module_info/0,1 included) linear_check accepts in the census (functions: "
+                          "module_info/0,1 excluded). The selection verdicts come from the census of "
+                          "the whole-OTP program, not of the module alone (its lowering, match-context "
+                          "masks and atom table can differ there)",
+            "modules_list": build_side,
+        },
+        "definition": truth["modules"]["definition"] + "; functions exclude module_info/0,1. The build "
+                      "side's result only: not counted in the headline until the theorem is closed",
+        "modules_compiled": sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"] if u["compiled"]),
+    },
+    "unlock": {
+        "definition": "greedy: each row fixes the one rejection class (census, every class of every "
+                      "function) that makes the most further modules fully accepted (ties: applications, "
+                      "functions, modules the class appears in). Counted on the census "
+                      "(" + ", ".join(census) + "; fragment and link not measured); a function's "
+                      "selection classes are those of its production lowering when the certified "
+                      "lower_rt rejects it, so fixing a class can reveal others",
+        "modules_fully_accepted_now": sum(1 for m in modules_all if not blockers[m]),
+        "rows": unlock_rows,
+        "top_classes_by_modules": [{"class": c, "modules": k} for c, k in class_modules.most_common(15)],
+    },
     "mutation_escapes": mut,
     "counts": {
         "modules_input": raw["modules_input"],
@@ -141,10 +233,12 @@ json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
 print()
 
 t = truth["apps"]
-summary = "headline {} · OTP certified build {} · apps {}/{} · per-fn upper {}/{} ({:.2f}%) · thm {} · mut esc {}/{} · x86-64".format(
-    headline["functions"], "ok" if whole["compiled"] else "rejected", t["compiled"], t["total"],
-    upper_fn, n, 100.0 * upper_fn / n if n else 0.0, "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
-    mut["selection"]["escapes"], mut["lower_rt"]["escapes"])
+pm = truth["modules"]
+summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn) · apps {}/{} · OTP {} · mut esc {}/{}".format(
+    headline["functions"], "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
+    pm["compiled"], pm["total"], pm["functions_compiled"], len(build_side), sum(fn_count[m] for m in build_side),
+    t["compiled"], t["total"],
+    "ok" if whole["compiled"] else "rejected", mut["selection"]["escapes"], mut["lower_rt"]["escapes"])
 if len(summary) > 140:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:

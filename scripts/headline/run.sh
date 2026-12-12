@@ -10,7 +10,8 @@
 #        every theorem counts as unproved and the headline is 0
 # out:   <out-dir>/headline.json   the measurement (see combine.py)
 #        <out-dir>/functions.tsv   one row per function: name, index, module, module_info, then one
-#                                  verdict per census stage (accept or reject:<class>)
+#                                  verdict per census stage (accept or reject:<class>), then every
+#                                  rejection class of the function (`;`-separated, `-` for none)
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
 # exit:  0 measured. Non-zero: not measured, and the last line on stdout and on stderr is
