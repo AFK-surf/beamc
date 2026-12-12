@@ -309,4 +309,51 @@ theorem callFunc_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc 
     (k := 1) (by omega) (RelSeg.cons edge (.nil _))
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩⟩
 
+/-- **`TailJmpFunc g` to a function** (AArch64, direct `b`): op 0 of `g`, frame down, SP and the
+ghost frames unchanged. -/
+theorem tailFunc_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState A64St W} {ms : State W} {g : Std.U32} {w : BitVec 32} {imm26 : BitVec 26}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
+    (rel : A64Rel mabi prog ms t.cpu) (top : TopRetA64 mabi dep prog ms)
+    (facts : TopFactsA64 dep prog ms) (allStart : ∀ f k, start f k = true)
+    (flagless : (prog.consts g.val).logicFlags = false ∧ (prog.consts g.val).shiftFlags = false)
+    (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpFunc g)) (thunk : tbl.thunkOf g.val = none)
+    (inb : g.val < prog.funcs.length)
+    (down : dep ms.func ms.m.pc = false) (entry0 : dep g.val 0 = false)
+    (hc : CodeAt code t.cpu.pc [w]) (hd : decodeA64 w = some (.branch false imm26))
+    (target : brTarget t.cpu.pc imm26.toInt = some (opAddrOf prog g.val 0))
+    (zone : A64PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 4)) :
+    ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨b0, lo, hi, ch, -, hsp⟩ := top
+  rw [down] at hsp
+  obtain ⟨x, world⟩ := t
+  simp only at rel hc target zone
+  have regs := rel.match_.2
+  obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (by omega)
+  let x' : A64St := { x with pc := opAddrOf prog g.val 0 }
+  have step : (a64LTSR code relocs).step x none x' :=
+    a64LTSR_step_of notExtern noReloc (a64_step (codeAt_head hc) hd (ExecA64.branch target))
+  have det := a64LTSR_det_of (relocs := relocs) notExtern (by
+    rintro ⟨w', i, hf, hd', d, a, rfl, -⟩
+    rw [codeAt_head hc] at hf; cases hf
+    rw [hd] at hd'; cases hd')
+  let m' := a64TailM ms.m (prog.consts g.val)
+  have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms []
+      { ms with m := m', func := g.val, entered := false } :=
+    MachEvStep.tailFunc running hop thunk inb (a64TailM_post ms.m _)
+  have rel2 : A64Rel mabi prog { ms with m := m', func := g.val, entered := false } x' :=
+    ⟨⟨rfl, a64TailM_rel _ regs flagless⟩, rel.ctx, rel.stackLo, rel.stackTop, rel.sep⟩
+  have top2 : TopRetA64 mabi dep prog { ms with m := m', func := g.val, entered := false } := by
+    refine ⟨b0, lo, hi, ch, fun h => absurd h (by
+      show ¬ dep g.val 0 = true; rw [entry0]; decide), ?_⟩
+    show ms.m.regs 31 = if dep g.val 0 then _ else _
+    rw [entry0]; exact hsp
+  have facts2 : TopFactsA64 dep prog { ms with m := m', func := g.val, entered := false } :=
+    ⟨rfl, fun h => absurd h (by show ¬ dep g.val 0 = true; rw [entry0]; decide), facts.2.2⟩
+  exact ⟨0, ⟨x, world⟩, .zero _, single_exitA64 quiet pcOf hc.lt_length noSite det step
+    (k := 1) (by omega) (RelSeg.cons edge (.nil _))
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩⟩
+
 end BeamcProofs.Top
