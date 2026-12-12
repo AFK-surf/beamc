@@ -9,7 +9,11 @@ command under the cursor was lifted and the rest of the list follows it (`next_c
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
+open BeamcProofs.Opt.Extracted
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open ProgramSimulation (Steps)
+open private primitive_values_step from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 namespace BsMatchCommands
 
@@ -136,5 +140,97 @@ noncomputable def MatchPiecePlacement.finish {core : ssa.SsaProgram} {s t s' t' 
     registers := registers
     registerWidth := registerWidth
     handlers := handlers }
+
+/-- **The next piece in the same row.** A command that emitted no branch leaves the pair on the
+next command of the list, in the same row, after the rows it appended. -/
+def MatchPiecePlacement.nextPiece {core : ssa.SsaProgram} {s t s' t' : Frame}
+    (piece : MatchPiecePlacement core s t) {k' : Usize} {next : FnLift} {nextRow : ssa.SsaBlock}
+    (step : FnLift.lift_bs_match_command piece.state piece.site.lifted.input piece.commands piece.cursor
+      piece.context piece.fail piece.site.bytecode = ok (.Ok k', next))
+    (pending : k'.val < piece.commands.val.length)
+    (sourcePoint : s'.point = { piece.sourceStart.point with pc := piece.sourceStart.point.pc + (piece.done + 2) })
+    (active : next.cur = some piece.current)
+    (nextAt : next.blocks.val[piece.current.val]? = some nextRow)
+    (grows : piece.prefixRow.instrs.val <+: nextRow.instrs.val)
+    (later : nextRow.instrs.val <+: piece.original.instrs.val)
+    (targetPc : t'.point =
+      { t.point with pc := t.point.pc + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length) })
+    (registers : LiftFrame.RegistersAgree next piece.site.entry.params.val s'.regs t'.regs)
+    (registerWidth : LiftFrame.RegistersSized next)
+    (handlers : FrameHandlersAgree piece.site.context next s' t')
+    (snapshot : s'.regs 2048 = t'.regs (CoreToFullSsa.slot piece.site.entry.params.val piece.context)) :
+    MatchPiecePlacement core s' t' :=
+  { piece with
+    state := next
+    cursor := k'
+    done := piece.done + 1
+    prefixRow := nextRow
+    offset := piece.offset + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length)
+    emitted := piece.emitted.snoc piece.pending step
+    pending := pending
+    sourcePoint := sourcePoint
+    active := active
+    prefixAt := nextAt
+    instructionPrefix := later
+    offsetEq := by
+      have longer := grows.length_le
+      rw [piece.offsetEq]
+      omega
+    targetPc := by
+      rw [targetPc, piece.targetPc]
+      simp only [Nat.add_assoc]
+    registers := registers
+    registerWidth := registerWidth
+    handlers := handlers
+    snapshot := snapshot }
+
+/-- **A returning primitive piece.** As `LocalStepSite.valuesPiece`, without a frame placement: the
+source runs one reference primitive that returns, the target a silent prefix and one primitive row
+evaluating to the same results, and the pair lands where `destination` says (the next piece or the
+next bytecode). This is the step of a data command of a `bs_match` (`integer`, `binary`, `skip`,
+`get_tail`). -/
+theorem piece_values_step {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
+    {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+    {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
+    {operands : List FullSsa.Operand} {writes : List Nat}
+    {targetFail : Option Nat} {args results : List FullVal} {left right : Trace}
+    {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec op src dsts fail)))
+    (sourceRead : src.mapM (FullBeam.Src.read s.frame.regs) = some args)
+    (sourceEval : op.eval runtime s.currentModule s.process args = .values results beamProcess left)
+    (sourceWrite : s.frame.regs.writeMany dsts results = some sourceRegs)
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (targetAt : program.fetch ready.frame.point = some body)
+    (shape : LiftSsaExt.PrimitiveBlock top operands writes targetFail body)
+    (targetRead : operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args)
+    (targetEval : top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right)
+    (observe : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (bound : FullSsa.bindResults ready.frame.regs writes results = some targetRegs)
+    (destination : FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame ∨
+      PendingPieces core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame)
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+      SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  have beamRun : LiftGuard.sourceStep runtime source s =
+      .next left { s.advance.withRegs sourceRegs with process := beamProcess } := by
+    rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+    simp only [FullBeam.exec, sourceRead, sourceEval, sourceWrite]
+  have ssaRun : LiftSsaExt.step runtime program ready =
+      .next right ({ ready with process := ssaProcess }.advance.withRegs targetRegs) :=
+    primitive_values_step targetAt shape targetRead targetEval bound
+  obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+  refine ⟨events ++ right, _, .ordinary
+    (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+    (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
+    (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+    .emitted (.before setup.steps setup.silent (.single ssaRun)),
+    ⟨destination.elim .inl (fun pieces => .inr (.inr (.inr pieces))), ?_, processes⟩, trivial⟩
+  change List.Forall₂ _ s.stack ready.stack
+  rw [setup.stack]
+  exact saved
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
