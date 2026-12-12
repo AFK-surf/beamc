@@ -47,12 +47,13 @@ structure FrameDepth (prog : Prog) (dep : Nat → Nat → Bool) : Prop where
   callFunc : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → dep f k = true
   callInd : ∀ f k r n, prog.opAt f k = some (.CallInd r n) → dep f k = true
 
-/-- The registers no local op may write on x86-64: `rsp`, `r13` (heap top), `r14` (reds),
-`r15` (`ctx`). -/
-def pinnedX86 : List Nat := [4, 13, 14, 15]
+/-- The registers no local op may write on x86-64: `rsp`, `r13` (heap top), `r15` (`ctx`); the
+cert's `pinned` set (`cert.rs:208`, `Moves.lean:266`). The reductions register `r14` is written by
+the reds template (`AluRI Sub`) and is `RedsContract`'s (lead ruling 12-12 09:34, (i)). -/
+def pinnedX86 : List Nat := [4, 13, 15]
 
-/-- On AArch64: `x26` (heap top), `x27` (reds), `x28` (`ctx`), `x30` (link), `sp`. -/
-def pinnedA64 : List Nat := [26, 27, 28, 30, 31]
+/-- On AArch64: `x26` (heap top), `x28` (`ctx`), `x30` (link), `sp`; not `x27` (reds). -/
+def pinnedA64 : List Nat := [26, 28, 30, 31]
 
 /-- **`PINNED-SAFE`** (owner V2, with `FRAME-DEPTH`): a local step keeps every pinned register.
 Closes from strict `linear_check` (local op destinations are allocatable or template scratch
@@ -83,5 +84,60 @@ theorem FrameDepth.step {prog : Prog} {dep : Nat → Nat → Bool} (D : FrameDep
         | rfl
         | simp only [MState.adv, MState.alu_pc, shiftPc, negPc]
         | simp [MState.adv, MState.set, MState.setFlags, MState.load64]
+
+/-- A local step goes on at the next op, or jumps to a label. -/
+theorem _root_.BeamcProofs.Sim.MachStep.pc_cases {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops m m') :
+    m'.pc = m.pc + 1 ∨ ∃ l k, (ops[m.pc]? = some (.Jmp l) ∨ ∃ c, ops[m.pc]? = some (.Jcc c l)) ∧
+      LabelAt ops l k ∧ m'.pc = k := by
+  have shiftPc : ∀ op d n amt, (m.shift op d n amt).pc = m.pc := by
+    intro op d n amt; simp only [MState.shift]; split <;> rfl
+  have negPc : ∀ d s, (m.floatNeg d s).pc = m.pc := by
+    intro d s; unfold MState.floatNeg; split <;> rfl
+  cases h with
+  | jmp h hl => exact .inr ⟨_, _, .inl h, hl, rfl⟩
+  | jccTaken h _ hl => exact .inr ⟨_, _, .inr ⟨_, h⟩, hl, rfl⟩
+  | _ =>
+    all_goals
+      refine .inl ?_
+      first
+        | rfl
+        | simp only [MState.adv, MState.alu_pc, shiftPc, negPc]
+        | simp [MState.adv, MState.set, MState.setFlags, MState.load64]
+
+/-- A local step is at no frame op. -/
+theorem _root_.BeamcProofs.Sim.MachStep.not_frame {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops m m')
+    (fr : Aeneas.Std.U32) : ops[m.pc]? ≠ some (.FrameEnter fr) ∧ ops[m.pc]? ≠ some (.FrameExit fr) := by
+  cases h <;> simp_all
+
+/-- **`MOVES-ENC`** (owner V1b, encoding side, lead ruling 12-12 09:33): in the plain encoding
+(`count == 1`, no fusion, #1323) every op but a `Label` and a zero `FrameEnter` / `FrameExit`
+has bytes: the next op's address is not its own. -/
+def MovesEnc (addr : Nat → Nat → Nat) (prog : Prog) : Prop :=
+  ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → (∀ l, op ≠ .Label l) →
+    (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) → addr f (k + 1) ≠ addr f k
+
+/-- **`MOVES-JUMP`** (owner V2, program side, lead ruling 12-12 09:33): a jump's target label is
+not at the jump's own address (no `L: Jmp L` loop of zero-byte ops: a back edge of the strict
+linear check has a reductions check in front of it, which has bytes). -/
+def MovesJump (addr : Nat → Nat → Nat) (prog : Prog) : Prop :=
+  ∀ f ops k l j, prog.funcs[f]? = some ops →
+    (ops[k]? = some (.Jmp l) ∨ ∃ c, ops[k]? = some (.Jcc c l)) → LabelAt ops l j →
+    addr f j ≠ addr f k
+
+/-- Every local step but a `Label` moves the address (`MovesEnc`, `MovesJump`). -/
+theorem moves_of {addr : Nat → Nat → Nat} {prog : Prog} (enc : MovesEnc addr prog)
+    (jump : MovesJump addr prog) {f : Nat} {ops : List mach.MachOp} {m m' : MState}
+    (fn : prog.funcs[f]? = some ops) (mstep : MachStep ops m m')
+    (nl : ∀ l, ops[m.pc]? ≠ some (.Label l)) : addr f m'.pc ≠ addr f m.pc := by
+  rcases mstep.pc_cases with hpc | ⟨l, k, hj, hl, hpc⟩
+  · obtain ⟨op, hop⟩ : ∃ op, ops[m.pc]? = some op := by
+      cases mstep <;> exact ⟨_, by assumption⟩
+    rw [hpc]
+    exact enc f ops m.pc op fn hop (fun l h => nl l (h ▸ hop))
+      (fun fr h => by
+        rcases h with rfl | rfl
+        · exact absurd hop (mstep.not_frame fr).1
+        · exact absurd hop (mstep.not_frame fr).2)
+  · rw [hpc]; exact jump f ops m.pc l k fn hj hl
 
 end BeamcProofs.Top

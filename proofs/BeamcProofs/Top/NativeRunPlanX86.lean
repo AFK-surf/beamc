@@ -130,7 +130,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     (hop : prog.opAt ms.func ms.m.pc = some (.FrameEnter frame)) (hf0 : frame.val ≠ 0)
     (hf : frame.val < 2 ^ 31) (hsaved : prog.saved Arch.x86 ms.func = savedCsrs Arch.x86.csrs mask)
     (hN : 8 * (savedCsrs Arch.x86.csrs mask).length ≤ frame.val)
-    (hsize : prog.frameSize ms.func = frame.val) (room : frame.val ≤ mabi.stackGuard)
+    (hsize : prog.frameSize ms.func = frame.val) (room : ms.stackLo.toNat + frame.val ≤ (ms.m.regs 4).toNat)
     (flat : dep ms.func ms.m.pc = false) (up : dep ms.func (ms.m.pc + 1) = true)
     (startNext : start ms.func (ms.m.pc + 1) = true) (h8 : frame.val % 8 = 0)
     (hb : X86BytesAt code t.cpu.pc (frameEnterBytes frame.val mask))
@@ -157,13 +157,20 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
   have sp' : m'.regs 4 = b - BitVec.ofNat 64 frame.val := by
     have := post'.1; simp only [Arch.x86] at this; rw [this, hsp]
   have hpc' : m'.pc = ms.m.pc + 1 := post'.2.2.2.2.2.1
+  have hf2 : frame.val < 2147483648 := hf
+  have hv : (BitVec.ofNat 64 frame.val).toNat = frame.val :=
+    Nat.mod_eq_of_lt (Nat.lt_trans hf2 (by norm_num))
+  have hle : frame.val ≤ b.toNat := by rw [hsp] at room; omega
+  have hsub : (b - BitVec.ofNat 64 frame.val).toNat = b.toNat - frame.val := by
+    rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hle), hv]
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true } y :=
     IsaMachEvRelX86.moveSp (ms := { ms with entered := true })
       { match_ := rel.match_, ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop,
         sep := rel.sep, ret := rel.ret } frames
       ⟨by show y.pc = opAddrOf prog ms.func m'.pc; rw [hpc', next, pcy, rel.match_.1], regsRel⟩
       (fun r hr => post'.2.1 r (by rcases hr with rfl | rfl <;> simp [Arch.x86]))
-      (by rw [sp']; have := rel.stackLo; bv_omega) (by rw [sp']; have := rel.stackTop; bv_omega)
+      (by dsimp only; rw [sp', hsub]; rw [hsp] at room; omega)
+      (by dsimp only; rw [sp', hsub]; omega)
       (hl m' post')
   have top' : TopRet mabi dep prog { ms with m := m', entered := true } :=
     ⟨b, lo, hi, by
@@ -175,11 +182,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     show (m'.regs 4).toNat % 8 = 0
     rw [sp']
     rw [hsp] at hal
-    have hf2 : frame.val < 2147483648 := hf
-    have hfr : frame.val ≤ b.toNat := by have := lo; omega
-    have hv : (BitVec.ofNat 64 frame.val).toNat = frame.val :=
-      Nat.mod_eq_of_lt (Nat.lt_trans hf2 (by norm_num))
-    rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv]
+    rw [hsub]
     omega
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
@@ -213,7 +216,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
     (hop : prog.opAt ms.func ms.m.pc = some (.FrameExit frame)) (hf0 : frame.val ≠ 0)
     (hf : frame.val < 2 ^ 31) (hsaved : prog.saved Arch.x86 ms.func = savedCsrs Arch.x86.csrs mask)
     (hN : 8 * (savedCsrs Arch.x86.csrs mask).length ≤ frame.val)
-    (hsize : prog.frameSize ms.func = frame.val) (room : frame.val ≤ mabi.stackGuard)
+    (hsize : prog.frameSize ms.func = frame.val)
     (upHere : dep ms.func ms.m.pc = true) (down : dep ms.func (ms.m.pc + 1) = false)
     (startNext : start ms.func (ms.m.pc + 1) = true) (h8 : frame.val % 8 = 0)
     (hb : X86BytesAt code t.cpu.pc (frameExitBytes frame.val mask))
@@ -261,10 +264,10 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       rw [sp']
       rw [hsp] at hal
       have hf2 : frame.val < 2147483648 := hf
-      have hfr : frame.val ≤ b.toNat := by have := lo; omega
       have hv : (BitVec.ofNat 64 frame.val).toNat = frame.val :=
         Nat.mod_eq_of_lt (Nat.lt_trans hf2 (by norm_num))
-      rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv] at hal
+      rw [BitVec.toNat_sub, hv] at hal
+      have := b.isLt
       omega
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
