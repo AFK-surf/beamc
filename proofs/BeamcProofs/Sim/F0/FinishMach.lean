@@ -350,7 +350,7 @@ theorem guard_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
       MachEv.StoreKept abi prog s' ∧ MachEv.RetKept arch prog s') :
     MachEv.Guard arch abi prog tbl s :=
   ⟨fun _ hc => (step_call' hc e).1, storeKept_of_step e (fun l h => (label l h).1),
-    retKept_of_step e (fun l h => (label l h).2)⟩
+    retKept_of_step e (fun l h => (label l h).2), MachEv.canStep_of_step e⟩
 
 /-- A state some step stops running at is at no runtime call (it is at a `Ret`, a tail jump to
 `beamc_xret` or a `Trap`). -/
@@ -463,7 +463,8 @@ theorem Run.guard_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
   refine ⟨fun c hc => ?_, ?_⟩
   · rw [Run.calleeAt_end run running stopped] at hc
     cases hc
-  · exact ⟨Run.storeKept_end run running stopped, Run.retKept_end run running stopped⟩
+  · exact ⟨Run.storeKept_end run running stopped, Run.retKept_end run running stopped,
+      MachEv.canStep_of_stopped stopped⟩
 
 /-- A run from a running state to a runtime call site ends running. -/
 theorem Run.running_of_callee {s : MachEv.State W} {tr : Trace} {sc : MachEv.State W}
@@ -487,7 +488,7 @@ theorem step_enter {s : MachEv.State W} {fr : Std.U32}
   | frameNop _ hop' z =>
     rcases hop' with hop' | hop' <;> rw [hop] at hop' <;> cases hop'
     exact absurd z nz
-  | frameEnter _ hop' _ post =>
+  | frameEnter _ hop' _ _ post =>
     rw [hop] at hop'; cases hop'
     exact ⟨rfl, _, post, rfl⟩
   | _ => simp_all
@@ -553,7 +554,8 @@ theorem MFlight.ofRun
     subst h1
     obtain ⟨b', h'⟩ := MFlight.ofRun re rest h2 h
     exact ⟨b' + 1, Flight.cons (r₁ := (a, b')) e d.1 d.2 re (by rw [List.append_nil]; exact h')
-      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e fun _ _ => (Flight.inv' h').2)⟩
+      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e fun _ _ =>
+        ⟨(Flight.inv' h').2.1, (Flight.inv' h').2.2.1⟩)⟩
 
 /-- **A determined run whose last step completes the instance.** -/
 theorem MFlight.ofRunDone
@@ -574,7 +576,8 @@ theorem MFlight.ofRunDone
     subst h1
     obtain ⟨b, h⟩ := MFlight.ofRunDone re rKept a rest h2 e' d' done
     exact ⟨b + 1, Flight.cons (r₁ := (a, b)) e d.1 d.2 re (by rw [List.append_nil]; exact h)
-      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e fun _ _ => (Flight.inv' h).2)⟩
+      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e fun _ _ =>
+        ⟨(Flight.inv' h).2.1, (Flight.inv' h).2.2.1⟩)⟩
 
 /-- **A determined run without events to a boundary**: it completes the instance when it is not
 empty; when it is, the boundary is the start (`ifEmpty`). -/
@@ -623,7 +626,7 @@ theorem MFlight.atCall {sc : MachEv.State W} (running : sc.outcome = .running) {
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) sc s owed := by
   refine Flight.mk' (fun tr sr e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c' hc => (by rw [callee] at hc; cases hc; exact site), storeKept_of_callee callee,
-      retKept_of_callee callee⟩
+      retKept_of_callee callee, fun _ hc => by rw [callee] at hc; cases hc⟩
   · rcases post tr sr (step_call callee e) with done | ⟨b, h⟩
     · exact .inl done
     · exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), h⟩
@@ -636,7 +639,8 @@ theorem MFlight.atEnter {u : MachEv.State W} (running : u.outcome = .running) {f
     (hop : prog.opAt u.func u.m.pc = some (.FrameEnter fr)) (nz : fr.val ≠ 0)
     (noExit : u.proc.pendingExit = none)
     (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
-    (live : (∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m') ∨ stop u) {a : Nat}
+    (live : ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
+    (room : u.stackLo.toNat + fr.val ≤ (u.m.regs arch.spReg).toNat) {a : Nat}
     (post : ∀ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m' →
       ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) { u with m := m', entered := true }
         s owed) :
@@ -644,13 +648,13 @@ theorem MFlight.atEnter {u : MachEv.State W} (running : u.outcome = .running) {f
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
-      storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp)⟩
+      storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
+      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     obtain ⟨b, h⟩ := post m' hpost
     exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), by rw [List.append_nil]; exact h⟩
-  · rcases live with ⟨m', hpost⟩ | sp
-    · exact .inl ⟨[], _, .frameEnter running hop nz hpost⟩
-    · exact .inr (.inr sp)
+  · obtain ⟨m', hpost⟩ := live
+    exact .inl ⟨[], _, .frameEnter running hop nz room hpost⟩
 
 /-- **A state that has stopped running**, whose every end the source matches. -/
 theorem MFlight.terminal {se : MachEv.State W} (stopped : se.outcome ≠ .running)
