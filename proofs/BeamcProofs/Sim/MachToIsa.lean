@@ -417,6 +417,21 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   | jccNot {m c l} : ops[m.pc]? = some (.Jcc c l) → m.condition c = some false →
       MachStep ops m m.adv
 
+/-- Every local step other than `Store` and `DivRem` keeps the memory. -/
+theorem MachStep.mem_eq_of_not_write {ops : List mach.MachOp} {m m' : MState}
+    (h : MachStep ops m m') (ns : ∀ r b off, ops[m.pc]? ≠ some (.Store r b off))
+    (nd : ∀ rem, ops[m.pc]? ≠ some (.DivRem rem)) : m'.mem = m.mem := by
+  cases h with
+  | store hop _ _ => exact absurd hop (ns _ _ _)
+  | storeF hop _ _ => exact absurd hop (ns _ _ _)
+  | divRem hop _ => exact absurd hop (nd _)
+  | floatNeg =>
+    simp only [MState.adv, MState.floatNeg]
+    split <;> rfl
+  | _ => first
+    | rfl
+    | simp [MState.adv, MState.set, MState.setFlags, MState.load64, MState.goto, MState.alu_mem]
+
 /-- No step changes the function's constants (`env`): they are fixed when the function is
 entered (`MachEv` switches them on call / return / tail edges). -/
 theorem MachStep.env_eq {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops m m') :
