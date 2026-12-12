@@ -58,7 +58,8 @@ def CoverageF0 : Prop :=
       ∃ rc : LiftResumable.ResumableCoverage core runtime folded lifted,
         rc.Entry start (State.initial s process call.args)
 
-/-- G2b (Front C): the booted entry pair agrees. -/
+/-- G2b (Front C): the booted entry pair agrees. The entry placement it builds must supply
+`FramePlacement.contextOrigin` (the reference context of the booted module, `LIFT-PLACEMENT-ORIGIN`). -/
 def EntryAgreeF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
