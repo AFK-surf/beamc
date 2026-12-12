@@ -131,6 +131,16 @@ theorem fragment_ok (s : Slice beamc_core.beam.BeamModule) (b : Bool) (u : Unit)
   | Ok u' => cases u'; exact hr
   | Err e => simp at h
 
+theorem narrow_ok (prog : BeamcCore.Lift.beam.BeamProgram) (p : ssa.SsaProgram) (b : Bool) (u : Unit)
+    (h : BeamcCore.Orch.ssa.program.check_narrow prog p b = ok (.Ok u)) :
+    BeamcCore.Lift.ssa.program.check_narrow prog p b = ok (.Ok ()) := by
+  unfold BeamcCore.Orch.ssa.program.check_narrow at h
+  rw [bind_eq_ok] at h
+  obtain ⟨r, hr, h⟩ := h
+  cases r with
+  | Ok u' => cases u'; exact hr
+  | Err e => simp at h
+
 theorem forall₂_append {α β : Type} {R : α → β → Prop} :
     ∀ {l1 l2 : List α} {m1 m2 : List β}, List.Forall₂ R l1 m1 → List.Forall₂ R l2 m2 →
       List.Forall₂ R (l1 ++ l2) (m1 ++ m2)
@@ -261,6 +271,14 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
       rename_i core
       simp only [branch_ok, bind_ok] at hy
       try simp only [lift, bind_ok] at hy
+      rw [bind_eq_ok] at hy
+      obtain ⟨rn, hrn, hy⟩ := hy
+      cases rn
+      case Err e => simp [branch_err, bind_ok, residual_err] at hy
+      rename_i un
+      simp only [branch_ok, bind_ok] at hy
+      have hnarrow := narrow_ok _ _ _ un hrn
+      try simp only [lift, bind_ok] at hy
       obtain ⟨hlen, hraw, hforall⟩ := hdec
       have hin : i.val = n.val := by omega
       split at hy
@@ -303,7 +321,7 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         have hopt : OptimizeStep mode w core core := by
           unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
         exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, hfrag⟩,
+          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, hfrag, hnarrow⟩,
           hextra, hfin⟩
       · rename_i hc
         rw [bind_eq_ok] at hy
@@ -336,7 +354,7 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
         have hopt : OptimizeStep mode w core optd := by
           unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
         exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, hfrag⟩,
+          ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, hfrag, hnarrow⟩,
           hextra, hfin⟩
     · intro x' hx
       simp only [lift, bind_ok] at hx
@@ -348,6 +366,12 @@ theorem step {I E O : Type} (inp : BeamcCore.Orch.RawModules I)
       rw [bind_eq_ok] at hx
       obtain ⟨r, -, hx⟩ := hx
       cases r
+      case Err e => simp [branch_err, bind_ok, residual_err] at hx
+      simp only [branch_ok, bind_ok] at hx
+      try simp only [lift, bind_ok] at hx
+      rw [bind_eq_ok] at hx
+      obtain ⟨rn, -, hx⟩ := hx
+      cases rn
       case Err e => simp [branch_err, bind_ok, residual_err] at hx
       simp only [branch_ok, bind_ok] at hx
       try simp only [lift, bind_ok] at hx

@@ -45,6 +45,16 @@ def ssa.program.lift_program (prog : BeamcCore.Lift.beam.BeamProgram) :
   | .Ok p => ok (.Ok p)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
+/-- `ssa::program::check_narrow` (Lift slice), the narrow certified build's checks after lifting;
+`CompileError` converted as for `lift_program`. -/
+def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
+    (lifted : BeamcCore.Opt.ssa.SsaProgram) (certified : Bool) :
+    Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
+  let r ← BeamcCore.Lift.ssa.program.check_narrow prog lifted certified
+  match r with
+  | .Ok u => ok (.Ok u)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
 /-- `opt::wf::check_program` (Opt stages): the read-only IR contract check, the one optimizer
 entry the certified build still runs. -/
 def opt.wf.check_program := BeamcCore.Opt.opt.wf.check_program

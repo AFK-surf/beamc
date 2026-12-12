@@ -38,7 +38,8 @@ fn gzip(raw: &[u8]) -> Vec<u8> {
 #[test]
 fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
-    let raws: Vec<Vec<u8>> = ["arith.beam", "data_ops.beam", "native_rec.beam", "proc_ring.beam"]
+    // The narrow certified build accepts only the F0 fragment (`ssa::program::check_narrow`).
+    let raws: Vec<Vec<u8>> = ["f0/f0.beam"]
         .iter()
         .map(|n| std::fs::read(root.join(n)).expect("fixture"))
         .collect();
@@ -63,9 +64,7 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
         }
     }
 
-    // A multi-module program, given in two different input orders and partly gzip-compressed:
-    // the driver inflates and orders canonically, so both builds are core's image on the
-    // canonically ordered plain inputs.
+    // A multi-module program, given in two different input orders and partly gzip-compressed.
     let clbg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clbg_fixtures");
     let multi: Vec<Vec<u8>> = [
         "binarytrees.beam",
@@ -85,11 +84,16 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     let forward: Vec<&[u8]> =
         multi.iter().enumerate().map(|(i, r)| if i == 2 { &zipped[..] } else { &r[..] }).collect();
     let backward: Vec<&[u8]> = forward.iter().rev().copied().collect();
+    // Outside the allowlist: the driver refuses it in either input order, fail-closed.
+    let _ = &canonical;
     for oracle in [true, false] {
-        let reference = core(&canonical, oracle);
-        let a = driver(&forward, oracle);
-        let b = driver(&backward, oracle);
-        results.push((a, b, reference));
+        for refs in [&forward, &backward] {
+            let refused = driver(refs, oracle);
+            assert!(
+                refused.as_ref().is_err_and(|e| e.contains("allowlist")),
+                "the narrow certified build refuses a program outside its allowlist: {refused:?}"
+            );
+        }
     }
 
     let dir = std::env::temp_dir().join(format!("beamc-certified-cas-{}", std::process::id()));
@@ -159,13 +163,13 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     // `core()` builds for Linux x86-64, and the CLI defaults to the host's target.
     let out_dir = std::env::temp_dir().join(format!("beamc-certified-cli-{}", std::process::id()));
     std::fs::create_dir_all(&out_dir).unwrap();
-    let obj = out_dir.join("arith.o");
+    let obj = out_dir.join("f0.o");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
         .env_remove("BEAMC_LINEAR_CHECK")
         .args(["--certified", "--target", "linux-x86_64"])
         .arg("-o")
         .arg(&obj)
-        .arg(root.join("arith.beam"))
+        .arg(root.join("f0/f0.beam"))
         .output()
         .expect("run beamc");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
