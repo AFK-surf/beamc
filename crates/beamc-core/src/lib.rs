@@ -272,6 +272,26 @@ mod certified_build_tests {
         }
     }
 
+    /// The narrow certified build refuses, fail-closed, a label reached by falling through
+    /// (`NO-FALLTHROUGH`): f0 with the `return` before a label replaced by an allowlisted `line`.
+    #[test]
+    fn certified_build_refuses_a_fallthrough_into_a_label() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("f0 is narrow");
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
+            .expect("a label after a return");
+        code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
+        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("fallthrough"), "{refused:?}");
+    }
+
     /// The narrow certified build refuses, fail-closed, a module with an instruction outside its
     /// allowlist.
     #[test]
