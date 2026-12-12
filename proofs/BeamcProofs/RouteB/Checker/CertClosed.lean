@@ -410,4 +410,48 @@ theorem cert_relocParts {input optimized : ssa.SsaProgram} (parts : CertParts in
   checked frame row own read := cert_checked parts nonempty' before same own read
   closed own step := cert_closed runtime parts.paired nonempty' ids before externalOut _ own step
 
+/-! ## Tables -/
+
+theorem certLayout_empty {input optimized : ssa.SsaProgram} {m : Nat}
+    (empty : moduleLayout input m = []) (pc : Nat) : certLayout input optimized m pc = pc := by
+  unfold certLayout
+  rw [show moduleLayout input m = [] from empty]
+  simp [relocPc]
+
+/-- **The tables of the lowered programs move with the map**: exports and closures relocate
+their code addresses, the atom table is the same. -/
+theorem cert_tables {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
+    {external : Exports} {source target : FullSsa.Program}
+    (before : programExt input external = some source)
+    (after : programExt optimized external = some target)
+    (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = []) :
+    target.exports = (certLayout input optimized).exports source.exports ∧
+      target.funs = (certLayout input optimized).closures source.funs ∧
+      target.atomTable = source.atomTable := by
+  have old := BeamcProofs.Opt.Extracted.CoreToFullSsa.programWith_tables
+    (member := BeamcProofs.Opt.Extracted.CoreToFullSsa.extMember) before
+  have new := BeamcProofs.Opt.Extracted.CoreToFullSsa.programWith_tables
+    (member := BeamcProofs.Opt.Extracted.CoreToFullSsa.extMember) after
+  refine ⟨?_, ?_, ?_⟩
+  · rw [new.2.2, old.2.2]
+    funext m n a
+    unfold PcLayout.exports
+    rw [parts.exportIds]
+    cases found : (programLink input).exportId m n a with
+    | some id =>
+      simp only [found]
+      rw [certLayout_findEntry parts.paired parts.nonempty m id]
+      cases findEntry (moduleLayout input m) id <;> rfl
+    | none =>
+      simp only [found]
+      cases ext : external m n a with
+      | function pc =>
+        simp only [ext]
+        rw [certLayout_empty (externalOut _ _ _ _ ext)]
+      | builtin => simp only [ext]
+      | undefined => simp only [ext]
+  · rw [new.2.1, old.2.1]
+    exact parts.closures
+  · rw [new.1, old.1, parts.shape]
+
 end BeamcProofs.RouteB.Checker.Placement

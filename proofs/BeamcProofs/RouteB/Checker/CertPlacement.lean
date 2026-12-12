@@ -28,14 +28,7 @@ open BeamcCore.Opt
 open BeamcProofs.Opt.FullPassSound (PcLayout SameFunctionHeader LinkedCallee)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc blockPc_pos)
 
-local elab "linkHelper%" helper:ident : term => do
-  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
-
-private abbrev placeFunctions := linkHelper% placeFunctions
-private abbrev moduleLayout := linkHelper% moduleLayout
-private abbrev findEntry := linkHelper% findEntry
-private abbrev calleeImpl := linkHelper% callee
+open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (placeFunctions moduleLayout findEntry)
 
 /-- The end of a placed function's code interval. -/
 def fend (x : ssa.SsaFunction × Nat) : Nat := blockPc x.1 x.2 x.1.blocks.val.length
@@ -364,7 +357,7 @@ theorem certLayout_callee {input optimized : ssa.SsaProgram}
     LinkedCallee (certLayout input optimized)
       ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink input).callee idFn)
       ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink optimized).callee idFn) := by
-  change LinkedCallee _ (calleeImpl input idFn) (calleeImpl optimized idFn)
+  change LinkedCallee _ (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.callee input idFn) (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.callee optimized idFn)
   let resolve (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Option (ssa.SsaFunction × Nat) := do
     if f.id.val ≠ idFn.val then none else
     let pc ← findEntry (moduleLayout p f.mod_atom.val) idFn
