@@ -30335,11 +30335,73 @@ def encode.verify.certified_kind (k : Std.U8) : Result Bool := do
   ok ((((k = encode.verify.STEP_OP) || (k = encode.verify.STEP_PRIM)) || (k =
     encode.verify.STEP_RT)) || (k = encode.verify.STEP_GROW_CALL))
 
+/-- [beamc_core::encode::verify::op_kind_ok]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.op_kind_ok
+  (prog : mach.PhysMachProgram) (fi : Std.Usize) (s : encode.verify.Step) :
+  Result Bool
+  := do
+  let i := alloc.vec.Vec.len prog.functions
+  if fi < i
+  then
+    let i1 ← lift (UScalar.cast .Usize s.first)
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.PhysMachFunction) prog.functions fi
+    let i2 := alloc.vec.Vec.len pmf.ops
+    if i1 < i2
+    then
+      let i3 ← lift (UScalar.cast .Usize s.first)
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+          pmf.ops i3
+      match mo with
+      | mach.MachOp.Label _ => ok (s.kind = encode.verify.STEP_OP)
+      | mach.MachOp.MovRR _ _ => ok true
+      | mach.MachOp.MovRI _ _ => ok true
+      | mach.MachOp.Load _ _ _ => ok true
+      | mach.MachOp.Store _ _ _ => ok true
+      | mach.MachOp.Lea _ _ _ => ok true
+      | mach.MachOp.AluRR _ _ _ => ok true
+      | mach.MachOp.AluRI _ _ _ => ok true
+      | mach.MachOp.MulOvf _ _ => ok true
+      | mach.MachOp.Shift _ _ _ => ok true
+      | mach.MachOp.CmpRR _ _ => ok true
+      | mach.MachOp.CmpRI _ _ => ok true
+      | mach.MachOp.SetCC _ _ => ok true
+      | mach.MachOp.Jmp _ => ok true
+      | mach.MachOp.Jcc _ _ => ok true
+      | mach.MachOp.DivRem _ => ok true
+      | mach.MachOp.CallFunc _ _ => ok true
+      | mach.MachOp.CallRt _ _ => ok (s.kind = encode.verify.STEP_RT)
+      | mach.MachOp.TailJmpFunc _ => ok true
+      | mach.MachOp.GrowStack _ => ok true
+      | mach.MachOp.FrameEnter _ => ok true
+      | mach.MachOp.FrameExit _ => ok true
+      | mach.MachOp.Ret => ok true
+      | mach.MachOp.Trap => ok true
+      | mach.MachOp.LeaSym _ _ => ok true
+      | mach.MachOp.PrimDesc _ _ => ok (s.kind = encode.verify.STEP_PRIM)
+      | mach.MachOp.CallInd _ _ => ok true
+      | mach.MachOp.TailJmpInd _ => ok true
+      | mach.MachOp.LoadIdx _ _ _ _ => ok true
+      | mach.MachOp.Bswap _ _ => ok true
+      | mach.MachOp.RorRI _ _ => ok true
+      | mach.MachOp.FloatBin _ _ _ _ => ok true
+      | mach.MachOp.FloatSqrt _ _ => ok true
+      | mach.MachOp.FloatNeg _ _ => ok true
+      | mach.MachOp.IntToFloat _ _ => ok true
+      | mach.MachOp.FloatToInt _ _ => ok true
+      | mach.MachOp.FloatCmp _ _ => ok true
+    else ok true
+  else ok true
+
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.verify.verify_encoded_layout_certified_loop0_loop0.body
+  (prog : mach.PhysMachProgram)
   (v : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) (fi : Std.Usize)
   (ok1 : Bool) (k : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
@@ -30355,9 +30417,10 @@ def encode.verify.verify_encoded_layout_certified_loop0_loop0.body
         encode.verify.Step) v1 k
     let b ← encode.verify.certified_kind s.kind
     let i1 ← lift (s.aux &&& 1#u8)
+    let b1 ← encode.verify.op_kind_ok prog fi s
     let k1 ← k + 1#usize
-    ok (cont (ok1 && (((b && (s.count = 1#u32)) && (s.out =
-      encode.verify.OUT_NONE)) && (i1 = 0#u8)), k1))
+    ok (cont (ok1 && ((((b && (s.count = 1#u32)) && (s.out =
+      encode.verify.OUT_NONE)) && (i1 = 0#u8)) && b1), k1))
   else ok (done ok1)
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop 1:
@@ -30365,14 +30428,15 @@ def encode.verify.verify_encoded_layout_certified_loop0_loop0.body
     Visibility: public -/
 @[rust_loop]
 def encode.verify.verify_encoded_layout_certified_loop0_loop0
+  (prog : mach.PhysMachProgram)
   (v : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) (ok1 : Bool)
   (fi : Std.Usize) (k : Std.Usize) :
   Result Bool
   := do
   loop
     (fun (ok2, k1) =>
-      encode.verify.verify_encoded_layout_certified_loop0_loop0.body v fi ok2
-      k1)
+      encode.verify.verify_encoded_layout_certified_loop0_loop0.body prog v fi
+      ok2 k1)
     (ok1, k)
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 0:
@@ -30380,7 +30444,8 @@ def encode.verify.verify_encoded_layout_certified_loop0_loop0
     Visibility: public -/
 @[rust_loop_body]
 def encode.verify.verify_encoded_layout_certified_loop0.body
-  (w : encode.EncodeWitness) (ok1 : Bool) (fi : Std.Usize) :
+  (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (ok1 : Bool)
+  (fi : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) ((alloc.vec.Vec (alloc.vec.Vec
     encode.verify.Step)) × encode.prim_table.PrimTable × Bool))
   := do
@@ -30388,8 +30453,8 @@ def encode.verify.verify_encoded_layout_certified_loop0.body
   if fi < i
   then
     let ok2 ←
-      encode.verify.verify_encoded_layout_certified_loop0_loop0 w.steps ok1 fi
-        0#usize
+      encode.verify.verify_encoded_layout_certified_loop0_loop0 prog
+        w.steps ok1 fi 0#usize
     let fi1 ← fi + 1#usize
     ok (cont (ok2, fi1))
   else ok (done (w.steps, w.prims, ok1))
@@ -30399,13 +30464,14 @@ def encode.verify.verify_encoded_layout_certified_loop0.body
     Visibility: public -/
 @[rust_loop]
 def encode.verify.verify_encoded_layout_certified_loop0
-  (w : encode.EncodeWitness) (ok1 : Bool) (fi : Std.Usize) :
+  (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (ok1 : Bool)
+  (fi : Std.Usize) :
   Result ((alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) ×
     encode.prim_table.PrimTable × Bool)
   := do
   loop
     (fun (ok2, fi1) => encode.verify.verify_encoded_layout_certified_loop0.body
-      w ok2 fi1)
+      prog w ok2 fi1)
     (ok1, fi)
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]:
@@ -30419,7 +30485,7 @@ def encode.verify.verify_encoded_layout_certified
     (Std.U32 × Bool)))) BeamcCore.Opt.CompileError)
   := do
   let (v, pt, ok1) ←
-    encode.verify.verify_encoded_layout_certified_loop0 w true 0#usize
+    encode.verify.verify_encoded_layout_certified_loop0 prog w true 0#usize
   if ok1
   then encode.verify.verify_encoded_layout prog out { steps := v, prims := pt }
   else
