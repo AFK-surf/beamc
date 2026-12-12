@@ -35,9 +35,9 @@ use crate::abi::{
 use crate::abi_names::native_thunk::{NativeThunk, LEAF_MAX_FRAME_NO_GROW};
 use crate::lower_rt::{LowFunction, Liveness};
 use crate::mach::{
-    csr_regs, AluOp, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, NO_SAFEPOINT,
+    csr_regs, AluOp, Cond, LocTable, MachOp, PhysMachFunction, RegInfo, RtSym, NO_SAFEPOINT,
 };
-use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{CallConv, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::witness::PhysLoc;
 use crate::Target;
 use alloc::vec::Vec;
@@ -71,6 +71,8 @@ pub enum Flags {
     Probe,
     /// After `CmpRI CRET, 0` with `CRET` = the call result.
     CretZero,
+    /// After `CmpRI R(0), THE_NON_VALUE` with `R(0)` = the call result.
+    ResNonValue,
 }
 
 #[derive(Debug, Clone)]
@@ -429,7 +431,33 @@ impl Mx {
         let at = target_or(t, n, b);
         let li = self.lv.live_in(at);
         let live = merge_live(uses, li, t < n);
-        not_defined_from(f, b, k, &live)
+        // Backwards over the instructions from `k` on: a BIF call reads its arguments, and on
+        // a fail label everything live at the label is live at the call.
+        let instrs = &f.blocks[b].instrs;
+        let mut out = live;
+        let mut j = instrs.len();
+        while j > k {
+            j -= 1;
+            let mut one = Vec::new();
+            match &instrs[j] {
+                SsaInstr::CallBif { dst, .. } => one.push(*dst),
+                ins => {
+                    if let Some((d, _)) = const_word(f, ins) {
+                        one.push(d);
+                    }
+                }
+            }
+            out = minus_sorted(&out, &one);
+            if let SsaInstr::CallBif { args, exc, .. } = &instrs[j] {
+                out = crate::lower_rt::union_sorted(&out, &args_sorted(args));
+                if let Some(l) = exc {
+                    if (l.0 as usize) < n {
+                        out = crate::lower_rt::union_sorted(&out, self.lv.live_in(l.0 as usize));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Where the state keeps `v`: an immediate for a constant, else its home, a GPR, a slot.
@@ -994,6 +1022,10 @@ impl Mx {
     /// Marks the value a safepoint root holds as seen; false when the root does not hold a
     /// term word.
     fn mark_root(&mut self, f: &SsaFunction, st: &AState, root: crate::abi::StackMapRoot) -> bool {
+        // The saved-CSR mask is the row's frame metadata (R-GC-CSR), not a location.
+        if root.loc_kind == GcLocKind::SavedCsrMask {
+            return true;
+        }
         if root.root_kind != GcRootKind::TaggedTerm {
             return false;
         }
@@ -1312,6 +1344,27 @@ impl Mx {
                 Ok(())
             }
             Pat::Edge => self.edge(low, mf, w, site),
+            Pat::BindResult => {
+                let dst = match &low.ssa.blocks[site.b as usize].instrs[site.k as usize] {
+                    SsaInstr::CallBif { dst, .. } => *dst,
+                    _ => return Err(fail("result binding for a non-BIF instruction", w)),
+                };
+                let mut i = 0;
+                while i < w.st.regs.len() {
+                    if w.st.regs[i] == Av::Res {
+                        w.st.regs[i] = Av::Val(dst.0);
+                    }
+                    i += 1;
+                }
+                let mut j = 0;
+                while j < w.st.slots.len() {
+                    if w.st.slots[j] == Av::Res {
+                        w.st.slots[j] = Av::Val(dst.0);
+                    }
+                    j += 1;
+                }
+                Ok(())
+            }
             _ => {
                 self.settle(mf, w)?;
                 let at = w.pc;
@@ -1328,6 +1381,8 @@ impl Mx {
                 }
                 // Encoder expansions of fixed ops may use the scratch registers.
                 self.drop_scratch(&mut w.st);
+                // A fixed op ends the moves that belong to the next row (`record`).
+                self.ovr_st = None;
                 let r = self.fixed(low, mf, atoms, w, p, &op, site, flags_in);
                 w.pc = at + 1;
                 r
@@ -1551,6 +1606,64 @@ impl Mx {
                 w.st.flags = Flags::CretZero;
                 Ok(())
             }
+            (Pat::CmpResNonValue, MachOp::CmpRI { a, imm }) => {
+                let r0 = self.ri.rets[0];
+                if *a != r0 || *imm as i64 as u64 != TERM_THE_NON_VALUE || w.st.regs[r0 as usize] != Av::Res {
+                    return Err(fail("result test on the wrong register or value", w));
+                }
+                w.st.flags = Flags::ResNonValue;
+                Ok(())
+            }
+            (Pat::JccExc, MachOp::Jcc { cond, label }) => {
+                if *cond != Cond::Eq || flags_in != Flags::ResNonValue {
+                    return Err(fail("exception branch with a wrong condition", w));
+                }
+                let edge = match &f.blocks[site.b as usize].instrs[site.k as usize] {
+                    SsaInstr::CallBif { exc, .. } => *exc,
+                    _ => return Err(fail("exception branch for a non-BIF instruction", w)),
+                };
+                let mut taken = w.st.clone();
+                taken.flags = Flags::None;
+                taken.regs[self.ri.rets[0] as usize] = Av::Imm(TERM_THE_NON_VALUE);
+                let l = *label as usize;
+                match edge {
+                    Some(bb) => {
+                        // `{f,L}`: the failure jumps to `L`'s label with no arguments.
+                        if l != bb.0 as usize || l >= f.blocks.len() || !self.is_labelled(l) {
+                            return Err(fail("fail-label branch to the wrong block", w));
+                        }
+                        if !self.contract_holds(low, &taken, l, &[]) {
+                            return Err(fail("block-entry contract does not hold on a fail edge", w));
+                        }
+                        Ok(())
+                    }
+                    None => {
+                        if l < f.blocks.len() || l >= self.label_at.len() || self.label_at[l] == NONE {
+                            return Err(fail("cold branch to a block or unbound label", w));
+                        }
+                        let mut cw = Walk {
+                            pc: self.label_at[l] as usize,
+                            st: taken,
+                            b: w.b,
+                            k: w.k,
+                            hops: 0,
+                            rejoin: NONE,
+                            join_state: None,
+                            done: false,
+                            fall: NONE,
+                            follow: true,
+                        };
+                        self.steps += (64 + cw.st.slots.len()) as u64;
+                        self.covered[cw.pc] = true;
+                        cw.pc += 1;
+                        self.run_template(low, mf, atoms, &mut cw, Form::ColdPropagate, site)?;
+                        if !cw.done {
+                            return Err(fail("propagation fragment does not return", w));
+                        }
+                        Ok(())
+                    }
+                }
+            }
             (Pat::RetOperand, MachOp::Ret) => {
                 let v = match &f.blocks[site.b as usize].term {
                     SsaTerm::Return(vs) => {
@@ -1665,6 +1778,37 @@ impl Mx {
         Ok(())
     }
 
+    /// Each argument register at the call (op `pc`) was filled, through the row's moves, from
+    /// the argument's location in the row's certificate entry. The certificate keeps one
+    /// location per value, so an argument read from a second copy (a register that still
+    /// holds a value whose recorded location is its home slot) cannot be certified.
+    fn args_from_row(&self, mf: &PhysMachFunction, site: Site, args: &[ValId], pc: usize) -> bool {
+        use crate::mach_verify::cert::{arch_of, moves_src, src_of_vloc, Src};
+        let i = self.row_base[site.b as usize] as usize + site.k as usize;
+        if i >= self.cert_rows.len() || self.cert_rows[i].op_at == NONE {
+            return false;
+        }
+        let a = arch_of(self.target);
+        let from = self.cert_rows[i].op_at as usize;
+        let mut ok = 2 + args.len() <= a.c_args.len();
+        let mut j = 0;
+        while ok && j < args.len() {
+            let got = moves_src(&a, &mf.ops, from, pc, Src::Reg(a.c_args[2 + j]));
+            let mut found = false;
+            let locs = &self.cert_rows[i].loc;
+            let mut e = 0;
+            while e < locs.len() {
+                if locs[e].id == args[j].0 && src_of_vloc(locs[e].loc) == got {
+                    found = true;
+                }
+                e += 1;
+            }
+            ok = found;
+            j += 1;
+        }
+        ok
+    }
+
     /// The runtime contract's precondition at a call.
     fn sync(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &Walk, s: Sync, site: Site, sp: u32) -> Result<(), Fail> {
         let f = &low.ssa;
@@ -1692,13 +1836,26 @@ impl Mx {
                 self.safepoint(low, mf, w, site.b, nk, sp)
             }
             Sync::BifDirect => {
-                let (m, fu, args) = match &f.blocks[site.b as usize].term {
-                    SsaTerm::TailCallBif {
-                        mod_atom,
-                        fun_atom,
-                        args,
-                    } => (*mod_atom, *fun_atom, args),
-                    _ => return Err(fail("BIF call for a non-BIF terminator", w)),
+                let at_instr = site.k < nk;
+                let (m, fu, args) = if at_instr {
+                    match &f.blocks[site.b as usize].instrs[site.k as usize] {
+                        SsaInstr::CallBif {
+                            mod_atom,
+                            fun_atom,
+                            args,
+                            ..
+                        } => (*mod_atom, *fun_atom, args),
+                        _ => return Err(fail("BIF call for a non-BIF instruction", w)),
+                    }
+                } else {
+                    match &f.blocks[site.b as usize].term {
+                        SsaTerm::TailCallBif {
+                            mod_atom,
+                            fun_atom,
+                            args,
+                        } => (*mod_atom, *fun_atom, args),
+                        _ => return Err(fail("BIF call for a non-BIF terminator", w)),
+                    }
                 };
                 let key = match direct_key(atoms, m, fu, args.len()) {
                     Some(k) => k,
@@ -1713,7 +1870,10 @@ impl Mx {
                 if !self.args_in_regs(st, args, 2) {
                     return Err(fail("BIF argument not in its register", w));
                 }
-                self.safepoint(low, mf, w, site.b, nk, sp)
+                if at_instr && !self.args_from_row(mf, site, args, w.pc) {
+                    return Err(fail(SECOND_COPY, w));
+                }
+                self.safepoint(low, mf, w, site.b, if at_instr { site.k } else { nk }, sp)
             }
             Sync::Mfa => {
                 let (m, fu, n) = match &f.blocks[site.b as usize].term {
@@ -1854,7 +2014,7 @@ impl Mx {
     fn walk_instr(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, b: usize, k: usize) -> Result<(), Fail> {
         w.k = k as u32;
         self.record(low, w, b, k);
-        let form = match classify_instr(&low.ssa, &low.ssa.blocks[b].instrs[k]) {
+        let form = match classify_instr(&low.ssa, atoms, &low.ssa.blocks[b].instrs[k]) {
             Some(fm) => fm,
             None => return Err(fail("instruction outside the table", w)),
         };
@@ -2023,24 +2183,13 @@ fn merge_live(uses: Vec<ValId>, li: &[ValId], jumps: bool) -> Vec<ValId> {
     }
 }
 
-/// The values of `live` that no instruction of block `b` from `k` on defines.
-fn not_defined_from(f: &SsaFunction, b: usize, k: usize, live: &[ValId]) -> Vec<ValId> {
-    let instrs = &f.blocks[b].instrs;
+/// `a` without the values of `b`.
+fn minus_sorted(a: &[ValId], b: &[ValId]) -> Vec<ValId> {
     let mut out = Vec::new();
     let mut i = 0;
-    while i < live.len() {
-        let mut defined_later = false;
-        let mut j = k;
-        while j < instrs.len() {
-            if let Some((d, _)) = const_word(f, &instrs[j]) {
-                if d == live[i] {
-                    defined_later = true;
-                }
-            }
-            j += 1;
-        }
-        if !defined_later {
-            out.push(live[i]);
+    while i < a.len() {
+        if !b.contains(&a[i]) {
+            out.push(a[i]);
         }
         i += 1;
     }
@@ -2179,6 +2328,8 @@ fn head_kind_matches(p: Pat, op: &MachOp) -> bool {
         | (Pat::CallRt(..), MachOp::CallRt { .. })
         | (Pat::CallThunk(..), MachOp::CallFunc { .. })
         | (Pat::CmpCretZero, MachOp::CmpRI { .. })
+        | (Pat::CmpResNonValue, MachOp::CmpRI { .. })
+        | (Pat::JccExc, MachOp::Jcc { .. })
         | (Pat::GrowStack, MachOp::GrowStack { .. })
         | (Pat::JmpRejoin, MachOp::Jmp { .. })
         | (Pat::RetOperand, MachOp::Ret)
@@ -2230,12 +2381,12 @@ fn all_straight(instrs: &[SsaInstr]) -> bool {
 }
 
 /// First instruction outside the table (`instrs.len()` when none).
-fn first_unclassified(f: &SsaFunction, instrs: &[SsaInstr]) -> usize {
+fn first_unclassified(f: &SsaFunction, atoms: &[alloc::string::String], instrs: &[SsaInstr]) -> usize {
     let n = instrs.len();
     let mut bad = n;
     let mut k = 0;
     while k < n {
-        let none = classify_instr(f, &instrs[k]).is_none();
+        let none = classify_instr(f, atoms, &instrs[k]).is_none();
         if none & (bad == n) {
             bad = k;
         }
@@ -2255,6 +2406,35 @@ fn forward_straight_block(f: &SsaFunction, b: usize) -> bool {
     ok && fwd
 }
 
+/// Block `b` is a plain fail label, not an exception landing (fail-closed superset of
+/// `CoreToFullSsaExt.handlerAt b = none`): its first instruction after the leading runtime
+/// checks reads no exception, and a block with no such instruction does not just jump on (a
+/// try trampoline).
+pub fn fail_label_block(f: &SsaFunction, b: usize) -> bool {
+    if b >= f.blocks.len() {
+        return false;
+    }
+    let instrs = &f.blocks[b].instrs;
+    let mut k = 0;
+    while k < instrs.len() && matches!(instrs[k], SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. }) {
+        k += 1;
+    }
+    if k < instrs.len() {
+        !matches!(
+            instrs[k],
+            SsaInstr::Prim {
+                op: PrimOp::GetException | PrimOp::CatchValue,
+                ..
+            }
+        )
+    } else {
+        !matches!(f.blocks[b].term, SsaTerm::Jump { .. })
+    }
+}
+
+/// Coverage limit (`args_from_row`): reported as `Uncovered` (`linear::mismatch`).
+pub const SECOND_COPY: &str = "BIF argument read from a second copy of a value";
+
 /// The F0 form of an instruction (`None`: outside the table).
 /// Continue the walk into the unlabelled block it falls into.
 fn fall_into(w: &mut Walk) {
@@ -2264,8 +2444,31 @@ fn fall_into(w: &mut Walk) {
     w.done = false;
 }
 
-pub fn classify_instr(f: &SsaFunction, ins: &SsaInstr) -> Option<Form> {
+pub fn classify_instr(f: &SsaFunction, atoms: &[alloc::string::String], ins: &SsaInstr) -> Option<Form> {
     match ins {
+        SsaInstr::CallBif {
+            dst,
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+        } => {
+            let n = args.len();
+            let edge_ok = match exc {
+                None => true,
+                Some(bb) => fail_label_block(f, bb.0 as usize),
+            };
+            if edge_ok
+                && f.val_types[dst.0 as usize] == ValType::Term
+                && all_term(f, args)
+                && direct_key(atoms, *mod_atom, *fun_atom, n).is_some()
+                && !inline_bif(atoms, *mod_atom, *fun_atom, n)
+            {
+                Some(Form::CallBifDirect)
+            } else {
+                None
+            }
+        }
         SsaInstr::Line { .. } => Some(Form::Line),
         SsaInstr::RedsCheck { cost } => {
             if *cost <= 4095 {
@@ -2504,7 +2707,7 @@ fn block_covered(
     nargs: usize,
     b: usize,
 ) -> bool {
-    first_unclassified(f, &f.blocks[b].instrs) == f.blocks[b].instrs.len()
+    first_unclassified(f, atoms, &f.blocks[b].instrs) == f.blocks[b].instrs.len()
         && classify_term(f, atoms, funcs, mctx, nargs, &f.blocks[b].term).is_some()
 }
 
@@ -2517,7 +2720,7 @@ fn block_uncovered(
     b: usize,
 ) -> Option<&'static str> {
     let n = f.blocks[b].instrs.len();
-    let bad = first_unclassified(f, &f.blocks[b].instrs);
+    let bad = first_unclassified(f, atoms, &f.blocks[b].instrs);
     if bad < n {
         Some(instr_name(&f.blocks[b].instrs[bad]))
     } else if classify_term(f, atoms, funcs, mctx, nargs, &f.blocks[b].term).is_none() {

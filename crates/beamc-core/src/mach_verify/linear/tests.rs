@@ -356,8 +356,9 @@ fn every_template_is_exercised() {
         // `cold_grow` needs a frame beyond the leaf limit; `tail_bif_direct` a whitelisted
         // builtin with a direct key (none in F0 yet).
         let l = super::table::form_label(k);
-        // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
-        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" {
+        // `tail_direct` is exercised by `local_tail_calls_are_accepted`, `call_bif_direct` by
+        // `bif_calls_are_accepted`.
+        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "call_bif_direct" {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -1013,6 +1014,65 @@ fn tail_program() -> LowProgram {
     program_of(&[f0, f1, f2])
 }
 
+/// `erlang:length/1` (a direct-BIF key, not inlined) called mid-block:
+/// `f0(x) -> length(x)`, `f1(x) -> _ = length(x), x` (`x` live across the call), and
+/// `f2(x) -> length(x)` with a fail label `{f,L}` where `L` returns `x`.
+fn bif_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let call = |exc: Option<BlockId>| SsaInstr::CallBif {
+        dst: ValId(1),
+        mod_atom: 1,
+        fun_atom: 4,
+        args: vec![ValId(0)],
+        exc,
+    };
+    let f0 = func(
+        0,
+        vec![ValId(0)],
+        2,
+        vec![block(0, vec![ValId(0)], vec![reds.clone(), call(None)], SsaTerm::Return(vec![ValId(1)]))],
+    );
+    let f1 = func(
+        1,
+        vec![ValId(0)],
+        2,
+        vec![block(0, vec![ValId(0)], vec![reds.clone(), call(None)], SsaTerm::Return(vec![ValId(0)]))],
+    );
+    let f2 = func(
+        2,
+        vec![ValId(0)],
+        2,
+        vec![
+            block(0, vec![ValId(0)], vec![reds, call(Some(BlockId(1)))], SsaTerm::Return(vec![ValId(1)])),
+            block(1, vec![], vec![], SsaTerm::Return(vec![ValId(0)])),
+        ],
+    );
+    program_of(&[f0, f1, f2])
+}
+
+#[test]
+fn bif_calls_are_accepted() {
+    let prog = bif_program();
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            match linear_check(&prog, i, t, &mf, &no_mctx(&prog)) {
+                LinearVerdict::Accepted(st) => {
+                    assert!(st.uses[super::table::form_index(super::table::Form::CallBifDirect)] == 1, "fn {i} on {t:?}");
+                }
+                other => panic!("fn {i} on {t:?}: {other:?}\n{:?}\n{:?}", mf.ops, mf.safepoints),
+            }
+            let mut cert = None;
+            let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+            if v.accepted() {
+                let c = cert.expect("certificate");
+                let r = crate::mach_verify::cert::check_func_cert(&prog, i, t, &mf, &c);
+                assert_eq!(r, Ok(()), "fn {i} on {t:?}\n{:?}\n{:?}", mf.ops, c);
+            }
+        }
+    }
+}
+
 #[test]
 fn local_tail_calls_are_accepted() {
     let prog = tail_program();
@@ -1115,7 +1175,7 @@ fn tail_calls_beyond_the_argument_registers_are_uncovered() {
 #[test]
 fn certificates_of_accepted_functions_check() {
     use crate::mach_verify::cert::check_func_cert;
-    for prog in [program(), tail_program()] {
+    for prog in [program(), tail_program(), bif_program()] {
         for t in TARGETS {
             for i in 0..prog.functions.len() {
                 let mf = select(&prog, i, t);
@@ -1139,7 +1199,7 @@ fn certificates_of_accepted_functions_check() {
 fn tampered_certificates_are_rejected() {
     use crate::mach_verify::cert::{check_func_cert, VLoc, NONE};
     let mut tried = 0;
-    for prog in [program(), tail_program()] {
+    for prog in [program(), tail_program(), bif_program()] {
         for t in TARGETS {
             for i in 0..prog.functions.len() {
                 let mf = select(&prog, i, t);
@@ -1193,7 +1253,7 @@ fn tampered_certificates_are_rejected() {
 fn strict_check_refuses_a_tampered_certificate() {
     use crate::mach_verify::cert::NONE;
     let mut tried = 0;
-    for prog in [program(), tail_program()] {
+    for prog in [program(), tail_program(), bif_program()] {
         for t in TARGETS {
             for i in 0..prog.functions.len() {
                 let mf = select(&prog, i, t);

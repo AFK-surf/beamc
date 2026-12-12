@@ -81,9 +81,13 @@ pub enum Form {
     /// left, `TailJmpFunc callee`. (The self call the selector compiles as a loop back to block
     /// 0, `Jmp 0`, is outside the table: `classify_tail_direct`.)
     TailDirect,
+    /// `CallBif { dst, m, f, args, edge }` with a direct-BIF key that is not inlined, `edge`
+    /// none (exception propagates) or a fail label (`{f,L}`: the BIF's failure jumps to `L`).
+    /// The call result is `dst` from the next row on.
+    CallBifDirect,
 }
 
-pub const FORM_COUNT: usize = 13;
+pub const FORM_COUNT: usize = 14;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -100,6 +104,7 @@ pub fn form_index(f: Form) -> usize {
         Form::ColdYield => 10,
         Form::ColdPropagate => 11,
         Form::TailDirect => 12,
+        Form::CallBifDirect => 13,
     }
 }
 
@@ -117,7 +122,8 @@ pub fn form_label(i: usize) -> &'static str {
         9 => "cold_grow",
         10 => "cold_yield",
         11 => "cold_propagate",
-        _ => "tail_direct",
+        12 => "tail_direct",
+        _ => "call_bif_direct",
     }
 }
 
@@ -181,6 +187,14 @@ pub enum Pat {
     CallThunk(Thunk, Sync),
     /// `CmpRI CRET, 0`.
     CmpCretZero,
+    /// `CmpRI R(0), THE_NON_VALUE` with `R(0)` = the call result.
+    CmpResNonValue,
+    /// `Jcc Eq, L` after `CmpResNonValue`: `L` is `cold_propagate` (no edge) or the label of the
+    /// instruction's fail-label block, entered with no arguments (its contract holds on the
+    /// taken state, where the result is `THE_NON_VALUE` and not bound).
+    JccExc,
+    /// No code: from here `R(0)` (the call result) is the instruction's destination.
+    BindResult,
     /// `GrowStack { g }`, `g >= FRAME`: preserves `A(*)`, `X(*)`, `CTX` and callee-saved.
     GrowStack,
     /// `Jmp L` back into the hot code (ends a cold fragment).
@@ -380,6 +394,17 @@ pub static TABLE: [Template; FORM_COUNT] = [
         ],
         note: "at jump: func = callee, A(i) ~ arg i (n <= #A), CTX pinned, frame left, unsaved CSRs intact",
     },
+    Template {
+        form: Form::CallBifDirect,
+        elems: &[
+            e(Pat::Moves),
+            e(Pat::CallThunk(Thunk::CallBifDirect, Sync::BifDirect)),
+            e(Pat::CmpResNonValue),
+            e(Pat::JccExc),
+            e(Pat::BindResult),
+        ],
+        note: "at call: A(0)=CTX (AArch64), A(1)=key(m,f,n), A(2+i) ~ arg i, roots; R(0) = THE_NON_VALUE -> cold_propagate (no edge) or E(L) (fail label, no arguments); after: R(0) ~ dst",
+    },
 ];
 
 /// Frame slots the runtime row behind a call pattern writes (MachEv `writtenSlots`). Every
@@ -425,6 +450,9 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::CallThunk(Thunk::CallBifDirect, _) => "CallFunc CallBifDirect sp",
         Pat::CallThunk(Thunk::ApplyMfaPacked, _) => "CallFunc ApplyMfaPacked sp",
         Pat::CmpCretZero => "CmpRI CRET,0",
+        Pat::CmpResNonValue => "CmpRI R(0),THE_NON_VALUE",
+        Pat::JccExc => "Jcc Eq -> cold_propagate | fail label",
+        Pat::BindResult => "(R(0) is dst)",
         Pat::GrowStack => "GrowStack g (g >= FRAME)",
         Pat::JmpRejoin => "Jmp back",
         Pat::RetOperand => "Ret [R(0) ~ v]",

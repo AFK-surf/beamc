@@ -237,7 +237,7 @@ pub fn table_uncovered_all(
     }
     for blk in &f.blocks {
         for ins in &blk.instrs {
-            if classify_instr(f, ins).is_none() {
+            if classify_instr(f, &low.atom_table, ins).is_none() {
                 add(instr_name(ins));
             }
         }

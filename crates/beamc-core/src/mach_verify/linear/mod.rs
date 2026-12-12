@@ -75,6 +75,11 @@ impl LinearVerdict {
 }
 
 fn mismatch(e: Fail) -> LinearVerdict {
+    // A coverage limit found during the walk (the selection is fine, the certificate format
+    // cannot express it): outside the fragment, not a disagreement.
+    if crate::beam::keys::cmp_bytes(e.why.as_bytes(), matcher::SECOND_COPY.as_bytes()) == 0 {
+        return LinearVerdict::Uncovered(matcher::SECOND_COPY);
+    }
     LinearVerdict::Mismatch {
         why: e.why,
         pc: e.pc,

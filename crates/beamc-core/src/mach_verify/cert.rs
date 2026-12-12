@@ -23,7 +23,7 @@ use crate::abi::{
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
 use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, A64_CSR, X86_CSR};
-use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{CallConv, PrimOp, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::Target;
 
 /// No boundary / no return point.
@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 58] = [
+const WHY: [&str; 77] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -134,6 +134,25 @@ const WHY: [&str; 58] = [
     "entry",
     "frame fits",
     "ops fit",
+    "callBif: no direct-BIF key",
+    "callBif: result not Term or too many arguments",
+    "callBif: no exception branch",
+    "callBif: not the CallBifDirect thunk",
+    "callBif: key not in A(1)",
+    "callBif: argument not in its register",
+    "callBif: no safepoint",
+    "callBif: call certificate",
+    "callBif: no next row",
+    "callBif: value not carried across the call",
+    "callBif: no cold_propagate",
+    "callBif: cold_propagate shape",
+    "callBif: not a plain fail label",
+    "callBif: fail label row",
+    "callBif: fail label position",
+    "callBif: value not carried to the fail label",
+    "callBif: result test",
+    "callBif: next row position",
+    "callBif: moves",
 ];
 
 /// The text of reason code `why`.
@@ -709,6 +728,202 @@ fn const_dst(ins: &SsaInstr) -> Option<ValId> {
         | SsaInstr::ConstNil { dst } => Some(*dst),
         _ => None,
     }
+}
+
+/// The value an instruction row defines for the next row (`flowInstr`): a constant's or a
+/// BIF call's destination.
+fn row_dst(ins: &SsaInstr) -> Option<ValId> {
+    match ins {
+        SsaInstr::CallBif { dst, .. } => Some(*dst),
+        _ => const_dst(ins),
+    }
+}
+
+/// Block `b` is a plain fail label, not an exception landing: a fail-closed superset of
+/// `CoreToFullSsaExt.handlerAt f b = none`. Its first instruction after the leading runtime
+/// checks reads no exception, and a block without one does not end in a `Jump` (a try
+/// trampoline).
+fn fail_label_block(f: &SsaFunction, b: usize) -> bool {
+    if b >= f.blocks.len() {
+        return false;
+    }
+    let instrs = &f.blocks[b].instrs;
+    let mut k = 0;
+    let mut skipping = true;
+    while skipping && k < instrs.len() {
+        match &instrs[k] {
+            SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } => k += 1,
+            _ => skipping = false,
+        }
+    }
+    if k < instrs.len() {
+        !matches!(
+            &instrs[k],
+            SsaInstr::Prim { op: PrimOp::GetException, .. } | SsaInstr::Prim { op: PrimOp::CatchValue, .. }
+        )
+    } else {
+        !matches!(&f.blocks[b].term, SsaTerm::Jump { .. })
+    }
+}
+
+/// `CallBifRowOk` (`CallBif.lean`): `call_bif_direct` (`Moves; CallFunc CallBifDirect; CmpRI
+/// R(0),THE_NON_VALUE; Jcc Eq -> cold_propagate | L`), for `CallBif dst m f args edge` with a
+/// direct-BIF key and `edge` none or a fail label. At the call `A(1)` is the key and `A(2+j)`
+/// argument `j`; every value live at the next row (other than `dst`, which is the result in
+/// `R(0)` there) and, on a fail edge, at `L`'s first row survives the call (`call_safe`) from
+/// its location here; without an edge the taken branch returns `THE_NON_VALUE`.
+fn callbif_row(fx: &Fx, prog: &LowProgram, i: usize, ins: &SsaInstr) -> Result<(), u16> {
+    let (dst, m, fu, args, edge) = match ins {
+        SsaInstr::CallBif {
+            dst,
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+        } => (*dst, *mod_atom, *fun_atom, args, *exc),
+        _ => return Err(59),
+    };
+    let key = match crate::mach_verify::linear::matcher::direct_key(&prog.atom_table, m, fu, args.len()) {
+        Some(key) => key,
+        None => return Err(59),
+    };
+    if !fx.ty_is(dst, ValType::Term) || args.len() + 2 > fx.a.c_args.len() {
+        return Err(60);
+    }
+    let k = fx.op_at(i) as usize;
+    let mend = moves_end(&fx.mf.ops, k);
+    let thunk_ok = match fx.op(mend) {
+        Some(MachOp::CallFunc { func, .. }) => func == NativeThunk::CallBifDirect.func_id(),
+        _ => false,
+    };
+    let ret = fx.a.ret;
+    let cmp_ok = matches!(fx.op(mend + 1), Some(MachOp::CmpRI { a, imm }) if a == ret && imm as i64 as u64 == TERM_THE_NON_VALUE);
+    let label = match fx.op(mend + 2) {
+        Some(MachOp::Jcc { cond: Cond::Eq, label }) => label,
+        _ => return Err(61),
+    };
+    let next_ok = fx.op_at(i + 1) == (mend + 3) as u32;
+    if !thunk_ok {
+        return Err(62);
+    }
+    if !cmp_ok {
+        return Err(75);
+    }
+    if !next_ok {
+        return Err(76);
+    }
+    if !fx.moves_ok(k, mend) {
+        return Err(77);
+    }
+    let a1 = fx.a.c_args[1];
+    if fx.msrc(k, mend, Src::Reg(a1)) != Src::Imm(key as u64) {
+        return Err(63);
+    }
+    let mut j = 0;
+    let mut args_ok = true;
+    while j < args.len() {
+        let here = match fx.loc(i, args[j].0) {
+            Some(l) => fx.msrc(k, mend, Src::Reg(fx.a.c_args[2 + j])) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.ty_is(args[j], ValType::Term) && here) {
+            args_ok = false;
+        }
+        j += 1;
+    }
+    if !args_ok {
+        return Err(64);
+    }
+    let rs = match roots_after(fx, mend + 1) {
+        Some(sp) => &fx.mf.safepoints[sp].roots,
+        None => return Err(65),
+    };
+    if !(call_cert(fx, mend, rt_align(&fx.a)) && roots_in_frame(fx) && ra_frame(fx)) {
+        return Err(66);
+    }
+    // The next row: `dst` in `R(0)`, every other value carried across the call.
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return Err(67),
+    };
+    if !across_ok(fx, i, k, mend, rs, &r2.loc, Some(dst)) {
+        return Err(68);
+    }
+    match edge {
+        None => {
+            // `cold_propagate` on the taken branch (`R(0)` already `THE_NON_VALUE`).
+            let cold = fx.label_pos(label);
+            if cold == NONE || !matches!(fx.op(cold as usize), Some(MachOp::Label(_))) {
+                return Err(69);
+            }
+            let c0 = cold as usize + 1;
+            let ce = moves_end(&fx.mf.ops, c0);
+            let r0 = fx.msrc(c0, ce, Src::Reg(ret));
+            let ret_ok = r0 == Src::Imm(TERM_THE_NON_VALUE) || r0 == Src::Reg(ret);
+            let kret = fx.exit_ops(ce);
+            let exits = match kret {
+                Some(x) => matches!(fx.op(x), Some(MachOp::Ret)),
+                None => false,
+            };
+            if fx.moves_ok(c0, ce) && ret_ok && exits {
+                Ok(())
+            } else {
+                Err(70)
+            }
+        }
+        Some(bb) => {
+            // `{f,L}`: the branch enters `L` at its label with no arguments.
+            let tb = bb.0 as usize;
+            if !fail_label_block(&fx.f, tb) || !fx.f.blocks[tb].params.is_empty() {
+                return Err(71);
+            }
+            let tr = match fx.row(fx.block_row[tb] as usize) {
+                Some(tr) => tr,
+                None => return Err(72),
+            };
+            let lp = fx.label_pos(label);
+            if lp == NONE || !matches!(fx.op(lp as usize), Some(MachOp::Label(_))) || fx.op_at(fx.block_row[tb] as usize) != lp + 1 {
+                return Err(73);
+            }
+            if across_ok(fx, i, k, mend, rs, &tr.loc, None) {
+                Ok(())
+            } else {
+                Err(74)
+            }
+        }
+    }
+}
+
+/// Every entry of `locs` (a row after the BIF call at `mend`) other than `dst` (which must be
+/// `R(0)`) is a location the call keeps (`call_safe`, not `R(0)`) that the moves `k..mend`
+/// filled from the value's location at row `i`.
+fn across_ok(fx: &Fx, i: usize, k: usize, mend: usize, rs: &[crate::abi::StackMapRoot], locs: &[LocEntry], dst: Option<ValId>) -> bool {
+    let ret = Src::Reg(fx.a.ret);
+    let mut j = 0;
+    let mut ok = true;
+    while j < locs.len() {
+        let e = locs[j];
+        let d = src_of_vloc(e.loc);
+        let is_dst = match dst {
+            Some(v) => v.0 == e.id,
+            None => false,
+        };
+        if is_dst {
+            if d != ret {
+                ok = false;
+            }
+        } else {
+            let here = match fx.loc(i, e.id) {
+                Some(l) => fx.msrc(k, mend, d) == src_of_vloc(l),
+                None => false,
+            };
+            if !(fx.src_ok(d) && d != ret && call_safe(fx, rs, e.id, d) && here) {
+                ok = false;
+            }
+        }
+        j += 1;
+    }
+    ok
 }
 
 /// `SilentRowOk fc pc ins` and the rank (rows `line` / `const` of `RowCert`).
@@ -1478,7 +1693,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
     if k < blk.instrs.len() {
         let ins = &blk.instrs[k];
         // `flowInstr`: values other than the row's destination live at the next row are live here.
-        let dst = const_dst(ins);
+        let dst = row_dst(ins);
         let r2 = match fx.row(i + 1) {
             Some(r2) => r2,
             None => return Err(45),
@@ -1500,6 +1715,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
         }
         match ins {
             SsaInstr::RedsCheck { .. } => reds_row(fx, i),
+            SsaInstr::CallBif { .. } => callbif_row(fx, prog, i, ins),
             _ => silent_row(fx, i, ins),
         }
     } else {

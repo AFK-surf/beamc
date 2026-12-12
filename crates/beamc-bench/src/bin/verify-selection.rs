@@ -645,7 +645,7 @@ fn all_reasons(low: &beamc_core::lower_rt::LowProgram, target: Target, selected:
         }
         for b in &f.blocks {
             for ins in &b.instrs {
-                if classify_instr(f, ins).is_none() {
+                if classify_instr(f, &low.atom_table, ins).is_none() {
                     add(instr_name(ins), instr_class(low, f, ins));
                 }
             }
