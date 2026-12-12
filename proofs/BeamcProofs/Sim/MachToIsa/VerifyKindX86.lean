@@ -22,9 +22,9 @@ open BeamcProofs.Sim.VerifyCursorX86
 def NarrowKind (s : encode.verify.Step) : Prop :=
   s.kind.val = 0 ∨ s.kind.val = 2 ∨ s.kind.val = 4 ∨ s.kind.val = 9
 
-/-- An op the `PRIM` and `RT` rules do not take. -/
+/-- An op the `PRIM`, `RT` and `GROW_CALL` rules do not take. -/
 def NotRuleOp (op : mach.MachOp) : Prop :=
-  (∀ d l, op ≠ .PrimDesc d l) ∧ ∀ s sp, op ≠ .CallRt s sp
+  (∀ d l, op ≠ .PrimDesc d l) ∧ (∀ s sp, op ≠ .CallRt s sp) ∧ ∀ fr, op ≠ .GrowStack fr
 
 /-- `x86_rule` on a step of a kind other than `OP`, `SITES`, `TABLE` whose op the `PRIM` / `RT`
 rules do not take: it takes no op. -/
@@ -37,9 +37,14 @@ theorem x86_rule_zero {f : mach.PhysMachFunction} {s : encode.verify.Step}
     encode.verify.x86_rule f s em sites rel b = ok (.Ok 0#usize, em, sites, rel) := by
   have hix : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp) f.ops
       (UScalar.cast .Usize s.first) = ok op := vec_index_at f.ops _ op (by simpa using hop)
-  obtain ⟨hp, hr⟩ := hn
+  obtain ⟨hp, hr, hg⟩ := hn
   unfold encode.verify.x86_rule
-  rw [if_neg h0, if_neg h1]
+  rw [if_neg h0]
+  split
+  · unfold encode.verify.x86_rule_grow_call
+    simp only [lift, bind_ok, hix]
+    cases op <;> first | rfl | exact absurd rfl (hg _)
+  rw [if_neg h1]
   split
   · unfold encode.verify.x86_rule_prim
     simp only [lift, bind_ok, hix]
