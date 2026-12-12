@@ -1532,7 +1532,7 @@ pub fn check_func_cert(
     let mut rows_ok = true;
     while b < f.blocks.len() && rows_ok {
         block_row.push(n);
-        // The row count stays a `u32` below `NONE` (no wrap-around).
+        // The row count stays a `u32` of at most `NONE` (no wrap-around).
         let add = f.blocks[b].instrs.len();
         if add >= (NONE - n) as usize {
             rows_ok = false;
