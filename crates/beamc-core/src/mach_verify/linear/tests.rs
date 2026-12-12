@@ -1217,3 +1217,12 @@ fn strict_check_refuses_a_tampered_certificate() {
     }
     assert!(tried > 10, "{tried}");
 }
+
+#[test]
+fn push_u64_matches_display() {
+    for n in [0u64, 7, 9, 10, 99, 100, 1234, 1_000_000, u64::MAX / 10, u64::MAX] {
+        let mut s = alloc::string::String::new();
+        crate::beam::reader::push_u64(&mut s, n);
+        assert_eq!(s, alloc::format!("{n}"));
+    }
+}

@@ -76,4 +76,16 @@ def mach.csr_regs := BeamcCore.Mach.mach.csr_regs
 /-- `mach::validate_regalloc_w` (Mach slice). -/
 def mach.validate_regalloc_w := BeamcCore.Mach.mach.validate_regalloc_w
 
+/-- `String::from(&str)`, `String::push`, `String::push_str` (the Beam slice's models), for
+the strict check's error text (`check_program_strict`, `strict_result`). -/
+def alloc.string.String.Insts.CoreConvertFromShared0Str.from :=
+  _root_.alloc.string.String.Insts.CoreConvertFromShared0Str.from
+def alloc.string.String.push := _root_.alloc.string.String.push
+def alloc.string.String.push_str := _root_.alloc.string.String.push_str
+
+/-- `Option<T>: Clone` (the Opt slice's translation of the std body). -/
+def core.option.Option.Insts.CoreCloneClone.clone {T : Type _}
+    (cloneCloneInst : core.clone.Clone T) (self : Option T) : Result (Option T) :=
+  BeamcCore.Opt.core.option.Option.Insts.CoreCloneClone.clone cloneCloneInst self
+
 end BeamcCore.MachVerify

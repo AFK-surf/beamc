@@ -73,73 +73,71 @@ pub struct CertReject {
     pub row: u32,
 }
 
-/// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
-/// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 56] = [
-    "not a silent row",
-    "constant row not typed",
-    "silent row with code",
-    "silent row: rank does not decrease",
-    "silent row without a next row",
-    "silent row locations",
-    "reds_check: rank does not decrease",
-    "reds_check with its decrement",
-    "elided reds_check",
-    "jump to no block",
-    "jump parameters",
-    "jump argument type",
-    "jump target without a boundary",
-    "jump edge ops",
-    "jump moves",
-    "empty jump: rank does not decrease",
-    "jump target row",
-    "jump locations",
-    "return of other than one term",
-    "returned value without a location",
-    "return frame exit",
-    "return template",
-    "raise class",
-    "raise reason / frame",
-    "raise helper call",
-    "raise frame exit",
-    "raise reason without a location",
-    "raise template",
-    "tail_mfa: not an F0 builtin",
-    "tail_mfa: not packable",
-    "tail_mfa call",
-    "tail_mfa frame exit",
-    "tail_mfa template",
-    "tail_direct: no such function",
-    "tail_direct: callee",
-    "tail_direct: self tail call",
-    "tail_direct: arguments",
-    "tail_direct: argument type",
-    "tail_direct frame exit",
-    "tail_direct template",
-    "no certificate row",
-    "row without a boundary",
-    "return point in a table without calls",
-    "location",
-    "instruction row without a next row",
-    "flowInstr",
-    "usesTerm",
-    "jump target",
-    "flowEdge",
-    "terminator outside the table",
-    "no such function",
-    "function header",
-    "certificate rows",
-    "labels",
-    "parity",
-    "entry",
-];
-
-/// The text of reason code `why`.
+/// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
+/// `"unknown"` outside the 58 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
+/// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
-    if why >= 1 && (why as usize) <= WHY.len() {
-        WHY[why as usize - 1]
-    } else {
-        "unknown"
+    match why {
+        1 => "not a silent row",
+        2 => "constant row not typed",
+        3 => "silent row with code",
+        4 => "silent row: rank does not decrease",
+        5 => "silent row without a next row",
+        6 => "silent row locations",
+        7 => "reds_check: rank does not decrease",
+        8 => "reds_check with its decrement",
+        9 => "elided reds_check",
+        10 => "jump to no block",
+        11 => "jump parameters",
+        12 => "jump argument type",
+        13 => "jump target without a boundary",
+        14 => "jump edge ops",
+        15 => "jump moves",
+        16 => "empty jump: rank does not decrease",
+        17 => "jump target row",
+        18 => "jump locations",
+        19 => "return of other than one term",
+        20 => "returned value without a location",
+        21 => "return frame exit",
+        22 => "return template",
+        23 => "raise class",
+        24 => "raise reason / frame",
+        25 => "raise helper call",
+        26 => "raise frame exit",
+        27 => "raise reason without a location",
+        28 => "raise template",
+        29 => "tail_mfa: not an F0 builtin",
+        30 => "tail_mfa: not packable",
+        31 => "tail_mfa call",
+        32 => "tail_mfa frame exit",
+        33 => "tail_mfa template",
+        34 => "tail_direct: no such function",
+        35 => "tail_direct: callee",
+        36 => "tail_direct: self tail call",
+        37 => "tail_direct: arguments",
+        38 => "tail_direct: argument type",
+        39 => "tail_direct frame exit",
+        40 => "tail_direct template",
+        41 => "no certificate row",
+        42 => "row without a boundary",
+        43 => "return point in a table without calls",
+        44 => "location",
+        45 => "instruction row without a next row",
+        46 => "flowInstr",
+        47 => "usesTerm",
+        48 => "jump target",
+        49 => "flowEdge",
+        50 => "terminator outside the table",
+        51 => "no such function",
+        52 => "function header",
+        53 => "certificate rows",
+        54 => "labels",
+        55 => "parity",
+        56 => "entry",
+        57 => "frame fits",
+        58 => "ops fit",
+        _ => "unknown",
     }
 }
 
@@ -375,10 +373,22 @@ pub struct Fx {
     pub cert: FuncCert,
 }
 
+/// `SlotIn`: the 8 bytes at `o` lie below the save area of a frame of `frame` bytes. The sum is
+/// guarded, so an offset near `u64::MAX` (a negative `i32` slot, sign-extended) cannot wrap
+/// around into range.
+fn slot_in_frame(frame: u64, save: u64, o: u64) -> bool {
+    frame < (1u64 << 31) && o <= u64::MAX - 8 - save && o + 8 + save <= frame
+}
+
+/// `Prog.FrameFits` at one function: no frame, or one that holds the save area and fits in 31 bits.
+fn frame_fits(frame: u64, save: u64) -> bool {
+    frame == 0 || (save <= frame && frame < (1u64 << 31))
+}
+
 impl Fx {
     /// `SlotIn arch prog g o`.
     fn slot_in(&self, o: u64) -> bool {
-        self.frame < (1u64 << 31) && o <= u64::MAX - 8 - self.save && o + 8 + self.save <= self.frame
+        slot_in_frame(self.frame, self.save, o)
     }
 
     /// `XOff abi o`: `o` is the `ctx` offset of an x register.
@@ -582,7 +592,7 @@ fn loc_ok(fx: &Fx, l: VLoc) -> bool {
     match l {
         VLoc::Slot(off) => {
             let o = off as u64;
-            o % 8 == 0 && o + 8 + fx.save <= fx.frame && fx.frame < (1u64 << 31)
+            o % 8 == 0 && fx.slot_in(o)
         }
         VLoc::Reg(r) => {
             r != fx.a.sp && r != fx.a.ctx && r != fx.a.heap && (fx.a.ra == NO_REG || fx.a.ra != r)
@@ -714,11 +724,18 @@ fn silent_row(fx: &Fx, i: usize, ins: &SsaInstr) -> Result<(), u16> {
     }
 }
 
+/// `x` is a multiple of `align`.
+fn aligned(x: u32, align: u32) -> bool {
+    x % align == 0
+}
+
 /// `CallCert arch prog tbl g pc c` for a callee that collects (every callee of the table).
 /// `align` is `arch.callAlign c`: 8 for the x86-64 runtime symbols a frameless function may call
 /// (`Yield`, `Raise`), else 16 (a thunk call; every AArch64 call).
 fn call_cert(fx: &Fx, k: usize, align: u32) -> bool {
-    let frameless_ok = fx.frame != 0 || fx.a.ra_push % align == 0;
+    // `aligned` is a call, not an inline `%`/`==`: inline, Aeneas puts the Prop `i = 0` in
+    // the tuple it threads through the `||`, which Lean cannot read as a `Bool`.
+    let frameless_ok = fx.frame != 0 || aligned(fx.a.ra_push, align);
     frameless_ok && roots_after(fx, k + 1).is_some()
 }
 
@@ -1517,6 +1534,11 @@ pub fn check_func_cert(
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
     }
+    // Op positions are stored as `u32` (`op_at`, the label table, `mend + 3`): the ops fit below
+    // `NONE - 3`.
+    if mf.ops.len() > (NONE as usize) - 3 {
+        return Err(CertReject { why: 58, row: 0 });
+    }
     // `ProgOk.labels`: each label bound once.
     let mut label_at = alloc::vec::Vec::new();
     label_at.resize(mf.num_labels as usize, NONE);
@@ -1550,6 +1572,10 @@ pub fn check_func_cert(
         block_row,
         cert: cert.clone(),
     };
+    // `FrameFits`: a frame holds its save area and fits in 31 bits.
+    if !frame_fits(fx.frame, fx.save) {
+        return Err(CertReject { why: 57, row: 0 });
+    }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });
     }
@@ -1585,5 +1611,31 @@ fn check_block(fx: &Fx, prog: &LowProgram, b: usize) -> Result<(), CertReject> {
         Err(CertReject { why: why_out, row: row_out })
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::{frame_fits, slot_in_frame};
+
+    /// A frame smaller than its save area, or of 2^31 bytes or more, is refused.
+    #[test]
+    fn frame_fits_save_area_and_31_bits() {
+        assert!(frame_fits(0, 16));
+        assert!(frame_fits(16, 16));
+        assert!(!frame_fits(8, 16));
+        assert!(!frame_fits(1u64 << 31, 0));
+        assert!(frame_fits((1u64 << 31) - 16, 8));
+    }
+
+    /// A negative slot offset is out of the frame: `(-8i32) as u64 + 8 + save` wraps to `save`,
+    /// which the unguarded sum accepted.
+    #[test]
+    fn negative_slot_is_out_of_frame() {
+        let o = (-8i32) as u64;
+        assert!(!slot_in_frame(64, 16, o));
+        assert!(o.wrapping_add(8).wrapping_add(16) <= 64, "the unguarded sum would accept it");
+        assert!(slot_in_frame(64, 16, 40));
+        assert!(!slot_in_frame(64, 16, 48));
     }
 }
