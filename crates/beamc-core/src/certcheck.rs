@@ -53,7 +53,7 @@ use crate::opt_verify::{const_sym, is_const, REJECT_SIZE, VALID};
 use crate::ssa::verify::{instr_defs, instr_edge, instr_uses, term_uses};
 use crate::ssa::{BlockId, PrimOp, SsaFunction, SsaInstr, SsaTerm, SwitchKey, SwitchKind, ValId};
 use crate::ssa_sym::ssa::{
-    instr_sym, InstrSym, Kind, OP_BOX_I64, OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY,
+    bif_call_key, instr_sym, InstrSym, Kind, OP_BOX_I64, OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY,
     OP_BS_GET_POSITION, OP_BS_START, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT, OP_CMP, OP_FLOAT_BOX,
     OP_FLOAT_UNBOX, OP_LIST, OP_TUPLE_GET, OP_UNBOX_I64,
 };
@@ -890,6 +890,22 @@ fn erase_edge(ins: &SsaInstr) -> SsaInstr {
     x
 }
 
+/// `f`'s barrier row `a` pairs with `g`'s barrier row `b`: same shape up to exit labels, or equal
+/// `bif_call_key`s (a `CallBif m:n(args)` against its `Prim Bif{_, m, n}` form, either side;
+/// operand symbols are compared by the caller). Both lift to the same full-SSA row
+/// (`CoreToFullSsa.lean`: no edge -> `callImport m n`, edge -> `prim (callBif m n)`; the
+/// `InlineBif` kind is not read), so they are the same barrier.
+fn barrier_shapes_pair(a: &SsaInstr, b: &SsaInstr) -> bool {
+    if same_instr_shape(&erase_edge(a), &erase_edge(b)) {
+        true
+    } else {
+        match (bif_call_key(a), bif_call_key(b)) {
+            (Some((m, n, k, e)), Some((m2, n2, k2, e2))) => m == m2 && n == n2 && k == k2 && e.is_some() == e2.is_some(),
+            _ => false,
+        }
+    }
+}
+
 fn barrier(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, px: &PathExt, role: Role, b: usize, k: usize, args: Vec<u32>, raised: bool) -> u8 {
     let fun = match role {
         Role::G => g,
@@ -936,7 +952,7 @@ fn barrier(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, px: &P
                 || gb.raised != raised
                 || gb.args != args
                 || gb.outs.len() != defs.len()
-                || !same_instr_shape(&erase_edge(ins), &erase_edge(gins))
+                || !barrier_shapes_pair(ins, gins)
             {
                 return CC_SYNC;
             }
@@ -975,6 +991,25 @@ fn bs_start(ar: &mut Arena, ins: &SsaInstr, args: &[u32]) -> Option<InstrSym> {
                 defs,
                 fails: fl,
                 exit: Some(*t),
+            })
+        }
+        // A no-fail start on a context this side already started resumes it: `Prim.eval
+        // .bsStartMatch [ctx]` returns `[ctx]` and leaves the process unchanged when `getCtx` finds
+        // it, and the caller rejects (CC_CTX) unless the context is live on this path. Any other
+        // no-fail start stays a barrier.
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::BsStartMatch,
+            args: pargs,
+            fail: None,
+        } if dsts.len() == 1 && pargs.len() == 1 && args.len() == 1 && is_start_sym(ar, args[0]) => {
+            let mut defs = Vec::new();
+            defs.push((dsts[0], args[0]));
+            Some(InstrSym {
+                kind: Kind::Pure,
+                defs,
+                fails: NONE,
+                exit: None,
             })
         }
         _ => None,

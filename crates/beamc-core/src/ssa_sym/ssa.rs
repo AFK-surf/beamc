@@ -207,6 +207,31 @@ fn pure(dst: ValId, s: u32) -> InstrSym {
     }
 }
 
+/// G3 table T, pairing key: a `CallBif mod:fun(args)` and its inline form `Prim Bif { mod,
+/// fun }` (`opt::fold`) call the same BIF (the inline fast path is the BIF's own result, its
+/// other inputs call the BIF on a cold path), so both give the key `(mod_atom, fun_atom, arity,
+/// exception edge)` and a checker pairs two barriers with equal keys and equal argument
+/// symbols. `None` for any other row.
+pub fn bif_call_key(ins: &crate::ssa::SsaInstr) -> Option<(u32, u32, usize, Option<crate::ssa::BlockId>)> {
+    use crate::ssa::{PrimOp, SsaInstr};
+    match ins {
+        SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => Some((*mod_atom, *fun_atom, args.len(), *exc)),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Bif { mod_atom, fun_atom, .. },
+            args,
+            fail,
+        } => {
+            if dsts.len() == 1 {
+                Some((*mod_atom, *fun_atom, args.len(), *fail))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn other(kind: Kind) -> InstrSym {
     InstrSym {
         kind,
