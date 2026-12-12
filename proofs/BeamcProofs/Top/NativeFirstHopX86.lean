@@ -56,6 +56,24 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
       x86Other quiet pcOf D P (fun _ _ => rfl) F hthunk noExit restart growLane leaSym running
         pending hw rel top facts hinv guard nl)
 
+/-- **The block start after a restart** (`RowSat`'s restart branch, `R-RT-RESTART-SP`): op 0, no
+frames, frame down, SP with `Init`'s stack inequalities. -/
+theorem x86Restart (D : FrameDepth prog dep) : ∀ (ms : State W) c tr s',
+    RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+    (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0 := by
+  intro ms c tr s' h hR
+  have hres := h.1
+  simp only [hR] at hres
+  obtain ⟨hpc, hfr, -, -, -, -, hi, al, lim1, lim2⟩ := hres
+  have h0 : dep s'.func s'.m.pc = false := by rw [hpc]; exact D.entry _
+  have hi' : (s'.m.regs 4).toNat + 8 ≤ s'.stackTop.toNat := hi
+  have al' : ((s'.m.regs 4).toNat + 8) % 16 = 0 := al
+  have lim2' : (ctxWord mabi s' .stackLimit).toNat ≤ (s'.m.regs 4).toNat := lim2
+  have top : TopRet mabi dep prog s' :=
+    TopRet.mk0 hfr (s'.m.regs 4) (by omega) hi' (fun h => by rw [h0] at h; cases h)
+      (by rw [h0]; rfl)
+  exact ⟨top, by omega⟩
+
 /-- **The first hop of any program on x86-64**: the ranked simulation of the blocks, from ENC-IN's
 op facts (`X86OpFacts`, `x86OpFacts_of_encIn`), the linear check's `FrameDepth` / `PinnedSafe`,
 THUNK-RETURN, and the named lanes (E4 grow call, ISA-DATA-RELOC `LeaSym`). -/
@@ -66,8 +84,6 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
-    (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
-      (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
       IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
         RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
@@ -86,7 +102,7 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
       (Guard Arch.x86 mabi prog tbl) :=
   x86FirstHop (start := fun _ _ => true) (X86Ahead mabi prog tbl runtime)
     (fun ha e => GuardAhead.step ha e)
-    (x86RunningPlan quiet pcOf D P F hthunk noExit restart growLane leaSym) quiet land landOk pcOf
+    (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) growLane leaSym) quiet land landOk pcOf
     noSite F.trapNoSite
 
 /-- **The boot is related** (the conclusion's boot clause): a native state at function `f`'s
@@ -100,8 +116,6 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
-    (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
-      (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
       IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
         RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
@@ -120,7 +134,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     (block : X86Block code mabi prog ret dep (fun _ _ => true)
       ⟨{ native.cpu with pc := opAddrOf prog s0.func 0 }, native.world⟩ s0 [])
     (ahead : X86Ahead mabi prog tbl runtime s0) :
-    (x86FirstHopNative quiet pcOf D P F hthunk noExit restart growLane leaSym land landOk
+    (x86FirstHopNative quiet pcOf D P F hthunk noExit growLane leaSym land landOk
       noSite).related native s0 [] := by
   obtain ⟨de, hb, ht, zone⟩ := F.funcEntry _ _ entry
   have notNan : ∀ {s : X86St} {i : Inst}, i.pfx = 0 → ¬ X86NanSelf s i := by
@@ -144,7 +158,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     fun g => ?_⟩
   obtain ⟨n, u, lane, exit⟩ := (x86Cover (start := fun _ _ => true) (X86Ahead mabi prog tbl runtime)
     (fun ha e => GuardAhead.step ha e)
-    (x86RunningPlan quiet pcOf D P F hthunk noExit restart growLane leaSym) quiet land landOk pcOf
+    (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) growLane leaSym) quiet land landOk pcOf
     noSite F.trapNoSite).plan ⟨block, ahead⟩ g
   exact ⟨n + 1, u, Lane.quietCons qp step lane, exit⟩
 
@@ -174,8 +188,6 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
-    (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
-      (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
       IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
         RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
@@ -190,7 +202,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
       OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms)
     (noSite : costs ret = none)
     {t : EventState X86St W} {m : State W} {owed : Trace}
-    (related : (x86FirstHopNative quiet pcOf D P F hthunk noExit restart growLane leaSym land landOk
+    (related : (x86FirstHopNative quiet pcOf D P F hthunk noExit growLane leaSym land landOk
       noSite).related t m owed)
     (guarded : Guard Arch.x86 mabi prog tbl m)
     (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) m k tr m' →
@@ -199,7 +211,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
       (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu := by
   rcases (x86Cover (start := fun _ _ => true) (X86Ahead mabi prog tbl runtime)
       (fun ha e => GuardAhead.step ha e)
-      (x86RunningPlan quiet pcOf D P F hthunk noExit restart growLane leaSym) quiet land landOk pcOf
+      (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) growLane leaSym) quiet land landOk pcOf
       noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
   · exact absurd stuck (noFault k pre m' path)
