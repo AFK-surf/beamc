@@ -402,7 +402,7 @@ theorem pendingBlockLabel_family (pending : PendingDecodes) {World : Type} {runt
 
 /-- **The G4 obligation of one family.** From a safe source entry `entry` agreeing with the
 linked entry `linkedEntry`, every reachable pair of agreeing states whose source instruction is
-in family `fam` and takes a continuing step is a continuing site. -/
+in family `fam` and takes a continuing step is a continuing site, of some target width (`LiftMixed.ContinuingSite` fixes it per constructor: `registers` 0, `literalMove` 1, `jumpToLabel` count + 1, ...). -/
 def FamilySites (fam : Family) : Prop :=
   PlacementDecodes → PendingDecodes →
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
@@ -419,7 +419,7 @@ def FamilySites (fam : Family) : Prop :=
       instrFamily instruction = fam →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
-      LiftMixed.ContinuingSite runtime folded lifted core s t
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
 
 /-- A continuing source step fetched an instruction. -/
 theorem fetch_of_next {World : Type} {runtime : Runtime World} {p : LiftGuard.SourceProgram}
@@ -452,7 +452,7 @@ theorem continuing_of_families (bridge : PlacementDecodes) (pending : PendingDec
       LiftReverse.CoverageTarget runtime lifted (some linkedEntry) t →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
-      LiftMixed.ContinuingSite runtime folded lifted core s t := by
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
