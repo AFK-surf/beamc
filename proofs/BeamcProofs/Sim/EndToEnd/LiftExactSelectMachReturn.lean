@@ -375,7 +375,7 @@ private theorem source_small_integer_return {World : Type} (runtime : Runtime Wo
 The relocated SSA arm returns the same integer, and the selected Mach
 stream reaches its return opcode with the corresponding ABI word. -/
 theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
-    (runtime : Runtime World) (build : ProductionCompaction)
+    (runtime : Runtime World) (build : ProductionCompaction) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf build.original]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw sourceModule : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
     {moduleIndex : Nat} {moduleNames : LiftSourceNames.Names}

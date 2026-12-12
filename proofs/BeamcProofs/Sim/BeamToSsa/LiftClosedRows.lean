@@ -87,7 +87,7 @@ theorem function_steps_freeze {input : LiftInput} {start finish : FnLift × Usiz
 
 /-- The cursor row of a live emission position is its block's own number or a
 row created after the block started. -/
-theorem cursor_origin {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem cursor_origin {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index : Usize} {state : FnLift} {current : U32}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (fits : lifted.emitted.blocks.val.length < 2 ^ 32) :
@@ -118,7 +118,7 @@ theorem cursor_origin {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : Li
 /-- A row closed by an instruction of a live emission position is the final
 emitted row. The rest of the function schedule writes only fresh rows and
 the rows of later blocks, whose numbers differ from it. -/
-theorem closed_row_final {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem closed_row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index skip next : Usize} {state closed : FnLift} {current : U32}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (dispatch : FnLift.lift_instr state lifted.input index block = ok (.Ok skip, closed))

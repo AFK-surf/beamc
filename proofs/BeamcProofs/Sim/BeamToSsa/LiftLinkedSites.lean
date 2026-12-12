@@ -10,7 +10,7 @@ open ProgramSimulation (Steps)
 
 /-- Closing the active block fixes the output of that scheduled block.
 Later scheduled blocks start from this actual output. -/
-theorem LinkedLift.emitsIn_terminator {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_terminator {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index skip : Usize} {state after : FnLift}
     {current : U32} {stop : Usize}
     (emission : lifted.emitsIn block index state)
@@ -30,7 +30,7 @@ theorem LinkedLift.emitsIn_terminator {core : ssa.SsaProgram} {f : ssa.SsaFuncti
   change after = blockOut at same
   exact ⟨next, width, by rwa [same]⟩
 
-theorem LinkedLift.jump_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.jump_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {target : LiftSsaExt.Program}
     (projected : LiftSsaExt.program core external = some target)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -73,7 +73,7 @@ theorem LinkedLift.jump_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- The integer arithmetic instruction is fetched from its real emitted
 position even when comparisons elsewhere require the extended projection. -/
-theorem LinkedLift.arithmetic_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.arithmetic_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {external : Exports} {target : LiftSsaExt.Program}
     (projected : LiftSsaExt.program core external = some target)
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -191,7 +191,7 @@ theorem frame_move_step (runtime : Runtime World) (program : LiftGuard.SourcePro
 
 /-- A static exception edge transports the selected handler's pending value
 to its compacted destination in the installed function. -/
-theorem emitted_exception_arrival (runtime : Runtime World) {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem emitted_exception_arrival (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {base : Nat}
     {ctx : Frontend.Context} {state after : FnLift} {index : Usize}
     {edge : ssa.BlockId} {s t : State World} {original : ssa.SsaBlock} (exc : Exception)
@@ -222,7 +222,7 @@ theorem emitted_exception_arrival (runtime : Runtime World) {core : ssa.SsaProgr
 /-- An actual emission prefix and the register relation determine the
 successor's dense row and exact target PC by the production compactor.
 The caller supplies the source bytecode position and its live names. -/
-theorem LinkedLift.frame_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.frame_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {source target : Frame} {context : Frontend.Context}
     {bytecode : Usize} {state : FnLift} {current : U32} {before original entry : ssa.SsaBlock} {base : Nat}
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -238,7 +238,10 @@ theorem LinkedLift.frame_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
     (entryAt : f.blocks.val.head? = some entry)
     (registers : LiftFrame.RegistersAgree state entry.params.val source.regs target.regs)
     (registerWidth : LiftFrame.RegistersSized state)
-    (handlers : FrameHandlersAgree context state source target) :
+    (handlers : FrameHandlersAgree context state source target)
+    (contextOrigin : ∀ src, ProgOf.prog core = some src →
+      ∃ i, src.beam.modules.val[i]? = some lifted.input.m ∧
+        Frontend.moduleContext src.link lifted.input.m (src.literals i) = some context) :
     ∃ point, FrameSite core source { target with point } := by
   obtain ⟨visited, _, _, size, _, _, marked, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits lifted.compaction
@@ -253,7 +256,7 @@ theorem LinkedLift.frame_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
   exact ⟨point, ⟨⟨f, lifted, context, block, bytecode, state, base, offset, current, dense, original, before,
     final, entry, visited, sameModule, sourcePc, emission, active, prefixAt, originalAt, reached,
     size, marked, rank, sourceMod, functionMod, linked, atFinal, entryAt, instructions, lower, upper,
-    rfl, rfl, registers, registerWidth, handlers⟩⟩⟩
+    rfl, rfl, registers, registerWidth, handlers, contextOrigin⟩⟩⟩
 
 private theorem get_exception_destinations {cls reason stacktrace : ssa.ValId}
     {instruction : ssa.SsaInstr}
@@ -272,7 +275,7 @@ private theorem get_exception_destinations {cls reason stacktrace : ssa.ValId}
 /-- The actual TRY_CASE dispatch determines the exception reader, clears the
 handler's compiler slot, advances the emission cursor and reconciles
 the static handler stack with the consumed source and target payloads. -/
-theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
+theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {after : FnLift} {ins : beam.BeamInstr} {y : U32}
     {handler : Handler} {exc : Exception} {stop : Usize}
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
@@ -370,7 +373,7 @@ theorem production_try_case_successor {core : ssa.SsaProgram} {s t : Frame}
 
 /-- The caught case consumes the pending exception after the trampoline
 has installed the caught value and passed the live edge parameters. -/
-theorem production_catch_end_site {core : ssa.SsaProgram} {source target : Frame} {value : FullVal}
+theorem production_catch_end_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {source target : Frame} {value : FullVal}
     (site : FramePlacement core { source with regs := source.regs.write 0 value } target)
     {ins : beam.BeamInstr} {stop skip : Usize} {handler : Handler} {exc : Exception}
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
@@ -392,7 +395,7 @@ theorem production_catch_end_site {core : ssa.SsaProgram} {source target : Frame
 /-- The direct, resolved-import and fallback cases enter the same paired
 callee relation. An ordinary call adds the corresponding result-bearing
 continuations, and a tail call carries the existing stack forward. -/
-theorem matched_call (runtime : Runtime World) {core : ssa.SsaProgram} (source : LiftGuard.SourceProgram)
+theorem matched_call (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program)
     (s t : State World) (site : CallSite) {sourcePc targetPc : Nat}
     {args : List FullBeam.Src} {operands : List FullSsa.Operand} {values : List FullVal}
@@ -417,7 +420,7 @@ theorem matched_call (runtime : Runtime World) {core : ssa.SsaProgram} (source :
     sourceAt targetAt sourceArgs targetArgs resolves agreement
   exact ⟨beamRun, ssaRun, call_preserves_agreement runtime s t _ _ values agreement continuations callee⟩
 
-theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem matched_protected_call {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t : State World}
     {edge : LiftSsaExt.ExceptionTarget} {values : List FullVal} {left right : Trace}
     {sourceEntry targetEntry : Point} {dst : Nat} {workerDsts : Option (List Nat)}
@@ -817,7 +820,7 @@ theorem linked_reduction_header {core : ssa.SsaProgram} {external : Exports}
 /-- After either an edge or a call transfers control to a reduction check,
 executing the check adds only a scheduler event. The successor frame is
 the same register file at the following PC. -/
-theorem matched_reduction_header {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem matched_reduction_header {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t s' arrived : State World} {left right : Trace} {cost : Nat}
     (emitted : ObservedSteps core runtime source program s t left right s' arrived)
     (check : program.fetch arrived.frame.point =
@@ -844,7 +847,7 @@ theorem matched_reduction_header {runtime : Runtime World} {core : ssa.SsaProgra
 /-- Register renaming and frame resets can advance a source PC without
 emitting a target instruction. Their effects are witnessed by the exact
 new register names in the successor's production frame site. -/
-theorem matched_frame_stutter {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem matched_frame_stutter {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
     {s t : State World} {updated : RegFile}
     (step : LiftGuard.sourceStep runtime source s = .next [] (s.advance.withRegs updated))

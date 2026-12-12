@@ -87,7 +87,7 @@ theorem SelectedLiftRefinement.source_trace {World : Type}
     {isa : LTS} {abi : EventABI isa.St World} {runtime : Runtime World}
     {reds : RedsBackend isa.St} {costs machStep}
     {selected : TraceSelection isa abi runtime reds costs machStep}
-    {native : EventState isa.St World} {p : ssa.SsaProgram} {external : Exports}
+    {native : EventState isa.St World} {p : ssa.SsaProgram} {external : Exports} [LiftMixed.ProgOf p]
     {lifted : LiftSsaExt.Program} {start sourceStart : State World}
     (verified : SelectedLiftRefinement selected native p external lifted start)
     {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}

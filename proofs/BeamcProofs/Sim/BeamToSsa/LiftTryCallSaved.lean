@@ -82,6 +82,9 @@ theorem visited_rows (i : Nat) :
     with_unfolding_all decide
   · simp [BeamcProofs.Ssa.marked, BeamcProofs.Ssa.slot, visited, vec]
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTryCallSaved (a) : LiftMixed.ProgOf (core a) := ⟨none⟩
+
 def context : Frontend.Context :=
   (Frontend.moduleContext linkage beamModule []).get (by with_unfolding_all rfl)
 
@@ -151,6 +154,7 @@ private def placement (value : FullVal) (extra : Nat) :
       · omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
+  contextOrigin := fun _ h => nomatch h
 
 private theorem call_row : raw.fetch ⟨31, 7⟩ = some (.reference (.callLocal 18 [.reg 0] (.keep 0))) := by
   with_unfolding_all rfl

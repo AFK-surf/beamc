@@ -46,6 +46,9 @@ private theorem bodySchedule :
     LiftCfgSim.FunctionEmissionSteps input (scheduled, 0#usize) (afterBody, 2#usize) :=
   .emit infoSchedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ protected_emit rfl
 
+/-- A hand-built fixture: it claims no source program, so its lifts carry no origin. -/
+local instance progOfLiftCatchLandingFixture : LiftMixed.ProgOf core := ⟨none⟩
+
 def linked : LiftMixed.LinkedLift core fn where
   input := input
   ready := analyzed
@@ -63,6 +66,7 @@ def linked : LiftMixed.LinkedLift core fn where
     with_unfolding_all decide
   startSlots := by with_unfolding_all decide
   startTables := rfl
+  origin := fun _ named => nomatch named
 
 theorem catch_emits : linked.emitsIn 2#usize 7#usize cursor := by
   have run : LiftCfgSim.EmissionSteps input 2#usize (cursor, 7#usize) (emitted, 10#usize) :=

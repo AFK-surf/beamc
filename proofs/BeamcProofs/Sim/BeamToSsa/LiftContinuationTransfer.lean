@@ -5,7 +5,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftReachableFrames
 open BeamcCore.Opt Spec FullMachine LiftMixed
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Relocation SameProcess Steps)
 
-variable {World : Type} {core : ssa.SsaProgram} {Origin : Continuation → Continuation → Prop}
+variable {World : Type} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {Origin : Continuation → Continuation → Prop}
   {original program : LiftSsaExt.Program} {layouts : List Relocation}
 
 /-- A pair keeps the same saved-frame history across calls, returns, and raises.
@@ -82,7 +82,7 @@ inductive ContinuationAction
 
 /-- All sites consume the same stack relation. Returns use the original
 emission witness, and raises use the handler part of that witness. -/
-inductive ContinuationSite (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
+inductive ContinuationSite (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation)
     (runtime : Runtime World) (source : LiftGuard.SourceProgram) (s t : State World) : ContinuationAction → Prop where
   | calling {call : DirectContinuationCall} {args : List FullBeam.Src} {operands : List FullSsa.Operand}
@@ -111,7 +111,7 @@ inductive ContinuationSite (core : ssa.SsaProgram) (Origin : Continuation → Co
 
 /-- After a return the caller resumes with its result. After a raise there
 is a precise saved-frame selection and a landing chain for that selection. -/
-def AfterContinuation (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
+def AfterContinuation (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation)
     (runtime : Runtime World) (s t s' t' : State World) : ContinuationAction → Prop
   | .calling call =>
@@ -243,7 +243,7 @@ theorem SavedStackSteps.of_indexed {step : State World → TracedStep (State Wor
 
 /-- A transfer guard is tied to these exact states and destinations. Its
 frame certificate identifies where the target suffix begins. -/
-structure GuardedContinuationStep (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
+structure GuardedContinuationStep (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation) (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (before after : State World × State World) (action : ContinuationAction) : Prop where
   site : ContinuationSite core Origin original program layouts runtime source before.1 before.2 action
@@ -274,7 +274,7 @@ theorem GuardedContinuationStep.of_direct_call {runtime : Runtime World} {source
     sourceRun, fun frame => frame.2.1.trans targetState⟩
 
 /-- Each checked link retains the restored or unwound frames. -/
-structure PairedContinuationStep (core : ssa.SsaProgram) (Origin : Continuation → Continuation → Prop)
+structure PairedContinuationStep (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (Origin : Continuation → Continuation → Prop)
     (original program : LiftSsaExt.Program) (layouts : List Relocation)
     (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (before after : State World × State World) (action : ContinuationAction) : Prop where

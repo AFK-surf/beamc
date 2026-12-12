@@ -59,7 +59,7 @@ theorem ProductionCompaction.function_rows (build : ProductionCompaction) :
 /-- The canonical-source part of `canonicalExtended`, starting from the
 actual linked SSA execution rather than a selected ISA trace. -/
 theorem canonical_of_lifted_final (runtime : Runtime World)
-    {plan : LiftPlan} {original : ssa.SsaProgram} {lifted : LiftSsaExt.Program}
+    {plan : LiftPlan} {original : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf original] {lifted : LiftSsaExt.Program}
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {sourceStart entry : State World} {fuel : Nat} {events : Trace} {final : Final}
@@ -168,7 +168,7 @@ theorem ProductionCompaction.relocated_return (build : ProductionCompaction)
 of the canonical BEAM source and both linked programs. The optimized
 trace agrees exactly with the original lift trace. -/
 theorem ProductionCompaction.canonical_return (runtime : Runtime World)
-    (build : ProductionCompaction)
+    (build : ProductionCompaction) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf build.original]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {base row : Nat} {sourceStart entry optimizedEntry endS endT : State World}
@@ -242,7 +242,7 @@ private theorem linked_uncaught_step (runtime : Runtime World) (p : LiftSsaExt.P
 /-- An uncaught production raise gives the same exception in canonical BEAM
 and both linked layouts. Compaction preserves the complete SSA event trace. -/
 theorem ProductionCompaction.canonical_uncaught (runtime : Runtime World)
-    (build : ProductionCompaction)
+    (build : ProductionCompaction) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf build.original]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {base row : Nat} {sourceStart entry optimizedEntry endS endT : State World}
@@ -313,7 +313,7 @@ private theorem atPc_self (state : State World) : state.atPc state.frame.point.p
 The compacted SSA suspension keeps the original suspended state with its
 new wait PC, even when the production pass takes the identity branch. -/
 theorem ProductionCompaction.canonical_wait (runtime : Runtime World)
-    (build : ProductionCompaction)
+    (build : ProductionCompaction) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf build.original]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {base pc relocatedSuccess : Nat}
