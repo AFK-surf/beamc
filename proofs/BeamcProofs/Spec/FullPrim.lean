@@ -1039,9 +1039,15 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     .values [.matchCtx process.heap.size] { process with heap := process.heap.push ⟨slice, 0⟩ }
   | .bsStartMatch, [value] =>
     if (getCtx process value).isSome then .values [value] process else .failed badarg process
+  -- OTP's `beam_validator` admits `bs_ensure_at_least`, `bs_ensure_exactly`, `bs_test_unit` and
+  -- the `ensure` commands of `bs_match` only on a match context (`#t_bs_context{}`), so a
+  -- non-context here is undefined at the source and is `.malformed` (a stuck source, which the top
+  -- premise `SafeFrom` excludes). A `.beam` the validator never checked may then differ (the
+  -- compiled code raises where a fail label would be taken), which undefined behaviour allows.
+  -- `bsStartMatch` on a non-context keeps OTP's `badarg`: a fail label is legal there.
   | .bsEnsure width unit, [ref] =>
     match getCtx process ref with
-    | none => .failed badarg process
+    | none => .malformed
     | some (_, ctx) =>
       let ok := match unit with
         | none => ctx.remaining == width
