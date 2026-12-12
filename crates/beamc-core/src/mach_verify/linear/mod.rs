@@ -83,23 +83,16 @@ fn mismatch(e: Fail) -> LinearVerdict {
     }
 }
 
-/// Decimal digits of `n` (no `format!` in the extracted core).
+/// Decimal digits of `n` (no `format!` in the extracted core; no digit buffer, which Aeneas
+/// does not translate in a loop: the largest power of ten not above `n`, then one digit each).
 fn push_decimal(out: &mut alloc::string::String, n: u64) {
-    let mut digits = [0u8; 20];
-    let mut len = 0usize;
-    let mut v = n;
-    if v == 0 {
-        out.push('0');
-        return;
+    let mut p = 1u64;
+    while p <= n / 10 {
+        p *= 10;
     }
-    while v != 0 {
-        digits[len] = b'0' + (v % 10) as u8;
-        v /= 10;
-        len += 1;
-    }
-    while len != 0 {
-        len -= 1;
-        out.push(digits[len] as char);
+    while p != 0 {
+        out.push((b'0' + ((n / p) % 10) as u8) as char);
+        p /= 10;
     }
 }
 
@@ -122,14 +115,23 @@ pub fn check_program_strict(
             alloc::string::String::from("program shape differs from the lowered program"),
         ));
     }
+    // The loop carries only the index of the first refused function (a verdict or an error
+    // holds a `&'static str`, a borrow Aeneas does not carry through a loop); that one
+    // function's gate runs again for the error, which is deterministic.
+    let n = mach.functions.len();
+    let mut bad = n;
     let mut i = 0usize;
-    let mut res: Result<(), crate::CompileError> = Ok(());
-    while i < mach.functions.len() && res.is_ok() {
-        let verdict = linear_check_certified(low, i, target, &mach.functions[i], match_ctx);
-        res = strict_result(i, verdict);
+    while i < n && bad == n {
+        if !linear_check_certified(low, i, target, &mach.functions[i], match_ctx).accepted() {
+            bad = i;
+        }
         i += 1;
     }
-    res
+    if bad == n {
+        Ok(())
+    } else {
+        strict_result(bad, linear_check_certified(low, bad, target, &mach.functions[bad], match_ctx))
+    }
 }
 
 /// The certified build's error for function `i`'s gate verdict (`Ok` only for `Accepted`).
