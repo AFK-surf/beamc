@@ -58,19 +58,6 @@ def x86View : IsaView X86St := ⟨X86St.pc, X86St.mem, X86St.r⟩
 /-- AArch64: `x0` .. `x30`. -/
 def a64View : IsaView A64St := ⟨A64St.pc, A64St.mem, A64St.x⟩
 
-/-- A machine memory read only through its words (no off-heap binaries). -/
-def memView (m : Memory) : HeapView := ⟨Memory.words m, fun _ => none⟩
-
-/-- A representation that reads only words in memory is a representation in the memory's view
-(the tagged-term encoding reads stable words only, never `bins`). -/
-theorem FullRepr.to_memView {h : HeapView} {m : Memory}
-    (sub : ∀ a x, h.stable a = some x → Memory.words m a = some x) {w : BitVec 64} {v : FullVal}
-    (r : FullRepr h w v) : FullRepr (memView m) w v := by
-  cases r with
-  | legacy r =>
-    obtain ⟨old, rv, eq⟩ := r
-    exact .legacy ⟨old, RefinesVal.mono sub rv, eq⟩
-
 /-- `MachEv.heapView` with the constant area given as `literals` (the image's, the top theorems'
 parameter) instead of through a `Prog`. -/
 def landingView {World : Type} (arch : Arch) (literals : Mem) (ms : MachEv.State World) :
