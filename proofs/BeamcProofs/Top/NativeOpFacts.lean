@@ -265,7 +265,7 @@ size; the plain zones (`LocalPlain`, `SitePlain`), the address moves, the frame 
 table, the runtime-call sites and the stubs stay named. -/
 theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
     {mabi : Abi} {prog : Prog} {ret : Nat} {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind}
-    {sym : Callee → String} {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    {sym : Callee → String} {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (P : mach.PhysMachProgram) (fa : Nat → Nat) (maskU8 : Nat → Std.U8)
     (lay : ∀ f ops, prog.funcs[f]? = some ops →
       X86LocalLayout ops code (opAddrOf prog f) (NotEnvAt ops))
@@ -274,7 +274,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     (next : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → NonLocalOp op →
       SiteNext op (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)))
     (envL : ∀ f ops, prog.funcs[f]? = some ops →
-      X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName)
+      X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName xsym)
     (envConsts : ∀ f, envOk f (prog.consts f))
     (maskEq : ∀ f, mask f = (maskU8 f).val) (maskLt : ∀ f, (maskU8 f).val < 8)
     (funcAddr : ∀ g, fa g = opAddrOf prog g 0)
@@ -309,7 +309,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
       X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
       mabi.ctxOff (.xReg 0) = 104) :
-    X86OpFacts code relocs costs mabi prog ret mask thunkOf sym envOk symName := by
+    X86OpFacts code relocs costs mabi prog ret mask thunkOf sym envOk symName xsym := by
   have siteAt : ∀ f k op, prog.opAt f k = some op → NonLocalOp op →
       X86SiteAt P code relocs fa (opAddrOf prog f k) op (maskU8 f) := fun f k op h hn => by
     obtain ⟨ops, fn, hop⟩ := opAt_split h; exact site f ops k op fn hop hn

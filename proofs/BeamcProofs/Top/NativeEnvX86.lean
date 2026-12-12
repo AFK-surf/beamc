@@ -22,8 +22,8 @@ open BeamcProofs.Top (Lane BlockExit RelSeg)
 
 /-- **An env op's step** (not `LeaSym`) runs inside its bytes to the op's result. -/
 theorem x86_env_step {ops : List mach.MachOp} {code : List Std.U8} {relocs : List Reloc}
-    {addr : Nat → Nat} {envOk : MachConsts → Prop} {symName : mach.SymRef → String}
-    (h : X86EnvLayout ops code relocs addr envOk symName) {op : mach.MachOp} {m m' : MState}
+    {addr : Nat → Nat} {envOk : MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
+    (h : X86EnvLayout ops code relocs addr envOk symName xsym) {op : mach.MachOp} {m m' : MState}
     {s : X86St} (hop : ops[m.pc]? = some op) (env : EnvEffectOp op)
     (notLea : ∀ d sym, op ≠ .LeaSym d sym) (ok : envOk m.env) (hs : X86Match addr m s)
     (step : MachStep ops m m') :
@@ -91,14 +91,14 @@ block: its bytes run under the function's constants (`TopFacts`: `m.env = prog.c
 satisfy `envOk`). -/
 theorem envOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {op : mach.MachOp}
-    {m' : MState} {envOk : MachConsts → Prop} {symName : mach.SymRef → String}
+    {m' : MState} {envOk : MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms)
     (fn : prog.funcs[ms.func]? = some ops)
-    (envL : X86EnvLayout ops code relocs (opAddrOf prog ms.func) envOk symName)
+    (envL : X86EnvLayout ops code relocs (opAddrOf prog ms.func) envOk symName xsym)
     (ok : envOk (prog.consts ms.func))
     (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (env : EnvEffectOp op) (notLea : ∀ d sym, op ≠ .LeaSym d sym)

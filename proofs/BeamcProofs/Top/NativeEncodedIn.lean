@@ -186,21 +186,39 @@ def NotEnvAt (ops : List mach.MachOp) (k : Nat) : Prop := ¬ EnvEffectOp (ops[k]
 
 /-- **The env ops' layout** (ENC-IN, third part; E5's `x86EnvBlock`, In version). -/
 structure X86EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : List Reloc)
-    (addr : Nat → Nat) (envOk : MachConsts → Prop) (symName : mach.SymRef → String) : Prop where
+    (addr : Nat → Nat) (envOk : MachConsts → Prop) (symName : mach.SymRef → String)
+    (xsym : mach.SymRef → Nat) : Prop where
   block : ∀ k op, ops[k]? = some op → EnvEffectOp op → (∀ d sym, op ≠ .LeaSym d sym) → ∃ bs,
     X86BytesAt code (addr k) bs ∧ addr (k + 1) = addr k + bs.length ∧
       BlockInX86 bs (effOp op) (fun m => EffPre op m ∧ envOk m.env)
-  leaSym : ∀ k d sym, ops[k]? = some (.LeaSym d sym) → ∃ disp,
+  /-- A literal's address: the `X86Pc32` data relocation (ISA-DATA-RELOC). -/
+  leaSym : ∀ k d n, ops[k]? = some (.LeaSym d (.Literal n)) → ∃ disp,
     X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
-      RelocAtX86Pc32 relocs (addr k + 3) (symName sym) ∧ addr (k + 1) = addr k + 7
+      RelocAtX86Pc32 relocs (addr k + 3) (symName (.Literal n)) ∧ addr (k + 1) = addr k + 7
+  /-- An x-entry's or `beamc_xret`'s address: a resolved `rip` displacement, no relocation
+  (`ENCODE-ENV-XSYM`). -/
+  leaSymX : ∀ k d x, ops[k]? = some (.LeaSym d x) → (∀ n, x ≠ .Literal n) → ∃ disp,
+    X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
+      x86Target (addr k) 7 disp = some (xsym x) ∧ addr (k + 1) = addr k + 7
+
+/-- `beamc_xret`'s text offset (the verifier's walk, `check_xret`); Front B pins it with
+`ENCODE-ENV-XSYM`. -/
+opaque x86XRetAddr : encode.CompiledProgram → Nat
+
+/-- The address an x-entry / `beamc_xret` reference resolves to. -/
+def x86XSymAddr (out : encode.CompiledProgram) : mach.SymRef → Nat
+  | .XEntry g => ((out.funcs.val[g.val]?).map (·.xentry.val)).getD 0
+  | .XRet => x86XRetAddr out
+  | .Literal _ => 0
 
 /-- **The x86-64 configuration of function `i`'s constants** (E5's `x86EnvBlock` conditions; Front B
 states it in `VerifyLocalX86.lean`, this is the interface until then): the `DivRem` and `FloatNeg`
 expansions, and each local primitive descriptor's global id (`wit.prims`, the deduplicated rows
 `PrimTable::patch` writes; `check_prim` checks the site's id against it). -/
-def X86EnvOk (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (i : Nat) (env : MachConsts) :
-    Prop :=
+def X86EnvOk (prog : mach.PhysMachProgram) (out : encode.CompiledProgram) (w : encode.EncodeWitness)
+    (i : Nat) (env : MachConsts) : Prop :=
   env.div = some ⟨10, 11, true⟩ ∧ env.fneg = some ⟨some 47⟩ ∧
+    (∀ x, (∀ n, x ≠ .Literal n) → env.syms x = BitVec.ofNat 64 (x86XSymAddr out x)) ∧
     ∀ l : Std.U32, l.val < (((prog.functions.val[i]?).map (·.prims.val.length)).getD 0) →
       env.prims l = (((w.prims.ids.val[((w.prims.starts.val[i]?).map (·.val)).getD 0 + l.val]?).map
         (·.bv.setWidth 64)).getD 0)
@@ -223,7 +241,7 @@ def EncodedInX86 : Prop :=
           0#usize 0#u32 = .ok r →
         encAddr out addrs i (k + 1) = encAddr out addrs i k + r.2.1.buf.val.length) ∧
       X86EnvLayout (fnOps prog i) out.text.val out.relocs.val (encAddr out addrs i)
-        (X86EnvOk prog w i) (x86SymLitName prog)
+        (X86EnvOk prog out w i) (x86SymLitName prog) (x86XSymAddr out)
 
 /-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
 def EncodedInA64 : Prop :=

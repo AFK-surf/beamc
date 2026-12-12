@@ -78,13 +78,13 @@ def X86OpBytes (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Optio
 /-- **The engine-side facts of every op** that is neither a call nor a runtime-call site. -/
 structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
     (mabi : Abi) (prog : Prog) (ret : Nat) (mask : Nat → Nat) (thunkOf : Nat → Option ThunkKind)
-    (sym : Callee → String) (envOk : Nat → MachConsts → Prop) (symName : mach.SymRef → String) :
+    (sym : Callee → String) (envOk : Nat → MachConsts → Prop) (symName : mach.SymRef → String) (xsym : mach.SymRef → Nat) :
     Prop where
   /-- ENC-IN's local layout, at the op addresses, of the ops but the env ops. -/
   layout : ∀ f ops, prog.funcs[f]? = some ops → X86LocalLayout ops code (opAddrOf prog f) (NotEnvAt ops)
   /-- ENC-IN's env ops (third part), under the function's configuration `envOk f`. -/
   envLayout : ∀ f ops, prog.funcs[f]? = some ops →
-    X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName
+    X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName xsym
   /-- The instance's constants are the configuration (`div`, `fneg`, `wit.prims`). -/
   envConsts : ∀ f, envOk f (prog.consts f)
   /-- `LocalPlain`: no site, extern or relocation on a local op's bytes (a `LeaSym` has its data
@@ -188,8 +188,8 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     {sym : Callee → String}
-    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →

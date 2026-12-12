@@ -26,10 +26,10 @@ abbrev X86Ahead (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime
 
 /-- **The running plans of any program** (`runningPlan_of` with the dispatch). -/
 theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
-    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
@@ -78,10 +78,10 @@ theorem x86Restart (D : FrameDepth prog dep) : ∀ (ms : State W) c tr s',
 op facts (`X86OpFacts`, `x86OpFacts_of_encIn`), the linear check's `FrameDepth` / `PinnedSafe`,
 THUNK-RETURN, and the named lanes (E4 grow call, ISA-DATA-RELOC `LeaSym`). -/
 noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → String}
-    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
@@ -110,10 +110,10 @@ x-entry (`funcAt a = some f`, where the runtime starts an export) is related to 
 at op 0 of `f` whose block starts after the x-entry's `jmp rel32` (nothing owed, `GuardAhead`):
 the jump is one quiet step in front of that block's lane. -/
 theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
-    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
@@ -182,10 +182,10 @@ theorem x86Init_top {mabi : Abi} {s0 : State W} {g : Nat} (init : Init Arch.x86 
 /-- **Local progress** (the conclusion's progress clause): a native state related to a guarded
 `MachEv` state from which no path reaches a fault steps, ends, or is at a fail-stop. -/
 theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
-    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
