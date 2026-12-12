@@ -151,13 +151,19 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
       (some (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))) (.Jump target args') = ok (rows, current) := ended
   rw [termRun] at ended'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ended')
-  refine ⟨entryZero, rfl, ?_, target, args', _, ?_, ?_, rfl⟩
+  refine ⟨entryZero, rfl, ?_, target, args', { picked with instrs := einstrs, term := .Jump target args' }, ?_,
+    einstrsEq, rfl⟩
   · intro small b id found present
-    have fresh := schedFresh
-    exact fresh (by sorry) id (List.mem_of_getElem? (by rw [← startShape.1]; exact found)) present
-  · change out.val[0]? = _
-    rw [outShape, ← entryZero, List.getElem?_set_self insideSet]
-  · simp only
-    sorry
+    have sameLength : (Slice.set (alloc.vec.Vec.deref scheduled.blocks) (UScalar.cast .Usize (UScalar.cast .U32
+        (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs }).val.length =
+        scheduled.blocks.val.length := by
+      rw [Slice.set_val_eq, List.length_set, BeamcProofs.Ssa.deref_val]
+    have outLength : out.val.length = scheduled.blocks.val.length := by
+      rw [outShape, List.length_set, sameLength]
+    exact schedFresh (by have := small; change out.val.length < _ at this; omega) id
+      (List.mem_of_getElem? (by rw [← startShape.1]; exact found)) present
+  · show out.val[0]? = _
+    rw [← entryZero, outShape, List.getElem?_set_self insideSet]
+    simp only [Slice.set_val_eq, BeamcProofs.Ssa.cast_usize, List.getElem_set_self]
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
