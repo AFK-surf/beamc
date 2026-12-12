@@ -22,7 +22,7 @@ namespace BeamcProofs.RouteB.Checker.Placement
 
 open Aeneas Aeneas.Std
 open BeamcCore.Opt
-open BeamcProofs.Opt.FullPassSound (PcLayout SameFunctionHeader)
+open BeamcProofs.Opt.FullPassSound (PcLayout SameFunctionHeader LinkedCallee)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc blockPc_pos)
 
 local elab "linkHelper%" helper:ident : term => do
@@ -31,6 +31,8 @@ local elab "linkHelper%" helper:ident : term => do
 
 private abbrev placeFunctions := linkHelper% placeFunctions
 private abbrev moduleLayout := linkHelper% moduleLayout
+private abbrev findEntry := linkHelper% findEntry
+private abbrev calleeImpl := linkHelper% callee
 
 /-- The end of a placed function's code interval. -/
 def fend (x : ssa.SsaFunction × Nat) : Nat := blockPc x.1 x.2 x.1.blocks.val.length
@@ -200,5 +202,83 @@ theorem certLayout_block {input optimized : ssa.SsaProgram}
   rw [certLayout_inside paired nonempty pair low high, blockPc_add_base f relocated,
     blockPc_add_base f base]
   omega
+
+/-! ## Linking: callee entries -/
+
+theorem findEntry_pairs (L : Nat → Nat) :
+    ∀ {A B : List (ssa.SsaFunction × Nat)},
+      List.Forall₂ (fun x y => SameFunctionHeader x.1 y.1) A B →
+      (∀ x y, (x, y) ∈ A.zip B → y.2 = L x.2) → ∀ id : ssa.FuncId,
+      findEntry B id = (findEntry A id).map L
+  | [], [], .nil, _, _ => rfl
+  | x :: xs, y :: ys, .cons head tail, moves, id => by
+    let lookup : ssa.SsaFunction × Nat → Option Nat := fun (f, pc) =>
+      if f.id.val = id.val then some pc else none
+    change List.findSome? lookup (y :: ys) = (List.findSome? lookup (x :: xs)).map L
+    have here : y.2 = L x.2 := moves x y (by simp)
+    have rest := findEntry_pairs L tail (fun a b m => moves a b (by simp [m])) id
+    obtain ⟨f, b⟩ := x
+    obtain ⟨g, b'⟩ := y
+    dsimp only at here head
+    by_cases named : f.id.val = id.val
+    · have gNamed : g.id.val = id.val := by rw [head.id, named]
+      simp only [List.findSome?_cons, lookup, named, gNamed, ite_true, Option.map_some, here]
+    · have gNamed : ¬ g.id.val = id.val := by rw [head.id]; exact named
+      simp only [List.findSome?_cons, lookup, named, gNamed, ite_false]
+      exact rest
+
+/-- The linker finds every function at its counterpart's entry. -/
+theorem certLayout_findEntry {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length) (modAtom : Nat) (id : ssa.FuncId) :
+    findEntry (moduleLayout optimized modAtom) id =
+      (findEntry (moduleLayout input modAtom) id).map (certLayout input optimized modAtom) := by
+  obtain ⟨l, l', pl, -, hi, ho⟩ := located paired modAtom
+  apply findEntry_pairs _ (by rw [hi, ho]; exact place_forall₂ pl 0 0)
+  intro x y m
+  exact (certLayout_entry paired nonempty m).symm
+
+theorem paired_lookup {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l')
+    (index : Nat) :
+    Option.Rel SameFunctionHeader l[index]? l'[index]? := by
+  induction paired generalizing index with
+  | nil => exact .none
+  | cons head _ ih =>
+    cases index with
+    | zero => exact .some head
+    | succ n => exact ih n
+
+/-- **Call sites relink**: the same callee ABI, at its counterpart's entry. -/
+theorem certLayout_callee {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    (nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length) (idFn : ssa.FuncId) :
+    LinkedCallee (certLayout input optimized)
+      ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink input).callee idFn)
+      ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink optimized).callee idFn) := by
+  change LinkedCallee _ (calleeImpl input idFn) (calleeImpl optimized idFn)
+  let resolve (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Option (ssa.SsaFunction × Nat) := do
+    if f.id.val ≠ idFn.val then none else
+    let pc ← findEntry (moduleLayout p f.mod_atom.val) idFn
+    return (f, pc)
+  change LinkedCallee _
+    (do let f ← input.functions.val[idFn.val]?; resolve input f)
+    (do let f ← optimized.functions.val[idFn.val]?; resolve optimized f)
+  have rel := paired_lookup paired idFn.val
+  revert rel
+  generalize input.functions.val[idFn.val]? = a
+  generalize optimized.functions.val[idFn.val]? = b
+  intro rel
+  cases rel with
+  | none => exact .absent
+  | @some source target header =>
+    change LinkedCallee _ (resolve input source) (resolve optimized target)
+    unfold resolve
+    rw [header.id, header.modAtom]
+    split
+    · exact .absent
+    · rw [certLayout_findEntry paired nonempty source.mod_atom.val idFn]
+      cases findEntry (moduleLayout input source.mod_atom.val) idFn with
+      | none => exact .absent
+      | some pc => exact .present header.modAtom header.funAtom header.conv header.params header.results rfl
 
 end BeamcProofs.RouteB.Checker.Placement
