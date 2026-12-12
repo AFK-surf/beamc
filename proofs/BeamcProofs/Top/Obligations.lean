@@ -479,7 +479,7 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
       CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
         (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
-      prod.Finished eR st.mach target img e1) →
+      prod.Finished certifiedMode eR st.mach target img e1) →
     DriverAgrees obj img → OpenObligations isa reds model block certifiedMode st witness img obj
 
 end BeamcProofs.Top

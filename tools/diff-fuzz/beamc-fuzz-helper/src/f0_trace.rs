@@ -4,7 +4,7 @@
 //! * the `CompiledProgram` the production ends' `finish` returns: `TEXT`, `FUNC`, `STACKMAP`,
 //!   `PCLN`, `RELOC`, `ATOMS` lines;
 //! * for x86-64 and AArch64, the encoder's grouping of each selected function's Mach ops
-//!   (`encode_program_witness`, not extracted): `STEP <target> <function> <first> <count> <kind>
+//!   (`encode_program_witness_plain`, the certified build's encoder; not extracted): `STEP <target> <function> <first> <count> <kind>
 //!   <out> <phase> <aux> <off>`, and each function's `text_offset`: `FUNCOFF <target> <offsets>`.
 //!   On both targets this re-encoding is asserted to give the text and offsets of that target's
 //!   certified build;
@@ -71,7 +71,7 @@ pub fn f0_trace(path: &str) {
     for (name, t) in [("x86", Target::LinuxX86_64), ("a64", Target::LinuxAArch64)] {
         let selected = mach::select_and_validate_with_external(&low, t, &witness.regalloc, &extra)
             .expect("select");
-        let (encoded, w) = encode::encode_program_witness(&selected, t).expect("encode");
+        let (encoded, w) = encode::encode_program_witness_plain(&selected, t).expect("encode");
         // The certified build of this target (on x86-64 the run above, `TEXT`, `FUNC`).
         let certified = if t == target {
             out.clone()
@@ -94,8 +94,8 @@ pub fn f0_trace(path: &str) {
         if t == target {
             // The reduction sites the encode validator's walk finds in the certified text (what
             // `Image.redsSites` of the image reads, `Top/ImageOf.lean`): `REDS <addr:cost,...>`.
-            let sites = encode::verify::verify_encoded_sites(&selected, &encoded, &w)
-                .expect("verify_encoded_sites");
+            // The certified build's own sites (`finish_checked` records the walk's).
+            let sites = &certified.reds_sites;
             println!(
                 "REDS {name} {}",
                 join(sites.iter().map(|(a, c)| format!("{a}:{c}")))

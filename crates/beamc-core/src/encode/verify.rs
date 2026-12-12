@@ -95,6 +95,10 @@ pub const STEP_A64_PRIM_SITE: u8 = 6;
 pub const STEP_A64_SETUP: u8 = 7;
 /// AArch64 fused pair (`a64_pairs::emit_pair`).
 pub const STEP_A64_PAIR: u8 = 8;
+/// `GrowStack` as the per-op emission of its lowering (the plain encoding of the certified
+/// build): x86-64 `thunk_calls::x86_grow_stack` (`MovRI` + the growth thunk's call), AArch64
+/// `emit_op` of the op itself (its `bl beamrt_grow_stack` a claimed relocation).
+pub const STEP_GROW_CALL: u8 = 9;
 
 pub const OUT_NONE: u8 = 0;
 pub const OUT_CALL_FIRST: u8 = 1;
@@ -655,6 +659,9 @@ fn x86_rule(
     if step.kind == STEP_OP {
         return x86_rule_op(f, step, em, sites, relocs, rsp_shift);
     }
+    if step.kind == STEP_GROW_CALL {
+        return x86_rule_grow_call(f, step, em);
+    }
     if step.kind == STEP_SITES {
         return x86_rule_sites(f, step, em, sites, relocs, rsp_shift);
     }
@@ -736,6 +743,27 @@ fn x86_rule_rt(
             Ok(x86::emit_op(&mut em.e, &mut em.st, &lowered, 0, 0))
         }
         _ => Ok(0),
+    }
+}
+
+fn x86_rule_grow_call(f: &PhysMachFunction, step: &Step, em: &mut X86Em) -> Result<usize, CompileError> {
+    match &f.ops[step.first as usize] {
+        MachOp::GrowStack { frame } => {
+            let expanded = super::thunk_calls::x86_grow_stack(*frame);
+            let a = x86::emit_op(&mut em.e, &mut em.st, &expanded, 0, 0);
+            let b = x86::emit_op(&mut em.e, &mut em.st, &expanded, 1, 0);
+            Ok(sel_usize1((a == 1) & (b == 1)))
+        }
+        _ => Ok(0),
+    }
+}
+
+/// `1` when `ok`, else `0` (no rule).
+fn sel_usize1(ok: bool) -> usize {
+    if ok {
+        1
+    } else {
+        0
     }
 }
 
@@ -1674,6 +1702,39 @@ pub fn verify_encoded_layout(
         Ok((_, _, reds, steps, rets)) => Ok((reds, steps, rets)),
         Err(e) => Err(e),
     }
+}
+
+/// `verify_encoded_layout` for the certified build (`compile_program_with` in
+/// `build_mode::CERTIFIED_BUILD`, whose encoder is `encode_program_witness_plain`): fails closed
+/// unless every step of the witness is one of the certified rules (per-op `STEP_OP`, `STEP_PRIM`,
+/// `STEP_TABLE`, `STEP_RT`, `STEP_GROW_CALL`) over exactly one Mach op (a jump table: its label, dispatch and trap), none is outlined and none
+/// has AArch64 frame-move outlining on. The theorems about the certified build need only those rules.
+#[allow(clippy::type_complexity)]
+pub fn verify_encoded_layout_certified(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<(Vec<(u32, u32)>, Vec<Vec<u32>>, Vec<Vec<(u32, bool)>>), CompileError> {
+    let mut ok = true;
+    let mut fi = 0;
+    while fi < w.steps.len() {
+        let mut k = 0;
+        while k < w.steps[fi].len() {
+            let s = &w.steps[fi][k];
+            ok &= certified_kind(s.kind) & ((s.count == 1) | (s.kind == STEP_TABLE)) & (s.out == OUT_NONE) & ((s.aux & 1) == 0);
+            k += 1;
+        }
+        fi += 1;
+    }
+    if !ok {
+        return Err(verr("certified build: a step outside the certified rules"));
+    }
+    verify_encoded_layout(prog, out, w)
+}
+
+/// The step kinds the certified build's encoding uses.
+fn certified_kind(k: u8) -> bool {
+    (k == STEP_OP) | (k == STEP_PRIM) | (k == STEP_TABLE) | (k == STEP_RT) | (k == STEP_GROW_CALL)
 }
 
 /// `verify_encoded`, returning only each function's safepoint return addresses (the addresses

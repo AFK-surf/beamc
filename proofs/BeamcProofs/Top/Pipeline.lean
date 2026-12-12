@@ -213,14 +213,14 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
   if h : ∃ out e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
       mode prod.ends0 = ok (.Ok out, e) then some (prod.image h.choose) else none
 
-/-- The end of a `compile_program_with` run at the production ends, from the ends' state `eR`
-after every module: `finish_checked` (the ends' encoding of `mach`, validated by the extracted
-`verify_encoded_layout`, and the reflection table linked by the extracted `link_reflection`)
+/-- The end of a `compile_program_with` run in build mode `mode` at the production ends, from the
+ends' state `eR` after every module: `finish_checked` (the ends' encoding of `mach`, validated by
+the extracted `verify_encoded_layout`, in the certified build `verify_encoded_layout_certified`, and the reflection table linked by the extracted `link_reflection`)
 returned `out`, and `img` is `out` read as an `Image`. -/
-def Production.Finished (prod : Production) (eR : prod.Ends)
+def Production.Finished (prod : Production) (mode : Std.U64) (eR : prod.Ends)
     (mach : BeamcCore.Mach.mach.PhysMachProgram) (target : Target) (img : Image) (e1 : prod.Ends) :
     Prop :=
-  ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target = ok (.Ok out, e1) ∧
+  ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target (certified mode) = ok (.Ok out, e1) ∧
     img = prod.image out
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/

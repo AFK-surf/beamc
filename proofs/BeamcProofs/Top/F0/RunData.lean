@@ -370,17 +370,21 @@ def stepsF0 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) 
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 3#u32 1#u32 0#u8 0#u8 2#u8 0#u8 10#u32),
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 4#u32 1#u32 0#u8 0#u8 2#u8 0#u8 10#u32),
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 5#u32 1#u32 0#u8 0#u8 3#u8 0#u8 15#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 6#u32 2#u32 1#u8 0#u8 3#u8 0#u8 19#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 1#u32 1#u8 0#u8 0#u8 0#u8 24#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 9#u32 1#u32 0#u8 0#u8 3#u8 0#u8 27#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 0#u8 0#u8 1#u8 0#u8 29#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 1#u8 0#u8 33#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 3#u8 0#u8 35#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 1#u8 0#u8 37#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 2#u32 1#u8 0#u8 1#u8 0#u8 37#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 1#u32 0#u8 0#u8 2#u8 0#u8 42#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 1#u32 0#u8 0#u8 3#u8 0#u8 44#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 18#u32 3#u32 1#u8 0#u8 3#u8 0#u8 44#u32)]),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 6#u32 1#u32 0#u8 0#u8 3#u8 0#u8 19#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 7#u32 1#u32 0#u8 0#u8 1#u8 0#u8 29#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 1#u32 0#u8 0#u8 2#u8 0#u8 34#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 9#u32 1#u32 0#u8 0#u8 2#u8 0#u8 38#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 0#u8 0#u8 0#u8 0#u8 40#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 0#u8 0#u8 44#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 2#u8 0#u8 46#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 0#u8 0#u8 48#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 1#u32 0#u8 0#u8 0#u8 0#u8 48#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 15#u32 1#u32 4#u8 0#u8 3#u8 0#u8 51#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 1#u32 0#u8 0#u8 0#u8 0#u8 56#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 1#u32 0#u8 0#u8 1#u8 0#u8 58#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 18#u32 1#u32 0#u8 0#u8 1#u8 0#u8 58#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 19#u32 1#u32 0#u8 0#u8 2#u8 0#u8 63#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 20#u32 1#u32 0#u8 0#u8 2#u8 0#u8 67#u32)]),
     (vec [
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 0#u8 0#u8 0#u8 0#u8 0#u32),
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 0#u8 4#u32),
@@ -390,29 +394,34 @@ def stepsF0 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) 
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 5#u32 1#u32 0#u8 0#u8 1#u8 0#u8 13#u32),
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 6#u32 1#u32 0#u8 0#u8 2#u8 0#u8 18#u32),
     (_root_.BeamcCore.Verify.encode.verify.Step.mk 7#u32 1#u32 0#u8 0#u8 2#u8 0#u8 22#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 2#u32 1#u8 0#u8 2#u8 0#u8 26#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 1#u8 0#u8 3#u8 0#u8 31#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 2#u8 0#u8 34#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 0#u8 0#u8 36#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 0#u8 0#u8 40#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 1#u32 0#u8 0#u8 2#u8 0#u8 42#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 15#u32 1#u32 0#u8 0#u8 0#u8 0#u8 44#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 3#u32 1#u8 0#u8 0#u8 0#u8 44#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 19#u32 1#u32 0#u8 0#u8 1#u8 0#u8 49#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 20#u32 1#u32 0#u8 0#u8 1#u8 0#u8 53#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 21#u32 1#u32 0#u8 0#u8 2#u8 0#u8 55#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 22#u32 3#u32 1#u8 0#u8 2#u8 0#u8 55#u32)])])
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 1#u32 0#u8 0#u8 2#u8 0#u8 26#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 9#u32 1#u32 0#u8 0#u8 0#u8 0#u8 36#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 0#u8 0#u8 1#u8 0#u8 41#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 1#u8 0#u8 45#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 3#u8 0#u8 47#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 3#u8 0#u8 51#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 1#u32 0#u8 0#u8 1#u8 0#u8 53#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 15#u32 1#u32 0#u8 0#u8 3#u8 0#u8 55#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 1#u32 0#u8 0#u8 3#u8 0#u8 55#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 1#u32 0#u8 0#u8 3#u8 0#u8 59#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 18#u32 1#u32 4#u8 0#u8 2#u8 0#u8 62#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 19#u32 1#u32 0#u8 0#u8 3#u8 0#u8 67#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 20#u32 1#u32 0#u8 0#u8 3#u8 0#u8 71#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 21#u32 1#u32 0#u8 0#u8 0#u8 0#u8 73#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 22#u32 1#u32 0#u8 0#u8 0#u8 0#u8 73#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 23#u32 1#u32 0#u8 0#u8 1#u8 0#u8 78#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 24#u32 1#u32 0#u8 0#u8 1#u8 0#u8 82#u32)])])
 
 /-- Each selected function's `text_offset` in the x86-64 text: the Rust run's `FUNCOFF x86`, not
 extracted; checked equal to the certified build's (`FUNC`). -/
 def funcOffsetsF0 : List Nat :=
-  [0, 8, 57]
+  [0, 8, 76]
 
 /-- The offset of the `beamc_xret` symbol (`mach::SYM_XRET`, the x-return stub) in the x86-64
 text: the Rust run's `XRET x86`, read from the certified build's symbol table (not extracted). The
 value `Prog.xret` should take for the F0 program; the F0 witness does not use it yet (a later PR). -/
 def xretOffF0 : Nat :=
-  336
+  368
 
 /-- The linkage of a program made of `f0` alone: the lifted program's atom table, and the
 functions it imports (`f0Imports`, generated) as builtins. For `f0` they are
