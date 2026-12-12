@@ -11239,7 +11239,7 @@ def mach.match_read.Read.load_with_remaining
   let b ← core.num.U8.is_power_of_two total_bytes
   let (lp, sf, s1, s2, s3, i, i1, i2, i3, i4, i5, i6, i7, s4, i8, i9, s5, t, v,
     p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, v6, bl, i16,
-    i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b3, v10, b4, i21, b5) ←
+    i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b3, v10, b4, i21, b5, b6) ←
     if b
     then
       do
@@ -11255,7 +11255,7 @@ def mach.match_read.Read.load_with_remaining
         s6.sp_owner, s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block,
         s6.prims, s6.jump_tables, s6.webs, s6.web_base, s6.web_loc,
         s6.bs_bound, s6.heap_context, s6.leaf_skip, s6.elide_leaf, s6.rejoin,
-        s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds)
+        s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds, s6.no_tables)
     else
       match remaining with
       | none =>
@@ -11272,7 +11272,8 @@ def mach.match_read.Read.load_with_remaining
           s6.sp_owner, s6.save_off, s6.det, s6.cur_b, s6.cur_k, s6.next_block,
           s6.prims, s6.jump_tables, s6.webs, s6.web_base, s6.web_loc,
           s6.bs_bound, s6.heap_context, s6.leaf_skip, s6.elide_leaf,
-          s6.rejoin, s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds)
+          s6.rejoin, s6.compact_cold, s6.entry_match_ctx, s6.elide_entry_reds,
+          s6.no_tables)
       | some rem_reg =>
         do
         let wide_bytes ← if total_bytes < 4#u8
@@ -11287,9 +11288,9 @@ def mach.match_read.Read.load_with_remaining
         let s10 ←
           mach.emit s9 (mach.MachOp.LoadIdx dst base index wide_bytes)
         let (lp1, sf1, s11, s12, s13, i23, i24, i25, i26, i27, i28, i29, i30,
-          s14, i31, i32, s15, t1, v11, p1, v12, v13, v14, b6, i33, i34, i35,
-          i36, i37, b7, i38, v15, v16, v17, bl1, i39, i40, i41, v18, v19, bw1,
-          i42, v20, o2, o3, i43, b8, v21, b9, i44, b10) ←
+          s14, i31, i32, s15, t1, v11, p1, v12, v13, v14, b7, i33, i34, i35,
+          i36, i37, b8, i38, v15, v16, v17, bl1, i39, i40, i41, v18, v19, bw1,
+          i42, v20, o2, o3, i43, b9, v21, b10, i44, b11, b12) ←
           if self.little
           then
             do
@@ -11309,7 +11310,8 @@ def mach.match_read.Read.load_with_remaining
               s17.cur_b, s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
               s17.webs, s17.web_base, s17.web_loc, s17.bs_bound,
               s17.heap_context, s17.leaf_skip, s17.elide_leaf, s17.rejoin,
-              s17.compact_cold, s17.entry_match_ctx, s17.elide_entry_reds)
+              s17.compact_cold, s17.entry_match_ctx, s17.elide_entry_reds,
+              s17.no_tables)
           else
             do
             let s16 ←
@@ -11329,7 +11331,8 @@ def mach.match_read.Read.load_with_remaining
               s17.cur_b, s17.cur_k, s17.next_block, s17.prims, s17.jump_tables,
               s17.webs, s17.web_base, s17.web_loc, s17.bs_bound,
               s17.heap_context, s17.leaf_skip, s17.elide_leaf, s17.rejoin,
-              s17.compact_cold, s17.entry_match_ctx, s17.elide_entry_reds)
+              s17.compact_cold, s17.entry_match_ctx, s17.elide_entry_reds,
+              s17.no_tables)
         let s16 ←
           mach.emit
             {
@@ -11359,13 +11362,13 @@ def mach.match_read.Read.load_with_remaining
               use_counts := v12,
               ops := v13,
               cold := v14,
-              in_cold := b6,
+              in_cold := b7,
               next_label := i33,
               frame := i34,
               stack_base := i35,
               stack_cursor := i36,
               propagate := i37,
-              propagate_used := b7,
+              propagate_used := b8,
               sp_next := i38,
               skipped_safepoints := v15,
               sp_owner := v16,
@@ -11382,11 +11385,12 @@ def mach.match_read.Read.load_with_remaining
               bs_bound := o2,
               heap_context := o3,
               leaf_skip := i43,
-              elide_leaf := b8,
+              elide_leaf := b9,
               rejoin := v21,
-              compact_cold := b9,
+              compact_cold := b10,
               entry_match_ctx := i44,
-              elide_entry_reds := b10
+              elide_entry_reds := b11,
+              no_tables := b12
             } (mach.MachOp.Label loaded)
         let s17 ←
           mach.emit { s16 with in_cold := true } (mach.MachOp.Label bounded)
@@ -11405,7 +11409,7 @@ def mach.match_read.Read.load_with_remaining
           s19.cur_b, s19.cur_k, s19.next_block, s19.prims, s19.jump_tables,
           s19.webs, s19.web_base, s19.web_loc, s19.bs_bound, s19.heap_context,
           s19.leaf_skip, s19.elide_leaf, s19.rejoin, s19.compact_cold,
-          s19.entry_match_ctx, s19.elide_entry_reds)
+          s19.entry_match_ctx, s19.elide_entry_reds, s19.no_tables)
   if self.signed
   then
     if self.bits < 64#u8
@@ -11467,7 +11471,8 @@ def mach.match_read.Read.load_with_remaining
             rejoin := v10,
             compact_cold := b4,
             entry_match_ctx := i21,
-            elide_entry_reds := b5
+            elide_entry_reds := b5,
+            no_tables := b6
           } (mach.MachOp.Shift mach.ShiftOp.Shl dst shift)
       mach.emit s6 (mach.MachOp.Shift mach.ShiftOp.Sar dst shift)
     else
@@ -11526,7 +11531,8 @@ def mach.match_read.Read.load_with_remaining
           rejoin := v10,
           compact_cold := b4,
           entry_match_ctx := i21,
-          elide_entry_reds := b5
+          elide_entry_reds := b5,
+          no_tables := b6
         }
   else
     ok
@@ -11584,7 +11590,8 @@ def mach.match_read.Read.load_with_remaining
         rejoin := v10,
         compact_cold := b4,
         entry_match_ctx := i21,
-        elide_entry_reds := b5
+        elide_entry_reds := b5,
+        no_tables := b6
       }
 
 /-- [beamc_core::mach::match_read::{beamc_core::mach::match_read::Read}::load]:
@@ -11614,7 +11621,7 @@ def mach.match_read.Read.check_value
       let (lp, sf, s2, s3, s4, i, i1, i2, i3, i4, i5, i6, i7, s5, i8, i9, s6,
         t, v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, v6,
         bl, i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21,
-        b4) ←
+        b4, b5) ←
         if self.signed
         then
           do
@@ -11633,7 +11640,7 @@ def mach.match_read.Read.check_value
             s9.cur_b, s9.cur_k, s9.next_block, s9.prims, s9.jump_tables,
             s9.webs, s9.web_base, s9.web_loc, s9.bs_bound, s9.heap_context,
             s9.leaf_skip, s9.elide_leaf, s9.rejoin, s9.compact_cold,
-            s9.entry_match_ctx, s9.elide_entry_reds)
+            s9.entry_match_ctx, s9.elide_entry_reds, s9.no_tables)
         else
           do
           let i22 ← lift (UScalar.cast .U8 beamc_core.abi.SMALL_SHIFT)
@@ -11651,7 +11658,7 @@ def mach.match_read.Read.check_value
             s8.cur_b, s8.cur_k, s8.next_block, s8.prims, s8.jump_tables,
             s8.webs, s8.web_base, s8.web_loc, s8.bs_bound, s8.heap_context,
             s8.leaf_skip, s8.elide_leaf, s8.rejoin, s8.compact_cold,
-            s8.entry_match_ctx, s8.elide_entry_reds)
+            s8.entry_match_ctx, s8.elide_entry_reds, s8.no_tables)
       mach.emit
         {
           prog := lp,
@@ -11707,7 +11714,8 @@ def mach.match_read.Read.check_value
           rejoin := v10,
           compact_cold := b3,
           entry_match_ctx := i21,
-          elide_entry_reds := b4
+          elide_entry_reds := b4,
+          no_tables := b5
         } (mach.MachOp.Jcc mach.Cond.Ne slow)
     else ok s
 
@@ -13328,7 +13336,8 @@ def mach.bs_emit_test
     let i1 ← 1#u64 <<< 31#i32
     let (lp, sf, s2, s3, s4, i2, i3, i4, i5, i6, i7, i8, i9, s5, i10, i11, s6,
       t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, v6, bl,
-      i18, i19, i20, v7, v8, bw, i21, v9, o, o1, i22, b2, v10, b3, i23, b4) ←
+      i18, i19, i20, v7, v8, bw, i21, v9, o, o1, i22, b2, v10, b3, i23, b4, b5)
+      ←
       if m < i1
       then
         do
@@ -13343,7 +13352,8 @@ def mach.bs_emit_test
           s7.sp_owner, s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block,
           s7.prims, s7.jump_tables, s7.webs, s7.web_base, s7.web_loc,
           s7.bs_bound, s7.heap_context, s7.leaf_skip, s7.elide_leaf,
-          s7.rejoin, s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds)
+          s7.rejoin, s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds,
+          s7.no_tables)
       else
         do
         let s7 ← mach.emit s1 (mach.MachOp.MovRI s.ri.s1 m)
@@ -13358,7 +13368,8 @@ def mach.bs_emit_test
           s8.sp_owner, s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block,
           s8.prims, s8.jump_tables, s8.webs, s8.web_base, s8.web_loc,
           s8.bs_bound, s8.heap_context, s8.leaf_skip, s8.elide_leaf,
-          s8.rejoin, s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds)
+          s8.rejoin, s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds,
+          s8.no_tables)
     let s7 ←
       mach.emit
         {
@@ -13415,7 +13426,8 @@ def mach.bs_emit_test
           rejoin := v10,
           compact_cold := b3,
           entry_match_ctx := i23,
-          elide_entry_reds := b4
+          elide_entry_reds := b4,
+          no_tables := b5
         } (mach.MachOp.CmpRI s.ri.s0 0#i32)
     ok (core.result.Result.Ok mach.Cond.Eq, s7)
   | ssa.PrimOp.BsEnsureAtLeast bits unit =>
@@ -38270,7 +38282,7 @@ def mach.inline_bif.sel_flatmap_bif
           let (lp, sf, s17, s18, s19, i5, i6, i7, i8, i9, i10, i11, i12, s20,
             i13, i14, s21, t, v, p, v1, v2, v3, b1, i15, i16, i17, i18, i19,
             b2, i20, v4, v5, v6, bl, i21, i22, i23, v7, v8, bw, i24, v9, o, o1,
-            i25, b3, v10, b4, i26, b5) ←
+            i25, b3, v10, b4, i26, b5, b6) ←
             match const_default with
             | none =>
               do
@@ -38288,7 +38300,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s22.jump_tables, s22.webs, s22.web_base, s22.web_loc,
                 s22.bs_bound, s22.heap_context, s22.leaf_skip, s22.elide_leaf,
                 s22.rejoin, s22.compact_cold, s22.entry_match_ctx,
-                s22.elide_entry_reds)
+                s22.elide_entry_reds, s22.no_tables)
             | some imm =>
               do
               let s22 ← mach.emit s16 (mach.MachOp.MovRI s16.ri.cret imm)
@@ -38304,7 +38316,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s22.jump_tables, s22.webs, s22.web_base, s22.web_loc,
                 s22.bs_bound, s22.heap_context, s22.leaf_skip, s22.elide_leaf,
                 s22.rejoin, s22.compact_cold, s22.entry_match_ctx,
-                s22.elide_entry_reds)
+                s22.elide_entry_reds, s22.no_tables)
           let s22 ←
             mach.emit
               {
@@ -38361,7 +38373,8 @@ def mach.inline_bif.sel_flatmap_bif
                 rejoin := v10,
                 compact_cold := b4,
                 entry_match_ctx := i26,
-                elide_entry_reds := b5
+                elide_entry_reds := b5,
+                no_tables := b6
               } (mach.MachOp.Label hit)
           let s23 ←
             mach.emit s22 (mach.MachOp.AluRI mach.AluOp.Sub s22.ri.reds 1#i32)
@@ -38378,9 +38391,10 @@ def mach.inline_bif.sel_flatmap_bif
             let i28 ← Slice.index_usize s27.ri.args 1#usize
             let s28 ← mach.emit s27 (mach.MachOp.MovRR i27 i28)
             let (lp1, sf1, s29, s30, s31, i29, i30, i31, i32, i33, i34, i35,
-              i36, s32, i37, i38, s33, t1, v11, p1, v12, v13, v14, b6, i39,
-              i40, i41, i42, i43, b7, i44, v15, v16, v17, bl1, i45, i46, i47,
-              v18, v19, bw1, i48, v20, o2, o3, i49, b8, v21, b9, i50, b10) ←
+              i36, s32, i37, i38, s33, t1, v11, p1, v12, v13, v14, b7, i39,
+              i40, i41, i42, i43, b8, i44, v15, v16, v17, bl1, i45, i46, i47,
+              v18, v19, bw1, i48, v20, o2, o3, i49, b9, v21, b10, i50, b11,
+              b12) ←
               match const_default with
               | none =>
                 do
@@ -38398,7 +38412,7 @@ def mach.inline_bif.sel_flatmap_bif
                   s34.jump_tables, s34.webs, s34.web_base, s34.web_loc,
                   s34.bs_bound, s34.heap_context, s34.leaf_skip,
                   s34.elide_leaf, s34.rejoin, s34.compact_cold,
-                  s34.entry_match_ctx, s34.elide_entry_reds)
+                  s34.entry_match_ctx, s34.elide_entry_reds, s34.no_tables)
               | some imm =>
                 do
                 let i51 ← Slice.index_usize s28.ri.args 4#usize
@@ -38415,7 +38429,7 @@ def mach.inline_bif.sel_flatmap_bif
                   s34.jump_tables, s34.webs, s34.web_base, s34.web_loc,
                   s34.bs_bound, s34.heap_context, s34.leaf_skip,
                   s34.elide_leaf, s34.rejoin, s34.compact_cold,
-                  s34.entry_match_ctx, s34.elide_entry_reds)
+                  s34.entry_match_ctx, s34.elide_entry_reds, s34.no_tables)
             let i51 ← Slice.index_usize s30 1#usize
             let i52 ← lift (core.convert.num.FromU64U32.from direct_key_id)
             let s34 ←
@@ -38447,13 +38461,13 @@ def mach.inline_bif.sel_flatmap_bif
                   use_counts := v12,
                   ops := v13,
                   cold := v14,
-                  in_cold := b6,
+                  in_cold := b7,
                   next_label := i39,
                   frame := i40,
                   stack_base := i41,
                   stack_cursor := i42,
                   propagate := i43,
-                  propagate_used := b7,
+                  propagate_used := b8,
                   sp_next := i44,
                   skipped_safepoints := v15,
                   sp_owner := v16,
@@ -38470,11 +38484,12 @@ def mach.inline_bif.sel_flatmap_bif
                   bs_bound := o2,
                   heap_context := o3,
                   leaf_skip := i49,
-                  elide_leaf := b8,
+                  elide_leaf := b9,
                   rejoin := v21,
-                  compact_cold := b9,
+                  compact_cold := b10,
                   entry_match_ctx := i50,
-                  elide_entry_reds := b10
+                  elide_entry_reds := b11,
+                  no_tables := b12
                 } (mach.MachOp.MovRI i51 i52)
             let (r3, s35) ←
               mach.inline_bif.finish_direct_slow s34 dest exc done1
@@ -38532,7 +38547,7 @@ def mach.inline_bif.sel_flatmap_bif
         let (lp, sf, s15, s16, s17, i4, i5, i6, i7, i8, i9, i10, i11, s18, i12,
           i13, s19, t, v, p, v1, v2, v3, b1, i14, i15, i16, i17, i18, b2, i19,
           v4, v5, v6, bl, i20, i21, i22, v7, v8, bw, i23, v9, o, o1, i24, b3,
-          v10, b4, i25, b5) ←
+          v10, b4, i25, b5, b6) ←
           match const_default with
           | none =>
             do
@@ -38550,7 +38565,8 @@ def mach.inline_bif.sel_flatmap_bif
               s20.cur_b, s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
               s20.webs, s20.web_base, s20.web_loc, s20.bs_bound,
               s20.heap_context, s20.leaf_skip, s20.elide_leaf, s20.rejoin,
-              s20.compact_cold, s20.entry_match_ctx, s20.elide_entry_reds)
+              s20.compact_cold, s20.entry_match_ctx, s20.elide_entry_reds,
+              s20.no_tables)
           | some imm =>
             do
             let s20 ← mach.emit s14 (mach.MachOp.MovRI s14.ri.cret imm)
@@ -38565,7 +38581,8 @@ def mach.inline_bif.sel_flatmap_bif
               s20.cur_b, s20.cur_k, s20.next_block, s20.prims, s20.jump_tables,
               s20.webs, s20.web_base, s20.web_loc, s20.bs_bound,
               s20.heap_context, s20.leaf_skip, s20.elide_leaf, s20.rejoin,
-              s20.compact_cold, s20.entry_match_ctx, s20.elide_entry_reds)
+              s20.compact_cold, s20.entry_match_ctx, s20.elide_entry_reds,
+              s20.no_tables)
         let s20 ←
           mach.emit
             {
@@ -38622,7 +38639,8 @@ def mach.inline_bif.sel_flatmap_bif
               rejoin := v10,
               compact_cold := b4,
               entry_match_ctx := i25,
-              elide_entry_reds := b5
+              elide_entry_reds := b5,
+              no_tables := b6
             } (mach.MachOp.Label hit)
         let s21 ←
           mach.emit s20 (mach.MachOp.AluRI mach.AluOp.Sub s20.ri.reds 1#i32)
@@ -38638,9 +38656,9 @@ def mach.inline_bif.sel_flatmap_bif
           let i27 ← Slice.index_usize s25.ri.args 1#usize
           let s26 ← mach.emit s25 (mach.MachOp.MovRR i26 i27)
           let (lp1, sf1, s27, s28, s29, i28, i29, i30, i31, i32, i33, i34, i35,
-            s30, i36, i37, s31, t1, v11, p1, v12, v13, v14, b6, i38, i39, i40,
-            i41, i42, b7, i43, v15, v16, v17, bl1, i44, i45, i46, v18, v19,
-            bw1, i47, v20, o2, o3, i48, b8, v21, b9, i49, b10) ←
+            s30, i36, i37, s31, t1, v11, p1, v12, v13, v14, b7, i38, i39, i40,
+            i41, i42, b8, i43, v15, v16, v17, bl1, i44, i45, i46, v18, v19,
+            bw1, i47, v20, o2, o3, i48, b9, v21, b10, i49, b11, b12) ←
             match const_default with
             | none =>
               do
@@ -38659,7 +38677,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s32.jump_tables, s32.webs, s32.web_base, s32.web_loc,
                 s32.bs_bound, s32.heap_context, s32.leaf_skip, s32.elide_leaf,
                 s32.rejoin, s32.compact_cold, s32.entry_match_ctx,
-                s32.elide_entry_reds)
+                s32.elide_entry_reds, s32.no_tables)
             | some imm =>
               do
               let i50 ← Slice.index_usize s26.ri.args 4#usize
@@ -38676,7 +38694,7 @@ def mach.inline_bif.sel_flatmap_bif
                 s32.jump_tables, s32.webs, s32.web_base, s32.web_loc,
                 s32.bs_bound, s32.heap_context, s32.leaf_skip, s32.elide_leaf,
                 s32.rejoin, s32.compact_cold, s32.entry_match_ctx,
-                s32.elide_entry_reds)
+                s32.elide_entry_reds, s32.no_tables)
           let i50 ← Slice.index_usize s28 1#usize
           let i51 ← lift (core.convert.num.FromU64U32.from direct_key_id)
           let s32 ←
@@ -38708,13 +38726,13 @@ def mach.inline_bif.sel_flatmap_bif
                 use_counts := v12,
                 ops := v13,
                 cold := v14,
-                in_cold := b6,
+                in_cold := b7,
                 next_label := i38,
                 frame := i39,
                 stack_base := i40,
                 stack_cursor := i41,
                 propagate := i42,
-                propagate_used := b7,
+                propagate_used := b8,
                 sp_next := i43,
                 skipped_safepoints := v15,
                 sp_owner := v16,
@@ -38731,11 +38749,12 @@ def mach.inline_bif.sel_flatmap_bif
                 bs_bound := o2,
                 heap_context := o3,
                 leaf_skip := i48,
-                elide_leaf := b8,
+                elide_leaf := b9,
                 rejoin := v21,
-                compact_cold := b9,
+                compact_cold := b10,
                 entry_match_ctx := i49,
-                elide_entry_reds := b10
+                elide_entry_reds := b11,
+                no_tables := b12
               } (mach.MachOp.MovRI i50 i51)
           let (r2, s33) ←
             mach.inline_bif.finish_direct_slow s32 dest exc done1
@@ -44584,7 +44603,7 @@ def mach.equality_tests
       let (lp, sf, s5, s6, s7, i, i1, i2, i3, i4, i5, i6, i7, s8, i8, i9, s9,
         t, v, p, v1, v2, v3, b1, i10, i11, i12, i13, i14, b2, i15, v4, v5, v6,
         bl, i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b3, v10, b4, i21,
-        b5) ←
+        b5, b6) ←
         if b
         then
           do
@@ -44609,7 +44628,8 @@ def mach.equality_tests
             s16.cur_b, s16.cur_k, s16.next_block, s16.prims, s16.jump_tables,
             s16.webs, s16.web_base, s16.web_loc, s16.bs_bound,
             s16.heap_context, s16.leaf_skip, s16.elide_leaf, s16.rejoin,
-            s16.compact_cold, s16.entry_match_ctx, s16.elide_entry_reds)
+            s16.compact_cold, s16.entry_match_ctx, s16.elide_entry_reds,
+            s16.no_tables)
         else
           do
           let s10 ←
@@ -44629,7 +44649,8 @@ def mach.equality_tests
             s13.cur_b, s13.cur_k, s13.next_block, s13.prims, s13.jump_tables,
             s13.webs, s13.web_base, s13.web_loc, s13.bs_bound,
             s13.heap_context, s13.leaf_skip, s13.elide_leaf, s13.rejoin,
-            s13.compact_cold, s13.entry_match_ctx, s13.elide_entry_reds)
+            s13.compact_cold, s13.entry_match_ctx, s13.elide_entry_reds,
+            s13.no_tables)
       let s10 ←
         mach.emit
           {
@@ -44686,7 +44707,8 @@ def mach.equality_tests
             rejoin := v10,
             compact_cold := b4,
             entry_match_ctx := i21,
-            elide_entry_reds := b5
+            elide_entry_reds := b5,
+            no_tables := b6
           } (mach.MachOp.Jmp lslow)
       ok (core.result.Result.Ok (), s10)
     | core.ops.control_flow.ControlFlow.Break residual =>
@@ -66282,7 +66304,8 @@ def mach.switch_opt.emit_key_range_check
   else
     let (lp, sf, s1, s2, s3, i, i1, i2, i3, i4, i5, i6, i7, s4, i8, i9, s5, t,
       v, p, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, v6, bl,
-      i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21, b4) ←
+      i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21, b4, b5)
+      ←
       if signed
       then
         do
@@ -66304,7 +66327,7 @@ def mach.switch_opt.emit_key_range_check
           s10.cur_b, s10.cur_k, s10.next_block, s10.prims, s10.jump_tables,
           s10.webs, s10.web_base, s10.web_loc, s10.bs_bound, s10.heap_context,
           s10.leaf_skip, s10.elide_leaf, s10.rejoin, s10.compact_cold,
-          s10.entry_match_ctx, s10.elide_entry_reds)
+          s10.entry_match_ctx, s10.elide_entry_reds, s10.no_tables)
       else
         do
         let s6 ← mach.emit s (mach.MachOp.MovRR s.ri.s0 key)
@@ -66321,7 +66344,8 @@ def mach.switch_opt.emit_key_range_check
           s9.sp_owner, s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block,
           s9.prims, s9.jump_tables, s9.webs, s9.web_base, s9.web_loc,
           s9.bs_bound, s9.heap_context, s9.leaf_skip, s9.elide_leaf,
-          s9.rejoin, s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds)
+          s9.rejoin, s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds,
+          s9.no_tables)
     mach.switch_opt.record_switch_propagation
       {
         prog := lp,
@@ -66377,7 +66401,8 @@ def mach.switch_opt.emit_key_range_check
         rejoin := v10,
         compact_cold := b3,
         entry_match_ctx := i21,
-        elide_entry_reds := b4
+        elide_entry_reds := b4,
+        no_tables := b5
       } default_label true
 
 /-- [beamc_core::mach::switch_opt::switch_edge]:
@@ -68383,58 +68408,61 @@ def mach.switch_opt.select
         let i1 := Slice.len cases
         if i1 >= 5#usize
         then
-          let r ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            match val1 with
-            | none =>
-              mach.switch_opt.raw_cases s1 key raw cases default default_args
-            | some p =>
-              let (signed, pairs) := p
-              let s2 := alloc.vec.Vec.deref pairs
-              let (r1, s3) ←
-                mach.switch_opt.try_value_table s1 key raw signed s2 cases
-                  default default_args
-              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-              match cf1 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
-                if val2
-                then ok (core.result.Result.Ok true, s3)
-                else
-                  let i2 := alloc.vec.Vec.len pairs
-                  if i2 >= 14#usize
-                  then
-                    let s4 := alloc.vec.Vec.deref pairs
-                    let (r2, s5) ←
-                      mach.switch_opt.try_bsearch_table s3 key raw signed s4
-                        cases default default_args
-                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                    match cf2 with
-                    | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      if val3
-                      then ok (core.result.Result.Ok true, s5)
-                      else
-                        mach.switch_opt.raw_cases s5 key raw cases default
-                          default_args
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r3 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                      ok (r3, s5)
+          if s1.no_tables
+          then mach.switch_opt.raw_cases s1 key raw cases default default_args
+          else
+            let r ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
+            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              match val1 with
+              | none =>
+                mach.switch_opt.raw_cases s1 key raw cases default default_args
+              | some p =>
+                let (signed, pairs) := p
+                let s2 := alloc.vec.Vec.deref pairs
+                let (r1, s3) ←
+                  mach.switch_opt.try_value_table s1 key raw signed s2 cases
+                    default default_args
+                let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+                match cf1 with
+                | core.ops.control_flow.ControlFlow.Continue val2 =>
+                  if val2
+                  then ok (core.result.Result.Ok true, s3)
                   else
-                    mach.switch_opt.raw_cases s3 key raw cases default
-                      default_args
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r2 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r2, s3)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r1, s1)
+                    let i2 := alloc.vec.Vec.len pairs
+                    if i2 >= 14#usize
+                    then
+                      let s4 := alloc.vec.Vec.deref pairs
+                      let (r2, s5) ←
+                        mach.switch_opt.try_bsearch_table s3 key raw signed s4
+                          cases default default_args
+                      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                      match cf2 with
+                      | core.ops.control_flow.ControlFlow.Continue val3 =>
+                        if val3
+                        then ok (core.result.Result.Ok true, s5)
+                        else
+                          mach.switch_opt.raw_cases s5 key raw cases default
+                            default_args
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r3 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                        ok (r3, s5)
+                    else
+                      mach.switch_opt.raw_cases s3 key raw cases default
+                        default_args
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r2 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r2, s3)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r1 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (r1, s1)
         else mach.switch_opt.raw_cases s1 key raw cases default default_args
       | some runs =>
         let r ←
@@ -68511,9 +68539,45 @@ def mach.switch_opt.select
               let i19 ← i18 + 24#u64
               if i15 <= i19
               then
-                let s4 := alloc.vec.Vec.deref runs
-                let i20 ← lift (UScalar.cast .U8 shift)
-                mach.switch_opt.jump_table s3 cases s4 key i20 val1 range
+                if s3.no_tables
+                then
+                  let b2 := core.option.Option.is_none range
+                  let i20 := alloc.vec.Vec.len runs
+                  let i21 := Slice.len cases
+                  let tag_test ←
+                    mach.switch_opt.tree_needs_tag_test shift b2 full i20 i21
+                  let lo ←
+                    mach.switch_opt.unproven_tree_bound full lower_proven
+                      r.first
+                  let hi ←
+                    mach.switch_opt.unproven_tree_bound full upper_proven
+                      r1.last
+                  let s4 ←
+                    mach.switch_opt.emit_switch_tree_checks s3 key val1
+                      tag_test lo hi
+                  let (output, s5) ← mach.take_emission s4
+                  let s6 := alloc.vec.Vec.deref s5.locs
+                  let s7 := alloc.vec.Vec.deref s5.plan.consts
+                  let s8 := alloc.vec.Vec.deref s5.plan.skip_def
+                  let mr ← mach.MoveRegs.new s5.ri
+                  let s9 := alloc.vec.Vec.deref runs
+                  let (result, output1) ←
+                    mach.switch_opt.emit_compare_tree output s5.f s6 s7 s8 mr
+                      key s5.ri.s0 s9 cases val1 full
+                  let s10 ← mach.restore_emission s5 output1
+                  let cf1 ← core.result.Result.Insts.CoreOpsTry.branch result
+                  match cf1 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    ok (core.result.Result.Ok true, s10)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (r3, s10)
+                else
+                  let s4 := alloc.vec.Vec.deref runs
+                  let i20 ← lift (UScalar.cast .U8 shift)
+                  mach.switch_opt.jump_table s3 cases s4 key i20 val1 range
               else
                 let b2 := core.option.Option.is_none range
                 let i20 := alloc.vec.Vec.len runs
@@ -68610,9 +68674,46 @@ def mach.switch_opt.select
                 let i19 ← i18 + 24#u64
                 if i15 <= i19
                 then
-                  let s4 := alloc.vec.Vec.deref runs
-                  let i20 ← lift (UScalar.cast .U8 shift)
-                  mach.switch_opt.jump_table s3 cases s4 key i20 val1 range
+                  if s3.no_tables
+                  then
+                    let b2 := core.option.Option.is_none range
+                    let i20 := alloc.vec.Vec.len runs
+                    let i21 := Slice.len cases
+                    let tag_test ←
+                      mach.switch_opt.tree_needs_tag_test shift b2 full i20 i21
+                    let lo ←
+                      mach.switch_opt.unproven_tree_bound full lower_proven
+                        r.first
+                    let hi ←
+                      mach.switch_opt.unproven_tree_bound full upper_proven
+                        r1.last
+                    let s4 ←
+                      mach.switch_opt.emit_switch_tree_checks s3 key val1
+                        tag_test lo hi
+                    let (output, s5) ← mach.take_emission s4
+                    let s6 := alloc.vec.Vec.deref s5.locs
+                    let s7 := alloc.vec.Vec.deref s5.plan.consts
+                    let s8 := alloc.vec.Vec.deref s5.plan.skip_def
+                    let mr ← mach.MoveRegs.new s5.ri
+                    let s9 := alloc.vec.Vec.deref runs
+                    let (result, output1) ←
+                      mach.switch_opt.emit_compare_tree output s5.f s6 s7 s8 mr
+                        key s5.ri.s0 s9 cases val1 full
+                    let s10 ← mach.restore_emission s5 output1
+                    let cf1 ←
+                      core.result.Result.Insts.CoreOpsTry.branch result
+                    match cf1 with
+                    | core.ops.control_flow.ControlFlow.Continue _ =>
+                      ok (core.result.Result.Ok true, s10)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r3 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                      ok (r3, s10)
+                  else
+                    let s4 := alloc.vec.Vec.deref runs
+                    let i20 ← lift (UScalar.cast .U8 shift)
+                    mach.switch_opt.jump_table s3 cases s4 key i20 val1 range
                 else
                   let b2 := core.option.Option.is_none range
                   let i20 := alloc.vec.Vec.len runs
@@ -68688,119 +68789,127 @@ def mach.switch_opt.select
             let i14 := Slice.len cases
             if i14 >= 5#usize
             then
-              let r2 ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
-              let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf with
-              | core.ops.control_flow.ControlFlow.Continue val1 =>
-                match val1 with
-                | none =>
-                  mach.switch_opt.raw_cases s2 key raw cases default
-                    default_args
-                | some p =>
-                  let (signed, pairs) := p
-                  let s3 := alloc.vec.Vec.deref pairs
-                  let (r3, s4) ←
-                    mach.switch_opt.try_value_table s2 key raw signed s3 cases
-                      default default_args
-                  let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                  match cf1 with
-                  | core.ops.control_flow.ControlFlow.Continue val2 =>
-                    if val2
-                    then ok (core.result.Result.Ok true, s4)
-                    else
-                      let i15 := alloc.vec.Vec.len pairs
-                      if i15 >= 14#usize
-                      then
-                        let s5 := alloc.vec.Vec.deref pairs
-                        let (r4, s6) ←
-                          mach.switch_opt.try_bsearch_table s4 key raw signed
-                            s5 cases default default_args
-                        let cf2 ←
-                          core.result.Result.Insts.CoreOpsTry.branch r4
-                        match cf2 with
-                        | core.ops.control_flow.ControlFlow.Continue val3 =>
-                          if val3
-                          then ok (core.result.Result.Ok true, s6)
-                          else
-                            mach.switch_opt.raw_cases s6 key raw cases default
-                              default_args
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r5 ←
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
-                              residual
-                          ok (r5, s6)
+              if s2.no_tables
+              then
+                mach.switch_opt.raw_cases s2 key raw cases default default_args
+              else
+                let r2 ←
+                  mach.switch_opt.extract_keys_32 kind raw cases 5#usize
+                let cf ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val1 =>
+                  match val1 with
+                  | none =>
+                    mach.switch_opt.raw_cases s2 key raw cases default
+                      default_args
+                  | some p =>
+                    let (signed, pairs) := p
+                    let s3 := alloc.vec.Vec.deref pairs
+                    let (r3, s4) ←
+                      mach.switch_opt.try_value_table s2 key raw signed s3
+                        cases default default_args
+                    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                    match cf1 with
+                    | core.ops.control_flow.ControlFlow.Continue val2 =>
+                      if val2
+                      then ok (core.result.Result.Ok true, s4)
                       else
-                        mach.switch_opt.raw_cases s4 key raw cases default
-                          default_args
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r4 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                    ok (r4, s4)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r3, s2)
+                        let i15 := alloc.vec.Vec.len pairs
+                        if i15 >= 14#usize
+                        then
+                          let s5 := alloc.vec.Vec.deref pairs
+                          let (r4, s6) ←
+                            mach.switch_opt.try_bsearch_table s4 key raw signed
+                              s5 cases default default_args
+                          let cf2 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          match cf2 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            if val3
+                            then ok (core.result.Result.Ok true, s6)
+                            else
+                              mach.switch_opt.raw_cases s6 key raw cases
+                                default default_args
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r5 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                Bool (core.convert.FromSame BeamcCore.Opt.CompileError)
+                                residual
+                            ok (r5, s6)
+                        else
+                          mach.switch_opt.raw_cases s4 key raw cases default
+                            default_args
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r4 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                      ok (r4, s4)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r3, s2)
             else
               mach.switch_opt.raw_cases s2 key raw cases default default_args
     else
       let i1 := Slice.len cases
       if i1 >= 5#usize
       then
-        let r ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
-        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-        match cf with
-        | core.ops.control_flow.ControlFlow.Continue val1 =>
-          match val1 with
-          | none =>
-            mach.switch_opt.raw_cases s1 key raw cases default default_args
-          | some p =>
-            let (signed, pairs) := p
-            let s2 := alloc.vec.Vec.deref pairs
-            let (r1, s3) ←
-              mach.switch_opt.try_value_table s1 key raw signed s2 cases
-                default default_args
-            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-            match cf1 with
-            | core.ops.control_flow.ControlFlow.Continue val2 =>
-              if val2
-              then ok (core.result.Result.Ok true, s3)
-              else
-                let i2 := alloc.vec.Vec.len pairs
-                if i2 >= 14#usize
-                then
-                  let s4 := alloc.vec.Vec.deref pairs
-                  let (r2, s5) ←
-                    mach.switch_opt.try_bsearch_table s3 key raw signed s4
-                      cases default default_args
-                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                  match cf2 with
-                  | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    if val3
-                    then ok (core.result.Result.Ok true, s5)
-                    else
-                      mach.switch_opt.raw_cases s5 key raw cases default
-                        default_args
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r3 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                    ok (r3, s5)
+        if s1.no_tables
+        then mach.switch_opt.raw_cases s1 key raw cases default default_args
+        else
+          let r ← mach.switch_opt.extract_keys_32 kind raw cases 5#usize
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            match val1 with
+            | none =>
+              mach.switch_opt.raw_cases s1 key raw cases default default_args
+            | some p =>
+              let (signed, pairs) := p
+              let s2 := alloc.vec.Vec.deref pairs
+              let (r1, s3) ←
+                mach.switch_opt.try_value_table s1 key raw signed s2 cases
+                  default default_args
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val2 =>
+                if val2
+                then ok (core.result.Result.Ok true, s3)
                 else
-                  mach.switch_opt.raw_cases s3 key raw cases default
-                    default_args
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r2 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r2, s3)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r1 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (r1, s1)
+                  let i2 := alloc.vec.Vec.len pairs
+                  if i2 >= 14#usize
+                  then
+                    let s4 := alloc.vec.Vec.deref pairs
+                    let (r2, s5) ←
+                      mach.switch_opt.try_bsearch_table s3 key raw signed s4
+                        cases default default_args
+                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                    match cf2 with
+                    | core.ops.control_flow.ControlFlow.Continue val3 =>
+                      if val3
+                      then ok (core.result.Result.Ok true, s5)
+                      else
+                        mach.switch_opt.raw_cases s5 key raw cases default
+                          default_args
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r3 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                      ok (r3, s5)
+                  else
+                    mach.switch_opt.raw_cases s3 key raw cases default
+                      default_args
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r2, s3)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Bool (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+            ok (r1, s1)
       else mach.switch_opt.raw_cases s1 key raw cases default default_args
   | ssa.SsaTerm.TailCallApply _ _ _ => ok (core.result.Result.Ok false, s)
   | ssa.SsaTerm.TailCallFun _ _ => ok (core.result.Result.Ok false, s)
@@ -69206,7 +69315,8 @@ def mach.type_guard.guard_branches_reg
     let i1 ← 1#u32 <<< 24#i32
     let (lp, sf, s2, s3, s4, i2, i3, i4, i5, i6, i7, i8, i9, s5, i10, i11, s6,
       t, v, p, v1, v2, v3, b, i12, i13, i14, i15, i16, b1, i17, v4, v5, v6, bl,
-      i18, i19, i20, v7, v8, bw, i21, v9, o, o1, i22, b2, v10, b3, i23, b4) ←
+      i18, i19, i20, v7, v8, bw, i21, v9, o, o1, i22, b2, v10, b3, i23, b4, b5)
+      ←
       if arity < i1
       then
         do
@@ -69224,7 +69334,8 @@ def mach.type_guard.guard_branches_reg
           s7.sp_owner, s7.save_off, s7.det, s7.cur_b, s7.cur_k, s7.next_block,
           s7.prims, s7.jump_tables, s7.webs, s7.web_base, s7.web_loc,
           s7.bs_bound, s7.heap_context, s7.leaf_skip, s7.elide_leaf,
-          s7.rejoin, s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds)
+          s7.rejoin, s7.compact_cold, s7.entry_match_ctx, s7.elide_entry_reds,
+          s7.no_tables)
       else
         do
         let s7 ←
@@ -69240,7 +69351,8 @@ def mach.type_guard.guard_branches_reg
           s8.sp_owner, s8.save_off, s8.det, s8.cur_b, s8.cur_k, s8.next_block,
           s8.prims, s8.jump_tables, s8.webs, s8.web_base, s8.web_loc,
           s8.bs_bound, s8.heap_context, s8.leaf_skip, s8.elide_leaf,
-          s8.rejoin, s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds)
+          s8.rejoin, s8.compact_cold, s8.entry_match_ctx, s8.elide_entry_reds,
+          s8.no_tables)
     mach.type_guard.branch_eq
       {
         prog := lp,
@@ -69296,7 +69408,8 @@ def mach.type_guard.guard_branches_reg
         rejoin := v10,
         compact_cold := b3,
         entry_match_ctx := i23,
-        elide_entry_reds := b4
+        elide_entry_reds := b4,
+        no_tables := b5
       } yes no next
   | mach.type_guard.GuardTest.TaggedTuple arity tag_atom =>
     if arity = 0#u32
@@ -78283,7 +78396,8 @@ def mach.byte_scan.emit_sized_short_word
   let s2 ← mach.byte_scan.check_short_word_size s1 remaining cost size next
   let (lp, sf, s3, s4, s5, i, i1, i2, i3, i4, i5, i6, i7, s6, i8, i9, s7, t1,
     v, p1, v1, v2, v3, b, i10, i11, i12, i13, i14, b1, i15, v4, v5, v6, bl,
-    i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21, b4) ←
+    i16, i17, i18, v7, v8, bw, i19, v9, o, o1, i20, b2, v10, b3, i21, b4, b5)
+    ←
     match padding with
     | none =>
       do
@@ -78299,7 +78413,7 @@ def mach.byte_scan.emit_sized_short_word
         s9.sp_owner, s9.save_off, s9.det, s9.cur_b, s9.cur_k, s9.next_block,
         s9.prims, s9.jump_tables, s9.webs, s9.web_base, s9.web_loc,
         s9.bs_bound, s9.heap_context, s9.leaf_skip, s9.elide_leaf, s9.rejoin,
-        s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds)
+        s9.compact_cold, s9.entry_match_ctx, s9.elide_entry_reds, s9.no_tables)
     | some padding1 =>
       do
       let s8 ← mach.emit s2 (mach.MachOp.LoadIdx s.ri.s0 base s.ri.s0 size)
@@ -78316,7 +78430,8 @@ def mach.byte_scan.emit_sized_short_word
         s10.det, s10.cur_b, s10.cur_k, s10.next_block, s10.prims,
         s10.jump_tables, s10.webs, s10.web_base, s10.web_loc, s10.bs_bound,
         s10.heap_context, s10.leaf_skip, s10.elide_leaf, s10.rejoin,
-        s10.compact_cold, s10.entry_match_ctx, s10.elide_entry_reds)
+        s10.compact_cold, s10.entry_match_ctx, s10.elide_entry_reds,
+        s10.no_tables)
   mach.emit
     {
       prog := lp,
@@ -78372,7 +78487,8 @@ def mach.byte_scan.emit_sized_short_word
       rejoin := v10,
       compact_cold := b3,
       entry_match_ctx := i21,
-      elide_entry_reds := b4
+      elide_entry_reds := b4,
+      no_tables := b5
     } (mach.MachOp.Label next)
 
 /-- [beamc_core::mach::byte_scan::emit_short_word]:
@@ -78451,7 +78567,7 @@ def mach.byte_scan.emit_scan_loop.body
     Std.U32 × (alloc.vec.Vec ssa.PrimOp) × (alloc.vec.Vec mach.JumpTable) ×
     lower_rt.BsWebs × Std.U32 × (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) ×
     (Option (Std.U32 × Std.U64)) × (Option ssa.ValId) × Std.U32 × Bool ×
-    (alloc.vec.Vec (Std.U32 × Std.U64)) × Bool × Std.U64 × Bool))
+    (alloc.vec.Vec (Std.U32 × Std.U64)) × Bool × Std.U64 × Bool × Bool))
   := do
   let s1 ← lift (Array.to_slice updates)
   let i1 := Slice.len s1
@@ -78475,7 +78591,7 @@ def mach.byte_scan.emit_scan_loop.body
       s.cur_b, s.cur_k, s.next_block, s.prims, s.jump_tables, s.webs,
       s.web_base, s.web_loc, s.bs_bound, s.heap_context, s.leaf_skip,
       s.elide_leaf, s.rejoin, s.compact_cold, s.entry_match_ctx,
-      s.elide_entry_reds))
+      s.elide_entry_reds, s.no_tables))
 
 /-- [beamc_core::mach::byte_scan::emit_scan]: loop 0:
     Source: 'crates/beamc-core/src/mach/byte_scan.rs' -/
@@ -78495,7 +78611,7 @@ def mach.byte_scan.emit_scan_loop
     (alloc.vec.Vec mach.JumpTable) × lower_rt.BsWebs × Std.U32 ×
     (alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)) × (Option (Std.U32 × Std.U64))
     × (Option ssa.ValId) × Std.U32 × Bool × (alloc.vec.Vec (Std.U32 ×
-    Std.U64)) × Bool × Std.U64 × Bool)
+    Std.U64)) × Bool × Std.U64 × Bool × Bool)
   := do
   loop
     (fun (s1, i1) => mach.byte_scan.emit_scan_loop.body word bits ctx updates
@@ -78613,7 +78729,7 @@ def mach.byte_scan.emit_scan
         let (lp, sf, s23, s24, s25, i5, i6, i7, i8, i9, i10, i11, i12, s26,
           i13, i14, s27, t, v, p, v1, v2, v3, b2, i15, i16, i17, i18, i19, b3,
           i20, v4, v5, v6, bl, i21, i22, i23, v7, v8, bw, i24, v9, o, o1, i25,
-          b4, v10, b5, i26, b6) ←
+          b4, v10, b5, i26, b6, b7) ←
           match partial_prefix with
           | none =>
             do
@@ -78631,7 +78747,8 @@ def mach.byte_scan.emit_scan
               s28.cur_b, s28.cur_k, s28.next_block, s28.prims, s28.jump_tables,
               s28.webs, s28.web_base, s28.web_loc, s28.bs_bound,
               s28.heap_context, s28.leaf_skip, s28.elide_leaf, s28.rejoin,
-              s28.compact_cold, s28.entry_match_ctx, s28.elide_entry_reds)
+              s28.compact_cold, s28.entry_match_ctx, s28.elide_entry_reds,
+              s28.no_tables)
           | some prefix_label =>
             do
             let s28 ←
@@ -78651,7 +78768,8 @@ def mach.byte_scan.emit_scan
               s30.cur_b, s30.cur_k, s30.next_block, s30.prims, s30.jump_tables,
               s30.webs, s30.web_base, s30.web_loc, s30.bs_bound,
               s30.heap_context, s30.leaf_skip, s30.elide_leaf, s30.rejoin,
-              s30.compact_cold, s30.entry_match_ctx, s30.elide_entry_reds)
+              s30.compact_cold, s30.entry_match_ctx, s30.elide_entry_reds,
+              s30.no_tables)
         let (r2, s28) ←
           mach.get_into
             {
@@ -78708,7 +78826,8 @@ def mach.byte_scan.emit_scan
               rejoin := v10,
               compact_cold := b5,
               entry_match_ctx := i26,
-              elide_entry_reds := b6
+              elide_entry_reds := b6,
+              no_tables := b7
             } scan.counter scratch.data
         let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
         match cf2 with
@@ -78722,9 +78841,10 @@ def mach.byte_scan.emit_scan
           match cf3 with
           | core.ops.control_flow.ControlFlow.Continue _ =>
             let (lp1, sf1, s32, s33, s34, i28, i29, i30, i31, i32, i33, i34,
-              i35, s35, i36, i37, s36, t1, v11, p1, v12, v13, v14, b7, i38,
-              i39, i40, i41, i42, b8, i43, v15, v16, v17, bl1, i44, i45, i46,
-              v18, v19, bw1, i47, v20, o2, o3, i48, b9, v21, b10, i49, b11) ←
+              i35, s35, i36, i37, s36, t1, v11, p1, v12, v13, v14, b8, i38,
+              i39, i40, i41, i42, b9, i43, v15, v16, v17, bl1, i44, i45, i46,
+              v18, v19, bw1, i47, v20, o2, o3, i48, b10, v21, b11, i49, b12,
+              b13) ←
               mach.byte_scan.emit_scan_loop s31 s.ri.s0 bits val1
                 (Array.make 2#usize [
                   (remaining, mach.AluOp.Sub), (position, mach.AluOp.Add)
@@ -78758,13 +78878,13 @@ def mach.byte_scan.emit_scan
                   use_counts := v12,
                   ops := v13,
                   cold := v14,
-                  in_cold := b7,
+                  in_cold := b8,
                   next_label := i38,
                   frame := i39,
                   stack_base := i40,
                   stack_cursor := i41,
                   propagate := i42,
-                  propagate_used := b8,
+                  propagate_used := b9,
                   sp_next := i43,
                   skipped_safepoints := v15,
                   sp_owner := v16,
@@ -78781,16 +78901,17 @@ def mach.byte_scan.emit_scan
                   bs_bound := o2,
                   heap_context := o3,
                   leaf_skip := i48,
-                  elide_leaf := b9,
+                  elide_leaf := b10,
                   rejoin := v21,
-                  compact_cold := b10,
+                  compact_cold := b11,
                   entry_match_ctx := i49,
-                  elide_entry_reds := b11
+                  elide_entry_reds := b12,
+                  no_tables := b13
                 } (mach.MachOp.AluRI mach.AluOp.Sub s.ri.reds scan.reductions)
-            let b12 := core.option.Option.is_some partial_prefix
+            let b14 := core.option.Option.is_some partial_prefix
             let i50 ← scan.reductions / mach.byte_scan.BATCH
             let s38 ←
-              mach.byte_scan.emit_scan_reentry s37 batch b12 scalar block i50
+              mach.byte_scan.emit_scan_reentry s37 batch b14 scalar block i50
             match partial_prefix with
             | none =>
               let s39 ← mach.emit s38 (mach.MachOp.Label scalar)
@@ -85348,7 +85469,7 @@ def mach.saved_csr_mask_for_locs
   mach.saved_csr_mask_for_locs_loop t locs 0#u8 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::from_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2263:1 -/
 def mach.Sel.from_parts
   (inputs : mach.SelectionInputs) (state : mach.SelectionState) :
   Result mach.Sel
@@ -85392,11 +85513,12 @@ def mach.Sel.from_parts
       rejoin := state.rejoin,
       compact_cold := state.compact_cold,
       entry_match_ctx := state.entry_match_ctx,
-      elide_entry_reds := state.elide_entry_reds
+      elide_entry_reds := state.elide_entry_reds,
+      no_tables := state.no_tables
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2263:1 -/
 def mach.Sel.into_parts
   (self : mach.Sel) :
   Result (mach.SelectionInputs × mach.SelectionState)
@@ -85437,11 +85559,12 @@ def mach.Sel.into_parts
       rejoin := self.rejoin,
       compact_cold := self.compact_cold,
       entry_match_ctx := self.entry_match_ctx,
-      elide_entry_reds := self.elide_entry_reds
+      elide_entry_reds := self.elide_entry_reds,
+      no_tables := self.no_tables
     })
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_state]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2263:1 -/
 def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
   ok
     {
@@ -85478,7 +85601,8 @@ def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
       rejoin := self.rejoin,
       compact_cold := self.compact_cold,
       entry_match_ctx := self.entry_match_ctx,
-      elide_entry_reds := self.elide_entry_reds
+      elide_entry_reds := self.elide_entry_reds,
+      no_tables := self.no_tables
     }
 
 /-- [beamc_core::mach::safepoint_owner_table]:
@@ -95099,13 +95223,13 @@ def mach.emit_function_prologue
         Std.Usize (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     ok (r1, s10)
 
-/-- [beamc_core::mach::select_function_with_match_ctx]:
+/-- [beamc_core::mach::select_function_mode]:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
-def mach.select_function_with_match_ctx
+def mach.select_function_mode
   (prog : lower_rt.LowProgram) (fi : Std.Usize) (target : Target)
   (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) (nothrow : Slice Bool)
-  (compact_cold : Bool) (entry_match_ctx : Std.U64) :
+  (compact_cold : Bool) (entry_match_ctx : Std.U64) (no_tables : Bool) :
   Result (core.result.Result mach.PhysMachFunction BeamcCore.Opt.CompileError)
   := do
   let low ←
@@ -95200,7 +95324,8 @@ def mach.select_function_with_match_ctx
               rejoin := (alloc.vec.Vec.new (Std.U32 × Std.U64)),
               compact_cold,
               entry_match_ctx,
-              elide_entry_reds
+              elide_entry_reds,
+              no_tables
             }
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
@@ -95285,6 +95410,18 @@ def mach.select_function_with_match_ctx
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       mach.PhysMachFunction (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+
+/-- [beamc_core::mach::select_function_with_match_ctx]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.select_function_with_match_ctx
+  (prog : lower_rt.LowProgram) (fi : Std.Usize) (target : Target)
+  (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) (nothrow : Slice Bool)
+  (compact_cold : Bool) (entry_match_ctx : Std.U64) :
+  Result (core.result.Result mach.PhysMachFunction BeamcCore.Opt.CompileError)
+  := do
+  mach.select_function_mode prog fi target regalloc nothrow compact_cold
+    entry_match_ctx false
 
 /-- [beamc_core::mach::select_function]:
     Source: 'crates/beamc-core/src/mach.rs'
@@ -96303,17 +96440,17 @@ def mach.compute_compact_cold
   let s := alloc.vec.Vec.deref sums1
   mach.compute_compact_cold_from_summaries s
 
-/-- [beamc_core::mach::select_and_validate_with_external]: loop body 0:
+/-- [beamc_core::mach::select_and_validate_mode]: loop body 0:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop_body]
-def mach.select_and_validate_with_external_loop.body
+def mach.select_and_validate_mode_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec lower_rt.LowFunction)
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
   (v5 : alloc.vec.Vec ssa.SsaRecordDef) (target : Target)
-  (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) (nothrow : alloc.vec.Vec Bool)
-  (compact_cold : alloc.vec.Vec Bool)
+  (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) (no_tables : Bool)
+  (nothrow : alloc.vec.Vec Bool) (compact_cold : alloc.vec.Vec Bool)
   (match_ctx_params : alloc.vec.Vec Std.U64)
   (functions : alloc.vec.Vec mach.PhysMachFunction) (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec mach.PhysMachFunction) × Std.Usize)
@@ -96330,7 +96467,7 @@ def mach.select_and_validate_with_external_loop.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
         match_ctx_params i
     let r ←
-      mach.select_function_with_match_ctx
+      mach.select_function_mode
         {
           atom_table := v,
           functions := v1,
@@ -96338,7 +96475,7 @@ def mach.select_and_validate_with_external_loop.body
           literals := v3,
           on_load := v4,
           records := v5
-        } i target regalloc s b i2
+        } i target regalloc s b i2 no_tables
     match r with
     | core.result.Result.Ok function =>
       let functions1 ← alloc.vec.Vec.push functions function
@@ -96347,34 +96484,34 @@ def mach.select_and_validate_with_external_loop.body
     | core.result.Result.Err ce => ok (done (functions, some ce))
   else ok (done (functions, none))
 
-/-- [beamc_core::mach::select_and_validate_with_external]: loop 0:
+/-- [beamc_core::mach::select_and_validate_mode]: loop 0:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
 @[rust_loop]
-def mach.select_and_validate_with_external_loop
+def mach.select_and_validate_mode_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec lower_rt.LowFunction)
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
   (v5 : alloc.vec.Vec ssa.SsaRecordDef) (target : Target)
-  (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness) (no_tables : Bool)
   (functions : alloc.vec.Vec mach.PhysMachFunction)
   (nothrow : alloc.vec.Vec Bool) (compact_cold : alloc.vec.Vec Bool)
   (match_ctx_params : alloc.vec.Vec Std.U64) (i : Std.Usize) :
   Result ((alloc.vec.Vec mach.PhysMachFunction) × (Option BeamcCore.Opt.CompileError))
   := do
   loop
-    (fun (functions1, i1) => mach.select_and_validate_with_external_loop.body v
-      v1 v2 v3 v4 v5 target regalloc nothrow compact_cold match_ctx_params
+    (fun (functions1, i1) => mach.select_and_validate_mode_loop.body v v1 v2 v3
+      v4 v5 target regalloc no_tables nothrow compact_cold match_ctx_params
       functions1 i1)
     (functions, i)
 
-/-- [beamc_core::mach::select_and_validate_with_external]:
+/-- [beamc_core::mach::select_and_validate_mode]:
     Source: 'crates/beamc-core/src/mach.rs'
     Visibility: public -/
-def mach.select_and_validate_with_external
+def mach.select_and_validate_mode
   (prog : lower_rt.LowProgram) (target : Target)
   (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness)
-  (extra_external : Slice ssa.FuncId) :
+  (extra_external : Slice ssa.FuncId) (no_tables : Bool) :
   Result (core.result.Result mach.PhysMachProgram BeamcCore.Opt.CompileError)
   := do
   let i := alloc.vec.Vec.len prog.functions
@@ -96385,9 +96522,9 @@ def mach.select_and_validate_with_external
     mach.match_read.facts.compute_match_ctx_params_with_external prog
       extra_external
   let (functions1, failure) ←
-    mach.select_and_validate_with_external_loop prog.atom_table prog.functions
+    mach.select_and_validate_mode_loop prog.atom_table prog.functions
       prog.exports prog.literals prog.on_load prog.records target regalloc
-      functions nothrow compact_cold match_ctx_params 0#usize
+      no_tables functions nothrow compact_cold match_ctx_params 0#usize
   match failure with
   | none =>
     let v ←
@@ -96413,6 +96550,17 @@ def mach.select_and_validate_with_external
         records := v4
       })
   | some ce => ok (core.result.Result.Err ce)
+
+/-- [beamc_core::mach::select_and_validate_with_external]:
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+def mach.select_and_validate_with_external
+  (prog : lower_rt.LowProgram) (target : Target)
+  (regalloc : Slice BeamcCore.Opt.witness.FuncRegAllocWitness)
+  (extra_external : Slice ssa.FuncId) :
+  Result (core.result.Result mach.PhysMachProgram BeamcCore.Opt.CompileError)
+  := do
+  mach.select_and_validate_mode prog target regalloc extra_external false
 
 /-- [beamc_core::mach::select_and_validate]:
     Source: 'crates/beamc-core/src/mach.rs'

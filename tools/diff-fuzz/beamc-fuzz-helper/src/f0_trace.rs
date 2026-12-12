@@ -69,7 +69,7 @@ pub fn f0_trace(path: &str) {
         join(out.atom_table.iter().map(|a| format!("{a:?}")))
     );
     for (name, t) in [("x86", Target::LinuxX86_64), ("a64", Target::LinuxAArch64)] {
-        let selected = mach::select_and_validate_with_external(&low, t, &witness.regalloc, &extra)
+        let selected = mach::select_and_validate_mode(&low, t, &witness.regalloc, &extra, true)
             .expect("select");
         let (encoded, w) = encode::encode_program_witness_plain(&selected, t).expect("encode");
         // The certified build of this target (on x86-64 the run above, `TEXT`, `FUNC`).

@@ -273,7 +273,7 @@ def answerBlockSel : mach.Sel :=
     prims := alloc.vec.Vec.new _, jump_tables := alloc.vec.Vec.new _, webs
     web_base := 0#u32, web_loc := alloc.vec.Vec.new _, bs_bound := none, heap_context := none
     leaf_skip := core.num.U32.MAX, elide_leaf := false, rejoin := alloc.vec.Vec.new _
-    compact_cold := true, entry_match_ctx := 0#u64, elide_entry_reds := false }
+    compact_cold := true, entry_match_ctx := 0#u64, elide_entry_reds := false, no_tables := false }
 
 def fixtureVec (xs : List α) (bound : xs.length ≤ Usize.max := by scalar_tac) :
     alloc.vec.Vec α := alloc.vec.Vec.from xs bound

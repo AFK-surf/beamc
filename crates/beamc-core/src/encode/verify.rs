@@ -1707,8 +1707,8 @@ pub fn verify_encoded_layout(
 /// `verify_encoded_layout` for the certified build (`compile_program_with` in
 /// `build_mode::CERTIFIED_BUILD`, whose encoder is `encode_program_witness_plain`): fails closed
 /// unless every step of the witness is one of the certified rules (per-op `STEP_OP`, `STEP_PRIM`,
-/// `STEP_TABLE`, `STEP_RT`, `STEP_GROW_CALL`) over exactly one Mach op (a jump table: its label, dispatch and trap), none is outlined and none
-/// has AArch64 frame-move outlining on. The theorems about the certified build need only those rules.
+/// `STEP_RT`, `STEP_GROW_CALL`; no jump table, `select_and_validate_mode` emits none) over
+/// exactly one Mach op, none is outlined and none has AArch64 frame-move outlining on. The theorems about the certified build need only those rules.
 #[allow(clippy::type_complexity)]
 pub fn verify_encoded_layout_certified(
     prog: &PhysMachProgram,
@@ -1721,7 +1721,7 @@ pub fn verify_encoded_layout_certified(
         let mut k = 0;
         while k < w.steps[fi].len() {
             let s = &w.steps[fi][k];
-            ok &= certified_kind(s.kind) & ((s.count == 1) | (s.kind == STEP_TABLE)) & (s.out == OUT_NONE) & ((s.aux & 1) == 0);
+            ok &= certified_kind(s.kind) & (s.count == 1) & (s.out == OUT_NONE) & ((s.aux & 1) == 0);
             k += 1;
         }
         fi += 1;
@@ -1734,7 +1734,7 @@ pub fn verify_encoded_layout_certified(
 
 /// The step kinds the certified build's encoding uses.
 fn certified_kind(k: u8) -> bool {
-    (k == STEP_OP) | (k == STEP_PRIM) | (k == STEP_TABLE) | (k == STEP_RT) | (k == STEP_GROW_CALL)
+    (k == STEP_OP) | (k == STEP_PRIM) | (k == STEP_RT) | (k == STEP_GROW_CALL)
 }
 
 /// `verify_encoded`, returning only each function's safepoint return addresses (the addresses
