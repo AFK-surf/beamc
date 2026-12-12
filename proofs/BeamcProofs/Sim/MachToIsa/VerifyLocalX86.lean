@@ -5,6 +5,7 @@ step address for each op, the function's text end past its last op. With the cur
 `VerifyCursorX86` it is the walk's cursor at every op index up to the end.
 -/
 import BeamcProofs.Sim.MachToIsa.VerifyCursorX86
+import BeamcProofs.EncodeVerifyPrimId
 
 open Aeneas Aeneas.Std Result ControlFlow
 
@@ -580,6 +581,28 @@ theorem walk_chunk_steps_len {prog : mach.PhysMachProgram} {out : encode.Compile
   rename_i h1
   simp at h1; exact h1
 
+/-- `walk_chunk` ran `walk_bases`, which bounds `.text` by `u32::MAX`. -/
+theorem walk_chunk_text_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {pre : Slice encode.verify.PreparedFunc} {lo hi : Std.Usize}
+    {val : encode.verify.WalkChunk}
+    (h : encode.verify.walk_chunk prog out wit pre lo hi = ok (.Ok val)) :
+    out.text.val.length ≤ U32.max := by
+  unfold encode.verify.walk_chunk at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  vsplit
+  vsplit
+  vsplit
+  vsplit
+  vsplit
+  obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases r with v | e
+  · exact BeamcProofs.EncodeVerify.PrimId.walk_bases_text hr
+  · branch_err e
+
 open VerifyStepAddr in
 /-- **At most `u32::MAX` functions** when `verify_encoded_layout` accepts. -/
 theorem layout_fn_count {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
@@ -593,5 +616,16 @@ theorem layout_fn_count {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   have := sbf_count hsbf
   rw [← walk_chunk_steps_len hwc]
   simpa [alloc.vec.Vec.deref] using this
+
+open VerifyStepAddr in
+/-- **`.text` has at most `u32::MAX` bytes** when `verify_encoded_layout` accepts. -/
+theorem layout_text_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets))) :
+    out.text.val.length ≤ U32.max := by
+  unfold encode.verify.verify_encoded_layout at h
+  obtain ⟨all, _, ⟨val, chunks, t, hwc, -, -, -⟩, _⟩ :=
+    layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h
+  exact walk_chunk_text_len hwc
 
 end BeamcProofs.Sim.VerifyLocalX86
