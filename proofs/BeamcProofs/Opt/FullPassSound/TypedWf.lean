@@ -19,6 +19,17 @@ open BeamcProofs.Ssa (add1_ok bind_eq_ok sidx_ok vidx_ok)
 
 -- One `?` in a successful checker run (hypothesis `h`): the queried result is `Ok v`
 -- (`hv : A = ok (.Ok v)`), and `h` becomes the rest of the run.
+-- `peel_try` for a step whose success continuation is large: closes the error exit first,
+-- without trying the full `simp` on the success branch.
+set_option hygiene false in
+macro "peel_try_ok " v:ident hv:ident : tactic => `(tactic| (
+  obtain ⟨r_, $hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases r_ with $v:ident | e_
+  on_goal 2 =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at h
+  simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h))
+
 set_option hygiene false in
 macro "peel_try " v:ident hv:ident : tactic => `(tactic| (
   obtain ⟨r_, $hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -691,6 +702,7 @@ theorem arith_row {self : opt.wf.Ctx} {d l r : ssa.ValId} {t : ssa.ValType}
     ∃ t, IntLike t ∧ TyIs self.f d t ∧ TyIs self.f l t ∧ TyIs self.f r t :=
   ⟨t, int_like_ok hb, ty_ok ht, want_ok h1, want_ok h2⟩
 
+set_option maxHeartbeats 400000 in
 /-- **The instruction rule.** A row accepted by `Ctx.instr` satisfies `RowTyped`. -/
 theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins : ssa.SsaInstr}
     (h : opt.wf.Ctx.instr ⟨p, f, fid⟩ ins = ok (.Ok ())) : RowTyped (sigsOf p) f ins := by
@@ -944,11 +956,13 @@ theorem instr_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {ins 
           simp only [PrimTyped, PrimArgsTyped, primResultTypes, single]
           exact ⟨by simpa using want_all_ok hwa, .cons (want_ok hw) .nil⟩
         all_goals
+          peel_try_ok t ht
           peel_try r hr
           show PrimTyped _ _ _ _
           simp only [PrimTyped, PrimArgsTyped, primResultTypes]
           exact ⟨trivial, by simpa [alloc.vec.Vec.deref] using prim_results_ok hr⟩
       all_goals
+        peel_try_ok t ht
         peel_try r hr
         show PrimTyped _ _ _ _
         simp only [PrimTyped, PrimArgsTyped, primResultTypes]
@@ -1079,14 +1093,9 @@ theorem term_typed {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fid : U32} {t : s
   | Branch c yes ys no ns =>
     simp only [opt.wf.Ctx.term] at h
     peel_try t ht
-    peel_bool b hb
-    · peel_try u1 h1
-      peel_try u2 h2
-      exact ⟨.inl (valType_ne_false hb ▸ ty_ok ht), by simpa using edge_ok h1, by simpa using edge_ok h2⟩
-    · peel_bool b1 hb1
-      peel_try u1 h1
-      peel_try u2 h2
-      exact ⟨.inr (valType_ne_false hb1 ▸ ty_ok ht), by simpa using edge_ok h1, by simpa using edge_ok h2⟩
+    peel_try u1 h1
+    peel_try u2 h2
+    exact ⟨.inl (want_type_ok ht), by simpa using edge_ok h1, by simpa using edge_ok h2⟩
   | TailCallDirect c xs =>
     simp only [opt.wf.Ctx.term] at h
     peel_try uc hc

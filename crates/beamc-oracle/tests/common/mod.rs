@@ -124,10 +124,15 @@ impl Fb {
 }
 
 pub fn program(functions: Vec<SsaFunction>, exports: &[u32]) -> SsaProgram {
+    // An export's arity is its function's parameter count (`wf`).
+    let exports = exports
+        .iter()
+        .map(|&f| (0, f, functions[f as usize].param_types.len() as u32, FuncId(f)))
+        .collect();
     SsaProgram {
         atom_table: (0..64).map(|i| format!("a{i}")).collect(),
         functions,
-        exports: exports.iter().map(|&f| (0, f, 0, FuncId(f))).collect(),
+        exports,
         ..Default::default()
     }
 }

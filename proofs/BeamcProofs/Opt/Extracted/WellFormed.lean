@@ -233,6 +233,11 @@ theorem function_checks {p : ssa.SsaProgram} {index : Usize}
   | Ok checkedEntry =>
     cases checkedEntry
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at accepted
+    -- The Boxed-signature check (`boxed_signature_ok`): false is the error exit.
+    obtain ⟨signature, _, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
+    cases signature <;>
+      try simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at accepted
+    · simp [bind_eq_ok] at accepted
     obtain ⟨blocks, checked, accepted⟩ := (bind_eq_ok _ _ _).mp accepted
     cases blocks with
     | Err error =>

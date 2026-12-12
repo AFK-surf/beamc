@@ -27,6 +27,22 @@ structure CompileError where
   stage : Str
   message : String
 
+/-- [beamc_core::opt::ctx_params::Flow]
+    Source: 'crates/beamc-core/src/opt/ctx_params.rs' -/
+structure opt.ctx_params.Flow where
+  s : opt.util.BitSet
+  live : opt.util.BitSet
+  vals : alloc.vec.Vec Std.U32
+  regions : alloc.vec.Vec opt.util.BitSet
+
+/-- [beamc_core::opt::ctx_params::Acceptance]
+    Source: 'crates/beamc-core/src/opt/ctx_params.rs' -/
+structure opt.ctx_params.Acceptance where
+  base : alloc.vec.Vec Std.Usize
+  accepted : opt.util.BitSet
+  queued : opt.util.BitSet
+  queue : alloc.vec.Vec (Std.U32 × Std.U32)
+
 /-- [beamc_core::witness::FuncFactsWitness]
     Source: 'crates/beamc-core/src/witness.rs'
     Visibility: public -/

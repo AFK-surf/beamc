@@ -131,6 +131,9 @@ private theorem opt_bitset_new_64 :
   rw [hdiv, bind_ok, hv, bind_ok]
   exact ⟨_, rfl⟩
 
+private theorem prod_cases {α β γ : Type} (a : α) (b : β) (f : α → β → γ) :
+    uncurry f (a, b) = f a b := rfl
+
 private theorem empty_functions_len : alloc.vec.Vec.len witnessEmptyCoreProg.functions = 0#usize := rfl
 
 private theorem opt_address_taken_empty :
@@ -153,6 +156,67 @@ private theorem opt_address_taken_empty :
     Nat.lt_irrefl, ↓reduceIte, bind_ok]
   exact ⟨bs, rfl⟩
 
+/-- The cross-procedural match-context sweep of `check_program_globals`
+(`ctx_params::first_bad_ctx_call`) on the empty program: no slots, no call sites. -/
+private theorem opt_ctx_params_empty :
+    opt.ctx_params.first_bad_ctx_call witnessEmptyCoreProg = ok none := by
+  obtain ⟨bs, hbs⟩ := opt_bitset_new_zero
+  have hslots : opt.ctx_params.param_slots witnessEmptyCoreProg =
+      ok (alloc.vec.Vec.with_capacity Usize 0#usize, 0#usize) := by
+    unfold opt.ctx_params.param_slots opt.ctx_params.param_slots_loop
+    rw [empty_functions_len, loop.eq_1]
+    simp only [opt.ctx_params.param_slots_loop.body, empty_functions_len, UScalar.lt_equiv,
+      UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  have hl0 : opt.ctx_params.first_bad_ctx_call_loop0 0#usize bs 0#usize = ok bs := by
+    unfold opt.ctx_params.first_bad_ctx_call_loop0
+    rw [loop.eq_1]
+    simp only [opt.ctx_params.first_bad_ctx_call_loop0.body, UScalar.lt_equiv,
+      UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  have hl1 : ∀ acc : opt.ctx_params.Acceptance,
+      opt.ctx_params.first_bad_ctx_call_loop1 witnessEmptyCoreProg acc 0#usize =
+        ok (witnessEmptyCoreProg.atom_table, witnessEmptyCoreProg.functions,
+          witnessEmptyCoreProg.exports, witnessEmptyCoreProg.literals,
+          witnessEmptyCoreProg.on_load, witnessEmptyCoreProg.records, acc) := by
+    intro acc
+    unfold opt.ctx_params.first_bad_ctx_call_loop1
+    rw [loop.eq_1]
+    simp only [opt.ctx_params.first_bad_ctx_call_loop1.body, empty_functions_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  -- One round over the empty queue changes nothing; the second round stops.
+  have hl2 : ∀ b a q : opt.util.BitSet,
+      opt.ctx_params.first_bad_ctx_call_loop2 witnessEmptyCoreProg.atom_table
+        witnessEmptyCoreProg.functions witnessEmptyCoreProg.exports witnessEmptyCoreProg.literals
+        witnessEmptyCoreProg.on_load witnessEmptyCoreProg.records 0#usize
+        ⟨alloc.vec.Vec.with_capacity Usize 0#usize, a, q, alloc.vec.Vec.new (U32 × U32)⟩
+        true 0#usize =
+      ok ⟨alloc.vec.Vec.with_capacity Usize 0#usize, a, q, alloc.vec.Vec.new (U32 × U32)⟩ := by
+    intro _ a q
+    unfold opt.ctx_params.first_bad_ctx_call_loop2
+    rw [loop.eq_1]
+    simp only [opt.ctx_params.first_bad_ctx_call_loop2.body, ↓reduceIte, bind_ok,
+      show (0#usize ≤ 0#usize) by decide, usize_add_zero]
+    unfold opt.ctx_params.first_bad_ctx_call_loop2_loop0
+    rw [loop.eq_1]
+    simp only [opt.ctx_params.first_bad_ctx_call_loop2_loop0.body, vec_new_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok, prod_cases]
+    rw [loop.eq_1]
+    simp only [opt.ctx_params.first_bad_ctx_call_loop2.body, ↓reduceIte, bind_ok,
+      Bool.false_eq_true]
+  have hl3 : ∀ acc : opt.ctx_params.Acceptance,
+      opt.ctx_params.first_bad_ctx_call_loop3 witnessEmptyCoreProg.atom_table
+        witnessEmptyCoreProg.functions witnessEmptyCoreProg.exports witnessEmptyCoreProg.literals
+        witnessEmptyCoreProg.on_load witnessEmptyCoreProg.records acc 0#usize
+        core.num.Usize.MAX = ok core.num.Usize.MAX := by
+    intro acc
+    unfold opt.ctx_params.first_bad_ctx_call_loop3
+    rw [loop.eq_1]
+    simp only [opt.ctx_params.first_bad_ctx_call_loop3.body, empty_functions_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  unfold opt.ctx_params.first_bad_ctx_call
+  simp only [hslots, bind_ok, prod_cases]
+  simp only [hbs, hl0, hl1, bind_ok, prod_cases]
+  simp only [hl2 bs bs bs, hl3, bind_ok, eq_self_iff_true, ↓reduceIte]
+
 private theorem opt_wf_check_empty :
     opt.wf.check_program witnessEmptyCoreProg = ok (.Ok ()) := by
   obtain ⟨bs, hbs⟩ := opt_address_taken_empty
@@ -172,23 +236,43 @@ private theorem opt_wf_check_empty :
     simp only [opt.wf.check_program_globals_loop1.body, witnessEmptyCoreProg, vec_new_len,
       UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
   have hgl2 : opt.wf.check_program_globals_loop2 witnessEmptyCoreProg.functions
-      witnessEmptyCoreProg.atom_table.len 0#usize = ok (.Ok ()) := by
+      witnessEmptyCoreProg.exports 0#usize = ok 0#usize := by
     unfold opt.wf.check_program_globals_loop2
     rw [loop.eq_1]
     simp only [opt.wf.check_program_globals_loop2.body, witnessEmptyCoreProg, vec_new_len,
       UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+  have hgl3 : opt.wf.check_program_globals_loop3 witnessEmptyCoreProg.atom_table
+      witnessEmptyCoreProg.functions witnessEmptyCoreProg.exports witnessEmptyCoreProg.literals
+      witnessEmptyCoreProg.on_load witnessEmptyCoreProg.records
+      witnessEmptyCoreProg.atom_table.len 0#usize = ok (.Ok ()) := by
+    have hrec : (⟨witnessEmptyCoreProg.atom_table, witnessEmptyCoreProg.functions, witnessEmptyCoreProg.exports, witnessEmptyCoreProg.literals, witnessEmptyCoreProg.on_load,
+        witnessEmptyCoreProg.records⟩ : ssa.SsaProgram) = witnessEmptyCoreProg := rfl
+    unfold opt.wf.check_program_globals_loop3
+    rw [loop.eq_1]
+    simp only [opt.wf.check_program_globals_loop3.body, empty_functions_len,
+      UScalar.lt_equiv, UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
+    rw [hrec, opt_ctx_params_empty]
+    simp only [bind_ok]
   have hglob : opt.wf.check_program_globals witnessEmptyCoreProg = ok (.Ok ()) := by
     have hglob_aux : ∀ (t1 : Aeneas.Std.Result (core.result.Result Unit BeamcCore.Opt.CompileError))
-        (t2 : Usize → Aeneas.Std.Result (core.result.Result Unit BeamcCore.Opt.CompileError)),
+        (t2 t3 : Usize → Aeneas.Std.Result (core.result.Result Unit BeamcCore.Opt.CompileError)),
         (if 0#usize < witnessEmptyCoreProg.functions.len then t1
          else do
            let e ← opt.wf.check_program_globals_loop1 witnessEmptyCoreProg.atom_table
              witnessEmptyCoreProg.functions witnessEmptyCoreProg.exports witnessEmptyCoreProg.literals
              witnessEmptyCoreProg.on_load witnessEmptyCoreProg.records 0#usize
            if e < witnessEmptyCoreProg.exports.len then t2 e
-           else (opt.wf.check_program_globals_loop2 witnessEmptyCoreProg.functions witnessEmptyCoreProg.atom_table.len 0#usize)) = ok (.Ok ()) := by
-      intro t1 t2
-      rw [hgl1, hgl2]
+           else do
+             let x ← opt.wf.check_program_globals_loop2 witnessEmptyCoreProg.functions
+               witnessEmptyCoreProg.exports 0#usize
+             if x < witnessEmptyCoreProg.exports.len then t3 x
+             else (opt.wf.check_program_globals_loop3 witnessEmptyCoreProg.atom_table
+               witnessEmptyCoreProg.functions witnessEmptyCoreProg.exports
+               witnessEmptyCoreProg.literals witnessEmptyCoreProg.on_load
+               witnessEmptyCoreProg.records witnessEmptyCoreProg.atom_table.len 0#usize)) =
+             ok (.Ok ()) := by
+      intro t1 t2 t3
+      rw [hgl1, hgl2, hgl3]
       simp only [witnessEmptyCoreProg, vec_new_len, UScalar.lt_equiv,
         UScalar.ofNatCore_val_eq, Nat.lt_irrefl, ↓reduceIte, bind_ok]
     unfold opt.wf.check_program_globals
