@@ -162,14 +162,14 @@ theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachO
   rcases edge with rfl | ⟨l, hl, rfl⟩ | ⟨l, q, l', hj, hq, hl', rfl⟩
   · exact ⟨m, by simpa using Run.refl _, rfl, rfl, rfl, rfl⟩
   · have e : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
-      .localOp running hops (.label hl)
+      .localOp running hops (.label hl) (.of_mem rfl)
     exact ⟨m.adv, by simpa using Run.single e (step_local' (s := { s with m := m }) pok running hops (.label hl)), rfl, rfl,
       rfl, rfl⟩
   · have e1 : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.goto q } :=
-      .localOp running hops (.jmp hj hq)
+      .localOp running hops (.jmp hj hq) (.of_mem rfl)
     have e2 : MachEvStep arch abi prog tbl runtime { s with m := m.goto q } []
         { s with m := (m.goto q).adv } :=
-      .localOp running hops (.label hl')
+      .localOp running hops (.label hl') (.of_mem rfl)
     have de2 : Det arch abi prog tbl runtime { s with m := m.goto q } []
         { s with m := (m.goto q).adv } :=
       step_local' (s := { s with m := m.goto q }) pok running hops (.label hl')
@@ -279,12 +279,12 @@ theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
         simp only [List.length_nil, Nat.add_zero] at hj
         let m2 := (s.m.goto q).adv
         have e1 : MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
-          .localOp rel.running hops (.jmp hj hq)
+          .localOp rel.running hops (.jmp hj hq) (.of_mem rfl)
         have d1 : Det arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
           step_local' (s := s) pok rel.running hops (.jmp hj hq)
         have e2 : MachEvStep arch abi prog tbl runtime { s with m := s.m.goto q } []
             { s with m := m2 } :=
-          .localOp rel.running hops (.label hl')
+          .localOp rel.running hops (.label hl') (.of_mem rfl)
         have d2 : Det arch abi prog tbl runtime { s with m := s.m.goto q } [] { s with m := m2 } :=
           step_local' (s := { s with m := s.m.goto q }) pok rel.running hops (.label hl')
         refine ⟨m2, (fun h => nomatch h), fun _ => ⟨_, e1, d1, Run.single e2 d2⟩, rfl,

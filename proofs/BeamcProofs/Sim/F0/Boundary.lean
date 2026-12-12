@@ -18,25 +18,6 @@ open beamc_core BeamcProofs.Spec MachEv MachRel
 variable {W : Type}
 
 
-/-- A `ctx` word other than the x registers is untouched by the moves. -/
-theorem untouched_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W} {lim : Nat}
-    (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim) {f : CtxField}
-    (notX : ∀ i, f ≠ .xReg i) : Untouched arch abi prog s (ctxA abi s f) := by
-  obtain ⟨fits, -, outside⟩ := env.ctxw f (ctxReal_of_notX notX)
-  have lo := env.lo
-  have room := env.room
-  refine ⟨fits, ?_, fun i hi => ?_⟩
-  · omega
-  · have ap := abiOk.apart f (.xReg i) (notX i) (ctxReal_of_notX notX) hi
-    have small1 := abiOk.small f (ctxReal_of_notX notX)
-    have small2 := abiOk.small (.xReg i) hi
-    have c := s.proc.ctxAddr.isLt
-    obtain ⟨fits2, -, -⟩ := env.ctxw (.xReg i) hi
-    simp only [ctxA, BitVec.toNat_add, BitVec.toNat_ofNat] at fits fits2 ⊢
-    rw [Nat.mod_eq_of_lt (show abi.ctxOff f < 2 ^ 64 by omega),
-      Nat.mod_eq_of_lt (show abi.ctxOff (.xReg i) < 2 ^ 64 by omega)] at *
-    omega
-
 /-- The return address of the entry function is kept by moves (F0: no caller frames). -/
 theorem ras_kept {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
     {s : MachEv.State W} {t : FullMachine.State W} (archOk : ArchOk arch)

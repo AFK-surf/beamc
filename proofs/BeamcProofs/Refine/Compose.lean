@@ -93,6 +93,27 @@ theorem hop_noBadAhead (midStop : M → Prop) (bad : M → Prop)
   obtain ⟨_, _, _, tail, sourceStuck⟩ := deadEnd related' dead deadEnds deadStop
   exact safe _ _ _ ((reached.append replayed.toSegment).append tail) sourceStuck
 
+/-- Every middle state a middle path reaches from `m` satisfies `guard`. -/
+def GuardAhead (midEdge : M → Trace → M → Prop) (guard : M → Prop) (m : M) : Prop :=
+  ∀ k trace m', RelSeg midEdge m k trace m' → guard m'
+
+/-- `GuardAhead` holds after a middle step. -/
+theorem GuardAhead.step {guard : M → Prop} {m m' : M} {tr : Trace} (ahead : GuardAhead midEdge guard m)
+    (e : midEdge m tr m') : GuardAhead midEdge guard m' :=
+  fun k trace m'' path => ahead (k + 1) (tr ++ trace) m'' (.cons e path)
+
+/-- **The guard ahead of a hop-related state** (lead ruling 12-12 09:48): the second hop simulates
+every middle step, so every middle path from a related state is replayed into the source and ends
+related (`RankedSimulationRel.replay`); a related state satisfies the guard (`hopGuard`, the second
+hop's obligation). The first hop's invariant (`runningPlan_of`'s `guardNext`) reads it. -/
+theorem guardAhead_of_machSim {guard : M → Prop}
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
+    {m : M} {s : S} {owed : Trace} (related : hop.related m s owed) : GuardAhead midEdge guard m := by
+  intro k trace m' path
+  obtain ⟨_, _, _, _, _, related', _, _⟩ := hop.replay path related
+  exact hopGuard related'
+
 /-- **Progress through two hops, with no dead state ahead.** From related entries, every state
 the target reaches takes a step, ends, or is at a fail-stop (`failStop`, e.g.
 `EventABI.failStopAt`: an instance-level failure such as an out-of-memory runtime call, which the
