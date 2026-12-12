@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Shared.FunctionEdit
 import BeamcProofs.Opt.Extracted.CoreToFullSsaLink
+import BeamcProofs.Opt.FullPassSound.Gvn.LoweringSubstitution
 
 /-!
 # `CERT-OPT`: where the functions land after a certified optimization (LV, 12-12)
@@ -280,5 +281,62 @@ theorem certLayout_callee {input optimized : ssa.SsaProgram}
       cases findEntry (moduleLayout input source.mod_atom.val) idFn with
       | none => exact .absent
       | some pc => exact .present header.modAtom header.funAtom header.conv header.params header.results rfl
+
+/-! ## The relocation of an unchanged function -/
+
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programLink)
+open BeamcProofs.Opt.FullPassSound (referenceCaptureCounts reference_closures_of_preserved_counts)
+open BeamcProofs.Opt.FullPassSound.Gvn (ReferenceRelocation)
+
+/-- What a certified optimization keeps of its input (proved for `optimize_certified` from
+`optimize_certified_keeps` and the stages' header lemmas). -/
+structure CertParts (input optimized : ssa.SsaProgram) : Prop where
+  paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val
+  nonempty : ∀ f ∈ input.functions.val, 0 < f.blocks.val.length
+  shape : optimized = { input with functions := optimized.functions }
+  captures : ∀ (index : Nat) f, input.functions.val[index]? = some f → f.id.val = index →
+    f.conv = .Boxed →
+    (referenceCaptureCounts optimized).lookup index = (referenceCaptureCounts input).lookup index
+
+variable {input optimized : ssa.SsaProgram}
+
+theorem CertParts.closures (parts : CertParts input optimized) :
+    (programLink optimized).funs = (certLayout input optimized).closures (programLink input).funs := by
+  apply reference_closures_of_preserved_counts (certLayout input optimized)
+  · intro index f found
+    have rel := paired_lookup parts.paired index
+    rw [found] at rel
+    cases h : optimized.functions.val[index]? with
+    | none => rw [h] at rel; cases rel
+    | some g => rw [h] at rel; cases rel with | some hd => exact ⟨g, rfl, hd⟩
+  · intro index absent
+    have rel := paired_lookup parts.paired index
+    rw [absent] at rel
+    cases h : optimized.functions.val[index]? with
+    | none => rfl
+    | some g => rw [h] at rel; cases rel
+  · exact certLayout_findEntry parts.paired parts.nonempty
+  · exact parts.captures
+
+theorem CertParts.exportIds (parts : CertParts input optimized) :
+    (programLink optimized).exportId = (programLink input).exportId := by
+  rw [parts.shape]
+  rfl
+
+theorem CertParts.literals (parts : CertParts input optimized) :
+    (programLink optimized).literal = (programLink input).literal := by
+  rw [parts.shape]
+  rfl
+
+/-- **An unchanged function relocates** (`ReferenceRelocation`, the premise of the row-level
+relocation lemmas of `programExt`). -/
+theorem CertParts.relocation (parts : CertParts input optimized) {g : ssa.SsaFunction}
+    {base relocated : Nat} (pair : PlacedPair input optimized g.mod_atom.val (g, base) (g, relocated)) :
+    ReferenceRelocation (certLayout input optimized) g g base relocated (programLink input)
+      (programLink optimized) :=
+  ⟨rfl, rfl, fun _ => rfl, fun _ within => certLayout_block parts.paired parts.nonempty pair within,
+    certLayout_callee parts.paired parts.nonempty, parts.exportIds,
+    by rw [parts.closures]; exact BeamcProofs.Opt.FullPassSound.PcLayout.closure_signatures _ _,
+    parts.literals⟩
 
 end BeamcProofs.RouteB.Checker.Placement
