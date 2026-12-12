@@ -1,4 +1,5 @@
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
+import BeamcProofs.Top.LiftHopF0EntryRow
 
 /-! **`ENTRY-AGREE-F0` building blocks (Front C, G2b).** Every numbered block of a linked lift is
 emitted on its schedule, so its start is an emission cursor (`LinkedLift.emits_block`). -/
@@ -121,5 +122,63 @@ theorem schedule_keeps_row {input : LiftInput} {s0 fin : FnLift × Usize}
       show emitted.blocks.val[r.val]? = some row
       rw [same, startBlocks]
       exact keep
+
+/-- **The linked function's row 0 is the synthetic entry**: one reduction check and the jump, with
+the compactor's renumbered target, to the block the entry label opens. -/
+theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
+    (lifted : LinkedLift core f) {entry : U32} {initialized params : FnLift}
+    {args : alloc.vec.Vec ssa.ValId} {before scheduled : FnLift} {total : U32}
+    (allocated : LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized))
+    (arguments : FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+      (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args))
+    (installed : LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before)
+    (planned : LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+      ok (LiftLiteral.entryScheduleFields scheduled))
+    (jump : LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start)
+    (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val) :
+    ∃ (target pad : U32) (args' : alloc.vec.Vec ssa.ValId) (entryRow : ssa.SsaBlock),
+      f.blocks.val[0]? = some entryRow ∧ entryRow.instrs.val = [.RedsCheck 1#u32] ∧
+      entryRow.term = .Jump pad args' := by
+  obtain ⟨info, prepared⟩ := lifted.prepared
+  obtain ⟨_, _, _, _, blocksEmpty, numbersEmpty, _⟩ := LiftF0Split.prepared_frame prepared
+  obtain ⟨_, startCur, fresh, target, args', row, rowAt, rowInstrs, rowTerm⟩ :=
+    LiftF0Rows.entry_row_start blocksEmpty numbersEmpty allocated arguments installed planned jump
+  have noneVal : ssa.verify.NONE.val = 2 ^ 32 - 1 := by
+    rw [BeamcProofs.Ssa.none_val]; simp [U32.max, U32.rMax, U32.numBits]
+  have small : lifted.emitted.blocks.val.length < 2 ^ 32 := by omega
+  have startSmall : lifted.start.blocks.val.length < 2 ^ 32 := by
+    have := (LiftEmissionGrowth.function_steps_grow lifted.schedule).2.2.length_le
+    simp only at this
+    omega
+  obtain ⟨kept, _⟩ := schedule_keeps_row lifted.schedule (r := 0#u32) rowAt (by rw [startCur]; simp)
+    (fun b id found => by
+      intro same
+      subst same
+      by_cases present : (0#u32 : U32) = BeamcCore.Lift.ssa.program.NONE
+      · exact absurd (congrArg UScalar.val present) (by
+          simp [BeamcCore.Lift.ssa.program.NONE, core.num.U32.MAX, U32.rMax])
+      · have := fresh startSmall b 0#u32 found present
+        simp at this)
+    small
+  obtain ⟨visited, ids, count, _, _, _, _, _, retained⟩ :=
+    BeamcProofs.Opt.Extracted.LiftLayout.compacted_retained_block fits lifted.compaction
+  obtain ⟨id0, moved, final, header, _, rank0, remapped, finalAt, _, _, finalTerm, finalInstrs⟩ :=
+    retained 0 row kept .entry
+  have idZero : id0.val = 0 := by rw [rank0]; simp [BeamcProofs.Opt.Extracted.LiftNumbering.reachableRank]
+  obtain ⟨_, _, instrRun, termRun⟩ := remapped
+  rw [rowTerm] at termRun
+  obtain ⟨pad, _, rfl⟩ := BeamcProofs.Opt.Extracted.LiftEdges.remap_jump termRun
+  obtain ⟨width, rows⟩ := BeamcProofs.Opt.Extracted.LiftEdges.remap_instructions instrRun
+  have movedInstrs : moved.instrs.val = [.RedsCheck 1#u32] := by
+    rw [rowInstrs] at width rows
+    obtain ⟨updated, atZero, remapStep⟩ := rows 0 (.RedsCheck 1#u32) rfl
+    rcases remapStep.1 with ⟨_, same⟩ | ⟨_, _, edge, _, _⟩
+    · subst same
+      match hm : moved.instrs.val, width, atZero with
+      | [x], _, h => simp at h; rw [h]
+    · simp [ssa.verify.instr_edge] at edge
+  refine ⟨target, pad, args', final, by rw [← idZero]; exact finalAt, ?_, finalTerm⟩
+  rw [finalInstrs, movedInstrs]
+  cases header <;> rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
