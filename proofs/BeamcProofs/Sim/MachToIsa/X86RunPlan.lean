@@ -441,7 +441,6 @@ theorem runningPlan_of {inv : State W → Prop}
     (labelAddr : ∀ f pc l, prog.opAt f pc = some (.Label l) →
       opAddrOf prog f (pc + 1) = opAddrOf prog f pc)
     (labelDep : ∀ f pc l, prog.opAt f pc = some (.Label l) → dep f (pc + 1) = dep f pc)
-    (labelCall : ∀ f pc l, prog.opAt f pc = some (.Label l) → tbl.calleeAt prog f (pc + 1) = none)
     (labelStart : ∀ f pc l, prog.opAt f pc = some (.Label l) → start f pc = true →
       start f (pc + 1) = true)
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
