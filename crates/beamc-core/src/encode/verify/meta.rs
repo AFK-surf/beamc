@@ -480,6 +480,7 @@ fn expect_rows(
     ln.push(LnRow { pc: c.text_offset, line: 0, module: f.mod_atom, fun: f.fun_atom, arity: f.arity });
     let (any, needed) = safepoint_refs(&f.ops, f.safepoints.len());
     let mut ok = true;
+    let mut rows_ok = true;
     let mut si = 0;
     while si < f.safepoints.len() {
         let pc = sp_pcs[sp_base + si];
@@ -487,12 +488,17 @@ fn expect_rows(
         // Retained unless every reference is a call that needs no stack map.
         let keep = !any[si] | needed[si];
         push_sp_rows(f, si, pc, keep, sm, ln);
+        // A kept safepoint's own row is at its pc: its frame size and roots, in order.
+        let row_ok = row_at_is(out, pc, f.frame_size as u16, &f.safepoints[si].roots);
+        rows_ok = rows_ok & (!keep | row_ok);
         si += 1;
     }
-    if ok {
-        Ok(())
-    } else {
+    if !ok {
         Err(verr("safepoint without a call"))
+    } else if !rows_ok {
+        Err(verr("StackMap row at a safepoint's pc differs"))
+    } else {
+        Ok(())
     }
 }
 
@@ -533,8 +539,9 @@ pub(super) fn safepoint_rows(
     }
 }
 
-/// Whether `out.stack_maps` (strictly increasing `pc_offset`) has a row at `pc`.
-fn has_row_at(out: &CompiledProgram, pc: u32) -> bool {
+/// The first row of `out.stack_maps` whose `pc_offset` is not below `pc` (`out.stack_maps.len()`
+/// if none): with strictly increasing `pc_offset`, the row at `pc` if there is one.
+fn row_lower_bound(out: &CompiledProgram, pc: u32) -> usize {
     let mut lo = 0;
     let mut hi = out.stack_maps.len();
     while lo < hi {
@@ -545,7 +552,83 @@ fn has_row_at(out: &CompiledProgram, pc: u32) -> bool {
             hi = mid;
         }
     }
+    lo
+}
+
+/// Whether `out.stack_maps` (strictly increasing `pc_offset`) has a row at `pc`.
+fn has_row_at(out: &CompiledProgram, pc: u32) -> bool {
+    let lo = row_lower_bound(out, pc);
     (lo < out.stack_maps.len()) && (out.stack_maps[lo].pc_offset == pc)
+}
+
+/// Whether the row of `out.stack_maps` at `pc` (`row_lower_bound`; with strictly increasing
+/// `pc_offset`, the row the runtime's lookup finds there) has frame size `frame` and exactly the
+/// roots `roots`, in order.
+fn row_at_is(out: &CompiledProgram, pc: u32, frame: u16, roots: &[crate::abi::StackMapRoot]) -> bool {
+    let k = row_lower_bound(out, pc);
+    if k < out.stack_maps.len() {
+        let s = &out.stack_maps[k];
+        (s.pc_offset == pc) & (s.frame_size == frame) & same_roots(&s.roots, roots)
+    } else {
+        false
+    }
+}
+
+/// Whether `a` and `b` are the same roots in the same order.
+fn same_roots(a: &[crate::abi::StackMapRoot], b: &[crate::abi::StackMapRoot]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < a.len() {
+        same = same
+            & (a[i].loc_kind as u8 == b[i].loc_kind as u8)
+            & (a[i].root_kind as u8 == b[i].root_kind as u8)
+            & (a[i].reg_or_slot == b[i].reg_or_slot);
+        i += 1;
+    }
+    same
+}
+
+/// The functions' text ranges `[text_offset, text_offset + text_len)` lie inside `.text` and are
+/// pairwise disjoint (in any layout order): each range's bytes are marked once, and a byte marked
+/// twice fails.
+fn funcs_disjoint(out: &CompiledProgram) -> bool {
+    let n = out.text.len();
+    let mut used: Vec<bool> = Vec::new();
+    used.resize(n, false);
+    let mut ok = true;
+    let mut i = 0;
+    while i < out.funcs.len() && ok {
+        let start = out.funcs[i].text_offset as usize;
+        let len = out.funcs[i].text_len as usize;
+        if start > n || len > n - start {
+            ok = false;
+        } else {
+            let mut b = start;
+            while b < start + len {
+                if used[b] {
+                    ok = false;
+                }
+                used[b] = true;
+                b += 1;
+            }
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// Whether the rows' `pc_offset`s strictly increase.
+fn rows_increasing(rows: &[crate::abi::StackMapEntry]) -> bool {
+    let mut ok = true;
+    let mut r = 1;
+    while r < rows.len() {
+        ok = ok & (rows[r - 1].pc_offset < rows[r].pc_offset);
+        r += 1;
+    }
+    ok
 }
 
 /// The StackMap and line rows of safepoint `si` at `pc` (if `keep`).
@@ -592,7 +675,13 @@ pub(super) fn check(
         return Err(run_err);
     }
     check_stack_maps(out, &sm)?;
+    if !rows_increasing(&out.stack_maps) {
+        return Err(verr("StackMap rows are not in increasing pc order"));
+    }
     check_pcln(prog, out, &ln)?;
+    if !funcs_disjoint(out) {
+        return Err(verr("function text ranges overlap or leave the text"));
+    }
     check_exports(prog, out, entries)?;
     check_on_load(prog, out)?;
     check_atoms(prog, out)?;

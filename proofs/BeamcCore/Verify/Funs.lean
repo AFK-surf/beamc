@@ -13246,28 +13246,148 @@ def encode.verify.meta.push_sp_rows
     ok (sm1, ln1)
   else ok (sm, ln)
 
+/-- [beamc_core::encode::verify::meta::same_roots]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.same_roots_loop.body
+  (a : Slice beamc_core.abi.StackMapRoot) (b : Slice beamc_core.abi.StackMapRoot) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    let smr ← Slice.index_usize a i
+    let i2 := read_discriminant smr.loc_kind
+    let i3 ← lift (UScalar.cast .U8 i2)
+    let smr1 ← Slice.index_usize b i
+    let i4 := read_discriminant smr1.loc_kind
+    let i5 ← lift (UScalar.cast .U8 i4)
+    let i6 := read_discriminant smr.root_kind
+    let i7 ← lift (UScalar.cast .U8 i6)
+    let i8 := read_discriminant smr1.root_kind
+    let i9 ← lift (UScalar.cast .U8 i8)
+    let i10 ← i + 1#usize
+    ok (cont (((same && (i3 = i5)) && (i7 = i9)) && (smr.reg_or_slot =
+      smr1.reg_or_slot), i10))
+  else ok (done same)
+
+/-- [beamc_core::encode::verify::meta::same_roots]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.same_roots_loop
+  (a : Slice beamc_core.abi.StackMapRoot) (b : Slice beamc_core.abi.StackMapRoot) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => encode.verify.meta.same_roots_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::encode::verify::meta::same_roots]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.same_roots
+  (a : Slice beamc_core.abi.StackMapRoot) (b : Slice beamc_core.abi.StackMapRoot) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else encode.verify.meta.same_roots_loop a b true 0#usize
+
+/-- [beamc_core::encode::verify::meta::row_lower_bound]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.row_lower_bound_loop.body
+  (v : alloc.vec.Vec beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
+  (hi : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if lo < hi
+  then
+    let i ← hi - lo
+    let i1 ← i / 2#usize
+    let mid ← lo + i1
+    let sme ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beamc_core.abi.StackMapEntry) v mid
+    if sme.pc_offset < pc
+    then let lo1 ← mid + 1#usize
+         ok (cont (lo1, hi))
+    else ok (cont (lo, mid))
+  else ok (done lo)
+
+/-- [beamc_core::encode::verify::meta::row_lower_bound]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.row_lower_bound_loop
+  (v : alloc.vec.Vec beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
+  (hi : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (lo1, hi1) => encode.verify.meta.row_lower_bound_loop.body v pc lo1
+      hi1)
+    (lo, hi)
+
+/-- [beamc_core::encode::verify::meta::row_lower_bound]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.row_lower_bound
+  (out : encode.CompiledProgram) (pc : Std.U32) : Result Std.Usize := do
+  let hi := alloc.vec.Vec.len out.stack_maps
+  encode.verify.meta.row_lower_bound_loop out.stack_maps pc 0#usize hi
+
+/-- [beamc_core::encode::verify::meta::row_at_is]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.row_at_is
+  (out : encode.CompiledProgram) (pc : Std.U32) (frame : Std.U16)
+  (roots : Slice beamc_core.abi.StackMapRoot) :
+  Result Bool
+  := do
+  let k ← encode.verify.meta.row_lower_bound out pc
+  let i := alloc.vec.Vec.len out.stack_maps
+  if k < i
+  then
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beamc_core.abi.StackMapEntry) out.stack_maps k
+    let s1 := alloc.vec.Vec.deref s.roots
+    let b ← encode.verify.meta.same_roots s1 roots
+    ok (((s.pc_offset = pc) && (s.frame_size = frame)) && b)
+  else ok false
+
 /-- [beamc_core::encode::verify::meta::expect_rows]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
 def encode.verify.meta.expect_rows_loop.body
+  (t : Target) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec Std.U8)
+  (v2 : alloc.vec.Vec encode.Relocation)
+  (v3 : alloc.vec.Vec encode.CompiledFunc) (v4 : alloc.vec.Vec Std.U8)
+  (v5 : alloc.vec.Vec Std.U8) (i : Std.U32)
+  (v6 : alloc.vec.Vec encode.Relocation)
+  (v7 : alloc.vec.Vec encode.DefinedSymbol)
+  (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v12 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v13 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
   (sp_pcs : Slice Std.U32) (sp_base : Std.Usize) (fi : ssa.FuncId)
-  (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32)
-  (i5 : Std.U32) (i6 : Std.U8) (i7 : Std.U32) (v : alloc.vec.Vec mach.MachOp)
-  (v1 : alloc.vec.Vec mach.JumpTable) (v2 : alloc.vec.Vec mach.MachSafepoint)
+  (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U16) (i4 : Std.U32) (i5 : Std.U32)
+  (i6 : Std.U32) (i7 : Std.U8) (i8 : Std.U32) (v14 : alloc.vec.Vec mach.MachOp)
+  (v15 : alloc.vec.Vec mach.JumpTable) (v16 : alloc.vec.Vec mach.MachSafepoint)
   (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v3 : alloc.vec.Vec ssa.PrimOp) (any : alloc.vec.Vec Bool)
+  (v17 : alloc.vec.Vec ssa.PrimOp) (any : alloc.vec.Vec Bool)
   (needed : alloc.vec.Vec Bool) (sm : alloc.vec.Vec encode.verify.meta.SmRow)
-  (ln : alloc.vec.Vec encode.verify.meta.LnRow) (ok1 : Bool) (si : Std.Usize) :
+  (ln : alloc.vec.Vec encode.verify.meta.LnRow) (ok1 : Bool) (rows_ok : Bool)
+  (si : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec encode.verify.meta.SmRow) ×
-    (alloc.vec.Vec encode.verify.meta.LnRow) × Bool × Std.Usize)
+    (alloc.vec.Vec encode.verify.meta.LnRow) × Bool × Bool × Std.Usize)
     ((alloc.vec.Vec encode.verify.meta.SmRow) × (alloc.vec.Vec
-    encode.verify.meta.LnRow) × Bool))
+    encode.verify.meta.LnRow) × Bool × Bool))
   := do
-  let i8 := alloc.vec.Vec.len v2
-  if si < i8
+  let i9 := alloc.vec.Vec.len v16
+  if si < i9
   then
-    let i9 ← sp_base + si
-    let pc ← Slice.index_usize sp_pcs i9
+    let i10 ← sp_base + si
+    let pc ← Slice.index_usize sp_pcs i10
     let b ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) any si
     let b1 ←
@@ -13277,46 +13397,84 @@ def encode.verify.meta.expect_rows_loop.body
       encode.verify.meta.push_sp_rows
         {
           id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          nparams := i3,
-          nrets := i4,
-          frame_size := i5,
-          saved_csr_mask := i6,
-          num_labels := i7,
-          ops := v,
-          jump_tables := v1,
-          safepoints := v2,
+          mod_atom := i1,
+          fun_atom := i2,
+          arity := i3,
+          nparams := i4,
+          nrets := i5,
+          frame_size := i6,
+          saved_csr_mask := i7,
+          num_labels := i8,
+          ops := v14,
+          jump_tables := v15,
+          safepoints := v16,
           regalloc := fraw,
           regalloc_source := ras,
-          prims := v3
+          prims := v17
         } si pc ((¬ b) || b1) sm ln
+    let i11 ← lift (UScalar.cast .U16 i6)
+    let ms ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.MachSafepoint) v16 si
+    let s := alloc.vec.Vec.deref ms.roots
+    let row_ok ←
+      encode.verify.meta.row_at_is
+        {
+          target := t,
+          atom_table := v,
+          text := v1,
+          relocs := v2,
+          funcs := v3,
+          rodata := v4,
+          relro := v5,
+          literal_bss_size := i,
+          relro_relocs := v6,
+          symbols := v7,
+          stack_maps := v8,
+          pcln := v9,
+          reflection_atoms := v10,
+          reds_sites := v11,
+          step_addrs := v12,
+          safepoint_rets := v13
+        } pc i11 s
     let si1 ← si + 1#usize
-    ok (cont (sm1, ln1, ok1 && (pc != core.num.U32.MAX), si1))
-  else ok (done (sm, ln, ok1))
+    ok (cont (sm1, ln1, ok1 && (pc != core.num.U32.MAX), rows_ok && ((¬ ((¬
+      b) || b1)) || row_ok), si1))
+  else ok (done (sm, ln, ok1, rows_ok))
 
 /-- [beamc_core::encode::verify::meta::expect_rows]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop]
 def encode.verify.meta.expect_rows_loop
+  (t : Target) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec Std.U8)
+  (v2 : alloc.vec.Vec encode.Relocation)
+  (v3 : alloc.vec.Vec encode.CompiledFunc) (v4 : alloc.vec.Vec Std.U8)
+  (v5 : alloc.vec.Vec Std.U8) (i : Std.U32)
+  (v6 : alloc.vec.Vec encode.Relocation)
+  (v7 : alloc.vec.Vec encode.DefinedSymbol)
+  (v8 : alloc.vec.Vec beamc_core.abi.StackMapEntry) (v9 : alloc.vec.Vec beamc_core.abi.PclnEntry)
+  (v10 : alloc.vec.Vec String) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+  (v12 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v13 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
   (sp_pcs : Slice Std.U32) (sp_base : Std.Usize)
   (sm : alloc.vec.Vec encode.verify.meta.SmRow)
-  (ln : alloc.vec.Vec encode.verify.meta.LnRow) (fi : ssa.FuncId) (i : Std.U32)
-  (i1 : Std.U32) (i2 : Std.U16) (i3 : Std.U32) (i4 : Std.U32) (i5 : Std.U32)
-  (i6 : Std.U8) (i7 : Std.U32) (v : alloc.vec.Vec mach.MachOp)
-  (v1 : alloc.vec.Vec mach.JumpTable) (v2 : alloc.vec.Vec mach.MachSafepoint)
+  (ln : alloc.vec.Vec encode.verify.meta.LnRow) (fi : ssa.FuncId)
+  (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U16) (i4 : Std.U32) (i5 : Std.U32)
+  (i6 : Std.U32) (i7 : Std.U8) (i8 : Std.U32) (v14 : alloc.vec.Vec mach.MachOp)
+  (v15 : alloc.vec.Vec mach.JumpTable) (v16 : alloc.vec.Vec mach.MachSafepoint)
   (fraw : BeamcCore.Opt.witness.FuncRegAllocWitness) (ras : mach.RegAllocSource)
-  (v3 : alloc.vec.Vec ssa.PrimOp) (any : alloc.vec.Vec Bool)
-  (needed : alloc.vec.Vec Bool) (ok1 : Bool) (si : Std.Usize) :
+  (v17 : alloc.vec.Vec ssa.PrimOp) (any : alloc.vec.Vec Bool)
+  (needed : alloc.vec.Vec Bool) (ok1 : Bool) (rows_ok : Bool) (si : Std.Usize)
+  :
   Result ((alloc.vec.Vec encode.verify.meta.SmRow) × (alloc.vec.Vec
-    encode.verify.meta.LnRow) × Bool)
+    encode.verify.meta.LnRow) × Bool × Bool)
   := do
   loop
-    (fun (sm1, ln1, ok2, si1) => encode.verify.meta.expect_rows_loop.body
-      sp_pcs sp_base fi i i1 i2 i3 i4 i5 i6 i7 v v1 v2 fraw ras v3 any needed
-      sm1 ln1 ok2 si1)
-    (sm, ln, ok1, si)
+    (fun (sm1, ln1, ok2, rows_ok1, si1) =>
+      encode.verify.meta.expect_rows_loop.body t v v1 v2 v3 v4 v5 i v6 v7 v8 v9
+      v10 v11 v12 v13 sp_pcs sp_base fi i1 i2 i3 i4 i5 i6 i7 i8 v14 v15 v16
+      fraw ras v17 any needed sm1 ln1 ok2 rows_ok1 si1)
+    (sm, ln, ok1, rows_ok, si)
 
 /-- [beamc_core::encode::verify::meta::expect_rows]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -13368,57 +13526,33 @@ def encode.verify.meta.expect_rows
           let s := alloc.vec.Vec.deref f.ops
           let i1 := alloc.vec.Vec.len f.safepoints
           let (any, needed) ← encode.verify.meta.safepoint_refs s i1
-          let (sm1, ln2, ok1) ←
-            encode.verify.meta.expect_rows_loop sp_pcs sp_base sm ln1
-              f.id f.mod_atom f.fun_atom f.arity f.nparams f.nrets f.frame_size
+          let (sm1, ln2, ok1, rows_ok) ←
+            encode.verify.meta.expect_rows_loop out.target out.atom_table
+              out.text out.relocs out.funcs out.rodata out.relro
+              out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
+              out.pcln out.reflection_atoms out.reds_sites out.step_addrs
+              out.safepoint_rets sp_pcs sp_base sm ln1 f.id f.mod_atom
+              f.fun_atom f.arity f.nparams f.nrets f.frame_size
               f.saved_csr_mask f.num_labels f.ops f.jump_tables f.safepoints
-              f.regalloc f.regalloc_source f.prims any needed true 0#usize
+              f.regalloc f.regalloc_source f.prims any needed true true 0#usize
           if ok1
-          then ok (core.result.Result.Ok (), sm1, ln2)
+          then
+            if rows_ok
+            then ok (core.result.Result.Ok (), sm1, ln2)
+            else
+              let ce ←
+                encode.verify.verr (toStr
+                  "StackMap row at a safepoint\'s pc differs")
+              ok (core.result.Result.Err ce, sm1, ln2)
           else
             let ce ← encode.verify.verr (toStr "safepoint without a call")
             ok (core.result.Result.Err ce, sm1, ln2)
-
-/-- [beamc_core::encode::verify::meta::has_row_at]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
-@[rust_loop_body]
-def encode.verify.meta.has_row_at_loop.body
-  (v : alloc.vec.Vec beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
-  (hi : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
-  := do
-  if lo < hi
-  then
-    let i ← hi - lo
-    let i1 ← i / 2#usize
-    let mid ← lo + i1
-    let sme ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        beamc_core.abi.StackMapEntry) v mid
-    if sme.pc_offset < pc
-    then let lo1 ← mid + 1#usize
-         ok (cont (lo1, hi))
-    else ok (cont (lo, mid))
-  else ok (done lo)
-
-/-- [beamc_core::encode::verify::meta::has_row_at]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
-@[rust_loop]
-def encode.verify.meta.has_row_at_loop
-  (v : alloc.vec.Vec beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
-  (hi : Std.Usize) :
-  Result Std.Usize
-  := do
-  loop
-    (fun (lo1, hi1) => encode.verify.meta.has_row_at_loop.body v pc lo1 hi1)
-    (lo, hi)
 
 /-- [beamc_core::encode::verify::meta::has_row_at]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 def encode.verify.meta.has_row_at
   (out : encode.CompiledProgram) (pc : Std.U32) : Result Bool := do
-  let hi := alloc.vec.Vec.len out.stack_maps
-  let lo ← encode.verify.meta.has_row_at_loop out.stack_maps pc 0#usize hi
+  let lo ← encode.verify.meta.row_lower_bound out pc
   let i := alloc.vec.Vec.len out.stack_maps
   if lo < i
   then
@@ -13540,6 +13674,136 @@ def encode.verify.meta.safepoint_rows
         "a safepoint without a StackMap row returns where another has one")
     ok (core.result.Result.Err ce)
   else ok (core.result.Result.Ok rows1)
+
+/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.funcs_disjoint_loop0_loop0.body
+  (start : Std.Usize) (len : Std.Usize) (used : alloc.vec.Vec Bool)
+  (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
+    ((alloc.vec.Vec Bool) × Bool))
+  := do
+  let i ← start + len
+  if b < i
+  then
+    let b1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) used b
+    let ok2 ← if b1
+                then ok false
+                else ok ok1
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) used
+        b
+    let b2 ← b + 1#usize
+    let used1 := index_mut_back true
+    ok (cont (used1, ok2, b2))
+  else ok (done (used, ok1))
+
+/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.funcs_disjoint_loop0_loop0
+  (used : alloc.vec.Vec Bool) (ok1 : Bool) (start : Std.Usize)
+  (len : Std.Usize) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × Bool)
+  := do
+  loop
+    (fun (used1, ok2, b1) => encode.verify.meta.funcs_disjoint_loop0_loop0.body
+      start len used1 ok2 b1)
+    (used, ok1, b)
+
+/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.funcs_disjoint_loop0.body
+  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
+  (used : alloc.vec.Vec Bool) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    if ok1
+    then
+      let cf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          encode.CompiledFunc) v i
+      let start ← lift (UScalar.cast .Usize cf.text_offset)
+      let len ← lift (UScalar.cast .Usize cf.text_len)
+      if start > n
+      then let i2 ← i + 1#usize
+           ok (cont (used, false, i2))
+      else
+        let i2 ← n - start
+        if len > i2
+        then let i3 ← i + 1#usize
+             ok (cont (used, false, i3))
+        else
+          let (used1, ok2) ←
+            encode.verify.meta.funcs_disjoint_loop0_loop0 used ok1 start len
+              start
+          let i3 ← i + 1#usize
+          ok (cont (used1, ok2, i3))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.funcs_disjoint_loop0
+  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
+  (used : alloc.vec.Vec Bool) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (used1, ok2, i1) => encode.verify.meta.funcs_disjoint_loop0.body v n
+      used1 ok2 i1)
+    (used, ok1, i)
+
+/-- [beamc_core::encode::verify::meta::funcs_disjoint]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.funcs_disjoint
+  (out : encode.CompiledProgram) : Result Bool := do
+  let n := alloc.vec.Vec.len out.text
+  let used ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
+  encode.verify.meta.funcs_disjoint_loop0 out.funcs n used true 0#usize
+
+/-- [beamc_core::encode::verify::meta::rows_increasing]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.rows_increasing_loop.body
+  (rows : Slice beamc_core.abi.StackMapEntry) (ok1 : Bool) (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len rows
+  if r < i
+  then
+    let i1 ← r - 1#usize
+    let sme ← Slice.index_usize rows i1
+    let sme1 ← Slice.index_usize rows r
+    let r1 ← r + 1#usize
+    ok (cont (ok1 && (sme.pc_offset < sme1.pc_offset), r1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::rows_increasing]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.rows_increasing_loop
+  (rows : Slice beamc_core.abi.StackMapEntry) (ok1 : Bool) (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, r1) => encode.verify.meta.rows_increasing_loop.body rows ok2 r1)
+    (ok1, r)
+
+/-- [beamc_core::encode::verify::meta::rows_increasing]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[reducible]
+def encode.verify.meta.rows_increasing
+  (rows : Slice beamc_core.abi.StackMapEntry) : Result Bool := do
+  encode.verify.meta.rows_increasing_loop rows true 1#usize
 
 /-- [beamc_core::encode::verify::meta::entry_sizes]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -15817,36 +16081,53 @@ def encode.verify.meta.check
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      let s3 := alloc.vec.Vec.deref ln
-      let r1 ← encode.verify.meta.check_pcln prog out s3
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        let r2 ← encode.verify.meta.check_exports prog out entries
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
+      let s3 := alloc.vec.Vec.deref out.stack_maps
+      let b ← encode.verify.meta.rows_increasing s3
+      if b
+      then
+        let s4 := alloc.vec.Vec.deref ln
+        let r1 ← encode.verify.meta.check_pcln prog out s4
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let r3 ← encode.verify.meta.check_on_load prog out
-          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-          match cf3 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let r4 ← encode.verify.meta.check_atoms prog out
-            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-            match cf4 with
+          let b1 ← encode.verify.meta.funcs_disjoint out
+          if b1
+          then
+            let r2 ← encode.verify.meta.check_exports prog out entries
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
             | core.ops.control_flow.ControlFlow.Continue _ =>
-              encode.verify.meta.check_symbols out entries
+              let r3 ← encode.verify.meta.check_on_load prog out
+              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+              match cf3 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let r4 ← encode.verify.meta.check_atoms prog out
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  encode.verify.meta.check_symbols out entries
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          else
+            let ce ←
+              encode.verify.verr (toStr
+                "function text ranges overlap or leave the text")
+            ok (core.result.Result.Err ce)
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      else
+        let ce ←
+          encode.verify.verr (toStr
+            "StackMap rows are not in increasing pc order")
+        ok (core.result.Result.Err ce)
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual

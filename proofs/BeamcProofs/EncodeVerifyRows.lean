@@ -1,0 +1,632 @@
+/-
+The encode validator's function ranges (V1b, for Front B's `retAddrInj`): when
+`verify_encoded_layout` accepts, every function's text range `[text_offset, text_offset +
+text_len)` lies inside `.text` and the ranges of two different functions are disjoint
+(`meta::funcs_disjoint`: a byte map of `.text`, each range's bytes marked once, a byte marked twice
+fails).
+-/
+import BeamcProofs.Top.OrchAtoms
+import BeamcProofs.Lift.AtomTable
+import BeamcProofs.EncodeVerify
+
+open Aeneas Aeneas.Std Result ControlFlow
+set_option maxHeartbeats 1000000
+
+namespace BeamcProofs.EncodeVerify.Rows
+
+open BeamcCore.Verify
+open BeamcProofs.Top.Orch (bind_eq_ok loop_ind add1_ok)
+
+/-- Byte `x` of `.text` is in function `f`'s range. -/
+def InRange (f : encode.CompiledFunc) (x : Nat) : Prop :=
+  f.text_offset.val ≤ x ∧ x < f.text_offset.val + f.text_len.val
+
+private theorem add_val {a b c : Std.Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
+  have := UScalar.add_equiv a b
+  rw [h] at this; simp at this; exact this.2.1
+
+private theorem sub_val {a b c : Std.Usize} (h : a - b = ok c) : c.val = a.val - b.val := by
+  have := UScalar.sub_equiv a b
+  rw [h] at this; simp at this; omega
+
+private theorem cast_val (x : Std.U32) : (UScalar.cast .Usize x).val = x.val := by
+  scalar_tac
+
+/-- The marking loop over one range `[start, start + len)` (inside `used`): afterwards the range is
+marked and nothing else changed; if it ends `true`, it started `true` and no byte of the range was
+marked before. -/
+theorem mark_range (start len : Std.Usize) (used : alloc.vec.Vec Bool) (ok1 : Bool)
+    (used' : alloc.vec.Vec Bool) (ok2 : Bool)
+    (hb : start.val + len.val ≤ used.val.length)
+    (h : encode.verify.meta.funcs_disjoint_loop0_loop0 used ok1 start len start = ok (used', ok2)) :
+    used'.val.length = used.val.length ∧
+    (∀ x, used'.val[x]? = if start.val ≤ x ∧ x < start.val + len.val then some true else used.val[x]?) ∧
+    (ok2 = true → ok1 = true ∧ ∀ x, start.val ≤ x → x < start.val + len.val → used.val[x]? = some false) := by
+  unfold encode.verify.meta.funcs_disjoint_loop0_loop0 at h
+  refine loop_ind _
+    (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => start.val + len.val - z.2.2.val)
+    (fun z => start.val ≤ z.2.2.val ∧ z.2.2.val ≤ start.val + len.val ∧
+      z.1.val.length = used.val.length ∧
+      (∀ x, z.1.val[x]? = if start.val ≤ x ∧ x < z.2.2.val then some true else used.val[x]?) ∧
+      (z.2.1 = true → ok1 = true ∧ ∀ x, start.val ≤ x → x < z.2.2.val → used.val[x]? = some false))
+    (fun r => r.1.val.length = used.val.length ∧
+      (∀ x, r.1.val[x]? = if start.val ≤ x ∧ x < start.val + len.val then some true else used.val[x]?) ∧
+      (r.2 = true → ok1 = true ∧ ∀ x, start.val ≤ x → x < start.val + len.val → used.val[x]? = some false))
+    ?_ (used, ok1, start) (used', ok2) ?_ h
+  · rintro ⟨u, okc, b⟩ ⟨hsb, hbe, hlen, hu, hok⟩
+    dsimp only at hsb hbe hlen hu hok
+    simp only [encode.verify.meta.funcs_disjoint_loop0_loop0.body]
+    constructor
+    · intro y hy
+      obtain ⟨e, he, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      have hev : e.val = start.val + len.val := add_val he
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+      · rename_i hge
+        have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'
+        have hb' : b.val = start.val + len.val := by
+          have : ¬ b.val < e.val := hge
+          omega
+        rw [hb'] at hu hok
+        exact ⟨hlen, hu, hok⟩
+    · intro x' hx
+      obtain ⟨e, he, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hev : e.val = start.val + len.val := add_val he
+      split at hx
+      · rename_i hlt
+        have hltv : b.val < start.val + len.val := by have : b.val < e.val := hlt; omega
+        obtain ⟨b1, hb1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨hbl, hb1v⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hb1
+        obtain ⟨okn, hokn, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨⟨_, back⟩, hback, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨-, hset⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hback
+        obtain ⟨b2, hb2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hb2v := add1_ok _ _ hb2
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        subst hx'
+        have hsetv := hset true
+        refine ⟨⟨by dsimp only; omega, by dsimp only; omega, ?_, ?_, ?_⟩, by dsimp only; omega⟩
+        · dsimp only; rw [hsetv, List.length_set]; exact hlen
+        · intro x
+          dsimp only
+          rw [hsetv]
+          by_cases hxb : x = b.val
+          · subst hxb
+            rw [List.getElem?_set_self hbl]
+            rw [if_pos ⟨hsb, by omega⟩]
+          · rw [List.getElem?_set_ne (Ne.symm hxb), hu x]
+            have : (start.val ≤ x ∧ x < b.val) ↔ (start.val ≤ x ∧ x < b2.val) := by omega
+            simp only [this]
+        · dsimp only
+          intro hokn'
+          have hcases : b1 = false ∧ okc = true := by
+            cases b1 <;> cases okc <;> simp_all
+          obtain ⟨hb1f, hokc⟩ := hcases
+          obtain ⟨h1, hfresh⟩ := hok hokc
+          refine ⟨h1, fun x hx1 hx2 => ?_⟩
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show x < b.val + 1 by omega) with hx3 | hx3
+          · exact hfresh x hx1 hx3
+          · subst hx3
+            have hub := hu b.val
+            simp only [show ¬ (start.val ≤ b.val ∧ b.val < b.val) by omega, ite_false] at hub
+            rw [← hub, List.getElem?_eq_getElem hbl, ← hb1v, hb1f]
+      · simp at hx
+  · refine ⟨by dsimp only; omega, by dsimp only; omega, rfl, fun x => ?_, fun hok => ⟨hok, fun x h1 h2 => ?_⟩⟩
+    · dsimp only; rw [if_neg (by omega)]
+    · dsimp only at h2; omega
+
+/-- What the marking has established after the first `i` functions: the map has one entry per
+byte of `.text`, a byte is marked iff some earlier function's range holds it, those ranges end
+inside `.text`, and two of them never share a byte. -/
+def Marked (fs : List encode.CompiledFunc) (n : Nat) (u : List Bool) (i : Nat) : Prop :=
+  u.length = n ∧
+  (∀ x, x < n → (u[x]? = some true ∧ ∃ j, j < i ∧ ∃ hj : j < fs.length, InRange fs[j] x) ∨
+    (u[x]? = some false ∧ ¬ ∃ j, j < i ∧ ∃ hj : j < fs.length, InRange fs[j] x)) ∧
+  (∀ j (hj : j < fs.length), j < i → fs[j].text_offset.val + fs[j].text_len.val ≤ n) ∧
+  (∀ j k (hj : j < fs.length) (hk : k < fs.length), j < k → k < i →
+    ∀ x, InRange fs[j] x → ¬ InRange fs[k] x)
+
+/-- `funcs_disjoint` accepting: every function's range lies inside `.text`, and the ranges of two
+different functions share no byte. -/
+theorem funcs_disjoint_sound (out : encode.CompiledProgram)
+    (h : encode.verify.meta.funcs_disjoint out = ok true) :
+    (∀ j (hj : j < out.funcs.val.length),
+      out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
+    (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
+      ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x) := by
+  unfold encode.verify.meta.funcs_disjoint at h
+  obtain ⟨u0, hu0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hu0v : u0.val = List.replicate (alloc.vec.Vec.len out.text).val false := by
+    have sp := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool)
+      (alloc.vec.Vec.len out.text) false rfl
+    rw [hu0, Aeneas.Std.WP.spec_ok] at sp
+    rw [sp]; simp [alloc.vec.Vec.new, List.resize]
+  have hn : (alloc.vec.Vec.len out.text).val = out.text.val.length := by simp [alloc.vec.Vec.len]
+  unfold encode.verify.meta.funcs_disjoint_loop0 at h
+  refine loop_ind _
+    (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => out.funcs.val.length + 1 - z.2.2.val)
+    (fun z => z.2.2.val ≤ out.funcs.val.length ∧
+      (z.2.1 = true → Marked out.funcs.val out.text.val.length z.1.val z.2.2.val))
+    (fun r => r = true →
+      (∀ j (hj : j < out.funcs.val.length),
+        out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
+      (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
+        ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x))
+    ?_ (u0, true, 0#usize) true ?_ h rfl
+  · rintro ⟨u, okc, i⟩ ⟨hi, hinv⟩
+    dsimp only at hi hinv
+    simp only [encode.verify.meta.funcs_disjoint_loop0.body]
+    have hlenv : (alloc.vec.Vec.len out.funcs).val = out.funcs.val.length := by
+      simp [alloc.vec.Vec.len]
+    constructor
+    · intro y hy
+      split at hy
+      · rename_i hlt
+        split at hy
+        · rename_i hokc
+          exfalso
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          split at hy
+          · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+            cases Result.ok_injective hy
+          · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+            split at hy
+            · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+              cases Result.ok_injective hy
+            · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+              obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+              cases Result.ok_injective hy
+        · have hy' := Result.ok_injective hy
+          simp only [done.injEq] at hy'
+          subst hy'
+          intro hc
+          simp_all
+      · rename_i hge
+        have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'
+        intro hc
+        obtain ⟨_, hmark, hends, hdisj⟩ := hinv hc
+        have hall : out.funcs.val.length ≤ i.val := by
+          have : ¬ i.val < (alloc.vec.Vec.len out.funcs).val := hge
+          omega
+        refine ⟨fun j hj => hends j hj (by omega), ?_⟩
+        intro j k hj hk hne x hxj hxk
+        rcases Nat.lt_or_gt_of_ne hne with hjk | hkj
+        · exact hdisj j k hj hk hjk (by omega) x hxj hxk
+        · exact hdisj k j hk hj hkj (by omega) x hxk hxj
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        have hltv : i.val < out.funcs.val.length := by
+          have : i.val < (alloc.vec.Vec.len out.funcs).val := hlt
+          omega
+        split at hx
+        · rename_i hokc
+          obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨hci, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
+          obtain ⟨start, hstart, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨len, hlen, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hsv : start.val = cf.text_offset.val := by
+            rw [← cast_val cf.text_offset]; exact congrArg UScalar.val (Result.ok_injective hstart).symm
+          have hlv : len.val = cf.text_len.val := by
+            rw [← cast_val cf.text_len]; exact congrArg UScalar.val (Result.ok_injective hlen).symm
+          split at hx
+          · obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+            have hx' := Result.ok_injective hx
+            simp only [cont.injEq] at hx'
+            subst hx'
+            have := add1_ok _ _ hi2
+            exact ⟨⟨by dsimp only; omega, fun hf => by simp at hf⟩, by dsimp only; omega⟩
+          · rename_i hsn
+            obtain ⟨d, hd, hx⟩ := (bind_eq_ok _ _ _).mp hx
+            have hdv := sub_val hd
+            split at hx
+            · obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
+              have hx' := Result.ok_injective hx
+              simp only [cont.injEq] at hx'
+              subst hx'
+              have := add1_ok _ _ hi3
+              exact ⟨⟨by dsimp only; omega, fun hf => by simp at hf⟩, by dsimp only; omega⟩
+            · rename_i hld
+              obtain ⟨⟨u1, ok2⟩, hm, hx⟩ := (bind_eq_ok _ _ _).mp hx
+              obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
+              have hi3v := add1_ok _ _ hi3
+              have hx' := Result.ok_injective hx
+              simp only [cont.injEq] at hx'
+              subst hx'
+              obtain ⟨hulen, hmark, hends, hdisj⟩ := hinv hokc
+              have hsn' : start.val ≤ out.text.val.length := by
+                have : ¬ start.val > (alloc.vec.Vec.len out.text).val := hsn
+                omega
+              have hld' : len.val ≤ out.text.val.length - start.val := by
+                have : ¬ len.val > d.val := hld
+                omega
+              obtain ⟨hl1, hu1, hfresh⟩ := mark_range start len u true u1 ok2 (by omega) (hokc ▸ hm)
+              refine ⟨⟨by dsimp only; omega, ?_⟩, by dsimp only; omega⟩
+              dsimp only
+              intro hok2
+              obtain ⟨-, hfr⟩ := hfresh hok2
+              have hfi : out.funcs.val[i.val] = cf := hcfv.symm
+              have inR : ∀ x, InRange out.funcs.val[i.val] x ↔ (start.val ≤ x ∧ x < start.val + len.val) := by
+                intro x; rw [hfi, hsv, hlv]; rfl
+              refine ⟨by rw [hl1]; exact hulen, ?_, ?_, ?_⟩
+              · intro x hxn
+                rw [hu1 x]
+                by_cases hxr : start.val ≤ x ∧ x < start.val + len.val
+                · left
+                  rw [if_pos hxr]
+                  exact ⟨rfl, i.val, by omega, hltv, (inR x).2 hxr⟩
+                · rw [if_neg hxr]
+                  rcases hmark x hxn with ⟨ht, j, hj, hjl, hr⟩ | ⟨hf, hno⟩
+                  · exact Or.inl ⟨ht, j, by omega, hjl, hr⟩
+                  · refine Or.inr ⟨hf, ?_⟩
+                    rintro ⟨j, hj, hjl, hr⟩
+                    rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < i.val + 1 by omega) with hj' | hj'
+                    · exact hno ⟨j, hj', hjl, hr⟩
+                    · subst hj'
+                      exact hxr ((inR x).1 hr)
+              · intro j hj hji
+                rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < i.val + 1 by omega) with hj' | hj'
+                · exact hends j hj hj'
+                · subst hj'
+                  rw [hfi, ← hsv, ← hlv]; omega
+              · intro j k hj hk hjk hki x hxj hxk
+                rcases Nat.lt_succ_iff_lt_or_eq.mp (show k < i.val + 1 by omega) with hk' | hk'
+                · exact hdisj j k hj hk hjk hk' x hxj hxk
+                · subst hk'
+                  have hxr := (inR x).1 hxk
+                  have hxn : x < out.text.val.length := by
+                    have := hends j hj hjk
+                    unfold InRange at hxj; omega
+                  have hf := hfr x hxr.1 hxr.2
+                  rcases hmark x hxn with ⟨ht, -⟩ | ⟨-, hno⟩
+                  · rw [ht] at hf; cases hf
+                  · exact hno ⟨j, hjk, hj, hxj⟩
+        · simp at hx
+      · simp at hx
+  · refine ⟨by simp, fun _ => ?_⟩
+    refine ⟨by rw [hu0v, List.length_replicate, hn], ?_, fun j _ hj => by simp at hj,
+      fun j k _ _ _ hk => by simp at hk⟩
+    intro x hxn
+    right
+    refine ⟨?_, fun ⟨j, hj, _⟩ => by simp at hj⟩
+    rw [hu0v, List.getElem?_replicate]
+    simp [hn, hxn]
+
+/-- **`funcs_disjoint_of_layout`**: when `verify_encoded_layout` accepts, every function's text
+range lies inside `.text` and the ranges of two different functions share no byte. -/
+theorem funcs_disjoint_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok x)) :
+    (∀ j (hj : j < out.funcs.val.length),
+      out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
+    (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
+      ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x) := by
+  obtain ⟨a, b, e, hm⟩ := BeamcProofs.Top.Orch.verify_encoded_layout_meta prog out w x h
+  exact funcs_disjoint_sound out (BeamcProofs.Top.Orch.meta_check_parts prog out a b e hm).1
+
+/-! ## The StackMap rows at a pc -/
+
+/-- The rows' pcs strictly increase. -/
+def Increasing (rows : List beamc_core.abi.StackMapEntry) : Prop :=
+  ∀ k (hk : k + 1 < rows.length), rows[k].pc_offset.val < rows[k + 1].pc_offset.val
+
+theorem increasing_lt {rows : List beamc_core.abi.StackMapEntry} (h : Increasing rows) :
+    ∀ i j (hi : i < rows.length) (hj : j < rows.length), i < j → rows[i].pc_offset.val < rows[j].pc_offset.val := by
+  intro i j hi hj hij
+  induction j with
+  | zero => omega
+  | succ j ih =>
+    rcases Nat.lt_succ_iff_lt_or_eq.mp hij with h' | h'
+    · exact Nat.lt_trans (ih (by omega) h') (h j hj)
+    · subst h'; exact h i hj
+
+theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
+    (h : encode.verify.meta.rows_increasing rows = ok true) : Increasing rows.val := by
+  unfold encode.verify.meta.rows_increasing encode.verify.meta.rows_increasing_loop at h
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => rows.val.length + 1 - z.2.val)
+    (fun z => 1 ≤ z.2.val ∧ (z.1 = true → ∀ k (hk : k + 1 < rows.val.length), k + 1 < z.2.val →
+      rows.val[k].pc_offset.val < rows.val[k + 1].pc_offset.val))
+    (fun b => b = true → Increasing rows.val) ?_ (true, 1#usize) true ?_ h rfl
+  · rintro ⟨okc, r⟩ ⟨hr1, hinv⟩
+    dsimp only at hr1 hinv
+    simp only [encode.verify.meta.rows_increasing_loop.body]
+    have hlen : (Slice.len rows).val = rows.val.length := by simp [Slice.len]
+    constructor
+    · intro y hy
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+      · rename_i hge
+        have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'
+        intro hc k hk
+        have : ¬ r.val < (Slice.len rows).val := hge
+        exact hinv hc k hk (by omega)
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        have hltv : r.val < rows.val.length := by have : r.val < (Slice.len rows).val := hlt; omega
+        obtain ⟨i1, hi1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hi1v := sub_val hi1
+        obtain ⟨a, ha, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨r1, hr1', hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hr1v := add1_ok _ _ hr1'
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        subst hx'
+        obtain ⟨hal, hav⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok ha
+        obtain ⟨hbl, hbv⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hb
+        refine ⟨⟨by dsimp only; omega, ?_⟩, by dsimp only; omega⟩
+        dsimp only
+        intro hand k hk hkr
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hand
+        obtain ⟨hok, hab⟩ := hand
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (show k + 1 < r.val + 1 by omega) with h' | h'
+        · exact hinv hok k hk h'
+        · have hk1 : k = i1.val := by omega
+          subst hk1
+          have hrk : r.val = i1.val + 1 := by omega
+          have e1 : rows.val[i1.val] = a := hav.symm
+          have e2 : rows.val[i1.val + 1] = b := by
+            rw [hbv]; congr 1; exact hrk.symm
+          rw [e1, e2]; exact hab
+      · simp at hx
+  · exact ⟨by simp, fun _ k _ hk => by simp at hk; omega⟩
+
+/-- `row_lower_bound` on increasing rows: every row before `k` is below `pc`, every row from `k`
+on is not. -/
+theorem lower_bound_spec (out : encode.CompiledProgram) (pc : Std.U32) (k : Std.Usize)
+    (hinc : Increasing out.stack_maps.val)
+    (h : encode.verify.meta.row_lower_bound out pc = ok k) :
+    k.val ≤ out.stack_maps.val.length ∧
+    (∀ i (hi : i < out.stack_maps.val.length), i < k.val → out.stack_maps.val[i].pc_offset.val < pc.val) ∧
+    (∀ i (hi : i < out.stack_maps.val.length), k.val ≤ i → pc.val ≤ out.stack_maps.val[i].pc_offset.val) := by
+  unfold encode.verify.meta.row_lower_bound encode.verify.meta.row_lower_bound_loop at h
+  have hlen : (alloc.vec.Vec.len out.stack_maps).val = out.stack_maps.val.length := by
+    simp [alloc.vec.Vec.len]
+  refine loop_ind _ (fun (z : Std.Usize × Std.Usize) => z.2.val - z.1.val)
+    (fun z => z.1.val ≤ z.2.val ∧ z.2.val ≤ out.stack_maps.val.length ∧
+      (∀ i (hi : i < out.stack_maps.val.length), i < z.1.val → out.stack_maps.val[i].pc_offset.val < pc.val) ∧
+      (∀ i (hi : i < out.stack_maps.val.length), z.2.val ≤ i → pc.val ≤ out.stack_maps.val[i].pc_offset.val))
+    (fun r => r.val ≤ out.stack_maps.val.length ∧
+      (∀ i (hi : i < out.stack_maps.val.length), i < r.val → out.stack_maps.val[i].pc_offset.val < pc.val) ∧
+      (∀ i (hi : i < out.stack_maps.val.length), r.val ≤ i → pc.val ≤ out.stack_maps.val[i].pc_offset.val))
+    ?_ (0#usize, alloc.vec.Vec.len out.stack_maps) k ?_ h
+  · rintro ⟨lo, hi⟩ ⟨hlh, hhl, hbelow, habove⟩
+    dsimp only at hlh hhl hbelow habove
+    simp only [encode.verify.meta.row_lower_bound_loop.body]
+    constructor
+    · intro y hy
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        split at hy
+        · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+        · cases Result.ok_injective hy
+      · rename_i hge
+        have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'
+        have : hi.val ≤ lo.val := by have : ¬ lo.val < hi.val := hge; omega
+        refine ⟨by omega, hbelow, fun i hi' hli => habove i hi' (by omega)⟩
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        have hltv : lo.val < hi.val := hlt
+        obtain ⟨d, hd, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hdv := sub_val hd
+        obtain ⟨h2, hh2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hh2v : h2.val = d.val / 2 := by
+          have := UScalar.div_equiv d 2#usize
+          rw [hh2] at this; simp at this; omega
+        obtain ⟨mid, hmid, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hmidv := add_val hmid
+        obtain ⟨sme, hsme, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨hml, hsmev⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hsme
+        split at hx
+        · rename_i hless
+          obtain ⟨lo1, hlo1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hlo1v := add1_ok _ _ hlo1
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          subst hx'
+          have hlessv : sme.pc_offset.val < pc.val := hless
+          refine ⟨⟨by dsimp only; omega, by dsimp only; omega, ?_, by dsimp only; exact habove⟩,
+            by dsimp only; omega⟩
+          dsimp only
+          intro i hi' hil
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show i < mid.val + 1 by omega) with h' | h'
+          · rcases Nat.lt_or_ge i lo.val with h'' | h''
+            · exact hbelow i hi' h''
+            · have := increasing_lt hinc i mid.val hi' hml h'
+              rw [← hsmev] at this; omega
+          · subst h'; rw [← hsmev]; exact hlessv
+        · rename_i hnless
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          subst hx'
+          have hgev : pc.val ≤ sme.pc_offset.val := by
+            have : ¬ sme.pc_offset.val < pc.val := hnless; omega
+          refine ⟨⟨by dsimp only; omega, by dsimp only; omega, by dsimp only; exact hbelow, ?_⟩,
+            by dsimp only; omega⟩
+          dsimp only
+          intro i hi' hmi
+          rcases Nat.lt_or_ge mid.val i with h' | h'
+          · have := increasing_lt hinc mid.val i hml hi' h'
+            rw [← hsmev] at this; omega
+          · have : i = mid.val := by omega
+            subst this; rw [← hsmev]; exact hgev
+      · simp at hx
+  · refine ⟨by simp, by simp [hlen], fun i _ h' => by simp at h', fun i hi' h' => ?_⟩
+    simp only [hlen] at h'; omega
+
+private theorem find_first {l : List beamc_core.abi.StackMapEntry} {pc : Nat} (k : Nat) (hk : k < l.length)
+    (hbefore : ∀ i (hi : i < l.length), i < k → l[i].pc_offset.val ≠ pc) (hat : l[k].pc_offset.val = pc) :
+    l.find? (fun e => e.pc_offset.val == pc) = some l[k] := by
+  induction l generalizing k with
+  | nil => simp at hk
+  | cons a t ih =>
+    cases k with
+    | zero =>
+      simp only [List.getElem_cons_zero] at hat ⊢
+      simp [List.find?, hat]
+    | succ k =>
+      have ha : a.pc_offset.val ≠ pc := hbefore 0 (by simp) (by omega)
+      simp only [List.find?, beq_iff_eq, ha, decide_false]
+      simp only [List.getElem_cons_succ]
+      exact ih k (by simpa using hk) (fun i hi hik => by
+        have := hbefore (i + 1) (by simpa using hi) (by omega)
+        simpa using this) (by simpa using hat)
+
+
+/-- `same_roots` accepting: the two root lists are equal. -/
+theorem same_roots_true (a b : Slice beamc_core.abi.StackMapRoot)
+    (h : encode.verify.meta.same_roots a b = ok true) : a.val = b.val := by
+  unfold encode.verify.meta.same_roots at h
+  have hla : (Slice.len a).val = a.val.length := by simp [Slice.len]
+  have hlb : (Slice.len b).val = b.val.length := by simp [Slice.len]
+  split at h
+  · cases Result.ok_injective h
+  · rename_i heq
+    have hlen : a.val.length = b.val.length := by
+      have : Slice.len a = Slice.len b := by simpa using heq
+      rw [← hla, ← hlb, this]
+    unfold encode.verify.meta.same_roots_loop at h
+    refine loop_ind _ (fun (z : Bool × Std.Usize) => a.val.length - z.2.val)
+      (fun z => z.1 = true → ∀ i (hi : i < a.val.length) (hi' : i < b.val.length), i < z.2.val → a.val[i] = b.val[i])
+      (fun r => r = true → a.val = b.val) ?_ (true, 0#usize) true ?_ h rfl
+    · rintro ⟨sm, i⟩ hinv
+      dsimp only at hinv
+      simp only [encode.verify.meta.same_roots_loop.body]
+      constructor
+      · intro y hy
+        split at hy
+        · repeat (first | (obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy) | skip)
+          cases Result.ok_injective hy
+        · rename_i hge
+          have hy' := Result.ok_injective hy
+          simp only [done.injEq] at hy'
+          subst hy'
+          intro hc
+          apply List.ext_getElem hlen
+          intro j hj hj'
+          exact hinv hc j hj hj' (by have : ¬ i.val < (Slice.len a).val := hge; omega)
+      · intro x' hx
+        split at hx
+        · rename_i hlt
+          obtain ⟨ra, hra, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨rb, hrb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨i5, hi5, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨i7, hi7, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨i9, hi9, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨i10, hi10, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hi10v := add1_ok _ _ hi10
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          subst hx'
+          obtain ⟨hal, hav⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hra
+          obtain ⟨hbl, hbv⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hrb
+          refine ⟨?_, by dsimp only; omega⟩
+          dsimp only
+          intro hand j hj hj' hji
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hand
+          obtain ⟨⟨⟨hsm, hloc⟩, hroot⟩, hslot⟩ := hand
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < i.val + 1 by omega) with h' | h'
+          · exact hinv hsm j hj hj' h'
+          · subst h'
+            rw [← hav, ← hbv]
+            have c3 := Result.ok_injective hi3
+            have c5 := Result.ok_injective hi5
+            have c7 := Result.ok_injective hi7
+            have c9 := Result.ok_injective hi9
+            subst c3 c5 c7 c9
+            cases ra with
+            | mk la ka sa =>
+            cases rb with
+            | mk lb kb sb =>
+            simp only at hloc hroot hslot ⊢
+            subst hslot
+            cases la <;> cases lb <;> cases ka <;> cases kb <;> first | rfl | (revert hloc; decide) | (revert hroot; decide)
+        · simp at hx
+    · intro _ j _ _ hj; simp at hj
+
+/-- `row_at_is` accepting on increasing rows: the runtime's lookup at `pc` finds a row with frame
+size `frame` and exactly the roots `roots`. -/
+theorem row_at_is_true (out : encode.CompiledProgram) (pc : Std.U32) (frame : Std.U16)
+    (roots : Slice beamc_core.abi.StackMapRoot) (hinc : Increasing out.stack_maps.val)
+    (h : encode.verify.meta.row_at_is out pc frame roots = ok true) :
+    ∃ e, BeamcProofs.EncodeVerify.stackMapOf out pc.val = some e ∧ e.frame_size = frame ∧
+      e.roots.val = roots.val := by
+  unfold encode.verify.meta.row_at_is at h
+  obtain ⟨k, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hkl, hbelow, -⟩ := lower_bound_spec out pc k hinc hk
+  split at h
+  · obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hkv, hsv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hs
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have h' := Result.ok_injective h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h'
+    obtain ⟨⟨hpc, hfr⟩, hbt⟩ := h'
+    subst hbt
+    refine ⟨s, ?_, hfr, same_roots_true _ _ hb⟩
+    unfold BeamcProofs.EncodeVerify.stackMapOf
+    rw [hsv]
+    exact find_first k.val hkv (fun i hi hik => by have := hbelow i hi hik; omega)
+      (by rw [← hsv, hpc])
+  · cases Result.ok_injective h
+
+/-- `has_row_at` refusing on increasing rows: the runtime's lookup at `pc` finds no row. -/
+theorem has_row_at_false (out : encode.CompiledProgram) (pc : Std.U32)
+    (hinc : Increasing out.stack_maps.val)
+    (h : encode.verify.meta.has_row_at out pc = ok false) :
+    BeamcProofs.EncodeVerify.stackMapOf out pc.val = none := by
+  unfold encode.verify.meta.has_row_at at h
+  obtain ⟨k, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hkl, hbelow, habove⟩ := lower_bound_spec out pc k hinc hk
+  unfold BeamcProofs.EncodeVerify.stackMapOf
+  rw [List.find?_eq_none]
+  intro e he
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem he
+  simp only [beq_iff_eq]
+  intro heq
+  rcases Nat.lt_or_ge i k.val with hik | hik
+  · have := hbelow i hi hik; omega
+  · split at h
+    · obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨hkv, hsv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hs
+      have h' := Result.ok_injective h
+      simp only [decide_eq_false_iff_not] at h'
+      have hne : s.pc_offset.val ≠ pc.val := fun e => h' (by scalar_tac)
+      rcases Nat.lt_or_ge k.val i with hki | hki
+      · have := increasing_lt hinc k.val i hkv hi hki
+        have := habove k.val hkv (Nat.le_refl _)
+        rw [← hsv] at *; omega
+      · have : i = k.val := by omega
+        subst this; rw [← hsv] at heq; exact hne heq
+    · rename_i hge
+      have : ¬ k.val < out.stack_maps.val.length := by
+        have : ¬ k.val < (alloc.vec.Vec.len out.stack_maps).val := hge; simpa [alloc.vec.Vec.len] using this
+      omega
+
+
+end BeamcProofs.EncodeVerify.Rows
