@@ -280,6 +280,13 @@ inductive RaiseSource (runtime : Runtime World) (source : LiftGuard.SourceProgra
       args.mapM (FullBeam.Src.read s.frame.regs) = some values →
       kind.primitive.eval runtime s.currentModule s.process values = .failed exc s.process [] →
       RaiseSource runtime source s exc
+  /-- `wait_timeout` (26) with an invalid timeout raises `{timeout_value, Value}` without charging
+  (`FullMachine.waitTimeout`); the target's `CheckTimeout` row raises it (G4 receive). -/
+  | waitTimeout {resume : Nat} {arg : FullBeam.Src} {value : FullVal} :
+      source.fetch s.frame.point = some (.reference (.waitTimeout resume arg)) →
+      arg.read s.frame.regs = some value →
+      FullMachine.timeoutValue runtime value = none →
+      RaiseSource runtime source s ⟨.error, .tuple [.atom runtime.timeoutValueAtom, value], .nil⟩
 
 theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s : State World} {exception : Exception} (site : RaiseSource runtime source s exception) :
@@ -296,6 +303,9 @@ theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [LiftGuard.source_fetch_reference runtime source s fetched]
     simp only [FullBeam.exec, read, failed]
     cases s.raise exception <;> rfl
+  | waitTimeout fetched read invalid =>
+    rw [LiftGuard.source_fetch_reference runtime source s fetched]
+    simp only [FullBeam.exec, read, FullMachine.waitTimeout, invalid]
 
 /-- A linked raise instruction faults with its real operands. An exception
 edge is present precisely on the protected forms supported here. -/
