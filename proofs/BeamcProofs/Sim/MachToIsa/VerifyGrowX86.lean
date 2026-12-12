@@ -171,7 +171,7 @@ theorem layout_growCall {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   obtain ⟨rl, hrm, hoff, hsym, hkk, ha⟩ := hth S hS
   have hz := check_field_func_zero hcf hS
   refine ⟨g, S, mv, vv, hgid, hS, hmvl, hvv, hblk, ?_,
-    ⟨rl, hrm, by rw [hoff, hqv], hsym, hkk, by rw [ha]; first | rfl | simp | decide⟩, ?_⟩
+    ⟨rl, hrm, by rw [hoff, hqv], hsym, hkk, by rw [ha]; rfl⟩, ?_⟩
   · refine x86BytesAt_of_prefix (VerifyEnvPrim.prefix_of_getElem? ?_ fun x hx => ?_) (by omega)
     · rw [List.length_drop, ← hbsv, hbl']; rw [hbs, hbl'] at hle; have := hA; omega
     · rw [List.getElem?_drop]
