@@ -262,6 +262,7 @@ slice_starts() {
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
       # the structural validator (everything reachable from `decode_module`).
       echo "crate::beam::decode_module"
+      echo "crate::beam::check_fragment"
       echo "crate::beam::reader"
       ;;
   esac
@@ -502,6 +503,7 @@ extract_orch() {
     --start-from crate::compile_program_with \
     --start-from crate::build_mode::CERTIFIED_BUILD \
     --opaque crate::beam::decode_module \
+    --opaque crate::beam::check_fragment \
     --opaque crate::beam::take_reflection_chunks \
     --opaque crate::ssa::program::lift_program \
     --opaque crate::opt::wf::check_program \

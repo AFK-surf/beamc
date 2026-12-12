@@ -229,34 +229,63 @@ def compile_program_with_loop.body
           O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
       ok (done (r1, ends))
   else
-    let r ← ssa.program.lift_program { modules }
+    let s := alloc.vec.Vec.deref modules
+    let i1 ← lift (mode &&& build_mode.CERTIFIED)
+    let r ← beam.check_fragment s (i1 != 0#u64)
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let i1 ← lift (mode &&& build_mode.CERTIFIED)
-      if i1 != 0#u64
-      then
-        let r1 ← opt.wf.check_program val
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          let r2 ← lower_rt.lower_program_mode val target mode
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let r1 ← ssa.program.lift_program { modules }
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let i2 ← lift (mode &&& build_mode.CERTIFIED)
+        if i2 != 0#u64
+        then
+          let r2 ← opt.wf.check_program val
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let i2 ← lift (mode &&& build_mode.CERTIFIED)
-            if i2 != 0#u64
-            then
-              let r3 ← recheck_lowered val1
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let r3 ← lower_rt.lower_program_mode val target mode
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val1 =>
+              let i3 ← lift (mode &&& build_mode.CERTIFIED)
+              if i3 != 0#u64
+              then
+                let r4 ← recheck_lowered val1
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let extra_external ←
+                    PipelineEndsInst.extra_external ends val1
+                  let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                  let s2 := alloc.vec.Vec.deref extra_external
+                  let r5 ←
+                    mach.select_and_validate_with_external val1 target s1 s2
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue val2 =>
+                    let (r6, ends1) ←
+                      PipelineEndsInst.finish ends val2 target
+                    ok (done (r6, ends1))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (done (r6, ends))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (done (r5, ends))
+              else
                 let extra_external ←
                   PipelineEndsInst.extra_external ends val1
-                let s := alloc.vec.Vec.deref program_witness.regalloc
-                let s1 := alloc.vec.Vec.deref extra_external
+                let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                let s2 := alloc.vec.Vec.deref extra_external
                 let r4 ←
-                  mach.select_and_validate_with_external val1 target s s1
+                  mach.select_and_validate_with_external val1 target s1 s2
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
@@ -267,59 +296,61 @@ def compile_program_with_loop.body
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
                   ok (done (r5, ends))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (done (r4, ends))
-            else
-              let extra_external ← PipelineEndsInst.extra_external ends val1
-              let s := alloc.vec.Vec.deref program_witness.regalloc
-              let s1 := alloc.vec.Vec.deref extra_external
-              let r3 ←
-                mach.select_and_validate_with_external val1 target s s1
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
-                let (r4, ends1) ← PipelineEndsInst.finish ends val2 target
-                ok (done (r4, ends1))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (done (r4, ends))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
             ok (done (r3, ends))
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (done (r2, ends))
-      else
-        let r1 ← opt.optimize_program val program_witness
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val1 =>
-          let r2 ← lower_rt.lower_program_mode val1 target mode
+        else
+          let r2 ← opt.optimize_program val program_witness
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val2 =>
-            let i2 ← lift (mode &&& build_mode.CERTIFIED)
-            if i2 != 0#u64
-            then
-              let r3 ← recheck_lowered val2
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
+          | core.ops.control_flow.ControlFlow.Continue val1 =>
+            let r3 ← lower_rt.lower_program_mode val1 target mode
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let i3 ← lift (mode &&& build_mode.CERTIFIED)
+              if i3 != 0#u64
+              then
+                let r4 ← recheck_lowered val2
+                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf4 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let extra_external ←
+                    PipelineEndsInst.extra_external ends val2
+                  let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                  let s2 := alloc.vec.Vec.deref extra_external
+                  let r5 ←
+                    mach.select_and_validate_with_external val2 target s1 s2
+                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                  match cf5 with
+                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                    let (r6, ends1) ←
+                      PipelineEndsInst.finish ends val3 target
+                    ok (done (r6, ends1))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r6 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (done (r6, ends))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (done (r5, ends))
+              else
                 let extra_external ←
                   PipelineEndsInst.extra_external ends val2
-                let s := alloc.vec.Vec.deref program_witness.regalloc
-                let s1 := alloc.vec.Vec.deref extra_external
+                let s1 := alloc.vec.Vec.deref program_witness.regalloc
+                let s2 := alloc.vec.Vec.deref extra_external
                 let r4 ←
-                  mach.select_and_validate_with_external val2 target s s1
+                  mach.select_and_validate_with_external val2 target s1 s2
                 let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                 match cf4 with
                 | core.ops.control_flow.ControlFlow.Continue val3 =>
@@ -330,37 +361,21 @@ def compile_program_with_loop.body
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
                   ok (done (r5, ends))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (done (r4, ends))
-            else
-              let extra_external ← PipelineEndsInst.extra_external ends val2
-              let s := alloc.vec.Vec.deref program_witness.regalloc
-              let s1 := alloc.vec.Vec.deref extra_external
-              let r3 ←
-                mach.select_and_validate_with_external val2 target s s1
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val3 =>
-                let (r4, ends1) ← PipelineEndsInst.finish ends val3 target
-                ok (done (r4, ends1))
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (done (r4, ends))
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (done (r4, ends))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
             ok (done (r3, ends))
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (done (r2, ends))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            O (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+        ok (done (r2, ends))
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
