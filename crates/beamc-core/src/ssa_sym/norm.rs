@@ -30,7 +30,7 @@
 //!     `MakeCons h t`; 22 hash-consing (`Arena::intern`, already).
 
 // Aeneas-subset style (`AGENTS.md`): explicit comparisons instead of `Default` / `&&` chains.
-#![allow(clippy::new_without_default, clippy::collapsible_if, clippy::manual_range_contains)]
+#![allow(clippy::new_without_default, clippy::collapsible_if, clippy::collapsible_match, clippy::manual_range_contains)]
 
 use super::ssa::{
     list_items, OP_ADD_I64, OP_ADD_I64_WRAP, OP_ADD_TERM, OP_BOX_I64, OP_CMP, OP_CONS_HEAD,
