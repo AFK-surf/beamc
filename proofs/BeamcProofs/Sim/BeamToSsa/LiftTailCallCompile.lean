@@ -27,11 +27,17 @@ def Compiles : Prop :=
 
 theorem compiles32 (bits : System.Platform.numBits = 32) : Compiles := by
   let table := LiftFixtureAtoms.TailCallAtoms32.table bits
-  exact ⟨prepared32 bits, plannedCaller table, plannedCallee table, finishFromAtoms table⟩
+  have names : table.names = namesVec := by with_unfolding_all rfl
+  have fin := finishFromAtoms table names
+  rw [← names] at fin
+  exact ⟨prepared32 bits, plannedCaller table, plannedCallee table, fin⟩
 
 theorem compiles64 (bits : System.Platform.numBits = 64) : Compiles := by
   let table := LiftFixtureAtoms.TailCallAtoms64.table bits
-  exact ⟨prepared64 bits, plannedCaller table, plannedCallee table, finishFromAtoms table⟩
+  have names : table.names = namesVec := by with_unfolding_all rfl
+  have fin := finishFromAtoms table names
+  rw [← names] at fin
+  exact ⟨prepared64 bits, plannedCaller table, plannedCallee table, fin⟩
 
 theorem compiles : Compiles :=
   System.Platform.numBits_eq.elim compiles32 compiles64

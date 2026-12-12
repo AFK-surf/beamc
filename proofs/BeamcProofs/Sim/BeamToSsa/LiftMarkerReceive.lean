@@ -74,11 +74,11 @@ private theorem planned (table : ssa.atoms.AtomTable) (names : table.names = ato
 private theorem finished (table : ssa.atoms.AtomTable) (names : table.names = atoms) :
     lift_finish (planFromAtoms table) (vec [function]) (vec [vec []]) = ok (.Ok compiledProgram) := by
   have result : lift_finish (planFromAtoms table) (vec [function]) (vec [vec []]) =
-      ok (.Ok { compiledProgram with atom_table := table.names }) := by
+      ok (.Ok { compiledProgram with atom_table := atoms }) := by
     rcases System.Platform.numBits_eq with bits | bits
     all_goals conv_lhs => cbv
     all_goals with_unfolding_all rfl
-  rw [result, names]
+  rw [result]
   rfl
 
 theorem compiles : lift_program beamProgram = ok (.Ok compiledProgram) := by
