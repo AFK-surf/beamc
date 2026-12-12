@@ -61,6 +61,39 @@ theorem ids_fit_of_lengths {pool : Usize} {l : FnLift}
   have e : alloc.vec.Vec.len l.new_lits ≤ d := by scalar_tac
   simp [e]
 
+/-- The converse of `ids_fit_of_lengths`: a passing `ids_fit_u32` bounds the value, block and
+literal counts below `2^32`. -/
+theorem lengths_of_ids_fit {pool : Usize} {l : FnLift}
+    (h : BeamcCore.Lift.ssa.lift.ids_fit_u32 pool l = ok true) :
+    l.val_types.val.length < 2 ^ 32 ∧ l.blocks.val.length < 2 ^ 32 ∧
+      pool.val + l.new_lits.val.length < 2 ^ 32 := by
+  have maxVal : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
+    rw [UScalar.cast_val_eq]
+    have m : core.num.U32.MAX.val = 2 ^ 32 - 1 := by
+      (simp [core.num.U32.MAX]) <;> first | rfl | decide | simp [U32.rMax, U32.numBits]
+    rw [m]
+    cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits, *]
+  have lv := alloc.vec.Vec.len_val l.val_types
+  have lb := alloc.vec.Vec.len_val l.blocks
+  have ln := alloc.vec.Vec.len_val l.new_lits
+  unfold BeamcCore.Lift.ssa.lift.ids_fit_u32 at h
+  simp only [lift, bind_ok] at h
+  by_cases a : alloc.vec.Vec.len l.val_types ≤ UScalar.cast .Usize core.num.U32.MAX
+  · by_cases b : alloc.vec.Vec.len l.blocks ≤ UScalar.cast .Usize core.num.U32.MAX
+    · by_cases c : pool ≤ UScalar.cast .Usize core.num.U32.MAX
+      · simp only [a, b, c, ↓reduceIte] at h
+        obtain ⟨d, hd, dv⟩ := (spec_iff_ok _ _).mp
+          (UScalar.sub_spec (x := UScalar.cast .Usize core.num.U32.MAX) (y := pool) (by scalar_tac))
+        rw [hd, bind_ok] at h
+        have e : alloc.vec.Vec.len l.new_lits ≤ d := of_decide_eq_true (Result.ok_injective h)
+        refine ⟨by scalar_tac, by scalar_tac, by scalar_tac⟩
+      · simp only [a, b, c, ↓reduceIte] at h
+        cases Result.ok_injective h
+    · simp only [a, b, ↓reduceIte] at h
+      cases Result.ok_injective h
+  · simp only [a, ↓reduceIte] at h
+    cases Result.ok_injective h
+
 /-- Assemble the production function result from its checked phases.
 Keeping the analysis and emission runs separate also lets a closed fixture
 check each compiler cursor without reducing the complete driver again. -/
@@ -201,6 +234,118 @@ theorem lift_function_emission {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : P
                   obtain ⟨coreResult, coreRun, reported⟩ := (bind_eq_ok _ _ _).mp compactRun
                   cases coreResult <;> simp [bind_eq_ok] at reported
                   simpa [reported] using coreRun
+
+private theorem lift_function_fits {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext} {lits : Slice ssa.LitNode}
+    {id : ssa.FuncId} {f : ssa.SsaFunction} {newLits : alloc.vec.Vec ssa.LitNode}
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
+    ∃ (info : ssa.program.FuncInfo) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
+      ctx.funcs.val[id.val]? = some info ∧
+      prog.modules.val[info.module.val]? = some m ∧
+      ctx.mods.val[info.module.val]? = some mc ∧
+      ∃ ready emitted : FnLift,
+        Prepared { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } info ready ∧
+        FnLift.lift_all ready
+          { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
+          ok (.Ok (), emitted) ∧
+        BeamcCore.Lift.ssa.lift.ids_fit_u32 (Slice.len lits) emitted = ok true := by
+  unfold lift_function at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨info, readInfo, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨m, readModule, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨mc, readContext, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨labels, labelRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨splitResult, splitState⟩, splitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases splitResult with
+  | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+  | Ok splitOk =>
+    cases splitOk
+    simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨layoutState, layoutRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨effectsResult, effectsState⟩, effectRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases effectsResult with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+    | Ok effectsOk =>
+      cases effectsOk
+      simp [bind_ok] at run
+      obtain ⟨⟨pruneResult, pruneState⟩, pruneRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases pruneResult with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+      | Ok pruneOk =>
+        cases pruneOk
+        simp [bind_ok] at run
+        obtain ⟨⟨handlersResult, handlerState⟩, handlerRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases handlersResult with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+        | Ok handlersOk =>
+          cases handlersOk
+          simp [bind_ok] at run
+          obtain ⟨liveState, liveRun, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨bodyResult, lowered⟩, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases bodyResult with
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at run
+          | Ok value =>
+            cases value
+            simp [bind_ok] at run
+            obtain ⟨fit, fitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+            cases fit
+            · simp only [Bool.false_eq_true, ↓reduceIte] at run
+              obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+              obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+              cases Result.ok_injective run
+            obtain ⟨infoBound, infoEq⟩ := vidx_ok _ _ _ readInfo
+            obtain ⟨moduleBound, moduleEq⟩ := vidx_ok _ _ _ readModule
+            obtain ⟨contextBound, contextEq⟩ := vidx_ok _ _ _ readContext
+            refine ⟨info, m, mc, ?_, ?_, ?_, liveState, lowered, ⟨labels, splitState, layoutState,
+              effectsState, pruneState, handlerState, labelRun, splitRun, layoutRun, effectRun, pruneRun,
+              handlerRun, liveRun⟩, emitted, fitRun⟩
+            · rw [← cast_usize id, List.getElem?_eq_getElem infoBound, ← infoEq]
+            · rw [← cast_usize info.module, List.getElem?_eq_getElem moduleBound, ← moduleEq]
+            · rw [← cast_usize info.module, List.getElem?_eq_getElem contextBound, ← contextEq]
+
+/-- `Prepared` determines the emitter state. -/
+theorem prepared_unique {input : LiftInput} {info : ssa.program.FuncInfo} {one other : FnLift}
+    (first : Prepared input info one) (second : Prepared input info other) : other = one := by
+  obtain ⟨labels, split, layout, effects, pruned, handlers, l1, s1, y1, e1, p1, h1, v1⟩ := first
+  obtain ⟨labels', split', layout', effects', pruned', handlers', l2, s2, y2, e2, p2, h2, v2⟩ := second
+  cases Result.ok_injective (l2.symm.trans l1)
+  cases (Prod.mk.inj (Result.ok_injective (s2.symm.trans s1))).2
+  cases Result.ok_injective (y2.symm.trans y1)
+  cases (Prod.mk.inj (Result.ok_injective (e2.symm.trans e1))).2
+  cases (Prod.mk.inj (Result.ok_injective (p2.symm.trans p1))).2
+  cases (Prod.mk.inj (Result.ok_injective (h2.symm.trans h1))).2
+  exact Result.ok_injective (v2.symm.trans v1)
+
+/-- **The counts a successful lift emits fit `u32`** (G4-try `valuesFit`): for the emitter state
+`lift_function_emission` recovers, the value and block counts are below `2^32`, and so is the
+literal pool plus the function's new literals. The lift checks this fail-closed (`ids_fit_u32`,
+#1286); this is the forward inversion of `ids_fit_of_lengths`. -/
+theorem lengths_fit_of_lift_function {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}
+    {lits : Slice ssa.LitNode} {id : ssa.FuncId} {f : ssa.SsaFunction}
+    {newLits : alloc.vec.Vec ssa.LitNode}
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits)))
+    {info : ssa.program.FuncInfo} {m : beam.BeamModule} {mc : ssa.program.ModCtx} {ready emitted : FnLift}
+    (readInfo : ctx.funcs.val[id.val]? = some info)
+    (readModule : prog.modules.val[info.module.val]? = some m)
+    (readContext : ctx.mods.val[info.module.val]? = some mc)
+    (prepared : Prepared { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits }
+      info ready)
+    (emission : FnLift.lift_all ready
+      { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
+      ok (.Ok (), emitted)) :
+    emitted.val_types.val.length < 2 ^ 32 ∧ emitted.blocks.val.length < 2 ^ 32 ∧
+      lits.val.length + emitted.new_lits.val.length < 2 ^ 32 := by
+  obtain ⟨info', m', mc', i', m'', c', ready', emitted', prepared', emission', fits⟩ := lift_function_fits run
+  cases Option.some.inj (i'.symm.trans readInfo)
+  cases Option.some.inj (m''.symm.trans readModule)
+  cases Option.some.inj (c'.symm.trans readContext)
+  cases prepared_unique prepared prepared'
+  cases (Prod.mk.inj (Result.ok_injective (emission'.symm.trans emission))).2
+  simpa only [Slice.len_val, Slice.length] using lengths_of_ids_fit fits
 
 /-- A successful production lift uses its selected function and module rows.
 It builds the boxed calling convention and one term parameter per argument. -/
