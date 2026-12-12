@@ -46,6 +46,10 @@ structure ProgSource where
 class ProgOf (core : ssa.SsaProgram) where
   prog : Option ProgSource
 
+/-- Block number `u32::MAX` is the `verify::NONE` sentinel. -/
+theorem verify_none_val : ssa.verify.NONE.val = 2 ^ 32 - 1 := by
+  unfold ssa.verify.NONE core.num.U32.MAX; rfl
+
 /-- The compiled rows, including blocks with no emitted instructions, come
 from the original `lift_function` execution and the production compactor. -/
 structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction) where
@@ -81,6 +85,11 @@ structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction)
   emission (`ids_fit_u32`; `LiftFunction.lengths_fit_of_lift_function`). -/
   fits : emitted.val_types.val.length < 2 ^ 32 ∧ emitted.new_lits.val.length < 2 ^ 32 := by
     refine ⟨?_, ?_⟩ <;> first | (rw [← types]; with_unfolding_all decide) | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done)
+  /-- The emitted block count is below the `verify::NONE` sentinel, so every real block number
+  differs from it: the lift checks it fail-closed after emission (`ids_fit_u32`;
+  `LiftFunction.lengths_fit_of_lift_function`). -/
+  rows : emitted.blocks.val.length < ssa.verify.NONE.val := by
+    first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [verify_none_val]; simp; done)
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/
