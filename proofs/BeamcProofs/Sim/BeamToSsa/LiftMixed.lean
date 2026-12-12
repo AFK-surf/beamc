@@ -1134,8 +1134,108 @@ def PendingBlockLabel (core : ssa.SsaProgram) (source target : Frame) : Prop :=
       site.context.offsets[index.val]? = some source.point.pc ∧
       site.lifted.input.m.code.val[index.val]? = some instruction ∧ instruction.opcode = 1#u16
 
+/-- `count` iterations of the lifter's `bs_match` command loop (`lift_bs_match_loop`) from the
+cursor `(state, k)`: each iteration finds `k` inside the command list and lifts one command with
+`lift_bs_match_command`, which returns the index of the next command. -/
+inductive BsMatchCommands (input : LiftInput) (commands : Slice beam.BeamArg) (context : ssa.ValId)
+    (fail : U32) (index : Usize) : FnLift × Usize → Nat → FnLift × Usize → Prop
+  | nil (cursor : FnLift × Usize) : BsMatchCommands input commands context fail index cursor 0 cursor
+  | cons {state next : FnLift} {k k' : Usize} {count : Nat} {last : FnLift × Usize} :
+      k.val < commands.val.length →
+      FnLift.lift_bs_match_command state input commands k context fail index = ok (.Ok k', next) →
+      BsMatchCommands input commands context fail index (next, k') count last →
+      BsMatchCommands input commands context fail index (state, k) (count + 1) last
+
+/-- **A source frame inside a combined bit match (`bs_match`, opcode 182).** The reference front
+end lowers `bs_match` to a context snapshot `move Context → 2048` followed by one piece per
+command (`Frontend.lowerInstruction`). `site` places the start of the instruction; the source has
+run the snapshot and the first `done` commands and stands on piece `done + 1`, which is the
+command at `cursor`; the target stands at the lifter's cursor after emitting those `done`
+commands. Registers agree under the lifter's register map at that cursor, and the snapshot slot
+holds the value the lifter read for the match context. -/
+structure MatchPiecePlacement (core : ssa.SsaProgram) (source target : Frame) where
+  sourceStart : Frame
+  targetStart : Frame
+  site : FramePlacement core sourceStart targetStart
+  instruction : beam.BeamInstr
+  failArg : beam.BeamArg
+  contextArg : beam.BeamArg
+  commandsArg : beam.BeamArg
+  fail : U32
+  commands : Slice beam.BeamArg
+  context : ssa.ValId
+  afterRead : FnLift
+  state : FnLift
+  cursor : Usize
+  done : Nat
+  current : U32
+  dense : U32
+  original : ssa.SsaBlock
+  prefixRow : ssa.SsaBlock
+  row : ssa.SsaBlock
+  offset : Nat
+  fetched : site.lifted.input.m.code.val[site.bytecode.val]? = some instruction
+  opcode : instruction.opcode = 182#u16
+  arguments : instruction.args.val = [failArg, contextArg, commandsArg]
+  failLabel : BeamcCore.Lift.ssa.lift.label_of failArg = ok fail
+  commandList : BeamcCore.Lift.ssa.lift.list_of commandsArg = ok commands
+  contextRead : FnLift.read site.state site.lifted.input contextArg site.bytecode = ok (.Ok context, afterRead)
+  emitted : BsMatchCommands site.lifted.input commands context fail site.bytecode (afterRead, 0#usize) done
+    (state, cursor)
+  pending : cursor.val < commands.val.length
+  sourcePoint : source.point = { sourceStart.point with pc := sourceStart.point.pc + (done + 1) }
+  active : state.cur = some current
+  prefixAt : state.blocks.val[current.val]? = some prefixRow
+  originalAt : site.lifted.emitted.blocks.val[current.val]? = some original
+  reachable : LiftReachability.Reachable site.lifted.emitted.blocks current.val
+  rank : dense.val = LiftNumbering.reachableRank site.visited.val current.val
+  rowAt : site.fn.blocks.val[dense.val]? = some row
+  instructionPrefix : prefixRow.instrs.val <+: original.instrs.val
+  widthLower : original.instrs.val.length ≤ row.instrs.val.length
+  widthUpper : row.instrs.val.length ≤ original.instrs.val.length + 1
+  offsetEq : offset = prefixRow.instrs.val.length + (row.instrs.val.length - original.instrs.val.length)
+  targetPc : target.point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val + offset⟩
+  registers : LiftFrame.RegistersAgree state site.entry.params.val source.regs target.regs
+  registerWidth : LiftFrame.RegistersSized state
+  handlers : FrameHandlersAgree site.context state source target
+  snapshot : source.regs 2048 = target.regs (CoreToFullSsa.slot site.entry.params.val context)
+
+/-- **A source frame strictly inside a multi-piece lowering.** Exactly two opcodes lower to more
+than one source piece (`Frontend.instructionWidth`): `loop_rec_end` (24: `recvNext ; jump L`) and
+`bs_match` (182: `move Context → 2048` then one piece per command). Between their pieces the
+source pc is no bytecode start, so no `FrameSite` holds there.
+* `recvEnd`: both sides have done the receive step of a `loop_rec_end` placed by `site`. The
+  source stands on its second piece `jump L`, the target on the lifter's `goto` right after its
+  `recvNext` row, with the same registers and handlers as at the start. The next pair of steps is
+  an ordinary jump (`jump L` against the `goto` edge), whose landing may be a `FrameSite` or a
+  `PendingBlockLabel`.
+* `matchPiece`: the source stands on a command of a `bs_match` (`MatchPiecePlacement`). -/
+inductive PendingPieces (core : ssa.SsaProgram) (source target : Frame) : Prop
+  | recvEnd {sourceStart targetStart : Frame} {instruction : beam.BeamInstr} {label : beam.BeamArg}
+      {jumpTo : Nat} (site : FramePlacement core sourceStart targetStart) :
+      site.lifted.input.m.code.val[site.bytecode.val]? = some instruction → instruction.opcode = 24#u16 →
+      instruction.args.val = [label] → site.context.jumpTarget label = some jumpTo →
+      source = { sourceStart with point := { sourceStart.point with pc := sourceStart.point.pc + 1 } } →
+      target = { targetStart with point := { targetStart.point with pc := targetStart.point.pc + 1 } } →
+      PendingPieces core source target
+  | matchPiece : MatchPiecePlacement core source target → PendingPieces core source target
+
+/-- **`recvEnd` start (G0b).** After the receive step of a placed `loop_rec_end` (no operands, no
+results, so registers are unchanged), both frames are one piece further: `PendingPieces.recvEnd`.
+This is the `PendingPieces` premise of `LocalStepSite.valuesPiece` for opcode 24 (with `ready = t`,
+`writes = []`). -/
+theorem PendingPieces.recvEnd_start {core : ssa.SsaProgram} {s t : State World}
+    {instruction : beam.BeamInstr} {label : beam.BeamArg} {jumpTo : Nat}
+    (site : FramePlacement core s.frame t.frame)
+    (fetched : site.lifted.input.m.code.val[site.bytecode.val]? = some instruction)
+    (opcode : instruction.opcode = 24#u16) (arguments : instruction.args.val = [label])
+    (target : site.context.jumpTarget label = some jumpTo) :
+    PendingPieces core (s.advance.withRegs s.frame.regs).frame (t.advance.withRegs t.frame.regs).frame :=
+  .recvEnd site fetched opcode arguments target rfl rfl
+
 structure StatesAgree (core : ssa.SsaProgram) (program : LiftSsaExt.Program) (s t : State World) : Prop where
-  active : FrameSite core s.frame t.frame ∨ PendingLanding s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame
+  active : FrameSite core s.frame t.frame ∨ PendingLanding s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+    PendingPieces core s.frame t.frame
   saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack
   process : { s.process with reds := 0 } = { t.process with reds := 0 }
 
@@ -2059,7 +2159,7 @@ theorem matched_jump_landing {runtime : Runtime World} {source : LiftGuard.Sourc
   · rw [eraseRuntimeEvents_append, silent, List.append_nil]
     exact observe
   · rw [sourceFrame, frameAt]
-    exact destination.elim .inl (fun label => .inr (.inr label))
+    exact destination.elim .inl (fun label => .inr (.inr (.inl label)))
   · rw [sourceStack, stack, targetStack]
     exact agreement.saved
   · rw [targetProcess] at process
@@ -2102,7 +2202,7 @@ private theorem finish_callee_entry {runtime : Runtime World} {core : ssa.SsaPro
   have active : FrameSite core beam.frame final.frame ∨ PendingBlockLabel core beam.frame final.frame :=
     frame.symm ▸ paired
   refine ⟨right ++ events, final, by simpa only [List.append_nil] using entered.append tail, span.after ran silent,
-    ⟨active.elim Or.inl (Or.inr ∘ Or.inr), by rwa [stack], ?_⟩, ?_⟩
+    ⟨active.elim Or.inl (fun label => .inr (.inr (.inl label))), by rwa [stack], ?_⟩, ?_⟩
   · rw [updated]
     exact process
   · cases width with
@@ -2863,7 +2963,7 @@ private theorem matched_select_path {runtime : Runtime World} {source : LiftGuar
   · simpa only [List.append_nil] using Steps.next beam (.refl _)
   · refine ⟨?_, ?_, ?_⟩
     · rw [sourceFrame, targetFrame]
-      exact destination.elim .inl (fun label => .inr (.inr label))
+      exact destination.elim .inl (fun label => .inr (.inr (.inl label)))
     · rw [sourceStack, path.stack]
       exact agreement.saved
     · rw [sourceProcess, path.process]
@@ -3093,6 +3193,39 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       LandingPrefixAt program (ready.atPc label).frame landing count →
       (FrameSite core (s.atPc pc).frame landing ∨ PendingBlockLabel core (s.atPc pc).frame landing) →
       LocalStepSite runtime source program s t site
+  /-- **The first piece of a multi-piece lowering (G0b).** As `fallibleValues`, but the pair of
+  steps ends strictly inside the lowering (`PendingPieces`): the receive step of `loop_rec_end`
+  (`recvNext`, no operands, no results) or the context snapshot of `bs_match`. -/
+  | valuesPiece {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+      {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
+      {operands : List FullSsa.Operand} {writes : List Nat}
+      {targetFail : Option Nat} {args results : List FullVal} {left right : Trace}
+      {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile} :
+      source.fetch s.frame.point = some (.reference (.exec op src dsts fail)) →
+      src.mapM (FullBeam.Src.read s.frame.regs) = some args →
+      op.eval runtime s.currentModule s.process args = .values results beamProcess left →
+      s.frame.regs.writeMany dsts results = some sourceRegs →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point = some body →
+      LiftSsaExt.PrimitiveBlock top operands writes targetFail body →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
+      top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
+      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
+      FullSsa.bindResults ready.frame.regs writes results = some targetRegs →
+      PendingPieces core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
+      LocalStepSite runtime source program s t site
+  /-- **The context snapshot of `bs_match` (182, G0b).** The source runs `move Context → 2048`;
+  `lift_bs_match` only reads the context and emits no row for it, so the target runs at most a
+  silent read prefix (none for a register context, the linked move for a literal one). With an empty
+  command list the snapshot is the only piece and the pair ends on a `FrameSite`. -/
+  | movePiece {src : FullBeam.Src} {dst : Nat} {value : FullVal} {ready : State World} {events : Trace} :
+      source.fetch s.frame.point = some (.reference (.exec .move [src] [dst])) →
+      src.read s.frame.regs = some value →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      (FrameSite core (s.advance.withRegs (s.frame.regs.write dst value)).frame ready.frame ∨
+        PendingPieces core (s.advance.withRegs (s.frame.regs.write dst value)).frame ready.frame) →
+      LocalStepSite runtime source program s t site
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
 writes them and advances. -/
@@ -3288,7 +3421,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
         List.nil_append, List.append_nil]
       exact observe
     · rw [beamFrame, frameAt]
-      exact destination.elim .inl (fun label => .inr (.inr label))
+      exact destination.elim .inl (fun label => .inr (.inr (.inl label)))
     · rw [beamStack, stack, ssaStack]
       change List.Forall₂ _ s.stack ready.stack
       rw [setup.stack]
@@ -3296,7 +3429,46 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     · rw [ssaProcessEq] at process
       rw [beamProcessEq, process]
       simpa using processes
-
+  | @valuesPiece op src dsts fail ready events top body operands writes targetFail args results left right
+      beamProcess ssaProcess sourceRegs targetRegs sourceAt sourceRead sourceEval sourceWrite setup
+      targetAt shape targetRead targetEval observe processes bound destination =>
+    have beamRun : LiftGuard.sourceStep runtime source s =
+        .next left { s.advance.withRegs sourceRegs with process := beamProcess } := by
+      rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      simp only [FullBeam.exec, sourceRead, sourceEval, sourceWrite]
+    have ssaRun : LiftSsaExt.step runtime program ready =
+        .next right ({ ready with process := ssaProcess }.advance.withRegs targetRegs) := by
+      exact primitive_values_step targetAt shape targetRead targetEval bound
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    refine ⟨events ++ right, _, .ordinary
+      (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+      (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
+      (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+      .emitted (.before setup.steps setup.silent (.single ssaRun)), ⟨.inr (.inr (.inr destination)), ?_, processes⟩,
+      trivial⟩
+    change List.Forall₂ _ s.stack ready.stack
+    rw [setup.stack]
+    exact agreement.saved
+  | @movePiece src dst value ready events sourceAt sourceRead setup destination =>
+    have beamRun : LiftGuard.sourceStep runtime source s =
+        .next [] { s.advance.withRegs (s.frame.regs.write dst value) with process := s.process } := by
+      rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      simp [FullBeam.exec, sourceRead, Prim.eval, RegFile.writeMany]
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    have agrees : StatesAgree core program
+        { s.advance.withRegs (s.frame.regs.write dst value) with process := s.process } ready := by
+      refine ⟨destination.elim .inl (fun pieces => .inr (.inr (.inr pieces))), ?_, ?_⟩
+      · change List.Forall₂ _ s.stack ready.stack
+        rw [setup.stack]
+        exact agreement.saved
+      · rw [setup.process]
+        exact agreement.process
+    have sourceRan := Steps.next beamRun (.refl _)
+    rw [List.append_nil] at sourceRan
+    rcases EmissionSpan.of_silent setup.steps setup.silent with ⟨rfl, rfl⟩ | span
+    · exact ⟨[], _, .ordinary sourceRan setup.steps setup.silent.symm, .erased ⟨⟨_, sourceAt⟩, rfl⟩,
+        agrees, trivial⟩
+    · exact ⟨events, ready, .ordinary sourceRan setup.steps setup.silent.symm, .emitted span, agrees, trivial⟩
 
 /-- A raise can first materialize its reason, then use a current
 compiled exception edge or the shared saved-frame unwinder. -/
@@ -3628,6 +3800,14 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
       (∀ value, LiftSsaExt.landingValues runtime .catchHandler exc = [value] →
         FrameSite core { s.advance.frame with regs := s.frame.regs.write 0 value, caught := none } resumed) →
       ContinuingSite runtime source program core s t
+  /-- A source frame inside a multi-piece lowering (`PendingPieces`): the family proves the step. -/
+  | piece {width} :
+      PendingPieces core s.frame t.frame →
+      (∀ trace s', LiftGuard.sourceStep runtime source s = .next trace s' →
+        ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+          LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+          SpanWidth width (LiftSsaExt.step runtime program) t raw t') →
+      ContinuingSite runtime source program core s t width
 
 /-- Plain immediate faults can pass through any matched saved stack.
 Source and target modes are immaterial because dispatch has failed. -/
@@ -3795,6 +3975,7 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     rw [ran] at step
     cases step
     exact ⟨raw, targetFinish, matched, .emitted span, next, trivial⟩
+  | piece _ simulated => exact simulated _ _ step
 
 theorem ContinuingSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t s' : State World} {trace : Trace} {width : Option Nat}
