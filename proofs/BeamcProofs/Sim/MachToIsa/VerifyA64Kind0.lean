@@ -103,6 +103,30 @@ theorem range_get0 {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : S
     exact hx
   · simp at h
 
+/-- The one-element slice `[x]`. -/
+def slice1 {α : Type} (x : α) : Slice α := Slice.from [x] (by scalar_tac)
+
+@[simp] theorem slice1_val {α : Type} (x : α) : (slice1 x).val = [x] := by simp [slice1]
+
+/-- An accepted range index `v[a..a+1]` is the one-element slice `[v[a]]`. -/
+theorem range_one {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : Slice α} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice α) v
+      { start := a, «end» := b } = ok sub)
+    (hab : b.val = a.val + 1) (hx : v.val[a.val]? = some x) : sub = slice1 x := by
+  have h0 := range_get0 h (by omega) hx
+  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at h
+  split at h
+  · rename_i hc
+    have hb : b.val ≤ v.slice.val.length := by
+      have := hc.2; simpa [Slice.length, alloc.vec.Vec.deref] using this
+    have h' := Result.ok_injective h
+    have hl : sub.val.length = 1 := by
+      rw [← h', Slice.from_val, List.slice_length]; omega
+    rw [Slice.eq_iff, slice1_val]
+    match hs : sub.val, hl with
+    | [y], _ => rw [hs] at h0; simpa using h0
+  · simp at h
+
 /-- `a64_rule` on a kind-0 effect step is `emit_op` from the given emitter; when it consumed one
 op, it appended a block of the op and left the rest of the state alone. -/
 theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
