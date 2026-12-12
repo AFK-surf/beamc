@@ -847,9 +847,12 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       CallSiteOk arch abi prog (tbl.row c) c s →
       RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' →
       MachEvStep arch abi prog tbl runtime s tr s'
+  /-- A call to a function: the return address goes below SP, which must stay at or above
+  `stackLo` (lead ruling 12-12 10:05, as `frameEnter`'s room); otherwise no edge (stuck). -/
   | callFunc {s f sp m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.CallFunc f sp) → tbl.thunkOf f.val = none →
       f.val < prog.funcs.length →
+      s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
       CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f.val) m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f.val, entered := false,
@@ -857,6 +860,7 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
   | callInd {s r sp f m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.CallInd r sp) → prog.funcAt (s.m.regs r.val) = some f →
       f < prog.funcs.length →
+      s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
       CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f, entered := false,
@@ -948,8 +952,8 @@ theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {
   cases e with
   | localOp a b c d => exact .localOp a b c d
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
-  | callFunc a b c d e => exact .callFunc a b c d e
-  | callInd a b c d e => exact .callInd a b c d e
+  | callFunc a b c d e g => exact .callFunc a b c d e g
+  | callInd a b c d e g => exact .callInd a b c d e g
   | ret a b c d e f => exact .ret a b c d e f
   | retTop a b c d => exact .retTop a b c d
   | tailFunc a b c d e => exact .tailFunc a b c d e
