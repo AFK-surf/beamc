@@ -1687,9 +1687,15 @@ def probeOk (fx : Fx) : Bool :=
       !decide (s1.val ∈ fx.arch.cArgs) && decide (s0 ≠ s1)
   | _, _, _, _, _ => false
 
+/-- `cert::STACK_GUARD`: a frame of at most this many bytes needs no stack probe (the ABI's
+`stackGuard`, `stackGuard_eq_abi`). -/
+def stackGuard : Nat := 18560
+
+theorem stackGuard_eq_abi : stackGuard = abiReal.stackGuard := rfl
+
 /-- `entry_cert`. -/
 def entryCert (fx : Fx) : Bool :=
-  (decide (fx.frame ≤ 18560) && entryBody fx 0) || (probeOk fx && entryBody fx 5)
+  (decide (fx.frame ≤ stackGuard) && entryBody fx 0) || (probeOk fx && entryBody fx 5)
 
 theorem nodup_idx {vs : List ssa.ValId} (hn : vs.Nodup) {i j : Nat} {a : ssa.ValId}
     (hi : vs[i]? = some a) (hj : vs[j]? = some a) : i = j := by

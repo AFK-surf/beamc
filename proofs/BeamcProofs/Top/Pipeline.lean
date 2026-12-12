@@ -101,10 +101,10 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
     ok (.Ok st.mach)
   /-- A certified build accepted the selected program with the strict linear checker
   (`mach_verify::linear::check_program_strict` over the final Mach, with the match contexts the
-  selector used, `compute_match_ctx_params_with_external`). Stated over the `orch` slice's
-  constant, opaque until the `mach_verify` slice provides it (R2): the statement stays the same
-  when the definition arrives, and it is what joins a certified build's success to the selection
-  obligations. -/
+  selector used, `compute_match_ctx_params_with_external`). The `orch` slice's constant is the
+  `mach_verify` slice's extracted definition (`Orch/FunsExternal.lean`); the Bridge reads this field
+  (`Sim/F0/CertBridgeSpec.lean`, `compileSpec_fits`). It joins a certified build's success to the
+  selection obligations. -/
   strictChecked : certified mode = true → ∃ mc,
     BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external st.low extra =
       ok mc ∧

@@ -4,6 +4,7 @@ public import BeamcCore.Reflect.Funs
 public import BeamcCore.Lift.Funs
 public import BeamcCore.LowerRt.StackMap
 public import BeamcCore.Mach.Funs
+public import BeamcCore.MachVerify.Funs
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Beam.Funs
 @[expose] public section
@@ -77,13 +78,9 @@ def mach.select_and_validate_with_external :=
 def mach.match_read.facts.compute_match_ctx_params_with_external :=
   BeamcCore.Mach.mach.match_read.facts.compute_match_ctx_params_with_external
 
-/-- `mach_verify::linear::check_program_strict`: the certified build's strict linear check of
-every selected function. Not extracted yet (the `mach_verify` slice, VERIFY-LINEAR-ROWS), so it
-is an opaque constant here: no theorem reads its result beyond its being `Ok` or `Err`, so the
-statements hold for every behaviour of the check (it only adds failure paths). Hand-written,
-axiom-free (`opaque`, not `axiom`). -/
-opaque mach_verify.linear.check_program_strict :
-    BeamcCore.Mach.lower_rt.LowProgram → BeamcCore.Opt.Target → BeamcCore.Mach.mach.PhysMachProgram →
-      Slice Std.U64 → Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+/-- `mach_verify::linear::check_program_strict` (MachVerify slice): the certified build's strict
+linear check of every selected function. -/
+def mach_verify.linear.check_program_strict :=
+  BeamcCore.MachVerify.mach_verify.linear.check_program_strict
 
 end BeamcCore.Orch

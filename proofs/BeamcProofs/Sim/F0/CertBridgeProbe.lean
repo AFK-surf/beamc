@@ -320,7 +320,7 @@ theorem entry_cert_true (ar : ArchRel x.a arch)
     by_cases ht : b0 = true
     · subst ht
       have e0 : true = entryBody (absFx x arch) 0 := entry_body_ok ar (entry_body_small hb0) hb0
-      have hgv : x.frame.val ≤ 18560 := by
+      have hgv : x.frame.val ≤ stackGuard := by
         rw [← stack_guard_val]; exact (UScalar.le_equiv _ _).mp hg
       rw [← e0]; simp [hgv]
     · rw [if_neg ht] at h

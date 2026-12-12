@@ -16,7 +16,6 @@ open BeamcCore.Opt
 open BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck
 open MachEv MachRel
 open BeamcCore.MachVerify
-open Classical
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok add1_ok)
 open Result
 
