@@ -375,7 +375,7 @@ theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
         refine ⟨⟨by dsimp only; omega, ?_⟩, by dsimp only; omega⟩
         dsimp only
         intro hand k hk hkr
-        dsimp only at hkr
+        try dsimp only at hkr
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hand
         obtain ⟨hok, hab⟩ := hand
         rcases Nat.lt_succ_iff_lt_or_eq.mp (show k + 1 < r.val + 1 by omega) with h' | h'
@@ -385,7 +385,7 @@ theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
           have hrk : r.val = i1.val + 1 := by omega
           have e1 : rows.val[i1.val] = a := hav.symm
           have e2 : rows.val[i1.val + 1] = b := by
-            rw [hbv]; simp only [← hrk]
+            rw [hbv]; try simp only [← hrk]
           rw [e1, e2]; exact hab
       · simp at hx
   · exact ⟨by simp, fun _ k _ hk => by simp at hk; omega⟩
@@ -510,9 +510,7 @@ theorem same_roots_true (a b : Slice beamc_core.abi.StackMapRoot)
   · simp only [heq, ↓reduceIte] at h
     cases Result.ok_injective h
   · simp only [heq, Bool.false_eq_true, ↓reduceIte] at h
-    have hlen : a.val.length = b.val.length := by
-      have : Slice.len a = Slice.len b := by simpa using heq
-      rw [← hla, ← hlb, this]
+    have hlen : a.val.length = b.val.length := by simpa using heq
     unfold encode.verify.meta.same_roots_loop at h
     refine loop_ind _ (fun (z : Bool × Std.Usize) => a.val.length - z.2.val)
       (fun z => z.1 = true → ∀ i (hi : i < a.val.length) (hi' : i < b.val.length), i < z.2.val → a.val[i] = b.val[i])
@@ -523,7 +521,7 @@ theorem same_roots_true (a b : Slice beamc_core.abi.StackMapRoot)
       constructor
       · intro y hy
         split at hy
-        · repeat (first | (obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy) | skip)
+        · repeat (obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy)
           cases Result.ok_injective hy
         · rename_i hge
           have hy' := Result.ok_injective hy
@@ -592,7 +590,7 @@ theorem row_at_is_true (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h'
     obtain ⟨⟨hpc, hfr⟩, hbt⟩ := h'
     subst hbt
-    refine ⟨s, ?_, hfr, same_roots_true _ _ hb⟩
+    refine ⟨s, ?_, hfr, by have := same_roots_true _ _ hb; rwa [BeamcProofs.Top.Orch.deref_val_orch] at this⟩
     rw [hsv]
     exact find_first k.val hkv (fun i hi hik => by have := hbelow i hi hik; omega)
       (by rw [← hsv, hpc])
