@@ -165,10 +165,13 @@ def A64SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List 
 def NonLocalOp (op : mach.MachOp) : Prop :=
   ¬ LocalStraight op ∧ (∀ l, op ≠ .Label l) ∧ (∀ l, op ≠ .Jmp l) ∧ (∀ c l, op ≠ .Jcc c l)
 
-/-- The ops ENC-IN's site clause covers: the non-local ops but the runtime-call sites (`CallRt`,
-`GrowStack`: E4's `X86RtCallAt` / `X86GrowCallAt`, the RT / GROW_CALL steps). -/
-def SiteOp (op : mach.MachOp) : Prop :=
-  NonLocalOp op ∧ (∀ s n, op ≠ .CallRt s n) ∧ ∀ f, op ≠ .GrowStack f
+/-- The ops ENC-IN's site clause covers, by constructor: calls, tail jumps, the frame ops, `Ret`,
+`Trap` (not the runtime-call sites `CallRt` / `GrowStack`: E4's `X86RtCallAt` / `X86GrowCallAt`;
+not the local or env ops, whose emitter state is more than the mask). -/
+def SiteOp : mach.MachOp → Prop
+  | .CallFunc _ _ | .TailJmpFunc _ | .CallInd _ _ | .TailJmpInd _ | .FrameEnter _ | .FrameExit _
+  | .Ret | .Trap => True
+  | _ => False
 
 /-- Function `i`'s saved-CSR mask (`PhysMachFunction.saved_csr_mask`), which the emitter replays
 its frame ops under. -/
