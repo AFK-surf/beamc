@@ -5,7 +5,8 @@
 //!
 //! usage: cutcensus <file.beam>...   (one program; run once per module for the per-module unit)
 //! prints one TSV row per function:
-//!   name, module, module_info, lower_rt, selection, encode, reflection, cut, ssa_uncovered
+//!   name, module, module_info, lower_rt, selection, encode, reflection, cut, ssa_uncovered,
+//!   features, check_func_cert (the certified gate: `linear_check_certified`)
 //! (`ssa_uncovered`: every SSA row / terminator kind `check_mach` cannot relate, `;`-separated;
 //! when non-empty, `cut` is `reject:check_mach:UNDEF:<first>` without running the emitter)
 //! each verdict `accept` or `reject:<class>`; `cut` is `accept`, `reject:emitter:<reason>` or
@@ -189,8 +190,28 @@ fn main() {
         } else {
             String::new()
         };
+        // The certified build's selection gate: `linear_check` + `check_func_cert`.
+        let cfc = if i < s.mach.functions.len() {
+            match beamc_core::mach_verify::linear::linear_check_certified(
+                &s.low,
+                i,
+                target,
+                &s.mach.functions[i],
+                &s.match_ctx,
+            ) {
+                beamc_core::mach_verify::linear::LinearVerdict::Accepted(_) => "accept".to_string(),
+                beamc_core::mach_verify::linear::LinearVerdict::Uncovered(w) => {
+                    format!("reject:uncovered:{w}")
+                }
+                beamc_core::mach_verify::linear::LinearVerdict::Mismatch { why, .. } => {
+                    format!("reject:mismatch:{why}")
+                }
+            }
+        } else {
+            "reject:no-mach-function".to_string()
+        };
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             c.names[i],
             c.modules[i],
             c.module_info[i] as u8,
@@ -203,7 +224,8 @@ fn main() {
                 "-".to_string()
             } else {
                 feats
-            }
+            },
+            cfc.replace(['\t', '\n'], " ")
         );
     }
 }
