@@ -47,4 +47,18 @@ structure FrameDepth (prog : Prog) (dep : Nat → Nat → Bool) : Prop where
   callFunc : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → dep f k = true
   callInd : ∀ f k r n, prog.opAt f k = some (.CallInd r n) → dep f k = true
 
+/-- The registers no local op may write on x86-64: `rsp`, `r13` (heap top), `r14` (reds),
+`r15` (`ctx`). -/
+def pinnedX86 : List Nat := [4, 13, 14, 15]
+
+/-- On AArch64: `x26` (heap top), `x27` (reds), `x28` (`ctx`), `x30` (link), `sp`. -/
+def pinnedA64 : List Nat := [26, 27, 28, 30, 31]
+
+/-- **`PINNED-SAFE`** (owner V2, with `FRAME-DEPTH`): a local step keeps every pinned register.
+Closes from strict `linear_check` (local op destinations are allocatable or template scratch
+registers, never pinned). -/
+def PinnedSafe (pinned : List Nat) (prog : Prog) : Prop :=
+  ∀ (f : Nat) ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
+    ∀ r ∈ pinned, m'.regs r = m.regs r
+
 end BeamcProofs.Top
