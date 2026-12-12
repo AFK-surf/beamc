@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 58] = [
+const WHY: [&str; 60] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -134,6 +134,8 @@ const WHY: [&str; 58] = [
     "entry",
     "frame fits",
     "ops fit",
+    "module",
+    "rows fit",
 ];
 
 /// The text of reason code `why`.
@@ -1518,15 +1520,29 @@ pub fn check_func_cert(
     if mf.id != f.id || f.blocks.is_empty() {
         return Err(CertReject { why: 52, row: 0 });
     }
+    // The Mach function belongs to the SSA function's module.
+    if mf.mod_atom != f.mod_atom {
+        return Err(CertReject { why: 59, row: 0 });
+    }
     let a = arch_of(target);
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
     let mut b = 0;
-    while b < f.blocks.len() {
+    let mut rows_ok = true;
+    while b < f.blocks.len() && rows_ok {
         block_row.push(n);
-        n += f.blocks[b].instrs.len() as u32 + 1;
+        // The row count stays a `u32` below `NONE` (no wrap-around).
+        let add = f.blocks[b].instrs.len();
+        if add >= (NONE - n) as usize {
+            rows_ok = false;
+        } else {
+            n += add as u32 + 1;
+        }
         b += 1;
+    }
+    if !rows_ok {
+        return Err(CertReject { why: 60, row: 0 });
     }
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
