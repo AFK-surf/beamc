@@ -72,4 +72,65 @@ theorem bsSkipInteger_eval {World : Type} (runtime : Runtime World) (caller : Na
     unfold_prim binaryWidth
     split <;> simp [segmentWidth] <;> rfl
 
+/-- UTF-16/32 reads and skips: the lifter's byte order is the source decoder's. -/
+theorem utfEncoding_utf16 (flags : U32) :
+    CoreToFullSsa.utfEncoding .Utf16 flags =
+      .utf16 (if flags.val.testBit 1 || flags.val.testBit 4 then .little else .big) := by
+  simp only [CoreToFullSsa.utfEncoding, flagEndian_eq]
+
+theorem utfEncoding_utf32 (flags : U32) :
+    CoreToFullSsa.utfEncoding .Utf32 flags =
+      .utf32 (if flags.val.testBit 1 || flags.val.testBit 4 then .little else .big) := by
+  simp only [CoreToFullSsa.utfEncoding, flagEndian_eq]
+
+/-- A float read without the default-size mark is the source float read with the same byte
+order. -/
+theorem getFloat_eq (unit flags : U32) (sized : flags.val.testBit 8 = false) :
+    CoreToFullSsa.getFloat unit flags =
+      some (.bsGetFloat unit.val (if flags.val.testBit 1 || flags.val.testBit 4 then .little else .big)) := by
+  simp only [CoreToFullSsa.getFloat, sized, flagEndian_eq]
+  rfl
+
+/-- `bs_test_tail2` on a live context: the lifted Boolean tail test returns `b`, and the source
+`bsEnsure width none` succeeds exactly when `b` holds and otherwise fails (to its fail label),
+with the process unchanged on both sides. -/
+theorem bsTestTail_agree {World : Type} (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {address width : Nat} {ctx : MatchCtx}
+    (live : process.heap[address]? = some ctx) :
+    LiftSsaExt.Primitive.eval runtime caller process (.bsTestTail width) [.matchCtx address] =
+        .values [.bool (ctx.remaining == width)] process ∧
+      Prim.eval runtime caller process (.bsEnsure width none) [.matchCtx address] =
+        (if ctx.remaining == width then .values [] process
+         else .failed ⟨.error, .atom atomBadarg, .nil⟩ process) := by
+  constructor
+  · unfold LiftSsaExt.Primitive.eval
+    rw [Prim.eval_bsTestTail_live runtime caller live]
+  · unfold Prim.eval
+    dsimp only
+    unfold_prim evalIndependent
+    unfold_prim getCtx
+    simp only [live, Option.map_some]
+    rfl
+
+/-- `bs_test_unit` on a live context: the lifted unit test (`bsEnsureAtLeast 0 unit false`)
+returns `b`, and the source `bsEnsure 0 (some unit)` succeeds exactly when `b` holds. -/
+theorem bsTestUnit_agree {World : Type} (runtime : Runtime World) (caller : Nat)
+    {process : Process World} {address unit : Nat} {ctx : MatchCtx}
+    (live : process.heap[address]? = some ctx) :
+    LiftSsaExt.Primitive.eval runtime caller process (.reference (.bsEnsureAtLeast 0 unit false))
+        [.matchCtx address] =
+        .values [.bool (ctx.remaining % max 1 unit == 0)] process ∧
+      Prim.eval runtime caller process (.bsEnsure 0 (some unit)) [.matchCtx address] =
+        (if ctx.remaining % max 1 unit == 0 then .values [] process
+         else .failed ⟨.error, .atom atomBadarg, .nil⟩ process) := by
+  constructor
+  · rw [eval_reference, Prim.eval_bsEnsureAtLeast runtime caller false live]
+    simp
+  · unfold Prim.eval
+    dsimp only
+    unfold_prim evalIndependent
+    unfold_prim getCtx
+    simp only [live, Option.map_some, Nat.zero_le, decide_true, Bool.true_and, Nat.sub_zero]
+    rfl
+
 end BeamcProofs.Sim.BeamToSsa.LiftBinaryEvalAgree
