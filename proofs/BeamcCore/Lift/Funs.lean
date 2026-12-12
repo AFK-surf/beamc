@@ -305,12 +305,6 @@ def abi_names.is_closed_world_override
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_IF_END : Std.U16 := 73#u16
 
-/-- [beamc_core::beam::opcodes::OP_PUT_MAP_EXACT]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def beam.opcodes.OP_PUT_MAP_EXACT : Std.U16 := 155#u16
-
 /-- [beamc_core::beam::opcodes::OP_GET_HD]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -28669,16 +28663,30 @@ def ssa.program.module_exports_loop.body
     let r ← ssa.program.export_function m label_func ex.label
     match r with
     | core.result.Result.Ok fid =>
+      let s ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          m.atoms 0#usize
+      let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
       let i1 ← lift (UScalar.cast .Usize ex.fun_atom)
-      let i2 ← Slice.index_usize atom_map i1
-      let r1 ← ssa.program.pack_mfa mod_atom i2 ex.arity
-      match r1 with
-      | core.result.Result.Ok key =>
-        let exports1 ← alloc.vec.Vec.push exports (key, fid)
-        let e1 ← e + 1#usize
-        ok (cont (exports1, e1))
-      | core.result.Result.Err ce =>
-        ok (done (core.result.Result.Err ce, exports))
+      let s2 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          m.atoms i1
+      let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+      let b ← ssa.bifs.is_otp_bif s1 s3 ex.arity
+      if b
+      then let e1 ← e + 1#usize
+           ok (cont (exports, e1))
+      else
+        let i2 ← lift (UScalar.cast .Usize ex.fun_atom)
+        let i3 ← Slice.index_usize atom_map i2
+        let r1 ← ssa.program.pack_mfa mod_atom i3 ex.arity
+        match r1 with
+        | core.result.Result.Ok key =>
+          let exports1 ← alloc.vec.Vec.push exports (key, fid)
+          let e1 ← e + 1#usize
+          ok (cont (exports1, e1))
+        | core.result.Result.Err ce =>
+          ok (done (core.result.Result.Err ce, exports))
     | core.result.Result.Err ce =>
       ok (done (core.result.Result.Err ce, exports))
 
