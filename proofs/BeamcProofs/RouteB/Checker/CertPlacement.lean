@@ -732,4 +732,80 @@ theorem certOwner_beyond {input optimized : ssa.SsaProgram}
   rw [hi, ho, ownerIn_beyond (relocPc_beyond pl past)]
   rfl
 
+theorem place_end_le {l : List ssa.SsaFunction} :
+    ∀ {s : Nat} {x : ssa.SsaFunction × Nat}, x ∈ placeFunctions l s → fend x ≤ pend l s := by
+  induction l with
+  | nil => intro s x h; simp [place_nil] at h
+  | cons f rest ih =>
+    intro s x h
+    rw [place_cons] at h
+    rcases List.mem_cons.mp h with rfl | later
+    · exact pend_ge rest _
+    · exact ih later
+
+theorem placed_member' {p : ssa.SsaProgram} {m : Nat} {x : ssa.SsaFunction × Nat}
+    (h : x ∈ moduleLayout p m) : x.1 ∈ p.functions.val ∧ x.1.mod_atom.val = m := by
+  have inFilter := List.mem_filter.mp (place_origin (functions := p.functions.val.filter
+    fun f => f.mod_atom.val == m) (start := 0) h)
+  exact ⟨inFilter.1, beq_iff_eq.mp inFilter.2⟩
+
+/-- Function ids are distinct and below the number of functions (`f.id = index`, checked by
+`wf::check_program`). -/
+structure CertIds (p : ssa.SsaProgram) : Prop where
+  distinct : p.functions.val.Pairwise (fun a b => a.id.val ≠ b.id.val)
+  bounded : ∀ f ∈ p.functions.val, f.id.val < p.functions.val.length
+
+theorem place_unique {l : List ssa.SsaFunction} (distinct : l.Pairwise (fun a b => a.id.val ≠ b.id.val)) :
+    ∀ {s : Nat} {x x' : ssa.SsaFunction × Nat}, x ∈ placeFunctions l s → x' ∈ placeFunctions l s →
+      x.1.id.val = x'.1.id.val → x = x' := by
+  induction l with
+  | nil => intro s x x' h; simp [place_nil] at h
+  | cons f rest ih =>
+    intro s x x' hx hx' same
+    rw [place_cons] at hx hx'
+    have restDistinct := (List.pairwise_cons.mp distinct).2
+    have headFresh := (List.pairwise_cons.mp distinct).1
+    rcases List.mem_cons.mp hx with rfl | later <;> rcases List.mem_cons.mp hx' with rfl | later'
+    · rfl
+    · exact absurd same (headFresh _ (place_origin later'))
+    · exact absurd same.symm (headFresh _ (place_origin later))
+    · exact ih restDistinct later later' same
+
+/-- **The inverse of the owner**: a PC whose image is owned by an input function lies in it. -/
+theorem certOwner_inv {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
+    {m p : Nat} {g : ssa.SsaFunction} {base : Nat} (placed : (g, base) ∈ moduleLayout input m)
+    (owned : certOwner input optimized ⟨m, certLayout input optimized m p⟩ = g.id.val) :
+    base ≤ p ∧ p < fend (g, base) := by
+  have hi : moduleLayout input m =
+      placeFunctions (input.functions.val.filter fun f => f.mod_atom.val == m) 0 := rfl
+  have ho : moduleLayout optimized m =
+      placeFunctions (optimized.functions.val.filter fun f => f.mod_atom.val == m) 0 := rfl
+  have pl := filter_forall₂ paired m
+  have distinct := List.Pairwise.sublist (List.filter_sublist (p := fun f => f.mod_atom.val == m))
+    ids.distinct
+  generalize input.functions.val.filter (fun f => f.mod_atom.val == m) = l at hi pl distinct
+  generalize optimized.functions.val.filter (fun f => f.mod_atom.val == m) = l' at ho pl
+  rcases place_cover (l := l) (s := 0) (p := p) (Nat.zero_le _) with ⟨x, mem, low, high⟩ | past
+  · have xMem : x ∈ moduleLayout input m := by rw [hi]; exact mem
+    obtain ⟨y, pair, header⟩ := forall₂_zip (place_forall₂ pl 0 0) mem
+    rw [← hi, ← ho] at pair
+    rw [certOwner_inside paired nonempty' pair low high, header.id] at owned
+    rw [hi] at placed
+    have := place_unique distinct mem placed owned
+    subst this
+    exact ⟨low, high⟩
+  · exfalso
+    have beyond : ∀ x ∈ moduleLayout input m, ¬ (x.2 ≤ p ∧ p < fend x) := by
+      intro x mem ⟨_, high⟩
+      rw [hi] at mem
+      have := place_end_le mem
+      omega
+    rw [certOwner_beyond paired beyond] at owned
+    have gIn : g ∈ input.functions.val := (placed_member' placed).1
+    have bound := ids.bounded g gIn
+    rw [← paired.length_eq] at owned
+    omega
+
 end BeamcProofs.RouteB.Checker.Placement
