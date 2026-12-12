@@ -1342,6 +1342,15 @@ fn check_prim(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     if local as usize >= f.prims.len() {
         return Err(verr("primitive descriptor out of range"));
     }
+    // The site's id must be the one `PrimTable::patch` writes for this local descriptor.
+    match prims.local_id(fi, local) {
+        Some(want) => {
+            if id != want {
+                return Err(verr("primitive ID differs from the table"));
+            }
+        }
+        None => return Err(verr("primitive descriptor out of range")),
+    }
     // The emitted table row `id` must serialize the same descriptor.
     let rodata = &out.rodata;
     let base = w.prim_base;
@@ -2062,8 +2071,9 @@ pub fn finish_walk_sites(
     }
     check_branches(prog, out, prims, &w, &label_bases)?;
     check_tables(prog, out, prims, &w, &label_bases)?;
-    check_reloc_cover(prog, out, prims, &w)?;
+    // `beamc_xret` is covered before the relocation check, so no relocation patches its bytes.
     entries.xret = check_xret(prog, out, prims, &mut w, is_a64)?;
+    check_reloc_cover(prog, out, prims, &w)?;
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
@@ -2239,6 +2249,10 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
 
 /// `beamc_xret` and the primitive table's offset and row count.
 fn walk_bases(out: &CompiledProgram) -> Result<(u32, usize, u32), CompileError> {
+    // Every code address the walk handles (cursors, labels, branch targets) is a `u32`.
+    if out.text.len() > u32::MAX as usize {
+        return Err(verr(".text larger than 4 GiB"));
+    }
     let xret = match find_symbol(out, crate::mach::SYM_XRET) {
         Some(i) => out.symbols[i].offset,
         None => return Err(verr("missing beamc_xret")),
