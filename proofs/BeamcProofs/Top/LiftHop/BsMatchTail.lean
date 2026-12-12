@@ -12,6 +12,7 @@ open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open LiftLiteral (oneValue)
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 
 /-- A register write only rebinds a register. -/
 theorem write_fields {state next : FnLift} {input : LiftInput} {a : beam.BeamArg} {v : ssa.ValId}
@@ -86,3 +87,108 @@ theorem MatchPiecePlacement.tail_row {core : ssa.SsaProgram} {s t : Frame}
     simp [oneValue, alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
     rfl
   simpa [dstsVal, oneVal] using fetched
+
+/-- An empty silent prefix. -/
+theorem prefix_refl {World : Type} (runtime : Runtime World) (program : LiftSsaExt.Program) (t : State World) :
+    LiftBranchTrace.Prefix runtime program t t [] :=
+  ⟨.refl _, rfl, rfl, by cases t.process; rfl, rfl, rfl⟩
+
+/-- **A `get_tail` piece step.** The source runs `bs_get_tail` on the snapshot slot into `d`; the
+target runs the piece's `BsGetTail` row. Both read the same context and return the same tail, and
+the pair lands on the next piece (more commands) or on the next bytecode (`MatchPiecePlacement.finish`,
+the last command). The evaluation agreement, the register and handler relations after the write
+and the source fetch are the caller's (the family's decode bridge and C3's evaluation lemmas). -/
+theorem MatchPiecePlacement.tail_step {World : Type} {runtime : Runtime World}
+    {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} {s t : State World}
+    (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop)
+    {i : U32} {dstArg : beam.BeamArg} {d : Nat}
+    (tagAt : piece.commands.val[piece.cursor.val]? = some (.Atom i))
+    (named : piece.site.lifted.input.m.atoms.val[i.val]? = some "get_tail")
+    (dstAt : piece.commands.val[piece.cursor.val + 3]? = some dstArg)
+    (typesFit : piece.state.val_types.val.length < 2 ^ 32)
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .bsGetTail [.reg 2048] [d])))
+    {context value : FullVal} {left right : Trace} {beamProcess ssaProcess : Process World}
+    (contextAt : s.frame.regs 2048 = some context)
+    (sourceEval : Prim.eval runtime s.currentModule s.process .bsGetTail [context] =
+      .values [value] beamProcess left)
+    (targetEval : LiftSsaExt.Primitive.eval runtime t.currentModule t.process (.reference .bsGetTail) [context] =
+      .values [value] ssaProcess right)
+    (observe : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    -- the relations after the write, for every lifter state the command can leave
+    (agreeAfter : ∀ (next : FnLift) (dst : ssa.ValId),
+      LiftFrame.RegistersAgree next piece.site.entry.params.val (s.frame.regs.write d value)
+        (t.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value) ∧
+      LiftFrame.RegistersSized next ∧
+      FrameHandlersAgree piece.site.context next (s.advance.withRegs (s.frame.regs.write d value)).frame
+        (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value)).frame)
+    (snapshotAfter : ∀ dst : ssa.ValId, (s.frame.regs.write d value) 2048 =
+      (t.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value)
+        (CoreToFullSsa.slot piece.site.entry.params.val piece.context))
+    (lastPc : piece.site.context.offsets[piece.site.bytecode.val + 1]? = some (s.frame.point.pc + 1) ∨
+      piece.cursor.val + 4 < piece.commands.val.length) :
+    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  intro tr s' step
+  obtain ⟨k', next, after, r, k, commandRun, rest, past, dispatch⟩ := piece.next_command stopAt within
+  have later : ∀ row, next.blocks.val[piece.current.val]? = some row →
+      row.instrs.val <+: piece.original.instrs.val := by
+    intro row rowAt
+    obtain ⟨index, _, emission⟩ :=
+      piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+    obtain ⟨mid, midAt, _, rowMid⟩ := rest.grows.rows.1 _ _ rowAt
+    obtain ⟨final, finalAt, _, midFinal⟩ := (piece.site.lifted.emitsIn_retained emission).1 _ _ midAt
+    obtain rfl := Option.some.inj (piece.originalAt.symm.trans finalAt)
+    exact rowMid.trans midFinal
+  obtain ⟨dst, afterPrim, nextRow, _, _, _, active, nextAt, rowWidth, grows, fetched, cursorNext⟩ :=
+    piece.tail_row projected unique fits commandRun tagAt named dstAt typesFit later
+  obtain ⟨registers, sized, handlers⟩ := agreeAfter next dst
+  have targetRead : [CoreToFullSsa.operand piece.site.entry.params.val piece.context].mapM
+      (FullSsa.Operand.read t.frame.regs) = some [context] := by
+    have snap := piece.snapshot
+    rw [contextAt] at snap
+    simp [CoreToFullSsa.operand, FullSsa.Operand.read, ← snap]
+  have destination :
+      FrameSite core (s.advance.withRegs (s.frame.regs.write d value)).frame
+        (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value)).frame ∨
+      PendingPieces core (s.advance.withRegs (s.frame.regs.write d value)).frame
+        (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value)).frame := by
+    have targetPc : (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst)
+        value)).frame.point =
+        { t.frame.point with pc := t.frame.point.pc + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length) } := by
+      rw [rowWidth]
+      simp [State.advance, State.atPc, State.withRegs]
+    by_cases more : k'.val < piece.commands.val.length
+    · right
+      refine .matchPiece (piece.nextPiece commandRun more ?_ active nextAt grows (later _ nextAt) targetPc
+        registers sized handlers (snapshotAfter dst))
+      simp [State.advance, State.atPc, State.withRegs, piece.sourcePoint, Nat.add_assoc]
+    · left
+      cases rest with
+      | cons inside _ _ => exact absurd inside more
+      | nil =>
+        have offsets : piece.site.context.offsets[piece.site.bytecode.val + 1]? =
+            some (s.advance.withRegs (s.frame.regs.write d value)).frame.point.pc := by
+          rcases lastPc with known | early
+          · simpa [State.advance, State.atPc, State.withRegs] using known
+          · omega
+        obtain ⟨index, indexWidth, _⟩ :=
+          piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+        have indexEq : index.val = piece.site.bytecode.val + 1 := by simpa using indexWidth
+        exact ⟨piece.finish stopAt within dispatch (next := index) indexEq
+          active nextAt grows (by rw [indexEq]; exact offsets)
+          (by simp only [State.advance, State.atPc, State.withRegs, piece.sourcePoint]; exact piece.site.sourceMod)
+          targetPc registers sized handlers⟩
+  exact piece_values_step sourceAt (by simp [FullBeam.Src.read, contextAt]) sourceEval (by simp [RegFile.writeMany])
+    (prefix_refl runtime program t) fetched (.reference _ _ _ _) targetRead targetEval observe processes
+    (by simp [FullSsa.bindResults]) destination saved step
+
+end BeamcProofs.Sim.BeamToSsa.LiftMixed
