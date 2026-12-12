@@ -164,6 +164,72 @@ structure Image where
   `DriverAgrees` tie it to the compiler's atom table. -/
   atoms : List String
 
+/-- The tables of a Rust `CompiledProgram` the `Image` reading uses (see the module doc). -/
+structure CompiledTables where
+  text : List Std.U8
+  stackMaps : List beamc_core.abi.StackMapEntry
+  redsSites : Option (List (Nat × Nat))
+  exports : Option (List (Nat × Nat × Nat × Nat))
+  atoms : Option (List String)
+  relocs : List BeamcProofs.Sim.Reloc
+
+/-- A compiled program as an `Image`: the first stack-map row and reduction site at an address,
+and the x-entry of an export (`none` where it has none). -/
+def Image.ofCompiled (t : CompiledTables) : Image where
+  text := t.text
+  stackMap pc := t.stackMaps.find? (fun e => e.pc_offset.val == pc)
+  redsSites pc := ((t.redsSites.getD []).find? (fun s => s.1 == pc)).map (·.2)
+  entries m f a :=
+    ((t.exports.getD []).find? (fun e => e.1 == m && e.2.1 == f && e.2.2.1 == a)).bind
+      (fun e => if e.2.2.2 = 0 then none else some e.2.2.2)
+  relocs := t.relocs
+  atoms := t.atoms.getD []
+
+/-- Little-endian `u32` at byte `i` of `bs` (`none` past the end). -/
+def rdLe32 (bs : List Std.U8) (i : Nat) : Option Nat := do
+  let b0 ← bs[i]?
+  let b1 ← bs[i + 1]?
+  let b2 ← bs[i + 2]?
+  let b3 ← bs[i + 3]?
+  pure (b0.val + 256 * b1.val + 65536 * b2.val + 16777216 * b3.val)
+
+/-- The rows `(module, function, arity, xentry)` of a packed export table as the runtime reads
+it (`beamc_export_table`: a count, a tag, then 24-byte rows `module, function, arity,
+code offset, C-ABI offset, xentry`; the layout `encode::verify::meta::export_rows` checks). -/
+def exportRows (t : List Std.U8) : Option (List (Nat × Nat × Nat × Nat)) := do
+  let n ← rdLe32 t 0
+  (List.range n).mapM fun k => do
+    let r := 8 + 24 * k
+    let m ← rdLe32 t r
+    let f ← rdLe32 t (r + 4)
+    let a ← rdLe32 t (r + 8)
+    let x ← rdLe32 t (r + 20)
+    pure (m, f, a, x)
+
+/-- The tables of a `CompiledProgram` as the runtime reads them: the export table is read from
+`.rodata` at the `beamc_export_table` symbol (the extracted `encode::verify::meta::table`, the
+lookup the validator itself makes), the reduction sites are the validator's (`reds_sites`, which
+`finish_checked` writes from `verify_encoded_layout`'s walk). A fixed definition: no proof
+chooses how the validated output is read. -/
+noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) :
+    CompiledTables where
+  text := out.text.val
+  stackMaps := out.stack_maps.val
+  redsSites := some (out.reds_sites.val.map fun s => (s.1.val, s.2.val))
+  exports :=
+    open Classical in
+    if h : ∃ ab : Std.Usize × Std.Usize,
+        BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab)
+    then exportRows ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
+    else none
+  atoms := some out.atom_table.val
+  relocs := out.relocs.val
+
+/-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
+read as an `Image`. -/
+noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
+  Image.ofCompiled (CompiledTables.ofProgram out)
+
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
 obligation (no Lean object to state it against), counted by `top-obligations.sh`. What they must
@@ -180,9 +246,6 @@ structure Production where
   encoding itself (`finish_checked`: `verify_encoded_layout`) and links their reflection table
   itself (`link_reflection`), both extracted. -/
   ends : BeamcCore.Orch.PipelineEnds Ends
-  /-- The validated `CompiledProgram` (`finish_checked`'s output) read as an `Image`. Workflow A /
-  V5 replace it by `Image.ofCompiled` of its tables (D2, 12-13). -/
-  image : BeamcCore.Verify.encode.CompiledProgram → Image
   /-- `ProductionEnds` before the first module (no reflection recorded). -/
   ends0 : Ends
   /-- The driver's module order: after decoding, `beamc-driver` sorts the input modules by name
@@ -214,17 +277,17 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
     Option Image :=
   open Classical in
   if h : ∃ out e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
-      mode prod.ends0 = ok (.Ok out, e) then some (prod.image h.choose) else none
+      mode prod.ends0 = ok (.Ok out, e) then some (Image.ofProgram h.choose) else none
 
 /-- The end of a `compile_program_with` run at the production ends, from the ends' state `eR`
 after every module: `finish_checked` (the ends' encoding of `mach`, validated by the extracted
 `verify_encoded_layout`, and the reflection table linked by the extracted `link_reflection`)
-returned `out`, and `img` is `out` read as an `Image`. -/
+returned `out`, and `img` is `out` read as an `Image` (`Image.ofProgram`, fixed). -/
 def Production.Finished (prod : Production) (eR : prod.Ends)
     (mach : BeamcCore.Mach.mach.PhysMachProgram) (target : Target) (img : Image) (e1 : prod.Ends) :
     Prop :=
   ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target = ok (.Ok out, e1) ∧
-    img = prod.image out
+    img = Image.ofProgram out
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
 def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
