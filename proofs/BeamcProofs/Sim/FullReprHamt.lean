@@ -316,4 +316,88 @@ theorem FullRepr.hamt_get_iff {h : HeapView} {p : Nat} {es : List (FullVal × Fu
     obtain ⟨w0, bs₁, hw0, ch, mem₁⟩ := cs.child_at bit
     exact ⟨bm, w0, bl, hmeta, bit, hw0, HamtGetAt.complete ch ((mem₁ _).2 ⟨hm, rfl⟩)⟩
 
+
+/-! ## Building a HAMT
+
+What a map BIF that builds trie nodes (`alloc_node`, `emit_collision`, `build_hamt`) needs: the
+new node's words stored from an 8-aligned address of the grown view `h'`, its children (or
+pairs) representing bindings in the old view `h ≤ h'`, and the node represents them in `h'`.
+`HamtKids` is `HamtChildren` over a list of child words, independent of where they are stored. -/
+
+/-- The child words `ws` of a level-`d` node with bitmap `bm` hold the leaves `bs`. -/
+inductive HamtKids (h : HeapView) : Nat → Nat → List UInt64 → List (FullVal × FullVal) → Prop where
+  | nil {d : Nat} : HamtKids h d 0 [] []
+  | cons {d bm i : Nat} {w : UInt64} {ws : List UInt64} {bs₁ bs₂ : List (FullVal × FullVal)} :
+      LowBit bm i → HamtChild h d w bs₁ → (∀ kv ∈ bs₁, hamtSlot (h.keyHash kv.1) d = i) →
+      HamtKids h d (bm ^^^ 2 ^ i) ws bs₂ → HamtKids h d bm (w :: ws) (bs₁ ++ bs₂)
+
+theorem HamtKids.mono {h h' : HeapView} (le : h.Le h') {d bm : Nat} {ws : List UInt64}
+    {bs : List (FullVal × FullVal)} (ks : HamtKids h d bm ws bs) : HamtKids h' d bm ws bs := by
+  induction ks with
+  | nil => exact .nil
+  | cons lb ch slot _ ih => exact .cons lb (ch.mono le) (by rw [le.2.2]; exact slot) ih
+
+theorem HamtKids.children {h : HeapView} {d bm : Nat} {ws : List UInt64}
+    {bs : List (FullVal × FullVal)} (ks : HamtKids h d bm ws bs) :
+    ∀ {a : Nat}, WordsAt h.stable a ws → HamtChildren h d bm a ws.length bs := by
+  induction ks with
+  | nil => intro _ _; exact .nil
+  | cons lb ch slot _ ih => intro a st; exact .cons lb st.1 ch slot (ih st.2)
+
+/-- **A new leaf** `[K|V]` at the 8-aligned `q` of `h'`, its words representing `k` and `v` in
+`h ≤ h'`. -/
+theorem HamtChild.alloc_leaf {h h' : HeapView} (le : h.Le h') {d q : Nat} (al : q % 8 = 0)
+    (lt : q < 2 ^ 64) {kw vw : UInt64} {k v : FullVal} (obj : WordsAt h'.stable q [kw, vw])
+    (rk : FullRepr h (BitVec.ofNat 64 kw.toNat) k) (rv : FullRepr h (BitVec.ofNat 64 vw.toNat) v) :
+    HamtChild h' d (UInt64.ofNat (q + 1)) [(k, v)] :=
+  .leaf al lt obj.1 obj.2.1 (rk.mono le) (rv.mono le)
+
+/-- **A new inner node** `[hdr(MAP, 1 + c)][meta bm<<2|1][c children]` (`alloc_node`) at the
+8-aligned `q` of `h'`, its child words holding `bs` in `h ≤ h'` at level `d + 1`. -/
+theorem HamtChild.alloc_inner {h h' : HeapView} (le : h.Le h') {d q bm : Nat}
+    (dl : d + 1 < hamtMaxDepth) (al : q % 8 = 0) (lt : q < 2 ^ 64) (bl : bm < 2 ^ 32) (bn : bm ≠ 0)
+    {ws : List UInt64} {bs : List (FullVal × FullVal)} (cl : 1 + ws.length < 2 ^ 58)
+    (obj : WordsAt h'.stable q (makeHeader hdrMap (1 + ws.length) :: mapMeta bm 1 :: ws))
+    (kids : HamtKids h (d + 1) bm ws bs) : HamtChild h' d (UInt64.ofNat (q + 2)) bs :=
+  .inner dl al lt bl bn cl obj.1 obj.2.1 ((kids.mono le).children obj.2.2)
+
+/-- The key / value words of a collision node, flattened. -/
+def pairWords : List (UInt64 × UInt64) → List UInt64
+  | [] => []
+  | p :: ps => p.1 :: p.2 :: pairWords ps
+
+theorem HamtPairs.of_words {h : HeapView} :
+    ∀ {a : Nat} {ps : List (UInt64 × UInt64)} {bs : List (FullVal × FullVal)},
+      WordsAt h.stable a (pairWords ps) →
+      List.Forall₂ (fun p kv => FullRepr h (BitVec.ofNat 64 p.1.toNat) kv.1 ∧
+        FullRepr h (BitVec.ofNat 64 p.2.toNat) kv.2) ps bs → HamtPairs h a bs
+  | _, [], [], _, .nil => .nil
+  | _, _ :: _, (_, _) :: _, st, .cons ⟨rk, rv⟩ rs =>
+    .cons st.1 st.2.1 rk rv (HamtPairs.of_words (by simpa [Nat.add_assoc] using st.2.2) rs)
+
+/-- **A new collision node** `[hdr(MAP, 1 + 2n)][meta n<<2|3][k0 v0 ..]` (`emit_collision`) at
+the 8-aligned `q` of `h'`, at level `hamtMaxDepth`, its pair words representing `bs` in `h ≤ h'`. -/
+theorem HamtChild.alloc_coll {h h' : HeapView} (le : h.Le h') {d q : Nat}
+    (dl : d + 1 = hamtMaxDepth) (al : q % 8 = 0) (lt : q < 2 ^ 64) {ps : List (UInt64 × UInt64)}
+    {bs : List (FullVal × FullVal)} (l2 : 2 ≤ bs.length) (lb : bs.length < 2 ^ 57)
+    (obj : WordsAt h'.stable q
+      (makeHeader hdrMap (1 + 2 * bs.length) :: mapMeta bs.length 3 :: pairWords ps))
+    (pairs : List.Forall₂ (fun p kv => FullRepr h (BitVec.ofNat 64 p.1.toNat) kv.1 ∧
+      FullRepr h (BitVec.ofNat 64 p.2.toNat) kv.2) ps bs) :
+    HamtChild h' d (UInt64.ofNat (q + 2)) bs :=
+  .coll dl al lt l2 lb obj.1 obj.2.1
+    (HamtPairs.of_words obj.2.2 (pairs.imp fun _ _ r => ⟨r.1.mono le, r.2.mono le⟩))
+
+/-- **A new HAMT root** `[hdr(MAP, 2 + c)][meta bm<<2|2][size][c children]` (`build_hamt`) at the
+8-aligned `p` of `h'`, its child words holding `leaves` in `h ≤ h'`: the boxed pointer `p + 2`
+represents the map `es` whose bindings, in canonical order, are the leaves. -/
+theorem FullRepr.alloc_hamtRoot {h h' : HeapView} (le : h.Le h') {p bm : Nat} (al : p % 8 = 0)
+    (lt : p < 2 ^ 64) (bl : bm < 2 ^ 32) (bn : bm ≠ 0) {ws : List UInt64}
+    {leaves es : List (FullVal × FullVal)} (cl : 2 + ws.length < 2 ^ 58)
+    (obj : WordsAt h'.stable p
+      (makeHeader hdrMap (2 + ws.length) :: mapMeta bm 2 :: encodeSmall es.length :: ws))
+    (kids : HamtKids h 0 bm ws leaves) (asc : FullVal.KeysAsc es)
+    (mem : ∀ kv, kv ∈ es ↔ kv ∈ leaves) : FullRepr h' (BitVec.ofNat 64 (p + 2)) (.map es) :=
+  .hamt al lt bl bn cl obj.1 obj.2.1 obj.2.2.1 ((kids.mono le).children obj.2.2.2) asc mem rfl
+
 end BeamcProofs.Sim
