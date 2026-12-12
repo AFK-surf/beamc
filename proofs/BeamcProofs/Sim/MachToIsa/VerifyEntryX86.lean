@@ -800,4 +800,131 @@ theorem x86_entry_stub {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
     rw [hv]
     simp
 
+/-! ## Every function's entries -/
+
+theorem cxe_loop_false (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (prims : encode.prim_table.PrimTable) (hi : Std.Usize) (exp : alloc.vec.Vec Std.U32) :
+    ∀ m (w : encode.verify.Walk) (en : encode.verify.Entries) (si : Std.Usize) (s : Str)
+      (s1 : String) (fi : Std.Usize) {r : encode.verify.Walk × encode.verify.Entries × Bool × Str × String},
+      hi.val - fi.val = m →
+      encode.verify.check_x86_entries_loop prog.atom_table prog.functions prog.exports prog.literals
+        prog.on_load prog.records out prims w hi exp en si false s s1 fi = ok r → r.2.2.1 = false := by
+  intro m
+  induction m with
+  | _ =>
+    intro w en si s s1 fi r hm h
+    unfold encode.verify.check_x86_entries_loop at h
+    rw [loop] at h
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [encode.verify.check_x86_entries_loop.body, Bool.false_eq_true, ite_false, ite_self] at hc
+    cases Result.ok_injective hc
+    dsimp only at h
+    cases Result.ok_injective h
+    rfl
+
+/-- **`check_x86_entries`' loop**: accepting, `x86_entry` accepted every function `fi .. hi`. -/
+theorem cxe_loop_spec (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (prims : encode.prim_table.PrimTable) (hi : Std.Usize) (exp : alloc.vec.Vec Std.U32) :
+    ∀ m (w : encode.verify.Walk) (en : encode.verify.Entries) (si : Std.Usize) (s : Str)
+      (s1 : String) (fi : Std.Usize) {w' : encode.verify.Walk} {en' : encode.verify.Entries}
+      {s' : Str} {s1' : String}, hi.val - fi.val = m →
+      encode.verify.check_x86_entries_loop prog.atom_table prog.functions prog.exports prog.literals
+        prog.on_load prog.records out prims w hi exp en si true s s1 fi = ok (w', en', true, s', s1') →
+      ∀ j : Std.Usize, fi.val ≤ j.val → j.val < hi.val → ∃ w0 en0 si0 w1 si1 en1,
+        encode.verify.x86_entry prog out prims w0 j (alloc.vec.Vec.deref exp) si0 en0 =
+          ok (.Ok (), w1, si1, en1) := by
+  have hmax := usize_max_ge
+  intro m
+  induction m with
+  | zero =>
+    intro w en si s s1 fi w' en' s' s1' hm h j h1 h2
+    omega
+  | succ m ih =>
+    intro w en si s s1 fi w' en' s' s1' hm h j h1 h2
+    have hlt : fi < hi := by show fi.val < hi.val; omega
+    obtain ⟨fi1, hfi1, vfi1⟩ := uadd_ok fi 1#usize (by simp; scalar_tac)
+    unfold encode.verify.check_x86_entries_loop at h
+    rw [loop] at h
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [encode.verify.check_x86_entries_loop.body, hlt, ite_true] at hc
+    obtain ⟨⟨r, w1, si1, en1⟩, hr, hc⟩ := (bind_eq_ok _ _ _).mp hc
+    try dsimp only at hc
+    obtain ⟨⟨ro, s3, s4⟩, hro, hc⟩ := (bind_eq_ok _ _ _).mp hc
+    have hc' : c = cont (w1, en1, si1, ro, s3, s4, fi1) := by
+      simp [hfi1] at hc; first | exact hc.symm | exact hc
+    subst hc'
+    dsimp only at h
+    cases r with
+    | Err e =>
+      simp only at hro
+      cases Result.ok_injective hro
+      have := cxe_loop_false prog out prims hi exp _ _ _ _ _ _ fi1 rfl (by
+        unfold encode.verify.check_x86_entries_loop; exact h)
+      simp at this
+    | Ok u =>
+      simp only at hro
+      have e := Result.ok_injective hro
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      rcases Nat.lt_or_ge fi.val j.val with hj | hj
+      · exact ih w1 en1 si1 s s1 fi1 (by simp at vfi1; omega) (by
+          unfold encode.verify.check_x86_entries_loop; exact h) j (by simp at vfi1; omega) h2
+      · have : j = fi := UScalar.eq_of_val_eq (by omega)
+        subst this
+        cases u
+        exact ⟨_, _, _, _, _, _, hr⟩
+
+/-- **`check_x86_entries`**: accepting, `x86_entry` accepted every function `lo .. hi`. -/
+theorem check_x86_entries_spec {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {lo hi : Std.Usize}
+    {en : encode.verify.Entries}
+    (h : encode.verify.check_x86_entries prog out prims w lo hi = ok (.Ok en, w')) :
+    ∃ exp : alloc.vec.Vec Std.U32,
+      encode.export_index (alloc.vec.Vec.len prog.functions) (alloc.vec.Vec.deref prog.exports) =
+        ok exp ∧
+      ∀ j : Std.Usize, lo.val ≤ j.val → j.val < hi.val → ∃ w0 en0 si0 w1 si1 en1,
+        encode.verify.x86_entry prog out prims w0 j (alloc.vec.Vec.deref exp) si0 en0 =
+          ok (.Ok (), w1, si1, en1) := by
+  unfold encode.verify.check_x86_entries at h
+  obtain ⟨exp, hexp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨w1, en1, ro, s1, s2⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  cases ro with
+  | false => simp at h
+  | true =>
+  exact ⟨exp, hexp, cxe_loop_spec prog out prims hi exp _ _ _ _ _ _ lo rfl hl⟩
+
+open VerifyStepAddr VerifyCursorX86 in
+/-- **`funcEntry`** (x86-64, narrow build): when `verify_encoded_layout` accepts, every function
+with an x-entry and at most 6 parameters has at `xentry` its argument loads, then `jmp rel32`
+reaching the function's text offset. -/
+theorem layout_funcEntry {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog wit) (htext : out.text.val.length ≤ U32.max) :
+    ∀ (i : Nat) (f : mach.PhysMachFunction) (cf : encode.CompiledFunc),
+      prog.functions.val[i]? = some f → out.funcs.val[i]? = some cf → cf.xentry ≠ 0#u32 →
+      f.nparams.val ≤ 6 →
+      ∃ (bss : Nat → List Std.U8) (de : BitVec 32),
+        (∀ k < f.nparams.val, XEntryLoad k (bss k)) ∧
+        X86BytesAt out.text.val cf.xentry.val
+          ((List.range f.nparams.val).flatMap bss ++ jmp32Bytes de) ∧
+        x86Target (cf.xentry.val + ((List.range f.nparams.val).flatMap bss).length) 5 de =
+          some cf.text_offset.val := by
+  intro i f cf hf hcf hxe hn
+  have hnfn := layout_fn_count h
+  have hi : i < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  obtain ⟨fi, rfl⟩ := fn_usize hi
+  have h0 := h
+  unfold encode.verify.verify_encoded_layout at h0
+  obtain ⟨all, _, ⟨val, chunks, t0, hwc, -, -, -⟩, -⟩ :=
+    layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h0
+  obtain ⟨Ws, Cs, lbs, sbs, -, -, -, -, ⟨wEnd, w1, r, -, -, hent, -⟩, -⟩ :=
+    walk_chunk_cursor ht rfl hw.out_none hwc
+  obtain ⟨exp, -, hx⟩ := check_x86_entries_spec hent
+  obtain ⟨w0, en0, si0, w2, si2, en2, hxe'⟩ := hx fi (Nat.zero_le _) (by simpa using hi)
+  exact x86_entry_stub hxe' hf hcf hxe hn (by omega) htext
+
 end BeamcProofs.Sim.VerifyLocalX86

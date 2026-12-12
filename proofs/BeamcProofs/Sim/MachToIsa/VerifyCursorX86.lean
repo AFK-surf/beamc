@@ -1016,10 +1016,10 @@ theorem walk_chunk_cursor {prog : mach.PhysMachProgram} {out : encode.CompiledPr
         lbs.val[fi.val]? = some (Cs fi.val 0).label_base) ∧
       (0 < n.val → (Ws 0 0).pend.branches.val = []) ∧
       (∀ i, i + 1 < n.val → Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) ∧
-      (∃ (wEnd w1 : encode.verify.Walk) (r : _),
+      (∃ (wEnd w1 : encode.verify.Walk) (r : encode.verify.Entries),
         (0 < n.val → wEnd = Ws (n.val - 1) (stepsLen wit.steps.val (n.val - 1))) ∧
         (n.val = 0 → wEnd.pend.branches.val = []) ∧
-        encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize n = ok (r, w1) ∧
+        encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize n = ok (.Ok r, w1) ∧
         val.w.pend = w1.pend) ∧
       (∀ e ∈ val.o.step_at.val,
         GoodCurX86 prog out wit.prims pre (alloc.vec.Vec.deref wit.steps) Cs 0 e) ∧
@@ -1423,13 +1423,13 @@ theorem verify_encoded_layout_chunk {prog : mach.PhysMachProgram}
           (Ws fi.val) (Cs fi.val)) ∧
       (0 < prog.functions.val.length → (Ws 0 0).pend.branches.val = []) ∧
       (∀ i, i + 1 < prog.functions.val.length → Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) ∧
-      (∃ (wEnd w1 : encode.verify.Walk) (r : _),
+      (∃ (wEnd w1 : encode.verify.Walk) (r : encode.verify.Entries),
         (0 < prog.functions.val.length →
           wEnd = Ws (prog.functions.val.length - 1)
             (stepsLen wit.steps.val (prog.functions.val.length - 1))) ∧
         (prog.functions.val.length = 0 → wEnd.pend.branches.val = []) ∧
         encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize
-          (alloc.vec.Vec.len prog.functions) = ok (r, w1) ∧
+          (alloc.vec.Vec.len prog.functions) = ok (.Ok r, w1) ∧
         val.w.pend = w1.pend) ∧
       ∀ (fi : Std.Usize) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
         (st : encode.verify.Step), wit.steps.val[fi.val]? = some v → v.val[j]? = some st →
