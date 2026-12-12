@@ -1731,10 +1731,85 @@ theorem moves_end_ok {ops : Slice mach.MachOp} {k : Usize} {e : Usize}
   have := moves_end_loop_ok _ k true e rfl h
   simpa using this
 
+/-- The per-position test of `movesOkB`. -/
+def moveAt (arch : Arch) (frame save : Nat) (ops : List mach.MachOp) (k : Nat) : Bool :=
+  match ops[k]? with
+  | some op => moveOkB arch frame save op
+  | none => false
+
+theorem moves_ok_loop_ok (ar : ArchRel x.a arch) {tt : Usize} :
+    ∀ n (i : Usize) (ok1 r : Bool), tt.val - i.val = n →
+      mach_verify.cert.Fx.moves_ok_loop x.a x.f x.mf.id x.mf.mod_atom x.mf.fun_atom x.mf.arity
+        x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels x.mf.ops
+        x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims x.frame
+        x.save x.label_at x.block_row x.cert tt i ok1 = .ok r →
+      r = (ok1 && (List.range (tt.val - i.val)).all
+        (fun k => moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + k))) := by
+  intro n
+  induction n with
+  | zero =>
+    intro i ok1 r hn h
+    rw [mach_verify.cert.Fx.moves_ok_loop] at h
+    split at h
+    · split at h
+      · rename_i _ hi; have : i.val < tt.val := (UScalar.lt_equiv _ _).mp hi
+        omega
+      · have e := (Result.ok_injective h).symm; rw [e, hn]; simp
+    · have e := (Result.ok_injective h).symm; rw [e]; simp_all
+  | succ n ih =>
+    intro i ok1 r hn h
+    rw [mach_verify.cert.Fx.moves_ok_loop] at h
+    split at h
+    · rename_i hok
+      split at h
+      · rename_i hi
+        obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨hil, hmo'⟩ := vidx_ok _ _ _ hmo
+        obtain ⟨bm, hbm, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hbm' : mach_verify.cert.Fx.move_ok x mo = ok bm := hbm
+        have hm := move_ok_ok ar hbm'
+        obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hi2v := add1_ok _ _ hi2
+        have r' := ih i2 ok2 r (by omega) h
+        rw [r', hi2v, hn, List.range_succ_eq_map, List.all_cons, List.all_map]
+        have head : moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + 0) = bm := by
+          simp only [moveAt, Nat.add_zero, List.getElem?_eq_getElem hil, ← hmo', hm]
+        rw [head, hok]
+        have tail : ((List.range n).all
+            ((fun k => moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + k)) ∘ Nat.succ)) =
+            (List.range (tt.val - (i.val + 1))).all
+              (fun k => moveAt arch x.frame.val x.save.val x.mf.ops.val (i.val + 1 + k)) := by
+          rw [show tt.val - (i.val + 1) = n by omega]
+          congr 1
+          funext k
+          simp only [Function.comp, Nat.add_succ, Nat.succ_add]
+        rw [tail]
+        split at hok2
+        · rename_i t
+          have e := (Result.ok_injective hok2).symm; rw [e, t]; simp [hok]
+        · rename_i t
+          have e := (Result.ok_injective hok2).symm; rw [e]
+          have : bm = false := by simpa using t
+          rw [this]; simp
+      · rename_i hi
+        have : ¬ i.val < tt.val := fun q => hi ((UScalar.lt_equiv _ _).mpr q)
+        omega
+    · rename_i hok
+      have e := (Result.ok_injective h).symm; rw [e]
+      have : ok1 = false := by simpa using hok
+      rw [this]; simp
+
 theorem moves_ok_ok (ar : ArchRel x.a arch) {a b : Usize} {r : Bool}
     (h : mach_verify.cert.Fx.moves_ok x a b = .ok r) :
     r = (absFx x arch).movesOk a.val b.val := by
-  sorry
+  unfold mach_verify.cert.Fx.moves_ok at h
+  dsimp only at h
+  have := moves_ok_loop_ok ar _ a _ r rfl h
+  rw [this]
+  show _ = movesOkB arch x.frame.val x.save.val x.mf.ops.val a.val b.val
+  unfold movesOkB
+  congr 1
 
 theorem msrc_ok (ar : ArchRel x.a arch) {a b : Usize} {l s : RSrc}
     (h : mach_verify.cert.Fx.msrc x a b l = .ok s) :
