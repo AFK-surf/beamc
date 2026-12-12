@@ -139,6 +139,7 @@ theorem x86_rule_prim_emit {f : mach.PhysMachFunction} {s : encode.verify.Step}
       (UScalar.cast .Usize s.first) = ok (.PrimDesc d l) := vec_index_at f.ops _ _ (by simpa using hop)
   unfold encode.verify.x86_rule at hr
   rw [if_neg (by rw [hk]; unfold encode.verify.STEP_PRIM encode.verify.STEP_OP; decide),
+    if_neg (by rw [hk]; unfold encode.verify.STEP_PRIM encode.verify.STEP_GROW_CALL; decide),
     if_neg (by rw [hk]; unfold encode.verify.STEP_PRIM encode.verify.STEP_SITES; decide), if_pos hk] at hr
   unfold encode.verify.x86_rule_prim at hr
   simp only [lift, bind_ok, hix] at hr

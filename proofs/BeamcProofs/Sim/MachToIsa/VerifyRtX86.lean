@@ -175,6 +175,7 @@ theorem x86_rule_rt_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
       (UScalar.cast .Usize s.first) = ok (.CallRt sym sp) := vec_index_at f.ops _ _ (by simpa using hop)
   unfold encode.verify.x86_rule at hr
   rw [if_neg (by rw [hrt]; simp [encode.verify.STEP_RT, encode.verify.STEP_OP]),
+    if_neg (by rw [hrt]; simp [encode.verify.STEP_RT, encode.verify.STEP_GROW_CALL]),
     if_neg (by rw [hrt]; simp [encode.verify.STEP_RT, encode.verify.STEP_SITES]),
     if_neg (by rw [hrt]; simp [encode.verify.STEP_RT, encode.verify.STEP_PRIM]),
     if_pos hrt] at hr
