@@ -12,7 +12,6 @@ stack bounds, `ret` / `Guard`) is B4's.
 | `FrameEnter frame` | `x86_frameEnter_edge` | `frameEnter` |
 | `FrameExit frame` | `x86_frameExit_edge` | `frameExit` |
 | `Ret` | `x86_ret_edge` / `x86_retTop_edge` | `ret` / `retTop` |
-| `TailJmpInd r` | `x86_tailInd_edge` | `tailInd` |
 | `Trap` | `x86_trap_edge` | `trap` (and `x86LTSR` has no step) |
 | Return site: `jmp stub` + `MovRI r0 19` | `x86_returnSite_movRI_edge` | `localOp` (the `jmp` is in-block stutter) |
 
@@ -114,21 +113,6 @@ theorem x86_retTop_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : 
   obtain ⟨x', hrunx, hpc, hret⟩ := x86_retTop_machEv code x ms.m hb hm.2
   have hraOf : raOf Arch.x86 ms.m = prog.entryRet := hra
   exact ⟨x', hfree.lift hrunx, by rw [hpc, hraOf], hret, MachEvStep.retTop hrun hop hfr hraOf⟩
-
-theorem x86_tailInd_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Runtime W}
-    {ms : State W} {x : X86St} {code : List Std.U8} {relocs : List Reloc} {r : Std.U8} {f : Nat}
-    {bs : List Std.U8} (hrun : ms.outcome = .running)
-    (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r)) (hr16 : r.val < 16)
-    (hfun : prog.funcAt (ms.m.regs r.val) = some f) (hlt : f < prog.funcs.length)
-    (hb : X86BytesAt code x.pc bs)
-    (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
-    (hm : x86Match x.pc ms.m x) (hfree : X86PathFree code relocs x) :
-    ∃ x' m', Star (x86LTSR code relocs) x [] x' ∧ x86Match (ms.m.regs r.val).toNat m' x' ∧
-      MachEvStep Arch.x86 abi prog tbl runtime ms []
-        { ms with m := m', func := f, entered := false } := by
-  obtain ⟨x', m', hrunx, hpc, -, hpost, hrel⟩ :=
-    x86_tailJmpInd_machEv code x ms.m r hr16 bs (prog.consts f) hb hd hm.2
-  exact ⟨x', m', hfree.lift hrunx, ⟨hpc, hrel⟩, MachEvStep.tailInd hrun hop hfun hlt hpost⟩
 
 /-- `Trap`: the fault edge, and no `x86LTSR` step at `ud2`. -/
 theorem x86_trap_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Runtime W}

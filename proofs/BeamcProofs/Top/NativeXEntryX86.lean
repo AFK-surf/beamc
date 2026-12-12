@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.MachToIsa.X86LocalCheck
 import BeamcProofs.Sim.MachToIsa.X86RunWithin
 import BeamcProofs.Sim.MachToIsa.X86CallEmit
+import BeamcProofs.Sim.MachEvXEntry
 
 /-!
 # The x-entry stub on x86-64 (MACHEV-XENTRY-ARGS)
@@ -96,5 +97,58 @@ theorem xentry_run {code : List Std.U8} (stub : List (List Std.U8 × Std.U8 × S
   have run2 := x86_within_one hj (decode_jmp32 de) ex notNan (by rw [jmp32Bytes_length]; omega)
   rw [jmp32Bytes_length, pc1] at run2
   exact ⟨y, RunWithin.append run1 run2 (by omega) (by omega), rfl, rel1⟩
+
+open BeamcProofs.Sim.MachEv in
+/-- The registers after loading `cArgs[i]` from `x_regs[i]` for `i < n`. -/
+theorem xentryRegs_succ (xWords : Nat → BitVec 64) (m : MState) {n : Nat} (hn : n < 6) :
+    Function.update (xentryState Arch.x86 xWords n m).regs (Arch.x86.cArgs.getD n 0) (xWords n) =
+      (xentryState Arch.x86 xWords (n + 1) m).regs := by
+  have nd : Arch.x86.cArgs.Nodup := x86_cArgs_nodup
+  have hlen : n < Arch.x86.cArgs.length := by simp [Arch.x86]; omega
+  have htake : Arch.x86.cArgs.take (n + 1) = Arch.x86.cArgs.take n ++ [Arch.x86.cArgs.getD n 0] := by
+    rw [List.take_succ, List.getElem?_eq_getElem hlen]
+    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen]
+  have notIn : Arch.x86.cArgs.getD n 0 ∉ Arch.x86.cArgs.take n := by
+    have h := nd.sublist (List.take_sublist (n + 1) _)
+    rw [htake, List.nodup_append] at h
+    intro hm; exact h.2.2 _ hm _ (List.mem_singleton_self _) rfl
+  funext r
+  simp only [xentryState]
+  by_cases hr : r = Arch.x86.cArgs.getD n 0
+  · subst hr
+    rw [Function.update_self, if_pos (by rw [htake]; simp), htake,
+      List.idxOf_append_of_notMem notIn]
+    simp [Nat.min_eq_left hlen.le]
+  · rw [Function.update_of_ne hr, htake]
+    by_cases hm : r ∈ Arch.x86.cArgs.take n
+    · rw [if_pos hm, if_pos (List.mem_append_left _ hm), List.idxOf_append_of_mem hm]
+    · rw [if_neg hm, if_neg (by rw [List.mem_append, List.mem_singleton]; rintro (h | h); exact hm h; exact hr h)]
+
+open BeamcProofs.Sim.MachEv in
+/-- **The stub's loads are `XEntryPost`'s post-state**: loading `cArgs[i]` from
+`[r15 + off i]` (`off i` the `ctx` offset of `x_regs[i]`) for `i < n` gives `xentryState`. -/
+theorem loads_xentryState (regOf : Nat → Std.U8) (off : Nat → Std.I32) (xWords : Nat → BitVec 64) :
+    ∀ n, n ≤ 6 → (∀ i < n, (regOf i).val = Arch.x86.cArgs.getD i 0) → ∀ m : MState,
+      (∀ i < n, m.mem.read64 (m.regs 15 + (off i).bv.signExtend 64) = xWords i) →
+      (List.range n).foldl (fun m i => effOp (.Load (regOf i) 15#u8 (off i)) m) m =
+        xentryState Arch.x86 xWords n m
+  | 0, _, _, m, _ => by
+    simp only [List.range_zero, List.foldl_nil, xentryState, List.take_zero, List.not_mem_nil,
+      if_false]
+  | n + 1, hn, hreg, m, hx => by
+    rw [List.range_succ, List.foldl_append,
+      loads_xentryState regOf off xWords n (by omega) (fun i hi => hreg i (by omega)) m
+        (fun i hi => hx i (by omega))]
+    simp only [List.foldl_cons, List.foldl_nil, effOp, MState.load64, MState.set, MState.addr]
+    have h15 : (xentryState Arch.x86 xWords n m).regs 15 = m.regs 15 := by
+      simp only [xentryState]
+      rw [if_neg]
+      intro h
+      have := List.mem_of_mem_take h
+      simp [Arch.x86] at this
+    have hmem : (xentryState Arch.x86 xWords n m).mem = m.mem := rfl
+    rw [show ((15#u8 : Std.U8).val) = 15 from rfl, h15, hmem, hx n (by omega), hreg n (by omega),
+      xentryRegs_succ xWords m (by omega)]
+    rfl
 
 end BeamcProofs.Top

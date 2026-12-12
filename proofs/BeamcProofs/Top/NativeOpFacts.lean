@@ -292,9 +292,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       FrameOk prog mask f fr)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none)
     (landing : prog.entryRet.toNat = ret)
-    (funcEntry : ∀ a f, prog.funcAt a = some f → ∃ de, X86BytesAt code a.toNat (jmp32Bytes de) ∧
-      x86Target a.toNat 5 de = some (opAddrOf prog f 0) ∧
-      X86PlainZone code relocs costs a.toNat (a.toNat + 1))
+    (funcEntry : ∀ a f, prog.funcAt a = some f → XEntryStub code relocs costs mabi prog a.toNat f)
     (regLt : ∀ f k r, (∃ n, prog.opAt f k = some (.CallInd r n)) ∨
       prog.opAt f k = some (.TailJmpInd r) → r.val < 16)
     (rtCallAt : ∀ f k s n, prog.opAt f k = some (.CallRt s n) →
