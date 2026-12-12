@@ -629,10 +629,66 @@ theorem const_dst_ok {ins : ssa.SsaInstr} {o : Option ssa.ValId}
     (h : mach_verify.cert.const_dst ins = .ok o) : o = constDst ins := by
   cases ins <;> (simp only [mach_verify.cert.const_dst, ok.injEq] at h; subst h; rfl)
 
+theorem index_of_loop_ok {vs : Slice ssa.ValId} {v : U32} (small : vs.val.length < 4294967295) :
+    ∀ n (i : Usize) (pos r : U32), vs.val.length - i.val = n →
+      mach_verify.cert.index_of_loop vs v i pos = .ok r →
+      opt r.val = (opt pos.val).or
+        (((vs.val.drop i.val).findIdx? (fun q => q.val == v.val)).map (· + i.val)) := by
+  intro n
+  induction n with
+  | zero =>
+    intro i pos r hn h
+    rw [mach_verify.cert.index_of_loop] at h
+    split at h
+    · rename_i hi; have : i.val < vs.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; subst h'
+      rw [List.drop_eq_nil_of_le (by omega)]; simp
+  | succ n ih =>
+    intro i pos r hn h
+    rw [mach_verify.cert.index_of_loop] at h
+    split at h
+    · rename_i hi
+      have hi' : i.val < vs.val.length := by simpa [Slice.len] using hi
+      obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, hvi'⟩ := sidx_ok _ _ _ hvi
+      obtain ⟨pos1, hpos1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi2v := add1_ok _ _ hi2
+      have r' := ih i2 pos1 r (by omega) h
+      rw [r', hi2v, List.drop_eq_getElem_cons hi', List.findIdx?_cons, ← hvi']
+      split at hpos1
+      · rename_i e
+        have ev : vi.val = v.val := by rw [e]
+        split at hpos1
+        · rename_i ea
+          have h1 := (Result.ok_injective hpos1).symm; subst h1
+          have eav : pos.val = NONE := by rw [ea, none_val]
+          have cv : (UScalar.cast .U32 i).val = i.val := by
+            rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega
+          simp [opt, eav, cv, ev, NONE]
+          omega
+        · rename_i ea
+          have h1 := (Result.ok_injective hpos1).symm; subst pos1
+          have eav : pos.val ≠ NONE := fun q => ea (UScalar.eq_of_val_eq (by rw [q, none_val]))
+          simp [opt, eav]
+      · rename_i e
+        have h1 := (Result.ok_injective hpos1).symm; subst pos1
+        have ev : ¬ vi.val = v.val := fun q => e (UScalar.eq_of_val_eq q)
+        simp only [beq_iff_eq, ev, Bool.false_eq_true, if_false, decide_false, Option.map_map]
+        congr 2
+        funext q
+        simp only [Function.comp_apply]
+        omega
+    · rename_i hi; have : ¬ i.val < vs.val.length := by simpa [Slice.len] using hi
+      omega
+
 theorem index_of_ok {vs : Slice ssa.ValId} {v : U32} {n : U32}
     (small : vs.val.length < 4294967295) (h : mach_verify.cert.index_of vs v = .ok n) :
     opt n.val = indexOf vs.val v := by
-  sorry
+  unfold mach_verify.cert.index_of at h
+  rw [index_of_loop_ok small _ 0#usize _ n rfl h, none_val]
+  simp [opt, indexOf]
 
 theorem contains_val_loop_ok {vs : Slice ssa.ValId} {v : U32} :
     ∀ n (i : Usize) (found b : Bool), vs.val.length - i.val = n →
