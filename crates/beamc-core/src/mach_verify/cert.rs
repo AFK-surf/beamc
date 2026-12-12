@@ -988,7 +988,11 @@ fn jump_row(fx: &Fx, i: usize, target: usize, args: &[ValId]) -> Result<(), u16>
     if target >= fx.f.blocks.len() {
         return Err(10);
     }
-    if fx.f.blocks[target].params.len() != args.len() || !nodup(&fx.f.blocks[target].params) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if fx.f.blocks[target].params.len() != args.len()
+        || fx.f.blocks[target].params.len() >= NONE as usize
+        || !nodup(&fx.f.blocks[target].params)
+    {
         return Err(11);
     }
     // `Forall₂` typed edge: each argument has its parameter's type.
