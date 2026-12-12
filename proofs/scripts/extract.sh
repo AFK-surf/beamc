@@ -492,7 +492,8 @@ extract_attach() {
 }
 
 # `compile_program_with` (the orchestration of `compile_program`) and `build_mode::CERTIFIED_BUILD`:
-# its stage calls and the `Clone` impls of the SSA types the certified re-check copies are
+# its stage calls (including the encoding validator `verify_encoded_layout`, the export-table
+# lookup `export_table_offset` and `link_reflection`, translated by the verify and attach slices) and the `Clone` impls of the SSA types the certified re-check copies are
 # `--opaque` and resolved by `BeamcCore/Orch/FunsExternal.lean` to the existing translations;
 # `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
 extract_orch() {
@@ -514,6 +515,9 @@ extract_orch() {
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
     --opaque crate::mach::select_and_validate_with_external \
+    --opaque crate::encode::verify::verify_encoded_layout \
+    --opaque crate::encode::verify::export_table_offset \
+    --opaque crate::module_reflection::link_reflection \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
@@ -612,7 +616,7 @@ extract_mach() {
 extract_verify() {
   local raw="$WORK/out-verify" llbc="$WORK/verify.llbc" log="$WORK/verify.log"
   local generated="$WORK/verify" dst="$HERE/BeamcCore/Verify" item
-  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
+  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::export_table_offset)
   while IFS= read -r item; do args+=(--opaque "$item"); done < <(
     awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
       "$REPO/scripts/check-verify-extractable.sh")

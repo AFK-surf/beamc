@@ -99,6 +99,9 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   rechecked : certified mode = true → BeamcCore.Orch.recheck_lowered st.low = ok (.Ok ())
   selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
     ok (.Ok st.mach)
+  /-- The selected program's atom table is the lifted program's, name by name (the orchestration
+  checks it, fail closed, before `finish_checked`). -/
+  atoms : st.mach.atom_table.val = st.core.atom_table.val
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
@@ -169,9 +172,14 @@ structure Production where
   Ends : Type
   /-- The production ends of `compile_program_with`: `record` keeps a module's reflection
   (`ModuleReflection::from_parts`), `extra_external` is `module_reflection::reflected_fun_ids_for_low`,
-  `finish` is `encode::encode_program` followed by `module_reflection::attach`, its output read as
-  an `Image`. Not extracted: `META-EXTRACT-ENCODE`. -/
-  ends : BeamcCore.Orch.PipelineEnds Ends Image
+  `encode` is `encode::encode_program_witness` and `reflection` is
+  `module_reflection::reflection_parts`. Untrusted: `compile_program_with` validates their
+  encoding itself (`finish_checked`: `verify_encoded_layout`) and links their reflection table
+  itself (`link_reflection`), both extracted. -/
+  ends : BeamcCore.Orch.PipelineEnds Ends
+  /-- The validated `CompiledProgram` (`finish_checked`'s output) read as an `Image`. Workflow A /
+  V5 replace it by `Image.ofCompiled` of its tables (D2, 12-13). -/
+  image : BeamcCore.Verify.encode.CompiledProgram → Image
   /-- `ProductionEnds` before the first module (no reflection recorded). -/
   ends0 : Ends
   /-- The driver's module order: after decoding, `beamc-driver` sorts the input modules by name
@@ -202,8 +210,18 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
     (raw : List (Slice Std.U8)) (target : Target) (witness : witness.ProgramWitness) :
     Option Image :=
   open Classical in
-  if h : ∃ img e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
-      mode prod.ends0 = ok (.Ok img, e) then some h.choose else none
+  if h : ∃ out e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
+      mode prod.ends0 = ok (.Ok out, e) then some (prod.image h.choose) else none
+
+/-- The end of a `compile_program_with` run at the production ends, from the ends' state `eR`
+after every module: `finish_checked` (the ends' encoding of `mach`, validated by the extracted
+`verify_encoded_layout`, and the reflection table linked by the extracted `link_reflection`)
+returned `out`, and `img` is `out` read as an `Image`. -/
+def Production.Finished (prod : Production) (eR : prod.Ends)
+    (mach : BeamcCore.Mach.mach.PhysMachProgram) (target : Target) (img : Image) (e1 : prod.Ends) :
+    Prop :=
+  ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target = ok (.Ok out, e1) ∧
+    img = prod.image out
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
 def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=

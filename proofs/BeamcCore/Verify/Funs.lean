@@ -28688,4 +28688,20 @@ def encode.verify.verify_encoded_sites
     ok (core.result.Result.Ok reds)
   | core.result.Result.Err ce => ok (core.result.Result.Err ce)
 
+/-- [beamc_core::encode::verify::export_table_offset]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.export_table_offset
+  (out : encode.CompiledProgram) : Result (Option Std.Usize) := do
+  let i ← encode.verify.next_symbol out 0#usize beamc_core.abi.SYM_EXPORT_TABLE
+  let i1 := alloc.vec.Vec.len out.symbols
+  if i < i1
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols i
+    let i2 ← lift (UScalar.cast .Usize ds.offset)
+    ok (some i2)
+  else ok none
+
 end BeamcCore.Verify
