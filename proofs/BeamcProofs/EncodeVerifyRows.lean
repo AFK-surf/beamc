@@ -15,7 +15,7 @@ set_option maxHeartbeats 1000000
 namespace BeamcProofs.EncodeVerify.Rows
 
 open BeamcCore.Verify
-open BeamcProofs.Top.Orch (bind_eq_ok loop_ind add1_ok)
+open BeamcProofs.Top.Orch (bind_eq_ok loop_ind add1_ok branch_ok branch_err residual_err)
 
 /-- Byte `x` of `.text` is in function `f`'s range. -/
 def InRange (f : encode.CompiledFunc) (x : Nat) : Prop :=
@@ -386,7 +386,7 @@ theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
           have hrk : r.val = i1.val + 1 := by omega
           have e1 : rows.val[i1.val] = a := hav.symm
           have e2 : rows.val[i1.val + 1] = b := by
-            rw [hbv]; congr 1; omega
+            rw [hbv]; congr 1 <;> omega
           rw [e1, e2]; exact hab
       · simp at hx
   · exact ⟨by simp, fun _ k _ hk => by simp at hk⟩
@@ -786,13 +786,13 @@ theorem expect_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encod
   obtain ⟨rows_ok, hrows, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨sm1, ln2, ok1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   refine ⟨any, needed, hsr, ?_, hfr'⟩
-  cases ok1
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
+  try dsimp only at h
   cases rows_ok
-  · simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
-  exact hrows
+  · exfalso
+    cases ok1
+    · (first | (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | (simp only [Bool.false_eq_true, ↓reduceIte] at h; obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | simp_all)
+    · (first | (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | (simp only [Bool.false_eq_true, ↓reduceIte] at h; obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | simp_all)
+  · exact hrows
 
 /-- Entry `j` of function `fi`'s row of `safepoint_rows`: safepoint `j`'s pc
 `sp_pcs[sp_bases[fi] + j]` and whether its row is kept, `!any[j] || needed[j]`. -/
@@ -833,7 +833,7 @@ theorem safepoint_rows_inner (out : encode.CompiledProgram) (sp_pcs : Slice Std.
     (fun (y : Bool × alloc.vec.Vec (Std.U32 × Bool)) => y.2.val.length = v.val.length ∧
       (∀ j < v.val.length, RowAt sp_pcs.val sp_bases.val fi.val any.val needed.val y.2.val j) ∧
       (y.1 = false → (clash = false ∧ ∀ j < v.val.length, NoClash out y.2.val j)))
-    ?_ (clash, row, 0#usize) (clash', row') ?_ h rfl
+    ?_ (clash, row, 0#usize) (clash', row') ?_ h
   · rintro ⟨c, r, si⟩ ⟨hlen, hle, hrows, hnc⟩
     dsimp only at hlen hle hrows hnc
     simp only [encode.verify.meta.safepoint_rows_loop0_loop0.body]
@@ -894,11 +894,11 @@ theorem safepoint_rows_inner (out : encode.CompiledProgram) (sp_pcs : Slice Std.
             have hp' : sp_bases.val[fi.val].val + si.val < sp_pcs.val.length := by
               rw [← hi1v]; omega
             refine ⟨hi1l, hp', hbl, hb1l, ?_⟩
-            rw [← hlen, push_get_last]
-            have e1 : sp_pcs.val[sp_bases.val[fi.val].val + r.val.length] = pc := by
-              rw [hpcv]; congr 1; rw [hi2v, hi1v, hlen]
-            rw [hlen] at e1
-            rw [e1, ← hbv, ← hb1v]
+            have hget : ∀ x, (r.val ++ [x])[si.val]? = some x := fun x => by
+              rw [← hlen]; exact push_get_last
+            rw [hget]
+            subst hpcv hbv hb1v
+            simp only [hi2v, hi1v]
         · intro hc
           simp only [Bool.or_eq_false_iff] at hc
           obtain ⟨hc0, hc1⟩ := hc
@@ -942,11 +942,11 @@ theorem safepoint_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : en
       FnRow out sp_pcs.val sp_bases.val prog.functions.val[k] k rows.val[k].val := by
   unfold encode.verify.meta.safepoint_rows at h
   obtain ⟨⟨rows1, clash⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
   cases clash
   case true =>
-    simp only [↓reduceIte] at h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
-  simp only [Bool.false_eq_true, ↓reduceIte] at h
+    exfalso
+    (first | (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | (simp only [Bool.false_eq_true, ↓reduceIte] at h; obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | simp_all)
   have h' := Result.ok_injective h
   simp only [core.result.Result.Ok.injEq] at h'
   subst h'
@@ -983,7 +983,7 @@ theorem safepoint_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : en
         subst hy'
         have : ¬ fi.val < (alloc.vec.Vec.len prog.functions).val := hlt
         intro hc
-        exact ⟨by omega, hinv hc⟩
+        exact ⟨by dsimp only; omega, hinv hc⟩
     · intro x' hx
       by_cases hlt : fi < alloc.vec.Vec.len prog.functions
       · simp only [hlt, ↓reduceIte] at hx
@@ -1018,7 +1018,7 @@ theorem safepoint_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : en
             simp only [hpush]; simp
           rw [e]
           have hfk : prog.functions.val[rs.val.length] = f := by
-            rw [hfv]; congr 1; omega
+            rw [hfv]; congr 1 <;> omega
           rw [hfk]
           have hfi : fi.val = rs.val.length := hlen.symm
           rw [hfi] at hrr
