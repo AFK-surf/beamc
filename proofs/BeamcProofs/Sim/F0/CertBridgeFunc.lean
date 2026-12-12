@@ -371,4 +371,106 @@ theorem rows_covered (f : ssa.SsaFunction) :
       exact ⟨b, blk, by omega, hbk, k, hk, he⟩
     · exact ⟨B, _, by omega, hblk, i - blockPc f 0 B, by omega, by omega⟩
 
+/-- `nsaved`'s loop counts the csrs whose mask bit is set (`savedCsrs`). -/
+theorem nsaved_loop_ok {a : RArch} {mask : U8} (hlen : a.csrs.val.length ≤ 8) :
+    ∀ k (i : Usize) (n r : U64), a.csrs.val.length - i.val = k → i.val ≤ a.csrs.val.length →
+      mach_verify.cert.nsaved_loop a mask i n = .ok r →
+      r.val = n.val + (savedCsrs ((a.csrs.val.map (·.val)).drop i.val) (mask.val / 2 ^ i.val)).length := by
+  intro k
+  induction k with
+  | zero =>
+    intro i n r hk hi h
+    rw [mach_verify.cert.nsaved_loop.eq_def] at h
+    try dsimp only at h
+    split at h
+    · rename_i hlt; have : i.val < a.csrs.val.length := by simpa [alloc.vec.Vec.len] using hlt
+      omega
+    · cases Result.ok_injective h
+      rw [List.drop_eq_nil_of_le (by simp; omega)]
+      simp [savedCsrs]
+  | succ k ih =>
+    intro i n r hk hi h
+    rw [mach_verify.cert.nsaved_loop.eq_def] at h
+    try dsimp only at h
+    split at h
+    · rename_i hlt
+      have hlt' : i.val < a.csrs.val.length := by simpa [alloc.vec.Vec.len] using hlt
+      have h8 : i < 8#usize := by
+        have : i.val < 8 := by omega
+        exact (UScalar.lt_equiv _ _).mpr (by simpa using this)
+      rw [if_pos h8] at h
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨v, hv, hvp⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+        (U8.ShiftRight_spec mask i (by first | omega | (simp; omega)))
+      rw [hv] at hi2
+      have e2 := Result.ok_injective hi2
+      subst e2
+      simp only [lift, bind_ok] at h
+      obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi4v := add1_ok _ _ hi4
+      have hr := ih i4 n1 r (by omega) (by omega) h
+      rw [hr, hi4v]
+      have hbit : ((v &&& 1#u8) = 1#u8) ↔ (mask.val / 2 ^ i.val) % 2 = 1 := by
+        rw [UScalar.eq_equiv, UScalar.val_and, hvp.1, Nat.shiftRight_eq_div_pow]
+        show mask.val / 2 ^ i.val &&& 1 = 1 ↔ _
+        rw [Nat.and_one_is_mod]
+      rw [List.drop_eq_getElem_cons (i := i.val) (by simpa using hlt'), savedCsrs]
+      have hdiv : mask.val / 2 ^ i.val / 2 = mask.val / 2 ^ (i.val + 1) := by
+        rw [Nat.div_div_eq_div_mul, Nat.pow_succ]
+      rw [hdiv]
+      by_cases hb : (v &&& 1#u8) = 1#u8
+      · rw [if_pos hb] at hn1
+        have := (uadd_val hn1).1
+        rw [if_pos (hbit.mp hb)]
+        simp [this]; omega
+      · rw [if_neg hb] at hn1
+        cases Result.ok_injective hn1
+        rw [if_neg (fun q => hb (hbit.mpr q))]
+        simp
+    · rename_i hlt; have : ¬ i.val < a.csrs.val.length := by simpa [alloc.vec.Vec.len] using hlt
+      omega
+
+/-- **`save_bytes`** is `saveBytes` of a program whose `savedCsrMask` is the function's mask. -/
+theorem save_bytes_ok {a : RArch} {arch : Arch} (ar : ArchRel a arch) (hlen : a.csrs.val.length ≤ 8)
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {P : Prog} {g : Nat}
+    (hmask : P.savedCsrMask g = mf.saved_csr_mask.val) {s : U64}
+    (h : mach_verify.cert.save_bytes a mf = .ok s) : s.val = saveBytes arch P g := by
+  unfold mach_verify.cert.save_bytes at h
+  obtain ⟨lr, hlr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hnv := nsaved_loop_ok (mask := mf.saved_csr_mask) hlen _ 0#usize 0#u64 n rfl (by simp) hn
+  have hi1v := (uadd_val hi1).1
+  have hlrv : lr.val = if arch.lr.isSome then 1 else 0 := by
+    rw [← ar.lr]
+    split at hlr <;> (cases Result.ok_injective hlr; simp_all)
+  have h' : UScalar.mul 8#u64 i1 = ok s := h
+  have e := UScalar.mul_equiv (8#u64) i1
+  rw [h'] at e
+  have hs : s.val = 8 * i1.val := by have := e.2.1; simpa using this
+  unfold saveBytes Prog.saved
+  rw [hs, hi1v, hnv, hlrv, hmask, ← ar.csrs]
+  simp
+
+/-- **`frame_fits`** answering `true`. -/
+theorem frame_fits_ok {frame save : U64} (h : mach_verify.cert.frame_fits frame save = .ok true) :
+    frame.val = 0 ∨ (save.val ≤ frame.val ∧ frame.val < 2 ^ 31) := by
+  unfold mach_verify.cert.frame_fits at h
+  by_cases h0 : frame = 0#u64
+  · left; rw [h0]; rfl
+  rw [if_neg h0] at h
+  by_cases hs : save ≤ frame
+  · rw [if_pos hs] at h
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hiv : i.val = 2 ^ 31 := by
+      have e : (1#u64 <<< 31#i32 : Result U64) = ok 2147483648#u64 := by rfl
+      rw [e] at hi; cases Result.ok_injective hi; rfl
+    have hlt := Result.ok_injective h
+    right
+    refine ⟨(UScalar.le_equiv _ _).mp hs, ?_⟩
+    rw [← hiv]
+    exact (UScalar.lt_equiv _ _).mp (by simpa using hlt.symm)
+  · rw [if_neg hs] at h; exact absurd (Result.ok_injective h) (by decide)
+
 end BeamcProofs.Sim.F0.CertBridge
