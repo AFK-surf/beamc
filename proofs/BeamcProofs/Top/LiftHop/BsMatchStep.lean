@@ -268,4 +268,58 @@ theorem prim1_shape {state after : FnLift} {op : ssa.PrimOp} {args : alloc.vec.V
   · rw [updated, sameBlocks]
     simp [inside]
 
+/-- **Where a command that keeps its row lands.** After the command under the cursor (lifted to
+`next`, cursor `k'`) appended rows to the piece's row and kept it active, the pair is on the next
+piece if commands remain, else on the next bytecode in the same row. -/
+theorem MatchPiecePlacement.land {core : ssa.SsaProgram} {s t s' t' : Frame}
+    (piece : MatchPiecePlacement core s t) {stop : Usize}
+    (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop) {k' : Usize} {next : FnLift} {nextRow : ssa.SsaBlock}
+    (commandRun : FnLift.lift_bs_match_command piece.state piece.site.lifted.input piece.commands piece.cursor
+      piece.context piece.fail piece.site.bytecode = ok (.Ok k', next))
+    (active : next.cur = some piece.current)
+    (nextAt : next.blocks.val[piece.current.val]? = some nextRow)
+    (grows : piece.prefixRow.instrs.val <+: nextRow.instrs.val)
+    (sourcePoint : s'.point = { s.point with pc := s.point.pc + 1 })
+    (targetPc : t'.point =
+      { t.point with pc := t.point.pc + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length) })
+    (registers : LiftFrame.RegistersAgree next piece.site.entry.params.val s'.regs t'.regs)
+    (registerWidth : LiftFrame.RegistersSized next)
+    (handlers : FrameHandlersAgree piece.site.context next s' t')
+    (snapshot : s'.regs 2048 = t'.regs (CoreToFullSsa.slot piece.site.entry.params.val piece.context))
+    (lastPc : piece.site.context.offsets[piece.site.bytecode.val + 1]? = some (s.point.pc + 1) ∨
+      k'.val < piece.commands.val.length) :
+    FrameSite core s' t' ∨ PendingPieces core s' t' := by
+  obtain ⟨k'', next', after, r, k, commandRun', rest, past, dispatch⟩ := piece.next_command stopAt within
+  rw [commandRun] at commandRun'
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective commandRun')
+  cases sameCursor
+  by_cases more : k'.val < piece.commands.val.length
+  · right
+    have later : nextRow.instrs.val <+: piece.original.instrs.val := by
+      obtain ⟨index, _, emission⟩ :=
+        piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+      obtain ⟨mid, midAt, _, rowMid⟩ := rest.grows.rows.1 _ _ nextAt
+      obtain ⟨final, finalAt, _, midFinal⟩ := (piece.site.lifted.emitsIn_retained emission).1 _ _ midAt
+      obtain rfl := Option.some.inj (piece.originalAt.symm.trans finalAt)
+      exact rowMid.trans midFinal
+    exact .matchPiece (piece.nextPiece commandRun more
+      (by rw [sourcePoint, piece.sourcePoint]; simp [Nat.add_assoc]) active nextAt grows later targetPc
+      registers registerWidth handlers snapshot)
+  · left
+    cases rest with
+    | cons inside _ _ => exact absurd inside more
+    | nil =>
+      have offsets : piece.site.context.offsets[piece.site.bytecode.val + 1]? = some s'.point.pc := by
+        rcases lastPc with known | early
+        · rw [sourcePoint]; exact known
+        · omega
+      obtain ⟨index, indexWidth, _⟩ :=
+        piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+      have indexEq : index.val = piece.site.bytecode.val + 1 := by simpa using indexWidth
+      exact ⟨piece.finish stopAt within dispatch (next := index) indexEq active nextAt grows
+        (by rw [indexEq]; exact offsets)
+        (by rw [sourcePoint, piece.sourcePoint]; exact piece.site.sourceMod)
+        targetPc registers registerWidth handlers⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
