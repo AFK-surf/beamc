@@ -121,4 +121,63 @@ theorem optimize_certified_keeps {prog q : ssa.SsaProgram} {w : witness.ProgramW
   cases Result.ok_injective h
   exact with_stats_keeps hrun
 
+/-- What the success branch of `optimize_certified` checked of its output `q`: the kept fields,
+well-formedness and `verify_code` on every function. -/
+structure Accepted (prog q : ssa.SsaProgram) : Prop where
+  keeps : Keeps prog q
+  wf : opt.wf.check_program q = ok (.Ok ())
+  verified : opt.verify_all q = ok true
+
+/-- **`optimize_certified_with_stats` either falls back to its input or passed its checks.** -/
+theorem with_stats_cases {prog q : ssa.SsaProgram} {st : opt.OptStats} {cs : opt.CertStats}
+    (h : opt.optimize_certified_with_stats prog = ok (q, st, cs)) : q = prog ∨ Accepted prog q := by
+  unfold opt.optimize_certified_with_stats at h
+  obtain ⟨st0, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨v, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [clone_program] at hp
+  cases Result.ok_injective hp
+  obtain ⟨⟨st1, v1, v2, v3, v4, v5, v6, v7, v8, v9⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  obtain ⟨hat, hlen, hex, hlit, hol, hrec⟩ :=
+    loop0_keeps prog ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ hl
+  dsimp only at hat hlen hex hlit hol hrec
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨valid, hvalid, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases valid with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨sp, hsp, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [clone_program] at hsp
+    cases Result.ok_injective hsp
+    cases Result.ok_injective h
+    exact .inl rfl
+  | true =>
+    simp only [↓reduceIte] at h
+    cases Result.ok_injective h
+    refine .inr ⟨⟨hat, hex, hlit, hol, hrec, hlen⟩, ?_, ?_⟩
+    · cases r with
+      | Ok u => cases u; exact hr
+      | Err e => simp at hvalid
+    · cases r with
+      | Ok u =>
+        obtain ⟨b, hb, hvalid⟩ := (bind_eq_ok _ _ _).mp hvalid
+        cases b with
+        | true => exact hb
+        | false => simp at hvalid
+      | Err e => simp at hvalid
+
+/-- **`optimize_certified` either returns its input or an output that passed its checks**: the
+fallback branch of `CERT-OPT` is `StageResumable.refl`. -/
+theorem optimize_certified_cases {prog q : ssa.SsaProgram} {w : witness.ProgramWitness}
+    (h : opt.optimize_certified prog w = ok (.Ok q)) : q = prog ∨ Accepted prog q := by
+  unfold opt.optimize_certified at h
+  obtain ⟨⟨q', st, cs⟩, hrun, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases Result.ok_injective h
+  exact with_stats_cases hrun
+
 end BeamcProofs.Opt.Extracted.CertifiedKeeps
