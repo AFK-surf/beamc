@@ -473,4 +473,66 @@ theorem frame_fits_ok {frame save : U64} (h : mach_verify.cert.frame_fits frame 
     exact (UScalar.lt_equiv _ _).mp (by simpa using hlt.symm)
   · rw [if_neg hs] at h; exact absurd (Result.ok_injective h) (by decide)
 
+/-- A block index of a vector is a `Usize`. -/
+theorem usize_of_lt {α} {v : alloc.vec.Vec α} {b : Nat} (hb : b < v.val.length) :
+    ∃ bu : Usize, bu.val = b := by
+  have := v.property
+  exact ⟨UScalar.ofNatCore b (by scalar_tac), UScalar.ofNatCore_val_eq _⟩
+
+/-- **`check_func_cert`'s verdict on its `Fx`**, from the facts each of its steps gives: the
+mirror's `checkFunc` holds. -/
+theorem checkFunc_of (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.LowProgram}
+    (hparams : ∀ sb ∈ x.f.blocks.val, sb.params.val.length < 4294967295)
+    (hsmall : x.mf.ops.val.length + 3 ≤ NONE)
+    (hne : x.f.blocks.val ≠ [])
+    (hbr : x.block_row.val.map (·.val) = (List.range x.f.blocks.val.length).map (blockPc x.f 0))
+    (hrows : x.cert.rows.val.length = blockPc x.f 0 x.f.blocks.val.length)
+    (hpar : x.frame.val = 0 ∨ (x.frame.val + arch.raPush) % 16 = 0)
+    (hfit : mach_verify.cert.frame_fits x.frame x.save = .ok true)
+    (hentry : mach_verify.cert.entry_cert x = .ok true)
+    (hblocks : ∀ b : Usize, b.val < x.f.blocks.val.length →
+      mach_verify.cert.check_block x prog b = .ok (.Ok ())) :
+    checkFunc (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa)) = true := by
+  have hbrow : ∀ b, b < x.f.blocks.val.length → x.block_row.val[b]?.map (·.val) = some (blockPc x.f 0 b) := by
+    intro b hb
+    rw [← List.getElem?_map, hbr, List.getElem?_map, List.getElem?_range hb]; rfl
+  -- every row is checked, so every row is ascending
+  have asc : RowsAscending x := by
+    intro r hr
+    obtain ⟨i, hi, hri⟩ := List.getElem_of_mem hr
+    have hi' : i < blockPc x.f 0 x.f.blocks.val.length := by rw [← hrows]; exact hi
+    obtain ⟨b, blk, hb, hblk, k, hk, hik⟩ := rows_covered x.f _ le_rfl i hi'
+    obtain ⟨bu, hbu⟩ := usize_of_lt hb
+    obtain ⟨blk', hblk', rows⟩ := check_block_ok (hblocks bu (by rw [hbu]; exact hb))
+    rw [hbu, hblk] at hblk'
+    cases Option.some.inj hblk'
+    obtain ⟨base, hbase, kk, ii, hkk, hii, hrow⟩ := rows k hk
+    have hbv : base.val = blockPc x.f 0 b := by
+      have := hbrow b hb
+      rw [← hbu, hbase] at this
+      simpa [hbu] using this
+    have hiv : ii.val = i := by rw [hii, hbv, hik]
+    exact check_row_asc (arch := arch) ar hrow r (by rw [hiv, List.getElem?_eq_getElem hi, hri])
+  unfold checkFunc
+  have hfit' := frame_fits_ok hfit
+  have hent := entry_cert_true ar (fun b0 hb0 => hparams b0 (List.mem_of_getElem? hb0)) hentry
+  have hall : (List.range (absFx x arch).f.blocks.val.length).all
+      (checkBlock (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa))) = true := by
+    rw [List.all_eq_true]
+    intro b hb
+    rw [List.mem_range] at hb
+    obtain ⟨bu, hbu⟩ := usize_of_lt (v := x.f.blocks) (by simpa using hb)
+    have := check_block_mirror (arch := arch) ar asc hparams hsmall (hblocks bu (by rw [hbu]; simpa using hb))
+    rw [hbu] at this
+    exact this
+  have e1 : decide ((absFx x arch).f.blocks.val ≠ []) = true := decide_eq_true hne
+  have e2 : decide ((absFx x arch).rows.length =
+      blockPc (absFx x arch).f 0 (absFx x arch).f.blocks.val.length) = true :=
+    decide_eq_true (by rw [absFx_rows, List.length_map, hrows]; rfl)
+  have e3 : decide ((absFx x arch).frame = 0 ∨
+      ((absFx x arch).frame + (absFx x arch).arch.raPush) % 16 = 0) = true := decide_eq_true hpar
+  have e4 : decide ((absFx x arch).frame = 0 ∨ ((absFx x arch).save ≤ (absFx x arch).frame ∧
+      (absFx x arch).frame < 2 ^ 31)) = true := decide_eq_true hfit'
+  rw [e1, e2, e3, e4, hent, hall]; rfl
+
 end BeamcProofs.Sim.F0.CertBridge
