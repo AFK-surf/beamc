@@ -373,6 +373,25 @@ theorem index_mut_post {α : Type} (items : alloc.vec.Vec α) (i : Usize) :
   obtain ⟨inside, read, stored⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ run
   exact ⟨by rw [List.getElem?_eq_getElem inside, read], stored⟩
 
+/-- TRIM shifts the Y bank in place: the register count stays. -/
+theorem lift_stack_loop_width {i n ny y : U32} {v out : alloc.vec.Vec (Option ssa.ValId)}
+    (run : FnLift.lift_stack_loop i v n ny y = ok out) : out.val.length = v.val.length := by
+  unfold FnLift.lift_stack_loop at run
+  refine post_loop (invariant := fun cursor => cursor.1.val.length = v.val.length)
+    (property := fun out => out.val.length = v.val.length) rfl ?_ _ run
+  rintro ⟨regs, y⟩ width
+  change regs.val.length = v.val.length at width
+  change Post (FnLift.lift_stack_loop.body i n ny regs y) _
+  unfold FnLift.lift_stack_loop.body
+  refine post_ite (fun _ => ?_) (fun _ => post_ok width)
+  simp only [lift, bind_ok]
+  refine post_pure fun _ => post_pure fun _ => post_bind (index_mut_post _ _) ?_
+  rintro ⟨_, put⟩ ⟨_, rfl⟩
+  refine post_pure fun _ => post_ok ?_
+  change (regs.set _ _).val.length = _
+  rw [alloc.vec.Vec.set_val_eq, List.length_set]
+  exact width
+
 /-- A terminator grows the rows, keeps their number, writes only the open row
 and clears the cursor. -/
 private theorem terminate_post (blocks : Slice ssa.SsaBlock) (current : Option U32) (term : ssa.SsaTerm) :
@@ -586,7 +605,8 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
         refine keeps_regs (by assumption) (by first
           | rfl
           | (simp only [alloc.vec.Vec.set_val_eq, List.length_set]; done)
-          | (simp only [alloc.vec.Vec.set_val_eq, List.length_set] at *; omega)) ?_
+          | (simp only [alloc.vec.Vec.set_val_eq, List.length_set] at *; omega)
+          | exact lift_stack_loop_width (by assumption)) ?_
         repeat first
           | refine Names.set ?_ (by omega)
           | refine Names.clear ?_
