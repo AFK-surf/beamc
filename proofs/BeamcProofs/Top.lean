@@ -155,6 +155,7 @@ import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.LiftHopF0Stops
 import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
+import BeamcProofs.Top.LiftHopF0Entry
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 
