@@ -123,12 +123,14 @@ the spill area it leaves is any). -/
 theorem enterStep_step {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {ops : List mach.MachOp} {u : MachEv.State W} {m' : MState} {ent : Bool}
     (running : u.outcome = .running) (hops : prog.funcs[u.func]? = some ops)
+    (fits : u.stackLo.toNat + prog.frameSize u.func ≤ (u.m.regs arch.spReg).toNat)
     (step : EnterStep arch prog ops u m' ent) :
     (m' = u.m ∧ ent = u.entered) ∨
       MachEvStep arch abi prog tbl runtime u [] { u with m := m', entered := ent } := by
   rcases step with ⟨-, rfl, rfl⟩ | ⟨hf, rfl, fr, hfr, hop, post⟩
   · exact .inl ⟨rfl, rfl⟩
-  · exact .inr (.frameEnter running (opAt_of hops hop) (by rw [hfr]; exact hf) post)
+  · exact .inr (.frameEnter running (opAt_of hops hop) (by rw [hfr]; exact hf) (by rw [hfr]; exact fits)
+      post)
 
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
   {s0 u : MachEv.State W} {fc : FuncCert}

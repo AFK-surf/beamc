@@ -70,7 +70,8 @@ immediate `n`. -/
 theorem rspImm_exec (op : mach.AluOp) (c : Std.U8) (hop : op = .Sub ∧ c = 236#u8 ∨ op = .Add ∧ c = 196#u8)
     (n : Nat) (hn : n < 2 ^ 31) (s : X86St) :
     ∃ i, decodeX86 ((rspImmBytes c n).map (·.bv)) = some i ∧
-      ExecX86 (rspImmBytes c n).length s i ((s.alu op 4 (BitVec.ofNat 64 n)).adv (rspImmBytes c n).length) := by
+      ExecX86 (rspImmBytes c n).length s i ((s.alu op 4 (BitVec.ofNat 64 n)).adv (rspImmBytes c n).length) ∧
+      i.pfx = 0 := by
   let x : Std.U32 := ⟨BitVec.ofNat 32 n⟩
   have hx : x.val = n := u32_of_small_val n (by omega)
   have hl : emptyEm.buf.val.length + 7 ≤ U32.max := by rw [emptyEm_len, u32_max_eq]; omega
@@ -83,7 +84,7 @@ theorem rspImm_exec (op : mach.AluOp) (c : Std.U8) (hop : op = .Sub ∧ c = 236#
   obtain ⟨bs, hbs, -, hdec⟩ := alu_ri_spec emptyEm op encode.x86_64.RSP (UScalar.hcast .I32 x) hmul hl
   have heq := emits_unique hbs hemit
   subst heq
-  refine ⟨_, hdec, ?_⟩
+  refine ⟨_, hdec, ?_, rfl⟩
   have himm := x86_immForm (UScalar.hcast .I32 x)
   rw [hcast_i32_bv, hx, sext_ofNat_small n hn] at himm
   have hrsp : (U8.bv encode.x86_64.RSP).setWidth 4 = 4 := by simp [encode.x86_64.RSP]
@@ -411,7 +412,7 @@ theorem x86_rspImm_run (code : List Std.U8) (op : mach.AluOp) (c : Std.U8)
     (hop : op = .Sub ∧ c = 236#u8 ∨ op = .Add ∧ c = 196#u8) (n : Nat) (hn : n < 2 ^ 31)
     (s : X86St) (hb : X86BytesAt code s.pc (rspImmBytes c n)) :
     Star (x86LTS code) s [] ((s.alu op 4 (BitVec.ofNat 64 n)).adv (rspImmBytes c n).length) := by
-  obtain ⟨i, hd, hx⟩ := rspImm_exec op c hop n hn s
+  obtain ⟨i, hd, hx, -⟩ := rspImm_exec op c hop n hn s
   exact x86_run_one hb hd hx
 
 theorem csrSaved_stack (m : Nat) : ∀ r ∈ x86CsrSaved m, StackReg r := by

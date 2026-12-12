@@ -188,7 +188,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     left
     simp only [decide_eq_false_iff_not, not_or] at hw
     exact ctxWordKeep f hf hw.1 hw.2
-  · intro a hin _
+  · intro _ a hin _
     right; left
     unfold InStack at hin
     simp only [Arch.x86] at hin
