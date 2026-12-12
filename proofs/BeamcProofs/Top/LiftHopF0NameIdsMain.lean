@@ -144,4 +144,73 @@ theorem name_ids_loop1_inv {names : Slice String} {order : alloc.vec.Vec U32}
         rw [idsEq, List.getElem?_set_self (by
           rw [inv.1]; exact below _ (List.mem_map.mpr ⟨_, List.getElem_mem hka, rfl⟩))]
 
+/-- **`name_ids` gives two positions the same id only if they hold the same name.** -/
+theorem name_ids_same {names : Slice String} {ids : alloc.vec.Vec U32}
+    (h : beam.keys.name_ids names = ok (some ids)) :
+    ∀ (x y : Nat) (v : U32), ids.val[x]? = some v → ids.val[y]? = some v → names.val[x]? = names.val[y]? := by
+  unfold beam.keys.name_ids at h
+  obtain ⟨order1, _, h⟩ := (bind_ok_iff _ _ _).mp h
+  obtain ⟨⟨sl, back⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
+  obtain ⟨s1, _, h⟩ := (bind_ok_iff _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_ok_iff _ _ _).mp h
+  split at h
+  · rename_i bTrue
+    subst bTrue
+    obtain ⟨ids0, hids0, h⟩ := (bind_ok_iff _ _ _).mp h
+    obtain ⟨ids1, hloop, h⟩ := (bind_ok_iff _ _ _).mp h
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    -- the order is a permutation of the positions
+    unfold beam.keys.is_name_order at hb
+    obtain ⟨seen, hseen, hb⟩ := (bind_ok_iff _ _ _).mp hb
+    have seenVal : seen.val = List.replicate names.val.length false := by
+      have := BeamcProofs.Frontend.of_spec (alloc.vec.Vec.resize_spec _ _ _ _ rfl) hseen
+      simpa [alloc.vec.Vec.new, List.resize, Slice.len_val] using this
+    let order := alloc.vec.Vec.deref (back s1)
+    by_cases hlenP : Slice.len order = Slice.len names
+    · simp only [order, hlenP, decide_true] at hb
+      have lenEq : order.val.length = names.val.length := by
+        have e := congrArg UScalar.val hlenP
+        simpa [Slice.len_val] using e
+      obtain ⟨seen', ⟨_, _, nodup, below⟩⟩ := name_order_loop _ seen 0#usize rfl hb
+        ⟨by rw [seenVal]; simp,
+         fun q b at' => by
+           rw [seenVal, List.getElem?_replicate] at at'
+           split at at'
+           · obtain rfl := Option.some.inj at'; simp
+           · simp at at',
+         by simp, by simp⟩
+      rw [List.take_length] at nodup below
+      have ids0Len : ids0.val.length = names.val.length := by
+        have := BeamcProofs.Frontend.of_spec (alloc.vec.Vec.resize_spec _ _ _ _ rfl) hids0
+        simpa [alloc.vec.Vec.new, List.resize, Slice.len_val] using congrArg List.length this
+      have inv := name_ids_loop1_inv (names := names) (order := back s1)
+        (by simpa [order] using nodup) (by simpa [order] using below) _ ids0 0#usize ids1 rfl hloop
+        ⟨ids0Len, fun j hj => absurd hj (Nat.not_lt_zero _)⟩
+      have cover : ∀ x, x < names.val.length → ∃ (j : Nat) (a : U32), (back s1).val[j]? = some a ∧ a.val = x := by
+        intro x xLt
+        have nd : ((back s1).val.map (·.val)).Nodup := by simpa [order] using nodup
+        have bl : ∀ v ∈ (back s1).val.map (·.val), v < names.val.length := by simpa [order] using below
+        have sub := nd.subperm (l₂ := List.range names.val.length) (fun v hv => List.mem_range.mpr (bl v hv))
+        have perm := sub.perm_of_length_le (by simp; simpa [order] using lenEq.ge)
+        obtain ⟨a, am, ax⟩ : ∃ a : U32, a ∈ (back s1).val ∧ a.val = x :=
+          List.mem_map.mp (perm.mem_iff.mpr (List.mem_range.mpr xLt))
+        obtain ⟨j, jAt⟩ := List.mem_iff_getElem?.mp am
+        exact ⟨j, a, jAt, ax⟩
+      intro x y v hx hy
+      have named : ∀ z : Nat, ids1.val[z]? = some v → names.val[z]? = names.val[v.val]? := by
+        intro z hz
+        have zLt : z < names.val.length := by
+          rw [← inv.1]; exact (List.getElem?_eq_some_iff.mp hz).1
+        obtain ⟨j, a, jAt, az⟩ := cover z zLt
+        obtain ⟨w, wAt, wName⟩ := inv.2 j (List.getElem?_eq_some_iff.mp jAt).1 a jAt
+        rw [az] at wAt wName
+        rw [hz] at wAt
+        obtain rfl := Option.some.inj wAt
+        exact wName.symm
+      rw [named x hx, named y hy]
+    · simp only [order, hlenP, decide_false] at hb
+      exact absurd (name_order_false hb) (by simp)
+  · simp at h
+
 end BeamcProofs.Frontend.NameIds
