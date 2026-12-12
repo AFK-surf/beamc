@@ -71,7 +71,8 @@ def X86OpBytes (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Optio
 
 /-- **The engine-side facts of every op** that is neither a call nor a runtime-call site. -/
 structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
-    (mabi : Abi) (prog : Prog) (ret : Nat) (mask : Nat → Nat) : Prop where
+    (mabi : Abi) (prog : Prog) (ret : Nat) (mask : Nat → Nat) (thunkOf : Nat → Option ThunkKind) :
+    Prop where
   /-- ENC-IN's local layout, at the op addresses. -/
   layout : ∀ f ops, prog.funcs[f]? = some ops → X86LocalLayout ops code (opAddrOf prog f) (fun _ => True)
   /-- `LocalPlain`: no site, extern or relocation on a local op's bytes. -/
@@ -94,12 +95,23 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
   trapAt : ∀ f k, prog.opAt f k = some .Trap → X86BytesAt code (opAddrOf prog f k) [15#u8, 11#u8]
   trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none
   landing : prog.entryRet.toNat = ret
+  /-- A call to a function: `call rel32` to its op 0 (site clause, `field_func`), then the next op. -/
+  callAt : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = none → ∃ d,
+    X86BytesAt code (opAddrOf prog f k) (call32Bytes d) ∧
+    x86Target (opAddrOf prog f k) 5 d = some (opAddrOf prog g.val 0) ∧
+    X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) ∧
+    opAddrOf prog f (k + 1) = opAddrOf prog f k + 5
+  /-- A tail jump to a function: `jmp rel32` to its op 0. -/
+  tailAt : ∀ f k g, prog.opAt f k = some (.TailJmpFunc g) → thunkOf g.val = none → ∃ d,
+    X86BytesAt code (opAddrOf prog f k) (jmp32Bytes d) ∧
+    x86Target (opAddrOf prog f k) 5 d = some (opAddrOf prog g.val 0) ∧
+    X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1)
 
 /-- **The dispatch** (`other` of `runningPlan_of`). -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
-    (F : X86OpFacts code relocs costs mabi prog ret mask)
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf)
     (enterHL : ∀ (ms : State W) (x : X86St) fr m', IsaMachEvRelX86 mabi prog ms x →
       TopRet mabi dep prog ms → prog.opAt ms.func ms.m.pc = some (.FrameEnter fr) →
       FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) fr.val ms.m m' →
@@ -136,15 +148,21 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       (F.layout _ _ fn) P allStart hop nl' mstep (D.step fn mstep) (F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h)))
       (moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h)))
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
-  | callFunc _ hop =>
-    exact sites running pending rel top facts hinv guard
-      (.inr (.inl ⟨_, _, hop⟩))
+  | callFunc _ hop hth inb room _ =>
+    obtain ⟨d, hb, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth
+    rw [← rel.match_.1] at hb tgt zone next
+    exact callFuncGen_plan quiet pcOf running pending rel top facts allStart hop hth inb
+      (by simpa [Arch.x86] using room) (D.callFunc _ _ _ _ hop)
+      (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callFunc _ _ _ _ hop)
+      (D.entry _) hb tgt zone next
   | callInd _ hop =>
     exact sites running pending rel top facts hinv guard
       (.inr (.inr (.inl ⟨_, _, hop⟩)))
-  | tailFunc _ hop =>
-    exact sites running pending rel top facts hinv guard
-      (.inr (.inr (.inr (.inl ⟨_, hop⟩))))
+  | tailFunc _ hop hth inb _ =>
+    obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth
+    rw [← rel.match_.1] at hb tgt zone
+    exact tailFuncGen_plan quiet pcOf running pending rel top facts allStart hop hth inb
+      (D.tailFunc _ _ _ hop) (D.entry _) hb tgt zone
   | tailInd _ hop =>
     exact sites running pending rel top facts hinv guard
       (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
