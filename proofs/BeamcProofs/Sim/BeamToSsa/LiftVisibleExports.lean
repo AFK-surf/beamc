@@ -159,27 +159,38 @@ theorem programExt_exports_of_none {p : ssa.SsaProgram} {e : BeamcProofs.Spec.Fu
   cases built
   simp [none]
 
+/-- `erlang:apply/2,3` (by the program's atom names): BIF-first names the runtime does not take
+from its BIF registry; its resolver unwraps them before the registry and the exports
+(`beamrt` `exports.rs` `resolve_call`, `is_apply`), and the reference semantics applies them
+through `RowSem.applyMfa` rather than as a builtin. -/
+def ApplyName (names : Slice String) (r : Row) : Prop :=
+  names.val[r.1.val]? = some "erlang" ∧ names.val[r.2.1.val]? = some "apply" ∧
+    (r.2.2.1.val = 2 ∨ r.2.2.1.val = 3)
+
 /-- **The dependency on the BIF table, as a named fact.** The runtime registers as a builtin every
 name the compiler's BIF-first predicate `resolves_to_bif` accepts (over the program's atom names):
 the union of the OTP BIFs (`is_otp_bif`, table `BIFS`) and the direct-BIF overrides of OTP library
 wrappers (`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`), what beamrt's `bif::lookup` resolves
-BIF first. A runtime assumption (README `R-RT-BIFTABLE`), checked for every row of both tables by
-`crates/beamrt/tests/bif_registry.rs`. -/
+BIF first, except `erlang:apply/2,3` (`ApplyName`), which the resolver unwraps itself. A runtime
+assumption (README `R-RT-BIFTABLE`), checked for every row of both tables, with the same exception,
+by `crates/beamrt/tests/bif_registry.rs`. -/
 def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
-  ∀ r : Row, Shadowed names r → link.builtin r.1.val r.2.1.val r.2.2.1.val = true
+  ∀ r : Row, Shadowed names r → ¬ ApplyName names r →
+    link.builtin r.1.val r.2.1.val r.2.2.1.val = true
 
 /-- **A shadowed name resolves to the builtin** in the full-form translation linked against the
 runtime's builtins (`linkExternal`), given that the program exports no shadowed row (the lifter's
-`visible_exports`) and the BIF table fact. -/
+`visible_exports`) and the BIF table fact; `erlang:apply/2,3` excepted (`notApply`). -/
 theorem programExt_exports_builtin_of_shadowed {p : ssa.SsaProgram}
     {link : Frontend.Linkage} {c : BeamcProofs.Spec.FullSsa.Program} {r : Row}
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p (Top.linkExternal link) = some c)
     (noShadow : ∀ q ∈ p.exports.val, ¬ Shadowed (alloc.vec.Vec.deref p.atom_table) q)
     (table : OtpBifTable link (alloc.vec.Vec.deref p.atom_table))
     (shadowed : ∀ q : Row, q.1.val = r.1.val → q.2.1.val = r.2.1.val → q.2.2.1.val = r.2.2.1.val →
-      Shadowed (alloc.vec.Vec.deref p.atom_table) q) :
+      Shadowed (alloc.vec.Vec.deref p.atom_table) q)
+    (notApply : ¬ ApplyName (alloc.vec.Vec.deref p.atom_table) r) :
     c.exports r.1.val r.2.1.val r.2.2.1.val = .builtin := by
   rw [programExt_exports_of_none built (exportId_none_of_shadowed noShadow shadowed)]
-  exact Top.linkExternal_builtin (table r (shadowed r rfl rfl rfl))
+  exact Top.linkExternal_builtin (table r (shadowed r rfl rfl rfl) notApply)
 
 end BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
