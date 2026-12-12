@@ -5,6 +5,7 @@ The tables `check_func_cert` builds (`block_row`, `label_at`) and its verdict, r
 -/
 import BeamcProofs.Sim.F0.CertBridgeTop
 import BeamcProofs.Sim.F0.CertBridgeProbe
+import BeamcProofs.Sim.F0.CertBridgeClone
 
 open Aeneas Aeneas.Std
 
@@ -534,5 +535,189 @@ theorem checkFunc_of (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.Low
   have e4 : decide ((absFx x arch).frame = 0 ∨ ((absFx x arch).save ≤ (absFx x arch).frame ∧
       (absFx x arch).frame < 2 ^ 31)) = true := decide_eq_true hfit'
   rw [e1, e2, e3, e4, hent, hall]; rfl
+
+theorem urem16 {x z : U64} (h : x % 16#u64 = ok z) : z.val = x.val % 16 := by
+  have e : x % 16#u64 = ok ⟨BitVec.umod x.bv (16#u64).bv⟩ := by
+    show UScalar.rem x 16#u64 = _
+    unfold UScalar.rem
+    rfl
+  rw [e] at h
+  have h' := (Result.ok_injective h).symm
+  subst h'
+  have um : ∀ (a b : BitVec 64), (a.umod b).toNat = a.toNat % b.toNat := fun a b => by
+    show (a % b).toNat = _
+    exact BitVec.toNat_umod ..
+  show (BitVec.umod x.bv _).toNat = x.bv.toNat % 16
+  rw [um]
+  rfl
+
+/-- **`check_func_cert` accepting function `fi`** (the Bridge's top theorem for one function): its
+`Fx` is function `fi`'s SSA, `mf`, `cert`, the target's `Arch`, the frame and save area of `mf`,
+the ops' label table and the blocks' first rows, and the mirror's `checkFunc` holds on it.
+`hparams` / `hinstrs`: block parameters below `NONE`, block lengths below `2 ^ 32` (the casts
+of the Rust checker; #1324 checks both). -/
+theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
+    {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
+    (hparams : ∀ lf ∈ prog.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
+      sb.params.val.length < 4294967295)
+    (hinstrs : ∀ lf ∈ prog.functions.val, ∀ blk ∈ lf.ssa.blocks.val,
+      blk.instrs.val.length < 2 ^ 32)
+    (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ())) :
+    ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
+      prog.functions.val[fi.val]? = some lf ∧ x.f = lf.ssa ∧ x.mf = mf ∧ x.cert = cert ∧
+      ArchRel x.a (archOfTarget target) ∧ x.frame.val = mf.frame_size.val ∧
+      mach_verify.cert.save_bytes x.a mf = .ok x.save ∧
+      LabelsOf mf.ops.val (x.label_at.val.map (·.val)) ∧
+      x.block_row.val.map (·.val) = (List.range lf.ssa.blocks.val.length).map (blockPc lf.ssa 0) ∧
+      mf.ops.val.length + 3 ≤ NONE ∧
+      checkFunc (absFx x (archOfTarget target)) prog.atom_table.val
+        (prog.functions.val.map (·.ssa)) = true := by
+  unfold mach_verify.cert.check_func_cert at h
+  dsimp only at h
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  · simp at h
+  rename_i hfi
+  obtain ⟨lf, hlf, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hfil, hlf'⟩ := vidx_ok _ _ _ hlf
+  have hlfget : prog.functions.val[fi.val]? = some lf := by
+    rw [List.getElem?_eq_getElem hfil, hlf']
+  have hlfmem : lf ∈ prog.functions.val := List.mem_of_getElem? hlfget
+  obtain ⟨bne, -, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  · simp at h
+  obtain ⟨b1, hb1, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  · simp at h
+  rename_i hb1f
+  have hne : lf.ssa.blocks.val ≠ [] := by
+    intro q
+    simp only [alloc.vec.Vec.is_empty] at hb1
+    rw [← Result.ok_injective hb1] at hb1f
+    simp [alloc.vec.Vec.length, q] at hb1f
+  obtain ⟨a, ha, h⟩ := bind_ok_iff.mp h
+  have ar := arch_of_ok ha
+  obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
+  obtain ⟨block_row, n⟩ := st
+  have l0 := func_loop0_ok (f := lf.ssa) (hinstrs lf hlfmem) _ (alloc.vec.Vec.new U32) 0#u32
+    0#usize _ rfl (by simp) (by simp [alloc.vec.Vec.new]) (by simp [blockPc]) hst
+  have hbr := l0.1
+  have hn := l0.2
+  clear hst
+  simp only [lift, bind_ok] at h
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  · simp at h
+  rename_i hrn
+  have hrows : cert.rows.val.length = blockPc lf.ssa 0 lf.ssa.blocks.val.length := by
+    have hv : cert.rows.val.length = n.val := by simpa using hrn
+    rw [hv, ← hn]
+  obtain ⟨i5, hi5, h⟩ := bind_ok_iff.mp h
+  have hi5v := (usub_val hi5).2
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  · simp at h
+  rename_i hops
+  have hsmall : mf.ops.val.length + 3 ≤ NONE := by
+    have hc : (UScalar.cast .Usize mach_verify.cert.NONE).val = NONE := by
+      rw [U32.cast_Usize_val_eq, none_val]
+    have := hops
+    simp only [gt_iff_lt, not_lt] at this
+    have hle := (UScalar.le_equiv _ _).mp this
+    simp only [alloc.vec.Vec.len] at hle
+    rw [hi5v, hc] at hle
+    simp [NONE] at hle ⊢
+    omega
+  obtain ⟨la0, hla0, h⟩ := bind_ok_iff.mp h
+  have hla0v : la0.val = ([] : List U32).resize (UScalar.cast .Usize mf.num_labels).val mach_verify.cert.NONE := by
+    obtain ⟨v, hv, hvp⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+      (alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
+        (UScalar.cast .Usize mf.num_labels) mach_verify.cert.NONE rfl)
+    rw [hv] at hla0
+    cases Result.ok_injective hla0
+    simpa [alloc.vec.Vec.new] using hvp
+  have hla0none : ∀ w ∈ la0.val, w.val = NONE := by
+    intro w hw
+    rw [hla0v] at hw
+    simp [List.resize] at hw
+    rw [hw.2, none_val]
+  obtain ⟨st1, hst1, h⟩ := bind_ok_iff.mp h
+  obtain ⟨label_at1, labels_ok⟩ := st1
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  rename_i hlok
+  have l1 := func_loop1_ok hsmall _ la0 0#usize true _ rfl (by simp) (labelInv_zero hla0none) hst1 hlok
+  have hlabels : LabelsOf mf.ops.val (label_at1.val.map (·.val)) := labelsOf_of_inv l1.2.1
+  clear hst1
+  have hparams' : ∀ sb ∈ lf.ssa.blocks.val, sb.params.val.length < 4294967295 := hparams lf hlfmem
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+  · -- a frameless function
+    rename_i hf0
+    obtain ⟨i7, hi7, h⟩ := bind_ok_iff.mp h
+    obtain ⟨sf, hsf, h⟩ := bind_ok_iff.mp h
+    rw [mv_clone_function] at hsf
+    cases Result.ok_injective hsf
+    obtain ⟨pmf, hpmf, h⟩ := bind_ok_iff.mp h
+    rw [mv_clone_physfn] at hpmf
+    cases Result.ok_injective hpmf
+    obtain ⟨fc, hfc, h⟩ := bind_ok_iff.mp h
+    rw [mv_clone_cert] at hfc
+    cases Result.ok_injective hfc
+    obtain ⟨b2, hb2, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hb2t
+    obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hb3t
+    have l2 := func_loop2_ok prog (by cases prog; rfl) _ 0#usize _ rfl h
+    refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i7, label_at1, block_row, cert⟩,
+      hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall, ?_⟩
+    refine checkFunc_of ar hparams' hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
+      (by rw [← hb3t]; exact hb3) (fun b hb => (l2.2 b (by simp) hb))
+    left
+    rw [hf0]; rfl
+  · -- a function with a frame
+    rename_i hf0
+    obtain ⟨i8, hi8, h⟩ := bind_ok_iff.mp h
+    obtain ⟨i9, hi9, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i h16
+    obtain ⟨i10, hi10, h⟩ := bind_ok_iff.mp h
+    obtain ⟨sf, hsf, h⟩ := bind_ok_iff.mp h
+    rw [mv_clone_function] at hsf
+    cases Result.ok_injective hsf
+    obtain ⟨pmf, hpmf, h⟩ := bind_ok_iff.mp h
+    rw [mv_clone_physfn] at hpmf
+    cases Result.ok_injective hpmf
+    obtain ⟨fc, hfc, h⟩ := bind_ok_iff.mp h
+    rw [mv_clone_cert] at hfc
+    cases Result.ok_injective hfc
+    obtain ⟨b2, hb2, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hb2t
+    obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hb3t
+    have l3 := func_loop3_ok prog (by cases prog; rfl) _ 0#usize _ rfl h
+    refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i10, label_at1, block_row, cert⟩,
+      hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall, ?_⟩
+    refine checkFunc_of ar hparams' hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
+      (by rw [← hb3t]; exact hb3) (fun b hb => (l3.2 b (by simp) hb))
+    right
+    have hi8v := (uadd_val hi8).1
+    have hi9v := urem16 hi9
+    have h0 : i9.val = 0 := by rw [h16]; rfl
+    rw [hi9v, hi8v] at h0
+    rw [← ar.raPush]
+    simpa [U32.cast_U64_val_eq] using h0
 
 end BeamcProofs.Sim.F0.CertBridge
