@@ -83,17 +83,16 @@ fn mismatch(e: Fail) -> LinearVerdict {
     }
 }
 
-/// Decimal digits of `n` (no `format!` in the extracted core; no digit buffer, which Aeneas
-/// does not translate in a loop: the largest power of ten not above `n`, then one digit each).
-fn push_decimal(out: &mut alloc::string::String, n: u64) {
-    let mut p = 1u64;
-    while p <= n / 10 {
-        p *= 10;
-    }
-    while p != 0 {
-        out.push((b'0' + ((n / p) % 10) as u8) as char);
-        p /= 10;
-    }
+/// Whether the certified gate accepts function `fi` (a `bool`, so the loop of
+/// [`check_program_strict`] holds no verdict and its `&'static str`).
+fn certified_accepts(
+    low: &LowProgram,
+    fi: usize,
+    target: Target,
+    mf: &PhysMachFunction,
+    match_ctx: &[u64],
+) -> bool {
+    linear_check_certified(low, fi, target, mf, match_ctx).accepted()
 }
 
 /// **The strict linear check of a whole program** (the certified build): every function of
@@ -122,7 +121,7 @@ pub fn check_program_strict(
     let mut bad = n;
     let mut i = 0usize;
     while i < n && bad == n {
-        if !linear_check_certified(low, i, target, &mach.functions[i], match_ctx).accepted() {
+        if !certified_accepts(low, i, target, &mach.functions[i], match_ctx) {
             bad = i;
         }
         i += 1;
@@ -140,7 +139,7 @@ pub fn strict_result(i: usize, verdict: LinearVerdict) -> Result<(), crate::Comp
         LinearVerdict::Accepted(_) => Ok(()),
         LinearVerdict::Uncovered(why) => {
             let mut m = alloc::string::String::from("function ");
-            push_decimal(&mut m, i as u64);
+            crate::beam::reader::push_u64(&mut m, i as u64);
             m.push_str(" outside the linear-check fragment (");
             m.push_str(why);
             m.push(')');
@@ -155,13 +154,13 @@ pub fn strict_result(i: usize, verdict: LinearVerdict) -> Result<(), crate::Comp
             let mut m = alloc::string::String::from("linear_check: ");
             m.push_str(why);
             m.push_str(" (function ");
-            push_decimal(&mut m, i as u64);
+            crate::beam::reader::push_u64(&mut m, i as u64);
             m.push_str(" block ");
-            push_decimal(&mut m, block as u64);
+            crate::beam::reader::push_u64(&mut m, block as u64);
             m.push_str(" instr ");
-            push_decimal(&mut m, instr as u64);
+            crate::beam::reader::push_u64(&mut m, instr as u64);
             m.push_str(" op ");
-            push_decimal(&mut m, pc as u64);
+            crate::beam::reader::push_u64(&mut m, pc as u64);
             m.push(')');
             Err(crate::CompileError::new("linear_check", m))
         }
