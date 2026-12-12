@@ -58,11 +58,12 @@ theorem registers_write_fresh {state after : FnLift} {entry : List ssa.ValId}
     (dstRange : dst.inRange state) (aliasFree : dst.unaliased state)
     (layout : after.lay = state.lay)
     (written : after.regs.val = state.regs.val.set (dst.liftSlot state) (some id))
-    (inside : dst.liftSlot state < state.regs.val.length)
+    (sized : RegistersSized state)
     (below : RegistersBelow state) (fresh : state.val_types.val.length ≤ id.val)
     (agree : RegistersAgree state entry source target) :
     RegistersAgree after entry (source.write dst.beamSlot value)
       (target.write (CoreToFullSsa.slot entry id) value) := by
+  have inside : dst.liftSlot state < state.regs.val.length := sized.slot_inside dstRange
   obtain ⟨xs, ys⟩ := agree
   have related : ∀ r : Register, r.inRange state → ∀ bound,
       state.regs.val[r.liftSlot state]? = some (some bound) →
@@ -139,14 +140,15 @@ theorem handlers_advance {ctx : Frontend.Context} {state after : FnLift} {s t : 
   rw [stack]
   exact agree
 
-/-- After the operand prefix `ready` and one primitive that binds `dst` to the fresh id `id`, the
-next bytecode sits on the next row position: the successor `FrameSite` that
-`LocalStepSite.fallibleValues` asks for. `dispatch` is the actual production dispatch; `written`,
-`layout`, `stack` describe its compiler-state effect (the families get them from the lifter's
-`write` and `emit` lemmas); `agreeReady` / `handlersReady` come from `read_prefix` (reads bind no
-register and leave the handlers). -/
+/-- After the operand prefix `ready` (read through `read_prefix`, which ends in `done`) and one
+primitive that binds `dst` to the fresh id `id`, the next bytecode sits on the next row position:
+the successor `FrameSite` that `LocalStepSite.fallibleValues` asks for. `dispatch` is the actual
+production dispatch; `written`, `layout`, `stack` describe the write on the read state (the
+families get them from the lifter's `write` and `emit` lemmas); `fresh` bounds `id` by the read
+state's value count, and `RegistersBelow` comes from `done.below`. -/
 theorem FramePlacement.prim_write_successor {core : ssa.SsaProgram} {s t ready : State World}
     (site : FramePlacement core s.frame t.frame)
+    {readState : FnLift} {readRow : ssa.SsaBlock} (done : LiftReadPrefix.ReadDone site readState readRow ready)
     {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock}
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
@@ -159,19 +161,30 @@ theorem FramePlacement.prim_write_successor {core : ssa.SsaProgram} {s t ready :
     {dst : Register} {id : ssa.ValId} {value : FullVal}
     (dstRange : dst.inRange site.state) (aliasFree : dst.unaliased site.state)
     (layout : after.lay = site.state.lay)
-    (written : after.regs.val = site.state.regs.val.set (dst.liftSlot site.state) (some id))
+    (written : after.regs.val = readState.regs.val.set (dst.liftSlot site.state) (some id))
     (stack : after.hstack = site.state.hstack)
-    (below : RegistersBelow site.state) (fresh : site.state.val_types.val.length ≤ id.val)
-    (agreeReady : RegistersAgree site.state site.entry.params.val s.frame.regs ready.frame.regs)
+    (fresh : readState.val_types.val.length ≤ id.val)
     (handlersReady : FrameHandlersAgree site.context site.state s.frame ready.frame) :
     FrameSite core (s.advance.withRegs (s.frame.regs.write dst.beamSlot value)).frame
       (ready.advance.withRegs
         (ready.frame.regs.write (CoreToFullSsa.slot site.entry.params.val id) value)).frame := by
-  have inside := site.registerWidth.slot_inside dstRange
+  obtain ⟨_, sameRegs, sameLay, _, _, _⟩ := done.frame
+  have liftSame : dst.liftSlot readState = dst.liftSlot site.state := by
+    cases dst <;> simp only [Register.liftSlot, sameLay]
+  have rangeRead : dst.inRange readState := by
+    cases dst <;> simpa only [Register.inRange, sameLay] using dstRange
+  have aliasRead : dst.unaliased readState := by
+    cases dst <;> simpa only [Register.unaliased, sameLay] using aliasFree
+  have sizedRead : RegistersSized readState := by
+    obtain ⟨exact, small⟩ := site.registerWidth
+    exact ⟨by rw [sameRegs, sameLay]; exact exact, by rw [sameRegs]; exact small⟩
+  have agreeSite : RegistersAgree after site.entry.params.val (s.frame.regs.write dst.beamSlot value)
+      (ready.frame.regs.write (CoreToFullSsa.slot site.entry.params.val id) value) :=
+    registers_write_fresh (value := value) rangeRead aliasRead (layout.trans sameLay.symm)
+      (by rw [written, liftSame]) sizedRead done.below fresh done.registers
   exact ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
-    targetPc
-    (registers_write_fresh dstRange aliasFree layout written inside below fresh agreeReady)
-    (registers_sized_write site.registerWidth layout (by rw [written, List.length_set]))
+    targetPc agreeSite
+    (registers_sized_write site.registerWidth layout (by rw [written, List.length_set, sameRegs]))
     (handlers_advance handlersReady stack)⟩
 
 end BeamcProofs.Top.LiftPrimDispatchSites
