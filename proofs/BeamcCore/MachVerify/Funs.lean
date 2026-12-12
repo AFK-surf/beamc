@@ -2944,6 +2944,7 @@ def mach_verify.cert.why_text (why : Std.U16) : Result Str := do
   | 55#uscalar => ok (toStr "parity")
   | 56#uscalar => ok (toStr "entry")
   | 57#uscalar => ok (toStr "frame fits")
+  | 58#uscalar => ok (toStr "ops fit")
   | _ => ok (toStr "unknown")
 
 /-- [beamc_core::mach_verify::cert::NO_REG]
@@ -13508,51 +13509,23 @@ def mach_verify.cert.check_func_cert
         if i1 != i2
         then ok (core.result.Result.Err { why := 53#u16, row := 0#u32 })
         else
-          let i3 ← lift (UScalar.cast .Usize mf.num_labels)
-          let label_at ←
-            alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
-              Std.U32) i3 mach_verify.cert.NONE
-          let (label_at1, labels_ok) ←
-            mach_verify.cert.check_func_cert_loop1 mf.ops label_at 0#usize true
-          if labels_ok
-          then
-            let frame ← lift (UScalar.cast .U64 mf.frame_size)
-            if frame = 0#u64
+          let i3 := alloc.vec.Vec.len mf.ops
+          let i4 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+          let i5 ← i4 - 3#usize
+          if i3 > i5
+          then ok (core.result.Result.Err { why := 58#u16, row := 0#u32 })
+          else
+            let i6 ← lift (UScalar.cast .Usize mf.num_labels)
+            let label_at ←
+              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
+                Std.U32) i6 mach_verify.cert.NONE
+            let (label_at1, labels_ok) ←
+              mach_verify.cert.check_func_cert_loop1 mf.ops label_at 0#usize
+                true
+            if labels_ok
             then
-              let i4 ← mach_verify.cert.save_bytes a mf
-              let sf ← ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
-              let pmf ← mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
-              let fc ←
-                mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone cert
-              let b2 ← mach_verify.cert.frame_fits frame i4
-              if b2
-              then
-                let b3 ←
-                  mach_verify.cert.entry_cert
-                    {
-                      a,
-                      f := sf,
-                      mf := pmf,
-                      frame,
-                      save := i4,
-                      label_at := label_at1,
-                      block_row,
-                      cert := fc
-                    }
-                if b3
-                then
-                  mach_verify.cert.check_func_cert_loop2 prog.atom_table
-                    prog.functions prog.exports prog.literals prog.on_load
-                    prog.records lf.ssa.blocks a sf pmf frame i4 label_at1
-                    block_row fc 0#usize (core.result.Result.Ok ())
-                else
-                  ok (core.result.Result.Err { why := 56#u16, row := 0#u32 })
-              else ok (core.result.Result.Err { why := 57#u16, row := 0#u32 })
-            else
-              let i4 ← lift (UScalar.cast .U64 a.ra_push)
-              let i5 ← frame + i4
-              let i6 ← i5 % 16#u64
-              if i6 = 0#u64
+              let frame ← lift (UScalar.cast .U64 mf.frame_size)
+              if frame = 0#u64
               then
                 let i7 ← mach_verify.cert.save_bytes a mf
                 let sf ← ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
@@ -13576,17 +13549,57 @@ def mach_verify.cert.check_func_cert
                       }
                   if b3
                   then
-                    mach_verify.cert.check_func_cert_loop3 prog.atom_table
+                    mach_verify.cert.check_func_cert_loop2 prog.atom_table
                       prog.functions prog.exports prog.literals prog.on_load
-                      prog.records lf.ssa.blocks a.sp a.ret a.ctx a.heap
-                      a.ra a.ra_push a.lr a.c_args a.csrs sf pmf frame i7
-                      label_at1 block_row fc 0#usize (core.result.Result.Ok ())
+                      prog.records lf.ssa.blocks a sf pmf frame i7 label_at1
+                      block_row fc 0#usize (core.result.Result.Ok ())
                   else
                     ok (core.result.Result.Err { why := 56#u16, row := 0#u32 })
                 else
                   ok (core.result.Result.Err { why := 57#u16, row := 0#u32 })
-              else ok (core.result.Result.Err { why := 55#u16, row := 0#u32 })
-          else ok (core.result.Result.Err { why := 54#u16, row := 0#u32 })
+              else
+                let i7 ← lift (UScalar.cast .U64 a.ra_push)
+                let i8 ← frame + i7
+                let i9 ← i8 % 16#u64
+                if i9 = 0#u64
+                then
+                  let i10 ← mach_verify.cert.save_bytes a mf
+                  let sf ← ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
+                  let pmf ←
+                    mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
+                  let fc ←
+                    mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone cert
+                  let b2 ← mach_verify.cert.frame_fits frame i10
+                  if b2
+                  then
+                    let b3 ←
+                      mach_verify.cert.entry_cert
+                        {
+                          a,
+                          f := sf,
+                          mf := pmf,
+                          frame,
+                          save := i10,
+                          label_at := label_at1,
+                          block_row,
+                          cert := fc
+                        }
+                    if b3
+                    then
+                      mach_verify.cert.check_func_cert_loop3 prog.atom_table
+                        prog.functions prog.exports prog.literals prog.on_load
+                        prog.records lf.ssa.blocks a.sp a.ret a.ctx a.heap
+                        a.ra a.ra_push a.lr a.c_args a.csrs sf pmf frame i10
+                        label_at1 block_row fc 0#usize (core.result.Result.Ok
+                        ())
+                    else
+                      ok (core.result.Result.Err
+                        { why := 56#u16, row := 0#u32 })
+                  else
+                    ok (core.result.Result.Err { why := 57#u16, row := 0#u32 })
+                else
+                  ok (core.result.Result.Err { why := 55#u16, row := 0#u32 })
+            else ok (core.result.Result.Err { why := 54#u16, row := 0#u32 })
 
 /-- [beamc_core::mach_verify::linear::matcher::NONE]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
