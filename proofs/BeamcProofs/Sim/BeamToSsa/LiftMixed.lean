@@ -2313,7 +2313,7 @@ theorem matched_indirect_entry {runtime : Runtime World} {core : ssa.SsaProgram}
   have ssa : LiftSsaExt.step runtime program t = .next ((t.charge runtime 1).1 ++ callee.events values) compiled := by
     rw [pair.target_step fetched, raw]
     cases continuation
-    · exact LiftSsaExt.Program.finishTailCall_keeps_stack program t compiled _ rfl
+    · exact LiftSsaExt.Program.finishTailCall_keeps_stack program t compiled _ _ rfl
     · rfl
     · rfl
   have saved : List.Forall₂ (SavedFramesAgree core program) next.stack compiled.stack := by
@@ -3917,19 +3917,16 @@ theorem ContinuingSite.indirectTailBuiltinRaise {runtime : Runtime World} {core 
     targetCall] at ssa
   simp only [LiftIndirect.prepend_twice] at beam ssa
   change LiftGuard.sourceStep runtime source s = (({ s with process := beamProcess } : State World).raise exc).prepend left at beam
-  change LiftSsaExt.step runtime program t = program.finishTailCall t
+  have quiet : LiftSsaExt.builtinReturns runtime program.tables.exports (t.charge runtime 1).2 m f values =
+      false := by
+    simp [LiftSsaExt.builtinReturns, ssaBuiltin, show (t.charge runtime 1).2.currentModule = t.currentModule from rfl,
+      targetCall]
+  rw [quiet, LiftSsaExt.Program.finishTailCall_false] at ssa
+  change LiftSsaExt.step runtime program t =
     ((({ t with process := ssaProcess } : State World).raise exc).prepend right) at ssa
-  refine .raising (left := left) (right := right) (beamProcess := beamProcess) (ssaProcess := ssaProcess)
-    (exception := exc) sourceClear targetClear beam (ssa.trans ?_) ?_ processes
-  · cases raised : ({ t with process := ssaProcess } : State World).raise exc with
-    | next events arrived =>
-      have empty := LiftSsaExt.unwind_next_silent raised
-      subst events
-      simp only [TracedStep.prepend, List.append_nil]
-      apply LiftSsaExt.Program.finishTailCall_of_no_bif_return
-      simp [right, ev, BifRequest.event]
-    | done | blocked | stuck => rfl
-  · simp only [left, right, eraseRuntimeEvents_append, charge_events]
+  exact .raising (left := left) (right := right) (beamProcess := beamProcess) (ssaProcess := ssaProcess)
+    (exception := exc) sourceClear targetClear beam ssa
+    (by simp only [left, right, eraseRuntimeEvents_append, charge_events]) processes
 
 theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {trace : Trace} {width : Option Nat}
