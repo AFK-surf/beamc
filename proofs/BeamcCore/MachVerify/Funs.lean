@@ -2950,6 +2950,7 @@ def mach_verify.cert.why_text (why : Std.U16) : Result Str := do
   | 61#uscalar => ok (toStr "frame depth")
   | 62#uscalar => ok (toStr "pinned dst")
   | 63#uscalar => ok (toStr "jump distance")
+  | 64#uscalar => ok (toStr "parameters")
   | _ => ok (toStr "unknown")
 
 /-- [beamc_core::mach_verify::cert::NO_REG]
@@ -14191,27 +14192,40 @@ def mach_verify.cert.check_func_cert_loop2
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
   (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.LitNode) (v4 : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId)
   (v5 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef) (v6 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
-  (a : mach_verify.cert.ArchC) (sf : BeamcCore.Opt.ssa.SsaFunction)
-  (pmf : BeamcCore.Mach.mach.PhysMachFunction) (frame : Std.U64) (i : Std.U64)
+  (i : Std.U8) (i1 : Std.U8) (i2 : Std.U8) (i3 : Std.U8) (i4 : Std.U8)
+  (i5 : Std.U32) (b : Bool) (v7 : alloc.vec.Vec Std.U8)
+  (v8 : alloc.vec.Vec Std.U8) (sf : BeamcCore.Opt.ssa.SsaFunction)
+  (pmf : BeamcCore.Mach.mach.PhysMachFunction) (frame : Std.U64) (i6 : Std.U64)
   (label_at : alloc.vec.Vec Std.U32) (block_row : alloc.vec.Vec Std.U32)
-  (fc : mach_verify.cert.FuncCert) (b : Std.Usize)
+  (fc : mach_verify.cert.FuncCert) (b1 : Std.Usize)
   (res : core.result.Result Unit mach_verify.cert.CertReject) :
   Result (core.result.Result Unit mach_verify.cert.CertReject)
   := do
-  let i1 := alloc.vec.Vec.len v6
-  if b < i1
+  let i7 := alloc.vec.Vec.len v6
+  if b1 < i7
   then
-    let b1 ← core.result.Result.is_ok res
-    if b1
+    let b2 ← core.result.Result.is_ok res
+    if b2
     then
       let res1 ←
         mach_verify.cert.check_block
           {
-            a,
+            a :=
+              {
+                sp := i,
+                ret := i1,
+                ctx := i2,
+                heap := i3,
+                ra := i4,
+                ra_push := i5,
+                lr := b,
+                c_args := v7,
+                csrs := v8
+              },
             f := sf,
             mf := pmf,
             frame,
-            save := i,
+            save := i6,
             label_at,
             block_row,
             cert := fc
@@ -14223,10 +14237,10 @@ def mach_verify.cert.check_func_cert_loop2
             literals := v3,
             on_load := v4,
             records := v5
-          } b
-      let b2 ← b + 1#usize
-      mach_verify.cert.check_func_cert_loop2 v v1 v2 v3 v4 v5 v6 a sf pmf frame
-        i label_at block_row fc b2 res1
+          } b1
+      let b3 ← b1 + 1#usize
+      mach_verify.cert.check_func_cert_loop2 v v1 v2 v3 v4 v5 v6 i i1 i2 i3 i4
+        i5 b v7 v8 sf pmf frame i6 label_at block_row fc b3 res1
     else ok res
   else ok res
 partial_fixpoint
@@ -14322,257 +14336,170 @@ def mach_verify.cert.check_func_cert
         then ok (core.result.Result.Err { why := 59#u16, row := 0#u32 })
         else
           let a ← mach_verify.cert.arch_of target
-          let (block_row, n, rows_ok) ←
-            mach_verify.cert.check_func_cert_loop0 lf.ssa.blocks
-              (alloc.vec.Vec.new Std.U32) 0#u32 0#usize true
-          if rows_ok
-          then
-            let i1 := alloc.vec.Vec.len cert.rows
-            let i2 ← lift (UScalar.cast .Usize n)
-            if i1 != i2
-            then ok (core.result.Result.Err { why := 53#u16, row := 0#u32 })
+          let i1 ← lift (UScalar.cast .Usize mf.nparams)
+          let sb ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              BeamcCore.Opt.ssa.SsaBlock) lf.ssa.blocks 0#usize
+          let i2 := alloc.vec.Vec.len sb.params
+          if i1 != i2
+          then ok (core.result.Result.Err { why := 64#u16, row := 0#u32 })
+          else
+            let i3 ← lift (UScalar.cast .Usize mf.nparams)
+            let i4 := alloc.vec.Vec.len a.c_args
+            if i3 > i4
+            then ok (core.result.Result.Err { why := 64#u16, row := 0#u32 })
             else
-              let i3 := alloc.vec.Vec.len mf.ops
-              let i4 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
-              let i5 ← i4 - 3#usize
-              if i3 > i5
-              then ok (core.result.Result.Err { why := 58#u16, row := 0#u32 })
-              else
-                let i6 ← lift (UScalar.cast .Usize mf.num_labels)
-                let label_at ←
-                  alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
-                    Std.U32) i6 mach_verify.cert.NONE
-                let (label_at1, labels_ok) ←
-                  mach_verify.cert.check_func_cert_loop1 mf.ops label_at
-                    0#usize true
-                if labels_ok
+              let (block_row, n, rows_ok) ←
+                mach_verify.cert.check_func_cert_loop0 lf.ssa.blocks
+                  (alloc.vec.Vec.new Std.U32) 0#u32 0#usize true
+              if rows_ok
+              then
+                let i5 := alloc.vec.Vec.len cert.rows
+                let i6 ← lift (UScalar.cast .Usize n)
+                if i5 != i6
                 then
-                  let frame ← lift (UScalar.cast .U64 mf.frame_size)
-                  if frame = 0#u64
+                  ok (core.result.Result.Err { why := 53#u16, row := 0#u32 })
+                else
+                  let i7 := alloc.vec.Vec.len mf.ops
+                  let i8 ← lift (UScalar.cast .Usize mach_verify.cert.NONE)
+                  let i9 ← i8 - 3#usize
+                  if i7 > i9
                   then
-                    let i7 ← mach_verify.cert.save_bytes a mf
-                    let sf ←
-                      ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
-                    let pmf ←
-                      mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
-                    let fc ←
-                      mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone cert
-                    let b2 ← mach_verify.cert.frame_fits frame i7
-                    if b2
+                    ok (core.result.Result.Err { why := 58#u16, row := 0#u32 })
+                  else
+                    let i10 ← lift (UScalar.cast .Usize mf.num_labels)
+                    let label_at ←
+                      alloc.vec.Vec.resize core.clone.CloneU32
+                        (alloc.vec.Vec.new Std.U32) i10 mach_verify.cert.NONE
+                    let (label_at1, labels_ok) ←
+                      mach_verify.cert.check_func_cert_loop1 mf.ops label_at
+                        0#usize true
+                    if labels_ok
                     then
-                      let b3 ←
-                        mach_verify.cert.entry_cert
-                          {
-                            a,
-                            f := sf,
-                            mf := pmf,
-                            frame,
-                            save := i7,
-                            label_at := label_at1,
-                            block_row,
-                            cert := fc
-                          }
-                      if b3
+                      let frame ← lift (UScalar.cast .U64 mf.frame_size)
+                      if frame = 0#u64
                       then
-                        let res ←
-                          mach_verify.cert.check_func_cert_loop2
-                            prog.atom_table prog.functions prog.exports
-                            prog.literals prog.on_load prog.records
-                            lf.ssa.blocks a sf pmf frame i7 label_at1 block_row
-                            fc 0#usize (core.result.Result.Ok ())
-                        let b4 ← core.result.Result.is_ok res
-                        if b4
+                        let i11 ← mach_verify.cert.save_bytes a mf
+                        let sf ←
+                          ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
+                        let pmf ←
+                          mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
+                        let fc ←
+                          mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone
+                            cert
+                        let b2 ← mach_verify.cert.frame_fits frame i11
+                        if b2
                         then
-                          let b5 ←
-                            mach_verify.cert.frame_depth_ok
+                          let b3 ←
+                            mach_verify.cert.entry_cert
                               {
                                 a,
                                 f := sf,
                                 mf := pmf,
                                 frame,
-                                save := i7,
+                                save := i11,
                                 label_at := label_at1,
                                 block_row,
                                 cert := fc
                               }
-                          if b5
+                          if b3
                           then
+                            let res ←
+                              mach_verify.cert.check_func_cert_loop2
+                                prog.atom_table prog.functions prog.exports
+                                prog.literals prog.on_load prog.records
+                                lf.ssa.blocks a.sp a.ret a.ctx a.heap
+                                a.ra a.ra_push a.lr a.c_args a.csrs sf pmf
+                                frame i11 label_at1 block_row fc 0#usize
+                                (core.result.Result.Ok ())
+                            let b4 ← core.result.Result.is_ok res
                             if b4
                             then
-                              let b6 ←
-                                mach_verify.cert.pinned_safe_ok
+                              let b5 ←
+                                mach_verify.cert.frame_depth_ok
                                   {
                                     a,
                                     f := sf,
                                     mf := pmf,
                                     frame,
-                                    save := i7,
+                                    save := i11,
                                     label_at := label_at1,
                                     block_row,
                                     cert := fc
                                   }
-                              if b6
+                              if b5
                               then
                                 if b4
                                 then
-                                  let s := alloc.vec.Vec.deref pmf.ops
-                                  let s1 := alloc.vec.Vec.deref label_at1
-                                  let b7 ←
-                                    mach_verify.cert.jump_distance_ok s s1
-                                  if b7
-                                  then ok res
+                                  let b6 ←
+                                    mach_verify.cert.pinned_safe_ok
+                                      {
+                                        a,
+                                        f := sf,
+                                        mf := pmf,
+                                        frame,
+                                        save := i11,
+                                        label_at := label_at1,
+                                        block_row,
+                                        cert := fc
+                                      }
+                                  if b6
+                                  then
+                                    if b4
+                                    then
+                                      let s := alloc.vec.Vec.deref pmf.ops
+                                      let s1 := alloc.vec.Vec.deref label_at1
+                                      let b7 ←
+                                        mach_verify.cert.jump_distance_ok s s1
+                                      if b7
+                                      then ok res
+                                      else
+                                        ok (core.result.Result.Err
+                                          { why := 63#u16, row := 0#u32 })
+                                    else ok res
                                   else
                                     ok (core.result.Result.Err
-                                      { why := 63#u16, row := 0#u32 })
-                                else ok res
+                                      { why := 62#u16, row := 0#u32 })
+                                else
+                                  if b4
+                                  then
+                                    let s := alloc.vec.Vec.deref pmf.ops
+                                    let s1 := alloc.vec.Vec.deref label_at1
+                                    let b6 ←
+                                      mach_verify.cert.jump_distance_ok s s1
+                                    if b6
+                                    then ok res
+                                    else
+                                      ok (core.result.Result.Err
+                                        { why := 63#u16, row := 0#u32 })
+                                  else ok res
                               else
                                 ok (core.result.Result.Err
-                                  { why := 62#u16, row := 0#u32 })
+                                  { why := 61#u16, row := 0#u32 })
                             else
                               if b4
                               then
-                                let s := alloc.vec.Vec.deref pmf.ops
-                                let s1 := alloc.vec.Vec.deref label_at1
-                                let b6 ←
-                                  mach_verify.cert.jump_distance_ok s s1
-                                if b6
-                                then ok res
-                                else
-                                  ok (core.result.Result.Err
-                                    { why := 63#u16, row := 0#u32 })
-                              else ok res
-                          else
-                            ok (core.result.Result.Err
-                              { why := 61#u16, row := 0#u32 })
-                        else
-                          if b4
-                          then
-                            let b5 ←
-                              mach_verify.cert.pinned_safe_ok
-                                {
-                                  a,
-                                  f := sf,
-                                  mf := pmf,
-                                  frame,
-                                  save := i7,
-                                  label_at := label_at1,
-                                  block_row,
-                                  cert := fc
-                                }
-                            if b5
-                            then
-                              if b4
-                              then
-                                let s := alloc.vec.Vec.deref pmf.ops
-                                let s1 := alloc.vec.Vec.deref label_at1
-                                let b6 ←
-                                  mach_verify.cert.jump_distance_ok s s1
-                                if b6
-                                then ok res
-                                else
-                                  ok (core.result.Result.Err
-                                    { why := 63#u16, row := 0#u32 })
-                              else ok res
-                            else
-                              ok (core.result.Result.Err
-                                { why := 62#u16, row := 0#u32 })
-                          else
-                            if b4
-                            then
-                              let s := alloc.vec.Vec.deref pmf.ops
-                              let s1 := alloc.vec.Vec.deref label_at1
-                              let b5 ← mach_verify.cert.jump_distance_ok s s1
-                              if b5
-                              then ok res
-                              else
-                                ok (core.result.Result.Err
-                                  { why := 63#u16, row := 0#u32 })
-                            else ok res
-                      else
-                        ok (core.result.Result.Err
-                          { why := 56#u16, row := 0#u32 })
-                    else
-                      ok (core.result.Result.Err
-                        { why := 57#u16, row := 0#u32 })
-                  else
-                    let i7 ← lift (UScalar.cast .U64 a.ra_push)
-                    let i8 ← frame + i7
-                    let i9 ← i8 % 16#u64
-                    if i9 = 0#u64
-                    then
-                      let i10 ← mach_verify.cert.save_bytes a mf
-                      let sf ←
-                        ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
-                      let pmf ←
-                        mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
-                      let fc ←
-                        mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone
-                          cert
-                      let b2 ← mach_verify.cert.frame_fits frame i10
-                      if b2
-                      then
-                        let b3 ←
-                          mach_verify.cert.entry_cert
-                            {
-                              a,
-                              f := sf,
-                              mf := pmf,
-                              frame,
-                              save := i10,
-                              label_at := label_at1,
-                              block_row,
-                              cert := fc
-                            }
-                        if b3
-                        then
-                          let res ←
-                            mach_verify.cert.check_func_cert_loop3
-                              prog.atom_table prog.functions prog.exports
-                              prog.literals prog.on_load prog.records
-                              lf.ssa.blocks a.sp a.ret a.ctx a.heap a.ra
-                              a.ra_push a.lr a.c_args a.csrs sf pmf frame i10
-                              label_at1 block_row fc 0#usize
-                              (core.result.Result.Ok ())
-                          let b4 ← core.result.Result.is_ok res
-                          if b4
-                          then
-                            let b5 ←
-                              mach_verify.cert.frame_depth_ok
-                                {
-                                  a,
-                                  f := sf,
-                                  mf := pmf,
-                                  frame,
-                                  save := i10,
-                                  label_at := label_at1,
-                                  block_row,
-                                  cert := fc
-                                }
-                            if b5
-                            then
-                              if b4
-                              then
-                                let b6 ←
+                                let b5 ←
                                   mach_verify.cert.pinned_safe_ok
                                     {
                                       a,
                                       f := sf,
                                       mf := pmf,
                                       frame,
-                                      save := i10,
+                                      save := i11,
                                       label_at := label_at1,
                                       block_row,
                                       cert := fc
                                     }
-                                if b6
+                                if b5
                                 then
                                   if b4
                                   then
                                     let s := alloc.vec.Vec.deref pmf.ops
                                     let s1 := alloc.vec.Vec.deref label_at1
-                                    let b7 ←
+                                    let b6 ←
                                       mach_verify.cert.jump_distance_ok s s1
-                                    if b7
+                                    if b6
                                     then ok res
                                     else
                                       ok (core.result.Result.Err
@@ -14586,74 +14513,182 @@ def mach_verify.cert.check_func_cert
                                 then
                                   let s := alloc.vec.Vec.deref pmf.ops
                                   let s1 := alloc.vec.Vec.deref label_at1
-                                  let b6 ←
+                                  let b5 ←
                                     mach_verify.cert.jump_distance_ok s s1
-                                  if b6
+                                  if b5
                                   then ok res
                                   else
                                     ok (core.result.Result.Err
                                       { why := 63#u16, row := 0#u32 })
                                 else ok res
-                            else
-                              ok (core.result.Result.Err
-                                { why := 61#u16, row := 0#u32 })
                           else
-                            if b4
-                            then
-                              let b5 ←
-                                mach_verify.cert.pinned_safe_ok
-                                  {
-                                    a,
-                                    f := sf,
-                                    mf := pmf,
-                                    frame,
-                                    save := i10,
-                                    label_at := label_at1,
-                                    block_row,
-                                    cert := fc
-                                  }
-                              if b5
-                              then
-                                if b4
-                                then
-                                  let s := alloc.vec.Vec.deref pmf.ops
-                                  let s1 := alloc.vec.Vec.deref label_at1
-                                  let b6 ←
-                                    mach_verify.cert.jump_distance_ok s s1
-                                  if b6
-                                  then ok res
-                                  else
-                                    ok (core.result.Result.Err
-                                      { why := 63#u16, row := 0#u32 })
-                                else ok res
-                              else
-                                ok (core.result.Result.Err
-                                  { why := 62#u16, row := 0#u32 })
-                            else
-                              if b4
-                              then
-                                let s := alloc.vec.Vec.deref pmf.ops
-                                let s1 := alloc.vec.Vec.deref label_at1
-                                let b5 ←
-                                  mach_verify.cert.jump_distance_ok s s1
-                                if b5
-                                then ok res
-                                else
-                                  ok (core.result.Result.Err
-                                    { why := 63#u16, row := 0#u32 })
-                              else ok res
+                            ok (core.result.Result.Err
+                              { why := 56#u16, row := 0#u32 })
                         else
                           ok (core.result.Result.Err
-                            { why := 56#u16, row := 0#u32 })
+                            { why := 57#u16, row := 0#u32 })
                       else
-                        ok (core.result.Result.Err
-                          { why := 57#u16, row := 0#u32 })
+                        let i11 ← lift (UScalar.cast .U64 a.ra_push)
+                        let i12 ← frame + i11
+                        let i13 ← i12 % 16#u64
+                        if i13 = 0#u64
+                        then
+                          let i14 ← mach_verify.cert.save_bytes a mf
+                          let sf ←
+                            ssa.SsaFunction.Insts.CoreCloneClone.clone lf.ssa
+                          let pmf ←
+                            mach.PhysMachFunction.Insts.CoreCloneClone.clone mf
+                          let fc ←
+                            mach_verify.cert.FuncCert.Insts.CoreCloneClone.clone
+                              cert
+                          let b2 ← mach_verify.cert.frame_fits frame i14
+                          if b2
+                          then
+                            let b3 ←
+                              mach_verify.cert.entry_cert
+                                {
+                                  a,
+                                  f := sf,
+                                  mf := pmf,
+                                  frame,
+                                  save := i14,
+                                  label_at := label_at1,
+                                  block_row,
+                                  cert := fc
+                                }
+                            if b3
+                            then
+                              let res ←
+                                mach_verify.cert.check_func_cert_loop3
+                                  prog.atom_table prog.functions prog.exports
+                                  prog.literals prog.on_load prog.records
+                                  lf.ssa.blocks a.sp a.ret a.ctx a.heap
+                                  a.ra a.ra_push a.lr a.c_args a.csrs sf pmf
+                                  frame i14 label_at1 block_row fc 0#usize
+                                  (core.result.Result.Ok ())
+                              let b4 ← core.result.Result.is_ok res
+                              if b4
+                              then
+                                let b5 ←
+                                  mach_verify.cert.frame_depth_ok
+                                    {
+                                      a,
+                                      f := sf,
+                                      mf := pmf,
+                                      frame,
+                                      save := i14,
+                                      label_at := label_at1,
+                                      block_row,
+                                      cert := fc
+                                    }
+                                if b5
+                                then
+                                  if b4
+                                  then
+                                    let b6 ←
+                                      mach_verify.cert.pinned_safe_ok
+                                        {
+                                          a,
+                                          f := sf,
+                                          mf := pmf,
+                                          frame,
+                                          save := i14,
+                                          label_at := label_at1,
+                                          block_row,
+                                          cert := fc
+                                        }
+                                    if b6
+                                    then
+                                      if b4
+                                      then
+                                        let s := alloc.vec.Vec.deref pmf.ops
+                                        let s1 := alloc.vec.Vec.deref label_at1
+                                        let b7 ←
+                                          mach_verify.cert.jump_distance_ok s
+                                            s1
+                                        if b7
+                                        then ok res
+                                        else
+                                          ok (core.result.Result.Err
+                                            { why := 63#u16, row := 0#u32 })
+                                      else ok res
+                                    else
+                                      ok (core.result.Result.Err
+                                        { why := 62#u16, row := 0#u32 })
+                                  else
+                                    if b4
+                                    then
+                                      let s := alloc.vec.Vec.deref pmf.ops
+                                      let s1 := alloc.vec.Vec.deref label_at1
+                                      let b6 ←
+                                        mach_verify.cert.jump_distance_ok s s1
+                                      if b6
+                                      then ok res
+                                      else
+                                        ok (core.result.Result.Err
+                                          { why := 63#u16, row := 0#u32 })
+                                    else ok res
+                                else
+                                  ok (core.result.Result.Err
+                                    { why := 61#u16, row := 0#u32 })
+                              else
+                                if b4
+                                then
+                                  let b5 ←
+                                    mach_verify.cert.pinned_safe_ok
+                                      {
+                                        a,
+                                        f := sf,
+                                        mf := pmf,
+                                        frame,
+                                        save := i14,
+                                        label_at := label_at1,
+                                        block_row,
+                                        cert := fc
+                                      }
+                                  if b5
+                                  then
+                                    if b4
+                                    then
+                                      let s := alloc.vec.Vec.deref pmf.ops
+                                      let s1 := alloc.vec.Vec.deref label_at1
+                                      let b6 ←
+                                        mach_verify.cert.jump_distance_ok s s1
+                                      if b6
+                                      then ok res
+                                      else
+                                        ok (core.result.Result.Err
+                                          { why := 63#u16, row := 0#u32 })
+                                    else ok res
+                                  else
+                                    ok (core.result.Result.Err
+                                      { why := 62#u16, row := 0#u32 })
+                                else
+                                  if b4
+                                  then
+                                    let s := alloc.vec.Vec.deref pmf.ops
+                                    let s1 := alloc.vec.Vec.deref label_at1
+                                    let b5 ←
+                                      mach_verify.cert.jump_distance_ok s s1
+                                    if b5
+                                    then ok res
+                                    else
+                                      ok (core.result.Result.Err
+                                        { why := 63#u16, row := 0#u32 })
+                                  else ok res
+                            else
+                              ok (core.result.Result.Err
+                                { why := 56#u16, row := 0#u32 })
+                          else
+                            ok (core.result.Result.Err
+                              { why := 57#u16, row := 0#u32 })
+                        else
+                          ok (core.result.Result.Err
+                            { why := 55#u16, row := 0#u32 })
                     else
                       ok (core.result.Result.Err
-                        { why := 55#u16, row := 0#u32 })
-                else
-                  ok (core.result.Result.Err { why := 54#u16, row := 0#u32 })
-          else ok (core.result.Result.Err { why := 60#u16, row := 0#u32 })
+                        { why := 54#u16, row := 0#u32 })
+              else ok (core.result.Result.Err { why := 60#u16, row := 0#u32 })
 
 /-- [beamc_core::mach_verify::linear::matcher::NONE]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'

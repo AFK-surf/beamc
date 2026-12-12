@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 63 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 64 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -142,6 +142,7 @@ pub fn why_text(why: u16) -> &'static str {
         61 => "frame depth",
         62 => "pinned dst",
         63 => "jump distance",
+        64 => "parameters",
         _ => "unknown",
     }
 }
@@ -1546,6 +1547,10 @@ pub fn check_func_cert(
         return Err(CertReject { why: 59, row: 0 });
     }
     let a = arch_of(target);
+    // The Mach function takes the entry block's parameters, all in argument registers.
+    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+        return Err(CertReject { why: 64, row: 0 });
+    }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
