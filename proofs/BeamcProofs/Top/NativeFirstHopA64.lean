@@ -174,4 +174,114 @@ noncomputable def a64FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
     (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf
     noSite F.trapNoSite
 
+/-- **The boot is related** (AArch64, as `x86FirstHopNative_boot`): a native state at function
+`f`'s x-entry is related to a `MachEv` state at op 0 of `f` whose block starts after the x-entry
+stub (its argument loads and `b`): the stub is quiet steps in front of that block's lane. -/
+theorem a64FirstHopNative_boot
+    {mask : Nat → Nat} {sym : Callee → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
+    (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
+    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
+      TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
+      prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
+      ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+        A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+    (leaSym : ∀ (t : EventState A64St W) (ms : State W) d sym, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
+      TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
+      prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+        A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+    (land : ReturnLandingA64 code abi mabi prog ret)
+    (landOk : ∀ {ms : State W}, Guard Arch.a64 mabi prog tbl ms →
+      OffInMemA64 prog ms ∧ LandingValA64 mabi prog ms)
+    (noSite : costs ret = none)
+    {native : EventState A64St W} {s0 : State W} {a : BitVec 64} {m0 : MState}
+    {xW : Nat → BitVec 64}
+    (entry : prog.funcAt a = some s0.func) (atEntry : native.cpu.pc = a.toNat)
+    (pre : RegsRel m0 native.cpu) (r28 : m0.regs 28 = s0.proc.ctxAddr)
+    (xw : ∀ i < prog.nparams s0.func,
+      m0.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xW i)
+    (block : ∀ y : A64St, y.pc = opAddrOf prog s0.func 0 →
+      RegsRel (MachEv.xentryState Arch.a64 xW (prog.nparams s0.func) m0) y →
+      A64Block code relocs costs mabi prog ret dep (fun _ _ => true) ⟨y, native.world⟩ s0 [])
+    (ahead : A64Ahead mabi prog tbl runtime s0) :
+    (a64FirstHopNative quiet pcOf D P F hthunk noExit growPlan leaSym land landOk
+      noSite).related native s0 [] := by
+  obtain ⟨cpu, world⟩ := native
+  simp only at atEntry pre block
+  obtain ⟨y, ypc, yrel, hlane⟩ := xentry_laneA64 (reds := reds) (abi := abi) quiet pcOf
+    (x₁ := cpu) (by rw [atEntry]; exact F.funcEntry _ _ entry) pre r28 xw
+  have blk := block y ypc yrel
+  let cov := a64Cover (start := fun _ _ => true) (A64Ahead mabi prog tbl runtime)
+    (fun ha e => GuardAhead.step ha e)
+    (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf noSite
+    F.trapNoSite
+  rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
+  · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
+  · refine ⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩
+    obtain ⟨n, v, lane, exit⟩ := cov.plan ⟨blk, ahead⟩ g
+    exact ⟨k + 1 + n, v, lane_append_quiet_gen qu last lane qrun, exit⟩
+
+/-- **The boot state's block facts** (AArch64, `MachEv.Init` at op 0, frame down): the boot SP
+is SP (above the stack guard, inside the stack), the constants loaded, SP 16-aligned. -/
+theorem a64Init_top {mabi : Abi} {s0 : State W} {g : Nat} (init : Init Arch.a64 mabi prog g s0)
+    (D : FrameDepth prog dep) : TopRetA64 mabi dep prog s0 ∧ TopFactsA64 dep prog s0 := by
+  obtain ⟨hf, hpc, hfr, -, -, -, henv, -, -, -, -, hi, al, lim1, lim2, -⟩ := init
+  have h0 : dep s0.func s0.m.pc = false := by rw [hf, hpc]; exact D.entry g
+  have hi' : (s0.m.regs 31).toNat + 0 ≤ s0.stackTop.toNat := hi
+  have al' : ((s0.m.regs 31).toNat + 0) % 16 = 0 := al
+  have lim2' : (ctxWord mabi s0 .stackLimit).toNat ≤ (s0.m.regs 31).toNat := lim2
+  have top : TopRetA64 mabi dep prog s0 :=
+    ⟨s0.m.regs 31, (by omega), (by omega), (by rw [hfr]; trivial),
+      (fun h => by rw [h0] at h; cases h), (by rw [h0, hfr]; rfl)⟩
+  have ent : dep s0.func s0.m.pc = true → s0.entered = true := fun h => by rw [h0] at h; cases h
+  have env : s0.m.env = prog.consts s0.func := by rw [henv, hf]
+  exact ⟨top, env, ent, by omega⟩
+
+/-- **Local progress** (AArch64, the conclusion's progress clause). -/
+theorem a64FirstHopNative_live
+    {mask : Nat → Nat} {sym : Callee → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (D : FrameDepth prog dep) (P : PinnedSafe pinnedA64 prog)
+    (F : A64OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
+    (hthunk : ThunkReturnA64 code relocs abi runtime reds costs mabi prog tbl sym)
+    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (growPlan : ∀ (t : EventState A64St W) (ms : State W) fr, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
+      TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
+      prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
+      ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+        A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+    (leaSym : ∀ (t : EventState A64St W) (ms : State W) d sym, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → A64Rel mabi prog ms t.cpu →
+      TopRetA64 mabi dep prog ms → TopFactsA64 dep prog ms → Guard Arch.a64 mabi prog tbl ms →
+      prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      ∃ n u, Lane (A64Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+        A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+    (land : ReturnLandingA64 code abi mabi prog ret)
+    (landOk : ∀ {ms : State W}, Guard Arch.a64 mabi prog tbl ms →
+      OffInMemA64 prog ms ∧ LandingValA64 mabi prog ms)
+    (noSite : costs ret = none)
+    {t : EventState A64St W} {m : State W} {owed : Trace}
+    (related : (a64FirstHopNative quiet pcOf D P F hthunk noExit growPlan leaSym land landOk
+      noSite).related t m owed)
+    (guarded : Guard Arch.a64 mabi prog tbl m)
+    (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.a64 mabi prog tbl runtime) m k tr m' →
+      m'.outcome ≠ .fault) :
+    (∃ out v, A64Edge code relocs abi runtime reds costs t out v) ∨
+      (∃ out final, EventFinal abi t out final) ∨ abi.failStopAt t.cpu := by
+  rcases (a64Cover (start := fun _ _ => true) (A64Ahead mabi prog tbl runtime)
+    (fun ha e => GuardAhead.step ha e)
+    (a64RunningPlan quiet pcOf D P F hthunk noExit growPlan leaSym) quiet land landOk pcOf noSite
+    F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
+  · exact h
+  · exact absurd stuck (noFault k pre m' path)
+
 end BeamcProofs.Top
