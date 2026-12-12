@@ -5,7 +5,7 @@ emitted on its schedule, so its start is an emission cursor (`LinkedLift.emits_b
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
-open Aeneas Aeneas.Std beamc_core BeamcCore.Opt
+open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 /-- **Schedule split.** A numbered block inside a function schedule is emitted on it: the
@@ -30,7 +30,7 @@ theorem schedule_split {input : LiftInput} {s0 : FnLift × Usize} {fin : FnLift 
       rw [at0] at none
       exact ne (Option.some.inj none)
     · obtain ⟨blockIn, blockOut, next, pre, run, nextEq, post⟩ :=
-        ih (by simp only at hi; omega)
+        ih (by show b.val < b'.val; have h1 : b.val < next'.val := hi; omega)
       exact ⟨blockIn, blockOut, next, pre, run, nextEq, .skip post none step⟩
   | @emit state emitted b' next' prev named run step ih =>
     by_cases here : b.val = b'.val
@@ -38,7 +38,7 @@ theorem schedule_split {input : LiftInput} {s0 : FnLift × Usize} {fin : FnLift 
       subst bEq
       exact ⟨state, emitted, next', prev, run, step, .refl⟩
     · obtain ⟨blockIn, blockOut, next, pre, run', nextEq, post⟩ :=
-        ih (by simp only at hi; omega)
+        ih (by show b.val < b'.val; have h1 : b.val < next'.val := hi; omega)
       exact ⟨blockIn, blockOut, next, pre, run', nextEq, .emit post named run step⟩
 
 /-- **A numbered block of a linked lift starts an emission cursor.** -/
