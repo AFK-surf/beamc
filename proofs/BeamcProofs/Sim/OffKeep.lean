@@ -228,9 +228,9 @@ theorem machEvStep_off {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W
     unfold RowSat at hrow
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, hoff⟩ := hrow
     exact hoff inv
-  | callFunc _ hop _ _ hpost =>
+  | callFunc _ hop _ _ _ hpost =>
     exact off_keep (s := s) rfl rfl rfl (call_keepsOff hpost (w.2.1 (.inl ⟨_, _, hop⟩))) inv
-  | callInd _ hop _ _ hpost =>
+  | callInd _ hop _ _ _ hpost =>
     exact off_keep (s := s) rfl rfl rfl (call_keepsOff hpost (w.2.1 (.inr ⟨_, _, hop⟩))) inv
   | ret _ _ _ _ _ hpost =>
     obtain ⟨-, -, hmem, -⟩ := hpost
@@ -255,7 +255,7 @@ theorem machEvStep_off {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W
     rw [hmem]; exact keepsOff_refl
   | xretTop => exact off_keep (s := s) rfl rfl rfl keepsOff_refl inv
   | frameNop => exact off_keep (s := s) rfl rfl rfl keepsOff_refl inv
-  | frameEnter _ hop _ hpost =>
+  | frameEnter _ hop _ _ hpost =>
     unfold FrameEnterPost at hpost
     obtain ⟨-, -, -, -, hout, -⟩ := hpost
     refine off_keep (s := s) rfl rfl rfl ?_ inv

@@ -161,7 +161,8 @@ theorem machSim_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ss
     {code : FullSsa.Program} {atoms : List String} {fns : List ssa.SsaFunction}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {e : Exports} {runtime : Runtime W}
-    (archOk : ArchOk arch) (xretNotEntry : prog.funcAt prog.xret = none)
+    (archOk : ArchOk arch) (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (xretNotEntry : prog.funcAt prog.xret = none)
     (built : programExt p e = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
     (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
@@ -179,7 +180,7 @@ theorem machSim_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ss
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  machSim_narrow archOk AbiWitness.abiOk_real xretNotEntry (checked_of_prog built chk) bifOnly xretNe
+  machSim_narrow archOk AbiWitness.abiOk_real real xretNotEntry (checked_of_prog built chk) bifOnly xretNe
     ⟨e, built⟩ erased init hfc boot safe
 
 end BeamcProofs.Sim.F0.Narrow

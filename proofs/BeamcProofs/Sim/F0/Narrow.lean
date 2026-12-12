@@ -83,6 +83,13 @@ theorem hopOkT_of_checked {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
   rows := chk.rows
   linked := fun _ => linked
 
+/-- `FrameEnterTotal` on the two native targets, from `FrameFits`. -/
+theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (fits : prog.FrameFits arch) : FrameEnterTotal arch prog := by
+  rcases real with rfl | rfl
+  · exact frameEnterTotal_x86 fits
+  · exact frameEnterTotal_a64 fits
+
 /-- **`machSim`, narrow.** For a strictly checked program, from every boot state a ranked
 simulation of `MachEv` into the resumed lowered program, related at the boot state and the initial
 source state with nothing owed, whose related states satisfy the call-site guard (`f0_hopT`'s
@@ -91,7 +98,8 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (xretNotEntry : prog.funcAt prog.xret = none)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (xretNotEntry : prog.funcAt prog.xret = none)
     (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
     (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
@@ -109,15 +117,8 @@ theorem machSim_narrow {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased init hfc
-    boot safe
-
-/-- `FrameEnterTotal` on the two native targets, from `FrameFits`. -/
-theorem frameEnterTotal_of {arch : Arch} {prog : Prog} (real : arch = Arch.x86 ∨ arch = Arch.a64)
-    (fits : prog.FrameFits arch) : FrameEnterTotal arch prog := by
-  rcases real with rfl | rfl
-  · exact frameEnterTotal_x86 fits
-  · exact frameEnterTotal_a64 fits
+  f0_hopT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased
+    (frameEnterTotal_of real chk.fits) init hfc boot safe
 
 /-- **`machSim`, narrow, with liveness** (`f0_hop_liveT`): the hop of `machSim_narrow`, whose
 related states each take a step, end, or are at a permitted middle terminal (`MidStop`: a
