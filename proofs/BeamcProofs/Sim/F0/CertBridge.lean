@@ -2464,16 +2464,16 @@ theorem block_loop_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {b n : Usize} 
 theorem func_loop2_ok {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction}
     {v2 : alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId)} {v3 : alloc.vec.Vec ssa.LitNode}
     {v4 : alloc.vec.Vec ssa.FuncId} {v5 : alloc.vec.Vec ssa.SsaRecordDef}
-    {v6 : alloc.vec.Vec ssa.SsaBlock} {a : RArch}
-    {sf : ssa.SsaFunction} {pmf : BeamcCore.Mach.mach.PhysMachFunction} {frame sv : U64}
+    {v6 : alloc.vec.Vec ssa.SsaBlock} {i i1 i2 i3 i4 : U8} {i5 : U32} {lr : Bool}
+    {v7 v8 : alloc.vec.Vec U8} {sf : ssa.SsaFunction} {pmf : BeamcCore.Mach.mach.PhysMachFunction} {frame sv : U64}
     {label_at block_row : alloc.vec.Vec U32} {fc : mach_verify.cert.FuncCert}
     (prog : BeamcCore.Mach.lower_rt.LowProgram)
     (hprog : prog = ⟨v, v1, v2, v3, v4, v5⟩) :
     ∀ m (b : Usize) (res : core.result.Result Unit mach_verify.cert.CertReject),
       v6.val.length - b.val = m →
-      mach_verify.cert.check_func_cert_loop2 v v1 v2 v3 v4 v5 v6 a sf pmf frame sv label_at block_row fc b res = .ok (.Ok ()) →
+      mach_verify.cert.check_func_cert_loop2 v v1 v2 v3 v4 v5 v6 i i1 i2 i3 i4 i5 lr v7 v8 sf pmf frame sv label_at block_row fc b res = .ok (.Ok ()) →
       res = .Ok () ∧ ∀ b' : Usize, b.val ≤ b'.val → b'.val < v6.val.length →
-        mach_verify.cert.check_block ⟨a, sf, pmf, frame, sv, label_at, block_row, fc⟩ prog b' = .ok (.Ok ()) := by
+        mach_verify.cert.check_block ⟨⟨i, i1, i2, i3, i4, i5, lr, v7, v8⟩, sf, pmf, frame, sv, label_at, block_row, fc⟩ prog b' = .ok (.Ok ()) := by
   subst hprog
   intro m
   induction m with

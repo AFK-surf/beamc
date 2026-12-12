@@ -617,6 +617,8 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       x.block_row.val.map (·.val) = (List.range lf.ssa.blocks.val.length).map (blockPc lf.ssa 0) ∧
       mf.ops.val.length + 3 ≤ NONE ∧ x.label_at.val.length = mf.num_labels.val ∧
       mf.mod_atom = lf.ssa.mod_atom ∧
+      (∃ b0, lf.ssa.blocks.val[0]? = some b0 ∧ mf.nparams.val = b0.params.val.length) ∧
+      mf.nparams.val ≤ x.a.c_args.val.length ∧
       mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.pinned_safe_ok x = .ok true ∧
       mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref mf.ops)
         (alloc.vec.Vec.deref x.label_at) = .ok true ∧
@@ -649,6 +651,27 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
   have hmod' : mf.mod_atom = lf.ssa.mod_atom := UScalar.eq_of_val_eq (by simpa using hmod)
   obtain ⟨a, ha, h⟩ := bind_ok_iff.mp h
   have ar := arch_of_ok ha
+  obtain ⟨n1, hn1, h⟩ := bind_ok_iff.mp h
+  have hn1v := lift_ok hn1
+  subst hn1v
+  obtain ⟨sb0, hsb0, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hsb0l, hsb0'⟩ := vidx_ok _ _ _ hsb0
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hnp, h⟩
+  · simp at h
+  obtain ⟨n3, hn3, h⟩ := bind_ok_iff.mp h
+  have hn3v := lift_ok hn3
+  subst hn3v
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hca, h⟩
+  · simp at h
+  have hnpeq : mf.nparams.val = sb0.params.val.length := by
+    simpa [U32.cast_Usize_val_eq, alloc.vec.Vec.len] using hnp
+  have hnca : mf.nparams.val ≤ a.c_args.val.length := by
+    have := hca
+    simp only [gt_iff_lt, not_lt] at this
+    have := (UScalar.le_equiv _ _).mp this
+    simpa [U32.cast_Usize_val_eq, alloc.vec.Vec.len] using this
+  have hb0 : lf.ssa.blocks.val[0]? = some sb0 := by
+    rw [hsb0']; exact List.getElem?_eq_getElem hsb0l
   obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
   obtain ⟨block_row, n, rows_ok⟩ := st
   rcases ite_eq_iff.mp h with ⟨hrok, h⟩ | ⟨_, h⟩
@@ -763,7 +786,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i7, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l2.2 b (by simp) hb))
@@ -832,7 +855,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i10, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l3.2 b (by simp) hb))
@@ -881,7 +904,7 @@ theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
       Fits (absFx x (archOfTarget target)) P g ∧
       checkFunc (absFx x (archOfTarget target)) prog.atom_table.val
         (prog.functions.val.map (·.ssa)) = true := by
-  obtain ⟨lf, x, hlf, hf, hmf, hcert, ar, hframe, hsave, hlabels, hbr, hsmall, -, -, -, -, -, hcheck⟩ :=
+  obtain ⟨lf, x, hlf, hf, hmf, hcert, ar, hframe, hsave, hlabels, hbr, hsmall, -, -, -, -, -, -, -, hcheck⟩ :=
     check_func_cert_ok h
   subst hmf
   refine ⟨lf, x, hlf, hf, rfl, hcert, ?_, hcheck⟩

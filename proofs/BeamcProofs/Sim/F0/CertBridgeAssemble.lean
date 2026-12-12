@@ -33,8 +33,6 @@ variable {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target}
 /-- Every Mach function of an accepted program has a checked `Fx`: the facts of
 `check_func_cert_ok` for function `g`. -/
 theorem checked_fx
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     {g : Nat} (hg : g < mach.functions.val.length) :
     ∃ x : RFx, x.mf = mach.functions.val[g] ∧ ArchRel x.a (archOfTarget target) ∧
@@ -52,8 +50,8 @@ theorem checked_fx
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, -, -, hmf, -, ar, hframe, hsave, hlabels, -, hsmall, hnl, -, hfd, hps, hjd,
-    hcheck⟩ := check_func_cert_ok hparams hc
+  obtain ⟨lf, x, -, -, hmf, -, ar, hframe, hsave, hlabels, -, hsmall, hnl, -, -, -, hfd, hps, hjd,
+    hcheck⟩ := check_func_cert_ok hc
   refine ⟨x, hmf, ar, hframe, hsave, ?_, ?_, ?_, frame_depth_ok_ok hfd,
     pinned_safe_ok_ok ar (archOfTarget_real target) hps, ?_, hcheck⟩
   · rw [absFx_labels, absFx_ops, hmf]; exact hlabels
@@ -66,8 +64,6 @@ theorem checked_fx
 
 /-- **`FRAME-DEPTH`** of the Lean program `P` whose functions are the accepted Mach functions. -/
 theorem frameDepth_of_strict
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g])
     (hP : ∀ g ops, P.funcs[g]? = some ops → g < mach.functions.val.length) :
@@ -75,15 +71,13 @@ theorem frameDepth_of_strict
   apply exists_frameDepthOf
   intro g ops hops
   have hg := hP g ops hops
-  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, ⟨q, kc, hfd⟩, -⟩ := checked_fx hparams h hg
+  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, ⟨q, kc, hfd⟩, -⟩ := checked_fx h hg
   refine ⟨(absFx x (archOfTarget target), q, kc), ?_, hlab, hsmall, hnl, hfd⟩
   rw [absFx_ops, hmf]
   exact (hin g hg).hops
 
 /-- **`PINNED-SAFE`** on x86-64 (`Top`'s `PinnedSafe pinnedX86`). -/
 theorem pinnedSafe_x86_of_strict
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     (hx : archOfTarget target = Arch.x86)
     (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g])
@@ -93,7 +87,7 @@ theorem pinnedSafe_x86_of_strict
   apply pinnedSafe_x86
   intro g ops hops
   have hg := hP g ops hops
-  obtain ⟨x, hmf, -, -, -, -, -, -, -, hps, -⟩ := checked_fx hparams h hg
+  obtain ⟨x, hmf, -, -, -, -, -, -, -, hps, -⟩ := checked_fx h hg
   refine ⟨absFx x (archOfTarget target), ?_, by rw [absFx_arch, hx], hps⟩
   rw [absFx_ops, hmf]
   have := (hin g hg).hops
@@ -102,8 +96,6 @@ theorem pinnedSafe_x86_of_strict
 
 /-- **`PINNED-SAFE`** on AArch64 (`Top`'s `PinnedSafe pinnedA64`). -/
 theorem pinnedSafe_a64_of_strict
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     (ha : archOfTarget target = Arch.a64)
     (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g])
@@ -113,7 +105,7 @@ theorem pinnedSafe_a64_of_strict
   apply pinnedSafe_a64
   intro g ops hops
   have hg := hP g ops hops
-  obtain ⟨x, hmf, -, -, -, -, -, -, -, hps, -⟩ := checked_fx hparams h hg
+  obtain ⟨x, hmf, -, -, -, -, -, -, -, hps, -⟩ := checked_fx h hg
   refine ⟨absFx x (archOfTarget target), ?_, by rw [absFx_arch, ha], hps⟩
   rw [absFx_ops, hmf]
   have := (hin g hg).hops
@@ -124,8 +116,6 @@ theorem pinnedSafe_a64_of_strict
 the op's frame is nonzero, below `2^31`, holds the saved CSRs, is the function's frame and a
 multiple of 8. -/
 theorem frameOk_of_strict
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g])
     (hP : ∀ g ops, P.funcs[g]? = some ops → g < mach.functions.val.length)
@@ -141,7 +131,7 @@ theorem frameOk_of_strict
     · obtain ⟨ops, hf, hk⟩ := opAt_ops e; exact ⟨ops, hf, .inr hk⟩
   obtain ⟨ops, hops, hop⟩ := hk'
   have hg := hP f ops hops
-  obtain ⟨x, hmf, ar, hframe, hsave, -, -, -, ⟨q, kc, hfd⟩, -, -, hcheck⟩ := checked_fx hparams h hg
+  obtain ⟨x, hmf, ar, hframe, hsave, -, -, -, ⟨q, kc, hfd⟩, -, -, hcheck⟩ := checked_fx h hg
   have hops' : (absFx x (archOfTarget target)).ops = ops := by
     rw [absFx_ops, hmf]
     have := (hin f hg).hops
@@ -166,8 +156,6 @@ theorem frameOk_of_strict
 /-- **`MovesJump`, program side**: a backward `Jmp` / `Jcc` of the program has a non-`Label` op
 strictly between its target `Label` and itself. -/
 theorem movesJump_of_strict
-    (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
-      sb.params.val.length < 4294967295)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g])
     (hP : ∀ g ops, P.funcs[g]? = some ops → g < mach.functions.val.length)
@@ -176,7 +164,7 @@ theorem movesJump_of_strict
     (hj : ops[j]? = some (.Label l)) (hjk : j < k) :
     ∃ i op', j < i ∧ i < k ∧ ops[i]? = some op' ∧ isLabel op' = false := by
   have hg := hP f ops hf
-  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, -, -, hjd, -⟩ := checked_fx hparams h hg
+  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, -, -, hjd, -⟩ := checked_fx h hg
   have hops' : (absFx x (archOfTarget target)).ops = ops := by
     rw [absFx_ops, hmf]
     have := (hin f hg).hops
