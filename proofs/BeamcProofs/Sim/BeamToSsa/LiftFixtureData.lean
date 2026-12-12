@@ -67,6 +67,17 @@ scoped cbv_simproc ↓ resolvePlatformWidthProjection ((System.Platform.getNumBi
 
 attribute [scoped cbv_opaque] System.Platform.numBits U32.max Usize.max
 
+-- The fixtures keep the lifter's atom table abstract (`table` with `table.names = atoms`); the
+-- program's export filter (`visible_exports`) reads the names, so they come from that hypothesis.
+open Lean Meta in
+scoped cbv_simproc ↓ resolveAtomNames (ssa.atoms.AtomTable.names _) := fun e => do
+  for decl in ← getLCtx do
+    let some (_, lhs, rhs) := decl.type.eq? | continue
+    if lhs.isAppOf ``BeamcCore.Lift.ssa.atoms.AtomTable.names then
+      if ← withReducible (isDefEq lhs e) then
+        return .step rhs decl.toExpr (contextDependent := true)
+  return .rfl
+
 @[scoped cbv_eval] private theorem pureResultEq {α : Type} (x : α) :
     (pure x : Result α) = ok x := rfl
 @[scoped cbv_eval] private theorem usizeMaxEq : Usize.max = 2 ^ System.Platform.numBits - 1 := by

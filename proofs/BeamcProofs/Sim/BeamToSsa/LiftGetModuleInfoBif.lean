@@ -84,6 +84,7 @@ private theorem loop1 :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals conv_lhs => cbv
 
+set_option maxHeartbeats 8000000 in
 private theorem loop2 :
     ssa.bifs.is_otp_bif_loop (toStr "erlang") (toStr "get_module_info") 2#u32 0#usize
       ssa.bifs.BIF_COUNT = ok true := by
@@ -95,13 +96,13 @@ end
 /-- `erlang:get_module_info/1` is an OTP BIF. -/
 theorem get_module_info1 :
     ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 1#u32 = ok true := by
-  unfold ssa.bifs.is_otp_bif
+  rw [ssa.bifs.is_otp_bif]
   exact loop1
 
 /-- `erlang:get_module_info/2` is an OTP BIF. -/
 theorem get_module_info2 :
     ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 2#u32 = ok true := by
-  unfold ssa.bifs.is_otp_bif
+  rw [ssa.bifs.is_otp_bif]
   exact loop2
 
 end BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif
