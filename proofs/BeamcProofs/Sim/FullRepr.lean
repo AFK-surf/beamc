@@ -143,7 +143,12 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
   (`make_sub_binary`, `SUB_BIN_SIZE = 1`, `SUB_BIN_OFFSET = 2`, `SUB_BIN_ORIG = 3`): the `size`
   bits of the root from bit `off`. The offset word has `MATCH_CTX_FLAG` (bit 62) clear: a word
   with it set is a match context, whose position the process moves in place, not an immutable
-  bitstring. -/
+  bitstring. `orig` is required to be a root (`BinRoot`): the producers resolve their source to the root
+  first with `binary::unwrap_root` (`b_binary_part` in `bif.rs`, `sub_binary` in `nif/heap.rs`), and
+  the compiled direct-data path (`heap_bs_direct_data`, `mach/hot_path.rs`) only reads one level,
+  sending any other shape to the generic match path. A chain `sub → sub → root`, which
+  `parts` / `unwrap_root` would also walk, is therefore not represented: a completeness gap, not
+  a soundness one. -/
   | subBinary {p q size off : Nat} {root s : BitSlice} :
       p % 8 = 0 → p < 2 ^ 64 → q % 8 = 0 → q < 2 ^ 64 → size < 2 ^ 64 → off < 2 ^ 62 →
       h.stable p = some (makeHeader hdrSubBin 3) →

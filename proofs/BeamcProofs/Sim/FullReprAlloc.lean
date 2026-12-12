@@ -9,9 +9,12 @@ written words:
 * `RefinesElems.of_wordsAt`: stored words that each represent a value represent the list.
 * `FullRepr.alloc_tuple` / `FullRepr.alloc_cons`: a new object (header and fields, or two cells)
   stored in the grown view `h'`, whose fields represent values in the old view `h ≤ h'`,
-  represents the tuple / cons of those values at the tagged pointer.
+  represents the tuple / cons of those values at the tagged pointer. `FullRepr.alloc_flat`: the
+  same for a flatmap (key and value arrays).
 * `FullRepr.tuple_fields` / `FullRepr.cons_cells`: the converse, what a field read
   (`TupleGet`, `ConsHead` / `ConsTail`) needs: the pointer, the stored words and their values.
+* `FullRepr.flat_fields`: a map whose meta word is a flatmap meta has its key and value arrays at
+  `p + 16` and `p + 16 + 8n`, whose pairs are its bindings.
 * `heapView_le_bump`: moving the heap register up over words the off-heap part and the literal
   area do not claim (the young-generation separation) only grows the heap view, so every value
   represented before the bump is still represented (`FullRepr.mono`).
@@ -108,6 +111,23 @@ theorem FullRepr.alloc_subBin {h h' : HeapView} (le : h.Le h') {p q size off : N
     (b : BinRoot h q root) (ex : root.extract off size = some s) :
     FullRepr h' (BitVec.ofNat 64 (p + 2)) (.bitstring s) :=
   .subBinary al lt ql qt sz of obj.1 obj.2.1 obj.2.2.1 obj.2.2.2.1 (b.mono le) ex
+
+/-- **A new flatmap.** `[hdr(MAP, 1 + 2n)][meta n<<2|FLAT][k0 .. k(n-1)][v0 .. v(n-1)]` stored
+from the 8-aligned address `p` of the grown view `h'`, `n ≤ 32` (`FLAT_MAX`), each key and value word
+representing its value in the old view `h ≤ h'`: the boxed pointer `p + 2` represents the map whose
+bindings, in canonical order, are the stored pairs. -/
+theorem FullRepr.alloc_flat {h h' : HeapView} (le : h.Le h') {p n : Nat} (al : p % 8 = 0)
+    (lt : p < 2 ^ 64) (nl : n ≤ 32) {kws vws : List UInt64} {ks vs : List FullVal}
+    {es : List (FullVal × FullVal)} (kl : kws.length = n) (vl : vws.length = n)
+    (hd : h'.stable p = some (makeHeader hdrMap (1 + 2 * n)))
+    (hm : h'.stable (p + 8) = some (mapMeta n 0))
+    (kw : WordsAt h'.stable (p + 16) kws) (vw : WordsAt h'.stable (p + 16 + 8 * n) vws)
+    (keys : List.Forall₂ (WordRepr h) kws ks) (vals : List.Forall₂ (WordRepr h) vws vs)
+    (asc : FullVal.KeysAsc es) (mem : ∀ kv, kv ∈ es ↔ kv ∈ ks.zip vs) (len : n = es.length) :
+    FullRepr h' (BitVec.ofNat 64 (p + 2)) (.map es) :=
+  .flat al lt nl (by rw [← keys.length_eq]; exact kl) (by rw [← vals.length_eq]; exact vl) hd hm
+    (ElemsRepr.of_wordsAt kw (keys.imp fun _ _ r => FullRepr.mono le r))
+    (ElemsRepr.of_wordsAt vw (vals.imp fun _ _ r => FullRepr.mono le r)) asc mem len
 
 /-! ## Field reads -/
 
@@ -209,6 +229,34 @@ theorem FullRepr.cons_cells {h : HeapView} {w : BitVec 64} {hv tv : FullVal}
     | _ => simp [FullVal.ofVal] at eq
   | cons al lt hh ht rh rt =>
     exact ⟨_, _, _, al, lt, bv_ptr_toNat al lt (by decide), ⟨hh, ht, trivial⟩, rh, rt⟩
+
+/-- **Reading a flatmap.** A map at `p` whose meta word is a flatmap meta for `n` keys: its key
+and value arrays, of length `n ≤ 32`, from `p + 16` and `p + 16 + 8n`, whose pairs are its
+bindings. -/
+theorem FullRepr.flat_fields {h : HeapView} {p n : Nat} {es : List (FullVal × FullVal)}
+    (al : p % 8 = 0) (lt : p < 2 ^ 64) (hn : n < 2 ^ 32)
+    (r : FullRepr h (BitVec.ofNat 64 (p + 2)) (.map es))
+    (hm : h.stable (p + 8) = some (mapMeta n 0)) :
+    ∃ ks vs, n ≤ 32 ∧ ks.length = n ∧ vs.length = n ∧ ElemsRepr h (p + 16) ks ∧
+      ElemsRepr h (p + 16 + 8 * n) vs ∧ (∀ kv, kv ∈ es ↔ kv ∈ ks.zip vs) ∧ n = es.length := by
+  generalize hw : BitVec.ofNat 64 (p + 2) = w at r
+  generalize hv : FullVal.map es = v at r
+  cases r with
+  | legacy r =>
+    obtain ⟨old, rv, rfl⟩ := r
+    cases old <;> simp [FullVal.ofVal] at hv
+    generalize wordU w = u at rv
+    cases rv
+  | binary | subBinary | cons | tuple => cases hv
+  | flat al' lt' nl kl vl _ hm' ks vs _ mem len =>
+    cases hv
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) hw.symm
+    obtain rfl := mapMeta_inj (by omega) hn (by decide) (some_eq_of hm' hm)
+    exact ⟨_, _, nl, kl, vl, ks, vs, mem, len⟩
+  | hamt al' lt' bl' _ _ _ hm' =>
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) hw.symm
+    have := mapMeta_kind bl' hn (by decide) (by decide) (some_eq_of hm' hm)
+    omega
 
 namespace MachEv
 
