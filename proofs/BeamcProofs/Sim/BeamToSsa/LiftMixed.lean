@@ -2203,7 +2203,9 @@ def SpanWidth (width : Option Nat) (step : State World → TracedStep (State Wor
   | some count => Segment step start count events finish
 
 /-- A runtime callee starts at its linked ABI entry. Its first paired
-bytecode site may follow the synthetic entry instructions. -/
+bytecode site may follow the synthetic entry instructions. Whoever builds the callee's placement
+(`IMPORT-RESOLVES-F0` and the call families) must supply its `contextOrigin`: the callee module's
+reference context under the program's linkage and literals (`LIFT-PLACEMENT-ORIGIN`). -/
 def CalleeEntry (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (program : LiftSsaExt.Program) (source entry : Frame)
     (width : Option Nat := none) : Prop :=
   ∃ body count, LandingPrefixAt program entry body count ∧
