@@ -102,8 +102,9 @@ private theorem return_input {World} {program : LiftSsaExt.Program}
     rw [return_caller coverage caller, ← stackEq]
 
 private theorem finish_tail {World} {program : LiftSsaExt.Program}
-    (coverage : Representable program) (s : State World) (result : TracedStep (State World)) :
-    program.finishTailCall s result = result := by
+    (coverage : Representable program) (s : State World) (returns : Bool)
+    (result : TracedStep (State World)) :
+    program.finishTailCall s returns result = result := by
   cases result <;> simp only [LiftSsaExt.Program.finishTailCall]
   case next events next =>
     split

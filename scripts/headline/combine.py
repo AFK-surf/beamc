@@ -2,7 +2,7 @@
 """Put the headline measurement together (`run.sh`).
 
 usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <mutants.json>
-                  <summary.txt>
+                  <summary.txt> <functions-alone.tsv> <programs.json>
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 Two numbers, named for what they are:
@@ -17,21 +17,34 @@ Two numbers, named for what they are:
   (`truth.py` unit `mod:<m>`; calls to other modules are external, `linkExternal`), and their
   functions. While the driver refuses `--certified` for want of the selection validator this is 0;
   `build_side` then counts the modules the same path compiles with that refusal lifted AND whose
-  every function (module_info/0,1 included) the selection checker accepts in the census. What
+  every function (module_info/0,1 included) the selection checker accepts in the census of that
+  module alone (`functions-alone.tsv`: the same census run on each .beam by itself, so a call to
+  another module is lowered as the single-module build lowers it, not resolved in OTP). What
   the build side already gets through: an upper bound on the headline while the theorem is not
   closed, never counted in it.
-Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept,
+- programs (`programs.py`): entry programs (programs.tsv) the certified build makes into an
+  executable that runs and prints what `erl` prints on the same entry: k of n, every entry's
+  verdict and the build's own message when it refuses.
+Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept
+(summary `mut esc S/s, L/l`: selection escapes S of s mutants, lower_rt escapes L of l mutants;
+both are measured or the whole headline is not measured, so `0/1.6M` is a count, never a gap),
 and `unlock` (greedy): which rejection class, fixed next, makes the most modules / applications
 fully accepted by the census (every class of every function, `functions.tsv`'s last column).
+No number here includes the lift stage: the census lists it but only runs lift_program, with no
+lift fragment check (NOT_CHECKED); the summary says so (`per-module N/M (k fn, no lift)`).
+Since the driver no longer refuses `--certified` (the strict linear checker runs in the certified
+build), per-module is what the driver compiles; build_side stays in the JSON beside it, with
+`build_side_equals_driver` saying whether the two module sets agree.
 """
 import collections, json, sys
 
-raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p = sys.argv[1:8]
+raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p, prog_p = sys.argv[1:10]
 raw = json.load(open(raw_p))
 truth = json.load(open(truth_p))
 proved = json.load(open(proved_p))
 prov = json.load(open(prov_p))
 mut = json.load(open(mut_p))
+programs = json.load(open(prog_p))
 
 census = [s["stage"] for s in raw["stages"]]
 per_function = {s["stage"]: s["per_function"] for s in raw["stages"]}
@@ -50,6 +63,13 @@ NOT_MEASURED_WHY = {
     "link": "decided by the driver (verify_object_tables): only in the driver result",
     "compose": "a property of the whole pipeline: no checker to run",
     "opt": "not on the certified path",
+}
+# Stages the census lists but does not check: its verdict is Accept for every function the front
+# end gets through (`headline.rs`, `program("lift", Verdict::Accept)`), not a stage checker's.
+# They count as not measured, and every number here is "without" them.
+NOT_CHECKED = {
+    "lift": "the census only runs lift_program: no lift fragment check (allowlist) is wired, so "
+            "every function that lifts counts as accepted; every number here excludes the lift stage",
 }
 
 rows = []
@@ -85,11 +105,11 @@ for s in proved.get("stages", {}):
 stages = []
 cumulative = lambda r: True
 for name in stage_names:
-    st = {"stage": name, "on_certified_path": ON_PATH.get(name), "measured": name in census,
+    st = {"stage": name, "on_certified_path": ON_PATH.get(name), "measured": name in census and name not in NOT_CHECKED,
           "proved": proved.get("stages", {}).get(name, False),
           "proof_rows": [{k: x[k] for k in ("lemma", "proved", "why")}
                          for x in proved.get("rows", []) if x["stage"] == name]}
-    if name in census:
+    if name in census and name not in NOT_CHECKED:
         acc = lambda r, name=name: r["v"][name] == "accept"
         prev = cumulative
         cumulative = lambda r, prev=prev, acc=acc: prev(r) and acc(r)
@@ -103,11 +123,16 @@ for name in stage_names:
             "top_rejections": [{"class": k, "functions": v} for k, v in rej.most_common(15)],
         })
     else:
-        st["not_measured_reason"] = NOT_MEASURED_WHY.get(name, "not in the census")
+        st["not_measured_reason"] = NOT_CHECKED.get(name) or NOT_MEASURED_WHY.get(name, "not in the census")
     stages.append(st)
 
-upper_fn = sum(1 for r in fns if all(r["v"][s] == "accept" for s in census))
-upper_mod = modules_accepting(lambda r: all(r["v"][s] == "accept" for s in census))
+# A stage left in NOT_CHECKED after the census starts checking it would hide its rejections.
+for s in NOT_CHECKED:
+    if s in census and any(r["v"][s] != "accept" for r in rows):
+        sys.exit(f"combine: the census now rejects functions at {s}; remove it from NOT_CHECKED")
+checked = [s for s in census if s not in NOT_CHECKED]
+upper_fn = sum(1 for r in fns if all(r["v"][s] == "accept" for s in checked))
+upper_mod = modules_accepting(lambda r: all(r["v"][s] == "accept" for s in checked))
 
 # Greedy unlock table. A module is unlocked once every rejection class of every one of its
 # functions (module_info/0,1 included) is fixed; an application once all its modules are.
@@ -150,9 +175,17 @@ for _ in range(10):
         "modules_cumulative": len(unlocked), "apps_cumulative": len(apps_done),
         "example_modules": sorted(new_m)[:5]})
 
-sel_ok = collections.defaultdict(lambda: True)
-for r in rows:
-    sel_ok[r["module"]] &= r["v"].get("selection") == "accept"
+# The build side's selection verdicts: the census of each module alone, the program the
+# single-module build compiles (a call to another module is not resolved there).
+sel_col = 4 + census.index("selection")
+sel_ok = {}
+for line in open(alone_p):
+    c = line.rstrip("\n").split("\t")
+    if len(c) != 5 + len(census):
+        sys.exit(f"combine: functions-alone.tsv row with {len(c)} columns, expected {5 + len(census)}: {c[0]}")
+    sel_ok[c[2]] = sel_ok.get(c[2], True) and c[sel_col] == "accept"
+if set(sel_ok) != set(modules_all):
+    sys.exit(f"combine: functions-alone.tsv covers {len(sel_ok)} modules, the census {len(modules_all)}")
 build_side = sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"]
                     if u["compiled_without_selection_check"] and sel_ok[u["unit"][len("mod:"):]])
 
@@ -180,7 +213,7 @@ out = {
         "functions": upper_fn,
         "modules": upper_mod,
         "definition": "functions (module_info/0,1 excluded) that every stage checker the census measures "
-                      "(" + ", ".join(census) + ") accepts, one function at a time; modules all of whose "
+                      "(" + ", ".join(checked) + "; lift not checked) accepts, one function at a time; modules all of whose "
                       "functions (module_info/0,1 included) do. NOT the certified build's result: the "
                       "certified build is all or nothing for the whole program",
         "stages_not_measured": [s["stage"] for s in stages if not s["measured"] and s["on_certified_path"]],
@@ -198,9 +231,11 @@ out = {
                           "refusal lifted (compiled_without_selection_check) and whose every function "
                           "(module_info/0,1 included) linear_check accepts in the census (functions: "
                           "module_info/0,1 excluded). The selection verdicts come from the census of "
-                          "the whole-OTP program, not of the module alone (its lowering, match-context "
-                          "masks and atom table can differ there)",
+                          "the module alone (functions-alone.tsv), the program the single-module build "
+                          "compiles: a call to another module is not resolved to its definition there",
             "modules_list": build_side,
+            "build_side_equals_driver": build_side == sorted(
+                u["unit"][len("mod:"):] for u in truth["modules"]["units"] if u["compiled"]),
         },
         "definition": truth["modules"]["definition"] + "; functions exclude module_info/0,1. The build "
                       "side's result only: not counted in the headline until the theorem is closed",
@@ -210,13 +245,14 @@ out = {
         "definition": "greedy: each row fixes the one rejection class (census, every class of every "
                       "function) that makes the most further modules fully accepted (ties: applications, "
                       "functions, modules the class appears in). Counted on the census "
-                      "(" + ", ".join(census) + "; fragment and link not measured); a function's "
+                      "(" + ", ".join(checked) + "; fragment, lift and link not measured); a function's "
                       "selection classes are those of its production lowering when the certified "
                       "lower_rt rejects it, so fixing a class can reveal others",
         "modules_fully_accepted_now": sum(1 for m in modules_all if not blockers[m]),
         "rows": unlock_rows,
         "top_classes_by_modules": [{"class": c, "modules": k} for c, k in class_modules.most_common(15)],
     },
+    "programs": programs,
     "mutation_escapes": mut,
     "counts": {
         "modules_input": raw["modules_input"],
@@ -232,13 +268,21 @@ out = {
 json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
 print()
 
+def si(n):
+    """A mutant count in the summary: 1613958 -> 1.6M, 2640 -> 2.6k."""
+    return f"{n / 1e6:.1f}M" if n >= 10**6 else f"{n / 1e3:.1f}k" if n >= 10**3 else str(n)
+
+
 t = truth["apps"]
 pm = truth["modules"]
-summary = "headline {} · thm {} · per-module {}/{} ({} fn), build side {} ({} fn) · apps {}/{} · OTP {} · mut esc {}/{}".format(
+summary = "headline {} · thm {} · per-module {}/{} ({} fn, no lift) · apps {}/{} · OTP {} · prog {}/{} · mut esc {}/{}, {}/{}".format(
     headline["functions"], "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
-    pm["compiled"], pm["total"], pm["functions_compiled"], len(build_side), sum(fn_count[m] for m in build_side),
+    pm["compiled"], pm["total"], pm["functions_compiled"],
     t["compiled"], t["total"],
-    "ok" if whole["compiled"] else "rejected", mut["selection"]["escapes"], mut["lower_rt"]["escapes"])
+    "ok" if whole["compiled"] else "rejected",
+    programs["passed"], programs["total"],
+    mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
+    mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
 if len(summary) > 140:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:

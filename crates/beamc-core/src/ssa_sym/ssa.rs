@@ -519,3 +519,115 @@ fn take(ops: &[u32], from: usize, n: usize) -> Vec<u32> {
     }
     v
 }
+
+// Validator-only extensions (`opt_verify`, `certcheck`), kept after every extracted item so
+// that the extracted call graph and its line-numbered comments stay as they are.
+
+/// `Prim FloatBox`: the boxed float term of an `F64` lane.
+pub const OP_FLOAT_BOX: u16 = 22;
+/// `Prim FloatUnbox` with a failure edge: the `F64` of a float term (fails otherwise).
+pub const OP_FLOAT_UNBOX: u16 = 23;
+/// Read-only binary-match queries (`opt_verify::sim` only): `a` is the context, `b` is
+/// `OP_LIST(Int(param), Int(epoch))`, `epoch` the number of barriers the side has run on the
+/// current path (`BsGetPosition`'s param is 0, `BsTestTail`'s its bits, `BsTestUnit`'s its unit).
+pub const OP_BS_GET_POSITION: u16 = 24;
+pub const OP_BS_TEST_TAIL: u16 = 25;
+pub const OP_BS_TEST_UNIT: u16 = 26;
+/// `BsEnsureAtLeast`: param is `OP_LIST(Int(bits), Int(unit))`.
+pub const OP_BS_ENSURE_AT_LEAST: u16 = 27;
+pub const OP_BS_ENSURE_EXACTLY: u16 = 28;
+/// `BsStartMatch` with a failure edge (`opt_verify::sim`, in functions whose certificate uses
+/// `ValExpr::MatchCtx`): the match context over the operand; `Fails(OP_BS_START, x)` when `x` is
+/// neither a bitstring nor a match context.
+pub const OP_BS_START: u16 = 29;
+
+/// G3 table T, pairing key: a `CallBif mod:fun(args)` and its inline form `Prim Bif { mod,
+/// fun }` (`opt::fold`) call the same BIF (the inline fast path is the BIF's own result, its
+/// other inputs call the BIF on a cold path), so both give the key `(mod_atom, fun_atom, arity,
+/// exception edge)` and a checker pairs two barriers with equal keys and equal argument
+/// symbols. `None` for any other row.
+pub fn bif_call_key(ins: &crate::ssa::SsaInstr) -> Option<(u32, u32, usize, Option<crate::ssa::BlockId>)> {
+    use crate::ssa::{PrimOp, SsaInstr};
+    match ins {
+        SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => Some((*mod_atom, *fun_atom, args.len(), *exc)),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Bif { mod_atom, fun_atom, .. },
+            args,
+            fail,
+        } => {
+            if dsts.len() == 1 {
+                Some((*mod_atom, *fun_atom, args.len(), *fail))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `instr_sym` extended for the translation validators (`opt_verify`, `certcheck`): also
+/// `Prim FloatBox` (pure) and `Prim FloatUnbox` with a failure edge (fallible). Kept apart from
+/// `instr_sym`, whose callers are extracted, so that this extension stays out of the extracted
+/// call graph.
+pub fn instr_sym_ext(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
+    if let SsaInstr::Prim {
+        dsts,
+        op,
+        args: pargs,
+        fail,
+    } = ins
+    {
+        use crate::ssa::PrimOp as P;
+        if dsts.len() == 1 && pargs.len() == 1 {
+            match op {
+                P::FloatBox => {
+                    if fail.is_none() && vt(f, &dsts[0]) == ValType::Term && vt(f, &pargs[0]) == ValType::F64 {
+                        let s = ar.intern(Node::Op(OP_FLOAT_BOX, arg(args, 0), NONE));
+                        return pure(dsts[0], s);
+                    }
+                    return other(Kind::Unsupported);
+                }
+                P::FloatUnbox => {
+                    if fail.is_some() && vt(f, &dsts[0]) == ValType::F64 && vt(f, &pargs[0]) == ValType::Term {
+                        let s = ar.intern(Node::Op(OP_FLOAT_UNBOX, arg(args, 0), NONE));
+                        let mut r = pure(dsts[0], s);
+                        r.kind = Kind::Fallible;
+                        r.fails = ar.intern(Node::Fails(OP_FLOAT_UNBOX, arg(args, 0), NONE));
+                        r.exit = *fail;
+                        return r;
+                    }
+                    return other(Kind::Unsupported);
+                }
+                _ => {}
+            }
+        }
+    }
+    instr_sym(ar, f, ins, args)
+}
+
+#[cfg(test)]
+mod op_code_tests {
+    use super::*;
+
+    /// Hash-consing identifies nodes by op code: no two operations may share one. `OP_TYPE_TEST`
+    /// and `OP_CMP` start ranges of 100 codes each.
+    #[test]
+    fn op_codes_are_distinct() {
+        let single = [
+            OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET,
+            OP_CONS_HEAD, OP_CONS_TAIL, OP_TEST_ARITY, OP_IS_TAGGED_TUPLE, OP_MUL_I64,
+            OP_MAKE_TUPLE, OP_MAKE_CONS, OP_LIST, OP_BOX_I64, OP_UNBOX_I64, OP_FLOAT_BOX,
+            OP_FLOAT_UNBOX, OP_BS_GET_POSITION, OP_BS_TEST_TAIL, OP_BS_TEST_UNIT,
+            OP_BS_ENSURE_AT_LEAST, OP_BS_ENSURE_EXACTLY, OP_BS_START, OP_MUL_TERM,
+            OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP,
+        ];
+        for (i, a) in single.iter().enumerate() {
+            assert!(*a < OP_TYPE_TEST, "op {a} inside a range");
+            for b in &single[i + 1..] {
+                assert_ne!(a, b, "op code {a} used twice");
+            }
+        }
+        const { assert!(OP_TYPE_TEST + 100 <= OP_CMP) };
+    }
+}

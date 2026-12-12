@@ -2409,29 +2409,51 @@ impl FnLift {
     }
 
     /// Decode binary segment flags (`u` bit set, `[]`, or a literal list of flag atoms).
-    fn bs_flags(&self, input: LiftInput<'_>, a: &BeamArg) -> u32 {
+    ///
+    /// A bit set must fit in 32 bits. A literal list must be a proper list of at most
+    /// 63 known flag atoms (`little`, `big`, `signed`, `unsigned`, `native`), as the
+    /// loader reads it. Any other operand, and anything else in the list, is rejected
+    /// rather than read in part or as a default.
+    fn bs_flags(&self, input: LiftInput<'_>, a: &BeamArg, at: usize) -> Result<u32, CompileError> {
         match a {
-            BeamArg::Unsigned(v) => *v as u32,
+            BeamArg::Unsigned(v) => {
+                if *v > 0xFFFF_FFFF {
+                    Err(self.err(input, "binary segment flags do not fit in 32 bits", at))
+                } else {
+                    Ok(*v as u32)
+                }
+            }
+            BeamArg::Nil => Ok(0),
             BeamArg::LiteralRef(i) => {
                 let mut flags = 0;
                 let mut cur = self.lit_root(input, *i);
                 let mut guard = 0;
+                let mut closed = false;
                 while guard < 64 {
                     guard += 1;
                     match self.literal_cons(input, cur) {
-                        Some((head, tail)) => {
-                            flags |= self.literal_flag(input, head);
-                            cur = tail;
+                        Some((head, tail)) => match self.literal_flag(input, head) {
+                            Some(flag) => {
+                                flags |= flag;
+                                cur = tail;
+                            }
+                            None => guard = 64,
+                        },
+                        None => {
+                            closed = self.literal_is_nil(input, cur);
+                            guard = 64;
                         }
-                        None => guard = 64,
                     }
                 }
-                flags
+                if closed {
+                    Ok(flags)
+                } else {
+                    Err(self.err(input, "binary segment flags are not a list of at most 63 known flags", at))
+                }
             }
-            _ => 0,
+            _ => Err(self.err(input, "binary segment flags are not a bit set, [] or a literal flag list", at)),
         }
     }
-
 
     fn literal_cons(&self, input: LiftInput<'_>, node: u32) -> Option<(u32, u32)> {
         match self.lit(input, node) {
@@ -2440,12 +2462,18 @@ impl FnLift {
         }
     }
 
-    fn literal_flag(&self, input: LiftInput<'_>, node: u32) -> u32 {
+    fn literal_is_nil(&self, input: LiftInput<'_>, node: u32) -> bool {
+        matches!(self.lit(input, node), LitNode::Nil)
+    }
+
+    fn literal_flag(&self, input: LiftInput<'_>, node: u32) -> Option<u32> {
         match self.lit_atom_name(input, node) {
-            "little" => BS_FLAG_LITTLE,
-            "signed" => BS_FLAG_SIGNED,
-            "native" => BS_FLAG_NATIVE,
-            _ => 0,
+            "little" => Some(BS_FLAG_LITTLE),
+            "signed" => Some(BS_FLAG_SIGNED),
+            "native" => Some(BS_FLAG_NATIVE),
+            "big" => Some(0),
+            "unsigned" => Some(0),
+            _ => None,
         }
     }
 
@@ -3629,7 +3657,7 @@ impl FnLift {
                 let pop = PrimOp::BsGet {
                     kind,
                     unit: uval(&a[4]) as u32,
-                    flags: self.bs_flags(input, &a[5]) | self.bs_default_size_flag(input, &a[3]),
+                    flags: self.bs_flags(input, &a[5], idx)? | self.bs_default_size_flag(input, &a[3]),
                 };
                 let d = self.prim1(pop, alloc::vec![c, sz], ValType::Term, fail);
                 self.write(input, &a[6], d, idx)?;
@@ -3641,7 +3669,7 @@ impl FnLift {
                 let pop = PrimOp::BsSkip {
                     kind: BsKind::Integer,
                     unit: uval(&a[3]) as u32,
-                    flags: self.bs_flags(input, &a[4]) | self.bs_default_size_flag(input, &a[2]),
+                    flags: self.bs_flags(input, &a[4], idx)? | self.bs_default_size_flag(input, &a[2]),
                 };
                 self.prim0(pop, alloc::vec![c, sz], fail);
             }
@@ -3657,7 +3685,7 @@ impl FnLift {
                     PrimOp::BsGet {
                         kind,
                         unit: 0,
-                        flags: self.bs_flags(input, &a[3]),
+                        flags: self.bs_flags(input, &a[3], idx)?,
                     },
                     alloc::vec![c],
                     ValType::Term,
@@ -3677,7 +3705,7 @@ impl FnLift {
                     PrimOp::BsSkip {
                         kind,
                         unit: 0,
-                        flags: self.bs_flags(input, &a[3]),
+                        flags: self.bs_flags(input, &a[3], idx)?,
                     },
                     alloc::vec![c],
                     fail,
@@ -4201,7 +4229,7 @@ impl FnLift {
             } else {
                 BsKind::Binary
             };
-            let flags = self.bs_flags(input, &l[k + 2]) | self.bs_default_size_flag(input, &l[k + 3]);
+            let flags = self.bs_flags(input, &l[k + 2], idx)? | self.bs_default_size_flag(input, &l[k + 3]);
             let sz = self.read(input, &l[k + 3], idx)?;
             let unit = self.uarg(input, &l[k + 4], idx)? as u32;
             let d = self.prim1(
@@ -4308,7 +4336,7 @@ impl FnLift {
             return Err(self.err(input, "unknown bs_create_bin segment type", idx));
         };
         let unit = self.uarg(input, &l[k + 2], idx)? as u32;
-        let mut flags = self.bs_flags(input, &l[k + 3]);
+        let mut flags = self.bs_flags(input, &l[k + 3], idx)?;
         // An appended-to binary is always taken whole: its size operand carries no mark.
         if kind != BsKind::String && kind != BsKind::Append && kind != BsKind::PrivateAppend {
             flags |= self.bs_default_size_flag(input, &l[k + 5]);
