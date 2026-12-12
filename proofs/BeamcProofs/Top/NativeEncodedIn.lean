@@ -33,7 +33,6 @@ namespace BeamcProofs.Top
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Mach BeamcCore.Verify
 open BeamcProofs.Sim BeamcProofs.EncodeVerify
-open BeamcProofs.Sim.StepEncodedF0 (fnSteps fnOps)
 
 /-- The step kinds of the narrow certified build (V5 / V1b, 12-12 05:27): `OP = 0`,
 `PRIM = 2`, `RT = 4`, `GROW_CALL = 9` (`encode::verify::STEP_GROW_CALL`, per-op stack growth;

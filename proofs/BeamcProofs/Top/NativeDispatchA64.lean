@@ -182,7 +182,7 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
       exact rtSite_planA64 quiet pcOf hthunk running pending rel top facts allStart hcc csok hb ext
         bl31 hr noSite noExit (D.next _ _ _ hop (by unfold DepthKeeping; simp))
         (restartBlockA64 F.funcEntry restart D.entry allStart ms _)
-  obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
+  obtain ⟨tr, ms', edge⟩ := guard.2.2.2.1 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by
     intro ops op fn h; simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact h
