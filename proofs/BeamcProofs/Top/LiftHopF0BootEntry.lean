@@ -139,7 +139,7 @@ theorem boot_pending {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
     ∃ reached, LandingPrefix program ⟨⟨f.mod_atom.val, base⟩, fun i => passed[i]?, [], none⟩ reached ∧
       PendingBlockLabel core ⟨⟨f.mod_atom.val, spc⟩, fun i => passed[i]?, [], none⟩ reached := by
   obtain ⟨info, prepared⟩ := lifted.prepared
-  obtain ⟨_, _, _, _, blocksEmpty, numbersEmpty, _, _, _, readyFi⟩ := LiftF0Split.prepared_frame prepared
+  obtain ⟨_, _, _, _, blocksEmpty, numbersEmpty, _, _, _, readyFi, _⟩ := LiftF0Split.prepared_frame prepared
   obtain ⟨entryZero, startCur, freshIds, target, args', row, rowAt, rowInstrs, rowTerm,
     blocks', regs', cur', label, started, labelRun, targetRun, infoIdx, startNumbers, startLabels, startLay,
     blankRows, rowParams⟩ :=

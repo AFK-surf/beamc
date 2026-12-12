@@ -40,7 +40,8 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
     (emptyStarts : self.bstart.val = [])
     (run : FnLift.split_blocks self input = ok (.Ok (), after)) :
     EndsAtLabels input.m.code self.fi after.bend ∧ StartsAfter self.fi after.bstart ∧
-      after.bstart.val.length = after.bend.val.length ∧ StartsBeforeEnds after.bstart after.bend := by
+      after.bstart.val.length = after.bend.val.length ∧ StartsBeforeEnds after.bstart after.bend ∧
+      after.bstart.val.length ≤ input.m.code.val.length := by
   unfold FnLift.split_blocks at run
   obtain ⟨⟨status, starts, ends, marks⟩, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨statusOk, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
@@ -50,25 +51,29 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
     EndsAtLabels input.m.code self.fi state.2.1 ∧ StartsAfter self.fi state.1 ∧
       self.fi.start.val ≤ state.2.2.2.val ∧ state.1.val.length = state.2.1.val.length ∧
       (∀ (k : Nat) (p : Usize), state.1.val[k]? = some p → p.val < state.2.2.2.val) ∧
-      StartsBeforeEnds state.1 state.2.1
+      StartsBeforeEnds state.1 state.2.1 ∧
+      state.1.val.length ≤ state.2.2.2.val ∧ state.1.val.length ≤ input.m.code.val.length
   let Goal (o : core.result.Result Unit beamc_core.CompileError × alloc.vec.Vec Usize × alloc.vec.Vec Usize ×
       alloc.vec.Vec U32) : Prop :=
     o.1 = .Ok () → EndsAtLabels input.m.code self.fi o.2.2.1 ∧ StartsAfter self.fi o.2.1 ∧
-      o.2.1.val.length = o.2.2.1.val.length ∧ StartsBeforeEnds o.2.1 o.2.2.1
+      o.2.1.val.length = o.2.2.1.val.length ∧ StartsBeforeEnds o.2.1 o.2.2.1 ∧
+      o.2.1.val.length ≤ input.m.code.val.length
   have result := BeamcProofs.Opt.Escape.loop_success _ Inv Goal ?step ?finish _ _ ?initial loopRun
   · exact result rfl
   case initial =>
     refine ⟨fun k p found => by simp [empty] at found, fun k p found => by simp [emptyStarts] at found,
       le_refl _, by simp [empty, emptyStarts], fun k p found => by simp [emptyStarts] at found,
-      fun k p q found => by simp [emptyStarts] at found⟩
+      fun k p q found => by simp [emptyStarts] at found, by simp [emptyStarts], by simp [emptyStarts]⟩
   case step =>
-    rintro ⟨cur, ends1, labels1, i⟩ next ⟨held, startsHeld, low, sameLen, below, ordered⟩ step
+    rintro ⟨cur, ends1, labels1, i⟩ next ⟨held, startsHeld, low, sameLen, below, ordered, lenI, lenCode⟩ step
     change EndsAtLabels input.m.code self.fi ends1 at held
     change StartsAfter self.fi cur at startsHeld
     change self.fi.start.val ≤ i.val at low
     change cur.val.length = ends1.val.length at sameLen
     change ∀ (k : Nat) (p : Usize), cur.val[k]? = some p → p.val < i.val at below
     change StartsBeforeEnds cur ends1 at ordered
+    change cur.val.length ≤ i.val at lenI
+    change cur.val.length ≤ input.m.code.val.length at lenCode
     simp only [FnLift.split_blocks_loop.body] at step
     split at step
     · rename_i inside
@@ -147,7 +152,7 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
                 first | omega | exact ⟨by omega, by omega⟩
               · exact labelled
         obtain ⟨midLength, midLabels, midOrig⟩ := mid
-        refine ⟨?_, startsNext, by simp only; omega, ?_, ?_, ?_⟩
+        refine ⟨?_, startsNext, by simp only; omega, ?_, ?_, ?_, ?_, ?_⟩
         · intro k p found
           change ends3.val[k]? = some p at found
           rw [endsEq] at found
@@ -208,6 +213,10 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
             obtain rfl := Option.some.inj hp
             obtain rfl := Option.some.inj hq
             exact insideVal
+        · change starts3.val.length ≤ i'.val
+          rw [startsEq]; simp; omega
+        · change starts3.val.length ≤ input.m.code.val.length
+          rw [startsEq]; simp; omega
       · obtain ⟨empty?, emptyRun, step⟩ := (bind_eq_ok _ _ _).mp step
         split at step
         · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -215,13 +224,14 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
         · obtain ⟨i', advance, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           have nextIndex := add1_ok _ _ advance
-          refine ⟨held, startsHeld, by simp only; omega, sameLen, fun k p found => ?_, ordered⟩
+          refine ⟨held, startsHeld, by simp only; omega, sameLen, fun k p found => ?_, ordered,
+            by change cur.val.length ≤ i'.val; omega, lenCode⟩
           have := below k p found
           change p.val < i'.val
           omega
     · cases Result.ok_injective step
   case finish =>
-    rintro ⟨cur, ends1, labels1, i⟩ out ⟨held, startsHeld, low, sameLen, -, ordered⟩ step
+    rintro ⟨cur, ends1, labels1, i⟩ out ⟨held, startsHeld, low, sameLen, -, ordered, -, lenCode⟩ step
     change EndsAtLabels input.m.code self.fi ends1 at held
     simp only [FnLift.split_blocks_loop.body] at step
     split at step
@@ -248,7 +258,7 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
           cases Result.ok_injective step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       intro _
-      exact ⟨held, startsHeld, sameLen, ordered⟩
+      exact ⟨held, startsHeld, sameLen, ordered, lenCode⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Split
 
@@ -544,7 +554,7 @@ theorem FramePlacement.split_tables {core : ssa.SsaProgram} [ProgOf core] {s t :
   have tables := (LiftEdgeProduction.site_tables site.lifted site.emission).trans site.lifted.startTables
   have starts : site.state.bstart = site.lifted.ready.bstart := congrArg (fun x => x.2.2.1) tables
   have ends : site.state.bend = site.lifted.ready.bend := congrArg (fun x => x.2.2.2.1) tables
-  obtain ⟨endsAt, -, sameLen, ordered⟩ := LiftF0Split.split_ends_labels
+  obtain ⟨endsAt, -, sameLen, ordered, -⟩ := LiftF0Split.split_ends_labels
     (self := LiftFunction.initialState site.lifted.input info labels) rfl rfl splitRun
   have atLabels := LiftSplitLabels.split_labels
     (self := LiftFunction.initialState site.lifted.input info labels) rfl splitRun

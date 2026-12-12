@@ -893,7 +893,7 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
         src.beam.modules.val[info.module.val]? = some lifted.input.m := by
   obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, _, _⟩ :=
     LiftFunction.lift_function_emission run
-  obtain ⟨_, _, _, _, _, _, _, _, _, readyFi⟩ := LiftF0Split.prepared_frame prepared'
+  obtain ⟨_, _, _, _, _, _, _, _, _, readyFi, _⟩ := LiftF0Split.prepared_frame prepared'
   obtain ⟨start, named, slots, effects, tables, schedule, numbers, entry, initialized, params, args, before,
     scheduled, total, allocated, arguments, installedParams, planned, jump⟩ :=
     lift_all_start_entry all (prepared_named prepared') (prepared_slots prepared') (prepared_numbers prepared')
