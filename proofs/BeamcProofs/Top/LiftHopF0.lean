@@ -46,14 +46,14 @@ def F0Placed : Prop :=
     LiftF0Rows.F0Instr ins
 
 /-- **Site totality of one family on F0 programs.** `FamilySites fam` with the allowlist
-`F0Only real` and a handler-free entry with an empty stack (`SourceBoot` gives both) as more premises. -/
+`F0Only real`, no `apply` fallback (`F0NoApply real`) and a handler-free entry with an empty stack (`SourceBoot` gives both) as more premises. -/
 def FamilySitesF0 (fam : Family) : Prop :=
   PlacementDecodes → PendingDecodes →
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real →
     entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
@@ -85,7 +85,7 @@ def F0PlacedOrLabel : Prop :=
 
 /-- A family proved for every program is proved for F0 programs. -/
 theorem FamilySites.f0 {fam : Family} (sites : FamilySites fam) : FamilySitesF0 fam := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting _ _ _ _
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting _ _ _ _ _
   exact sites bridge pending runtime core real lifted folded entry linkedEntry setting
 
 /-- **The narrow `continuing_of_families`.** -/
@@ -95,7 +95,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodes) (pending : PendingD
     {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
     {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (noApply : F0NoApply real)
     (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
     (empty : entry.stack = [])
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
@@ -109,7 +109,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodes) (pending : PendingD
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
-    linkedEntry setting allowed noHandlers uncaught empty safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
+    linkedEntry setting allowed noApply noHandlers uncaught empty safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
     moves
 
 end LiftHopGeneric

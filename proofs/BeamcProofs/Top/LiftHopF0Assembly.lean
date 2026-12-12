@@ -120,7 +120,7 @@ theorem coverageF0_of (bridge : PlacementDecodes) (pending : PendingDecodes)
   have coupled := coupledOfSites (target := lifted) (runtime := runtime) (source := folded)
     agreement (fallbackFreeF0 setting noApply start)
     (fun u v u' events reached targetReached agrees step =>
-      continuing_of_familiesF0 bridge pending families setting allowed noHandlers uncaught empty safe agreement
+      continuing_of_familiesF0 bridge pending families setting allowed noApply noHandlers uncaught empty safe agreement
         u v u' events reached targetReached agrees step)
     (stopsF0 runtime core real lifted folded start linked setting allowed noHandlers uncaught empty safe agreement)
   exact ⟨LiftResumable.ResumableCoverage.ofNoSuspension coupled

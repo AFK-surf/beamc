@@ -44,7 +44,7 @@ def JumpPlacedF0 : Prop :=
 /-- **`FamilySitesF0 .jump`.** -/
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
@@ -107,7 +107,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
 theorem vacuous_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) {fam : Family}
     (notJump : fam ≠ .jump) (notTry : fam ≠ .try) (notCall : fam ≠ .call) (notArith : fam ≠ .arith) :
     FamilySitesF0 fam := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases f0_instruction_family placedOrLabel placed bridge pending setting allowed noHandlers uncaught
       empty entryAgree reached agree fetched with h | h | h | h <;> rw [family] at h <;> contradiction
