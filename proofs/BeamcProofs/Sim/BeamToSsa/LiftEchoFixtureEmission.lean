@@ -42,7 +42,8 @@ theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
       slotsDistinct _ rfl twoRowsDistinct, rfl,
       by dsimp only [LiftMixed.NumbersFit, echoScheduled]; with_unfolding_all decide,
       by first | rfl | with_unfolding_all decide,
-      by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done)⟩
+      by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
+      by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done)⟩
   have literals : plan.literals = vec [] :=
     (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   have inputEq : linked.input =

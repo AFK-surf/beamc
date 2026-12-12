@@ -809,13 +809,13 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
   obtain ⟨info, m, mc, readInfo, readModule, readContext, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact,
     types, _⟩ := LiftFunction.lift_function_emission run
-  obtain ⟨values, _, literals⟩ :=
+  obtain ⟨values, rows, literals⟩ :=
     LiftFunction.lengths_fit_of_lift_function run readInfo readModule readContext prepared all
   obtain ⟨start, named, slots, effects, tables, schedule, numbers⟩ :=
     lift_all_start_named all (prepared_named prepared) (prepared_slots prepared) (prepared_numbers prepared)
   exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
     alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
-    ⟨values, by omega⟩⟩⟩
+    ⟨values, by omega⟩, LiftMixed.verify_none_val ▸ rows⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

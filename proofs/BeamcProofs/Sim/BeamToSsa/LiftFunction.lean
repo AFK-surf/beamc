@@ -35,9 +35,10 @@ def Prepared (input : LiftInput) (info : ssa.program.FuncInfo) (ready : FnLift) 
     FnLift.handler_analysis pruned input = ok (.Ok (), handlers) ∧
     FnLift.liveness handlers = ok ready
 
-/-- `ids_fit_u32` holds when the value, block and literal counts are below `2^32`. -/
+/-- `ids_fit_u32` holds when the value and literal counts are below `2^32` and the block count is
+below `2^32 - 1` (block number `u32::MAX` is the `verify::NONE` sentinel). -/
 theorem ids_fit_of_lengths {pool : Usize} {l : FnLift}
-    (values : l.val_types.val.length < 2 ^ 32) (blocks : l.blocks.val.length < 2 ^ 32)
+    (values : l.val_types.val.length < 2 ^ 32) (blocks : l.blocks.val.length < 2 ^ 32 - 1)
     (literals : pool.val + l.new_lits.val.length < 2 ^ 32) :
     BeamcCore.Lift.ssa.lift.ids_fit_u32 pool l = ok true := by
   have maxVal : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
@@ -52,7 +53,7 @@ theorem ids_fit_of_lengths {pool : Usize} {l : FnLift}
   unfold BeamcCore.Lift.ssa.lift.ids_fit_u32
   simp only [lift, bind_ok]
   have a : alloc.vec.Vec.len l.val_types ≤ UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
-  have b : alloc.vec.Vec.len l.blocks ≤ UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
+  have b : alloc.vec.Vec.len l.blocks < UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
   have c : pool ≤ UScalar.cast .Usize core.num.U32.MAX := by scalar_tac
   simp only [a, b, c, ↓reduceIte]
   obtain ⟨d, hd, dv⟩ := (spec_iff_ok _ _).mp
@@ -61,11 +62,11 @@ theorem ids_fit_of_lengths {pool : Usize} {l : FnLift}
   have e : alloc.vec.Vec.len l.new_lits ≤ d := by scalar_tac
   simp [e]
 
-/-- The converse of `ids_fit_of_lengths`: a passing `ids_fit_u32` bounds the value, block and
-literal counts below `2^32`. -/
+/-- The converse of `ids_fit_of_lengths`: a passing `ids_fit_u32` bounds the value and literal
+counts below `2^32` and the block count below `2^32 - 1`. -/
 theorem lengths_of_ids_fit {pool : Usize} {l : FnLift}
     (h : BeamcCore.Lift.ssa.lift.ids_fit_u32 pool l = ok true) :
-    l.val_types.val.length < 2 ^ 32 ∧ l.blocks.val.length < 2 ^ 32 ∧
+    l.val_types.val.length < 2 ^ 32 ∧ l.blocks.val.length < 2 ^ 32 - 1 ∧
       pool.val + l.new_lits.val.length < 2 ^ 32 := by
   have maxVal : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
     rw [UScalar.cast_val_eq]
@@ -79,7 +80,7 @@ theorem lengths_of_ids_fit {pool : Usize} {l : FnLift}
   unfold BeamcCore.Lift.ssa.lift.ids_fit_u32 at h
   simp only [lift, bind_ok] at h
   by_cases a : alloc.vec.Vec.len l.val_types ≤ UScalar.cast .Usize core.num.U32.MAX
-  · by_cases b : alloc.vec.Vec.len l.blocks ≤ UScalar.cast .Usize core.num.U32.MAX
+  · by_cases b : alloc.vec.Vec.len l.blocks < UScalar.cast .Usize core.num.U32.MAX
     · by_cases c : pool ≤ UScalar.cast .Usize core.num.U32.MAX
       · simp only [a, b, c, ↓reduceIte] at h
         obtain ⟨d, hd, dv⟩ := (spec_iff_ok _ _).mp
@@ -321,8 +322,9 @@ theorem prepared_unique {input : LiftInput} {info : ssa.program.FuncInfo} {one o
   exact Result.ok_injective (v2.symm.trans v1)
 
 /-- **The counts a successful lift emits fit `u32`** (G4-try `valuesFit`): for the emitter state
-`lift_function_emission` recovers, the value and block counts are below `2^32`, and so is the
-literal pool plus the function's new literals. The lift checks this fail-closed (`ids_fit_u32`,
+`lift_function_emission` recovers, the value count is below `2^32`, and so is the literal pool
+plus the function's new literals; the block count is below `2^32 - 1`, so no real block number is
+the `verify::NONE` sentinel. The lift checks this fail-closed (`ids_fit_u32`,
 #1286); this is the forward inversion of `ids_fit_of_lengths`. -/
 theorem lengths_fit_of_lift_function {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}
     {lits : Slice ssa.LitNode} {id : ssa.FuncId} {f : ssa.SsaFunction}
@@ -337,7 +339,7 @@ theorem lengths_fit_of_lift_function {prog : BeamcCore.Lift.beam.BeamProgram} {c
     (emission : FnLift.lift_all ready
       { atoms := alloc.vec.Vec.deref ctx.atoms.names, extra := ctx.extra, m, mc, lits } =
       ok (.Ok (), emitted)) :
-    emitted.val_types.val.length < 2 ^ 32 ∧ emitted.blocks.val.length < 2 ^ 32 ∧
+    emitted.val_types.val.length < 2 ^ 32 ∧ emitted.blocks.val.length < 2 ^ 32 - 1 ∧
       lits.val.length + emitted.new_lits.val.length < 2 ^ 32 := by
   obtain ⟨info', m', mc', i', m'', c', ready', emitted', prepared', emission', fits⟩ := lift_function_fits run
   cases Option.some.inj (i'.symm.trans readInfo)
