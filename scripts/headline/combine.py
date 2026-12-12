@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Put the headline measurement together (`run.sh`).
 
-usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <summary.txt>
+usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <mutants.json>
+                  <summary.txt>
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 Two numbers, named for what they are:
@@ -12,14 +13,16 @@ Two numbers, named for what they are:
 - upper_bound_counterfactual: functions every stage checker the census measures accepts, one
   function at a time (`beamc_bench::headline`). The certified build is all or nothing, so this is
   NOT what it compiles: it is how far the stage checkers would let it get.
+Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept.
 """
 import collections, json, sys
 
-raw_p, fns_p, truth_p, proved_p, prov_p, summary_p = sys.argv[1:7]
+raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p = sys.argv[1:8]
 raw = json.load(open(raw_p))
 truth = json.load(open(truth_p))
 proved = json.load(open(proved_p))
 prov = json.load(open(prov_p))
+mut = json.load(open(mut_p))
 
 census = [s["stage"] for s in raw["stages"]]
 per_function = {s["stage"]: s["per_function"] for s in raw["stages"]}
@@ -122,6 +125,7 @@ out = {
     },
     "proofs": {k: proved[k] for k in ("table", "checked", "reason", "headline_proved")},
     "stages": stages,
+    "mutation_escapes": mut,
     "counts": {
         "modules_input": raw["modules_input"],
         "modules_with_functions_besides_module_info": len(modules_fn),
@@ -137,9 +141,10 @@ json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
 print()
 
 t = truth["apps"]
-summary = "headline {} · OTP certified build {} · apps {}/{} · per-fn upper {}/{} ({:.2f}%) · thm {} · x86-64".format(
+summary = "headline {} · OTP certified build {} · apps {}/{} · per-fn upper {}/{} ({:.2f}%) · thm {} · mut esc {}/{} · x86-64".format(
     headline["functions"], "ok" if whole["compiled"] else "rejected", t["compiled"], t["total"],
-    upper_fn, n, 100.0 * upper_fn / n if n else 0.0, "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked")
+    upper_fn, n, 100.0 * upper_fn / n if n else 0.0, "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
+    mut["selection"]["escapes"], mut["lower_rt"]["escapes"])
 if len(summary) > 140:
     sys.exit(f"combine: summary longer than 140 characters: {summary}")
 with open(summary_p, "w") as f:
