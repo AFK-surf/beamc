@@ -89,6 +89,26 @@ structure CallBifRowOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 
+/-! ## The source side -/
+
+/-- **Shape (c)**, a BIF call with a fail label `tpc`: the call's event, then the result in
+`d` at the next row, or the jump to `tpc`. No reduction is charged. -/
+theorem step_call_bif_fail (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
+    {m f d tpc : Nat} {args : List Operand}
+    (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
+      some (.prim ⟨.callBif m f, args, [d], some tpc⟩))
+    {vals : List FullVal} (reads : args.mapM (Operand.read t.frame.regs) = some vals) :
+    let r := runtime.callBif t.process t.currentModule m f vals
+    FullSsa.step runtime code t =
+      match r.1 with
+      | .returned v => .next [r.2.2] ({ t with process := r.2.1 }.advance.withRegs
+          (t.frame.regs.write d v))
+      | .raised _ => (jump runtime { t with process := r.2.1 } tpc).prepend [r.2.2] := by
+  intro r
+  simp only [FullSsa.step, State.currentModule, row, exec, execPrim, reads, Prim.eval]
+  rcases hr : runtime.callBif t.process t.frame.point.modAtom m f vals with ⟨outcome, p, ev⟩
+  cases outcome <;> simp_all [r, State.currentModule, bindResults]
+
 /-- **`call_bif_direct`, top level** (the statement `call_bif_row` will prove). The source runs the `CallBif` row (shape
 (a) `callImport … (.keep d)` with a builtin export, or shape (c) `prim callBif` with a fail label
 `tpc`); the Mach state runs the moves to the `CallBifDirect` call, where `CallSiteOk` holds; for
