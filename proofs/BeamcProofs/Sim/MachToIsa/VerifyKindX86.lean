@@ -44,7 +44,7 @@ theorem x86_rule_zero {f : mach.PhysMachFunction} {s : encode.verify.Step}
   · rw [if_pos hgc]
     unfold encode.verify.x86_rule_grow_call
     simp only [lift, bind_ok, hix]
-    cases op <;> first | rfl | exact absurd rfl (hg _)
+    cases op <;> first | rfl | (simp; done) | exact absurd rfl (hg _)
   rw [if_neg hgc, if_neg h1]
   split
   · unfold encode.verify.x86_rule_prim
