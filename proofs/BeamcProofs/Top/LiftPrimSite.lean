@@ -165,4 +165,70 @@ theorem instr_general_prim {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} 
     obtain ⟨exitPc, exit, lowered⟩ := Option.bind_eq_some_iff.mp lowered
     exact ⟨top, operands, exitPc, .inr ⟨rfl, translated⟩, exit, (Option.some.inj lowered).symm⟩
 
+/-- The reference lowering of a general primitive row: the old translation, never caught. -/
+theorem core_instr_general_prim {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
+    {fail : Option ssa.BlockId} {body : FullSsa.Block}
+    (general : specialArm op = false)
+    (lowered : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link = some body) :
+    ∃ old exit, CoreToFullSsa.prim op = some old ∧ continuation f base fail = some exit ∧
+      body = .prim ⟨CoreToFullSsa.resultRep f dsts.val old, args.val.map (CoreToFullSsa.operand entry),
+        dsts.val.map (CoreToFullSsa.slot entry), exit⟩ := by
+  cases op <;> (try cases ‹ssa.TypeTest›) <;> simp [specialArm] at general <;>
+    simp only [CoreToFullSsa.instr] at lowered <;>
+    (obtain ⟨old, translated, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+     obtain ⟨exit, continued, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+     exact ⟨old, exit, translated, continued, (Option.some.inj lowered).symm⟩)
+
+/-- **`LinkedLift.primitive_site`: the linked primitive row at a placement**, in the shape the
+`fallibleValues` / `fallibleJump` / `caughtValues` premises consume. A general primitive emitted `i`
+rows after the placement's prefix is fetched at `t.point.pc + i` as a caught primitive (its renumbered
+fail block is a handler) or as a `PrimitiveBlock`, with the old (`CoreToFullSsa.prim`) or extended
+(`primitiveWithOperands`) translation, its operands and its destination slots. -/
+theorem FramePlacement.primitive_site {core : ssa.SsaProgram} {s t : Frame}
+    (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId} {i : Nat}
+    (general : specialArm op = false)
+    (emitted : site.original.instrs.val[site.prefixRow.instrs.val.length + i]? =
+      some (.Prim dsts op args fail)) :
+    ∃ (top : LiftSsaExt.Primitive) (operands : List FullSsa.Operand),
+      ((∃ old, CoreToFullSsa.prim op = some old ∧
+          top = .reference (CoreToFullSsa.resultRep site.fn dsts.val old) ∧
+          operands = args.val.map (CoreToFullSsa.operand site.entry.params.val)) ∨
+        (CoreToFullSsa.prim op = none ∧
+          LiftSsaExt.primitiveWithOperands (.ofProgram core) op
+            (args.val.map (CoreToFullSsa.operand site.entry.params.val)) = some (top, operands))) ∧
+      ((∃ handler, program.fetch { t.point with pc := t.point.pc + i } =
+          some (.caughtPrimitive top operands (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) handler)) ∨
+        (∃ lowered body, program.fetch { t.point with pc := t.point.pc + i } = some body ∧
+          LiftSsaExt.PrimitiveBlock top operands
+            (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) lowered body ∧
+          (fail = none → lowered = none))) := by
+  obtain ⟨moved, body, noneIff, translated, fetched⟩ :=
+    BeamcProofs.Top.LiftPrimSite.FramePlacement.fetch_prim_instruction site projected located fits emitted
+  cases program with
+  | reference code =>
+    simp only [LiftSsaExt.Program.lowerInstr, Option.map_eq_some_iff] at translated
+    obtain ⟨old, coreLowered, rfl⟩ := translated
+    obtain ⟨translatedOp, exit, known, continued, rfl⟩ := core_instr_general_prim general coreLowered
+    refine ⟨_, _, .inl ⟨translatedOp, known, rfl, rfl⟩, .inr ⟨exit, _, fetched, .reference _ _ _ _, ?_⟩⟩
+    intro none
+    rw [noneIff.mp none] at continued
+    exact (Option.some.inj continued).symm
+  | extended tables blocks =>
+    simp only [LiftSsaExt.Program.lowerInstr] at translated
+    obtain ⟨top, operands, exit, which, continued, rfl⟩ := instr_general_prim general translated
+    refine ⟨top, operands, which, ?_⟩
+    rcases primitiveBlock_shape site.fn site.base top operands
+        (dsts.val.map (CoreToFullSsa.slot site.entry.params.val)) moved exit with
+      ⟨handler, _, caught⟩ | ⟨_, shape⟩
+    · exact .inl ⟨handler, caught ▸ fetched⟩
+    · refine .inr ⟨exit, _, fetched, shape, ?_⟩
+      intro none
+      rw [noneIff.mp none] at continued
+      exact (Option.some.inj continued).symm
+
 end BeamcProofs.Top.LiftPrimSite
