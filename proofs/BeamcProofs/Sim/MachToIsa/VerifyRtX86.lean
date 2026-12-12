@@ -196,6 +196,86 @@ theorem x86_rule_rt_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hr'
   exact ⟨rfl, rfl, rfl, rfl, pos, hpos, hffv, rfl, rfl, rfl, rfl, _, hb, rfl⟩
 
+/-- **`claim_reloc` with a zero field**: accepting, the four `.text` bytes at `pos` are zero
+(`reloc_is` reads them with `rd32`). -/
+theorem claim_reloc_zero {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk}
+    {pos : Std.U32} {s1 : Str} {k : encode.RelocKind} {a : Std.I64}
+    (h : encode.verify.claim_reloc prog out prims w pos s1 k a true = ok (.Ok (), w')) :
+    ∀ q < 4, out.text.val[pos.val + q]? = some 0#u8 := by
+  unfold encode.verify.claim_reloc at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp at h
+  | some ri =>
+  obtain ⟨r, hr, hoff⟩ := VerifyEnvSym.find_reloc_spec ho
+  dsimp only at h
+  obtain ⟨b, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp at h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp at h
+  rename_i hb1t
+  subst hb1t
+  unfold encode.verify.reloc_is at hb1
+  have hix : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice encode.Relocation)
+      out.relocs ri = ok r := vec_index_at _ _ _ hr
+  rw [hix, bind_ok] at hb1
+  obtain ⟨s2, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+  obtain ⟨ne, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+  split at hb1
+  · simp at hb1
+  split at hb1
+  · simp at hb1
+  obtain ⟨sk, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+  split at hb1
+  swap
+  · simp at hb1
+  simp only [ite_true, lift, bind_ok] at hb1
+  obtain ⟨o2, ho2, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+  obtain ⟨b2, hb2, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+  cases b2 with
+  | true => simp at hb1
+  | false =>
+  have ho0 := opt_u32_ne_false hb2
+  subst ho0
+  obtain ⟨-, hbytes⟩ := VerifyEnvPrim.rd32_spec ho2
+  intro q hq
+  have hc : (UScalar.cast .Usize r.offset).val = pos.val := by
+    rw [VerifyStepAddr.cast_usize_u32, hoff]
+  have := hbytes q hq
+  rw [hc] at this
+  simp only [alloc.vec.Vec.deref, Slice.from_val] at this
+  rw [this]
+  have : q = 0 ∨ q = 1 ∨ q = 2 ∨ q = 3 := by omega
+  rcases this with rfl | rfl | rfl | rfl <;> rfl
+
+/-- **An accepted thunk `Func` field is zero** (the linker writes the whole `rel32`). -/
+theorem check_field_func_zero {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
+    {pc p g : Std.U32}
+    (h : encode.verify.check_field prog out prims w fi pc (.Func p g) = ok (.Ok (), w'))
+    {S : String} (hS : abi_names.native_thunk.thunk_symbol g = ok (some S)) :
+    ∀ q < 4, out.text.val[pc.val + p.val + q]? = some 0#u8 := by
+  unfold encode.verify.check_field encode.verify.field_func at h
+  simp only [bind_ok] at h
+  obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vq := uadd_val hq
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hS] at ho
+  cases Result.ok_injective ho
+  simp only [bind_ok] at h
+  obtain ⟨s1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  intro x hx
+  rw [← vq]
+  exact claim_reloc_zero h x hx
+
 /-- **A runtime call at its step** (`X86RtCallAt`, x86-64, narrow build, `RT` step): `CallRt sym`
 lowers to `CallFunc g` (`g` the thunk of `sym`); the bytes at `encAddr k` are `call32Bytes 0`
 outside the `rel32` field, the next op is 5 bytes on, and the field is the thunk's `X86PcRel32`
@@ -220,7 +300,8 @@ theorem site_rt {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
           out.text.val[encAddr out addrs i k + q]? = e'.buf.val[q]?) ∧
         encAddr out addrs i (k + 1) = encAddr out addrs i k + e'.buf.val.length ∧
         (∀ S, abi_names.native_thunk.thunk_symbol (funcSiteCallee op) = ok (some S) →
-          RelocAtX86 out.relocs.val (encAddr out addrs i k + 1) S) ∧
+          RelocAtX86 out.relocs.val (encAddr out addrs i k + 1) S ∧
+            ∀ q < 4, out.text.val[encAddr out addrs i k + 1 + q]? = some 0#u8) ∧
         (abi_names.native_thunk.thunk_symbol (funcSiteCallee op) = ok none →
           ∃ d : BitVec 32, X86BytesAt out.text.val (encAddr out addrs i k + 1) (le32 d) ∧
             x86Target (encAddr out addrs i k + 1) 4 d =
@@ -286,7 +367,11 @@ theorem site_rt {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     omega
   · rw [hb, henc (k + 1) (by omega), hA, hl, hnv, hbs]
   · obtain ⟨rl, hrm, hoff, hsym, hkk, ha⟩ := hth S hS
-    exact ⟨rl, hrm, by rw [hoff, hqv], hsym, hkk, by rw [ha]; first | rfl | simp | decide⟩
+    refine ⟨⟨rl, hrm, by rw [hoff, hqv], hsym, hkk, by rw [ha]; first | rfl | simp | decide⟩,
+      fun x hx => ?_⟩
+    have hz := check_field_func_zero hcf hS x hx
+    rw [← hq, hqv] at hz
+    exact hz
   · obtain ⟨cf, hcfg, htg⟩ := hnth hN
     obtain ⟨d, hle4, hbyt, htv⟩ := VerifyBranchLayoutX86.x86_target_val
       (by simpa [alloc.vec.Vec.deref] using htext) htg
@@ -305,5 +390,81 @@ theorem site_rt {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
       simp only [h0, ite_true, Option.some.injEq]
       push_cast
       omega
+
+/-! ## The runtime thunks' symbols -/
+
+theorem rt_u32_add (x y : Std.U32) : x + y = UScalar.add x y := rfl
+theorem rt_u32_sub (x y : Std.U32) : x - y = UScalar.sub x y := rfl
+
+/-- The first reserved native-thunk function id: `u32::MAX - (|ALL| - 1)`. -/
+theorem thunk_first_func_id : abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID = ok 4294967271#u32 := by
+  unfold abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
+  have h25 : (UScalar.cast .U32 (Slice.len abi_names.native_thunk.NativeThunk.ALL) : Std.U32) = 25#u32 := by
+    apply UScalar.eq_of_val_eq
+    simp [UScalar.cast_val_eq, abi_names.native_thunk.NativeThunk.ALL, Array.to_slice, Slice.len]
+  simp only [lift, h25, bind_ok]
+  simp [rt_u32_sub, UScalar.sub, core.num.U32.MAX, U32.rMax]
+  rfl
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- **Every runtime call's thunk has a symbol**: `runtime_call` lowers `CallRt s` to a call of
+`NativeThunk::from_rt s`'s reserved id, which `thunk_symbol` names. -/
+theorem rt_thunk_some (s : mach.RtSym) (sp : Std.U32) {g sp' : Std.U32}
+    (h : encode.thunk_calls.runtime_call s sp = ok (.CallFunc g sp')) :
+    ∃ S, abi_names.native_thunk.thunk_symbol g = ok (some S) := by
+  unfold encode.thunk_calls.runtime_call encode.thunk_calls.thunk_call
+    abi_names.native_thunk.NativeThunk.func_id at h
+  rw [thunk_first_func_id] at h
+  unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol
+  rw [thunk_first_func_id]
+  cases s <;>
+  simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.from_rt,
+    read_discriminant, abi_names.native_thunk.NativeThunk.read_discriminant, rt_u32_add, UScalar.add, UScalar.tryMk,
+    UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption, lift, IScalar.hcast_val_eq] at h <;>
+  obtain ⟨rfl, rfl⟩ := h <;>
+  simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub, UScalar.tryMk,
+    UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption] <;>
+  simp [alloc.string.String.Insts.CoreConvertFromShared0Str.from]
+
+/-- **`X86RtCallAt`** (E4, x86-64, narrow build): a `CallRt s` op on an `RT` step is
+`call rel32` with a zero field at `encAddr`, the field carries an `X86PcRel32` relocation to the
+symbol of `s`'s thunk, and the next op is 5 bytes on. -/
+theorem layout_rtCall {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog wit)
+    (hkind : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
+      (j : Nat) (st : encode.verify.Step) (sym : mach.RtSym) (sp : Std.U32),
+      prog.functions.val[i]? = some f →
+      wit.steps.val[i]? = some v → v.val[j]? = some st →
+      f.ops.val[st.first.val]? = some (.CallRt sym sp) → st.kind = encode.verify.STEP_RT) :
+    ∀ i, i < prog.functions.val.length → ∀ k sym sp,
+      (BeamcProofs.Sim.fnOps prog i)[k]? = some (.CallRt sym sp) →
+      ∃ g S, encode.thunk_calls.runtime_call sym sp = ok (.CallFunc g sp) ∧
+        abi_names.native_thunk.thunk_symbol g = ok (some S) ∧
+        X86BytesAt out.text.val (encAddr out addrs i k) (call32Bytes 0) ∧
+        RelocAtX86 out.relocs.val (encAddr out addrs i k + 1) S ∧
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + 5 := by
+  have htext := layout_text_len h
+  intro i hi k sym sp hop
+  obtain ⟨g, hrc, e', hb, hlen, hget, hnx, hth, -⟩ := site_rt ht h hw htext hkind i hi k sym sp hop
+  obtain ⟨S, hS⟩ := rt_thunk_some sym sp hrc
+  obtain ⟨hrel, hz⟩ := hth S hS
+  have hb' : e'.buf.val = call32Bytes 0 := hb
+  have hb5 : (call32Bytes 0).length = 5 := by simp [call32Bytes, le32]
+  rw [hb'] at hlen hget hnx
+  refine ⟨g, S, hrc, hS, x86BytesAt_of_prefix (VerifyEnvPrim.prefix_of_getElem? ?_ fun x hx => ?_)
+    (by omega), hrel, by rw [hnx, hb5]⟩
+  · simp only [List.length_drop]; omega
+  · rw [List.getElem?_drop]
+    by_cases hx1 : 1 ≤ x ∧ x < 5
+    · have hzx := hz (x - 1) (by omega)
+      rw [show encAddr out addrs i k + 1 + (x - 1) = encAddr out addrs i k + x by omega] at hzx
+      rw [hzx]
+      have : x = 1 ∨ x = 2 ∨ x = 3 ∨ x = 4 := by omega
+      rcases this with rfl | rfl | rfl | rfl <;> rfl
+    · exact hget x hx hx1
 
 end BeamcProofs.Sim.VerifyLocalX86
