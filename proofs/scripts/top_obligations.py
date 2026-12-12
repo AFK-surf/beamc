@@ -644,7 +644,7 @@ E2E_NONEMPTY = {"redsSites": "have redsSitesNonempty : ∃ pc c, obj.redsSites p
 # The conclusion of f0_end_to_end (whitespace normalized) and the head of its proof.
 E2E_CONCLUSION = ("∃ source, SourceProgramOf model.link stF0.beam source ∧ "
                   "EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source")
-E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace"
+E2E_PROOF_HEAD = "RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock trace"
 # Instance premises stronger than the top theorems' and not yet weakened to what holds for the real
 # runtime: each counts as one open item of the headline until it is replaced.
 E2E_OPEN_PREMISES = {
@@ -948,8 +948,21 @@ def main(obligations_file):
             "%s %d/%d" % (isa, len([o for o in effect if o in c]), len(effect)) for isa, c in covered.items()),
          sum(len([o for o in effect if o not in c]) for c in covered.values()),
          "mechanical (EffectOp from Top/Obligations.lean, lemmas from Encoded* (Frag* before V1.2a))"),
-        ("Mach data ops with an env-premise block lemma, not yet taken by Top's block x ISA (%s)" % " ".join(env_ops),
-         len(env_ops) * len(covered), "mechanical (EnvEffectOp from Top/Obligations.lean)"),
+        ("ENCODE-ENV: env-reading data ops (%s) are BackendParts.encodedEnvOps (envBlock, proved from "
+         "verify_encoded_layout per op and ISA: Sim/MachToIsa/VerifyEnvBlock.lean x86EnvBlock_of_layout / "
+         "a64EnvBlock_of_layout); open: (1) ENCODE-ENV-BIND, the field's binding to the image "
+         "(opAddr = stepAddr, as ENCODE) together with the step shape the theorems assume (the op is "
+         "alone on a step of kind envKind op, count 1, outside a call stub), which the certified "
+         "build's fail-closed step check gives (#1323, verify_encoded_layout_certified); (2) "
+         "ENCODE-ENV-REGCLASS, the register classes X86EnvRegs / A64EnvRegs (PrimDesc dst a GPR, "
+         "FloatNeg operands FPRs), Front B's register-class premise item (verify_selection's class "
+         "check); (3) ENCODE-ENV-XSYM, x86-64 only: LeaSym of XEntry / XRet (target is the walk "
+         "state, x86EnvBlock asks nothing there; AArch64 LeaSym is proved for every symbol); (4) "
+         "ISA-DATA-RELOC (owner V5, 12-14 18:00 UTC): x86LTSR / a64LTSR execute an instruction "
+         "carrying an X86Pc32 / AArch64AdrpPage21 / AArch64AddLo12 relocation with the symbol's "
+         "resolved address (today every non-branch relocation is stuck, NoRelocIn), TCB-LINK / "
+         "U-LINK-RESOLVE worded for data relocations" % " ".join(env_ops),
+         4, "non-mechanical (rows of Top/EnvBlock.lean)"),
         ("Mach data ops without an effOp meaning x ISA (%s)" % " ".join(MACH_DATA_NO_EFFECT),
          len(MACH_DATA_NO_EFFECT) * len(covered), "mechanical (constructor partition)"),
         ("MachEv (G1) byte facts: call / runtime / frame ops x ISA without ISA lemmas (%s)" % ", ".join(

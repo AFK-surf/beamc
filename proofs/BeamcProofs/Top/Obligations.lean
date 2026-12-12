@@ -23,6 +23,7 @@ import BeamcProofs.Opt.Extracted.ScalarPostStaticStage
 import BeamcProofs.Top.Fragment
 import BeamcProofs.Top.F0.External
 import BeamcProofs.Top.F0.RuntimeLinked
+import BeamcProofs.Top.EnvBlock
 
 namespace BeamcProofs.Top
 
@@ -82,6 +83,7 @@ implement the straight-line effect of `op` (`BlockX86` / `BlockA64` of `effOp op
 coverage grows with the per-op ISA lemmas, not with a fragment predicate. -/
 structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop)
     (st : Stages) (img obj : Image) (external : Exports) : Type where
   /-- [W] The `FullSsa` meaning of the program instruction selection reads. -/
   lowered : FullSsa.Program
@@ -151,6 +153,14 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   inside `BACKEND-COMPOSE`; env-reading data ops (`EnvEffectOp`) are counted apart. -/
   encodedOps : ∀ i f k op, st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
     EffectOp op → block img.text (opAddr i k) op
+  /-- [G] `ENCODE-ENV` (Front B E5, `Sim/MachToIsa/VerifyEnv*.lean`): at the address of every
+  env-reading data op (`EnvEffectOp`: `DivRem`, `FloatNeg`, `PrimDesc`, `LeaSym` of a literal) the
+  image holds what `envBlock` says (`Top.x86EnvBlock` / `Top.a64EnvBlock`): the bytes implement the
+  op under the target's `env` configuration, the primitive id field, or the literal relocation
+  whose linking to `env.syms` is `TCB-LINK`. On x86-64, `LeaSym` of a function entry or the return
+  trampoline is row `ENCODE-ENV-XSYM` (`x86EnvBlock` asks nothing there). -/
+  encodedEnvOps : ∀ i f k op, st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
+    EnvEffectOp op → envBlock st.mach img.text img.relocs (opAddr i k) op
   /-- [G] `REDS-SITE` (Front B / B2): every reduction-check site recorded in the image decodes as
   the check sequence at every native state reachable from a booted state, so the event semantics
   never blocks there. Consumed only through `BACKEND-COMPOSE` (its `progress` deliverable): the
@@ -165,17 +175,19 @@ collector reads cover every live tagged root (`CoversFull`), so a copying collec
 the program's values (`gc_preserves_full`). -/
 def BackendParts.GcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
+    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop}
+    {envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
     {external : Exports}
-    (parts : BackendParts isa reds model block st img obj external) : Prop :=
+    (parts : BackendParts isa reds model block envBlock st img obj external) : Prop :=
   ∀ s, ProgramReachable model.runtime parts.lowered s →
     SsaToMach.CoversFull (loweredProgram st.optimized st.low) s (parts.place s) (parts.frames s)
 
 theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
+    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop}
+    {envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
     {external : Exports}
-    (parts : BackendParts isa reds model block st img obj external) : parts.GcCovered :=
+    (parts : BackendParts isa reds model block envBlock st img obj external) : parts.GcCovered :=
   fun s reachable => SsaToMach.covers_full_of_selection (parts.selectionRoots s reachable)
     parts.encodedRows (parts.frameReturns s reachable) (parts.collectorReads s reachable)
 
@@ -287,7 +299,8 @@ build mode of the compilation (`CompileSpec`); the optimizer fields are owed onl
 runs the optimizer. -/
 structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (mode : Std.U64)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (mode : Std.U64)
     (st : Stages) (plan : witness.ProgramWitness) (img obj : Image) : Type where
   -- Front end and lifter (Front C, lifter line)
   /-- [O] `DECODE-LIT-TOTAL` (E1): every literal of every module converts to a value. A
@@ -373,7 +386,7 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (linkExternal model.link)
   -- Backend: lower_rt, instruction selection, GC, encoding (C2, V2, Front B, B2)
   /-- [S] The backend pieces stated on the actual `lower_rt` / `mach` outputs and image. -/
-  backend : BackendParts isa reds model block st img obj (linkExternal model.link)
+  backend : BackendParts isa reds model block envBlock st img obj (linkExternal model.link)
   /-- [O] `BACKEND-COMPOSE` (nobody yet; proposed V2 with Front B V1.6 and C2): the backend pieces
   compose into a native simulation of the final bytes. This is where the premises that cannot be
   stated on `main` live: the value part of `P-RA-LIVE` and `P-REPR` (`SafepointRelFull`: the root
@@ -427,9 +440,10 @@ linked entry. In the certified build the optimizer hop is the identity; otherwis
 of the optimizer stages (`OptimizerParts.refines`). -/
 theorem OpenObligations.chain {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
     {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {mode : Std.U64} {st : Stages}
+    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop}
+    {envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop} {mode : Std.U64} {st : Stages}
     {plan : witness.ProgramWitness} {img obj : Image}
-    (obligations : OpenObligations isa reds model block mode st plan img obj)
+    (obligations : OpenObligations isa reds model block envBlock mode st plan img obj)
     (ran : OptimizeStep mode plan st.core st.optimized)
     (interned : model.InternedAtomsAgree) (names : model.link.names = st.core.atom_table.val)
     {call : ExportedCall} {process : Process World} {native : EventState isa.St World}
@@ -465,7 +479,8 @@ production functions decompose as the Rust code says, and every compilation they
 `OpenObligations`. -/
 structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : witness.ProgramWitness)
     (obj : Image) : Type where
   /-- [O] `DRIVER` (B2 V1.7d `verify_object_tables`): what the driver wrote is
@@ -480,6 +495,6 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
         (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
       prod.ends.finish eR st.mach target = ok (.Ok img, e1)) →
-    DriverAgrees obj img → OpenObligations isa reds model block certifiedMode st witness img obj
+    DriverAgrees obj img → OpenObligations isa reds model block envBlock certifiedMode st witness img obj
 
 end BeamcProofs.Top
