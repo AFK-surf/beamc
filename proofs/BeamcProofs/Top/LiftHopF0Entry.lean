@@ -78,4 +78,43 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
   rw [castBack] at run
   exact linked_lift_entry setting.prog prepared rfl run (List.mem_of_getElem? row)
 
+/-- **A row no block is numbered to survives the schedule unchanged** (while the rows fit a block
+number): every block start opens its own numbered row, and a block's emission leaves the other rows
+alone (`Grows.frozen`). -/
+theorem schedule_keeps_row {input : LiftInput} {s0 fin : FnLift × Usize}
+    (steps : LiftCfgSim.FunctionEmissionSteps input s0 fin) {r : U32} {row : ssa.SsaBlock}
+    (rowAt : s0.1.blocks.val[r.val]? = some row) (notCur : s0.1.cur ≠ some r)
+    (other : ∀ (b : Nat) (id : U32), s0.1.ssa_of.val[b]? = some id → id ≠ r)
+    (small : fin.1.blocks.val.length < 2 ^ 32) :
+    fin.1.blocks.val[r.val]? = some row ∧ fin.1.cur ≠ some r := by
+  induction steps with
+  | refl => exact ⟨rowAt, notCur⟩
+  | skip _ _ _ ih => exact ih small
+  | @emit state emitted b next prev _ run _ ih =>
+    obtain ⟨start, finish, started, walked, last⟩ := LiftLiteral.block_start_emission run
+    have grows := (LiftEmissionSchedule.emission_steps_grow walked).trans
+      (LiftEmissionSchedule.block_finish_grows last)
+    have startBlocks := (LiftEmissionSchedule.block_start_fields started).2.2.1
+    have stateSmall : state.blocks.val.length < 2 ^ 32 := by
+      have len := grows.rows.length_le
+      rw [startBlocks] at len
+      have : emitted.blocks.val.length < 2 ^ 32 := small
+      omega
+    obtain ⟨keep, _⟩ := ih stateSmall
+    obtain ⟨number, _, regs, hstack, numberAt, _, _, startShape, _⟩ := block_start_shape started
+    have sameNumbers : state.ssa_of = s0.1.ssa_of := (LiftEmissionEffects.function_emission_frame prev).numbers
+    have numberNe : number ≠ r := other b.val number (by rw [← sameNumbers]; exact numberAt)
+    rcases grows.frozen with full | frozen
+    · have : emitted.blocks.val.length < 2 ^ 32 := small
+      omega
+    · have inside : r.val < start.1.blocks.val.length := by
+        rw [startBlocks]; exact (List.getElem?_eq_some_iff.mp keep).1
+      have startCur : start.1.cur = some number := by rw [startShape]
+      obtain ⟨curOk, same⟩ := frozen r inside (by
+        rw [startCur]; intro h; exact numberNe (Option.some.inj h))
+      refine ⟨?_, curOk⟩
+      show emitted.blocks.val[r.val]? = some row
+      rw [same, startBlocks]
+      exact keep
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
