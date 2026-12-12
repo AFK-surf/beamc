@@ -47,6 +47,8 @@ def shape(chunk, name):
     stage slices' projections qualify the types they reuse from another slice)."""
     m = re.search(r"^(?:structure|inductive|def|abbrev) " + re.escape(name) + r"\b", chunk, re.M)
     body = chunk[m.start():] if m else chunk
+    # The last declaration of a file carries the file's closing `end <namespace>`.
+    body = re.sub(r"\nend [\w.]+\s*$", "\n", body)
     body = re.sub(r"(?<![\w.])(?:beamc_core|BeamcCore\.\w+)\.", "", body)
     return " ".join(body.split())
 
@@ -92,6 +94,12 @@ if externals != implemented:
         + " but FunsExternal.lean defines " + ", ".join(sorted(implemented))
     )
 
+# Every name the slice declares itself (a constructor of a canonical type is qualified like
+# its type, but a fresh function named under such a type, e.g. a derived `...Insts...eq`, is not).
+fresh = set()
+for filename in ("Types.lean", "Funs.lean"):
+    fresh |= set(declaration.findall((generated / filename).read_text()))
+
 used = set()
 outputs = {}
 for filename in ("Types.lean", "Funs.lean"):
@@ -116,6 +124,11 @@ for filename in ("Types.lean", "Funs.lean"):
             if name in canonical:
                 used.add(home[name])
                 return canonical[name][0] + "." + name
+            # A constructor (or field) of a canonical type: `mach.MachOp.Label`.
+            owner = name.rsplit(".", 1)[0] if "." in name else ""
+            if owner in canonical and name not in fresh:
+                used.add(home[owner])
+                return canonical[owner][0] + "." + name
             return name
         chunk = re.sub(r"(?<![\w.«])[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*", repl, chunk)
         kept.append("\n".join(line.rstrip() for line in chunk.rstrip().splitlines()))
