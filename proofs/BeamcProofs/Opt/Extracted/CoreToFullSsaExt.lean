@@ -562,15 +562,10 @@ def programExt (p : ssa.SsaProgram) (external : Exports) : Option Program := do
     blocks := fun m => (code.lookup m).getD #[]
     atomTable := p.atom_table.val
     funs := link.funs
-    -- An external builtin before the program's own export of the name (the BIF replaces the
-    -- module's stub, as in `Frontend.projectModule`).
     exports := fun m n a =>
-      match external m n a with
-      | .builtin => .builtin
-      | _ =>
-        match link.exportId m n a with
-        | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
-        | none => external m n a
+      match link.exportId m n a with
+      | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
+      | none => external m n a
   }
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

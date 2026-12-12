@@ -511,9 +511,14 @@ fn module_exports(
             Ok(fid) => fid,
             Err(error) => break Err(error),
         };
-        match pack_mfa(mod_atom, atom_map[ex.fun_atom as usize], ex.arity) {
-            Ok(key) => exports.push((key, fid)),
-            Err(error) => break Err(error),
+        // A name OTP registers as a BIF is not an export of the program: OTP's loader replaces
+        // the module's stub (`erlang:get_module_info/1,2`, ...) with the BIF, and calls resolve
+        // it BIF first (`resolve_import`, beamrt's `lookup_target_miss`).
+        if !is_otp_bif(&m.atoms[0], &m.atoms[ex.fun_atom as usize], ex.arity) {
+            match pack_mfa(mod_atom, atom_map[ex.fun_atom as usize], ex.arity) {
+                Ok(key) => exports.push((key, fid)),
+                Err(error) => break Err(error),
+            }
         }
         e += 1;
     }
