@@ -423,6 +423,7 @@ theorem a64_rule_emit {f : mach.PhysMachFunction} {s : encode.verify.Step}
     intro k hk' h; apply hk'; rw [← h, hk]; simp [encode.verify.STEP_OP]
   unfold encode.verify.a64.a64_rule at hr
   rw [if_neg (hne encode.verify.STEP_GROW (by simp [encode.verify.STEP_GROW])),
+    if_neg (hne encode.verify.STEP_GROW_CALL (by simp [encode.verify.STEP_GROW_CALL])),
     if_neg (hne encode.verify.STEP_A64_PRIM_SITE (by simp [encode.verify.STEP_A64_PRIM_SITE])),
     if_neg (hne encode.verify.STEP_PRIM (by simp [encode.verify.STEP_PRIM])),
     if_neg (hne encode.verify.STEP_A64_SETUP (by simp [encode.verify.STEP_A64_SETUP])),
@@ -513,7 +514,7 @@ theorem expect_a64_emit {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction
   rw [step_loop2_nil _ (by rw [hst]; rfl)] at hfl2
   cases Result.ok_injective hfl2
   obtain ⟨⟨fl3, ok1⟩, hfl3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [step_loop3_nil _ _ (by rw [hst]; rfl)] at hfl3
+  rw [step_loop3_nil _ _ _ (by rw [hst]; rfl)] at hfl3
   have e3 := Result.ok_injective hfl3
   simp only [Prod.mk.injEq] at e3
   obtain ⟨rfl, rfl⟩ := e3

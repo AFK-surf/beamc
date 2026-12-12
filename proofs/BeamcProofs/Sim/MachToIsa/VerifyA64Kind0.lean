@@ -108,6 +108,7 @@ theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     intro k hk' h; apply hk'; rw [← h, hk]; simp [encode.verify.STEP_OP]
   unfold encode.verify.a64.a64_rule at hr
   rw [if_neg (hne encode.verify.STEP_GROW (by simp [encode.verify.STEP_GROW])),
+    if_neg (hne encode.verify.STEP_GROW_CALL (by simp [encode.verify.STEP_GROW_CALL])),
     if_neg (hne encode.verify.STEP_A64_PRIM_SITE (by simp [encode.verify.STEP_A64_PRIM_SITE])),
     if_neg (hne encode.verify.STEP_PRIM (by simp [encode.verify.STEP_PRIM])),
     if_neg (hne encode.verify.STEP_A64_SETUP (by simp [encode.verify.STEP_A64_SETUP])),
@@ -160,9 +161,9 @@ theorem step_loop2_nil (v : alloc.vec.Vec encode.FuncFixup) (hv : v.val = [])
     intro hc; have : (0#usize : Std.Usize).val < v.val.length := hc; simp [hv] at this
   simp only [encode.verify.a64.expect_step_loop2.body, bind_ok, this, ite_false]
 
-theorem step_loop3_nil (prog : mach.PhysMachProgram) (v : alloc.vec.Vec encode.aarch64.RelocReq)
+theorem step_loop3_nil (prog : mach.PhysMachProgram) (i : Std.U8) (v : alloc.vec.Vec encode.aarch64.RelocReq)
     (hv : v.val = []) (fields : alloc.vec.Vec encode.verify.a64.Field) (b : Bool) :
-    encode.verify.a64.expect_step_loop3 prog v fields 0#usize b = ok (fields, b) := by
+    encode.verify.a64.expect_step_loop3 prog i v fields 0#usize b = ok (fields, b) := by
   unfold encode.verify.a64.expect_step_loop3; rw [loop]
   have : ¬ ((0#usize : Std.Usize) < alloc.vec.Vec.len v) := by
     intro hc; have : (0#usize : Std.Usize).val < v.val.length := hc; simp [hv] at this
@@ -247,7 +248,7 @@ theorem expect_a64_kind0 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
   rw [step_loop2_nil _ (by rw [hst]; rfl)] at hfl2
   cases Result.ok_injective hfl2
   obtain ⟨⟨fl3, ok1⟩, hfl3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [step_loop3_nil _ _ (by rw [hst]; rfl)] at hfl3
+  rw [step_loop3_nil _ _ _ (by rw [hst]; rfl)] at hfl3
   have e3 := Result.ok_injective hfl3
   simp only [Prod.mk.injEq] at e3
   obtain ⟨rfl, rfl⟩ := e3

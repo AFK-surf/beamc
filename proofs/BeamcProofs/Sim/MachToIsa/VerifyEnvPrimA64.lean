@@ -229,6 +229,7 @@ theorem a64_rule_prim_emit {f : mach.PhysMachFunction} {s : encode.verify.Step}
       (UScalar.cast .Usize s.first) = ok (.PrimDesc d l) := vec_index_at f.ops _ _ (by simpa using hop)
   unfold encode.verify.a64.a64_rule at hr
   rw [if_neg (by rw [hk]; unfold encode.verify.STEP_PRIM encode.verify.STEP_GROW; decide),
+    if_neg (by rw [hk]; unfold encode.verify.STEP_PRIM encode.verify.STEP_GROW_CALL; decide),
     if_neg (by rw [hk]; unfold encode.verify.STEP_PRIM encode.verify.STEP_A64_PRIM_SITE; decide),
     if_pos hk] at hr
   unfold encode.verify.a64.rule_prim at hr
@@ -319,7 +320,7 @@ theorem expect_a64_prim {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction
   rw [step_loop2_nil _ (by rw [hst]; rfl)] at hfl2
   cases Result.ok_injective hfl2
   obtain ⟨⟨fl3, ok1⟩, hfl3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [step_loop3_nil _ _ (by rw [hst]; rfl)] at hfl3
+  rw [step_loop3_nil _ _ _ (by rw [hst]; rfl)] at hfl3
   have e3 := Result.ok_injective hfl3
   simp only [Prod.mk.injEq] at e3
   obtain ⟨rfl, rfl⟩ := e3

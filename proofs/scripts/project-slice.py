@@ -35,6 +35,8 @@ SOURCES = [
     ("Beam", ("Types.lean", "TypesExternal.lean"), "beamc_core"),
     ("Encode", ("Types.lean",), "beamc_core"),
     ("Abi", ("Types.lean",), "beamc_core"),
+    ("Verify", ("Types.lean", "TypesExternal.lean"), "BeamcCore.Verify"),
+    ("Attach", ("Types.lean",), "BeamcCore.Attach"),
 ]
 
 
@@ -60,11 +62,15 @@ IMPORTS = {
     "Beam": "BeamcCore.Beam.Funs",
     "Encode": "BeamcCore.Encode.Types",
     "Abi": "BeamcCore.Abi.Funs",
+    "Verify": "BeamcCore.Verify.Funs",
+    "Attach": "BeamcCore.Attach.Funs",
 }
 
 canonical = {}  # name -> (namespace, shape)
 home = {}  # name -> directory of its canonical declaration
 for directory, files, namespace in SOURCES:
+    if directory == SLICE_DIR:
+        continue
     for filename in files:
         path = core / directory / filename
         if not path.exists():

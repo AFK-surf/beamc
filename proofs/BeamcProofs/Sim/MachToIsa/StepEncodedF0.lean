@@ -52,15 +52,6 @@ theorem f0_stepsCover_a64 :
 
 /-! ## Dead flags after the `cbz` groups -/
 
-/-- The AArch64 pair steps that fuse `CmpRI` + `Jcc` (`module_info/0` op 8, `module_info/1` op 9):
-each is kind 8, count 2, and the flags are dead on every path out of it (prefix = the whole
-step). -/
-theorem f0_a64_cbz_flagsDead :
-    [(1, 8), (2, 9)].all (fun (i, k) => (fnSteps stepsF0A64 i).any fun st =>
-      st.first.val == k && st.count.val == 2 && st.kind.val == 8 &&
-        groupFlagsDead (fnOps stF0A64.mach i) st 2) = true := by
-  decide +kernel
-
 /-! ## Dropping a flags-only prefix over no words -/
 
 theorem regsRel_dropFlags {m : MState} {s : A64St} (h : RegsRel m s) : RegsRel m.dropFlags s :=

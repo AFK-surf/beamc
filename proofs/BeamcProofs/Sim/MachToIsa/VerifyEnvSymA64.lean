@@ -76,6 +76,7 @@ theorem a64_rule_emit_st {f : mach.PhysMachFunction} {s : encode.verify.Step}
     intro k hk' h; apply hk'; rw [← h, hk]; simp [encode.verify.STEP_OP]
   unfold encode.verify.a64.a64_rule at hr
   rw [if_neg (hne encode.verify.STEP_GROW (by simp [encode.verify.STEP_GROW])),
+    if_neg (hne encode.verify.STEP_GROW_CALL (by simp [encode.verify.STEP_GROW_CALL])),
     if_neg (hne encode.verify.STEP_A64_PRIM_SITE (by simp [encode.verify.STEP_A64_PRIM_SITE])),
     if_neg (hne encode.verify.STEP_PRIM (by simp [encode.verify.STEP_PRIM])),
     if_neg (hne encode.verify.STEP_A64_SETUP (by simp [encode.verify.STEP_A64_SETUP])),
@@ -126,7 +127,7 @@ theorem step_loop3_lea {prog : mach.PhysMachProgram} {sym : mach.SymRef}
     (hv : v.val = [.SymPage 0#u32 sym, .SymLo12 4#u32 sym])
     {fields fl : alloc.vec.Vec encode.verify.a64.Field} {ok1 : Bool}
     (hfl : fields.val = [])
-    (h : encode.verify.a64.expect_step_loop3 prog v fields 0#usize true = ok (fl, ok1)) :
+    {i : Std.U8} (h : encode.verify.a64.expect_step_loop3 prog i v fields 0#usize true = ok (fl, ok1)) :
     ∃ nm, encode.sym_ref_name prog sym = ok nm ∧
       fl.val = [.Reloc 0#u32 nm .AArch64AdrpPage21 0#i64, .Reloc 4#u32 nm .AArch64AddLo12 0#i64] ∧
       ok1 = true := by
