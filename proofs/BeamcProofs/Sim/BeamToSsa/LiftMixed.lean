@@ -494,26 +494,30 @@ inductive CallSite where
   | direct
   | resolved (m f : Nat)
   | fallback (m f : Nat) (modOperand funOperand : FullSsa.Operand)
+  /-- A named import of a boxed function of the caller's own module: production links it as a
+  direct call (`CoreToFullSsa.directCall`). -/
+  | selfImport (m f : Nat)
 
 def CallSite.source (site : CallSite) (pc : Nat) (args : List FullBeam.Src) (mode : CallMode) : FullBeam.Instr :=
   match site with
   | .direct => .callLocal pc args mode
-  | .resolved m f | .fallback m f _ _ => .callExt m f args mode
+  | .resolved m f | .fallback m f _ _ | .selfImport m f => .callExt m f args mode
 
 def CallSite.target (site : CallSite) (pc : Nat) (args : List FullSsa.Operand) (mode : CallMode) : FullSsa.Term :=
   match site with
   | .direct => .callDirect pc args mode
   | .resolved m f => .callImport m f args mode
   | .fallback _ _ m f => .callApply m f args mode
+  | .selfImport _ _ => .callDirect pc args mode
 
 def CallSite.module (site : CallSite) (s : State World) : Nat :=
   match site with
   | .direct => s.currentModule
-  | .resolved m _ | .fallback m _ _ _ => m
+  | .resolved m _ | .fallback m _ _ _ | .selfImport m _ => m
 
 def CallSite.extraEvents (site : CallSite) (values : List FullVal) : Trace :=
   match site with
-  | .direct | .resolved _ _ => []
+  | .direct | .resolved _ _ | .selfImport _ _ => []
   | .fallback m f _ _ => [.evApply m f values]
 
 def CallSite.resolves (site : CallSite) (source : FullBeam.Program) (target : FullSsa.Program)
@@ -525,6 +529,7 @@ def CallSite.resolves (site : CallSite) (source : FullBeam.Program) (target : Fu
   | .fallback m f modOperand funOperand =>
       modOperand.read t.frame.regs = some (.atom m) ∧ funOperand.read t.frame.regs = some (.atom f) ∧
       source.exports m f arity = .function sourcePc ∧ target.exports m f arity = .function targetPc
+  | .selfImport m f => source.exports m f arity = .function sourcePc ∧ t.currentModule = m
 
 def afterCall (s : State World) (point : Point) (values : List FullVal) (mode : CallMode) : State World :=
   ⟨⟨point, fun i => values[i]?, [], none⟩,
@@ -575,6 +580,15 @@ theorem call_entry_steps (runtime : Runtime World) (source : LiftGuard.SourcePro
         invokeExport, resolvedSource, enterCall, afterCall, TracedStep.prepend]
     · cases targetMode <;> simp [CallSite.target, CallSite.module, CallSite.extraEvents, FullSsa.execTerm, targetArgs, apply, mRead, fRead,
         invokeExport, resolvedTarget, enterCall, afterCall, TracedStep.prepend, State.charge]
+  | selfImport m f =>
+    obtain ⟨resolvedSource, sameModule⟩ := resolves
+    constructor
+    · cases sourceMode <;> simp [CallSite.source, CallSite.module, FullBeam.exec, sourceArgs, callExt,
+        invokeExport, resolvedSource, enterCall, afterCall, TracedStep.prepend]
+    · subst sameModule
+      simp [CallSite.target, CallSite.module, CallSite.extraEvents, FullSsa.execTerm, targetArgs, callLocal,
+        enterCall, afterCall, TracedStep.prepend, State.currentModule, State.charge]
+      all_goals first | rfl | exact ⟨rfl, rfl⟩
 
 theorem stack_reset_step (runtime : Runtime World) (source : LiftGuard.SourceProgram)
     (s t : State World) {state after : FnLift} {entry : List ssa.ValId}
@@ -1478,6 +1492,10 @@ theorem observed_call (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcPr
       ((charge_events runtime s).trans (charge_events runtime t).symm)
   | resolved m f =>
     rw [show (CallSite.resolved m f).extraEvents values = [] from rfl, List.append_nil] at targetStep ⊢
+    exact ObservedSteps.pair_step sourceStep targetStep
+      ((charge_events runtime s).trans (charge_events runtime t).symm)
+  | selfImport m f =>
+    rw [show (CallSite.selfImport m f).extraEvents values = [] from rfl, List.append_nil] at targetStep ⊢
     exact ObservedSteps.pair_step sourceStep targetStep
       ((charge_events runtime s).trans (charge_events runtime t).symm)
   | fallback m f modOperand funOperand =>
@@ -3651,14 +3669,17 @@ theorem matched_indirect_caught_fault {runtime : Runtime World} {core : ssa.SsaP
   exact ⟨_, ssaNext, ObservedSteps.pair_charged_step beam ssa, .single ssa,
     .inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, rfl⟩), agreement.saved, agreement.process⟩
 
-/-- Tail BIF execution shares the actual exported invocation. On success it
-pops and restores the paired caller, removing only the suspended call edge. -/
-theorem matched_indirect_tail_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+/-- A tail call that resolves to a returning builtin on both sides: the source step and the target
+call site give the same export, events and arguments. Shared by the indirect and imported tail
+builtin sites. -/
+theorem matched_tail_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t s' : State World}
-    {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {values : List FullVal} {call : FullSsa.Term} {events : Trace}
     {m f : Nat} {value : FullVal} {world : World} {trace : Trace}
-    (pair : LiftIndirect.CallPair source s t values .tail .tail callee call)
-    (exported : LiftIndirect.ExportTarget values callee m f)
+    (beam : LiftGuard.sourceStep runtime source s =
+      ((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend events).prepend
+        (s.charge runtime 1).1)
+    (site : LiftSsaExt.TailExportSite t m f values call events)
     (fetched : program.fetch t.frame.point = some (.reference (.control call)))
     (beamBuiltin : source.tables.exports m f values.length = .builtin)
     (ssaBuiltin : program.tables.exports m f values.length = .builtin)
@@ -3673,13 +3694,11 @@ theorem matched_indirect_tail_builtin {runtime : Runtime World} {core : ssa.SsaP
   let ev := (BifRequest.at runtime.atoms s.currentModule m f values).event (.returned value)
   let beamProcess := { (s.charge runtime 1).2.process with world }
   obtain ⟨sourceCall, _, processes⟩ := paired_sync_bif agreement sameModule invoked
-  have beam := pair.source_step.trans
-    (exported.execute runtime source.tables.exports source.tables.funs s .tail)
   rw [invokeExport, beamBuiltin, show (s.charge runtime 1).2.currentModule = s.currentModule from rfl,
     sourceCall] at beam
   change LiftGuard.sourceStep runtime source s =
     (((returnValue ({ (s.charge runtime 1).2 with process := beamProcess }) value).prepend [ev]).prepend
-      (callee.events values)).prepend (s.charge runtime 1).1 at beam
+      events).prepend (s.charge runtime 1).1 at beam
   cases stack : s.stack with
   | nil =>
     have exited : returnValue ({ (s.charge runtime 1).2 with process := beamProcess }) value =
@@ -3707,12 +3726,48 @@ theorem matched_indirect_tail_builtin {runtime : Runtime World} {core : ssa.SsaP
       simp only [TracedStep.prepend, List.append_nil, ← List.append_assoc] at beam
       obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beam
       have targetWorld : t.process.world = s.process.world := (congrArg Process.world agreement.process).symm
-      have returned := LiftSsaExt.tail_builtin_return runtime program (pair.export_site exported) fetched ssaBuiltin
+      have returned := LiftSsaExt.tail_builtin_return runtime program site fetched ssaBuiltin
         targetStack (by rwa [targetWorld, ← sameModule]) (by rw [targetDst]; rfl)
       dsimp only at returned
       rw [LiftSsaExt.Program.returnCaller_write, ← sameModule] at returned
       simp only [List.append_assoc] at beam returned ⊢
       exact ⟨_, _, ObservedSteps.pair_charged_step beam returned, .single returned, .inl (resume value), remaining, processes⟩
+
+
+/-- Tail BIF execution shares the actual exported invocation. On success it
+pops and restores the paired caller, removing only the suspended call edge. -/
+theorem matched_indirect_tail_builtin {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t s' : State World}
+    {values : List FullVal} {callee : LiftIndirect.Callee} {call : FullSsa.Term}
+    {m f : Nat} {value : FullVal} {world : World} {trace : Trace}
+    (pair : LiftIndirect.CallPair source s t values .tail .tail callee call)
+    (exported : LiftIndirect.ExportTarget values callee m f)
+    (fetched : program.fetch t.frame.point = some (.reference (.control call)))
+    (beamBuiltin : source.tables.exports m f values.length = .builtin)
+    (ssaBuiltin : program.tables.exports m f values.length = .builtin)
+    (sameModule : s.currentModule = t.currentModule)
+    (invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
+      (.returned value, world))
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next trace s') :
+    ∃ raw t', ObservedSteps core runtime source program s t trace raw s' t' ∧
+      EmissionSpan (LiftSsaExt.step runtime program) t raw t' ∧
+      StatesAgree core program s' t' :=
+  matched_tail_builtin (pair.source_step.trans
+    (exported.execute runtime source.tables.exports source.tables.funs s .tail)) (pair.export_site exported)
+    fetched beamBuiltin ssaBuiltin sameModule invoked agreement step
+
+/-- The source step of an imported tail call: charge, then the export. -/
+theorem import_tail_source {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
+    {m f : Nat} {args : List FullBeam.Src} {values : List FullVal}
+    (fetched : source.fetch s.frame.point = some (.reference (.callExt m f args .tail)))
+    (read : args.mapM (FullBeam.Src.read s.frame.regs) = some values) :
+    LiftGuard.sourceStep runtime source s =
+      ((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
+        (s.charge runtime 1).1 := by
+  rw [LiftGuard.source_fetch_reference runtime source s fetched]
+  simp [FullBeam.exec, read, callExt, TracedStep.prepend]
+  cases invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail <;> rfl
 
 /-- Continuing BEAM sites include both ordinary linked rows and the
 intermediate frames created by an actual protected call or unwind. -/
@@ -3838,6 +3893,19 @@ inductive ContinuingSite (runtime : Runtime World) (source : LiftGuard.SourcePro
           LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
           SpanWidth width (LiftSsaExt.step runtime program) t raw t') →
       ContinuingSite runtime source program core s t width
+  /-- An imported tail call (`call_ext_only`, `call_ext_last`) to a builtin that returns: both sides
+  invoke the same BIF and return its value to the caller. -/
+  | importTailBuiltin {args : List FullBeam.Src} {operands : List FullSsa.Operand} {values : List FullVal}
+      {m f : Nat} {value : FullVal} {world : World} :
+      source.fetch s.frame.point = some (.reference (.callExt m f args .tail)) →
+      args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+      program.fetch t.frame.point = some (.reference (.control (.callImport m f operands .tail))) →
+      operands.mapM (FullSsa.Operand.read t.frame.regs) = some values →
+      source.tables.exports m f values.length = .builtin → program.tables.exports m f values.length = .builtin →
+      s.currentModule = t.currentModule →
+      runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
+        (.returned value, world) →
+      ContinuingSite runtime source program core s t
 
 /-- Plain immediate faults can pass through any matched saved stack.
 Source and target modes are immaterial because dispatch has failed. -/
@@ -4003,6 +4071,11 @@ theorem ContinuingSite.simulate_span {runtime : Runtime World} {source : LiftGua
     cases step
     exact ⟨raw, targetFinish, matched, .emitted span, next, trivial⟩
   | piece _ simulated => exact simulated _ _ step
+  | importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin sameModule invoked =>
+    obtain ⟨raw, finish, observed, span, agrees⟩ :=
+      matched_tail_builtin (import_tail_source sourceAt sourceRead) (.imported _ targetRead) targetAt
+        sourceBuiltin targetBuiltin sameModule invoked agreement step
+    exact ⟨raw, finish, observed, .emitted span, agrees, trivial⟩
 
 theorem ContinuingSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {trace : Trace} {width : Option Nat}
