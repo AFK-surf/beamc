@@ -185,7 +185,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have siteOk : CallSiteOk arch abi prog (tbl.row (.thunk .applyMfaPacked)) (.thunk .applyMfaPacked)
       sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
-      (by intro fr h; rw [top] at h; cases h)
+      (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
   refine ⟨sc, run1, callee, siteOk, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=

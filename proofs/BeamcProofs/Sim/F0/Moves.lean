@@ -214,6 +214,9 @@ structure ArchOk (arch : Arch) : Prop where
   args_csr : ∀ r ∈ arch.cArgs, r ∉ arch.csrs
   args_ra : ∀ r ∈ arch.cArgs, ∀ x, arch.raReg = some x → r ≠ x
 
+theorem ArchOk.raPush_le {arch : Arch} (h : ArchOk arch) : arch.raPush ≤ 8 := by
+  rcases h.ra with ⟨-, -, h⟩ | ⟨_, _, -, -, -, -, -, -, -, -, h⟩ <;> omega
+
 theorem archOk_x86 : ArchOk Arch.x86 where
   heap_sp := by decide
   heap_csr := by decide
@@ -763,8 +766,8 @@ theorem machRel_spFrame {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.
   obtain ⟨_, lo, _, _, fits⟩ := rel.entry
   have elt := (MachRel.entrySpAt s bootSp 0).isLt
   rcases rel.entered with h | h
-  · have fits' : s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat :=
-      fits (by simp [MachRel.enteredAt, h])
+  · have fits' : s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat := by
+      have := fits (by simp [MachRel.enteredAt, h]); simp only [MachRel.calleeAt] at this; omega
     refine ⟨?_, fits'⟩
     rw [rel.sp, if_pos h, MachRel.bodySp, BitVec.toNat_sub, BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt (show prog.frameSize s.func < 2 ^ 64 by omega),

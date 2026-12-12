@@ -231,9 +231,10 @@ structure Abi where
   growExit : Exception
   /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8 - 16` (18544 bytes, `R-RT-STACK-LIMIT`: the entry and one
   runtime-call return address also sit below the limit): `stack_limit` stays at least this far
-  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard =
-  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`); at least the leaf elision bound 512
-  plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
+  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard + 16 =
+  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`; the 16 bytes are the entry's and one
+  runtime call's return addresses, which a leaf frame leaves above `stackLo`); at least the leaf
+  elision bound 512 plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
   stackGuard : Nat
 
 /-- The `ctx` fields of `ProcessCtx`: every field but the x registers past `abi.xRegs`
@@ -635,7 +636,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
       (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat ∧
-      s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat
+      s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -705,7 +706,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
 definition as V5's `failStopAt`. -/
 def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Callee)
     (s : State W) : Prop :=
-  s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat ∧
   (s.m.regs arch.spReg).toNat % arch.callAlign c = 0 ∧
   s.m.regs arch.ctxReg = s.proc.ctxAddr ∧
@@ -839,7 +840,7 @@ def EntryInit (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : 
   2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
-  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
   Separated arch abi s
 
@@ -854,7 +855,7 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
-  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
   Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s
 
@@ -1098,7 +1099,7 @@ def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : 
   s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some .grow ∧
     MachEv.CallSiteOk arch abi prog (tbl.row .grow) .grow s ∧
     (∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
-      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard +
+      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard + 16 +
         (frame.val + 15) / 16 * 16) ∧
     trace = [.evExit abi.growExit]
 
