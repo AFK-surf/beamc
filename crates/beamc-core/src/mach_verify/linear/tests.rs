@@ -1162,7 +1162,8 @@ fn mach_function_of_another_module_is_rejected() {
 
 /// The local checks after the rows: a dead `CallFunc; Ret` after the function's code breaks the
 /// frame-depth table (61), a write to SP breaks `PINNED-SAFE` (62), `L: Jmp L` jumps to its own
-/// address (63). Dead `Trap`s pass.
+/// address (63), and so does a `Jcc` back over labels only. Writes to ctx, the heap top and the
+/// A64 link register, and `DivRem` / `FloatNeg`, are 62. Dead `Trap`s pass.
 #[test]
 fn local_check_mutants_are_rejected() {
     use crate::mach::MachOp;
@@ -1188,16 +1189,38 @@ fn local_check_mutants_are_rejected() {
                 dead.ops.push(MachOp::CallFunc { func: 0, safepoint: 0 });
                 dead.ops.push(MachOp::Ret);
                 assert_eq!(why(&dead), Err(61), "dead call: fn {i} on {t:?}");
-                let mut sp = mf.clone();
-                sp.ops.push(MachOp::MovRI { dst: arch_of(t).sp, imm: 0 });
-                sp.ops.push(MachOp::Trap);
-                assert_eq!(why(&sp), Err(62), "sp write: fn {i} on {t:?}");
+                let a = arch_of(t);
+                let mut pinned_writes = vec![
+                    MachOp::MovRI { dst: a.sp, imm: 0 },
+                    MachOp::MovRR { dst: a.ctx, src: 0 },
+                    MachOp::AluRI { op: crate::mach::AluOp::Add, dst: a.heap, imm: 16 },
+                    MachOp::DivRem { rem: false },
+                    MachOp::FloatNeg { dst: 32, src: 33 },
+                ];
+                if a.ra != u8::MAX {
+                    pinned_writes.push(MachOp::Load { dst: a.ra, base: a.sp, off: 0 });
+                }
+                for w in pinned_writes {
+                    let mut m = mf.clone();
+                    m.ops.push(w.clone());
+                    m.ops.push(MachOp::Trap);
+                    assert_eq!(why(&m), Err(62), "{w:?}: fn {i} on {t:?}");
+                }
                 let mut self_jmp = mf.clone();
                 let l = self_jmp.num_labels;
                 self_jmp.num_labels += 1;
                 self_jmp.ops.push(MachOp::Label(l));
                 self_jmp.ops.push(MachOp::Jmp { label: l });
                 assert_eq!(why(&self_jmp), Err(63), "L: Jmp L: fn {i} on {t:?}");
+                let mut self_jcc = mf.clone();
+                let l = self_jcc.num_labels;
+                self_jcc.num_labels += 1;
+                self_jcc.ops.push(MachOp::Label(l));
+                self_jcc.ops.push(MachOp::Label(l + 1));
+                self_jcc.num_labels += 1;
+                self_jcc.ops.push(MachOp::Jcc { cond: crate::mach::Cond::Eq, label: l });
+                self_jcc.ops.push(MachOp::Trap);
+                assert_eq!(why(&self_jcc), Err(63), "L: L': Jcc L: fn {i} on {t:?}");
             }
         }
     }
