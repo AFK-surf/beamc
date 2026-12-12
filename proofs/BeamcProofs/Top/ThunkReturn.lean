@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
+import BeamcProofs.Sim.MachToIsa.X86CallEmit
 
 /-!
 # The runtime at a thunk entry (`NativeModel.ThunkReturn`, x86-64)
@@ -45,6 +46,12 @@ def X86RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable
   ∃ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseRuntimeEvents out = eraseRuntimeEvents tr ∧ v.world = s'.proc.world ∧
     v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
+
+/-- The registers a runtime call's step sets before its `call` (plain encoding, E4): `r10` (the
+frame) for `GrowStack`, none otherwise. -/
+def x86Scratch : Callee → List Nat
+  | .grow => [10]
+  | _ => []
 
 /-- **`THUNK-RETURN` (x86-64)**: the runtime at the entry of every runtime call's thunk (`sym c`,
 the symbol of a relocation to it; `scratch c`, its call sites' setup scratch registers). -/
@@ -152,5 +159,65 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
       simp only [List.nil_append, List.append_nil]; exact erased⟩
   · obtain ⟨last, hE, same⟩ := ends out final ended
     exact ⟨0, [], ms, last, .nil _, BeamcProofs.Top.EndsUpTo.exact hE, by simpa using same⟩
+
+/-- A `call rel32` whose field carries a relocation to `S` steps to the thunk entry, the return
+address pushed. -/
+theorem x86R_externCall_step {s : X86St} {d : BitVec 32} {S : String}
+    (hb : X86BytesAt code s.pc (call32Bytes d)) (hr : RelocAtX86 relocs (s.pc + 1) S) :
+    (x86LTSR code relocs).step s none (s.call 5 (externPc (s.pc + 1))) := by
+  obtain ⟨pre, post, rfl, hpre⟩ := hb
+  have h0 : (pre ++ call32Bytes d ++ post)[s.pc]? = some 232#u8 := by
+    rw [← hpre]; simp [call32Bytes]
+  have hlen : s.pc + 5 ≤ (pre ++ call32Bytes d ++ post).length := by
+    simp [call32Bytes, le32]; omega
+  exact ⟨rfl, Or.inl ⟨⟨⟨S, hr⟩, hlen, Or.inl h0⟩, X86ExternStep.call h0⟩⟩
+
+/-- A state in the text at a decoded instruction with no prefix and no site is a quiet point. -/
+theorem quietPoint_pfx0 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {s : X86St} {bs : List Std.U8} {i : Inst} (hin : s.pc < code.length)
+    (hc : costs s.pc = none) (hb : X86BytesAt code s.pc bs)
+    (hd : decodeX86 (bs.map (·.bv)) = some i) (hp : i.pfx = 0) :
+    QuietPoint (x86LTSR code relocs) abi reds costs s := by
+  obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s hin
+  exact ⟨by rw [pcOf]; exact hc, noBif, noGc, noOther, noExit, noReturn,
+    x86LTSR_det_at hb hd (by rintro ⟨d, r, rfl, -⟩; exact absurd hp (by simp))⟩
+
+/-- **The lane of a direct runtime call** (`CallRt`, a thunk `CallFunc`: one `call rel32` with a
+relocation to the thunk): one quiet step to the thunk entry, entered as `X86RtEnter` with no
+scratch. -/
+theorem directCall_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {ms : State W} {x : X86St} {d : BitVec 32} {S : String}
+    (rel : IsaMachEvRelX86 mabi prog ms x)
+    (hb : X86BytesAt code x.pc (call32Bytes d)) (hr : RelocAtX86 relocs (x.pc + 1) S)
+    (noSite : costs x.pc = none)
+    (next : opAddrOf prog ms.func (ms.m.pc + 1) = x.pc + 5)
+    (notGrow : ∀ fr, prog.opAt ms.func ms.m.pc ≠ some (.GrowStack fr)) :
+    ∃ u, QuietN (x86LTSR code relocs) abi reds costs 1 x u ∧ u.pc = externPc (x.pc + 1) ∧
+      X86RtEnter prog [] ms u := by
+  have regs := rel.match_.2
+  have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
+  have qp := quietPoint_pfx0 (relocs := relocs) (reds := reds) quiet pcOf
+    (by have := hb.lt_length; simp [call32Bytes] at this ⊢; omega) noSite hb (decode_call32 d) rfl
+  refine ⟨_, .succ qp (x86R_externCall_step hb hr) (.zero _), rfl, ?_, ?_, fun r h16 h4 _ => ?_,
+    fun fr h => absurd h (notGrow fr)⟩
+  · simp [X86St.call, X86St.write, x4]
+  · have ra : prog.retAddr ms.func (ms.m.pc + 1) = BitVec.ofNat 64 (x.pc + 5) := by
+      rw [← next]; simp [opAddrOf]
+    simp [X86St.call, X86St.write, x4, ra, regs.mem]
+  · simp [X86St.call, X86St.write, Function.update_of_ne h4, regs.regs r h16]
+
+/-- The op at a runtime call site. -/
+theorem calleeAt_cases {tbl : AbiTable W} {f pc : Nat} {c : Callee}
+    (h : tbl.calleeAt prog f pc = some c) :
+    (∃ s n, prog.opAt f pc = some (.CallRt s n) ∧ c = .rt s) ∨
+    (∃ fr, prog.opAt f pc = some (.GrowStack fr) ∧ c = .grow) ∨
+    (∃ g n k, prog.opAt f pc = some (.CallFunc g n) ∧ tbl.thunkOf g.val = some k ∧ c = .thunk k) := by
+  unfold AbiTable.calleeAt at h
+  split at h
+  · cases h; exact .inl ⟨_, _, by assumption, rfl⟩
+  · cases h; exact .inr (.inl ⟨_, by assumption, rfl⟩)
+  · obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact .inr (.inr ⟨_, _, k, by assumption, hk, rfl⟩)
+  · cases h
 
 end BeamcProofs.Top

@@ -1,4 +1,5 @@
 import BeamcProofs.Top.NativeRunPlanX86
+import BeamcProofs.Top.ThunkReturn
 
 /-!
 # The running-block dispatch on x86-64 (`nativeMachEv`, milestone 1)
@@ -13,7 +14,8 @@ import BeamcProofs.Top.NativeRunPlanX86
 * `Trap`: `trap_plan`;
 * calls (`callFuncGen_plan`, `callIndGen_plan`), tail jumps (`tailFuncGen_plan`, `tailIndGen_plan`),
   `beamc_xret` (`xretTop_plan`, `xretNested_plan`), returns to a caller (`retNested_plan`);
-* the runtime-call sites (`calleeAt = some _`): `sites` (next).
+* the runtime-call sites (`calleeAt = some _`): `rtSite_plan` by `THUNK-RETURN`, the lane of a
+  direct `call` (`directCall_lane`) or of the grow step (`growLane`, E4).
 
 The engine-side facts of each op (`X86OpFacts`) come from ENC-IN (layout, site clause), `LocalPlain`
 and the instance's frame fields; their bridge from `stepAddr` to `opAddrOf` is separate.
@@ -73,8 +75,8 @@ def X86OpBytes (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Optio
 
 /-- **The engine-side facts of every op** that is neither a call nor a runtime-call site. -/
 structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
-    (mabi : Abi) (prog : Prog) (ret : Nat) (mask : Nat → Nat) (thunkOf : Nat → Option ThunkKind) :
-    Prop where
+    (mabi : Abi) (prog : Prog) (ret : Nat) (mask : Nat → Nat) (thunkOf : Nat → Option ThunkKind)
+    (sym : Callee → String) : Prop where
   /-- ENC-IN's local layout, at the op addresses. -/
   layout : ∀ f ops, prog.funcs[f]? = some ops → X86LocalLayout ops code (opAddrOf prog f) (fun _ => True)
   /-- `LocalPlain`: no site, extern or relocation on a local op's bytes. -/
@@ -118,6 +120,16 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
     decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 2, some (.reg (r.bv.setWidth 4)), []⟩ ∧
     X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) ∧
     opAddrOf prog f (k + 1) = opAddrOf prog f k + bs.length
+  /-- `CallRt s` (E4 `X86RtCallAt`): `call rel32`, its field relocated to the thunk, plain. -/
+  rtCallAt : ∀ f k s n, prog.opAt f k = some (.CallRt s n) →
+    X86BytesAt code (opAddrOf prog f k) (call32Bytes 0) ∧
+    RelocAtX86 relocs (opAddrOf prog f k + 1) (sym (.rt s)) ∧ costs (opAddrOf prog f k) = none ∧
+    opAddrOf prog f (k + 1) = opAddrOf prog f k + 5
+  /-- A `CallFunc` to a native thunk (site clause, `field_func` thunk branch). -/
+  thunkCallAt : ∀ f k g n kk, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = some kk → ∃ d,
+    X86BytesAt code (opAddrOf prog f k) (call32Bytes d) ∧
+    RelocAtX86 relocs (opAddrOf prog f k + 1) (sym (.thunk kk)) ∧ costs (opAddrOf prog f k) = none ∧
+    opAddrOf prog f (k + 1) = opAddrOf prog f k + 5
   /-- `beamc_xret` (`encode_xret`): `mov rax, [r15 + X_REGS]; ret`, plain. -/
   xretStub : X86BytesAt code prog.xret.toNat xretLoadBytes ∧
     X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
@@ -133,18 +145,20 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf)
+    {sym : Callee → String}
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym)
+    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
+    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
+    (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
+      IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
+        RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
     (enterHL : ∀ (ms : State W) (x : X86St) fr m', IsaMachEvRelX86 mabi prog ms x →
       TopRet mabi dep prog ms → prog.opAt ms.func ms.m.pc = some (.FrameEnter fr) →
       FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) fr.val ms.m m' →
       m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
         ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
-    (sites : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
-      ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
-      TopRet mabi dep prog ms → TopFacts dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
-      tbl.calleeAt prog ms.func ms.m.pc ≠ none →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
@@ -153,7 +167,28 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   by_cases hc : tbl.calleeAt prog ms.func ms.m.pc = none
-  case neg => exact sites running pending hw rel top facts hinv guard hc
+  case neg =>
+    obtain ⟨c, hcc⟩ := Option.ne_none_iff_exists'.mp hc
+    have csok := guard.1 c hcc
+    obtain ⟨x, world⟩ := t
+    simp only at hw rel
+    subst hw
+    rcases calleeAt_cases hcc with ⟨s, n, hop, rfl⟩ | ⟨fr, hop, rfl⟩ | ⟨g, n, k, hop, hk, rfl⟩
+    · obtain ⟨hb, hr, noSite, next⟩ := F.rtCallAt _ _ _ _ hop
+      rw [← rel.match_.1] at hb hr noSite next
+      obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
+        (fun fr h => by rw [hop] at h; cases h)
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
+        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry (restart ms _)
+    · obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane ms x fr hop rel
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
+        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry (restart ms _)
+    · obtain ⟨d, hb, hr, noSite, next⟩ := F.thunkCallAt _ _ _ _ _ hop hk
+      rw [← rel.match_.1] at hb hr noSite next
+      obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
+        (fun fr h => by rw [hop] at h; cases h)
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
+        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry (restart ms _)
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by
