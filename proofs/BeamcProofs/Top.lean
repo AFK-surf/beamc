@@ -146,6 +146,7 @@ import BeamcProofs.Top.LiftHopGeneric
 import BeamcProofs.Top.LiftHopShared
 import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Top.LiftHopF0Lowered
+import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 
