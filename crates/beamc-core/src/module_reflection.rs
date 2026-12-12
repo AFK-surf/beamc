@@ -345,16 +345,30 @@ pub(crate) fn link_reflection(
 /// Add the data to .rodata and link it via a displacement in the export header.
 pub fn attach(
     program: &mut CompiledProgram,
-    mut modules: Vec<ModuleReflection>,
+    modules: Vec<ModuleReflection>,
 ) -> Result<(), CompileError> {
     let export_offset = export_table_offset(program)?;
+    let (atoms, tail, local_funs) = reflection_parts(program, modules)?;
+    program.reflection_atoms = atoms;
+    link_reflection(&mut program.rodata, export_offset, &tail, local_funs)
+        .map_err(LinkError::into_compile_error)
+}
+
+/// What `attach` links for `program`, computed without changing it: `program.reflection_atoms`
+/// followed by the atoms the reflection data yields at run time, the reflection table
+/// (`reflection_tail`), and whether it holds a local fun table. The certified pipeline
+/// (`compile_program_with`) takes these from its untrusted ends and links them itself.
+pub fn reflection_parts(
+    program: &CompiledProgram,
+    mut modules: Vec<ModuleReflection>,
+) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
     sort_modules(&mut modules);
-    record_module_atoms(&modules, &mut program.reflection_atoms);
+    let mut atoms = program.reflection_atoms.clone();
+    record_module_atoms(&modules, &mut atoms);
     let funs = unique_linked_funs(program, &modules)?;
     let local_funs = !funs.is_empty();
     let tail = reflection_tail(&program.atom_table, &modules, funs)?;
-    link_reflection(&mut program.rodata, export_offset, &tail, local_funs)
-        .map_err(LinkError::into_compile_error)
+    Ok((atoms, tail, local_funs))
 }
 
 #[cfg(test)]

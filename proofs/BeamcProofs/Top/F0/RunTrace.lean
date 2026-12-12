@@ -83,7 +83,7 @@ structure RunTrace (prod : Production) (raw : List (Slice Std.U8)) (target : Tar
     CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
       (alloc.vec.Vec.deref extra) st ∧
     prod.ends.extra_external eR st.low = ok extra ∧
-    prod.ends.finish eR st.mach target = ok (.Ok img, e1)
+    prod.Finished eR st.mach target img e1
   agrees : DriverAgrees obj img
   image : img = Image.ofCompiled enc
   prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan)
