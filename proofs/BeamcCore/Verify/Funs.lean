@@ -30427,7 +30427,7 @@ def encode.verify.op_kind_ok
       | mach.MachOp.CallFunc _ _ => ok true
       | mach.MachOp.CallRt _ _ => ok (s.kind = encode.verify.STEP_RT)
       | mach.MachOp.TailJmpFunc _ => ok true
-      | mach.MachOp.GrowStack _ => ok true
+      | mach.MachOp.GrowStack _ => ok (s.kind = encode.verify.STEP_GROW_CALL)
       | mach.MachOp.FrameEnter _ => ok true
       | mach.MachOp.FrameExit _ => ok true
       | mach.MachOp.Ret => ok true

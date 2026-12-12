@@ -1,5 +1,6 @@
 import BeamcProofs.Top.NativeEncodedInX86
 import BeamcProofs.EncodeVerifyCertified
+import BeamcProofs.Sim.MachToIsa.VerifyGrowX86
 
 /-!
 # `ENC-IN-X86` from the certified validator (Front B, E3-In x86)
@@ -38,6 +39,49 @@ theorem narrowKinds_of_certified {w : encode.EncodeWitness}
     · right; left; simp [encode.verify.STEP_PRIM]
     · right; right; left; simp [encode.verify.STEP_RT]
     · right; right; right; simp [encode.verify.STEP_GROW_CALL]
+
+/-- The certified validator gives `NarrowWit`. -/
+theorem narrowWit_of_certified {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {x}
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
+    NarrowWit prog w := by
+  obtain ⟨hcs, -⟩ := verify_certified_narrowKinds prog out w _ h
+  exact ⟨fun _ v _ st hv hst => (hcs v (List.mem_of_getElem? hv) st (List.mem_of_getElem? hst)).2.2.1,
+    fun _ v _ st hv hst => (hcs v (List.mem_of_getElem? hv) st (List.mem_of_getElem? hst)).2.1,
+    (verify_certified_opKinds prog out w _ h).1⟩
+
+/-- **E4 RT on the certified build** (`layout_rtCall` without its step-kind premise). -/
+theorem layout_rtCall_certified {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok (reds, addrs, rets))) :
+    ∀ i, i < prog.functions.val.length → ∀ k sym sp,
+      (fnOps prog i)[k]? = some (.CallRt sym sp) →
+      ∃ g S, encode.thunk_calls.runtime_call sym sp = ok (.CallFunc g sp) ∧
+        abi_names.native_thunk.thunk_symbol g = ok (some S) ∧
+        X86BytesAt out.text.val (encAddr out addrs i k) (call32Bytes 0) ∧
+        RelocAtX86 out.relocs.val (encAddr out addrs i k + 1) S ∧
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + 5 :=
+  VerifyLocalX86.layout_rtCall ht (verify_certified_narrowKinds prog out w _ h).2
+    (narrowWit_of_certified h) (verify_certified_opKinds prog out w _ h).2.2.1
+
+/-- **E4 GROW_CALL on the certified build** (`layout_growCall` without its step-kind premise). -/
+theorem layout_growCall_certified {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok (reds, addrs, rets))) :
+    ∀ i, i < prog.functions.val.length → ∀ k fr,
+      (fnOps prog i)[k]? = some (.GrowStack fr) →
+      ∃ (g : Std.U32) (S : String) (mv : List Std.U8) (v : Std.U64),
+        abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g ∧
+        abi_names.native_thunk.thunk_symbol g = ok (some S) ∧
+        mv.length ≤ 10 ∧ v.val = fr.val ∧
+        BlockInX86 mv (effOp (.MovRI 10#u8 v)) (EffPre (.MovRI 10#u8 v)) ∧
+        X86BytesAt out.text.val (encAddr out addrs i k) (mv ++ call32Bytes 0) ∧
+        RelocAtX86 out.relocs.val (encAddr out addrs i k + mv.length + 1) S ∧
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + mv.length + 5 :=
+  VerifyLocalX86.layout_growCall ht (verify_certified_narrowKinds prog out w _ h).2
+    (narrowWit_of_certified h) (verify_certified_opKinds prog out w _ h).2.2.2.2.2
 
 /-- **`ENC-IN-X86` on the certified build**: `encodedInX86_of_layout` from an accepted
 `verify_encoded_layout_certified`, without the `NarrowKinds`, `NarrowWit` and `PrimDesc`-kind
