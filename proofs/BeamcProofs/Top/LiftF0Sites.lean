@@ -575,7 +575,7 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       have isMove := image_move image
       rw [← shape] at lowered
-      have f0src : LiftF0Rows.F0Src a := f0.2 (UScalar.eq_of_val_eq (by simpa using op)) a (by simp [args])
+      have f0src : LiftF0Rows.F0Src a := f0.moveSrc (UScalar.eq_of_val_eq (by simpa using op)) a (by simp [args])
       by_cases register : ∃ r, a = .XReg r
       · obtain ⟨r, rfl⟩ := register
         exact move_register_f0 inputs bridge setting allowed site fetched family moves found op args srcOk dstOk
