@@ -1,4 +1,5 @@
 import BeamcProofs.Top.NativeRunPlanX86
+import BeamcProofs.Top.NativeEnvX86
 import BeamcProofs.Top.ThunkReturn
 import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
 
@@ -77,12 +78,19 @@ def X86OpBytes (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Optio
 /-- **The engine-side facts of every op** that is neither a call nor a runtime-call site. -/
 structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
     (mabi : Abi) (prog : Prog) (ret : Nat) (mask : Nat → Nat) (thunkOf : Nat → Option ThunkKind)
-    (sym : Callee → String) : Prop where
-  /-- ENC-IN's local layout, at the op addresses. -/
-  layout : ∀ f ops, prog.funcs[f]? = some ops → X86LocalLayout ops code (opAddrOf prog f) (fun _ => True)
-  /-- `LocalPlain`: no site, extern or relocation on a local op's bytes. -/
+    (sym : Callee → String) (envOk : Nat → MachConsts → Prop) (symName : mach.SymRef → String) :
+    Prop where
+  /-- ENC-IN's local layout, at the op addresses, of the ops but the env ops. -/
+  layout : ∀ f ops, prog.funcs[f]? = some ops → X86LocalLayout ops code (opAddrOf prog f) (NotEnvAt ops)
+  /-- ENC-IN's env ops (third part), under the function's configuration `envOk f`. -/
+  envLayout : ∀ f ops, prog.funcs[f]? = some ops →
+    X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName
+  /-- The instance's constants are the configuration (`div`, `fneg`, `wit.prims`). -/
+  envConsts : ∀ f, envOk f (prog.consts f)
+  /-- `LocalPlain`: no site, extern or relocation on a local op's bytes (a `LeaSym` has its data
+  relocation). -/
   plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
-    (∀ l, ops[m.pc]? ≠ some (.Label l)) →
+    (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
     X86PlainZone code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc)
   /-- Every op but a label moves the address (V1b), no jump targets its own address (V2). -/
   movesEnc : MovesEnc (opAddrOf prog) prog
@@ -180,7 +188,8 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     {sym : Callee → String}
-    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym)
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
@@ -188,6 +197,12 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
       IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
         RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
+    (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
+      TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+      prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
@@ -226,9 +241,19 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   | localOp _ fn mstep _ =>
     obtain ⟨op, hop⟩ := mstep.op_at
     have nl' : ∀ l, op ≠ .Label l := fun l h => nl l (opAt fn (h ▸ hop))
-    exact localOp_plan quiet pcOf running pending hw rel top facts guard fn
-      (F.layout _ _ fn) P allStart hop nl' mstep (D.step fn mstep) (F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h)))
-      (moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h)))
+    by_cases lea : ∃ d sym, op = .LeaSym d sym
+    · obtain ⟨d, sym, rfl⟩ := lea
+      exact leaSym t ms d sym running pending hw rel top facts guard (opAt fn hop)
+    have notLea : ∀ d sym, op ≠ .LeaSym d sym := fun d sym h => lea ⟨d, sym, h⟩
+    have zone := F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h))
+      (fun d sym h => notLea d sym (Option.some.inj (hop.symm.trans h)))
+    have moves := moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h))
+    by_cases env : EnvEffectOp op
+    · exact envOp_plan quiet pcOf running pending hw rel top facts guard fn (F.envLayout _ _ fn)
+        (F.envConsts _) P allStart hop env notLea nl' mstep (D.step fn mstep) zone moves
+    · exact localOp_plan quiet pcOf running pending hw rel top facts guard fn
+        (F.layout _ _ fn) (by unfold NotEnvAt; rw [hop]; exact env) P allStart hop nl' mstep
+        (D.step fn mstep) zone moves
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop hth inb room _ =>
     obtain ⟨d, hb, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth

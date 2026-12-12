@@ -79,7 +79,8 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms)
     (fn : prog.funcs[ms.func]? = some ops)
-    (layout : X86LocalLayout ops code (opAddrOf prog ms.func) (fun _ => True))
+    {own : Nat → Prop} (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own)
+    (owned : own ms.m.pc)
     (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
@@ -95,7 +96,7 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
-  exact owned_plan (tbl := tbl) quiet pcOf running pending hw rel fn layout trivial mstep top'
+  exact owned_plan (tbl := tbl) quiet pcOf running pending hw rel fn layout owned mstep top'
     facts' (allStart _ _) zone keep (heapLimit_of_guard guard fn hop nl mstep) moves
 
 /-- **A local straight op starts a block whose exit is the next op's block**, for any program:
@@ -121,7 +122,7 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   have hopAt : prog.opAt ms.func ms.m.pc = some op := by
     simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact hop
-  exact localOp_plan quiet pcOf running pending hw rel top facts guard fn layout P allStart hop nl
+  exact localOp_plan quiet pcOf running pending hw rel top facts guard fn layout trivial P allStart hop nl
     mstep (by rw [next]; exact D.next ms.func ms.m.pc op hopAt keeping) zone (by rw [next]; exact moves)
 
 /-- **`FrameEnter frame` (nonzero, with its saved CSRs)** starts a block whose exit is the next
