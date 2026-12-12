@@ -55,6 +55,10 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   /-- The installed function's value types are the emitted state's (`lift_function` copies them;
   `LiftFunction.lift_function_emission`). -/
   types : f.val_types = emitted.val_types := by first | rfl | with_unfolding_all decide
+  /-- The emitted value and literal counts fit `u32`: the lift checks them fail-closed after
+  emission (`ids_fit_u32`; `LiftFunction.lengths_fit_of_lift_function`). -/
+  fits : emitted.val_types.val.length < 2 ^ 32 ∧ emitted.new_lits.val.length < 2 ^ 32 := by
+    refine ⟨?_, ?_⟩ <;> first | (rw [← types]; with_unfolding_all decide) | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done)
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/

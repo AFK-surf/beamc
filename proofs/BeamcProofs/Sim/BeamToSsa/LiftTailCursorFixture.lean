@@ -31,6 +31,11 @@ theorem emitted_types (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModC
     f.fn.val_types = (emitted f plan mc).val_types := by
   cases f <;> first | rfl | with_unfolding_all decide
 
+/-- The fixture's emitted value and literal counts fit `u32`. -/
+theorem emitted_fits (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    (emitted f plan mc).val_types.val.length < 2 ^ 32 ∧ (emitted f plan mc).new_lits.val.length < 2 ^ 32 := by
+  cases f <;> refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done)
+
 /-- Both the cross-function call and the self call use the actual emitted
 terminator, including the production label lookup and compacted row. -/
 theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx)
@@ -52,7 +57,7 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
       by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide,
-      emitted_types f plan mc⟩
+      emitted_types f plan mc, emitted_fits f plan mc⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

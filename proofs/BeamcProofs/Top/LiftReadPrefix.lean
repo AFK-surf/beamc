@@ -16,12 +16,6 @@ value and the register relation still holds. `read_prefix_list` folds it along `
 Signature reviewed by Front C (12-11 17:05 UTC; extra premises accepted 18:16 UTC).
 
 Open premises (named gaps, owner and date):
-* `litsFit` / `valuesFit` (`READ-WIDTH`, owner F-A, 12-12 14:00 UTC after E1's fix, Draft 12-12 12:00 UTC): the `u32` width of the
-  function's literal and value counts. Not implied by `read = ok` today: `new_val` and `push_lit`
-  cast the count to `u32` with `UScalar.cast`, which wraps rather than fails (duplicate ids, a
-  miscompile; E1's fix checks once per function after lifting that `val_types`, `blocks` and
-  `lit_base + new_lits` fit `u32`, failing closed). Then these follow from `lift = ok` and the
-  monotonicity of the reads (`Mono`).
 * `inRange` (`READ-REG-RANGE`): from G3b (`FramePlacement.validated`, Front C).
 * `ImmediatesLinked` (`READ-IMM-LINK`, owner C3, Ready 12-13 06:00 UTC): the lifter's `mc.atom_map` /
   `mc.lit_map` agree with `Frontend.atomId` / `programLink.literal`, and the function's pushed nodes
@@ -37,12 +31,14 @@ The placement's register bindings are allocated (`RegistersBelow`, formerly gap 
 at its live cursor (`LinkedLift.emitsIn_bindings`). The read state's types and literals stay
 prefixes of the final function's (formerly gap `READ-KEPT`): the emitter only appends them
 (`LiftEmissionGrowth.Keeps.types` / `.lits`) and the installed function's types are the final
-state's (`LinkedLift.types`), so a family gets `typesKept` / `litsKept` from
-`LinkedLift.kept_of_grows`.
+state's (`LinkedLift.types`), so a family gets `typesPrefix` / `litsKept` from
+`LinkedLift.kept_of_grows`. The literal and value counts fit `u32` (formerly gap `READ-WIDTH`):
+the lift checks the emitted counts fail-closed (`ids_fit_u32`), recorded as `LinkedLift.fits`, and
+a read state's value types are a prefix of the function's (`LinkedLift.values_fit`).
 
 Per-site premises, supplied by the calling family from the dispatch it simulates (not open):
 `rowAt` / `later` (the read's row is a prefix of the placement's original row: the dispatch only
-appends, `FramePlacement.row_grows` / `LinkedLift.emitsIn_retained`), `typesKept` / `litsKept` (the
+appends, `FramePlacement.row_grows` / `LinkedLift.emitsIn_retained`), `typesPrefix` / `litsKept` (the
 read state's types and literals are prefixes of the final function's: `LinkedLift.kept_of_grows`
 with the dispatch's `Grows` from the read state to its next live cursor).
 -/
@@ -970,16 +966,14 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
     (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
-    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    -- `READ-WIDTH`: program-level widths (see the module docstring), not implied by `read = ok`.
-    (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
-    (valuesFit : readState.val_types.val.length < 2 ^ 32) :
+    (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
     ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x := by
   have grown := (read_mono read site.active).types.length_le
+  have valuesFit := site.lifted.values_fit typesPrefix
   obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step site projected unique fits
-    (ReadDone.start site) read decoded value inRange linked litsKept rowAt later typesKept
-    litsFit (by omega)
+    (ReadDone.start site) read decoded value inRange linked litsKept rowAt later
+    (types_kept_of_prefix typesPrefix) site.lifted.fits.2 (by omega)
   exact ⟨ready, events, run, done, operandRead⟩
 
 
@@ -1064,13 +1058,11 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
     (width : xs.length = args.val.length)
     (inRange : ∀ a ∈ args.val, ArgInRange site.state a)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
-    (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     {vs : alloc.vec.Vec ssa.ValId} {final : FnLift} {rowF : ssa.SsaBlock}
     (rowAtF : final.blocks.val[site.current.val]? = some rowF)
     (laterF : rowF.instrs.val <+: site.original.instrs.val)
-    (typesKeptF : ∀ (id : ssa.ValId) (ty : ssa.ValType), final.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    (litsKeptF : final.new_lits.val <+: site.lifted.emitted.new_lits.val)
-    (valuesFitF : final.val_types.val.length < 2 ^ 32) :
+    (typesPrefixF : final.val_types.val <+: site.fn.val_types.val)
+    (litsKeptF : final.new_lits.val <+: site.lifted.emitted.new_lits.val) :
     ∀ (m : Nat) (st : FnLift) (row : ssa.SsaBlock) (u : State World) (acc : alloc.vec.Vec ssa.ValId) (k : Usize),
       args.val.length - k.val = m → k.val ≤ args.val.length →
       ReadDone site st row u →
@@ -1082,6 +1074,9 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
       ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
         (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
           some xs := by
+  have litsFit := site.lifted.fits.2
+  have typesKeptF := types_kept_of_prefix typesPrefixF
+  have valuesFitF := site.lifted.values_fit typesPrefixF
   intro m
   induction m using Nat.strong_induction_on with
   | _ m ih =>
@@ -1228,9 +1223,7 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
-    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
-    (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
-    (valuesFit : readState.val_types.val.length < 2 ^ 32) :
+    (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
     ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
       (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs := by
   have srcWidth := mapM_some_length decoded
@@ -1243,7 +1236,7 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     exact ⟨src, x, decodedAt, readAt, xAt⟩
   simp only [FnLift.read_list] at read
   exact read_list_loop_prefix site projected unique fits args sources (by omega) inRange linked
-    litsFit rowAt later typesKept litsKept valuesFit _ site.state site.prefixRow t
+    rowAt later typesPrefix litsKept _ site.state site.prefixRow t
     (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len args)) 0#usize rfl (by simp)
     (ReadDone.start site) (by simp [alloc.vec.Vec.with_capacity]) (by simp [alloc.vec.Vec.with_capacity]) read
 
