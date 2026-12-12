@@ -75,12 +75,12 @@ theorem recv_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 })
-    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .recvTimeout [] [])))
-    -- `RECV-TIMEOUT-LOWER`: `CoreToFullSsa.prim` has no `RecvTimeout` row yet (reported to C3).
-    (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val
-      (.Prim (alloc.vec.Vec.new ssa.ValId) .RecvTimeout (alloc.vec.Vec.new ssa.ValId) none)
-      (CoreToFullSsa.programLink core) = some (.prim ⟨.recvTimeout, [], [], none⟩)) :
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .recvTimeout [] []))) :
     LocalStepSite runtime source program s t site := by
+  have lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val
+      (.Prim (alloc.vec.Vec.new ssa.ValId) .RecvTimeout (alloc.vec.Vec.new ssa.ValId) none)
+      (CoreToFullSsa.programLink core) = some (.prim ⟨.recvTimeout, [], [], none⟩) := by
+    simp [CoreToFullSsa.instr, CoreToFullSsa.prim] <;> rfl
   obtain ⟨body, skipZero⟩ := message_dispatch_parts (kind := .timeout) bytecode opcode dispatch
   simp only [messageBody, FnLift.prim0, ssa.lift.effect_primitive, bind_ok] at body
   obtain ⟨emittedState, emitRun, body⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp body
